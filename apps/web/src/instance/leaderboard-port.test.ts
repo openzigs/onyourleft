@@ -825,6 +825,54 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect((await anna.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
   });
 
+  it('forgets its record of the segment it withdrew, so standing offers nothing to withdraw', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    // The record is kept: it is what a stale device would still be offering from.
+    expect(bea.storage.getItem(HELD_STORAGE_KEY)).toContain(segmentId);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+
+    expect(bea.storage.getItem(HELD_STORAGE_KEY) ?? '').not.toContain(segmentId);
+    expect(await bea.boards.standing(segment)).not.toMatchObject({ kind: 'yours' });
+  });
+
+  it('forgets the efforts it took off another rider’s segment as no longer shared', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    const sharedOf = (): boolean[] =>
+      Object.values(
+        (
+          JSON.parse(bea.storage.getItem(HELD_STORAGE_KEY) ?? '{}') as {
+            segments?: Record<string, { segmentId: string; shared: boolean }>;
+          }
+        ).segments ?? {},
+      )
+        .filter((held) => held.segmentId === segmentId)
+        .map((held) => held.shared);
+    expect(sharedOf()).toEqual([true]);
+    await zoneAt(bea, added.geometry[3]!);
+
+    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+
+    // Not yours and no longer shared: nothing is left to record.
+    expect(sharedOf()).toEqual([]);
+  });
+
   it('leaves an effort already kept to the rider’s own board, and asks nothing with no zone', async () => {
     const { w, send, seen } = await world();
     const anna = await connected(send, w, 'Anna');
