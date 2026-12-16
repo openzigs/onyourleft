@@ -592,3 +592,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      restored from the instance, so a device the zone was not made on, or one erased since, sweeps
      nothing for it. The app has no screen that creates or enlarges a zone yet, so the sweep runs on
      the next sync rather than at the moment a zone changes.
+- **2026-12-16** — **The sweep finds the rider's efforts from their own list, not from one board**
+  ([#4471](https://github.com/openzigs/onyourleft/issues/4471)). The amendment above had the sweep
+  take the rider's efforts off another rider's segment *"that ranks one of them"*, read from that
+  segment's all-time board as the rider sees it. That missed an effort shown only on a 30- or 90-day
+  board, or below a board's first page. The sweep now reads the rider's own shared efforts from the
+  instance (`GET /v1/segment-efforts`, #4473), and takes off every ride with an effort ranked on a
+  segment whose path enters a zone. A ride whose efforts there are all kept for the rider's own board
+  stays. A segment list cut off at its bound counts as not checked, never as clear.
