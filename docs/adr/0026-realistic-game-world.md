@@ -669,8 +669,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   at its start, the read is abandoned as the ride starts, and a corridor that arrives later is not
   drawn on that ride. *"Start in the simple world"* is unchanged. Nothing else in this ADR's
   decisions changes.
-- **2026-12-15** — **Leaving the loading screen aborts the world's download.** *Proposed; for the
-  owner to accept.* This is the change the 2026-12-14 entry's sentence *"files of the world already
+- **2026-12-15** — **Leaving the loading screen aborts the world's download.** *Accepted by the
+  owner on 2026-12-15.* This is the change the 2026-12-14 entry's sentence *"files of the world already
   asked for still finish downloading … aborting them is #4375"* pointed to, made on
   [#4375](https://github.com/openzigs/onyourleft/issues/4375). A rider who leaves the loading screen
   after the world's files were asked for now aborts every request of that load still in flight,

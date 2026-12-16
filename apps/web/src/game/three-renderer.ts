@@ -9423,7 +9423,6 @@ let realisticAborting: Promise<unknown> | undefined;
  * A load that FAILED leaves nothing loaded and nothing in flight, so the next
  * ride tries again — which is D-7's fallback being per ride, not per visit.
  *
- *
  * ⚠️ **A load nobody waits on any longer is ABORTED — #4375.** Each ride that
  * hands a `signal` is counted while it waits, and aborts the signal when it
  * leaves the loading screen; when the last one has left, every request still
@@ -9474,24 +9473,28 @@ export function loadRealisticWorldOnce(
   }
   const joined = load;
   joined.waiting += 1;
-  signal?.addEventListener(
-    'abort',
-    () => {
-      joined.waiting -= 1;
-      if (joined.waiting > 0 || realisticLoading !== joined) return;
-      realisticLoading = undefined;
-      const aborting = joined.settled.then(
-        () => undefined,
-        () => undefined,
-      );
-      realisticAborting = aborting;
-      void aborting.then(() => {
-        if (realisticAborting === aborting) realisticAborting = undefined;
-      });
-      joined.abort.abort();
-    },
-    { once: true },
-  );
+  if (signal === undefined) return joined.settled;
+  const leave = (): void => {
+    joined.waiting -= 1;
+    if (joined.waiting > 0 || realisticLoading !== joined) return;
+    realisticLoading = undefined;
+    const aborting = joined.settled.then(
+      () => undefined,
+      () => undefined,
+    );
+    realisticAborting = aborting;
+    void aborting.then(() => {
+      if (realisticAborting === aborting) realisticAborting = undefined;
+    });
+    joined.abort.abort();
+  };
+  signal.addEventListener('abort', leave, { once: true });
+  // Once the load has settled there is nothing left to abort, so the ride's
+  // signal stops holding the load — PR #4433's review.
+  const forget = (): void => {
+    signal.removeEventListener('abort', leave);
+  };
+  void joined.settled.then(forget, forget);
   return joined.settled;
 }
 

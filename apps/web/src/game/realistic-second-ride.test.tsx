@@ -333,6 +333,26 @@ describe('a load nobody waits on any longer is aborted — #4375', () => {
     expect(loadsOf(loaders)).toBe(2);
   });
 
+  it('lets go of a ride’s signal once the load it waits on has settled', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const leave = new AbortController();
+    const added = vi.spyOn(leave.signal, 'addEventListener');
+    const removed = vi.spyOn(leave.signal, 'removeEventListener');
+    const outcome = renderer.loadRealisticWorldOnce(loaders, leave.signal);
+    const listener = added.mock.calls.find(([type]) => type === 'abort')?.[1];
+    expect(listener).toBeDefined();
+    expect(removed).not.toHaveBeenCalled();
+    await letGo(loaders);
+    await expect(outcome).resolves.toEqual({ loaded: true });
+    expect(removed).toHaveBeenCalledWith('abort', listener);
+    // Leaving after the load settled aborts nothing.
+    leave.abort();
+    expect(loaders.aborted).toBe(0);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
+  });
+
   it('starts nothing for a ride that left before it asked', async () => {
     const renderer = await freshRenderer();
     const loaders = loadersFor(renderer);
