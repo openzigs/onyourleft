@@ -135,6 +135,7 @@ import {
   type SimulationSink,
   type SimulationWriter,
 } from '@onyourleft/sensors/protocol';
+import { isSensorError } from '@onyourleft/sensors';
 
 import type { GradientTrainer } from './trainer-port';
 import { TargetHeldBack } from '../ride/held-back';
@@ -644,7 +645,12 @@ function faultText(error: unknown, grade?: number): string {
   if (message.includes('control-not-permitted') || message.includes('Control Not Permitted')) {
     return 'The trainer stopped accepting the road. Take control again on the Ride screen.';
   }
-  if (message.includes('control-not-held')) {
+  // #4297: by the code, never the words. The client's message for a write it
+  // refused unsent does not contain the code, so this matched nothing and the
+  // rider read "The trainer refused that gradient" — which is every gradient
+  // once a ride's automatic re-acquires are spent (#4282). A machine's `0x05`
+  // carries the same code and is told above, by its words, first.
+  if (isSensorError(error, 'control-not-held')) {
     return 'The trainer has not granted control, so the hills are not reaching it.';
   }
   if (message.includes('timed out') || message.includes('timeout')) {

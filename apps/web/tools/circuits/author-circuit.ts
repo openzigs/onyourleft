@@ -40,10 +40,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   decodeTile,
+  DEFAULT_DECODE_LIMITS,
   METRES_PER_DEGREE_LATITUDE,
   tileBox,
   type Box,
   type CorridorFrame,
+  type DecodedPathFeature,
   type StreetFeature,
   type TileId,
 } from '@onyourleft/map-features';
@@ -239,6 +241,12 @@ export function deckOf(grade: string, tunnels: boolean): boolean | undefined {
 export interface StreetReading {
   readonly tunnels: boolean;
   readonly trunk: boolean;
+  /**
+   * #4343: a pedestrian way too ({@link pedestrianWaysOf}), for a preset
+   * whose road the map files as one, such as a park drive closed to cars.
+   * Only a preset asks for it, by its author's `--pedestrian`.
+   */
+  readonly pedestrian?: boolean;
 }
 
 /** A circuit's reading: no tunnel and no trunk road, as before #4335. */
@@ -267,6 +275,35 @@ export function streetsOf(
   return lines;
 }
 
+/** The `kind_detail` of a pedestrian way, a footway a road can be filed as (#4343). */
+export const PEDESTRIAN_DETAIL = 'pedestrian';
+
+/**
+ * The pedestrian ways of one tile's footways as street lines, clipped to the
+ * tile's `box` (#4343), at a quiet street's weight: a road closed to cars
+ * that the map files as a pedestrian way, such as a park drive. A bridge is a
+ * deck and a tunnel is one when `reading` keeps tunnels, as for a street
+ * ({@link deckOf}). Every other footway is left out, as are all of them when
+ * `reading` does not ask for pedestrian ways.
+ */
+export function pedestrianWaysOf(
+  paths: readonly DecodedPathFeature[],
+  box: Box,
+  reading: StreetReading,
+): StreetLine[] {
+  if (reading.pedestrian !== true) return [];
+  const lines: StreetLine[] = [];
+  for (const path of paths) {
+    if (path.kindDetail !== PEDESTRIAN_DETAIL) continue;
+    const deck = deckOf(path.grade ?? 'ground', reading.tunnels);
+    if (deck === undefined) continue;
+    for (const piece of clipLine(toLine(path.line), box)) {
+      lines.push({ points: piece, bridge: deck, weight: 1 });
+    }
+  }
+  return lines;
+}
+
 /**
  * The streets and parks in `tiles`: by default every z15 tile within
  * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
@@ -290,9 +327,14 @@ export async function readStreets(
     const bytes = await archive.tile(tile, signal);
     if (bytes === undefined) continue;
     digest.update(bytes);
-    const decoded = decodeTile(bytes, tile, frame);
+    const decoded = decodeTile(bytes, tile, frame, DEFAULT_DECODE_LIMITS, {
+      footwayGrades: reading.pedestrian === true,
+    });
     if ('reason' in decoded) throw new Error(`archive: a tile was refused (${decoded.reason})`);
     for (const line of streetsOf(decoded.streets, tileBox(frame, tile), reading)) {
+      streets.push(line);
+    }
+    for (const line of pedestrianWaysOf(decoded.paths, tileBox(frame, tile), reading)) {
       streets.push(line);
     }
     for (const use of decoded.landUse) {

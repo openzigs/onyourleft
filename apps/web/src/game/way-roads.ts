@@ -124,6 +124,7 @@ import type { LandClassMask } from './land-class';
 import {
   NEARBY_STREET_REFRESH_METRES,
   NEARBY_STREET_STEP_METRES,
+  laidOn,
   routeGround,
   streetRibbon,
 } from './nearby-streets';
@@ -559,5 +560,7 @@ function ribbonOf(line: readonly number[], road: WayRoadsRoad): SideRoad {
     mesh: ribbon.mesh,
     segments: ribbon.segments,
     halfWidths: ribbon.halfWidths,
+    // #4349: laid on each frame's ground, as a nearby street is.
+    ...laidOn(ribbon),
   };
 }

@@ -2200,12 +2200,21 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ⚠️ Its drawn water can still lie over the map's land,
                         so since #2728 `onOpenWater` (the drawn water, not the
                         mask's) drops a mapped footprint over it and draws
-                        nobody on it. Since #2974 a water line of any kind
+                        nobody on it. ⚠️ Since #3595 a footprint's or a
+                        lot's WHOLE outline is read against it, every
+                        `OPEN_WATER_STEP_METRES`, wherever `openWaterNear`
+                        finds water close enough to meet it — not only its
+                        corners. Since #2974 a water line of any kind
                         that runs BESIDE the road is a channel (a `Lake` with
                         `channel` set, `CHANNEL_SHAPES` by kind, its water
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
-                        never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        never bridged (`BRIDGED_WATER_LINE_KINDS`). Since
+                        #4348 a channel ends where a crossing's bank begins
+                        (`onCrossingBank`): its water follows the road, so a
+                        channel run on past the bank's top stood over the
+                        falling ground. Its pieces count once against
+                        `MAXIMUM_CHANNELS`.
                         Since #4065 a mapped lake's water lies under the
                         road beside each sample (`LakeShores.level`), not
                         its run's lowest; its far shore reaches the ground's
@@ -2286,7 +2295,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         commercial land) along the route's road where the land
                         is mapped built-up and no mapped footprint stands —
                         every corner on built-up land, never on wood, water or
-                        park, nothing where no tile was read. Since #1637 none
+                        park, nothing where no tile was read. ⚠️ Since #3595
+                        a lot or a mapped footprint whose ring meets ANY mask
+                        `water` cell is dropped, between its corners too
+                        (`land-class.ts` §`ringMeetsWater`: every cell the
+                        ring's box reaches, at most `RING_WATER_MAX_CELLS`),
+                        and one whose outline meets the drawn open water
+                        (`onOpenWater`, above) — corners on each bank of a
+                        narrow river built a house across it. Since #1637 none
                         where the urban class is `city-centre`: there
                         `footprint-buildings.ts` §`terracePlans` plans 3–4
                         storey terraced shops at the press, edge to edge,
@@ -2463,39 +2479,93 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
     src/game/field-life.ts
                         life in the mapped fields (#3286): SCENERY, never read
                         by a simulation or the trainer. Small seeded herds of
-                        cows and sheep on a mapped `meadow` or `grassland`,
-                        still (grazing or head up, by hash; no walk cycle),
+                        cows and sheep on a mapped `meadow`, `grassland` or
+                        (#4366) `farmland`, and on open rural ground where no
+                        land use is mapped (mask `other`, ≥ 100 m from
+                        built-up land, ≤ 12 footprints within 200 m; share
+                        0.12, against 0.4 on a mapped field),
+                        placed grazing or head up by hash (moved by the view
+                        since #4388, the next entry),
                         and round bales on mapped `farmland`. Hashed
                         from the seed and a fixed cell of the ground, so a
                         place is the same on every ask. A piece stands inside
                         its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
                         the mask says `farmland`, ≥ 25 m from ANY stretch of
                         the ridden road and 10 m from every mapped street and
-                        path: never on a road or a verge. ⚠️ **Mapped fields
-                        only**: the procedural world, the owner's village and
-                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        path, and 10 m from every footprint's box: never on
+                        a road, a verge or a yard. ⚠️ **Read corridors only**:
+                        the procedural world, the owner's village and wooded
+                        holds have none. ⚠️ **The bales are the VIEW's
                         to show** (`balesInSeason`, from the season it was told
                         by `GameView.setSeason`): late summer and autumn, from
                         1 September (the clock's first autumn) until its winter
                         starts; none in the tropics or with no hemisphere.
                         `scene.ts` asks about the road 40 m ahead, again per
                         16 m cell, and stands each on the frame's ground.
-                        Shapes since #3384's ruling: Quaternius's CC0 Farm
-                        Animal Pack cow and sheep and a pipeline-made bale,
-                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        Shapes since #4387: a cow, a sheep and a bale the
+                        pipeline models from its script's numbers (Quaternius's
+                        pack from #3384), one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
                         nodes in `field-life-shapes.ts`, made by
                         `tools/realistic/blender/process_field_life.py`);
                         no shapes loaded, no belt. Shed at rung 2 with the
                         parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
                         `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
                         one call, inside `realistic-budget.ts`
-                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
-                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (11 880, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 1 200, `animal-far` 150
                         and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
                         (1). A mapped field's roadside gate stands where the
                         field starts past another mapped class (`settlements.ts`
                         §`atFieldMouth`), in the fence's own draw. Lever
                         `-field-life`.
+    src/game/field-life-motion.ts
+                        how the field animals MOVE (#4388, the owner's ruling
+                        of 2026-12-14): a grazing head down and up and now and
+                        then right up, a look round, ear flicks, a tail swing
+                        and swish, and rarely a slow step or a turn round.
+                        ⚠️ **Stateless**: `fieldAnimalMotion` is a function of
+                        the ride's clock (`frame.water.seconds`, so a held ride
+                        holds them) and the animal's own hash
+                        (`FieldLife.beat`, one a member, where `look` is the
+                        herd's), every period and phase from a stream of its
+                        own, so no two of a herd are in step. ⚠️ **An animal
+                        never leaves its place's rules**: it steps only its
+                        `FieldLife.stride` forward along its heading and back
+                        (a cow 1 m, a sheep 0.6 m), which `field-life.ts`
+                        §`strideOf` grants whole or not at all, by asking the
+                        placement's own rules of four points along it with
+                        half a gap to spare, against the other members and
+                        the strides already granted; none granted, it only
+                        turns about its middle. No place moved for it.
+                        ⚠️ **A stride costs about what a place does, and
+                        that is held** (PR #4406): each rule is asked once
+                        of the animal's own place with the stride added to
+                        its clearance, and of the four points only where
+                        that fails; and only a herd that puts an animal
+                        among those a frame draws is asked at all (`Herd`).
+                        `field-life-motion.test.ts` counts the asks.
+                        `scene.ts` §`withStrideRise` stands the stride's end
+                        on the frame's ground. **Drawn by bones, still ONE
+                        merged mesh and one call**: `FieldLifeBelt` is a
+                        skinned mesh of 91 bones where the shapes carry a rig;
+                        a corner is baked where the still animal has it and
+                        names one bone, and a frame writes each bone's move
+                        (`writeFieldAnimalBones`) and rebuilds nothing. A near
+                        animal is its head-up shape, its head put down by its
+                        neck's bone (held equal to the modelled grazing shape
+                        by `field-life-belt.test.ts`); a far one keeps its
+                        still shape and one bone, so it only steps and turns.
+                        The rig is the file's: each corner's part is the
+                        FOURTH channel of its colour (part ÷ 15) and the near,
+                        head-up nodes carry `extras.rig`
+                        (`process_field_life.py` step 6); no corner, normal or
+                        colour moved. Held still under
+                        `prefers-reduced-motion`; shed with the field life at
+                        rung 2, having no existence outside its belt. ⚠️ The
+                        realistic page holds the clock at nought with `at=`,
+                        so a held screenshot shows them as placed; name
+                        `clock=` beside it for the same frame at another
+                        moment.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming
@@ -2517,16 +2587,24 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         within it at an apex; the cyclists are never moved.
                         Only on a route ride with map data, at a rung that
                         draws people, and never in a lap race, a room, a
-                        Delivery round, beside the pacer or a ghost, or on an
-                        open-world ride (#2916). Drawn by §`ParkedCarBelt` in
+                        Delivery round, beside a ghost, or on an open-world
+                        ride (#2916). #4363: beside the pacer and in a group
+                        ride too — a crossing car is placed by the LEAD rider,
+                        and an oncoming car is hidden before it meets anybody
+                        in its way (`scene.ts` §`outOfTheWay`, latched while in
+                        reach). What a ride remembers between frames — the
+                        cars hidden, what placed each crossing under way
+                        (§`crossingCarsHeld`) — is the caller's
+                        `SceneInput.movingCarMemory`, one a ride in `GameView`,
+                        never module state. Drawn by §`ParkedCarBelt` in
                         its one call, ≤ `MOVING_CARS_MAX` (3), each with its
                         wheels and in a parked car's place, so the belt's worst
                         frame is #3278's; pose by `deliveryCarPose`, baked on
                         the CPU, only the moving cars' range re-uploaded a
                         frame (`realistic-budget.ts`
                         §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
-                        said by `SceneInput.movingCars` (`GameView`: a free ride
-                        or a workout).
+                        said by `SceneInput.movingCars` (`GameView`: a free ride,
+                        a workout, the pacer, a group ride — `groupRide`).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -3065,8 +3143,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         off the carriageway by its own half-width, off the
                         mapped side roads (`people.ts` §`besideSideRoads`), off
                         mapped water, and off a drawn village pavement
-                        (#1620's rule, `people.ts` §`onPavement`). Chunked,
-                        grounded the first time a chunk is in reach, ≤
+                        (#1620's rule, `people.ts` §`onPavement`). ⚠️ Since
+                        #4333 laid on THIS FRAME's drawn ground
+                        (`landform.ts` §`groundHeightsUnder`), not beside
+                        the nearest stretch of the route, which may be a pass
+                        the frame does not draw: a path between two legs rose
+                        100 m into the sky. Chunked, planned the first time a
+                        chunk is in reach, ≤
                         `FOOTWAY_FRAME_TRIANGLES` within `FOOTWAY_DRAW_METRES`
                         of the camera, nearest first; `SceneFrame.footways`,
                         drawn in ONE call by `three-renderer.ts`
@@ -3160,9 +3243,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `scenery-cyclists.test.ts` holds who may import it and
                         `scenery-cyclists-trainer.test.tsx` the trainer's
                         writes on and off. Placed only when `GameView` says
-                        `sceneryCyclists` (a free ride or a workout) AND the
-                        rung draws people, never beside a pacer, ghost, room,
-                        race or Delivery round. Drawn as instances: the
+                        `sceneryCyclists` (a free ride, a workout or the pacer;
+                        a group ride, `groupRide`, only the oncoming ones) AND
+                        the rung draws people, never beside a ghost, room, race
+                        or Delivery round; clear of every drawn rider (#4363).
+                        Drawn as instances: the
                         people's FIRST body (the rider's own build, so the
                         rider's skeleton fits it) seated by
                         `RealisticRiderBelt` §`ridingPose` and baked into
@@ -3260,6 +3345,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`footprint-buildings.ts` rule 3b). `streetRibbon` names
                         no route: #2903's open world draws with it.
                         Lever `-nearby-streets`, page `town=streets`.
+                        ⚠️ **Since #4349 laid on THIS FRAME's drawn ground**
+                        (§`layOnDrawnGround`, in place, a 2.5 cm hold), not
+                        beside the nearest stretch of the route
+                        (§`routeGround`), which may be a pass the frame does
+                        not draw: between the two legs of a doubled-back
+                        descent a street stood up to 270 m off the ground. A
+                        way out (`way-roads.ts`) too; a deck, a stub and the
+                        track keep the heights they were built at. A parked
+                        car, a crossing car and a street name read
+                        §`drawnStreetGround`, the same ground. A vertex with
+                        no ground under it (past the ground's ends, over the
+                        carriageway) carries the nearest drawn ground on,
+                        never its built height (#4355's review).
                         ⚠️ **Since #3106 only the streets near the road are
                         read**: this file and `cross-streets.ts`
                         §`mappedJunctions` skip every segment off the road's

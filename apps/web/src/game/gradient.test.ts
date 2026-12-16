@@ -98,6 +98,20 @@ const HELD_AFTER_LETTING_GO =
 const HELD_AFTER_DISCONNECT =
   'The hills are no longer being sent: this trainer is not connected to this app any more.';
 
+/**
+ * What a rider is told when the control client refuses a gradient unsent
+ * because it does not hold control — #4297. Matched by the error's CODE: the
+ * client's own message for it does not contain `control-not-held`.
+ */
+const CONTROL_NOT_HELD = 'The trainer has not granted control, so the hills are not reaching it.';
+
+/**
+ * The words `fitness-machine-control.ts` §`requireControl` throws with, which
+ * name neither the code nor "Control Not Permitted".
+ */
+const NOT_GRANTED_YET =
+  'this client has not been granted control of the machine; a setpoint written now would be ignored rather than refused';
+
 /** The fault a session reports when its one gradient is refused with `error`. */
 async function faultFor(error: Error): Promise<string> {
   const trainer = recordingTrainer({ reject: error });
@@ -311,7 +325,8 @@ describe('a gradient session drives a trainer from a route', () => {
     // succeeded, so the failure arrives only from `letGo()`.
     const control: GradientTrainer = {
       setSimulationParameters: async () => Promise.resolve(),
-      letGo: async () => Promise.reject(new Error('control-not-held')),
+      // #4297: as the control client throws it — the code, not the words.
+      letGo: async () => Promise.reject(new SensorError('control-not-held', NOT_GRANTED_YET)),
     };
     const session = createGradientSession({ profile: hill(), control });
     session.sample(seconds(0), 500);
@@ -356,7 +371,8 @@ describe('a gradient session drives a trainer from a route', () => {
     const said = new Set<string>();
     for (const error of [
       new Error('control-not-permitted'),
-      new Error('control-not-held'),
+      // #4297: as the control client throws it, by code and not by its words.
+      new SensorError('control-not-held', NOT_GRANTED_YET),
       new Error('timed out'),
       new Error('nonsense'),
       // `ride/controller.ts` §`mustWaitForForget` — the app held it back (#718).
@@ -370,6 +386,7 @@ describe('a gradient session drives a trainer from a route', () => {
       said.add(await faultFor(error));
     }
     expect(said.size).toBe(8);
+    expect(said).toContain(CONTROL_NOT_HELD);
     expect(said).toContain(HELD_BACK);
     expect(said).toContain(HELD_WHILE_LETTING_GO);
     expect(said).toContain(HELD_AFTER_LETTING_GO);
@@ -377,6 +394,24 @@ describe('a gradient session drives a trainer from a route', () => {
     for (const text of said) {
       expect(text).toMatch(/road|hill|gradient/);
     }
+  });
+
+  it('tells a gradient refused unsent for want of control by its code — #4297', async () => {
+    // Once the ride's automatic re-acquires are spent (#4282) this is what
+    // every gradient meets, and the client's message names no code.
+    expect(await faultFor(new SensorError('control-not-held', NOT_GRANTED_YET))).toBe(
+      CONTROL_NOT_HELD,
+    );
+    // The same code from a machine's `0x05` still asks the rider to take
+    // control again: its words are checked first.
+    expect(
+      await faultFor(
+        new SensorError(
+          'control-not-held',
+          'the machine refused op code 0x11 with Control Not Permitted: another app has it',
+        ),
+      ),
+    ).toBe('The trainer stopped accepting the road. Take control again on the Ride screen.');
   });
 
   describe('a gradient the ride controller held back (#724)', () => {

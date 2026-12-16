@@ -123,6 +123,12 @@ export const SEGMENT_HAPPY_CALLS: Readonly<
       reason: 'traffic',
     });
   },
+  listSharedSegmentEfforts: async (world) => {
+    const { token } = await riderWithRide(world);
+    const segmentId = await publish(world, token, definitionFixture('Listed efforts for the spec'));
+    const rider = await riderWithSharedEffort(world, segmentId);
+    return authorised(world, rider.token, 'GET', '/v1/segment-efforts');
+  },
   getSegmentLeaderboard: async (world) => {
     const { token } = await riderWithRide(world);
     const segmentId = await publish(world, token, definitionFixture('Ranked for the spec'));

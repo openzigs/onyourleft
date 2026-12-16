@@ -44,6 +44,7 @@ import {
   placesTile,
   pitchesTile,
   poisTile,
+  signalsTile,
   streetsTile,
   waterLinesTile,
 } from '@onyourleft/map-features/testing';
@@ -194,6 +195,21 @@ async function packedRails(): Promise<Blob> {
   });
 }
 
+/** A corridor's features as the product packs them, holding its decoded traffic signals (#4365). */
+async function packedSignals(): Promise<Blob> {
+  const decoded = decodeTile(signalsTile(), FIXTURE_TILE, FIXTURE_FRAME);
+  if ('reason' in decoded) throw new Error(decoded.reason);
+  expect(decoded.signals.length).toBeGreaterThan(0);
+  return packCorridorFeatures({
+    landUse: [],
+    buildings: [],
+    paths: [],
+    streets: [],
+    places: [],
+    signals: decoded.signals,
+  });
+}
+
 /** A corridor's features as the product packs them, holding its decoded pitches' sports (#2688). */
 async function packedSports(): Promise<Blob> {
   const decoded = decodeTile(pitchesTile(), FIXTURE_TILE, FIXTURE_FRAME);
@@ -239,6 +255,7 @@ const PACKED = {
   'decoded railway lines': packedRails,
   'decoded sports': packedSports,
   'decoded street names': packedStreetNames,
+  'decoded traffic signals': packedSignals,
 } as const;
 
 describe('the account export carries no world corridor — #1545', () => {
@@ -253,6 +270,7 @@ describe('the account export carries no world corridor — #1545', () => {
     ['gpx', 'decoded railway lines'],
     ['fit', 'decoded sports'],
     ['tcx', 'decoded street names'],
+    ['gpx', 'decoded traffic signals'],
   ] as const)(
     'finds no trace of one in any file of a %s export, its features the %s',
     async (format, features) => {

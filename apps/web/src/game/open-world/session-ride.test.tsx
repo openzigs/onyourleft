@@ -63,7 +63,14 @@ vi.mock('../scene', async (importOriginal) => {
   };
 });
 
-const FRAME_MS = 250;
+/**
+ * A second a frame (#1688): the 500 m ride took 3.3 s of a case's 5 s under
+ * coverage at a quarter of a second a frame, and timed out in the nightly
+ * coverage run. The simulation steps 50 ms at a time whatever the frame, and
+ * takes up to 10 s in one frame (`MAXIMUM_STEPS_PER_ADVANCE`), so a second is
+ * the same ride in a quarter of the frames.
+ */
+const FRAME_MS = 1_000;
 
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
@@ -258,7 +265,8 @@ describe('an open-world ride through the game screen — #2896', () => {
       await Promise.resolve();
     });
     await settle();
-    await pump(40);
+    // Ten seconds of ride, as forty frames were at a quarter of a second.
+    await pump(10);
     expect(inputs.length).toBeGreaterThan(0);
     expect(stops).toBe(0);
     await act(async () => {
