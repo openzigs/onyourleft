@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 import { RideView } from '../views/RideView';
 import {
   builtInRideFromQuery,
@@ -76,13 +77,7 @@ async function riding(
     // subject, and the ride's save has its own stub below. A real store paid
     // for every second of a ramp ridden to its end in fake-indexeddb writes:
     // ~1 s here, over 5 s on a loaded CI runner.
-    store: {
-      putRecordingSession: async (record) => Promise.resolve(record.id),
-      appendRecordingChunk: async () => Promise.resolve(0),
-      readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-      recoverRecording: async () => Promise.resolve(undefined),
-      deleteRecordingSession: async () => Promise.resolve(false),
-    },
+    store: noRecordingStore(),
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('protocol'),
     now: () => bench.now,

@@ -35,6 +35,7 @@ import {
 import { athleteId, recordingSessionId } from '@onyourleft/store';
 import { describe, expect, it, vi } from 'vitest';
 
+import { noRecordingStore } from '../testing/no-recording-store';
 import { CONTROLLER_FAILURE_WORDS } from './ControllerPairing';
 import { RECONNECT_BACKOFF_SECONDS, type RideController } from './controller';
 import {
@@ -121,13 +122,7 @@ function openApp(
     },
     {
       transport,
-      store: {
-        putRecordingSession: async (record) => Promise.resolve(record.id),
-        appendRecordingChunk: async () => Promise.resolve(0),
-        readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: async () => Promise.resolve(undefined),
-        deleteRecordingSession: async () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('shell'),
       newSessionId: () => recordingSessionId('shell-ride'),
       now: () => clock,
