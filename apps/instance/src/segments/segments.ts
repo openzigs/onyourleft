@@ -236,11 +236,15 @@ export interface Segments {
     body: Readonly<Record<string, unknown>>,
   ): Promise<Outcome<{ readonly efforts: number }>>;
   /**
-   * #4473: every effort the caller shared, on any segment, and nobody else's —
-   * so a device can take them off without reading a board. Nothing of any
-   * segment but the id the effort was shared under.
+   * #4473: every effort the caller shared, on any segment — or with
+   * `?segmentId=` on that one only — and nobody else's, so a device can take
+   * them off without reading a board. Nothing of any segment but the id the
+   * effort was shared under.
    */
-  sharedEfforts(caller: Caller): Promise<Outcome<{ readonly items: readonly SharedEffortView[] }>>;
+  sharedEfforts(
+    caller: Caller,
+    query: URLSearchParams,
+  ): Promise<Outcome<{ readonly items: readonly SharedEffortView[] }>>;
   /** A board. */
   board(caller: Caller, segmentId: string, query: URLSearchParams): Promise<Outcome<Board>>;
   /** Flag another rider's effort on a segment the caller has an effort on (#69). */
@@ -502,18 +506,24 @@ export function createSegments(options: SegmentsOptions): Segments {
         : refuse('not_found');
     },
 
-    sharedEfforts: async (caller) => ({
-      ok: true,
-      value: {
-        items: (await store.listSharedEfforts(caller.athleteId)).map((effort) => ({
-          segmentId: effort.segmentId,
-          content: effort.contentSha256,
-          startedAt: effort.startedAt,
-          elapsedSeconds: effort.elapsedSeconds,
-          visibility: effort.visibility,
-        })),
-      },
-    }),
+    sharedEfforts: async (caller, query) => {
+      const asked = query.getAll('segmentId');
+      if (asked.length > 1 || (asked[0] !== undefined && !PUBLISHED_SEGMENT_ID.test(asked[0]))) {
+        return invalid('segmentId', 'must be one segment id, given at most once');
+      }
+      return {
+        ok: true,
+        value: {
+          items: (await store.listSharedEfforts(caller.athleteId, asked[0])).map((effort) => ({
+            segmentId: effort.segmentId,
+            content: effort.contentSha256,
+            startedAt: effort.startedAt,
+            elapsedSeconds: effort.elapsedSeconds,
+            visibility: effort.visibility,
+          })),
+        },
+      };
+    },
 
     board: async (caller, segmentId, query) => {
       const scope = oneOf(query, 'scope', BOARD_SCOPES);

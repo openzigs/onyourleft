@@ -13360,7 +13360,7 @@
     "/v1/segment-efforts": {
       "get": {
         "operationId": "listSharedSegmentEfforts",
-        "summary": "Every effort you shared, on any segment, and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.",
+        "summary": "Every effort you shared, on any segment — or, with `?segmentId=`, on that one only — and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.",
         "security": [
           {
             "session": []
@@ -13418,6 +13418,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
           },
           "401": {
             "$ref": "#/components/responses/unauthenticated"

@@ -205,9 +205,9 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     operationId: 'listSharedSegmentEfforts',
     reaches: 'own',
     summary:
-      'Every effort you shared, on any segment, and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.',
+      'Every effort you shared, on any segment — or, with `?segmentId=`, on that one only — and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.',
     ...SESSION,
-    errors: ['unauthenticated'],
+    errors: ['unauthenticated', 'validation_failed'],
     response: {
       contentType: 'application/json',
       schema: object({
@@ -223,7 +223,8 @@ export const SEGMENT_ROUTES: readonly Route[] = [
         },
       }),
     },
-    handle: async (context) => answer(await segmentsOf(context).sharedEfforts(callerOf(context))),
+    handle: async (context) =>
+      answer(await segmentsOf(context).sharedEfforts(callerOf(context), context.url.searchParams)),
   },
   {
     method: 'GET',

@@ -132,6 +132,13 @@ const PERIOD_LABELS: Readonly<Record<BoardPeriod, string>> = {
   'last-30-days': 'The last 30 days',
 };
 
+/**
+ * #4473: a withdrawal that could not read the instance's list of the rider's
+ * shared efforts. No ride was refused: only the rides this device knows were sent.
+ */
+const UNLISTED_SENTENCE =
+  'Your instance’s list of the efforts you shared could not be read, so only the rides on this device were sent: any others there are still shared. Try again later.';
+
 /** What a share or a withdrawal came to, in a sentence. */
 export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'): string {
   const parts = [
@@ -147,9 +154,17 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
       `Your instance did not take ${String(outcome.failed)} ${outcome.failed === 1 ? 'ride' : 'rides'}; nothing about ${outcome.failed === 1 ? 'it' : 'them'} changed there.`,
     );
   }
+  if (outcome.unlisted === true) parts.push(UNLISTED_SENTENCE);
   // #3983: what to do about a ride the hosted sign-up held, after what happened.
   if (outcome.unconfirmed === true) parts.push(ACCOUNT_UNCONFIRMED_TEXT);
   return parts.join(' ');
+}
+
+/** Whether a share or a withdrawal came to all it was asked: anything left over is a warning. */
+export function shareTone(outcome: ShareOutcome): 'success' | 'warning' {
+  return outcome.failed === 0 && outcome.notSynced === 0 && outcome.unlisted !== true
+    ? 'success'
+    : 'warning';
 }
 
 export interface InstanceBoardProps {
@@ -276,7 +291,7 @@ export function InstanceBoard({
           ? await port.share(segment, efforts)
           : await port.withdraw(segment, efforts);
       setSaid({
-        tone: outcome.failed === 0 && outcome.notSynced === 0 ? 'success' : 'warning',
+        tone: shareTone(outcome),
         text: shareSentence(outcome, kind === 'share' ? 'Shared' : 'Withdrew'),
       });
       if (published === undefined) setStanding(await port.standing(segment));

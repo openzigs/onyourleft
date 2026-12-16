@@ -40,17 +40,21 @@ beforeAll(async () => {
 });
 afterAll(() => world.close());
 
-/** A signed-in rider named `name`, with one synced ride. */
-async function rider(name: string): Promise<Rider> {
+/**
+ * A signed-in rider named `name`, with one synced ride: a file of its own, or
+ * the file `sameAs` holds when given (two riders may sync the same bytes).
+ */
+async function rider(name: string, sameAs?: number): Promise<Rider & { readonly file: number }> {
   const device = await testDevice();
   const session = await world.signIn(device, { displayName: name });
   if (session.status !== 200) throw new Error(`sign-in answered ${String(session.status)}`);
   const token = session.body.sessionToken as string;
-  rideSeconds += 1;
-  const bytes = longGpx(rideSeconds);
+  if (sameAs === undefined) rideSeconds += 1;
+  const file = sameAs ?? rideSeconds;
+  const bytes = longGpx(file);
   const record = await signActivityRecord(
     {
-      claims: claimsFor(`own-${String(rideSeconds)}`),
+      claims: claimsFor(`own-${String(file)}`),
       contentHash: await contentHashOf(bytes, sha256Bytes),
     },
     device.signingKey,
@@ -64,6 +68,7 @@ async function rider(name: string): Promise<Rider> {
     token,
     athleteId: session.body.athleteId as string,
     content: (synced.body as { contentSha256: string }).contentSha256,
+    file,
   };
 }
 
@@ -92,8 +97,13 @@ function share(
 }
 
 /** A rider whose ride is public here, with one public effort on `segmentId`. */
-async function onTheBoard(name: string, segmentId: string, elapsedSeconds: number) {
-  const who = await rider(name);
+async function onTheBoard(
+  name: string,
+  segmentId: string,
+  elapsedSeconds: number,
+  sameAs?: number,
+) {
+  const who = await rider(name, sameAs);
   const visible = await world.call('POST', `/v1/sync/records/${who.content}/visibility`, {
     token: who.token,
     body: { visibility: 'public' },
@@ -111,8 +121,8 @@ async function riders(viewer: Rider, segmentId: string): Promise<number[]> {
   return (answer.body as Board).rows.map((row) => row.elapsedSeconds);
 }
 
-async function listed(who: Rider): Promise<readonly SharedEffortView[]> {
-  const answer = await world.call('GET', '/v1/segment-efforts', { token: who.token });
+async function listed(who: Rider, query = ''): Promise<readonly SharedEffortView[]> {
+  const answer = await world.call('GET', `/v1/segment-efforts${query}`, { token: who.token });
   if (answer.status !== 200) throw new Error(JSON.stringify(answer.body));
   return (answer.body as { items: SharedEffortView[] }).items;
 }
@@ -175,11 +185,16 @@ describe('withdrawing one’s own efforts (#4473)', () => {
 
   it('says nothing about the segment: the same answer whether the rider sees it, cannot, or it is not there', async () => {
     const ann = await rider('Ann');
+    const dan = await rider('Dan');
     const hidden = await segmentBy(ann);
-    const seen = await segmentBy(ann);
+    const seen = await segmentBy(dan);
     const bea = await onTheBoard('Bea', hidden, 301);
     expect((await share(bea, seen, [{ elapsedSeconds: 290 }])).status).toBe(200);
     await outOfSight(ann, bea, hidden);
+    // The one Dan published is still one Bea sees.
+    expect((await world.call('GET', `/v1/segments/${seen}`, { token: bea.token })).status).toBe(
+      200,
+    );
 
     const fromHidden = await share(bea, hidden, []);
     const fromSeen = await share(bea, seen, []);
@@ -204,6 +219,23 @@ describe('withdrawing one’s own efforts (#4473)', () => {
     expect(bea.content).not.toBe(cy.content);
     expect(answer.status).toBe(404);
     expect(await riders(ann, segmentId)).toEqual([301, 302]);
+  });
+});
+
+describe('withdrawing from a file another rider also synced (#4473)', () => {
+  it('takes off only the caller’s own efforts: the other rider’s from the same file stay on the board', async () => {
+    const ann = await rider('Ann');
+    const segmentId = await segmentBy(ann);
+    const bea = await onTheBoard('Bea', segmentId, 301);
+    const cy = await onTheBoard('Cy', segmentId, 302, bea.file);
+    expect(cy.content).toBe(bea.content);
+    expect(await riders(ann, segmentId)).toEqual([301, 302]);
+
+    expect((await share(bea, segmentId, [])).status).toBe(200);
+    expect(await riders(ann, segmentId)).toEqual([302]);
+    expect(
+      (await listed(cy, `?segmentId=${segmentId}`)).map((each) => each.elapsedSeconds),
+    ).toEqual([302]);
   });
 });
 
@@ -261,5 +293,51 @@ describe('listing one’s own shared efforts: `GET /v1/segment-efforts` (#4473)'
         visibility: 'public',
       },
     ]);
+  });
+
+  it('with `?segmentId=`, answers that segment’s efforts only, however many the rider shared elsewhere', async () => {
+    const ann = await rider('Ann');
+    const wanted = await segmentBy(ann);
+    const bea = await onTheBoard('Bea', wanted, 301);
+    // Twenty efforts on each of five other segments: a hundred the filter leaves out.
+    for (let other = 0; other < 5; other += 1) {
+      const elsewhere = await segmentBy(ann);
+      const twenty = Array.from({ length: 20 }, (_, index) => ({
+        startedAt: RIDE_STARTED_AT + 60 + index * 100,
+        elapsedSeconds: 200 + index,
+        visibility: 'public',
+      }));
+      const shared = await world.call('POST', `/v1/segments/${elsewhere}/efforts/${bea.content}`, {
+        token: bea.token,
+        body: { efforts: twenty },
+      });
+      expect(shared.status).toBe(200);
+    }
+    expect((await listed(bea)).length).toBe(101);
+
+    expect(await listed(bea, `?segmentId=${wanted}`)).toEqual([
+      {
+        segmentId: wanted,
+        content: bea.content,
+        startedAt: RIDE_STARTED_AT + 60,
+        elapsedSeconds: 301,
+        visibility: 'public',
+      },
+    ]);
+    // Another rider asking for the same segment gets their own, none.
+    const cy = await rider('Cy');
+    expect(await listed(cy, `?segmentId=${wanted}`)).toEqual([]);
+  });
+
+  it('refuses a `segmentId` that cannot name a segment, or one given twice, naming it', async () => {
+    const bea = await rider('Bea');
+    for (const query of [
+      '?segmentId=not-a-segment',
+      `?segmentId=${'a'.repeat(32)}&segmentId=${'b'.repeat(32)}`,
+    ]) {
+      const answer = await world.call('GET', `/v1/segment-efforts${query}`, { token: bea.token });
+      expect(answer.status).toBe(400);
+      expect(JSON.stringify(answer.body)).toContain('segmentId');
+    }
   });
 });

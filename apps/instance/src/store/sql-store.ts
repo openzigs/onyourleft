@@ -3579,8 +3579,12 @@ export interface SqlStore {
   ): Promise<readonly SegmentIntegrityLogEntry[]>;
   /** #68, for the account export: every segment THIS athlete published, oldest first. */
   listSegmentsPublishedBy(athleteId: string): Promise<readonly PublishedSegment[]>;
-  /** #68, for the account export: every effort THIS athlete shared, on any segment. */
-  listSharedEfforts(athleteId: string): Promise<readonly SegmentEffortRow[]>;
+  /**
+   * #68, for the account export: every effort THIS athlete shared, on any
+   * segment — or, with `segmentId` (#4473, `GET /v1/segment-efforts`), on that
+   * one only.
+   */
+  listSharedEfforts(athleteId: string, segmentId?: string): Promise<readonly SegmentEffortRow[]>;
 
   /**
    * Remove every row this athlete owns, the athlete included (#35). Answers
@@ -6631,7 +6635,7 @@ function storeOver(
         ).map(publishedSegmentFrom),
       ),
 
-    listSharedEfforts: (athleteId) =>
+    listSharedEfforts: (athleteId, segmentId) =>
       exclusive(async () =>
         (
           await db
@@ -6639,6 +6643,9 @@ function storeOver(
             .selectAll()
             .select(flaggedColumn)
             .where('athlete_id', '=', athleteId)
+            .$if(segmentId !== undefined, (query) =>
+              query.where('segment_id', '=', segmentId as string),
+            )
             .orderBy('segment_id')
             .orderBy('started_at')
             .orderBy('id')

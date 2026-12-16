@@ -756,7 +756,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   replaceSegmentEfforts: {
     notAScopedRead:
-      'a write; only the caller’s own ride, held in segments/leaderboard.test.ts (#68)',
+      'a write; only the caller’s own ride, held in segments/leaderboard.test.ts (#68), and only the caller’s own efforts from a file another rider also synced, held in segments/own-efforts.test.ts (#4473)',
   },
   listOwnSegmentEfforts: {
     probe: async (store, athleteId) => {
@@ -787,9 +787,19 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     probe: async (store, athleteId) => store.listSegmentsPublishedBy(athleteId),
   },
   // The account export (#35) and, since #4473, `GET /v1/segment-efforts`: the
-  // caller's own shared efforts, which segments/own-efforts.test.ts also holds
-  // through the route with three riders on one segment.
-  listSharedEfforts: { probe: (store, athleteId) => store.listSharedEfforts(athleteId) },
+  // caller's own shared efforts, every one and on each athlete's segment in
+  // turn, which segments/own-efforts.test.ts also holds through the route.
+  listSharedEfforts: {
+    probe: async (store, athleteId) => {
+      const found = [...(await store.listSharedEfforts(athleteId))];
+      for (const owner of ATHLETES) {
+        found.push(
+          ...(await store.listSharedEfforts(athleteId, publishedSegmentFixture(owner).id)),
+        );
+      }
+      return found;
+    },
+  },
   listSegmentBoard: {
     notAScopedRead:
       'cross-athlete by design: a shared board, every row held to the choke point’s rule, a public ride and a public effort, in segments/leaderboard.test.ts with three athletes (#68)',
