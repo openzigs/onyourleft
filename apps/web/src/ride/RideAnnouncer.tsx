@@ -232,6 +232,12 @@ interface Seen {
    * becomes true; a screen that mounts with a workout already running does
    * not say it again (#394's rule). Control lost and got back stands the
    * notice up again, and it is said again: the notice is back on the screen.
+   * ⚠️ Except after #2669's carry-on: a held workout's `resumed` arrives in
+   * the same render as the notice, and its rank-1 "Trainer reconnected,
+   * workout resumed." takes the window; the notice's sentence is dropped, not
+   * held, so nothing more is said after a reconnect. The resumed sentence
+   * stands in for it. Gone again while it waits for the window, it is
+   * withdrawn (the review of `25bc075c1`).
    */
   readonly controlNotice: boolean;
   /**
@@ -584,6 +590,15 @@ export function RideAnnouncer({
       (seen.current.manualReason !== undefined && manualReason === undefined)
     ) {
       announcer.current = withdrawPending(announcer.current, isEasedAnnouncement);
+    }
+    // #3837, the review of `25bc075c1`: the notice gone while its sentence
+    // waited for the window (control lost again, the workout ended or left)
+    // — it is no longer on the screen, so it is not said.
+    if (seen.current.controlNotice && !controlNotice) {
+      announcer.current = withdrawPending(
+        announcer.current,
+        (event) => event.kind === 'workout-control',
+      );
     }
     // #647: the service came up while its sentence waited — it is no longer
     // true, so it is not said.

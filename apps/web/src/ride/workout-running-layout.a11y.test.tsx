@@ -35,6 +35,7 @@ import { accessibleName, auditAccessibility, formatViolations } from '../a11y/au
 import type { RecoverableRide } from '../recording/recovery';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RIDE_ZOOM_LABEL, RideView } from '../views/RideView';
+import { carryOnSentence } from '../workout/carry-on-text';
 import {
   WORKOUT_CONTROL_LABEL,
   WORKOUT_CONTROL_SPOKEN,
@@ -387,6 +388,71 @@ describe('a trainer lost inside the notice’s window is held and said, not drop
       await Promise.resolve();
     });
     expect(region()).toMatch(/^Control lost: The trainer took control back/);
+  });
+});
+
+describe('the notice’s saying after a reconnect and inside the window — review of 25bc075c1', () => {
+  const trainer = ridingSnapshot().trainer;
+  const lostTrainer: TrainerSnapshot = { ...trainer, hasControl: false, lost: 'permission-lost' };
+  const running = ordinary(400, '10 min at 90%');
+  const region = (): string =>
+    document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '<no region>';
+  let now = 100;
+  const panel = (t: TrainerSnapshot, w: RideWorkoutSnapshot | undefined) => (
+    <WorkoutPanel
+      trainer={t}
+      workout={w}
+      onStart={() => undefined}
+      onEnd={() => undefined}
+      announcerClock={() => now}
+    />
+  );
+  async function windowPasses(): Promise<void> {
+    now += 10;
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+    });
+  }
+
+  it('a workout carried on after its trainer came back (#2669): only the resumed sentence is said', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    now = 100;
+    mounted = await mount(panel(trainer, running));
+    now = 110;
+    await mounted.rerender(
+      panel(lostTrainer, { ...running, status: 'paused', carryOn: 'reconnecting' }),
+    );
+    now = 120;
+    await mounted.rerender(panel(lostTrainer, { ...running, status: 'paused', carryOn: 'pedal' }));
+    expect(region()).toBe(carryOnSentence('pedal'));
+    now = 130;
+    await mounted.rerender(panel(trainer, { ...running, carryOn: 'resumed' }));
+    // The notice is back on the screen, and the resumed sentence stands in for
+    // its saying: nothing more is said after a reconnect.
+    expect(region()).toBe(carryOnSentence('resumed'));
+    await windowPasses();
+    expect(region()).toBe(carryOnSentence('resumed'));
+  });
+
+  it('a waiting “Workout in control” is withdrawn when the notice goes inside the window', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    now = 100;
+    mounted = await mount(panel(trainer, running));
+    // t0: control lost, and said.
+    now = 110;
+    await mounted.rerender(panel(lostTrainer, { ...running, status: 'paused' }));
+    expect(region()).toMatch(/^Control lost: /);
+    const lostSaid = region();
+    // t0 + 1: control taken back; the notice's sentence waits for the window.
+    now = 111;
+    await mounted.rerender(panel(trainer, running));
+    expect(region()).toBe(lostSaid);
+    // t0 + 2: Keep riding without the workout — the notice is gone.
+    now = 112;
+    await mounted.rerender(panel(trainer, undefined));
+    await windowPasses();
+    expect(region(), 'said a notice no longer on the screen').toBe(lostSaid);
   });
 });
 
