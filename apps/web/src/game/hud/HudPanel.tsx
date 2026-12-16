@@ -141,6 +141,14 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly recent?:
     { readonly samples: readonly TraceSample[]; readonly written: number } | undefined;
+  /**
+   * The HUD is out of reach — #4362's review: built under the realistic
+   * world's loading screen, which covers it. Inert, it takes no focus and is
+   * out of the accessibility tree, its live regions with it, so a hidden
+   * *Pause* cannot be pressed and nothing is said from under the screen.
+   * Absent, the HUD is the rider's as always.
+   */
+  readonly inert?: boolean | undefined;
   /** Pauses the ride. Large target — see {@link CONTROL_MINIMUM_PIXELS}. */
   readonly onPause: () => void;
   /**

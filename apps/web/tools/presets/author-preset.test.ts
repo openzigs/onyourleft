@@ -16,6 +16,7 @@ import {
   METRES_PER_DEGREE_LATITUDE,
   type Box,
   type CorridorFrame,
+  type DecodedPathFeature,
   type StreetFeature,
   type StreetGrade,
 } from '@onyourleft/map-features';
@@ -24,6 +25,7 @@ import { parsePresetFile } from '../../src/game/presets/preset-file';
 import {
   CIRCUIT_READING,
   geographic,
+  pedestrianWaysOf,
   streetsOf,
   TRUNK_WEIGHT,
   type StreetReading,
@@ -127,6 +129,40 @@ describe('streetsOf, the street reader’s one tile — #4335, D-10.1', () => {
     expect(streetsOf(trunk, BOX, CIRCUIT_READING)).toStrictEqual([]);
   });
 
+  it('rides a pedestrian way only when asked, with its bridge and tunnel as decks — #4343', () => {
+    const way = (kindDetail: string, grade?: StreetGrade): DecodedPathFeature => ({
+      kind: 'path',
+      kindDetail,
+      ...(grade === undefined ? {} : { grade }),
+      line: new Float32Array(STOPS.flatMap((point) => [point.x, point.z])),
+    });
+    const ways = [
+      way('pedestrian', 'bridge'),
+      way('pedestrian', 'tunnel'),
+      way('pedestrian', 'ground'),
+      way('pedestrian'),
+      way('footway', 'ground'),
+      way('sidewalk'),
+    ];
+    const asked = { ...PRESET_READING, pedestrian: true };
+    expect(
+      pedestrianWaysOf(ways, BOX, asked).map((line) => [line.bridge, line.weight]),
+    ).toStrictEqual([
+      [true, 1],
+      [true, 1],
+      [false, 1],
+      [false, 1],
+    ]);
+    // A circuit's reading leaves a tunnel out, as it does a street's.
+    expect(
+      pedestrianWaysOf(ways, BOX, { ...CIRCUIT_READING, pedestrian: true }).map(
+        (line) => line.bridge,
+      ),
+    ).toStrictEqual([true, false, false]);
+    expect(pedestrianWaysOf(ways, BOX, PRESET_READING)).toStrictEqual([]);
+    expect(pedestrianWaysOf(ways, BOX, CIRCUIT_READING)).toStrictEqual([]);
+  });
+
   it('clips a street to the tile', () => {
     const lines = streetsOf(
       [
@@ -181,7 +217,7 @@ describe('drawPreset, the pure middle of main — #4335, D-10.1', () => {
 });
 
 describe('main, with the archive, 3DEP and the data directory stood in — #4335', () => {
-  async function author(): Promise<{
+  async function author(extra: readonly string[] = []): Promise<{
     readonly readings: readonly (StreetReading | undefined)[];
     readonly written: readonly [string, string][];
     readonly printed: string;
@@ -227,6 +263,7 @@ describe('main, with the archive, 3DEP and the data directory stood in — #4335
       '--via',
       argument(STOPS[2] as LocalPoint),
       '--loop',
+      ...extra,
     ];
     expect(await main(argv, io)).toBe(0);
     return { readings, written, printed };
@@ -235,6 +272,12 @@ describe('main, with the archive, 3DEP and the data directory stood in — #4335
   it('reads the streets with the preset’s reading: its tunnels and trunk roads', async () => {
     const { readings } = await author();
     expect(readings).toStrictEqual([PRESET_READING]);
+  });
+
+  it('with --pedestrian, reads pedestrian ways too — #4343', async () => {
+    const { readings, written } = await author(['--pedestrian']);
+    expect(readings).toStrictEqual([{ ...PRESET_READING, pedestrian: true }]);
+    expect(written).toHaveLength(1);
   });
 
   it('with --loop, writes a closed loop through the tunnel, ramped between its portals', async () => {

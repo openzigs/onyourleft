@@ -223,12 +223,13 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
-  type Bone,
+  Bone,
   type DepthModes,
   type Material,
   type Object3D,
-  type SkinnedMesh,
-  type Skeleton,
+  SkinnedMesh,
+  Skeleton,
+  type Sphere,
   type Texture,
 } from 'three';
 // ⚠️ **Both of these ship inside `three@0.185.1` itself** — MIT, zero runtime
@@ -609,6 +610,21 @@ import {
   type RoadSign,
 } from './road-signs';
 import {
+  TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
+  TRAFFIC_LIGHT_BASE,
+  TRAFFIC_LIGHT_BRACKET,
+  TRAFFIC_LIGHT_CAP_METRES,
+  TRAFFIC_LIGHT_FOOTING_METRES,
+  TRAFFIC_LIGHT_HEAD,
+  TRAFFIC_LIGHT_HEAD_DEPTHS,
+  TRAFFIC_LIGHT_LAMP_METRES,
+  TRAFFIC_LIGHT_POLE_METRES,
+  TRAFFIC_LIGHT_TOP_METRES,
+  TRAFFIC_LIGHT_VISOR,
+  TRAFFIC_LIGHTS_PER_FRAME,
+  type SignalPost,
+} from './traffic-lights';
+import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
@@ -664,6 +680,14 @@ import {
   type FieldLife,
   type FieldLifeInView,
 } from './field-life';
+import {
+  FIELD_ANIMAL_BONES,
+  FIELD_ANIMAL_PART_STEPS,
+  fieldAnimalMotion,
+  fieldAnimalRigOf,
+  writeFieldAnimalBones,
+  type FieldAnimalRig,
+} from './field-life-motion';
 import {
   FIELD_LIFE_NODES,
   fieldLifeNodeOf,
@@ -8043,9 +8067,9 @@ interface RealisticWorld {
    */
   readonly deliveryCar?: DeliveryCarGeometry;
   /**
-   * The cows, the sheep and the bale in the fields — #3286, since the owner's
-   * ruling of 2026-11-28 on #3384 Quaternius's Farm Animal Pack's
-   * (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`), every shape by its
+   * The cows, the sheep and the bale in the fields — #3286, since #4387
+   * modelled by the asset pipeline (`realistic-assets.ts`
+   * §`REALISTIC_FIELD_LIFE`), every shape by its
    * node's name. Absent where a loader gave a scene without every shape (a
    * test's), and then no field life is drawn: there is no other shape to
    * draw it as.
@@ -8122,6 +8146,11 @@ export function roadsideGeometryOf(scene: Object3D): RoadsideGeometry | undefine
  * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names, its triangles not
  * indexed, with its colour a corner as linear RGB, by its name; or `undefined`
  * where any one is missing or has no colour.
+ *
+ * Since #4388 a shape whose node carries a rig (`field-life-motion.ts`
+ * §`fieldAnimalRigOf`: the near, head-up animals) is read with it and with
+ * each corner's part, the fourth channel of its colour; a file with neither
+ * gives the shapes alone, and its animals are drawn still.
  */
 export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined {
   const meshes = new Map<string, Mesh>();
@@ -8132,11 +8161,38 @@ export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined 
   });
   const shapes = new Map<string, FieldLifeShape>();
   for (const { name } of FIELD_LIFE_NODES) {
-    const geometry = meshGeometryOf(meshes.get(name));
-    if (geometry === undefined) return undefined;
-    shapes.set(name, geometry);
+    const mesh = meshes.get(name);
+    const geometry = meshGeometryOf(mesh);
+    if (mesh === undefined || geometry === undefined) return undefined;
+    const rig = fieldAnimalRigOf((mesh.userData as Record<string, unknown> | undefined)?.['rig']);
+    const part = rig === undefined ? undefined : fieldLifePartsOf(mesh);
+    shapes.set(
+      name,
+      rig === undefined || part === undefined ? geometry : { ...geometry, rig, part },
+    );
   }
   return shapes;
+}
+
+/**
+ * Each corner's part of one field-life mesh — #4388: the fourth channel of
+ * its colour, in `field-life-motion.ts` §`FIELD_ANIMAL_PART_STEPS`' steps, in
+ * the order {@link meshGeometryOf} copies its corners; or `undefined` where
+ * its colour has no fourth channel or names a part no animal has.
+ */
+function fieldLifePartsOf(mesh: Mesh): Uint8Array | undefined {
+  const colours = mesh.geometry.getAttribute('color');
+  if (colours.itemSize < 4) return undefined;
+  const index = mesh.geometry.index;
+  const count = index === null ? colours.count : index.count;
+  const part = new Uint8Array(count);
+  for (let corner = 0; corner < count; corner += 1) {
+    const vertex = index === null ? corner : index.getX(corner);
+    const each = Math.round(colours.getW(vertex) * FIELD_ANIMAL_PART_STEPS);
+    if (!(each >= 0 && each < FIELD_ANIMAL_BONES)) return undefined;
+    part[corner] = each;
+  }
+  return part;
 }
 
 /**
@@ -12573,6 +12629,420 @@ export class RoadSignBelt {
 }
 
 /**
+ * The traffic lights' colours — #4365, sRGB as written: a galvanised pole, a
+ * dark housing and visors, a black backplate with its yellow reflective
+ * border, the red and amber lenses dark, and the green lens lit, brighter at
+ * its middle. **A fixed look**: no phase ever changes, so nothing a rider
+ * sees suggests stopping (the owner, 2026-12-14: *"I don't want the riders
+ * to obey them"*).
+ */
+export const TRAFFIC_LIGHT_COLOURS = {
+  pole: 0x8b9195,
+  housing: 0x1d2023,
+  visorInside: 0x0b0c0d,
+  backplate: 0x101113,
+  border: 0xe8b90f,
+  red: 0x3a0f0c,
+  amber: 0x3d2c0a,
+  green: 0x00a650,
+  greenCore: 0x14e884,
+} as const;
+
+/** How many sides the pole and its base have: **8**. */
+const SIGNAL_POLE_SIDES = 8;
+/** How many sides a lens has: **12**, round at a kerb's distance. */
+const SIGNAL_LENS_SIDES = 12;
+/** How many strips a visor is bent from: **6**, over the lens's top and sides. */
+const SIGNAL_VISOR_STRIPS = 6;
+
+/**
+ * One traffic light's geometry — #4365, built in code, no file: a signal as
+ * it stands on a US street corner. An eight-sided pole on a cast base, set
+ * into the ground and capped; two brackets holding a three-section head off
+ * its face; a backplate behind the head with a yellow reflective border; and
+ * on the housing's face three round lenses, red over amber over green, each
+ * under a cut-away visor. The green lens is lit
+ * ({@link DECORATION_GLOW_ATTRIBUTE} 1, so the lighting never darkens it);
+ * the red and amber are dark glass. Its `+z` is the way the lenses face.
+ *
+ * **208 triangles**: 56 for the pole (16 the shaft, 32 the base, 8 the cap),
+ * 16 for the brackets, 18 for the backplate, 10 for the housing, 36 for the
+ * lenses and 72 for the visors, which are drawn inside and out. Every
+ * triangle is wound to face the way its normals point.
+ */
+export function signalPostGeometry(): BufferGeometry {
+  type Point = readonly [number, number, number];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colours: number[] = [];
+  const glow: number[] = [];
+  const paint = new Color();
+  /** A triangle, turned if need be so that its face is the side its normals point to. */
+  const triangle = (
+    corners: readonly [Point, Point, Point],
+    facing: readonly [Point, Point, Point],
+    colour: readonly [number, number, number],
+    lit: boolean,
+  ): void => {
+    const [a, b, c] = corners;
+    const wound: Point = [
+      (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+      (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+    ];
+    const mean = [0, 1, 2].map((axis) => facing[0][axis]! + facing[1][axis]! + facing[2][axis]!);
+    const agrees = wound[0] * mean[0]! + wound[1] * mean[1]! + wound[2] * mean[2]! >= 0;
+    for (const index of agrees ? [0, 1, 2] : [0, 2, 1]) {
+      positions.push(...corners[index]!);
+      normals.push(...facing[index]!);
+      paint.set(colour[index]!);
+      colours.push(paint.r, paint.g, paint.b);
+      glow.push(lit ? 1 : 0);
+    }
+  };
+  /** A four-cornered face, its corners in order round it, flat (`facing` one normal) or smooth (one a corner). */
+  const quad = (
+    corners: readonly [Point, Point, Point, Point],
+    facing: Point | readonly [Point, Point, Point, Point],
+    colour: number,
+  ): void => {
+    const at = (index: number): Point =>
+      typeof facing[0] === 'number' ? (facing as Point) : (facing as readonly Point[])[index]!;
+    triangle(
+      [corners[0], corners[1], corners[2]],
+      [at(0), at(1), at(2)],
+      [colour, colour, colour],
+      false,
+    );
+    triangle(
+      [corners[0], corners[2], corners[3]],
+      [at(0), at(2), at(3)],
+      [colour, colour, colour],
+      false,
+    );
+  };
+  /** The named faces of a box. */
+  const box = (
+    [x0, y0, z0]: Point,
+    [x1, y1, z1]: Point,
+    colour: number,
+    faces: readonly ('+x' | '-x' | '+y' | '-y' | '+z' | '-z')[],
+  ): void => {
+    for (const face of faces) {
+      if (face === '+z') {
+        quad(
+          [
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+          ],
+          [0, 0, 1],
+          colour,
+        );
+      } else if (face === '-z') {
+        quad(
+          [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+          ],
+          [0, 0, -1],
+          colour,
+        );
+      } else if (face === '+x') {
+        quad(
+          [
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x1, y1, z0],
+          ],
+          [1, 0, 0],
+          colour,
+        );
+      } else if (face === '-x') {
+        quad(
+          [
+            [x0, y0, z0],
+            [x0, y0, z1],
+            [x0, y1, z1],
+            [x0, y1, z0],
+          ],
+          [-1, 0, 0],
+          colour,
+        );
+      } else if (face === '+y') {
+        quad(
+          [
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x0, y1, z1],
+          ],
+          [0, 1, 0],
+          colour,
+        );
+      } else {
+        quad(
+          [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x0, y0, z1],
+          ],
+          [0, -1, 0],
+          colour,
+        );
+      }
+    }
+  };
+  /** A round, smooth-shaded length of the pole about the `y` axis, from one radius and height to another. */
+  const tube = (lowRadius: number, low: number, highRadius: number, high: number): void => {
+    const lean = (lowRadius - highRadius) / (high - low);
+    const scale = 1 / Math.hypot(1, lean);
+    const out = (angle: number): Point => [
+      Math.cos(angle) * scale,
+      lean * scale,
+      Math.sin(angle) * scale,
+    ];
+    const on = (radius: number, y: number, angle: number): Point => [
+      Math.cos(angle) * radius,
+      y,
+      Math.sin(angle) * radius,
+    ];
+    for (let side = 0; side < SIGNAL_POLE_SIDES; side += 1) {
+      const from = (side / SIGNAL_POLE_SIDES) * Math.PI * 2;
+      const to = ((side + 1) / SIGNAL_POLE_SIDES) * Math.PI * 2;
+      if (highRadius === 0) {
+        // A cap: the sides meet at a point.
+        triangle(
+          [on(lowRadius, low, from), on(lowRadius, low, to), [0, high, 0]],
+          [out(from), out(to), out((from + to) / 2)],
+          [TRAFFIC_LIGHT_COLOURS.pole, TRAFFIC_LIGHT_COLOURS.pole, TRAFFIC_LIGHT_COLOURS.pole],
+          false,
+        );
+      } else {
+        quad(
+          [
+            on(lowRadius, low, from),
+            on(lowRadius, low, to),
+            on(highRadius, high, to),
+            on(highRadius, high, from),
+          ],
+          [out(from), out(to), out(to), out(from)],
+          TRAFFIC_LIGHT_COLOURS.pole,
+        );
+      }
+    }
+  };
+
+  const shaft = TRAFFIC_LIGHT_POLE_METRES / 2;
+  const top = TRAFFIC_LIGHT_TOP_METRES;
+  const base = TRAFFIC_LIGHT_BASE;
+  const capFrom = top - TRAFFIC_LIGHT_CAP_METRES;
+  // The pole: its cast base from the footing, the base's neck, the shaft, and the cap.
+  tube(base.radius, -TRAFFIC_LIGHT_FOOTING_METRES, base.radius, base.shoulder);
+  tube(base.radius, base.shoulder, shaft, base.neck);
+  tube(shaft, base.neck, shaft, capFrom);
+  tube(shaft, capFrom, 0, top);
+
+  const head = TRAFFIC_LIGHT_HEAD;
+  const depths = TRAFFIC_LIGHT_HEAD_DEPTHS;
+  const border = TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES;
+  const half = head.width / 2;
+  // The housing hangs inside the backplate, whose top is the light's top.
+  const headTop = top - border;
+  const headFoot = headTop - head.height;
+  const back = shaft + depths.standoff;
+  const face = back + depths.housing;
+
+  // The brackets: an arm from the pole to the housing's back near its top and its foot.
+  const arm = TRAFFIC_LIGHT_BRACKET.half;
+  for (const y of [headTop - TRAFFIC_LIGHT_BRACKET.inset, headFoot + TRAFFIC_LIGHT_BRACKET.inset]) {
+    box([-arm, y - arm, 0], [arm, y + arm, back], TRAFFIC_LIGHT_COLOURS.pole, [
+      '+x',
+      '-x',
+      '+y',
+      '-y',
+    ]);
+  }
+
+  // The backplate, at the housing's back: its black inner band and its yellow
+  // reflective border on the front, each four mitred strips, and a plain back.
+  const frame = (inner: number, outer: number, colour: number): void => {
+    const corner = (grow: number): readonly [Point, Point, Point, Point] => [
+      [-half - grow, headFoot - grow, back],
+      [half + grow, headFoot - grow, back],
+      [half + grow, headTop + grow, back],
+      [-half - grow, headTop + grow, back],
+    ];
+    const near = corner(inner);
+    const far = corner(outer);
+    for (let side = 0; side < 4; side += 1) {
+      const next = (side + 1) % 4;
+      quad([near[side]!, near[next]!, far[next]!, far[side]!], [0, 0, 1], colour);
+    }
+  };
+  frame(0, border / 2, TRAFFIC_LIGHT_COLOURS.backplate);
+  frame(border / 2, border, TRAFFIC_LIGHT_COLOURS.border);
+  box(
+    [-half - border, headFoot - border, back],
+    [half + border, headTop + border, back],
+    TRAFFIC_LIGHT_COLOURS.backplate,
+    ['-z'],
+  );
+
+  // The housing: every face but its back, which the backplate covers.
+  box([-half, headFoot, back], [half, headTop, face], TRAFFIC_LIGHT_COLOURS.housing, [
+    '+z',
+    '+x',
+    '-x',
+    '+y',
+    '-y',
+  ]);
+
+  // The lenses, a hair proud of the housing's face, and a visor over each:
+  // red at the top, green at the foot.
+  const lens = TRAFFIC_LIGHT_LAMP_METRES / 2;
+  const proud = face + 0.004;
+  const hood = lens + TRAFFIC_LIGHT_VISOR.clearance;
+  const section = head.height / 3;
+  const lamps = [
+    { rim: TRAFFIC_LIGHT_COLOURS.red, core: TRAFFIC_LIGHT_COLOURS.red, lit: false },
+    { rim: TRAFFIC_LIGHT_COLOURS.amber, core: TRAFFIC_LIGHT_COLOURS.amber, lit: false },
+    { rim: TRAFFIC_LIGHT_COLOURS.green, core: TRAFFIC_LIGHT_COLOURS.greenCore, lit: true },
+  ] as const;
+  const forward: Point = [0, 0, 1];
+  lamps.forEach(({ rim, core, lit }, index) => {
+    const y = headTop - section * (index + 0.5);
+    for (let side = 0; side < SIGNAL_LENS_SIDES; side += 1) {
+      const from = (side / SIGNAL_LENS_SIDES) * Math.PI * 2;
+      const to = ((side + 1) / SIGNAL_LENS_SIDES) * Math.PI * 2;
+      triangle(
+        [
+          [0, y, proud],
+          [Math.cos(from) * lens, y + Math.sin(from) * lens, proud],
+          [Math.cos(to) * lens, y + Math.sin(to) * lens, proud],
+        ],
+        [forward, forward, forward],
+        [core, rim, rim],
+        lit,
+      );
+    }
+    // The visor: bent over the lens from below one side to below the other,
+    // longest over the top and cut away toward its ends; drawn outside and in.
+    const sweepFrom = -Math.PI / 6;
+    const sweep = (Math.PI * 4) / 3;
+    const reach = (angle: number): number =>
+      face +
+      depths.visor *
+        (TRAFFIC_LIGHT_VISOR.least +
+          (1 - TRAFFIC_LIGHT_VISOR.least) * Math.max(0, Math.sin(angle)));
+    const out = (angle: number): Point => [Math.cos(angle), Math.sin(angle), 0];
+    const inward = (angle: number): Point => [-Math.cos(angle), -Math.sin(angle), 0];
+    const on = (angle: number, z: number): Point => [
+      Math.cos(angle) * hood,
+      y + Math.sin(angle) * hood,
+      z,
+    ];
+    for (let strip = 0; strip < SIGNAL_VISOR_STRIPS; strip += 1) {
+      const from = sweepFrom + (strip / SIGNAL_VISOR_STRIPS) * sweep;
+      const to = sweepFrom + ((strip + 1) / SIGNAL_VISOR_STRIPS) * sweep;
+      const corners = [
+        on(from, face),
+        on(to, face),
+        on(to, reach(to)),
+        on(from, reach(from)),
+      ] as const;
+      quad(corners, [out(from), out(to), out(to), out(from)], TRAFFIC_LIGHT_COLOURS.housing);
+      quad(
+        corners,
+        [inward(from), inward(to), inward(to), inward(from)],
+        TRAFFIC_LIGHT_COLOURS.visorInside,
+      );
+    }
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
+  geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
+  geometry.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
+  geometry.setAttribute(DECORATION_GLOW_ATTRIBUTE, new BufferAttribute(Float32Array.from(glow), 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * The traffic lights in reach — #4365 (`traffic-lights.ts`): every light one
+ * instance of {@link signalPostGeometry}, in **one draw call** however many
+ * there are, and none at all where a frame carries no light: the mesh is
+ * hidden when its count is nought, which is every frame of a ride past no
+ * mapped signal.
+ *
+ * ⚠️ **The realistic world's alone, and an optional belt**: the view hands it
+ * the frame's lights only on a rung whose `scenery.signalPosts` is on
+ * (`quality.ts` §`SCENERY_STOPS_AT`), and none otherwise. Built in code: no
+ * texture and no file, the paint in its vertex colours and the green lamp's
+ * glow in {@link DECORATION_GLOW_ATTRIBUTE}, the decorations' own material
+ * rule. Nothing here changes from frame to frame but where the lights stand:
+ * the lamps are lit as they were built.
+ */
+export class SignalPostBelt {
+  readonly #mesh: InstancedMesh;
+  readonly #matrix = new Matrix4();
+
+  constructor() {
+    const material = withAtmosphere(
+      withDecorationGlow(
+        constructed(
+          new MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.6,
+            metalness: 0,
+            vertexColors: true,
+          }),
+        ),
+      ),
+    );
+    this.#mesh = new InstancedMesh(signalPostGeometry(), material, TRAFFIC_LIGHTS_PER_FRAME);
+    this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.#mesh.count = 0;
+    this.#mesh.frustumCulled = false;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** The mesh. For the jsdom suite and the browser gate's counts. */
+  get mesh(): InstancedMesh {
+    return this.#mesh;
+  }
+
+  /** This frame's lights, at most {@link TRAFFIC_LIGHTS_PER_FRAME}; none, or `undefined`, hides the mesh. */
+  update(lights: readonly SignalPost[] | undefined): void {
+    let count = 0;
+    for (const light of lights ?? []) {
+      if (count >= TRAFFIC_LIGHTS_PER_FRAME) break;
+      this.#matrix.makeRotationY(light.rotation).setPosition(light.x, light.y, light.z);
+      this.#mesh.setMatrixAt(count, this.#matrix);
+      count += 1;
+    }
+    this.#mesh.count = count;
+    this.#mesh.instanceMatrix.needsUpdate = count > 0;
+    this.#mesh.visible = count > 0;
+  }
+
+  dispose(): void {
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
+    this.#mesh.dispose();
+  }
+}
+
+/**
  * Every village street in view, kerbs and pavements — #1535 (`streets.ts`) —
  * and since #1564 the path from the pavement to each front door.
  * **One mesh and one draw call** however many villages are in view, and none
@@ -12748,6 +13218,23 @@ function pavementGeometry(
 }
 
 /**
+ * Whether every point of `positions` (`x, y, z` a point) lies within `sphere`
+ * — #4355's review: a null sphere holds nothing.
+ */
+function withinSphere(sphere: Sphere | null, positions: Float32Array): boolean {
+  if (sphere === null) return false;
+  const { center, radius } = sphere;
+  const most = radius * radius;
+  for (let at = 0; at + 2 < positions.length; at += 3) {
+    const dx = (positions[at] as number) - center.x;
+    const dy = (positions[at + 1] as number) - center.y;
+    const dz = (positions[at + 2] as number) - center.z;
+    if (dx * dx + dy * dy + dz * dz > most) return false;
+  }
+  return true;
+}
+
+/**
  * Every cross street in view — #1565 (`cross-streets.ts`): the side roads a
  * short way off the route at each junction, and their give-way lines — and
  * since #2699 each overpass's road (`overpasses.ts`), its deck's top and its
@@ -12764,12 +13251,17 @@ function pavementGeometry(
  *
  * Rebuilt only when the SET of side roads changes, as {@link PavementBelt}
  * is: `cross-streets.ts` hands every frame the same objects for the same
- * junctions.
+ * junctions. #4349: a side street laid on the frame's ground has its
+ * positions rewritten in place when the ground under it moves
+ * (`nearby-streets.ts` §`layOnDrawnGround`), its mesh's `revision` raised;
+ * the belt then copies those positions alone into its buffer.
  */
 export class SideRoadBelt {
   readonly #mesh: Mesh;
   /** The side roads the mesh holds, in the order it holds them. */
   #held: readonly SideRoad[] = [];
+  /** Each held side road's mesh `revision` as the buffers carry it (#4349). */
+  #revisions: number[] = [];
   /** Whether the browser gate has turned the side roads off — its control. */
   #switchedOn = true;
 
@@ -12802,11 +13294,45 @@ export class SideRoadBelt {
     const drawn = this.#switchedOn ? roads : NO_SIDE_ROADS;
     if (!sameSideRoads(drawn, this.#held)) {
       this.#held = drawn;
+      this.#revisions = drawn.map((road) => road.mesh.revision ?? 0);
       const geometry = sideRoadGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4349: the same side roads, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = drawn.length > 0;
+  }
+
+  /**
+   * Copies the positions of each of `drawn` whose mesh's revision moved into
+   * the mesh's buffer — #4355's review: and uploads those ranges alone, and
+   * recomputes the bounding sphere only when a rewritten vertex has left it.
+   * A sphere that is too big only culls less, so one that still holds every
+   * vertex is left as it is.
+   */
+  #rewriteHeights(drawn: readonly SideRoad[]): void {
+    const geometry = this.#mesh.geometry;
+    let attribute: BufferAttribute | undefined;
+    let outside = false;
+    let at = 0;
+    drawn.forEach((road, index) => {
+      const revision = road.mesh.revision ?? 0;
+      const positions = road.mesh.positions;
+      if (revision !== this.#revisions[index]) {
+        attribute ??= geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(positions, at);
+        attribute.addUpdateRange(at, positions.length);
+        this.#revisions[index] = revision;
+        outside ||= !withinSphere(geometry.boundingSphere, positions);
+      }
+      at += positions.length;
+    });
+    if (attribute !== undefined) {
+      attribute.needsUpdate = true;
+      if (outside) geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {
@@ -13042,6 +13568,8 @@ export class FootwayBelt {
   readonly #material: Material;
   /** The pieces the mesh holds, in the order it holds them. */
   #held: readonly FootwayPiece[] = [];
+  /** Each held piece's `revision` as the mesh's buffers carry it (#4333). */
+  #revisions: number[] = [];
   #shown = true;
 
   constructor() {
@@ -13080,11 +13608,61 @@ export class FootwayBelt {
     const drawn = this.#shown ? pieces : NO_FOOTWAYS;
     if (!(drawn.length === this.#held.length && drawn.every((p, i) => p === this.#held[i]))) {
       this.#held = drawn;
+      this.#revisions = drawn.map((piece) => piece.revision);
       const geometry = footwayGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4333: the same pieces, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = this.#shown && drawn.length > 0;
+  }
+
+  /**
+   * Copies the positions of each of `drawn` whose revision moved into the
+   * mesh's buffer, and uploads only those runs of it (one range for each run
+   * of neighbouring rewritten pieces), not the whole buffer.
+   */
+  #rewriteHeights(drawn: readonly FootwayPiece[]): void {
+    let attribute: BufferAttribute | undefined;
+    let at = 0;
+    let runFrom = -1;
+    const closeRun = (end: number): void => {
+      if (runFrom >= 0) attribute?.addUpdateRange(runFrom, end - runFrom);
+      runFrom = -1;
+    };
+    drawn.forEach((piece, index) => {
+      const length = piece.positions.length;
+      if (piece.revision !== this.#revisions[index]) {
+        attribute ??= this.#mesh.geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(piece.positions, at);
+        this.#revisions[index] = piece.revision;
+        if (runFrom < 0) runFrom = at;
+      } else {
+        closeRun(at);
+      }
+      at += length;
+    });
+    closeRun(at);
+    if (attribute !== undefined) {
+      // three.js clears the ranges once it uploads them. A belt not drawn for
+      // a while (culled) is not uploaded, so its ranges would pile up frame
+      // after frame: past one a piece, they become the one range that covers them.
+      const ranges = attribute.updateRanges;
+      if (ranges.length > drawn.length) {
+        let start = Infinity;
+        let end = 0;
+        for (const range of ranges) {
+          start = Math.min(start, range.start);
+          end = Math.max(end, range.start + range.count);
+        }
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(start, end - start);
+      }
+      attribute.needsUpdate = true;
+      this.#mesh.geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {
@@ -16806,13 +17384,40 @@ function rainShape(): BufferGeometry {
   return geometry;
 }
 
-/** Whether the rider asked for reduced motion: no falling rain is drawn for them (#2366). */
+/**
+ * The one list {@link prefersReducedMotion} reads, and the `matchMedia` it
+ * was asked of: asked again only if the page's `matchMedia` is another
+ * function (a suite's stub). `null` where asking threw.
+ *
+ * ⚠️ Kept for the whole module and keyed on the function's identity alone, as
+ * `hud/panel-tabs.ts` keys its own: a stub must be a NEW function to be asked
+ * again. The same `vi.fn` stubbed twice with another answer is not asked the
+ * second time, and the first list is read.
+ */
+let reducedMotion:
+  { readonly of: typeof globalThis.matchMedia; readonly list: MediaQueryList | null } | undefined;
+
+/**
+ * Whether the rider asked for reduced motion: no falling rain is drawn for
+ * them (#2366), and since #4388 the field animals stand as they were placed.
+ *
+ * Asked on every frame, so `matchMedia` is called ONCE and its list kept: a
+ * `MediaQueryList`'s `matches` is live, so a rider who changes the setting
+ * mid-ride is still heard on the next frame, with no list made a frame.
+ */
 function prefersReducedMotion(): boolean {
-  try {
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
+  const ask = globalThis.matchMedia;
+  if (typeof ask !== 'function') return false;
+  if (reducedMotion?.of !== ask) {
+    let list: MediaQueryList | null = null;
+    try {
+      list = ask.call(globalThis, '(prefers-reduced-motion: reduce)');
+    } catch {
+      // No answer: motion as drawn.
+    }
+    reducedMotion = { of: ask, list };
   }
+  return reducedMotion.list?.matches === true;
 }
 
 /**
@@ -20412,6 +21017,31 @@ export interface FieldLifeStats {
   readonly triangles: number;
   /** How many times the one mesh has been rebuilt. */
   readonly rebuilds: number;
+  /** How many of the near animals are drawn through their parts' bones, so move — #4388. */
+  readonly rigged: number;
+  /**
+   * The second of the ride's clock its animals were last moved to — #4388;
+   * absent while none has bones, and while they are held still for a rider
+   * who asked for reduced motion.
+   */
+  readonly clock?: number;
+}
+
+/**
+ * How many bones the field life's one mesh has — #4388: the first, which
+ * never moves, for the bales; a part's each for the animals at their near
+ * level; and one each for every animal a frame can carry, which the far ones
+ * step and turn by.
+ */
+export const FIELD_LIFE_BONES = 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES + FIELD_ANIMALS_MAX;
+
+/** One animal the belt moves: its piece, its rig where it is drawn by its parts, and its first bone. */
+interface MovedAnimal {
+  readonly piece: FieldLife;
+  /** The piece with no hash to move by: how it is held still, made once a rebuild and not a frame. */
+  readonly held: FieldLife;
+  readonly rig: FieldAnimalRig | undefined;
+  readonly bone: number;
 }
 
 /**
@@ -20419,12 +21049,41 @@ export interface FieldLifeStats {
  * mesh and ONE draw call of its own**, and none on a frame that carries no
  * piece. Merged rather than instanced for {@link ParkedCarBelt}'s reason: a
  * cow, a sheep and a bale at two levels and three poses are many shapes, and
- * an instanced draw is one. Nothing moves, so each piece's place, heading and
+ * an instanced draw is one. Each piece's place, heading and
  * colours are baked into the mesh's corners, and the mesh is rebuilt only when
  * the frame's pieces are not the last frame's — `scene.ts` hands the same list
  * until the road ahead of the rider enters another
  * `field-life.ts` §`FIELD_LIFE_CELL_METRES` cell — or the season says the bales
  * have come or gone.
+ *
+ * ⚠️ **Since #4388 the animals MOVE, and the mesh is still baked and still one
+ * call**: where the shapes carry a rig the one mesh is a skinned mesh of
+ * {@link FIELD_LIFE_BONES} bones. A corner is baked where the STILL animal
+ * has it and names one bone, its part's; each frame writes each bone the move
+ * `field-life-motion.ts` §`writeFieldAnimalBones` gives for the ride's clock,
+ * and three's own skinning draws it. So a frame that moves every animal
+ * rebuilds nothing and uploads one small table. A near animal is its
+ * head-up shape, its head put down by its neck's bone; a far animal keeps its
+ * still shape and one bone, so it only steps and turns. Under
+ * `prefers-reduced-motion` every animal is held as it was placed. A file with
+ * no rig (a test's) gives a plain mesh and still animals, as before #4388.
+ *
+ * ⚠️ **The skinning assumes the mesh sits at the scene's ROOT, unmoved**: its
+ * corners and its bones' moves are both in the corridor's metres, the
+ * skeleton is bound with the identity, and each frame writes the bones'
+ * `matrixWorld` directly. That holds because {@link addTo} adds the mesh
+ * straight to the scene. Parent it under anything with a transform of its
+ * own, or move the mesh, and every animal is moved twice, with nothing here
+ * to say so.
+ *
+ * ⚠️ **Built with its attributes, before it has a piece**: three keys a
+ * program on whether the geometry has normals and a position
+ * (`WebGLPrograms.getParameters`), and on the mesh being skinned. So the
+ * belt's empty mesh already carries every attribute a rebuild gives it, and
+ * the view builds the belt on the first frame of a rung that draws field
+ * life rather than the first that carries a piece: `ThreeGameView.prepare`'s
+ * `compile` then links the one skinned program this mesh is ever drawn with,
+ * and no herd's first frame compiles it mid-ride.
  *
  * ⚠️ **The season is this belt's, not the scene's**: the bales are drawn only
  * while `field-life.ts` §`balesInSeason` says so of the season the view was
@@ -20432,10 +21091,10 @@ export interface FieldLifeStats {
  * bale and an autumn ride the same fields baled.
  *
  * Its shapes are the field life's GLB's (`realistic-assets.ts`
- * §`REALISTIC_FIELD_LIFE`, read by {@link fieldLifeShapesOf}): Quaternius's
- * cow and sheep since the owner's ruling of 2026-11-28 on #3384, where they
- * were boxes built in code. So the belt is built only once the realistic
- * world has loaded them.
+ * §`REALISTIC_FIELD_LIFE`, read by {@link fieldLifeShapesOf}): a cow and a
+ * sheep the asset pipeline models since #4387 (Quaternius's from #3384, and
+ * boxes built in code before that). So the belt is built only once the
+ * realistic world has loaded them.
  *
  * Held to `realistic-budget.ts` §`REALISTIC_FIELD_LIFE_TRIANGLES` and
  * §`REALISTIC_FIELD_LIFE_DRAW_CALLS`. No texture, no shadow caster, nothing
@@ -20443,6 +21102,13 @@ export interface FieldLifeStats {
  */
 export class FieldLifeBelt {
   readonly #mesh: Mesh;
+  /** The skinned mesh's bones, a part's each; none where the shapes carry no rig. */
+  readonly #bones: readonly Bone[];
+  readonly #boneScratch = new Float64Array(FIELD_ANIMAL_BONES * 16);
+  /** The animals of the last rebuild that have bones. */
+  #moved: readonly MovedAnimal[] = [];
+  /** @see FieldLifeStats.clock */
+  #clock: number | undefined;
   readonly #shapes: FieldLifeShapes;
   readonly #matrix = new Matrix4();
   readonly #turn = new Quaternion();
@@ -20452,23 +21118,38 @@ export class FieldLifeBelt {
   readonly #corner = new Vector3();
   #held: readonly FieldLife[] | undefined;
   #heldBales = false;
-  #stats: FieldLifeStats = { animals: 0, near: 0, bales: 0, triangles: 0, rebuilds: 0 };
+  #stats: FieldLifeStats = {
+    animals: 0,
+    near: 0,
+    bales: 0,
+    triangles: 0,
+    rebuilds: 0,
+    rigged: 0,
+  };
 
   constructor(shapes: FieldLifeShapes) {
     this.#shapes = shapes;
-    this.#mesh = new Mesh(
-      new BufferGeometry(),
-      withAtmosphere(
-        constructed(
-          new MeshStandardMaterial({
-            color: 0xffffff,
-            roughness: 0.9,
-            metalness: 0,
-            vertexColors: true,
-          }),
-        ),
+    const material = withAtmosphere(
+      constructed(
+        new MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.9,
+          metalness: 0,
+          vertexColors: true,
+        }),
       ),
     );
+    // #4388: bones only where a shape can be moved by them.
+    if ([...shapes.values()].some((shape) => shape.rig !== undefined)) {
+      this.#bones = Array.from({ length: FIELD_LIFE_BONES }, () => new Bone());
+      const skinned = new SkinnedMesh(fieldLifeGeometry(0, true), material);
+      // The corners are baked in the corridor's metres, and so are the bones' moves.
+      skinned.bind(new Skeleton([...this.#bones]), new Matrix4());
+      this.#mesh = skinned;
+    } else {
+      this.#bones = [];
+      this.#mesh = new Mesh(fieldLifeGeometry(0, false), material);
+    }
     // Spread over the fields: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
     this.#mesh.visible = false;
@@ -20485,15 +21166,24 @@ export class FieldLifeBelt {
 
   /** What the last frame drew. */
   get stats(): FieldLifeStats {
-    return this.#stats;
+    return this.#clock === undefined ? this.#stats : { ...this.#stats, clock: this.#clock };
   }
 
   /**
    * This frame's field life in `season`: the mesh is rebuilt only when the
    * pieces are not the last frame's or the bales come into or go out of
-   * season; none hides it.
+   * season; none hides it. Since #4388 its animals are held as
+   * `field-life-motion.ts` has them at `seconds` on the ride's clock, or as
+   * they were placed where `still`: by default where the rider asked for
+   * reduced motion, which the belt reads itself as the delivery belt does
+   * for its rain (#2366).
    */
-  update(view: FieldLifeInView | undefined, season: Season): void {
+  update(
+    view: FieldLifeInView | undefined,
+    season: Season,
+    seconds = 0,
+    still = prefersReducedMotion(),
+  ): void {
     const pieces = view?.pieces ?? NO_FIELD_PIECES;
     const bales = balesInSeason(season);
     if (pieces !== this.#held || bales !== this.#heldBales) {
@@ -20502,34 +21192,105 @@ export class FieldLifeBelt {
       this.#rebuild(pieces, bales);
     }
     this.#mesh.visible = this.#stats.triangles > 0;
+    if (this.#mesh.visible) this.#pose(seconds, still);
+  }
+
+  /**
+   * Writes every moved animal's bones for `seconds`, or as it was placed
+   * where `still`. Run on every frame the mesh is drawn, still or not: a
+   * rebuild leaves the bones unwritten, and a rider may ask for reduced
+   * motion, or stop asking, mid-ride.
+   */
+  #pose(seconds: number, still: boolean): void {
+    this.#clock = still || this.#moved.length === 0 ? undefined : seconds;
+    const scratch = this.#boneScratch;
+    for (const { piece, held, rig, bone } of this.#moved) {
+      // Held still, an animal has no hash to move by: it stands as it was placed.
+      const motion = fieldAnimalMotion(seconds, still ? held : piece);
+      writeFieldAnimalBones(scratch, 0, piece, motion, rig);
+      const parts = rig === undefined ? 1 : FIELD_ANIMAL_BONES;
+      for (let part = 0; part < parts; part += 1) {
+        (this.#bones[bone + part] as Bone).matrixWorld.fromArray(scratch, part * 16);
+      }
+    }
+  }
+
+  /**
+   * Where the belt draws every corner of its mesh now, bones and all, three
+   * numbers a corner, by three's own twin of its skinning shader.
+   *
+   * @test-facing `field-life-belt.test.ts` reads the moving animals back by it
+   */
+  drawnCorners(): Float32Array {
+    if (this.#mesh instanceof SkinnedMesh) this.#mesh.skeleton.update();
+    const corners = this.#mesh.geometry.getAttribute('position')?.count ?? 0;
+    const out = new Float32Array(corners * 3);
+    for (let corner = 0; corner < corners; corner += 1) {
+      this.#mesh.getVertexPosition(corner, this.#corner).toArray(out, corner * 3);
+    }
+    return out;
   }
 
   #rebuild(pieces: readonly FieldLife[], bales: boolean): void {
     let animals = 0;
     let nearLeft = FIELD_ANIMALS_NEAR_MAX;
     let baleCount = 0;
-    const drawn: { readonly piece: FieldLife; readonly shape: FieldLifeShape }[] = [];
+    const drawn: {
+      readonly piece: FieldLife;
+      readonly shape: FieldLifeShape;
+      /** Its first bone: nought, which never moves, for a bale and where there are no bones. */
+      readonly bone: number;
+      readonly rigged: boolean;
+    }[] = [];
+    const boned = this.#bones.length > 0;
+    const moved: MovedAnimal[] = [];
+    let rigged = 0;
     for (const piece of pieces) {
       if (piece.kind === 'bale') {
         if (!bales || baleCount >= FIELD_BALES_MAX) continue;
         baleCount += 1;
-        drawn.push({ piece, shape: fieldLifeShapeOf(this.#shapes, piece) });
+        drawn.push({ piece, shape: fieldLifeShapeOf(this.#shapes, piece), bone: 0, rigged: false });
         continue;
       }
       if (animals >= FIELD_ANIMALS_MAX) continue;
-      animals += 1;
       // No animal past the near cap is drawn at its near level, whatever the list says.
       const near = piece.level === 'near' && nearLeft > 0;
       if (near) nearLeft -= 1;
       const shown = near || piece.level === 'far' ? piece : { ...piece, level: 'far' as const };
-      drawn.push({ piece: shown, shape: fieldLifeShapeOf(this.#shapes, shown) });
+      // #4388: a near animal is drawn by its parts' bones where its head-up
+      // shape has a rig: that shape, its head put down by its neck's bone.
+      const rest =
+        boned && near ? fieldLifeShapeOf(this.#shapes, { ...shown, pose: 'head-up' }) : undefined;
+      if (rest?.rig !== undefined && rest.part !== undefined) {
+        const bone = 1 + rigged * FIELD_ANIMAL_BONES;
+        rigged += 1;
+        moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: rest.rig, bone });
+        drawn.push({ piece: shown, shape: rest, bone, rigged: true });
+      } else {
+        const bone = boned ? 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES + animals : 0;
+        if (boned) {
+          moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: undefined, bone });
+        }
+        drawn.push({
+          piece: shown,
+          shape: fieldLifeShapeOf(this.#shapes, shown),
+          bone,
+          rigged: false,
+        });
+      }
+      animals += 1;
     }
+    this.#moved = moved;
     const corners = drawn.reduce((sum, each) => sum + each.shape.triangles * 3, 0);
-    const position = new Float32Array(corners * 3);
-    const normal = new Float32Array(corners * 3);
-    const colour = new Float32Array(corners * 3);
+    const geometry = fieldLifeGeometry(corners, boned);
+    const position = geometry.getAttribute('position').array as Float32Array;
+    const normal = geometry.getAttribute('normal').array as Float32Array;
+    const colour = geometry.getAttribute('color').array as Float32Array;
+    // #4388: each corner's one bone, whole.
+    const skinIndex = geometry.getAttribute('skinIndex')?.array as Uint16Array | undefined;
+    const skinWeight = geometry.getAttribute('skinWeight')?.array as Float32Array | undefined;
     let at = 0;
-    for (const { piece, shape } of drawn) {
+    for (const { piece, shape, bone, rigged: byParts } of drawn) {
       this.#turn.setFromAxisAngle(this.#up, piece.heading);
       this.#matrix.compose(this.#at.set(piece.x, piece.y, piece.z), this.#turn, this.#one);
       for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
@@ -20542,15 +21303,15 @@ export class FieldLifeBelt {
           .fromArray(shape.normal, corner * 3)
           .applyQuaternion(this.#turn)
           .toArray(normal, to);
+        if (skinIndex !== undefined && skinWeight !== undefined) {
+          skinIndex[(at + corner) * 4] = bone + (byParts ? (shape.part?.[corner] ?? 0) : 0);
+          skinWeight[(at + corner) * 4] = 1;
+        }
       }
       // The pack's colours, linear, a corner at a time.
       colour.set(shape.colour, at * 3);
       at += shape.triangles * 3;
     }
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('color', new BufferAttribute(colour, 3));
     this.#mesh.geometry.dispose();
     this.#mesh.geometry = geometry;
     this.#stats = {
@@ -20559,13 +21320,63 @@ export class FieldLifeBelt {
       bales: baleCount,
       triangles: corners / 3,
       rebuilds: this.#stats.rebuilds + 1,
+      rigged,
     };
   }
 
   dispose(): void {
     this.#mesh.geometry.dispose();
     (this.#mesh.material as Material).dispose();
+    if (this.#mesh instanceof SkinnedMesh) this.#mesh.skeleton.dispose();
   }
+}
+
+/**
+ * The field life's mesh's geometry for `corners` corners, nothing written:
+ * the SAME attributes whether it has any corner or none, which is what lets
+ * the empty belt's program be the full one's (@see FieldLifeBelt), and a
+ * bone and its weight a corner where the mesh is `boned` — #4388.
+ */
+function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(corners * 3), 3));
+  if (boned) {
+    geometry.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(corners * 4), 4));
+    geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(corners * 4), 4));
+  }
+  return geometry;
+}
+
+/**
+ * The belt a view draws its field life with, added to `scene`, or `undefined`
+ * where there is none to build yet: the realistic world's shapes have not
+ * loaded, or the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whether or not the frame carries field life, and whatever the
+ * rung** — PR #4406's reviews. `ThreeGameView.prepare` compiles what is in the
+ * scene when it runs, and the belt's program is a skinned one of its own.
+ * Built on the first frame WITH a piece, that program was compiled on the
+ * frame the first herd came into reach, mid-ride; built on the first frame
+ * of a rung that draws field life, it was still compiled mid-ride where the
+ * quality ladder stepped UP to such a rung, and where the ride was prepared
+ * before it had a corridor. An empty belt is one hidden mesh: it is drawn
+ * nothing and written nothing until a frame hands it a piece.
+ *
+ * Exported for `field-life-belt.test.ts`, which holds this condition: no
+ * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
+ * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
+ */
+export function fieldLifeBeltFor(
+  scene: Scene,
+  shapes: FieldLifeShapes | undefined,
+  realistic: boolean,
+): FieldLifeBelt | undefined {
+  if (shapes === undefined || !realistic) return undefined;
+  const belt = new FieldLifeBelt(shapes);
+  belt.addTo(scene);
+  return belt;
 }
 
 /** No field life: a frame that carries none. @see FieldLifeBelt.update */
@@ -30780,7 +31591,8 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
 
 /**
  * What a view's field life's belt drew on its last frame — #3286, for the
- * browser gate's counts. `undefined` before a realistic frame carried a piece.
+ * browser gate's counts. `undefined` before a realistic frame; all noughts
+ * until one carries a piece on a rung that draws field life.
  *
  * @test-facing read by `realistic-harness.ts`; the product reads the stats nowhere
  */
@@ -30951,6 +31763,19 @@ export function decorationBeltOf(view: GameView): DecorationBelt | undefined {
  */
 export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
   return view instanceof ThreeGameView ? view.roadSignMesh : undefined;
+}
+
+/**
+ * The traffic lights' mesh — #4365 (`traffic-lights.ts`) — or `undefined`
+ * before a realistic frame has carried a light, or where the view draws no
+ * world in three.
+ *
+ * @test-facing read by `realistic-textures.test.ts` §"the traffic lights",
+ * which drives the view a frame at a time, on two rungs, and reads back what
+ * it drew; the view draws the belt itself in `render`
+ */
+export function signalPostMeshOf(view: GameView): InstancedMesh | undefined {
+  return view instanceof ThreeGameView ? view.signalPostMesh : undefined;
 }
 
 /**
@@ -31593,6 +32418,8 @@ class ThreeGameView implements GameView {
   #parkedCars: ParkedCarBelt | undefined;
   /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
   #fieldLife: FieldLifeBelt | undefined;
+  /** #4365: the traffic lights' belt, built on the first realistic frame that carries a light. */
+  #signalPosts: SignalPostBelt | undefined;
   /** #3052: the open world's street names, once a frame has carried one. */
   #streetNames: StreetNameBelt | undefined;
   /**
@@ -31845,6 +32672,14 @@ class ThreeGameView implements GameView {
       this.#drawing === 'realistic' && this.#quality.scenery.fieldLife
         ? frame.fieldLife
         : undefined,
+      frame.water.seconds,
+    );
+    // #4365: and the traffic lights at the mapped signals, on a rung that
+    // draws them — scenery, the realistic world's alone.
+    this.#updateSignalPosts(
+      this.#drawing === 'realistic' && this.#quality.scenery.signalPosts
+        ? frame.signalPosts
+        : undefined,
     );
     this.#horizon.update(
       frame.terrain.horizon,
@@ -32027,6 +32862,23 @@ class ThreeGameView implements GameView {
     this.#parkedCars?.update(view, moving);
   }
 
+  /**
+   * The traffic lights in reach — #4365: the belt built on the first
+   * realistic frame that carries a light, and hidden on every frame with none.
+   */
+  #updateSignalPosts(lights: readonly SignalPost[] | undefined): void {
+    if (this.#signalPosts === undefined && (lights?.length ?? 0) > 0) {
+      this.#signalPosts = new SignalPostBelt();
+      this.#signalPosts.addTo(this.#scene);
+    }
+    this.#signalPosts?.update(lights);
+  }
+
+  /** @see signalPostMeshOf */
+  get signalPostMesh(): InstancedMesh | undefined {
+    return this.#signalPosts?.mesh;
+  }
+
   /** @see fieldLifeStatsOf */
   get fieldLifeStats(): FieldLifeStats | undefined {
     return this.#fieldLife?.stats;
@@ -32038,17 +32890,22 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The cows, sheep and bales in reach — #3286: the belt built on the first
-   * realistic frame that carries a piece, and handed the season this view was
-   * last told ({@link setSeason}); hidden on every frame with none.
+   * The cows, sheep and bales in reach — #3286: the belt handed the season
+   * this view was last told ({@link setSeason}), and hidden on every frame
+   * with no piece.
+   *
+   * ⚠️ **When it is built is {@link fieldLifeBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries field life.
    */
-  #updateFieldLife(view: FieldLifeInView | undefined): void {
-    const shapes = realisticWorld?.fieldLife;
-    if (this.#fieldLife === undefined && shapes !== undefined && (view?.pieces.length ?? 0) > 0) {
-      this.#fieldLife = new FieldLifeBelt(shapes);
-      this.#fieldLife.addTo(this.#scene);
-    }
-    this.#fieldLife?.update(view, this.#season);
+  #updateFieldLife(view: FieldLifeInView | undefined, seconds: number): void {
+    this.#fieldLife ??= fieldLifeBeltFor(
+      this.#scene,
+      realisticWorld?.fieldLife,
+      this.#drawing === 'realistic',
+    );
+    // #4388: its animals idle on the ride's clock, unless the rider asked for reduced motion.
+    this.#fieldLife?.update(view, this.#season, seconds);
   }
 
   /**
@@ -33019,6 +33876,7 @@ class ThreeGameView implements GameView {
     this.#parkDressing?.dispose();
     this.#parkedCars?.dispose();
     this.#fieldLife?.dispose();
+    this.#signalPosts?.dispose();
     this.#streetNames?.dispose();
     this.#sideRoads.dispose();
     this.#lighting.dispose();

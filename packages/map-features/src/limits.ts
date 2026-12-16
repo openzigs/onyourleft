@@ -59,6 +59,12 @@ export interface DecodeLimits {
    * stand, and the tile's footprints stand.
    */
   readonly maxPoiMatchWork: number;
+  /**
+   * Traffic signals kept from one tile (#4365). Not a refusal, as
+   * {@link maxPoisPerTile} is not: the decoder keeps no more past it, and the
+   * tile's other features stand.
+   */
+  readonly maxSignalsPerTile: number;
 }
 
 /**
@@ -139,6 +145,14 @@ export const MAX_POIS_PER_TILE = 2_048;
  */
 export const MAX_POI_MATCH_WORK = 2_000_000;
 
+/**
+ * 512 (#4365). On 2026-12-14 the densest of four downtown z15 tiles of
+ * `basemap-us-oyl-20261031` (the Chicago Loop) held 94 `traffic_signals`
+ * points; this is five times that. Past it the decoder keeps no more, and the
+ * tile is not refused: a light is scenery, and worth less than the tile.
+ */
+export const MAX_SIGNALS_PER_TILE = 512;
+
 /** The limits a caller gets when it names none. */
 export const DEFAULT_DECODE_LIMITS: DecodeLimits = {
   maxBytes: MAX_TILE_BYTES,
@@ -149,4 +163,5 @@ export const DEFAULT_DECODE_LIMITS: DecodeLimits = {
   maxPlacesPerTile: MAX_PLACES_PER_TILE,
   maxPoisPerTile: MAX_POIS_PER_TILE,
   maxPoiMatchWork: MAX_POI_MATCH_WORK,
+  maxSignalsPerTile: MAX_SIGNALS_PER_TILE,
 };

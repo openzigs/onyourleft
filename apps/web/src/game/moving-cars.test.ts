@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import type { RouteProfile } from '@onyourleft/domain';
 import type { PathFeature, StreetFeature } from '@onyourleft/map-features';
 
-import { BICYCLE_LENGTH_METRES } from './bicycle';
+import { BICYCLE_LENGTH_METRES, RIDER_HALF_WIDTH_METRES } from './bicycle';
 import { forbiddenInTheTree, plantedOver, seamViolations } from './cannot-reach-trainer-testing';
 import { mappedJunctions, type Junction } from './cross-streets';
 import { ringBeside } from './footprint-fixtures-testing';
@@ -27,13 +27,16 @@ import {
   MOVING_CAR_CELL_METRES,
   MOVING_CAR_CLEAR_METRES,
   MOVING_CAR_DRAW_METRES,
+  MOVING_CAR_TOUCH_METRES,
   ONCOMING_CARS_PER_KM,
   crossingCarKept,
   crossingCarOf,
   crossingCarsInReach,
   movingCarOutline,
+  movingCarTouches,
   movingCarsClearOf,
   oncomingCarAlong,
+  oncomingCarWillMeet,
   oncomingCarKept,
   oncomingCarOf,
   oncomingCarsInReach,
@@ -474,6 +477,178 @@ describe('a crossing car and the cyclists — #3283', () => {
     // Non-vacuity: cars do cross, and some raw draws would have met a cyclist there.
     expect(kept).toBeGreaterThan(20);
     expect(wouldHave).toBeGreaterThan(0);
+  });
+});
+
+describe('a crossing car placed by whoever leads — #4363', () => {
+  const { profile, origin, junctions } = crossroads();
+  const seed = scatterSeed(profile);
+  const road = { profile, origin };
+  const setting: TrafficSettingAt = () => 'major';
+  const toRoad = (pose: Parameters<typeof movingCarOutline>[0]): number =>
+    Math.min(
+      ...movingCarOutline(pose).map(([x, z]) => distanceToDrawnRoad(profile, origin, x, z, 50)),
+    );
+
+  it('is clear of its junction before the LEAD reaches it, the rider anywhere behind or stopped', () => {
+    const violations: string[] = [];
+    let onTheRoad = 0;
+    const crossed = new Set<number>();
+    // The lead at a steady 9 m/s at 30 Hz; the rider a swinging gap behind,
+    // and then stopped while the lead rides on 150 m.
+    const rides: readonly ((t: number) => { rider: number; lead: number })[] = [
+      (t) => ({ lead: 200 + 9 * t, rider: 200 + 9 * t - 60 * (1 + Math.sin(t / 4)) }),
+      (t) => ({ lead: 1_403 + Math.min(150, 9 * t), rider: 1_400 }),
+      (t) => ({ lead: 2_203 + Math.min(150, 9 * t), rider: 2_200 }),
+    ];
+    for (const ride of rides) {
+      for (let t = 0; t < 500 && ride(t).lead < 4_700; t += 1 / 30) {
+        const { rider, lead } = ride(t);
+        for (const each of crossingCarsInReach(
+          road,
+          seed,
+          setting,
+          NO_TOWN,
+          junctions,
+          rider,
+          lead,
+        )) {
+          const short = each.junction - lead;
+          const off = toRoad(each);
+          if (off < ROAD_WIDTH_METRES / 2) {
+            onTheRoad += 1;
+            crossed.add(each.junction);
+          }
+          if (
+            short <= JUNCTION_CLEAR_METRES &&
+            short >= -10 &&
+            off < ROAD_WIDTH_METRES / 2 + MOVING_CAR_CLEAR_METRES - 1e-6
+          ) {
+            violations.push(
+              `${String(each.junction)} m: ${off.toFixed(2)} m off the road, the lead ${short.toFixed(1)} m short`,
+            );
+          }
+        }
+      }
+    }
+    expect(violations.slice(0, 5)).toEqual([]);
+    // Non-vacuity: cars did cross the road ahead of the lead, at several junctions.
+    expect(onTheRoad).toBeGreaterThan(100);
+    expect(crossed.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('is placed by the rider where nobody else rides, as before', () => {
+    for (let rider = 300; rider < 4_500; rider += 7) {
+      expect(crossingCarsInReach(road, seed, setting, NO_TOWN, junctions, rider)).toEqual(
+        crossingCarsInReach(road, seed, setting, NO_TOWN, junctions, rider, undefined),
+      );
+    }
+  });
+
+  it('shared, is never at its junction while a cyclist may be, however far behind the lead the rider is', () => {
+    const big = crossroads(40_000);
+    const bigRoad = { profile: big.profile, origin: big.origin };
+    const bigSeed = scatterSeed(big.profile);
+    const town = (): boolean => true;
+    const grid = sceneryGrid(big.profile, CYCLIST_CELL_METRES);
+    const cyclists: Encounter[] = [];
+    for (let cell = grid.first; cell <= grid.last; cell += 1) {
+      const each = encounterOf(big.profile, bigSeed, town, cell);
+      if (each !== undefined) cyclists.push(each);
+    }
+    /** How many of the rider's places, up to the end of the lead's crossing, a drawn cyclist is at the junction. */
+    const meetings = (car: CrossingCar): number => {
+      let count = 0;
+      const until = car.along - JUNCTION_CLEAR_METRES;
+      for (let rider = until - 1_000; rider <= until; rider += 0.5) {
+        for (const cyclist of cyclists) {
+          const at = cyclistAlong(cyclist, rider);
+          if (Math.abs(at - rider) > CYCLIST_DRAW_METRES) continue;
+          const reach = MOVING_CAR_CLEAR_METRES + BICYCLE_LENGTH_METRES / 2;
+          if (at > car.along + car.before - reach && at < car.along + car.after + reach) count += 1;
+        }
+      }
+      return count;
+    };
+    let kept = 0;
+    let broken = 0;
+    let soloWouldHave = 0;
+    big.junctions.forEach((_, index) => {
+      const solo = crossingCarKept(bigRoad, bigSeed, setting, town, big.junctions, index);
+      if (solo !== undefined) soloWouldHave += meetings(solo);
+      const car = crossingCarKept(bigRoad, bigSeed, setting, town, big.junctions, index, true);
+      if (car === undefined) return;
+      kept += 1;
+      broken += meetings(car);
+    });
+    expect(broken).toBe(0);
+    // Non-vacuity: cars still cross, and some kept for a rider alone would have met a cyclist.
+    expect(kept).toBeGreaterThan(5);
+    expect(soloWouldHave).toBeGreaterThan(0);
+  });
+});
+
+describe('an oncoming car yet to pass another rider — #4363', () => {
+  const car: OncomingCar = { meeting: 1_000, pace: 1.5, key: 1 };
+
+  it('will meet one in its lane ahead of it, and not one on their own side or already passed', () => {
+    const pulledOff = { along: 1_010, lateral: -1.75 };
+    expect(oncomingCarWillMeet(car, 900, pulledOff)).toBe(true);
+    expect(oncomingCarWillMeet(car, 900, { ...pulledOff, lateral: 0 })).toBe(false);
+    expect(oncomingCarWillMeet(car, 900, { ...pulledOff, lateral: 1.75 })).toBe(false);
+    // They meet with the rider at `1000 − 10 / 2.5 = 996`, and are level a little either side of it.
+    expect(oncomingCarWillMeet(car, 997, { along: 1_007, lateral: -1.75 })).toBe(true);
+    expect(oncomingCarWillMeet(car, 999, { along: 1_009, lateral: -1.75 })).toBe(false);
+  });
+
+  it('reads a rider on the line by where it will be drawn when they meet', () => {
+    // Drawn over the centre over 1020 to 1030 m, and at home elsewhere.
+    const drawnAt = (along: number): number => (along > 1_020 && along < 1_030 ? -2 : 1.75);
+    // 40 m ahead of the rider at 900, on their own side now: they meet the car
+    // at `1000 + 40 · 1.5 / 2.5 = 1024`, where they are drawn over.
+    const pacer = { along: 940, lateral: 1.75 };
+    expect(oncomingCarWillMeet(car, 900, pacer, drawnAt)).toBe(true);
+    // 10 m ahead, they meet it at 1006, at home.
+    expect(oncomingCarWillMeet(car, 900, { along: 910, lateral: 1.75 }, drawnAt)).toBe(false);
+    // Already past it.
+    expect(oncomingCarWillMeet(car, 1_000, { along: 1_040, lateral: 1.75 }, drawnAt)).toBe(false);
+    // Where they are drawn then, not where they are now.
+    expect(oncomingCarWillMeet(car, 900, { ...pacer, lateral: -2 }, () => 1.75)).toBe(false);
+  });
+});
+
+describe('a moving car touching a bicycle — #4363', () => {
+  const car: MovingCar = {
+    kind: 'oncoming',
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    pitch: 0,
+    look: 1,
+    travelled: 0,
+    speed: 8,
+    curvature: 0,
+  };
+  const beside = (
+    x: number,
+    z = 0,
+  ): { x: number; z: number; headingX: number; headingZ: number } => ({
+    x,
+    z,
+    headingX: 0,
+    headingZ: 1,
+  });
+
+  it('touches a bicycle within the stated gap of its box, across the bars or tyre to tyre', () => {
+    const side = PARKED_CAR_BOX.halfWidth + RIDER_HALF_WIDTH_METRES;
+    expect(movingCarTouches(car, beside(side + MOVING_CAR_TOUCH_METRES - 0.01))).toBe(true);
+    expect(movingCarTouches(car, beside(side + MOVING_CAR_TOUCH_METRES + 0.01))).toBe(false);
+    const end = PARKED_CAR_BOX.halfLength + BICYCLE_LENGTH_METRES / 2;
+    expect(movingCarTouches(car, beside(0, end + MOVING_CAR_TOUCH_METRES - 0.01))).toBe(true);
+    expect(movingCarTouches(car, beside(0, end + MOVING_CAR_TOUCH_METRES + 0.01))).toBe(false);
+    expect(movingCarTouches(car, beside(0))).toBe(true);
+    expect(movingCarTouches(car, beside(30))).toBe(false);
   });
 });
 

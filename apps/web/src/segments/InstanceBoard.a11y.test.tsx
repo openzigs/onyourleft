@@ -186,6 +186,7 @@ function stubPort(
       calls.added.push(id);
       return Promise.resolve('added');
     },
+    sweepZones: () => Promise.resolve(undefined),
   };
   return { port, calls };
 }

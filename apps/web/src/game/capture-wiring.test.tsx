@@ -383,8 +383,9 @@ describe('capture mode rides the realistic world the capture’s device chose �
     const world = realisticRenderer();
     await startCapture('#/game?capture=route-hud', world.drawing);
     expect(world.asked()).toBe(1);
-    // Drawn while the world arrives: the stylised one, and said to be.
-    expect(published()?.world).toBe('stylised');
+    // #4362: nothing is drawn while the world arrives — no stylised frame
+    // first; the ride waits on its loading screen.
+    expect(published()).toBeUndefined();
     await arriveAndWarm(world.arrive);
     expect(published()?.world).toBe('realistic');
     await step();

@@ -110,7 +110,11 @@ function mapStorage(): InstanceStorage {
   };
 }
 
-async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALLY) {
+async function device(
+  send: InstanceSend,
+  loadedFrom: LoadedFrom = LOADED_LOCALLY,
+  afterSync?: () => Promise<unknown>,
+) {
   const harness = createStoreHarness();
   harnesses.push(harness);
   let open: PersistentStore | undefined;
@@ -134,6 +138,7 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     rideSummary: (id) => rideSummaryOf(store(), LOCAL_ATHLETE)(id),
     newDocumentId: () => crypto.randomUUID(),
     raceRoute: (id) => raceRouteOf(store(), LOCAL_ATHLETE, webCryptoSha256)(id),
+    ...(afterSync === undefined ? {} : { afterSync }),
   });
   return { harness, storage, store, instance, sync };
 }
@@ -240,6 +245,22 @@ describe('every request a sync makes is sealed (#1195, ADR 0047 D-7)', () => {
     const first = on.sync.sync();
     expect(on.sync.sync()).toBe(first);
     expect(await first).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+  });
+});
+
+describe('what runs after a sync (#4283)', () => {
+  it('runs once a sync has run, and a failure of it is not the sync’s', async () => {
+    const w = await world();
+    const net = wire(w);
+    let swept = 0;
+    const on = await device(net.send, LOADED_LOCALLY, () => {
+      swept += 1;
+      return Promise.reject(new Error('the sweep failed'));
+    });
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    expect(await on.sync.sync()).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    expect(swept).toBe(1);
   });
 });
 

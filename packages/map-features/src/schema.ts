@@ -28,6 +28,10 @@
  * Since #2659 (ADR 0054's entry of 2026-11-15), `water`'s lines are kept as
  * well as its polygons, a river's, a stream's or a canal's —
  * {@link WATER_LINE_KINDS} — by their `kind` alone.
+ *
+ * Since #4365 (ADR 0054's entry of 2026-12-14), a `pois` point whose `kind`
+ * is one of {@link SIGNAL_KINDS} is kept as that kind and its point, and
+ * nothing else of it is decoded.
  */
 
 import type { BuildingFields, StreetRoadFields } from './types';
@@ -434,6 +438,31 @@ export const POI_REACH_METRES: Readonly<Record<PoiClass, number>> = {
   cafe: 3,
   fuel: 30,
 };
+
+/*
+ * ## The traffic signals (#4365, ADR 0054's entry of 2026-12-14)
+ *
+ * A `pois` point whose `kind` is `traffic_signals` is an OSM
+ * `highway=traffic_signals` node: Protomaps v4's `Pois.java` writes any
+ * `highway` value as the kind (its rule `with("highway")` →
+ * `fromTag("highway")`), and every point at z15. Measured on 2026-12-14 on
+ * four downtown z15 tiles of `basemap-us-oyl-20261031` (midtown Manhattan,
+ * the Chicago Loop, downtown Seattle and Center City Philadelphia): 61, 94,
+ * 31 and 92 `traffic_signals` points, every one a point. The tile build is
+ * unchanged.
+ *
+ * Kept as its kind and its point and nothing else: no name, `kind_detail` or
+ * id is ever decoded, as no POI's is. **Scenery only** — what
+ * `apps/web/src/game/traffic-lights.ts` stands at the roadside, and nothing a
+ * rider is ever asked to stop for.
+ *
+ * `stop` (OSM `highway=stop`) is in the same layer, but a stop sign needs a
+ * plate the sign atlas does not draw, so it is not kept: a point nothing
+ * draws is not held (#4365's "only if they come at no extra cost").
+ */
+
+/** The `pois` kinds kept as a {@link SignalFeature}: the traffic signals alone. */
+export const SIGNAL_KINDS = ['traffic_signals'] as const;
 
 /** The MVT layer version this decoder reads (spec 2.1). */
 export const MVT_VERSION = 2;

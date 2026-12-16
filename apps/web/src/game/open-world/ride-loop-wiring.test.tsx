@@ -70,13 +70,16 @@ vi.mock('../scene', async (importOriginal) => {
 });
 
 /**
- * Four seconds a frame: the ride is long, and the simulation's fixed step is
+ * Eight seconds a frame: the ride is long, and the simulation's fixed step is
  * not the frame. #3096: at two, the first case ran at a test's 5 s on CI.
- * The step the rider may move in a frame is bounded by the frame's length,
- * and is still tens of metres against the kilometres between two views'
- * origins.
+ * #1688: at four, it timed out in the nightly coverage run, where its 116
+ * frames took 2.7 s; at eight it is 60 frames and 1.5 s. Eight is under the
+ * 10 s the simulation takes in one frame (`MAXIMUM_STEPS_PER_ADVANCE`). The
+ * step the rider may move in a frame is bounded by the frame's length, and at
+ * 200 m is still well short of the distance between two views' origins: a
+ * distance read on the wrong view moved the rider 730 m in a frame.
  */
-const FRAME_MS = 4_000;
+const FRAME_MS = 8_000;
 
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
@@ -100,10 +103,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function pump(): Promise<void> {
+async function pump(frameMs = FRAME_MS): Promise<void> {
   const next = pending.shift();
   if (next === undefined) return;
-  nowMs += FRAME_MS;
+  nowMs += frameMs;
   await act(async () => {
     next(nowMs);
     await Promise.resolve();
@@ -377,7 +380,9 @@ describe('an open-world ride hands the recording the streets ridden — #3059', 
     );
     await untilTheCard();
     await clickThrough(rideButton());
-    for (let frames = 0; frames < 60; frames += 1) await pump();
+    // Four seconds a frame, as before #1688: it counts frames, not metres, so
+    // longer frames would ride it twice as far, through more views, for nothing.
+    for (let frames = 0; frames < 60; frames += 1) await pump(4_000);
 
     expect(told.length).toBeGreaterThan(40);
     // Each is where the scene drew the rider on the frame it was told on: the
