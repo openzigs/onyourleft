@@ -1085,9 +1085,10 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
                      /etc/apt/sources.list.d/google-chrome.sources
 
-      # Chromium only, and pinned by the lockfile: @playwright/test 1.63.0
-      # ships Chromium revision 1243 and `playwright install` fetches exactly
-      # that. (#206 took this from 1.56.0/1194; docs/agents/ci.md section 4c
+      # Chromium only, and pinned by the lockfile: @playwright/test 1.66.0
+      # ships Chromium revision 1259 and `playwright install` fetches exactly
+      # that. (#206 took this from 1.56.0/1194, and the 1.66.0 bump took it
+      # from 1.63.0/1243; docs/agents/ci.md section 4c
       # requires these two numbers to move together and to be updated in the
       # same pull request as the bump.) ⚠️ A step of its own since #1285 (it
       # was one of `Checks, concurrently`'s commands, where it had three CPUs'

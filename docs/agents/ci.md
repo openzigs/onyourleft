@@ -1964,7 +1964,7 @@ game run 85 s, the wrapper 825 s and its 14 minutes, each job its 25 minutes and
 install its ten. Nothing left the gate, moved to nightly, or is retried. `test:browser` is
 unchanged, the whole gate in one command, locally.
 
-**A file filter is a pattern over the path**, which is how Playwright 1.63 reads a positional
+**A file filter is a pattern over the path**, which is how Playwright 1.66 reads a positional
 argument (`forceRegExp`, case-insensitive, against the absolute path). Each is written
 `/<name>.browser.spec.ts`, with the slash, because `room.browser.spec.ts` alone also selects
 `ride-room.browser.spec.ts`.
@@ -2367,14 +2367,15 @@ the store's connection rebuilding the WAL index (SQLITE_BUSY_RECOVERY, 261): not
 retry, which every store connection's busy timeout covers. The file says so beside `HOLDER`.
 
 ⚠️ **The browser is pinned by the lockfile, not by the install command.** `@playwright/test`
-**1.63.0** ships Chromium revision **1243**, and `playwright install chromium` fetches whatever the
+**1.66.0** ships Chromium revision **1259**, and `playwright install chromium` fetches whatever the
 installed Playwright names. Bumping Playwright therefore changes the browser under the gate, which
 is a thing to do deliberately and to re-run the gate after — the same posture as the fixture-corpus
 generator in `packages/fit`. ⚠️ **These two numbers move together and are the reason this bump is
 not a routine one.** #206 took 1.56.0 → 1.63.0, which took Chromium **1194 (141.0.7390.37) → 1243
 (153.0.8010.12)** — twelve major browser versions in one version bump, read from each release's own
 `browsers.json` rather than from the changelog. The gate was re-run on the new browser before that
-merge and stayed green. A future bump updates this paragraph in the same pull request; a Dependabot
+merge and stayed green. The 1.63.0 → 1.66.0 bump took Chromium **1243 (153.0.8010.12) → 1259
+(160.0.8195.19)**, read the same way. A future bump updates this paragraph in the same pull request; a Dependabot
 bump that leaves it saying 1.56.0 is the drift §4c forbids.
 
 It runs on `ubuntu-latest`, holds `permissions: contents: read`, and pins `actions/checkout` and

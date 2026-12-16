@@ -223,7 +223,7 @@ which took 6.11.2 with the browser gate re-run and changed no dependency of `map
 `dragPan._touchPan._shouldBePrevented`; since #3014 nothing does, and one finger pans the
 open-world picker's map with MapLibre's own touch pan)
 and — also since #63 —
-`@playwright/test` 1.63.0 (Apache-2.0, with `playwright` and `playwright-core`, all three
+`@playwright/test` 1.66.0 (Apache-2.0, with `playwright` and `playwright-core`, all three
 Apache-2.0; a devDependency of `apps/web`, and the only dependency in the workspace that pins a
 **browser** as well as a version — see §4f) and — since #91 — `three` **0.187.0** (MIT,
 **zero dependencies**, a runtime dependency of `apps/web`) with `@types/three` 0.187.0 (MIT, a
