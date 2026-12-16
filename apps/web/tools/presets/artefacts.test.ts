@@ -221,7 +221,9 @@ describe('removeArtefacts — #4404', () => {
     // A 5 % climb sampled every 13 m with a spike or a dip on one point in
     // five, from a fixed seed: arithmetic, no road. On this profile a join
     // drags a step just outside it over the bound, and only a further round
-    // takes it out.
+    // takes it out. `afterJoin` proves that it still does (#4418): were the
+    // seed or the thresholds to change so that no join leaves a step, this
+    // case would no longer test the look-again, and goes red saying so.
     let seed = 30;
     const random = (): number => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -233,8 +235,18 @@ describe('removeArtefacts — #4404', () => {
         100 + metres * 0.05 + (random() < 0.2 ? (random() - 0.5) * 16 : 0) + random() * 0.3,
     );
     const out = removeArtefacts(heights, along);
+    expect(out.afterJoin).toBeGreaterThan(0);
     expect(artefactSteps(out.heights, along)).toStrictEqual([]);
     expect(removeArtefacts(out.heights, along).repaired).toBe(0);
+  });
+
+  it('counts no repair after a join on a profile no join changes', () => {
+    // #4418: the spiked climb above repairs one point and joins nothing.
+    const along = Array.from({ length: 200 }, (_, at) => at * 12);
+    const heights = along.map((metres, at) => 100 + metres * 0.05 + (at === 100 ? 8 : 0));
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(1);
+    expect(out.afterJoin).toBe(0);
   });
 
   // A change of grade carries on one side's grade, however sharp, so it is
