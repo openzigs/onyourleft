@@ -43,6 +43,24 @@
  * again while the drawn ground under it stays within
  * {@link POOL_GROUND_HOLD_METRES} of the ground it was laid on, so a frame
  * whose ground has not moved allocates nothing.
+ *
+ * ⚠️ **Under its whole footprint, not its outline's points.** The drawn
+ * ground is flat only between its own vertices, 2 m apart along the road
+ * near the camera, and a pool's side is longer than that. Read under the
+ * outline's points alone, measured over ordinary rolling ground (no close
+ * pass at all): a 12 m by 6 m pool's skirt ended up to 1.3 m over the ground
+ * at its coping's outer edge, the ground stood up to 0.9 m over its coping,
+ * and up to 0.2 m through its water. So the ground is read at
+ * {@link poolProbes}: the outline, the coping's outer edge and along it, and
+ * across the water — the outline's points every frame, and the rest when
+ * the ground under those has moved ({@link POOL_OUTLINE_HOLD_METRES}) or the
+ * pool's turn comes ({@link POOL_REREAD_FRAMES}), which is what keeps a
+ * frame of sixteen pools near the cost it had (measured: twice the outlines'
+ * alone, where the whole footprints every frame were nine times). And a pool
+ * whose coping would stand more than {@link POOL_STAND_MAX_METRES} over the
+ * lowest of that ground is not drawn: a level pool on ground that falls so
+ * far under it is a tower, not a pool (25 m of one, measured, where two
+ * passes' ground overlaps).
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
@@ -107,23 +125,91 @@ export const POOL_ROAD_CLEARANCE_METRES = ROAD_WIDTH_METRES / 2 + 1;
  */
 export const POOL_GROUND_HOLD_METRES = 0.05;
 
+/**
+ * The least a kept pool's water may stand over the highest drawn ground under
+ * it, in metres: **0.01**. The ground under a fixed point moves a few
+ * millimetres a frame as the drawn rows move with the camera, so a pool is
+ * not laid again for that; but {@link POOL_GROUND_HOLD_METRES} is more than
+ * {@link POOL_WATER_LIFT_METRES}, and a pool kept through a rise of the whole
+ * hold had its water 0.02 m UNDER the ground. A centimetre is twice what the
+ * depth buffer resolves at {@link POOL_REACH_METRES} (`camera.ts`
+ * §`NEAR_PLANE_METRES`, a 2 km far plane, 24 bits: 5 mm).
+ */
+export const POOL_WATER_CLEAR_METRES = 0.01;
+
+/**
+ * The highest a pool's coping may stand over the lowest drawn ground under
+ * its footprint, in metres: **3**, a storey: a pool on a terrace, its wall as
+ * tall as the house's beside it. Past it the pool is not drawn that frame
+ * (the header says why), and a pool already drawn is kept
+ * {@link POOL_GROUND_HOLD_METRES} further, so the ground's few millimetres a
+ * frame do not blink it.
+ */
+export const POOL_STAND_MAX_METRES = 3;
+
+/**
+ * The widest gap between two readings of the ground under a pool, in metres:
+ * **2**, the drawn ground's own row spacing near the camera. A pool wider
+ * than eight of them is read at an eighth of its span.
+ */
+export const POOL_PROBE_SPACING_METRES = 2;
+
+/** The most readings of the ground one pool takes a frame: **256**. */
+export const POOL_PROBES_MAX = 256;
+
+/**
+ * How far the drawn ground under a pool's outline may move before its whole
+ * footprint is read again, in metres: **0.01**. Every frame reads the
+ * outline's own points, as #4357 first did, and only a frame that finds them
+ * moved reads the rest: sixteen pools' whole footprints are some 480 readings
+ * where their outlines are 64, measured at nine times the time. A centimetre
+ * is what a kept pool's water has over its {@link POOL_WATER_CLEAR_METRES}.
+ */
+export const POOL_OUTLINE_HOLD_METRES = 0.01;
+
+/**
+ * How many frames a pool may go before its whole footprint is read again
+ * whether or not its outline's ground has moved: **8**, each pool on its own
+ * frame of the eight, so two of sixteen a frame. The ground can move under a
+ * pool's side and not under its corners — another pass's ground coming under
+ * one end of it on a hairpin, measured: a skirt 8 m off the ground until the
+ * outline's own ground moved — and this is what bounds that to an eighth of a
+ * second at 60 frames a second.
+ */
+export const POOL_REREAD_FRAMES = 8;
+
 /** One mapped pool, before its ground is read. */
 interface Pool {
+  /** Which of its corridor's pools it is, from 0: what staggers {@link POOL_REREAD_FRAMES}. */
+  readonly order: number;
   /** Its outline, `x, z` pairs, open (no repeated last point). */
   readonly ring: Float32Array;
   /** Its water's triangles, as indices into {@link ring}'s points. */
   readonly indices: Uint32Array;
   /** Its coping's outer edge. @see PoolSurface.outer */
   readonly outer: Float32Array;
+  /** Where the drawn ground is read under it, once asked. @see poolProbes */
+  probes: Float32Array | undefined;
   readonly x: number;
   readonly z: number;
   /** Its surface, once read; `null` where it stands off the ground or on the road. */
   surface: PoolSurface | null | undefined;
-  /** #4357: its surface as last laid on a frame's drawn ground. @see layOnDrawnGround */
+  /**
+   * #4357: its surface as last laid on a frame's drawn ground; `undefined`
+   * where it was not laid, or stood too high to draw. @see layOnDrawnGround
+   */
   drawn: PoolSurface | undefined;
+  /**
+   * The highest and lowest drawn ground under its outline's points when its
+   * whole footprint was last read; `NaN` before. @see POOL_OUTLINE_HOLD_METRES
+   */
+  outlineHigh: number;
+  outlineLow: number;
 }
 
 interface Pools {
+  /** How many frames have laid these pools on their drawn ground. @see POOL_REREAD_FRAMES */
+  turn: number;
   readonly profile: RouteProfile;
   readonly origin: CorridorOrigin;
   readonly seed: number;
@@ -137,8 +223,8 @@ const built = new WeakMap<WorldCorridor, Pools>();
  * The pools a frame draws round the camera — at most {@link POOLS_DRAWN}
  * within {@link POOL_REACH_METRES}, nearest first, each on the ground under
  * it: since #4357 the frame's drawn `ground` where one is handed, and none
- * with no drawn ground under its whole outline (the header says why). None
- * where the corridor maps none.
+ * with no drawn ground under its whole footprint or standing too high over it
+ * (the header says why). None where the corridor maps none.
  */
 export function poolsInView(
   corridor: WorldCorridor,
@@ -151,7 +237,8 @@ export function poolsInView(
   /** #4357: the ground the frame draws, which each pool is laid on. */
   ground?: TerrainMesh,
 ): readonly PoolSurface[] {
-  const { pools } = poolsOf(corridor, profile, origin, seed, land);
+  const all = poolsOf(corridor, profile, origin, seed, land);
+  const { pools } = all;
   if (pools.length === 0) return NO_POOLS;
   const reach = POOL_REACH_METRES * POOL_REACH_METRES;
   const near: { readonly pool: Pool; readonly squared: number }[] = [];
@@ -163,6 +250,8 @@ export function poolsInView(
   near.sort((a, b) => a.squared - b.squared);
   const drawn: PoolSurface[] = [];
   const reader = ground === undefined ? undefined : groundHeightReader(ground);
+  const turn = all.turn;
+  if (reader !== undefined) all.turn = (turn + 1) % POOL_REREAD_FRAMES;
   for (const { pool } of near) {
     if (drawn.length >= POOLS_DRAWN) break;
     pool.surface ??= surfaceOf(pool, profile, origin, seed, land);
@@ -171,7 +260,12 @@ export function poolsInView(
       drawn.push(pool.surface);
       continue;
     }
-    const laid = layOnDrawnGround(pool, pool.surface, reader);
+    const laid = layOnDrawnGround(
+      pool,
+      pool.surface,
+      reader,
+      (turn + pool.order) % POOL_REREAD_FRAMES === 0,
+    );
     if (laid !== undefined) drawn.push(laid);
   }
   return drawn;
@@ -179,31 +273,64 @@ export function poolsInView(
 
 /**
  * `pool` laid on the drawn ground `reader` reads — #4357: its water
- * {@link POOL_WATER_LIFT_METRES} over the highest ground under its outline,
- * its skirt's foot under the lowest; the surface it was last laid as while
- * the ground under it holds within {@link POOL_GROUND_HOLD_METRES}; and
- * `undefined` where any point of its outline has no drawn ground under it.
+ * {@link POOL_WATER_LIFT_METRES} over the highest ground under its footprint
+ * ({@link poolProbes}), its skirt's foot under the lowest; the surface it was
+ * last laid as while the ground under it holds within
+ * {@link POOL_GROUND_HOLD_METRES} and its water stays
+ * {@link POOL_WATER_CLEAR_METRES} over the ground; and `undefined` where any
+ * reading has no drawn ground under it, or the coping would stand more than
+ * {@link POOL_STAND_MAX_METRES} over the lowest. What it answered last, with
+ * no more read, while the ground under its outline's own points holds within
+ * {@link POOL_OUTLINE_HOLD_METRES} and the frame is not its `reread`.
  */
 function layOnDrawnGround(
   pool: Pool,
   surface: PoolSurface,
   reader: (x: number, z: number) => number,
+  /** Whether this is the pool's frame of {@link POOL_REREAD_FRAMES}. */
+  reread: boolean,
 ): PoolSurface | undefined {
   let high = Number.NEGATIVE_INFINITY;
   let low = Number.POSITIVE_INFINITY;
-  const points = pool.ring.length / 2;
-  for (let point = 0; point < points; point += 1) {
-    const ground = reader(pool.ring[point * 2] as number, pool.ring[point * 2 + 1] as number);
+  // {@link poolProbes} begins with the outline's own points.
+  const probes = (pool.probes ??= poolProbes(pool.ring, pool.outer));
+  for (let at = 0; at < pool.ring.length; at += 2) {
+    const ground = reader(probes[at] as number, probes[at + 1] as number);
     if (Number.isNaN(ground)) return undefined;
     high = Math.max(high, ground);
     low = Math.min(low, ground);
   }
+  // The ground under its outline is where it was when the rest was read: as it was laid.
+  if (
+    !reread &&
+    Math.abs(high - pool.outlineHigh) <= POOL_OUTLINE_HOLD_METRES &&
+    Math.abs(low - pool.outlineLow) <= POOL_OUTLINE_HOLD_METRES
+  ) {
+    return pool.drawn;
+  }
+  const outlineHigh = high;
+  const outlineLow = low;
+  for (let at = pool.ring.length; at < probes.length; at += 2) {
+    const ground = reader(probes[at] as number, probes[at + 1] as number);
+    if (Number.isNaN(ground)) return undefined;
+    high = Math.max(high, ground);
+    low = Math.min(low, ground);
+  }
+  pool.outlineHigh = outlineHigh;
+  pool.outlineLow = outlineLow;
   const water = high + POOL_WATER_LIFT_METRES;
   const foot = low - POOL_SKIRT_METRES;
   const last = pool.drawn;
+  const stands = water + POOL_EDGE_RISE_METRES - low;
+  if (stands > POOL_STAND_MAX_METRES + (last === undefined ? 0 : POOL_GROUND_HOLD_METRES)) {
+    pool.drawn = undefined;
+    return undefined;
+  }
   if (
     last !== undefined &&
     Math.abs(last.water - water) <= POOL_GROUND_HOLD_METRES &&
+    // Clear of the ground still after the outline's own hold is spent.
+    last.water - high >= POOL_WATER_CLEAR_METRES + POOL_OUTLINE_HOLD_METRES &&
     Math.abs(last.foot - foot) <= POOL_GROUND_HOLD_METRES
   ) {
     return last;
@@ -234,16 +361,16 @@ function poolsOf(
   const pools: Pool[] = [];
   for (const feature of corridor.landUse) {
     if (pools.length >= POOLS_MAX) break;
-    const pool = poolOf(feature);
+    const pool = poolOf(feature, pools.length);
     if (pool !== undefined) pools.push(pool);
   }
-  const made: Pools = { profile, origin, seed, land, pools };
+  const made: Pools = { profile, origin, seed, land, pools, turn: 0 };
   built.set(corridor, made);
   return made;
 }
 
 /** One polygon as a pool, or `undefined` where it is not one or cannot be drawn as one. */
-function poolOf(feature: LandUseFeature): Pool | undefined {
+function poolOf(feature: LandUseFeature, order: number): Pool | undefined {
   if (feature.layer !== 'water' || !POOL_KINDS.has(feature.kind)) return undefined;
   const outer = feature.rings[0];
   if (outer === undefined) return undefined;
@@ -275,13 +402,17 @@ function poolOf(feature: LandUseFeature): Pool | undefined {
   const indices = triangulate({ rings: [ring] });
   if (indices.length === 0) return undefined;
   return {
+    order,
     ring,
     indices,
     outer: copingOf(ring),
+    probes: undefined,
     x: sumX / points,
     z: sumZ / points,
     surface: undefined,
     drawn: undefined,
+    outlineHigh: Number.NaN,
+    outlineLow: Number.NaN,
   };
 }
 
@@ -327,6 +458,68 @@ function copingOf(ring: Float32Array): Float32Array {
     outer[point * 2 + 1] = (ring[point * 2 + 1] as number) + mz * reach;
   }
   return outer;
+}
+
+/**
+ * Where the drawn ground is read under a pool, `x, z` pairs — #4357: every
+ * point of its outline `ring`; every point of its coping's `outer` edge,
+ * where its skirt stands; points along that edge and across its water no
+ * more than a spacing apart — {@link POOL_PROBE_SPACING_METRES}, or an eighth
+ * of the pool's span where that is more. At most {@link POOL_PROBES_MAX}
+ * points: the outline's and the edge's own always, then the water's, then
+ * the points along the edge while there is room. Exported for the tests.
+ */
+export function poolProbes(ring: Float32Array, outer: Float32Array): Float32Array {
+  const points = ring.length / 2;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let point = 0; point < points; point += 1) {
+    minX = Math.min(minX, ring[point * 2] as number);
+    maxX = Math.max(maxX, ring[point * 2] as number);
+    minZ = Math.min(minZ, ring[point * 2 + 1] as number);
+    maxZ = Math.max(maxZ, ring[point * 2 + 1] as number);
+  }
+  const spacing = Math.max(POOL_PROBE_SPACING_METRES, Math.max(maxX - minX, maxZ - minZ) / 8);
+  const probes: number[] = [...ring, ...outer];
+  // Across the water: a grid a spacing apart, centred on the outline's box.
+  const columns = Math.ceil((maxX - minX) / spacing);
+  const rows = Math.ceil((maxZ - minZ) / spacing);
+  for (let row = 0; row < rows; row += 1) {
+    const z = minZ + ((row + 0.5) * (maxZ - minZ)) / rows;
+    for (let column = 0; column < columns; column += 1) {
+      const x = minX + ((column + 0.5) * (maxX - minX)) / columns;
+      if (probes.length < POOL_PROBES_MAX * 2 && within(ring, x, z)) probes.push(x, z);
+    }
+  }
+  // Along the coping's outer edge, each side cut into equal parts.
+  for (let point = 0; point < points; point += 1) {
+    const next = (point + 1) % points;
+    const fromX = outer[point * 2] as number;
+    const fromZ = outer[point * 2 + 1] as number;
+    const toX = outer[next * 2] as number;
+    const toZ = outer[next * 2 + 1] as number;
+    const parts = Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / spacing);
+    for (let part = 1; part < parts && probes.length < POOL_PROBES_MAX * 2; part += 1) {
+      probes.push(fromX + ((toX - fromX) * part) / parts, fromZ + ((toZ - fromZ) * part) / parts);
+    }
+  }
+  return Float32Array.from(probes);
+}
+
+/** Whether `(x, z)` is inside the outline `ring`, by crossings. */
+function within(ring: Float32Array, x: number, z: number): boolean {
+  const points = ring.length / 2;
+  let inside = false;
+  for (let point = 0, last = points - 1; point < points; last = point, point += 1) {
+    const ax = ring[point * 2] as number;
+    const az = ring[point * 2 + 1] as number;
+    const bx = ring[last * 2] as number;
+    const bz = ring[last * 2 + 1] as number;
+    if (az > z !== bz > z && x < ax + ((z - az) * (bx - ax)) / (bz - az)) inside = !inside;
+  }
+  return inside;
 }
 
 /**

@@ -24,7 +24,13 @@ import { footprintPlans, mappedTown } from './footprint-buildings';
 import { landClassMask, type LandClassMask } from './land-class';
 import { groundHeightReader } from './landform';
 import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
-import { POOL_GROUND_HOLD_METRES, POOL_WATER_LIFT_METRES, poolsInView } from './mapped-pools';
+import {
+  POOL_STAND_MAX_METRES,
+  POOL_WATER_CLEAR_METRES,
+  POOL_WATER_LIFT_METRES,
+  poolProbes,
+  poolsInView,
+} from './mapped-pools';
 import { switchbacks } from './road-signs-fixtures-testing';
 import { doubledBackDescentRoute, hairpinRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
@@ -125,12 +131,14 @@ function* framesOf(fixture: Fixture): Generator<ReturnType<typeof sceneFrame>> {
 
 describe('the mapped pools on the drawn ground where the route passes close twice — #4357', () => {
   for (const fixture of FIXTURES) {
-    it(`lays every pool’s water its lift over the highest drawn ground under it, on ${fixture.name}`, () => {
+    it(`lays every pool’s water its lift over the highest drawn ground under its footprint, on ${fixture.name}`, () => {
       let pools = 0;
       for (const frame of framesOf(fixture)) {
         const ground = groundHeightReader(frame.terrain.mesh);
         const drawn = poolsInView(
-          fixture.corridor,
+          // A corridor of its own each frame, so every pool here is laid by
+          // this frame and none is kept from the frame 40 m before.
+          { ...fixture.corridor },
           fixture.profile,
           fixture.origin,
           fixture.seed,
@@ -140,25 +148,36 @@ describe('the mapped pools on the drawn ground where the route passes close twic
           frame.terrain.mesh,
         );
         for (const pool of drawn) {
+          const probes = poolProbes(pool.ring, pool.outer);
           let high = Number.NEGATIVE_INFINITY;
           let low = Number.POSITIVE_INFINITY;
-          for (let point = 0; point < pool.ring.length / 2; point += 1) {
-            const under = ground(
-              pool.ring[point * 2] as number,
-              pool.ring[point * 2 + 1] as number,
-            );
+          for (let at = 0; at < probes.length; at += 2) {
+            const under = ground(probes[at] as number, probes[at + 1] as number);
             // None is drawn with any point of it off the drawn ground.
             expect(Number.isNaN(under)).toBe(false);
             high = Math.max(high, under);
             low = Math.min(low, under);
           }
-          expect(pool.water - high).toBeGreaterThanOrEqual(
-            POOL_WATER_LIFT_METRES - POOL_GROUND_HOLD_METRES - 1e-4,
-          );
-          expect(pool.water - high).toBeLessThanOrEqual(
-            POOL_WATER_LIFT_METRES + POOL_GROUND_HOLD_METRES + 1e-4,
-          );
+          expect(pool.water - high).toBeCloseTo(POOL_WATER_LIFT_METRES, 4);
           expect(pool.foot).toBeLessThan(low);
+          // And none a tower: its coping no more than a storey over the lowest.
+          expect(pool.edge - low).toBeLessThanOrEqual(POOL_STAND_MAX_METRES + 1e-4);
+          // Its skirt stands at the coping's OUTER edge, so that is where it
+          // must reach the ground: the corners, and the middle of each side.
+          // Read under the outline's points alone, 22 m off it on switchbacks().
+          const points = pool.outer.length / 2;
+          for (let point = 0; point < points; point += 1) {
+            const next = (point + 1) % points;
+            const x = pool.outer[point * 2] as number;
+            const z = pool.outer[point * 2 + 1] as number;
+            expect(pool.foot).toBeLessThan(ground(x, z));
+            const middle = ground(
+              (x + (pool.outer[next * 2] as number)) / 2,
+              (z + (pool.outer[next * 2 + 1] as number)) / 2,
+            );
+            expect(pool.foot).toBeLessThan(middle);
+            expect(pool.edge).toBeGreaterThan(middle);
+          }
           pools += 1;
         }
       }
@@ -177,8 +196,9 @@ describe('the mapped pools on the drawn ground where the route passes close twic
           if (shore[at] !== POOL_WATER_SHORE) continue;
           const under = ground(vertices[at * 3] as number, vertices[at * 3 + 2] as number);
           if (Number.isNaN(under)) continue;
+          // Kept or laid again, never under the ground and never in it.
           expect((vertices[at * 3 + 1] as number) - under).toBeGreaterThanOrEqual(
-            POOL_WATER_LIFT_METRES - POOL_GROUND_HOLD_METRES - 1e-4,
+            POOL_WATER_CLEAR_METRES - 1e-4,
           );
           points += 1;
         }
