@@ -962,10 +962,12 @@ type GridTurn = (typeof GRID_TURNS)[number];
  * {@link OPEN_WORLD_GRID_STREETS}, through {@link GRID_TURNS} in order, that
  * the cases of the describe below share. Each case rides it on from where the
  * case before it stopped, over one stretch of one junction — up to and through
- * the press, up to 10 m short of the junction, and round the corner — and
- * holds what that stretch drew. Until #3161 each case rode from the start to
- * its own junction and watched all three stretches, and under coverage on CI
- * all three cases ran past a test's 5 s.
+ * the press, to {@link NEARING_METRES} short of the junction, to 10 m short of
+ * it, {@link INTO_THE_CORNER_METRES} into the corner, and round the corner —
+ * and holds what that stretch drew. Until #3161 each case rode from the start
+ * to its own junction and watched all three stretches, and under coverage on
+ * CI all three cases ran past a test's 5 s. Until #4442 there were three
+ * stretches a junction, and the ride up to the junction ran past it again.
  *
  * Frames are drawn at {@link GRID_FPS} for five metres either side of each
  * press and from {@link WATCH_FROM_METRES} before each junction to
@@ -984,9 +986,24 @@ interface GridRide {
   /** The pairs of frames {@link expectSceneKept} has read at this junction, and the changes of view among them. */
   pairs: number;
   viewChanges: number;
-  /** How many stretches the cases have ridden: three a junction. */
+  /** How many stretches the cases have ridden: {@link GRID_STRETCHES} a junction. */
   ridden: number;
 }
+
+/** The stretches of each junction the cases ride, one a case — #4442. */
+const GRID_STRETCHES = 5;
+
+/**
+ * Where the second stretch of a junction ends, metres short of it: **30**,
+ * half way through the frames drawn at {@link GRID_FPS} up to 10 m short — #4442.
+ */
+const NEARING_METRES = 30;
+
+/**
+ * Where the fourth stretch of a junction ends, metres past it: **10**, half
+ * way through the frames drawn at {@link GRID_FPS} round the corner — #4442.
+ */
+const INTO_THE_CORNER_METRES = 10;
 
 /** Where `turn`'s press is made: {@link JUNCTION_METRES} − {@link PRESS_AT_METRES} short of it. */
 const pressAtMetres = (junction: number): number => junction - (JUNCTION_METRES - PRESS_AT_METRES);
@@ -1055,7 +1072,7 @@ async function rideTheGridOn(ride: GridRide, to: number): Promise<void> {
  * rather than read another stretch's frames: the case before it failed.
  */
 function stretchOf(ride: GridRide | undefined, turn: number, stretch: number): GridRide {
-  if (ride?.ridden !== turn * 3 + stretch) {
+  if (ride?.ridden !== turn * GRID_STRETCHES + stretch) {
     throw new Error('the case before this one did not ride its stretch of the shared ride');
   }
   return ride;
@@ -1407,7 +1424,20 @@ async function expectThePress(ride: GridRide, turn: number): Promise<void> {
 }
 
 /**
- * Up to `turn`'s junction, the second stretch: rides on to 10 m short of it,
+ * A stretch of a junction that holds the scene kept and nothing else: rides on
+ * to `to`, and holds every pair from the last frame the stretch before drew —
+ * #4442, the ride to {@link NEARING_METRES} short and to
+ * {@link INTO_THE_CORNER_METRES} past.
+ */
+async function expectSceneKeptTo(ride: GridRide, to: number): Promise<void> {
+  const from = ride.frames.length;
+  await rideTheGridOn(ride, to);
+  ride.ridden += 1;
+  expectSceneKept(ride, ride.frames.slice(from - 1));
+}
+
+/**
+ * Up to `turn`'s junction, the third stretch: rides on to 10 m short of it,
  * and holds the scene kept and every way out drawn there.
  */
 async function expectUpToTheCorner(ride: GridRide, turn: number): Promise<void> {
@@ -1454,10 +1484,11 @@ async function expectRoundTheGridCorner(ride: GridRide, turn: number): Promise<v
 
 describe('the owner’s ruling of 2026-11-23: three turns through the real session — #3051', () => {
   // One ride from the start through the three turns, pressing each one's key
-  // 110 m short of it (#3161: @see GridRide). Each turn is three cases, in
+  // 110 m short of it (#3161: @see GridRide). Each turn is five cases, in
   // order: the press, with the scene kept through it and every way out drawn
-  // before and after it; up to 10 m short of the junction, the scene kept and
-  // every way out drawn; and round the corner with no jump, the scene kept.
+  // before and after it; nearing the junction, the scene kept; up to 10 m
+  // short of it, the scene kept and every way out drawn; into the corner, the
+  // scene kept; and round the corner with no jump, the scene kept.
   let ride: GridRide | undefined;
   beforeAll(async () => {
     freshRide();
@@ -1465,22 +1496,45 @@ describe('the owner’s ruling of 2026-11-23: three turns through the real sessi
   });
   afterAll(endRide);
 
+  /**
+   * #4442: the stretch the running case is riding. A timeout ends a case in
+   * the middle of its stretch, and the stretch rides on: the next case found
+   * the ride short of its own stretch and failed at once, and so did every
+   * case after it, which hid which stretch was slow. So the teardown waits for
+   * the stretch in flight, and the next case rides on from where it ended.
+   */
+  let inFlight: Promise<unknown> = Promise.resolve();
+  /** Rides one case's stretch, so that the teardown can wait for it (#4442). */
+  const stretch = (work: () => Promise<void>): Promise<void> => {
+    const running = work();
+    inFlight = running.catch(() => undefined);
+    return running;
+  };
+  afterEach(async () => {
+    await inFlight;
+  });
+
   for (const [turn, name] of [
     [0, 'turn 1, left off Main street'],
     [1, 'turn 2, right'],
     [2, 'turn 3, right again'],
   ] as const) {
-    it(`${name}: pressed 110 m short, the scene kept through the press, every way out drawn`, async () => {
-      await expectThePress(stretchOf(ride, turn, 0), turn);
-    });
+    const at = (): number => ride?.distances[turn] as number;
 
-    it(`${name}: up to the junction, the scene kept, every way out drawn 10 m short`, async () => {
-      await expectUpToTheCorner(stretchOf(ride, turn, 1), turn);
-    });
+    it(`${name}: pressed 110 m short, the scene kept through the press, every way out drawn`, () =>
+      stretch(() => expectThePress(stretchOf(ride, turn, 0), turn)));
 
-    it(`${name}: round the corner with no jump, the scene kept`, async () => {
-      await expectRoundTheGridCorner(stretchOf(ride, turn, 2), turn);
-    });
+    it(`${name}: nearing the junction, the scene kept`, () =>
+      stretch(() => expectSceneKeptTo(stretchOf(ride, turn, 1), at() - NEARING_METRES)));
+
+    it(`${name}: up to the junction, the scene kept, every way out drawn 10 m short`, () =>
+      stretch(() => expectUpToTheCorner(stretchOf(ride, turn, 2), turn)));
+
+    it(`${name}: into the corner, the scene kept`, () =>
+      stretch(() => expectSceneKeptTo(stretchOf(ride, turn, 3), at() + INTO_THE_CORNER_METRES)));
+
+    it(`${name}: round the corner with no jump, the scene kept`, () =>
+      stretch(() => expectRoundTheGridCorner(stretchOf(ride, turn, 4), turn)));
   }
 });
 
