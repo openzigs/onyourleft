@@ -739,12 +739,19 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     return all;
   }
 
-  /** The path the instance serves for `segmentId`, or `undefined` when it served none. */
+  /**
+   * The path the instance serves for `segmentId`, or `undefined` when it served
+   * none, or one that is not the definition `segmentId` names. The sweep acts
+   * on the answer — a withdrawal, or none — so, as {@link addSegment} does, it
+   * takes no other path under this id.
+   */
   async function servedPath(segmentId: string): Promise<GeographicPosition[] | undefined> {
     const answer = await call('GET', `/v1/segments/${segmentId}`);
     if (answer?.status !== 200 || !isRecord(answer.body)) return undefined;
     const parsed = parsePublishedDefinition(answer.body.definition);
-    if (!parsed.ok) return undefined;
+    if (!parsed.ok || (await publishedSegmentId(parsed.definition, sha256)) !== segmentId) {
+      return undefined;
+    }
     return parsed.definition.geometry.map(([latitude, longitude]) =>
       geographicPosition(latitude as DegreesLatitude, longitude as DegreesLongitude),
     );
@@ -761,10 +768,13 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    *   instance board, and whose path enters a zone, has every synced ride's
    *   efforts on it taken off. Every ride, not the ones this device matched:
    *   the instance names an effort by an opaque id, never by its ride, and a
-   *   device erased since, or a second one, matched none. Asked only of a
-   *   segment that ranks one of the rider's: a `private-match` effort is ranked
-   *   on nobody's board, so it is the rider's own history and stays, and
-   *   one ranked below the board's {@link MAXIMUM_BOARD_ROWS} rows is shown to
+   *   device erased since, or a second one, matched none. So it takes the
+   *   rider's `private-match` efforts on that segment too, those shared after
+   *   the zone existed included: they were on nobody's board, and they go from
+   *   the rider's own as well. Asked only of a segment that ranks one of the
+   *   rider's: on one that ranks none, a `private-match` effort is ranked on
+   *   nobody's board, so it is the rider's own history and stays, and one
+   *   ranked below the board's {@link MAXIMUM_BOARD_ROWS} rows is shown to
    *   nobody until it rises into them, when the next sync takes it.
    *
    * It sends no point and no effort: only withdrawals, and reads.

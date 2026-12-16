@@ -905,6 +905,93 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     ]);
   });
 
+  it('takes the rider’s private-match efforts off with the ranked ones, those shared after the zone existed included', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ranked = await syncedRide(bea);
+    const id = await importedRide(bea, 'paused-laps.fit');
+    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
+    const later = { id, startedAt: (await bea.store().getActivity(LOCAL_ATHLETE, id))!.startedAt };
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ranked, 95)])).rides).toBe(1);
+    await zoneAt(bea, added.geometry[3]!);
+    // Shared with the zone already there: `private-match`, on Bea’s own board alone.
+    expect((await bea.boards.share(added, [effortOn(added, later, 90)])).rides).toBe(1);
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toHaveLength(2);
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 2,
+      failed: 0,
+    });
+
+    // The instance names neither effort by its ride, so both go: as the sweep’s comment says.
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  /** The rider's published segment, a path the instance serves in its place, and a sweeping port. */
+  async function servedInstead(zoneOnServed: boolean) {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // Another path, never published: a valid definition, but not the one `segmentId` names.
+    const other = {
+      ...segment,
+      geometry: segment.geometry.map((at) =>
+        geographicPosition(at.latitude, (at.longitude + 1) as DegreesLongitude),
+      ),
+    };
+    await zoneAt(bea, (zoneOnServed ? other : segment).geometry[3]!);
+    let served = 0;
+    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () => {
+      served += 1;
+      return Response.json({ definition: publishedDefinitionOf(other), yours: true });
+    });
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => answering(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    return { bea, segmentId, sweeping, served: () => served };
+  }
+
+  it('sends no withdrawal on a served path that is not the one the segment’s id names, though it enters a zone', async () => {
+    const { bea, segmentId, sweeping, served } = await servedInstead(true);
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    // Asked once, for the path: a `DELETE` would have been a second call on the same one.
+    expect(served()).toBe(1);
+    expect((await bea.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
+  });
+
+  it('counts as not checked, not as clear, a served path that is not the one the segment’s id names', async () => {
+    const { sweeping, served } = await servedInstead(false);
+
+    // The served path misses the zone, the real one enters it: nothing is said to be clear.
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(served()).toBe(1);
+  });
+
   it('follows the list page by page, and no further than its bound', async () => {
     const { w, send } = await world();
     const bea = await connected(send, w, 'Bea');

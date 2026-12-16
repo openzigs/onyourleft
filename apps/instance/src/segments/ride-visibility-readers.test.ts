@@ -37,6 +37,41 @@ function methodAt(index: number): string | undefined {
   return undefined;
 }
 
+/**
+ * The `SqlStore` methods that hand out a ride's whole row, visibility included,
+ * read off the interface rather than written down: a method whose answer names
+ * `ActivityRecord`, or a type of this file that holds one (`Ingested`,
+ * `ListedActivity`), however deeply. A new such method joins the callers' search
+ * below without anybody remembering to add it.
+ */
+function rowReaders(): string[] {
+  const start = STORE.indexOf('export interface SqlStore {');
+  // Closed with a comment, so the last member ends where every other one does.
+  const body = `${STORE.slice(start, STORE.indexOf('\n}\n', start))}\n  /**`;
+  // The types that carry the row: `ActivityRecord`, and each interface of this file naming one.
+  const carriers = new Set(['ActivityRecord']);
+  const declared = [...STORE.matchAll(/^export interface (\w+)[^{]*\{([\s\S]*?)^\}/gm)];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [, name, fields] of declared) {
+      if (name === 'SqlStore' || carriers.has(name!)) continue;
+      if ([...carriers].some((type) => new RegExp(`\\b${type}\\b`).test(fields!))) {
+        carriers.add(name!);
+        grew = true;
+      }
+    }
+  }
+  // Each member, from its name to the next member's: its answer is what follows the last `): `.
+  const members = [...body.matchAll(/^ {2}(\w+)\(([\s\S]*?)(?=^ {2}(?:\w+\(|\/\*\*|\/\/))/gm)];
+  return members
+    .filter(([member]) => {
+      const answer = member.slice(member.lastIndexOf('): '));
+      return [...carriers].some((type) => new RegExp(`\\b${type}\\b`).test(answer));
+    })
+    .map(([, name]) => name!)
+    .sort();
+}
+
 /** Every production `.ts` file under `src/`, as a path relative to it. */
 function productionFiles(directory = SOURCE): string[] {
   return readdirSync(directory).flatMap((name) => {
@@ -72,14 +107,21 @@ describe('who reads a ride’s visibility on the instance (#4283)', () => {
   });
 
   it('hands it out of the store to four modules, of which only sync reads it: the export, and the rider’s own previous value', () => {
-    // The store reads that return a ride's whole row, visibility included.
+    // The store reads that return a ride's whole row, visibility included: a
+    // new one is red here first, and then searched for below with the rest.
+    const readers = rowReaders();
+    expect(readers).toEqual([
+      'getActivityRecord',
+      'ingestActivity',
+      'listActivityPage',
+      'listActivityRecords',
+      'listRaceableActivities',
+      'listRaceableOnRoute',
+    ]);
+    const calls = new RegExp(`\\.(?:${readers.join('|')})\\(`);
     const callers = productionFiles()
       .filter((path) => !path.startsWith('store/'))
-      .filter((path) =>
-        /\.(?:getActivityRecord|listActivityRecords|ingestActivity)\(/.test(
-          readFileSync(join(SOURCE, path), 'utf8'),
-        ),
-      )
+      .filter((path) => calls.test(readFileSync(join(SOURCE, path), 'utf8')))
       .sort();
     expect(callers).toEqual([
       'analysis/jobs.ts',
