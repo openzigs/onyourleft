@@ -85,7 +85,7 @@ describe('a set of limiters sweeps every limiter made in it', () => {
     const limiters = createRateLimiters(() => clock.ms);
     const minute = limiters.make({ limit: 5, windowMs: 60_000 });
     minute.allow('203.0.113.9');
-    expect(limiters.periodMs()).toBe(60_000);
+    expect(limiters.size).toBe(1);
 
     // A new one, made later: nothing else is written for it to be swept.
     const tenSeconds = limiters.make({ limit: 5, windowMs: 10_000 });
@@ -101,6 +101,19 @@ describe('a set of limiters sweeps every limiter made in it', () => {
     clock.ms = 60_000;
     limiters.sweep();
     expect(limiters.size).toBe(0);
+  });
+
+  it('refuses a limiter made once the set’s sweep period has been read', () => {
+    // #4477's review: a sweep is armed on the period read once, at start-up,
+    // so a limiter made after that read — per request, or by a module built
+    // later — would miss it. Refused loudly, so every test that reaches one is red.
+    const limiters = createRateLimiters(() => 0);
+    limiters.make({ limit: 5, windowMs: 60_000 });
+    expect(limiters.periodMs()).toBe(60_000);
+    expect(() => limiters.make({ limit: 5, windowMs: 10_000 })).toThrow(
+      'a rate limiter was made after its set’s sweep period was read',
+    );
+    expect(limiters.periodMs()).toBe(60_000);
   });
 
   it('is the only way the module offers to make a limiter, under any name', () => {

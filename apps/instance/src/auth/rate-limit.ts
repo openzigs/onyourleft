@@ -104,20 +104,28 @@ export interface RateLimiters {
    * A new limiter, swept with the rest. Made while its owner is built, never
    * per request: a limiter made later would miss the period its owner has
    * already read, and each request would add one to the set for good.
+   *
+   * Kept, not only said (#4477's review): it throws once {@link periodMs} has
+   * been read, since a set's sweep is armed on the period read then. Every
+   * maker in the instance makes its limiters before it reads the period.
    */
   make(rate: RateLimit): RateLimiter;
   /** Forget every key whose window has ended, in every limiter made here. */
   sweep(): void;
   /** How many keys every limiter made here holds now. */
   readonly size: number;
-  /** {@link sweepPeriodMs} of every limiter made here. */
+  /** {@link sweepPeriodMs} of every limiter made here. Seals the set: no {@link make} after it. */
   periodMs(): number;
 }
 
 export function createRateLimiters(now: () => number): RateLimiters {
   const made: { readonly limiter: RateLimiter; readonly rate: RateLimit }[] = [];
+  let sealed = false;
   return {
     make: (rate) => {
+      if (sealed) {
+        throw new Error('a rate limiter was made after its set’s sweep period was read');
+      }
       const limiter = createRateLimiter(rate, now);
       made.push({ limiter, rate });
       return limiter;
@@ -128,7 +136,10 @@ export function createRateLimiters(now: () => number): RateLimiters {
     get size() {
       return made.reduce((held, { limiter }) => held + limiter.size, 0);
     },
-    periodMs: () => sweepPeriodMs(made.map(({ rate }) => rate)),
+    periodMs: () => {
+      sealed = true;
+      return sweepPeriodMs(made.map(({ rate }) => rate));
+    },
   };
 }
 

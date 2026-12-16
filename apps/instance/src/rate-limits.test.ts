@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_ORIGIN } from './auth/identity-testing.ts';
-import type { RateLimit, RateLimiter } from './auth/rate-limit.ts';
+import { sweepPeriodMs, type RateLimit, type RateLimiter } from './auth/rate-limit.ts';
 import { startInstance, type StartedInstance } from './instance.ts';
 import { testConfig } from './instance-testing.ts';
 import type { SweepTimers } from './node-listener.ts';
@@ -39,27 +39,49 @@ interface Made {
 
 const made = vi.hoisted(() => [] as Made[]);
 
-/**
- * A window that no identity or rooms period divides (they are 60 s), added to
- * the set `instance.ts` makes for the analysis and the routing. Every window
- * that set holds today (1 min, 10 min, 1 h) is a multiple of the identity's
- * period, so the sweep would still empty them on time if `instance.ts` left
- * that set's own period out of the sweep's; with this one in the set, it would
- * not.
- */
-const OFF_PERIOD = vi.hoisted(() => ({ limit: 1, windowMs: 90_000 }));
+/** Every set the instance made, in the order made, and the window added to it. */
+const sets = vi.hoisted(() => [] as { readonly by: string; readonly windowMs: number }[]);
 
-/** The module below this file on the current stack, as `src/<path>.ts`. */
-const callerOf = vi.hoisted(
-  () => (): string =>
+/**
+ * A window added to EVERY set the instance makes (#4477's review), so that a
+ * sweep's period that leaves out a set's own period is red here. Without it
+ * the gap is invisible: every window held today is a multiple of 60 s, and so
+ * of every period a sweep runs on whether or not the set's own is in it.
+ *
+ * The identity's, the rooms' and the instance's own set share one sweep, so
+ * the three windows differ, chosen so that the period of any two of them
+ * never divides the third: each is 11 × (60 s ÷ 2, 3 or 5), so a set's period
+ * is 30 s, 20 s or 12 s, and the other two's together are 4 s, 6 s or 10 s.
+ * Sets take them in the order they are made, so any three made in a row get
+ * all three; the admin's and the setup's are each swept beside a 60 s period.
+ * The key is counted once, so only the first end after the pinned start is
+ * read: the multiple 11 is one for which that end falls on none of those
+ * shortened periods (7 is not), and the test reads that it still does.
+ */
+const OFF_PERIOD_WINDOWS = vi.hoisted(() => [330_000, 220_000, 132_000] as const);
+
+/**
+ * The module below this file on the current stack, as `src/<path>.ts`: its
+ * path from the directory this file is in, which is the app's `src`. Read
+ * from that directory rather than from the first `/src/` in the frame, so a
+ * checkout under a directory named `src` reads the same (#4477's review), and
+ * with `\` read as `/`, so a Windows path reads the same.
+ */
+const callerOf = vi.hoisted(() => {
+  const root = `${import.meta.dirname.replaceAll('\\', '/')}/`;
+  return (): string =>
     `src/${
       (new Error().stack ?? '')
         .split('\n')
         .slice(1)
-        .map((line) => /\/src\/([\w/.-]+\.ts)/.exec(line)?.[1])
-        .find((file) => file !== undefined && !file.endsWith('rate-limits.test.ts')) ?? 'unknown'
-    }`,
-);
+        .map((line) => {
+          const frame = line.replaceAll('\\', '/');
+          const at = frame.indexOf(root);
+          return at < 0 ? undefined : /^[\w/.-]+\.ts/.exec(frame.slice(at + root.length))?.[0];
+        })
+        .find((file) => file !== undefined && file !== 'rate-limits.test.ts') ?? 'unknown'
+    }`;
+});
 
 vi.mock('./auth/rate-limit.ts', async (original) => {
   const real = await original<typeof import('./auth/rate-limit.ts')>();
@@ -67,13 +89,15 @@ vi.mock('./auth/rate-limit.ts', async (original) => {
     ...real,
     createRateLimiters: (now: () => number) => {
       const set = real.createRateLimiters(now);
-      if (callerOf() === 'src/instance.ts') {
-        made.push({
-          limiter: set.make(OFF_PERIOD),
-          rate: OFF_PERIOD,
-          by: 'src/instance.ts (the analysis and routing set, a 90 s window added here)',
-        });
-      }
+      const by = callerOf();
+      const windowMs = OFF_PERIOD_WINDOWS[sets.length % OFF_PERIOD_WINDOWS.length] as number;
+      sets.push({ by, windowMs });
+      const rate = { limit: 1, windowMs };
+      made.push({
+        limiter: set.make(rate),
+        rate,
+        by: `${by} (the window added to its set)`,
+      });
       return {
         make: (rate: RateLimit) => {
           const limiter = set.make(rate);
@@ -98,6 +122,7 @@ afterEach(async () => {
   await running?.stop();
   running = undefined;
   made.splice(0);
+  sets.splice(0);
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
   directory = undefined;
 });
@@ -176,21 +201,38 @@ describe('every rate limiter in the running instance is swept when its window en
 
     // Every module that makes one was built, so its limiters are read below.
     expect([...new Set(made.map(({ by }) => by))].sort()).toEqual(expect.arrayContaining(MAKERS));
+    // The three sets one sweep runs got three different windows, or leaving
+    // one's period out of that sweep could stay green.
+    const shared = ['src/auth/identity.ts', 'src/rooms/rooms.ts', 'src/instance.ts'].map((module) =>
+      sets.filter(({ by }) => by === module).map(({ windowMs }) => windowMs),
+    );
+    expect(shared.map((windows) => windows.length)).toEqual([1, 1, 1]);
+    expect(new Set(shared.flat()).size).toBe(3);
 
     const startedAt = clock.ms;
-    const endOf = ({ rate }: Made): number =>
-      (Math.floor(startedAt / rate.windowMs) + 1) * rate.windowMs;
+    const endOf = (windowMs: number): number => (Math.floor(startedAt / windowMs) + 1) * windowMs;
+    // Each added window's first end, the only one read, falls on no period a
+    // sweep would be left with if it dropped that set's own: 60 s beside the
+    // admin's or the setup's, or the other two sets' in the shared sweep.
+    const period = (...windows: number[]): number =>
+      sweepPeriodMs(windows.map((windowMs) => ({ limit: 1, windowMs })));
+    for (const windowMs of OFF_PERIOD_WINDOWS) {
+      const others = OFF_PERIOD_WINDOWS.filter((other) => other !== windowMs);
+      const shortened = [60_000, period(60_000, ...others)];
+      const end = endOf(windowMs);
+      expect(shortened.filter((each) => end % each === 0)).toEqual([]);
+    }
     for (const { limiter } of made) limiter.count('athlete-or-address');
     expect(made.every(({ limiter }) => limiter.size === 1)).toBe(true);
 
     // The instance's own timers, in the order they fall due, to the end of
     // the longest window: after the last timer due at each moment, every
     // limiter whose window has ended by then must hold nothing.
-    const last = Math.max(...made.map(endOf));
+    const last = Math.max(...made.map(({ rate }) => endOf(rate.windowMs)));
     const late = new Set<string>();
     const lateBy = (ended: (end: number) => boolean): void => {
       for (const each of made) {
-        if (ended(endOf(each)) && each.limiter.size > 0) {
+        if (ended(endOf(each.rate.windowMs)) && each.limiter.size > 0) {
           late.add(`${each.by} (${String(each.rate.windowMs)} ms window)`);
         }
       }
