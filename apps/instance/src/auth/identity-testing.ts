@@ -215,9 +215,14 @@ export interface IdentityInstance {
    * context, anything else as it is, as a proxy's page would be — and hands
    * everything else to the real handler (#1192). For a client's test of an
    * answer only the instance could now give: since every moderator and sync
-   * route is sealed, nobody on the way can write one.
+   * route is sealed, nobody on the way can write one. With `sealed` (#4473),
+   * an answer of any status is sealed back, as the instance itself answers.
    */
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** Challenge, sign, sign in: the session the device gets. */
   signIn(
     device: TestDevice,
@@ -992,7 +997,7 @@ export async function startIdentityInstance(
     notices,
     call,
     request,
-    answeringAs: (path, answer) => async (request) => {
+    answeringAs: (path, answer, options) => async (request) => {
       if (new URL(request.url).pathname !== SEALED_PATH) return instance.handler(request);
       let parsed: unknown;
       try {
@@ -1023,11 +1028,15 @@ export async function startIdentityInstance(
       const inner = (typeof named === 'string' ? named : '').split('?')[0];
       if (inner !== path) return instance.handler(request);
       const replaced = answer();
-      if (replaced.status !== 200) return replaced;
+      if (replaced.status !== 200 && options?.sealed !== true) return replaced;
       const writer = await sealedReplyWriter(instanceHpkePrimitives, opened.context, binding);
       const body = new Uint8Array(await replaced.arrayBuffer());
       return Response.json(
-        await writer.reply(200, replaced.headers.get('content-type') ?? 'application/json', body),
+        await writer.reply(
+          replaced.status,
+          replaced.headers.get('content-type') ?? 'application/json',
+          body,
+        ),
       );
     },
     holds: (device, token) => {

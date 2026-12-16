@@ -65,6 +65,8 @@ import {
   parseSegmentList,
   pathEntersPrivacyZone,
 } from './leaderboard-port';
+import { shareSentence, shareTone } from '../segments/InstanceBoard';
+import { ACCOUNT_UNCONFIRMED_TEXT } from './account-unconfirmed';
 import { INSTANCE_ACCOUNT_STORAGE_KEY, readInstanceAccount } from './sign-in';
 import { createSyncPort } from './sync-port';
 import { LOADED_LOCALLY } from './testing';
@@ -72,7 +74,11 @@ import { LOADED_LOCALLY } from './testing';
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** A second connection to the instance's file: a read the instance's own store did not serve. */
   freshRead<T>(
     read: (store: {
@@ -86,6 +92,37 @@ interface IdentityInstance {
         visibility: 'private' | 'followers' | 'public',
       ): Promise<boolean>;
       withdrawSegment(athleteId: string, segmentId: string): Promise<boolean>;
+      putBlock(athleteId: string, blockedAthleteId: string, at: number): Promise<void>;
+      putActivityRecord(record: {
+        athleteId: string;
+        contentSha256: string;
+        signedRecord: Uint8Array;
+        receivedAt: number;
+      }): Promise<unknown>;
+      publishSegment(
+        athleteId: string,
+        segment: {
+          id: string;
+          name: string;
+          sport: 'ride' | 'run';
+          distanceMetres: number;
+          definition: string;
+          createdAt: number;
+        },
+      ): Promise<string>;
+      replaceSegmentEfforts(
+        athleteId: string,
+        segmentId: string,
+        contentSha256: string,
+        efforts: readonly {
+          id: string;
+          startedAt: number;
+          elapsedSeconds: number;
+          visibility: 'public' | 'private-match';
+          excludedReason: string | null;
+        }[],
+        now: number,
+      ): Promise<string>;
     }) => Promise<T>,
   ): Promise<T>;
   close(): Promise<void>;
@@ -658,6 +695,297 @@ describe('withdrawing, and a share that fails (#68)', () => {
     expect(await onDevice(bea, ride.id)).toBe('private');
     expect(await onTheInstance(w, bea, ride.id)).toBe('private');
   }, 30_000);
+});
+
+describe('withdrawing by the rider’s own list of shared efforts (#4473)', () => {
+  /** Anna publishes; Bea adds it and shares an effort; Cy reads the board. */
+  async function sharedOnAnnas() {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const published = await withSegment(anna, ownSegment());
+    expect(await anna.boards.publish(published)).toBe('published');
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(published), webCryptoSha256);
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const segment = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    const cy = await connected(send, w, 'Cy');
+    const onCysBoard = async () =>
+      (await cy.boards.board(segmentId, 'instance', 'all-time'))?.rows.map((row) => row.rider);
+    expect(await onCysBoard()).toEqual(['Bea']);
+    const idOn = (on: Device) => readInstanceAccount(on.storage)!.instanceAthleteId;
+    return { w, anna, bea, segment, segmentId, onCysBoard, idOn };
+  }
+
+  it('takes off an effort on a segment the rider can no longer see, one this device holds no record of', async () => {
+    const { w, anna, bea, segment, segmentId, onCysBoard, idOn } = await sharedOnAnnas();
+    await w.freshRead((store) => store.putBlock(idOn(anna), idOn(bea), NOW));
+    // The segment is out of Bea's sight now, but her effort is still on Cy's board.
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeUndefined();
+    expect(await onCysBoard()).toEqual(['Bea']);
+
+    // None of her efforts here: only the instance's list names the ride.
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(await onCysBoard()).toEqual([]);
+  });
+
+  it('the control: the same withdrawal on a segment the rider still sees', async () => {
+    const { bea, segment, segmentId, onCysBoard } = await sharedOnAnnas();
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeDefined();
+
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(await onCysBoard()).toEqual([]);
+  });
+
+  /** Bea's port, its instance's answer to the list replaced by `answer`. */
+  function answeringList(
+    w: IdentityInstance,
+    bea: Device,
+    answer: () => Response,
+    sent?: string[],
+    sealed = false,
+  ) {
+    const replaced = w.answeringAs('/v1/segment-efforts', answer, { sealed });
+    return createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => {
+        sent?.push(new URL(url).pathname);
+        return replaced(new Request(url, init));
+      },
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+  }
+
+  /** Bea, with an effort shared on a segment of her own from one synced ride. */
+  async function beaShared() {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    return { w, bea, ride, segment, segmentId };
+  }
+
+  it('says a list it could not read apart from a ride refused, and still offers the segment to withdraw', async () => {
+    const { w, bea, ride, segment } = await beaShared();
+    const flaky = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'internal' } }, { status: 500 }),
+    );
+    // The ride this device knows is still taken off; no ride was refused.
+    const outcome = await flaky.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).not.toContain('did not take');
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 1 ride. Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+    expect(shareTone(outcome)).toBe('warning');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+  });
+
+  it('says only that the list could not be read when nothing was withdrawn', async () => {
+    const { w, bea, segment } = await beaShared();
+    const flaky = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'internal' } }, { status: 500 }),
+    );
+    const outcome = await flaky.withdraw(segment, []);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+  });
+
+  it('says what happened, rides refused included, when the instance could not be reached at all', async () => {
+    const { bea, ride, segment } = await beaShared();
+    const offline = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: () => Promise.reject(new Error('offline')),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    const outcome = await offline.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 1, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 0 rides. Your instance did not take 1 ride; nothing about it changed there. Your instance’s list of the efforts you shared could not be read either, so any efforts there are still shared. Try again later.',
+    );
+    // A ride not synced, or one held for an unconfirmed address, is said too.
+    const unlisted = { rides: 0, failed: 0, unlisted: true } as const;
+    expect(shareSentence({ ...unlisted, notSynced: 1 }, 'Withdrew')).toContain(
+      '1 ride is not on your instance yet',
+    );
+    expect(shareSentence({ ...unlisted, notSynced: 0, unconfirmed: true }, 'Withdrew')).toContain(
+      ACCOUNT_UNCONFIRMED_TEXT,
+    );
+  });
+
+  it('takes a not-found answer that did not come from the instance as a list it could not read', async () => {
+    const { w, bea, ride, segment } = await beaShared();
+    const between = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+    );
+    const outcome = await between.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareTone(outcome)).toBe('warning');
+    // Still offered: efforts this device does not know of may still be shared.
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+  });
+
+  it('goes by this device’s own record, as before, on an instance that has no list (a sealed `404`)', async () => {
+    const { w, bea, ride, segment, segmentId } = await beaShared();
+    const older = answeringList(
+      w,
+      bea,
+      () => Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+      undefined,
+      true,
+    );
+    const outcome = await older.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(shareTone(outcome)).toBe('success');
+    // Withdrawn, so no longer offered as shared; and off the board.
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: false } },
+    });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('asks the list for this segment only, so a rider with many efforts elsewhere can still withdraw', async () => {
+    const { w, bea, segment, segmentId } = await beaShared();
+    const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
+    const file = (await bea.store().listSyncBase(LOCAL_ATHLETE)).find(
+      (row) => row.kind === 'activity',
+    )!.key;
+    // A hundred other segments, twenty efforts each from the same ride: a list
+    // of every one is larger than the app reads of any answer.
+    await w.freshRead(async (store) => {
+      for (let other = 0; other < 100; other += 1) {
+        const id = other.toString(16).padStart(32, 'c');
+        await store.publishSegment(athlete, {
+          id,
+          name: `Elsewhere ${String(other)}`,
+          sport: 'ride',
+          distanceMetres: 555,
+          definition: '{}',
+          createdAt: NOW,
+        });
+        await store.replaceSegmentEfforts(
+          athlete,
+          id,
+          file,
+          Array.from({ length: 20 }, (_, index) => ({
+            id: `${id}${index.toString(16).padStart(2, '0')}`,
+            startedAt: NOW + index,
+            elapsedSeconds: 200,
+            visibility: 'public' as const,
+            excludedReason: null,
+          })),
+          NOW,
+        );
+      }
+      return Promise.resolve();
+    });
+
+    // None of her efforts here: only the list names the ride.
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('sends at most a hundred listed rides one by one, and reports the rest as still to withdraw', async () => {
+    const { w, bea, segment, segmentId } = await beaShared();
+    const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
+    // A hundred and five more of her rides on the instance, each with an effort
+    // shared on this segment, none of which this device knows.
+    await w.freshRead(async (store) => {
+      for (let index = 0; index < 105; index += 1) {
+        const content = index.toString(16).padStart(64, 'd');
+        await store.putActivityRecord({
+          athleteId: athlete,
+          contentSha256: content,
+          signedRecord: new TextEncoder().encode(`ride ${String(index)}`),
+          receivedAt: NOW,
+        });
+        await store.replaceSegmentEfforts(
+          athlete,
+          segmentId,
+          content,
+          [
+            {
+              id: index.toString(16).padStart(32, 'e'),
+              startedAt: NOW,
+              elapsedSeconds: 200,
+              visibility: 'public',
+              excludedReason: null,
+            },
+          ],
+          NOW,
+        );
+      }
+      return Promise.resolve();
+    });
+    const first = await bea.boards.withdraw(segment, []);
+    // A hundred taken off; the other six (her synced ride's among them) not asked.
+    expect(first).toEqual({ rides: 100, notSynced: 0, failed: 0, remaining: 6 });
+    expect(shareSentence(first, 'Withdrew')).toBe(
+      'Withdrew efforts from 100 rides. 6 more rides have efforts you shared on this segment, not withdrawn this time: withdraw again to take them off.',
+    );
+    expect(shareTone(first)).toBe('warning');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+
+    // The next withdrawal lists, and takes off, the rest.
+    const second = await bea.boards.withdraw(segment, []);
+    expect(second).toEqual({ rides: 6, notSynced: 0, failed: 0 });
+    expect(shareTone(second)).toBe('success');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: false } },
+    });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('sends nothing for a listed file that is not a SHA-256, nor for one on another segment', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    const forged = w.answeringAs('/v1/segment-efforts', () =>
+      Response.json({
+        items: [
+          { segmentId, content: '../../v1/account' },
+          { segmentId: 'f'.repeat(32), content: 'a'.repeat(64) },
+        ],
+      }),
+    );
+    const sent: string[] = [];
+    const listing = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => {
+        sent.push(new URL(url).pathname);
+        return forged(new Request(url, init));
+      },
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await listing.withdraw(segment, [])).toEqual({ rides: 0, notSynced: 0, failed: 0 });
+    // The one sealed call was the list itself.
+    expect(sent.filter((path) => path === '/v1/sealed')).toHaveLength(1);
+  });
 });
 
 describe('a segment whose path passes through a privacy zone (#68, ADR 0004 C)', () => {

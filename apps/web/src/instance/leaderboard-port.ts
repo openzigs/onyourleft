@@ -104,6 +104,14 @@ import { readInstanceAccount } from './sign-in';
 /** The most rows a board may arrive with: the instance's own limit (`segments.ts`). */
 export const MAXIMUM_BOARD_ROWS = 50;
 
+/**
+ * #4473: the most rides one withdrawal takes off by the instance's list, one
+ * call each, so an answer naming very many cannot turn one press into a very
+ * long run of calls. The rest are reported as remaining, and the next
+ * withdrawal lists them again.
+ */
+const MAXIMUM_LISTED_RIDES = 100;
+
 /** Who a board ranks: everybody on this instance the rider may see, or the rider alone. */
 export type BoardScope = 'instance' | 'personal';
 
@@ -181,6 +189,17 @@ export interface ShareOutcome {
    * rider's address is not confirmed (`account_unconfirmed`).
    */
   readonly unconfirmed?: true;
+  /**
+   * #4473: a withdrawal could not read the instance's list of the rider's
+   * shared efforts, so only the rides this device knows were sent.
+   */
+  readonly unlisted?: true;
+  /**
+   * #4473: rides the instance listed beyond the most one withdrawal takes off
+   * ({@link MAXIMUM_LISTED_RIDES}): not asked about, so still offered to
+   * withdraw again.
+   */
+  readonly remaining?: number;
 }
 
 /** What the segment screens may ask of the instance. */
@@ -506,7 +525,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     path: string,
     body?: Readonly<Record<string, unknown>>,
     query?: Readonly<Record<string, string>>,
-  ): Promise<{ status: number; body: unknown } | undefined> {
+  ): Promise<{ status: number; body: unknown; sealed?: boolean } | undefined> {
     try {
       const held = await session();
       if (held.kind === 'closed') return undefined;
@@ -663,6 +682,31 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     return held ? 'unconfirmed' : false;
   }
 
+  /**
+   * #4473: the files of the rides the instance says this rider shared efforts
+   * from on `segmentId` — the rider's own list, which does not depend on
+   * whether the segment is one they may still see, nor on what this device
+   * remembers — or `undefined` when it could not be read. An instance older
+   * than the list answers `404`, sealed: it lists nothing, and this device's
+   * own record is all there is to go by, as before the list. A not-found answer
+   * that did not come sealed from the instance says nothing about the list.
+   */
+  async function sharedFrom(segmentId: string): Promise<Set<string> | undefined> {
+    const answer = await call('GET', '/v1/segment-efforts', undefined, { segmentId });
+    if (answer?.status === 404 && answer.sealed === true) return new Set();
+    if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.items)) {
+      return undefined;
+    }
+    const files = new Set<string>();
+    for (const item of answer.body.items as unknown[]) {
+      if (isRecord(item) && item.segmentId === segmentId && typeof item.content === 'string') {
+        // Only a SHA-256: it goes into a path.
+        if (/^[0-9a-f]{64}$/.test(item.content)) files.add(item.content);
+      }
+    }
+    return files;
+  }
+
   async function sendRides(
     segment: SegmentRecord,
     efforts: readonly SegmentEffortRecord[],
@@ -686,12 +730,17 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let notSynced = 0;
     let failed = 0;
     let unconfirmed = false;
+    // #4473: withdrawing also takes off every ride the instance lists for
+    // this segment, so it reaches the efforts this device holds no record of.
+    const listed = kind === 'withdraw' ? await sharedFrom(segmentId) : undefined;
+    const unlisted = kind === 'withdraw' && listed === undefined;
     for (const [activity, mine] of byRide(efforts, kind)) {
       const file = content.get(activity);
       if (file === undefined) {
         notSynced += 1;
         continue;
       }
+      listed?.delete(file);
       // #4020: the hosted sign-up holds every ride alike until the address is
       // confirmed, so after the first hold the rest are not tried: no ride's
       // visibility is flipped and put back for a refusal already known.
@@ -713,11 +762,39 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         unconfirmed ||= sent === 'unconfirmed';
       }
     }
+    let asked = 0;
+    let remaining = 0;
+    for (const file of listed ?? []) {
+      if (asked >= MAXIMUM_LISTED_RIDES) {
+        remaining += 1;
+        continue;
+      }
+      asked += 1;
+      const sent = unconfirmed
+        ? false
+        : await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] });
+      if (sent === true) {
+        rides += 1;
+      } else {
+        failed += 1;
+        unconfirmed ||= sent === 'unconfirmed';
+      }
+    }
     if (kind === 'share' && rides > 0) {
       hold(segment.id, (was) => ({ segmentId, yours: was?.yours ?? false, shared: true }));
     }
-    if (kind === 'withdraw' && failed === 0) {
+    if (kind === 'withdraw' && failed === 0 && !unlisted && remaining === 0) {
       hold(segment.id, (was) => (was === undefined ? undefined : { ...was, shared: false }));
+    }
+    if (unlisted || remaining > 0) {
+      return {
+        rides,
+        notSynced,
+        failed,
+        ...(unconfirmed ? { unconfirmed: true as const } : {}),
+        ...(unlisted ? { unlisted: true as const } : {}),
+        ...(remaining > 0 ? { remaining } : {}),
+      };
     }
     return unconfirmed ? { rides, notSynced, failed, unconfirmed } : { rides, notSynced, failed };
   }
