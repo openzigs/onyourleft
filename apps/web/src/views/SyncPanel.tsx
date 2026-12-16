@@ -149,14 +149,14 @@ export function syncFailureNotice(
 /**
  * #4472: the zone sweep after a sync (#4283, `leaderboard-port.ts`
  * §`sweepZones`) could not take off, or could not check, something a privacy
- * zone now covers. Said where the sync's own state is. It names no control to
+ * zone may cover. Said where the sync's own state is. It names no control to
  * take it off by hand: the segment page offers one only for a segment this
  * device holds a record for, and the sweep also reaches segments it holds none
  * for. This revision is pending owner approval.
  */
 export const SYNC_ZONE_SWEEP_FAILED_TEXT =
-  'Something one of your privacy zones now covers could not be taken off your instance, or could ' +
-  'not be checked, so it may still be shared. The next sync tries again.';
+  'Something one of your privacy zones may cover could not be taken off your instance, or could ' +
+  'not be checked, so it may still be shared. A later sync tries again.';
 
 /**
  * Whether what a zone sweep came to is worth a sentence: something it could
@@ -306,8 +306,13 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
    * reported (#4470), could not take off or check something.
    */
   const [sweepNotice, setSweepNotice] = useState(false);
-  /** Which press the sweep answer belongs to: a later press's sync replaces it. */
-  const presses = useRef(0);
+  /**
+   * Which sweep an answer belongs to. Only a later sweep's answer replaces an
+   * earlier one's: a later press whose sync started no sweep (refused before
+   * it reached the instance) says nothing about what the earlier sweep could
+   * not take off, so it does not drop that sweep's sentence.
+   */
+  const sweeps = useRef({ started: 0, answered: 0 });
   const headingId = useId();
   const keysHeadingId = useId();
   const heading = usePanelHeading(headingId);
@@ -323,11 +328,15 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     setSweepNotice(false);
     // The last sync's report goes, so no held sentence shows while this one runs.
     setOutcome(undefined);
-    const press = (presses.current += 1);
     const next = await port.sync();
-    void next.swept?.then((sweep) => {
-      if (press === presses.current) setSweepNotice(sweepFailed(sweep));
-    });
+    if (next.swept !== undefined) {
+      const own = (sweeps.current.started += 1);
+      void next.swept.then((sweep) => {
+        if (own < sweeps.current.answered) return;
+        sweeps.current.answered = own;
+        setSweepNotice(sweepFailed(sweep));
+      });
+    }
     // #3974: held, the sentence names the consent only if it is what is
     // missing, so the account is read before the sentence is shown.
     const held =

@@ -180,4 +180,34 @@ describe('the zone sweep’s sentence on the sync panel (#4472)', () => {
     await settle();
     expect(status()).not.toContain(SYNC_ZONE_SWEEP_FAILED_TEXT);
   });
+
+  it('still shows an earlier sweep’s failure after a later press that started no sweep', async () => {
+    let finishFirst: (sweep: ZoneSweep) => void = () => undefined;
+    await render(
+      portAnswering(
+        {
+          kind: 'synced',
+          report: NOTHING,
+          swept: new Promise<ZoneSweep>((resolve) => {
+            finishFirst = resolve;
+          }),
+        },
+        { kind: 'refused', text: SYNC_REFUSAL_TEXT.other },
+      ),
+    );
+    // The first press syncs; its sweep is still running.
+    await pressSync();
+    expect(status()).not.toContain(SYNC_ZONE_SWEEP_FAILED_TEXT);
+    // The second is refused and starts no sweep.
+    await pressSync();
+    expect(status()).toContain(SYNC_REFUSAL_TEXT.other);
+    // The first press's sweep then fails: nothing later has answered for it.
+    await act(async () => {
+      finishFirst(FAILED);
+      await Promise.resolve();
+    });
+    await settle();
+    expect(status()).toContain(SYNC_REFUSAL_TEXT.other);
+    expect(status()).toContain(SYNC_ZONE_SWEEP_FAILED_TEXT);
+  });
 });
