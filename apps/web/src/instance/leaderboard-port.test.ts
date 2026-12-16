@@ -1064,6 +1064,41 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOn(bea, segmentId)).toEqual([true]);
   });
 
+  it('counts as failed, and keeps the record, when the board cannot be read back after the withdrawal', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    // The first read ranks Bea, as the instance's own board does; the read back fails.
+    let reads = 0;
+    const sweeping = sweepingWith(w, bea, `/v1/segments/${segmentId}/leaderboard`, () =>
+      (reads += 1) === 1
+        ? Response.json({
+            scope: 'instance',
+            period: 'all-time',
+            rankedBy: 'elapsed',
+            hazardous: false,
+            rows: [
+              {
+                rank: 1,
+                rider: 'Bea',
+                yours: true,
+                elapsedSeconds: 95,
+                effortId: '0'.repeat(32),
+                excluded: null,
+              },
+            ],
+          })
+        : new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 1,
+    });
+    expect(reads).toBe(2);
+    expect(await ranked()).toEqual([]);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
   it('counts as failed, and keeps the record, when the board still ranks the rider after: a ride this device has not pulled', async () => {
     const { bea, segmentId, ranked } = await rankedOnAnnas();
     // As on a device that has not pulled the ride the ranked effort came from.
