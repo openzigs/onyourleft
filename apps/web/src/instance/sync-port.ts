@@ -91,6 +91,13 @@ export interface SyncPortDependencies extends SealingDependencies {
    * `detail/race-consent.ts` §`raceRouteOf`, bound in `late-ports.ts`.
    */
   readonly raceRoute: (activityId: ActivityId) => Promise<string | null>;
+  /**
+   * Run after every sync that ran (#4283): the leaderboard port's
+   * `sweepZones`, bound in `late-ports.ts`, so what a zone added since now
+   * covers comes off the instance on the next sync. What it came to is not
+   * the sync's: a sweep that fails is tried again on the next one.
+   */
+  readonly afterSync?: () => Promise<unknown>;
 }
 
 /** Whether this device may sync now, read from this device alone. */
@@ -219,6 +226,7 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         newDocumentId: dependencies.newDocumentId,
         raceRoute: dependencies.raceRoute,
       });
+      await dependencies.afterSync?.().catch(() => undefined);
       return { kind: 'synced', report };
     } catch (error) {
       if (error instanceof InstanceSyncError) {

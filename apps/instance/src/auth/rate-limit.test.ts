@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
-import { createRateLimiter, sweepPeriodMs } from './rate-limit.ts';
+import { createRateLimiter, createRateLimiters, sweepPeriodMs } from './rate-limit.ts';
 
 /**
  * #892's review: the privacy policy says the project's instance holds an
@@ -70,3 +72,40 @@ describe('sweepPeriodMs', () => {
 // held by behaviour, not here: `instance.test.ts` §"#892" starts an instance
 // with hand timers and reads `heldRateLimitKeys()` fall to 0 on the hour
 // (#903 item 5, which replaced the string tripwire that stood here).
+
+/**
+ * #4300: a limiter is registered with the sweep as it is made, so there is no
+ * hand-kept list for one to be missing from.
+ */
+describe('a set of limiters sweeps every limiter made in it', () => {
+  it('sweeps, counts and times a limiter made after the others, with no list to add it to', () => {
+    const clock = { ms: 0 };
+    const limiters = createRateLimiters(() => clock.ms);
+    const minute = limiters.make({ limit: 5, windowMs: 60_000 });
+    minute.allow('203.0.113.9');
+    expect(limiters.periodMs()).toBe(60_000);
+
+    // A new one, made later: nothing else is written for it to be swept.
+    const tenSeconds = limiters.make({ limit: 5, windowMs: 10_000 });
+    tenSeconds.allow('rider@example.org');
+    expect(limiters.size).toBe(2);
+    expect(limiters.periodMs()).toBe(10_000);
+
+    clock.ms = 10_000;
+    limiters.sweep();
+    expect(tenSeconds.size).toBe(0);
+    expect(limiters.size).toBe(1);
+
+    clock.ms = 60_000;
+    limiters.sweep();
+    expect(limiters.size).toBe(0);
+  });
+
+  it('is the only way the identity makes a limiter', () => {
+    // A limiter made with `createRateLimiter` directly would be swept by
+    // nothing and counted by nothing, and no other test would notice (#4300).
+    const identity = readFileSync(new URL('./identity.ts', import.meta.url), 'utf8');
+    expect(identity.match(/\bcreateRateLimiter\(/g) ?? []).toEqual([]);
+    expect((identity.match(/\brateLimiters\.make\(/g) ?? []).length).toBeGreaterThan(0);
+  });
+});
