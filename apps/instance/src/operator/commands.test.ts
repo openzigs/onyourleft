@@ -71,6 +71,38 @@ async function migrated(data: { database: string; blobs: string }): Promise<void
   }
 }
 
+/**
+ * One command in this process, through `runCommand` as `cli.ts` calls it, with
+ * the same answer as `run` (#4326). For the set-up and read-back steps around
+ * a command whose own child process is what a case is about: each Node start
+ * it saves is 0.5–0.8 s under coverage on CI, and four of them in one case
+ * reached the 5 s limit under load.
+ */
+async function inProcess(data: { database: string; blobs: string }, ...args: string[]) {
+  const out: string[] = [];
+  const errors: string[] = [];
+  const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    out.push(String(chunk));
+    return true;
+  });
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+    errors.push(String(chunk));
+    return true;
+  });
+  let status: number;
+  try {
+    status = await runCommand(args, data);
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
+  const report =
+    status === 0
+      ? (JSON.parse(out.join('').trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>)
+      : {};
+  return { status, stderr: errors.join(''), report };
+}
+
 async function populated() {
   directory = await mkdtemp(join(tmpdir(), 'oyl-instance-operator-'));
   const live = {
@@ -326,24 +358,29 @@ describe('a room’s route is in no backup — #3731', () => {
 });
 
 describe('a restore is checked before it replaces anything — #895 review N1, N2', () => {
+  // One child process, the restore it is about (#4326): the backup and both
+  // verifies run in this process. Four children took it past 5 s under CI
+  // load. Run side by side, at a load average of about 30: four children took
+  // 3.0–5.2 s and timed out twice in eight; one took 1.7–2.4 s.
   it('leaves the live data exactly as it was when the snapshot does not check out', async () => {
     const { directory: root, live, store } = await populated();
     await store.close();
-    expect(run(live, 'backup', join(root, 'backups')).status).toBe(0);
+    expect((await inProcess(live, 'backup', join(root, 'backups'))).status).toBe(0);
     const [snapshot] = await readdir(join(root, 'backups'));
     const short = await withoutOneBlob(join(root, 'backups', snapshot ?? ''), join(root, 'short'));
     // The live data moves on after the snapshot: a ride the snapshot lacks.
     const writer = openServingStore(live.database);
     await writer.putActivityRecord(activityRecordFixture(ATHLETE_A, 'after'));
     await writer.close();
-    const before = run(live, 'verify').report;
+    const before = (await inProcess(live, 'verify')).report;
+    expect(before).toMatchObject({ command: 'verify', integrity: true, blobs: 2 });
 
     const failed = run(live, 'restore', short, '--force');
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain('Nothing in place was changed');
     // Nothing but the attempt, logged as failed in the operator log (#2602).
     const beforeRows = before.rows as Record<string, number>;
-    expect(run(live, 'verify').report).toEqual({
+    expect((await inProcess(live, 'verify')).report).toEqual({
       ...before,
       rows: { ...beforeRows, operator_log: (beforeRows.operator_log ?? 0) + 1 },
     });
@@ -360,17 +397,20 @@ describe('a restore is checked before it replaces anything — #895 review N1, N
     expect(existsSync(`${live.database}.restoring`)).toBe(false);
   });
 
+  // The same shape, and the same fix (#4326): in the same side-by-side runs,
+  // four children took 3.8–7.7 s and timed out once in eight; one took
+  // 1.7–2.4 s.
   it('replaces the blob directory rather than merging into it', async () => {
     const { directory: root, live, store } = await populated();
     await store.close();
-    expect(run(live, 'backup', join(root, 'backups')).status).toBe(0);
+    expect((await inProcess(live, 'backup', join(root, 'backups'))).status).toBe(0);
     const [snapshot] = await readdir(join(root, 'backups'));
     // A blob written after the snapshot, which the restore must not keep.
     await createDiskBlobStore(live.blobs).put(new TextEncoder().encode('written after'));
-    expect(run(live, 'verify').report.blobs).toBe(3);
+    expect((await inProcess(live, 'verify')).report.blobs).toBe(3);
     const restored = run(live, 'restore', join(root, 'backups', snapshot ?? ''), '--force');
     expect(restored.status, restored.stderr).toBe(0);
-    expect(run(live, 'verify').report.blobs).toBe(2);
+    expect((await inProcess(live, 'verify')).report.blobs).toBe(2);
   });
 
   // One case per value (#2568): four child processes in one case took 3.3 s
