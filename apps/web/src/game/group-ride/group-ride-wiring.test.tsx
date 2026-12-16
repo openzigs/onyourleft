@@ -29,7 +29,12 @@
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BOT_TACTIC_WHEEL_GAP_METRES, watts, type CueKind } from '@onyourleft/domain';
+import {
+  BOT_TACTIC_WHEEL_GAP_METRES,
+  ROTATION_WINDOW_MS,
+  watts,
+  type CueKind,
+} from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
@@ -1552,15 +1557,19 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   });
 
   /**
-   * The frame a ride to the front is ridden in, ms: **one second**, the
-   * rotation's decision window. The ride there is 100 s whatever the frame:
+   * The frame a ride to the front is ridden in, ms: the rotation's decision
+   * window, **one second**. The ride there is 100 s whatever the frame:
    * the simulation and the line are stepped in twentieths of a second for the
    * time a frame covers (`simulation.ts` §`SIMULATION_STEP_SECONDS`), and the
    * rotation decides once a window. In quarter-second frames it was 402
    * frames, each drawing a scene and a HUD nothing read, and that was over
    * half of Vitest's 5 s under coverage (#4233).
+   *
+   * ⚠️ A ride in these frames ends ON a window's boundary, where a press is
+   * taken by the decision itself. {@link rideToTheFront} rides one ordinary
+   * frame more for that reason.
    */
-  const WINDOW_FRAME_MS = 1_000;
+  const WINDOW_FRAME_MS = ROTATION_WINDOW_MS;
 
   /** One frame, a quarter of a second unless said: every callback waiting, the ride's and the pad's poll. */
   async function pump(ms = FRAME_MS): Promise<void> {
@@ -1593,13 +1602,18 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
    * Start a group of three bots and ride, holding the wheel, until the rider
    * is on the front of a steady line; `each` runs before every frame on the
    * way, a decision window each ({@link WINDOW_FRAME_MS}), for at most 400 s
-   * of ride. Returns the log the recording had been handed by then.
+   * of ride, and then one quarter-second frame more. A real frame never ends
+   * on a window's boundary, and a press made on one is taken by the decision
+   * itself: that frame puts a case's press inside a window again, where the
+   * rotation has to hold it for the next decision (the review of PR #4431).
+   * Returns the log the recording had been handed by then.
    */
   async function rideToTheFront(each: () => Promise<void> = () => Promise.resolve()) {
     await open({ group: true, size: '3', port: ridePort(), read: holding });
     await clickThrough(rideButton());
     for (let frame = 0; frame < 400; frame += 1) {
       if (seen.session?.role === 'on-front' && seen.session.phase === 'steady') {
+        await pump();
         return facts.at(-1)?.log ?? [];
       }
       await each();
