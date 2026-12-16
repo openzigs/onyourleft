@@ -146,9 +146,17 @@ function remainingSentence(remaining: number): string {
 
 /** What a share or a withdrawal came to, in a sentence. */
 export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'): string {
-  // #4473: a withdrawal that took nothing off and could not read the list says
-  // that alone, not that it withdrew from no ride.
-  if (outcome.unlisted === true && outcome.rides === 0) return UNLISTED_SENTENCE;
+  // #4473: a withdrawal that took nothing off, had nothing else go wrong, and
+  // could not read the list says that alone, not that it withdrew from no ride.
+  if (
+    outcome.unlisted === true &&
+    outcome.rides === 0 &&
+    outcome.failed === 0 &&
+    outcome.notSynced === 0 &&
+    outcome.unconfirmed !== true
+  ) {
+    return UNLISTED_SENTENCE;
+  }
   const parts = [
     `${verb} efforts from ${String(outcome.rides)} ${outcome.rides === 1 ? 'ride' : 'rides'}.`,
   ];

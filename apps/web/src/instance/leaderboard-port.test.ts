@@ -64,6 +64,7 @@ import {
   pathEntersPrivacyZone,
 } from './leaderboard-port';
 import { shareSentence, shareTone } from '../segments/InstanceBoard';
+import { ACCOUNT_UNCONFIRMED_TEXT } from './account-unconfirmed';
 import { INSTANCE_ACCOUNT_STORAGE_KEY, readInstanceAccount } from './sign-in';
 import { createSyncPort } from './sync-port';
 import { LOADED_LOCALLY } from './testing';
@@ -793,6 +794,32 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 0, unlisted: true });
     expect(shareSentence(outcome, 'Withdrew')).toBe(
       'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+  });
+
+  it('says what happened, rides refused included, when the instance could not be reached at all', async () => {
+    const { bea, ride, segment } = await beaShared();
+    const offline = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: () => Promise.reject(new Error('offline')),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    const outcome = await offline.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 1, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 0 rides. Your instance did not take 1 ride; nothing about it changed there. Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+    // A ride not synced, or one held for an unconfirmed address, is said too.
+    const unlisted = { rides: 0, failed: 0, unlisted: true } as const;
+    expect(shareSentence({ ...unlisted, notSynced: 1 }, 'Withdrew')).toContain(
+      '1 ride is not on your instance yet',
+    );
+    expect(shareSentence({ ...unlisted, notSynced: 0, unconfirmed: true }, 'Withdrew')).toContain(
+      ACCOUNT_UNCONFIRMED_TEXT,
     );
   });
 
