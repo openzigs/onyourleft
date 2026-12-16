@@ -57,7 +57,9 @@ import type { InstanceSend } from './instance-transport';
 import {
   createLeaderboardPort,
   FROM_THE_INSTANCE_REFUSAL,
+  HELD_STORAGE_KEY,
   IN_A_ZONE_REFUSAL,
+  MAXIMUM_SWEEP_PAGES,
   NOT_PUBLIC_REFUSAL,
   parseBoard,
   parseSegmentList,
@@ -166,6 +168,7 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     ...sealing,
     ensureLocalAthlete: () => ensureLocalAthlete(store(), NOW),
   });
+  const boards = createLeaderboardPort({ ...sealing, store, athleteId: LOCAL_ATHLETE });
   const sync = createSyncPort({
     ...sealing,
     store,
@@ -174,8 +177,9 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     rideSummary: (id) => rideSummaryOf(store(), LOCAL_ATHLETE)(id),
     newDocumentId: () => crypto.randomUUID(),
     raceRoute: (id) => raceRouteOf(store(), LOCAL_ATHLETE, webCryptoSha256)(id),
+    // #4283: as `late-ports.ts` binds it.
+    afterSync: () => boards.sweepZones(),
   });
-  const boards = createLeaderboardPort({ ...sealing, store, athleteId: LOCAL_ATHLETE });
   /** A fresh handle for the device's code after a `harness.read`, which closes the old one. */
   const reopen = (): Promise<void> =>
     harness.write((fresh) => {
@@ -757,6 +761,147 @@ describe('a segment this rider published, withheld afterwards (#68)', () => {
     const anna = await connected(send, w, 'Anna');
     expect(await anna.boards.listSegments()).toEqual([]);
   }, 30_000);
+});
+
+describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004 C)', () => {
+  it('withdraws the rider’s own segment it covers, efforts and all — though this device kept no record of it', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    // A segment the zone leaves alone, published beside it.
+    const elsewhere = await withSegment(bea, {
+      ...ownSegment('public', 'Elsewhere'),
+      geometry: segment.geometry.map((at) =>
+        geographicPosition(at.latitude, (at.longitude + 1) as DegreesLongitude),
+      ),
+    });
+    expect(await bea.boards.publish(elsewhere)).toBe('published');
+    // As on an erased device, or a second one: nothing recorded here says it is Bea’s.
+    bea.storage.removeItem(HELD_STORAGE_KEY);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+
+    // Gone for everybody, read back through another rider’s device.
+    const anna = await connected(send, w, 'Anna');
+    expect((await anna.boards.listSegments())?.map((each) => each.name)).toEqual(['Elsewhere']);
+    expect(await anna.boards.addSegment(segmentId)).toBe('unavailable');
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeUndefined();
+    // Swept again, there is nothing left to take off.
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+  });
+
+  it('takes the rider’s ranked efforts off another rider’s segment it covers, and leaves that segment', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([
+      expect.objectContaining({ rider: 'Bea', elapsedSeconds: 95 }),
+    ]);
+    bea.storage.removeItem(HELD_STORAGE_KEY);
+    await zoneAt(bea, added.geometry[3]!);
+
+    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
+    // Anna’s segment is Anna’s: it stays.
+    expect((await anna.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
+  });
+
+  it('leaves an effort already kept to the rider’s own board, and asks nothing with no zone', async () => {
+    const { w, send, seen } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+
+    seen.length = 0;
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(seen).toEqual([]);
+
+    // Shared with the zone already there: `private-match`, ranked on nobody’s board.
+    await zoneAt(bea, added.geometry[3]!);
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([
+      expect.objectContaining({ rider: 'Bea', yours: true, elapsedSeconds: 95 }),
+    ]);
+  });
+
+  it('follows the list page by page, and no further than its bound', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    await zoneAt(bea, ownSegment().geometry[3]!);
+    let pages = 0;
+    const endless = w.answeringAs('/v1/segments', () => {
+      pages += 1;
+      return Response.json({ items: [], next: `page-${String(pages)}` });
+    });
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => endless(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(pages).toBe(MAXIMUM_SWEEP_PAGES);
+  });
+
+  it('answers `undefined`, and takes nothing off, when the list is not one', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    const garbled = w.answeringAs('/v1/segments', () => Response.json({ items: 'none' }));
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => garbled(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await sweeping.sweepZones()).toBeUndefined();
+    expect((await bea.boards.listSegments())?.length).toBe(1);
+  });
 });
 
 describe('this device’s record of what it published and shared (#68)', () => {

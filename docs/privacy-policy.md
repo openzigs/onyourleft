@@ -223,7 +223,7 @@ own computer, which travels unencrypted when your computer's address starts with
 
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
   put it and it is then out of the app's hands.
-- **A ride or route you choose to share.** A copy, trimmed by your privacy zones.
+- **A route you choose to share.** A copy, trimmed by your privacy zones.
 - **Signing in to an instance you chose to connect to.** This device's public key, the name other
   riders will see if you type one, and — as with any server — your internet address and your device
   or browser type. See **An instance you connect to** above.
