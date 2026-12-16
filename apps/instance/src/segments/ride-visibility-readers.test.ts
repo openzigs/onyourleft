@@ -146,6 +146,9 @@ describe('who reads a ride’s visibility on the instance (#4283)', () => {
       'segments/segments.ts': [
         // An effort's own visibility, read off the request body: not the ride's.
         'const { startedAt, elapsedSeconds, visibility } = fields;',
+        // #4473: the rider's own list of their shared efforts, each effort's
+        // own visibility off its row: not the ride's.
+        'visibility: effort.visibility,',
       ],
       'sync/sync.ts': [
         // The rider's own export (`GET /v1/sync/export`): the ride, then each effort.
