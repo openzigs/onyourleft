@@ -98,7 +98,8 @@ export interface SyncPortDependencies extends SealingDependencies {
    * covers comes off the instance on the next sync. What it came to is not
    * the sync's: a sweep that fails is tried again on the next one. Since
    * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
-   * one sweep at a time.
+   * one sweep at a time, with at most one waiting behind it: the syncs while
+   * one waits share it.
    */
   readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
@@ -223,12 +224,26 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
    * time, each asking the instance one request at a time.
    */
   let sweeping: Promise<unknown> = Promise.resolve();
+  /**
+   * The sweep waiting behind the running one, until it starts. A sync while
+   * one waits shares it rather than queueing another: a sweep reads the zones
+   * and the list when it starts, so the waiting one already answers for that
+   * sync, and syncs during a long sweep queue one full list read, not one each.
+   */
+  let waiting: Promise<ZoneSweep | undefined> | undefined;
 
   /** Start `afterSync` once the sweep before it is done; a failure of it is not the sync's. */
   const sweepAfter = (
     afterSync: () => Promise<ZoneSweep | undefined>,
   ): Promise<ZoneSweep | undefined> => {
-    const swept = sweeping.then(() => afterSync()).catch(() => undefined);
+    if (waiting !== undefined) return waiting;
+    const swept = sweeping
+      .then(() => {
+        waiting = undefined;
+        return afterSync();
+      })
+      .catch(() => undefined);
+    waiting = swept;
     sweeping = swept;
     return swept;
   };

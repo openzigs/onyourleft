@@ -1631,6 +1631,65 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
     expect(definitions).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['north–south', (at: SegmentRecord['start']['position']) => ({ ...at, latitude: 11 })],
+    ['east–west', (at: SegmentRecord['start']['position']) => ({ ...at, longitude: 23 })],
+  ] as const)(
+    'checks every segment again when a zone is moved %s onto one it missed',
+    async (_, away) => {
+      const { w, send } = await world();
+      const bea = await connected(send, w, 'Bea');
+      const segment = await withSegment(bea, ownSegment());
+      expect(await bea.boards.publish(segment)).toBe('published');
+      const on = segment.geometry[3]!;
+      // The zone misses the segment by one coordinate alone, the other is the same.
+      await zoneAt(bea, away(on) as typeof on);
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 0,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+
+      // Moved onto the segment, the radius as it was: a new zone set.
+      const [zone] = await bea.store().listPrivacyZones(LOCAL_ATHLETE);
+      await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, centre: on }));
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 1,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+      // Gone for everybody, read back through another rider's device.
+      const anna = await connected(send, w, 'Anna');
+      expect(await anna.boards.listSegments()).toEqual([]);
+    },
+  );
+
+  it('remembers nothing for a path it could not read, and sweeps it on the next sync', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    // The first sweep's read of the path is refused.
+    vi.spyOn(w.segments, 'get').mockResolvedValueOnce({ ok: false, code: 'not_found' });
+
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toHaveLength(1);
+
+    // The next sync reads it again, finds it in the zone, and takes it off.
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 1,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
   it('never lets a sweep still running against older zones answer for the new ones', async () => {
     const { w, send } = await world();
     const bea = await connected(send, w, 'Bea');
@@ -1690,13 +1749,13 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
     const { w } = await world();
     const segment = ownSegment();
     const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
-    // The definition is served; every withdrawal of it after is refused.
+    // Every call to the segment is answered with its definition: a read of
+    // the path is served, and a withdrawal (which wants a `204`) is refused.
     let calls = 0;
-    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () =>
-      (calls += 1) === 1
-        ? Response.json({ definition: publishedDefinitionOf(segment), yours: true })
-        : new Response(null, { status: 500 }),
-    );
+    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () => {
+      calls += 1;
+      return Response.json({ definition: publishedDefinitionOf(segment), yours: true });
+    });
     const bea = await connected(async (url, init) => answering(new Request(url, init)), w, 'Bea');
     const ride = await syncedRide(bea);
     await withSegment(bea, segment);
@@ -1712,7 +1771,10 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
       refusal: IN_A_ZONE_REFUSAL,
       held: { segmentId, yours: true, shared: true },
     });
-    // The next sync tries the withdrawal again, and does not read the path again.
+    // One read of the path and one withdrawal so far.
+    expect(calls).toBe(2);
+    // The next sync tries the withdrawal again, and does not read the path
+    // again: one call more, where a second read would make it two.
     expect(await syncedAndSwept(bea)).toEqual(failed);
     expect(calls).toBe(3);
   });
