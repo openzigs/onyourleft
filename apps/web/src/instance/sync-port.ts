@@ -132,11 +132,27 @@ export type SyncOutcome =
        * #4472: the zone sweep, run after a sync the instance answered and
        * refused, where that is safe: the session is held and signed in, and
        * the sweep's reads and withdrawals each stand alone. Absent when the
-       * instance did not answer, no longer accepts the sign-in, or the sync
-       * failed on this device.
+       * instance did not answer, no longer accepts the sign-in, asked this
+       * device to slow down or is failing ({@link NO_SWEEP_AFTER}), or the
+       * sync failed on this device.
        */
       readonly swept?: Promise<ZoneSweep | undefined>;
     };
+
+/**
+ * #4472: the refusals after which no zone sweep is sent. `rate_limited` (429)
+ * asked this device for fewer requests, and `internal`, `unavailable` and
+ * `unknown` (a 5xx, or an answer with no error body) say the instance is
+ * failing: a sweep would add requests to an instance that cannot take them,
+ * and would most likely fail with nothing new to tell the rider. The next sync
+ * sweeps again.
+ */
+const NO_SWEEP_AFTER: ReadonlySet<string> = new Set([
+  'rate_limited',
+  'internal',
+  'unavailable',
+  'unknown',
+]);
 
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
@@ -277,9 +293,10 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
         }
         // #4472: the instance answered, and this device is still signed in to
-        // it, so what a zone now covers is still taken off.
+        // it, so what a zone now covers is still taken off — unless it asked
+        // for fewer requests or is failing ({@link NO_SWEEP_AFTER}).
         const { afterSync } = dependencies;
-        if (afterSync !== undefined) {
+        if (afterSync !== undefined && !NO_SWEEP_AFTER.has(error.code)) {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other, swept: sweepAfter(afterSync) };
         }
       }

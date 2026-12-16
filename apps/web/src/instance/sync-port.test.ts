@@ -309,7 +309,7 @@ describe('what runs after a sync (#4283)', () => {
     let swept = 0;
     let refusing = true;
     const answered = w.answeringAs('/v1/sync/manifest', () =>
-      Response.json({ error: { code: 'rate_limited' } }, { status: 429 }),
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
     );
     const on = await device(
       async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
@@ -335,6 +335,38 @@ describe('what runs after a sync (#4283)', () => {
     const unanswered = await on.sync.sync();
     expect(unanswered).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] });
     expect(swept).toBe(1);
+  });
+
+  it('does not sweep after a sync the instance refused to slow this device down, or while failing (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    let answer = (): Response =>
+      Response.json({ error: { code: 'rate_limited' } }, { status: 429 });
+    const answered = w.answeringAs('/v1/sync/manifest', () => answer());
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const failing: readonly (() => Response)[] = [
+      () => Response.json({ error: { code: 'rate_limited' } }, { status: 429 }),
+      () => Response.json({ error: { code: 'internal' } }, { status: 500 }),
+      () => Response.json({ error: { code: 'unavailable' } }, { status: 503 }),
+      () => new Response('Bad gateway', { status: 502 }),
+    ];
+    for (const next of failing) {
+      answer = next;
+      const refused = await on.sync.sync();
+      expect(refused).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    }
+    expect(swept).toBe(0);
   });
 
   it('does not sweep after a sync the instance refused for the sign-in (#4472)', async () => {
