@@ -106,7 +106,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 
 import type { LandClassMask } from './land-class';
-import { sceneryReach } from './near-field';
+import { sceneryReach, type Reach } from './near-field';
 import { nearestOnDrawnRoad } from './road-grid';
 import { sameOrigin, type ScatterItem } from './scatter';
 import { drawnScale } from './scenery-plan';
@@ -263,8 +263,18 @@ export const GARDEN_REACH_AT_SCALE_ONE = { 'tree-broadleaf': 2.2, shrub: 1.1 } a
  */
 export const GARDEN_FRONTAGE_METRES = 2;
 
-/** The kinds a garden's crown is kept off: every building a lot's street has. */
-const WALLED: ReadonlySet<string> = new Set(['building', 'barn', 'church', 'shop-row', 'shed']);
+/**
+ * The outline a garden's crown is kept off, by kind: every building a lot's
+ * street has, each read ONCE from `near-field.ts` §`sceneryReach` — which
+ * makes a new box on every ask of a structure's kind — so the check below
+ * makes none per frame. A kind with no entry is not a building.
+ */
+const WALLED: ReadonlyMap<string, Reach> = new Map(
+  (['building', 'barn', 'church', 'shop-row', 'shed'] as const).map((kind) => [
+    kind,
+    sceneryReach(kind, 'realistic'),
+  ]),
+);
 
 /** No footprint reaches further from its middle than this, metres: a row of shops' corner. */
 const FOOTPRINT_REACH_METRES = 12;
@@ -284,12 +294,14 @@ const FOOTPRINT_REACH_METRES = 12;
  *
  * Asked each frame of the frame's own structures and never kept with the
  * garden, which is built once: a neighbour the frame does not hold is not
- * drawn, so nothing stands in it. Allocates nothing.
+ * drawn, so nothing stands in it. Allocates nothing: each kind's outline is
+ * {@link WALLED}'s, built once.
  */
 function reachesABuilding(item: ScatterItem, structures: readonly ScatterItem[]): boolean {
   let crown = -1;
   for (const building of structures) {
-    if (!WALLED.has(building.kind)) continue;
+    const box = WALLED.get(building.kind);
+    if (box === undefined) continue;
     const dx = item.x - building.x;
     const dz = item.z - building.z;
     if (Math.abs(dx) > FOOTPRINT_REACH_METRES + 4 || Math.abs(dz) > FOOTPRINT_REACH_METRES + 4) {
@@ -304,7 +316,6 @@ function reachesABuilding(item: ScatterItem, structures: readonly ScatterItem[])
     const cos = Math.cos(building.rotation);
     const ahead = dx * sin + dz * cos;
     const across = dx * cos - dz * sin;
-    const box = sceneryReach(building.kind, 'realistic');
     const beside = Math.max(0, Math.abs(across) - box.x);
     const before = Math.max(0, box.back - ahead, ahead - box.front);
     if (beside < crown && before < crown + GARDEN_FRONTAGE_METRES) return true;
