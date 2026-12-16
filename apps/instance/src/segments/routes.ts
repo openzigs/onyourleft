@@ -11,7 +11,8 @@
  *
  * ## Whom each reaches (#83's choke point)
  *
- * Publishing, withdrawing and sharing efforts are the caller's own: `own`. The
+ * Publishing, withdrawing, sharing efforts and listing the caller's shared
+ * efforts (#4473) are the caller's own: `own`. The
  * list, one segment and a board reach OTHER athletes — the segments they
  * published and the efforts they shared — and declare `exempt`, because no
  * athlete is in their path: the choke point's rule is applied INSIDE the read,
@@ -174,7 +175,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     narrows: { field: 'efforts', to: (value) => Array.isArray(value) && value.length === 0 },
     reaches: 'own',
     summary:
-      'Share your efforts on a published segment from one of your synced rides, by the SHA-256 of its file, replacing what you shared from that ride before; none withdraws them. Each is its start, its elapsed time and its visibility as your device decided it: `private-match` — an end in one of your privacy zones, or any effort on a segment whose path passes through one — is kept for your own board and never ranked on anybody else’s. Each must lie within the ride’s recorded time.',
+      'Share your efforts on a published segment from one of your synced rides, by the SHA-256 of its file, replacing what you shared from that ride before; none withdraws them. Withdrawing needs only the ride to be yours: it answers `{ efforts: 0 }` whatever has become of the segment, and says nothing about it. Each is its start, its elapsed time and its visibility as your device decided it: `private-match` — an end in one of your privacy zones, or any effort on a segment whose path passes through one — is kept for your own board and never ranked on anybody else’s. Each must lie within the ride’s recorded time.',
     ...SESSION,
     request: object({
       efforts: {
@@ -197,6 +198,32 @@ export const SEGMENT_ROUTES: readonly Route[] = [
           context.json,
         ),
       ),
+  },
+  {
+    method: 'GET',
+    path: '/v1/segment-efforts',
+    operationId: 'listSharedSegmentEfforts',
+    reaches: 'own',
+    summary:
+      'Every effort you shared, on any segment, and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.',
+    ...SESSION,
+    errors: ['unauthenticated'],
+    response: {
+      contentType: 'application/json',
+      schema: object({
+        items: {
+          type: 'array',
+          items: object({
+            segmentId: string,
+            content: string,
+            startedAt: integer,
+            elapsedSeconds: number,
+            visibility: { type: 'string', enum: ['public', 'private-match'] },
+          }),
+        },
+      }),
+    },
+    handle: async (context) => answer(await segmentsOf(context).sharedEfforts(callerOf(context))),
   },
   {
     method: 'GET',

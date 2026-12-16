@@ -3519,6 +3519,9 @@ export interface SqlStore {
    * synced rides with `efforts` — none withdraws them. Idempotent: an effort
    * already held keeps its id. `no-segment` or `no-ride`, and nothing
    * written, when either is not there; checked in the same transaction.
+   * #4473: a withdrawal (`efforts` empty) does not ask after the segment at
+   * all: a rider's own efforts are deleted whether or not it is still there,
+   * so `no-segment` is never its answer.
    */
   replaceSegmentEfforts(
     athleteId: string,
@@ -6511,12 +6514,16 @@ function storeOver(
     replaceSegmentEfforts: (athleteId, segmentId, contentSha256, efforts, now) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          const segment = await trx
-            .selectFrom('segment')
-            .select('id')
-            .where('id', '=', segmentId)
-            .executeTakeFirst();
-          if (segment === undefined) return 'no-segment' as const;
+          // #4473: only a share needs the segment; taking one's own efforts
+          // off never depends on it.
+          if (efforts.length > 0) {
+            const segment = await trx
+              .selectFrom('segment')
+              .select('id')
+              .where('id', '=', segmentId)
+              .executeTakeFirst();
+            if (segment === undefined) return 'no-segment' as const;
+          }
           const ride = await trx
             .selectFrom('activity_record')
             .select('content_sha256')

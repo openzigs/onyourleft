@@ -614,6 +614,27 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     return held ? 'unconfirmed' : false;
   }
 
+  /**
+   * #4473: the files of the rides the instance says this rider shared efforts
+   * from on `segmentId` — the rider's own list, which does not depend on
+   * whether the segment is one they may still see, nor on what this device
+   * remembers — or `undefined` when it could not be asked.
+   */
+  async function sharedFrom(segmentId: string): Promise<Set<string> | undefined> {
+    const answer = await call('GET', '/v1/segment-efforts');
+    if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.items)) {
+      return undefined;
+    }
+    const files = new Set<string>();
+    for (const item of answer.body.items as unknown[]) {
+      if (isRecord(item) && item.segmentId === segmentId && typeof item.content === 'string') {
+        // Only a SHA-256: it goes into a path.
+        if (/^[0-9a-f]{64}$/.test(item.content)) files.add(item.content);
+      }
+    }
+    return files;
+  }
+
   async function sendRides(
     segment: SegmentRecord,
     efforts: readonly SegmentEffortRecord[],
@@ -637,12 +658,17 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let notSynced = 0;
     let failed = 0;
     let unconfirmed = false;
+    // #4473: withdrawing also takes off every ride the instance lists for
+    // this segment, so it reaches the efforts this device holds no record of.
+    const listed = kind === 'withdraw' ? await sharedFrom(segmentId) : undefined;
+    if (kind === 'withdraw' && listed === undefined) failed += 1;
     for (const [activity, mine] of byRide(efforts, kind)) {
       const file = content.get(activity);
       if (file === undefined) {
         notSynced += 1;
         continue;
       }
+      listed?.delete(file);
       // #4020: the hosted sign-up holds every ride alike until the address is
       // confirmed, so after the first hold the rest are not tried: no ride's
       // visibility is flipped and put back for a refusal already known.
@@ -657,6 +683,17 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         kind === 'share'
           ? await shareRide(activity, file, segmentId, mine, zoned)
           : await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] });
+      if (sent === true) {
+        rides += 1;
+      } else {
+        failed += 1;
+        unconfirmed ||= sent === 'unconfirmed';
+      }
+    }
+    for (const file of listed ?? []) {
+      const sent = unconfirmed
+        ? false
+        : await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] });
       if (sent === true) {
         rides += 1;
       } else {

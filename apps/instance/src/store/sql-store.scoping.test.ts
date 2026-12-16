@@ -786,6 +786,9 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   listSegmentsPublishedBy: {
     probe: async (store, athleteId) => store.listSegmentsPublishedBy(athleteId),
   },
+  // The account export (#35) and, since #4473, `GET /v1/segment-efforts`: the
+  // caller's own shared efforts, which segments/own-efforts.test.ts also holds
+  // through the route with three riders on one segment.
   listSharedEfforts: { probe: (store, athleteId) => store.listSharedEfforts(athleteId) },
   listSegmentBoard: {
     notAScopedRead:
