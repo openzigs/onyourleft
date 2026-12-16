@@ -2445,15 +2445,14 @@ function GameScreen({
   /** The timer that offers the simple world, while one is running — #4362. */
   const simpleOfferRef = useRef<number | undefined>(undefined);
   /**
-   * The renderer THIS ride's press loaded for its loading screen, and whether
-   * the realistic world loaded with it — #4362. The loop builds the view from
-   * it and hands the view the loaded world at once, rather than asking for
-   * either again: one load a ride, as before. `undefined` for a ride that
-   * loaded nothing at its press.
+   * The renderer THIS ride's press loaded for its loading screen — #4362. The
+   * loop builds the view from it rather than asking for `three` again: one
+   * load a ride, as before. `undefined` for a ride that loaded nothing at its
+   * press. Whether the world loaded with it is not kept here (#4409): `begin`
+   * starts a ride whose world did not load stylised, so the loop reads
+   * `realisticWantedRef` and the quality's `realistic` instead.
    */
-  const pressLoadedRef = useRef<
-    { readonly renderer: GameRenderer; readonly world: boolean } | undefined
-  >(undefined);
+  const pressLoadedRef = useRef<{ readonly renderer: GameRenderer } | undefined>(undefined);
   /**
    * What the rider is told about the world they are riding in, and the ride
    * time at which it was first shown — #475. `undefined` for a ride in the
@@ -4086,12 +4085,7 @@ function GameScreen({
           return;
         }
         pressLoadedRef.current =
-          arrivedRenderer === undefined
-            ? undefined
-            : {
-                renderer: arrivedRenderer,
-                world: ended.kind === 'loaded' || ended.kind === 'without-scenery',
-              };
+          arrivedRenderer === undefined ? undefined : { renderer: arrivedRenderer };
         if (ended.kind === 'loaded' || ended.kind === 'without-scenery') {
           // Stage 2: the loading screen stays up until the first frame is
           // prepared. *Start without scenery* has done its part: the corridor
