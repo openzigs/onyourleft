@@ -2659,10 +2659,16 @@ function scenery(
   const street = plantedClear(streetTrees, streetTreeRoads);
   // #4385: of the gardens' shrubs, only those the renderer can draw as meshes
   // are carried, so the rest of their slots go to trees and natural scenery.
+  const riderPlace = placeOnCorridor(corridor, riderDistance);
+  // The road's direction at the rider; none on a corridor of one point, where nothing is behind.
+  const roadFrom = corridor.centre[riderPlace.index] ?? riderPlace;
+  const roadTo = corridor.centre[riderPlace.index + 1] ?? roadFrom;
+  const roadRun = Math.hypot(roadTo.x - roadFrom.x, roadTo.z - roadFrom.z) || 1;
   const candidates = gardenShrubsCarried(
     town.length === 0 ? street : street.length === 0 ? town : [...street, ...town],
-    corridor,
-    riderDistance,
+    riderPlace,
+    (roadTo.x - roadFrom.x) / roadRun,
+    (roadTo.z - roadFrom.z) / roadRun,
   );
   const naturalAt = (most: number): readonly ScatterItem[] =>
     scatterAt(
@@ -2764,40 +2770,94 @@ export const GARDEN_SHRUB_BEHIND_METRES = 15;
  * that. So of two shrubs ahead the nearer is never the one dropped, and one
  * is dropped or taken up far from the rider, or behind the camera.
  *
- * Every shrub among the planted trees is a garden's (`town-trees.ts`,
- * `lot-gardens.ts`): no street tree is one.
+ * Only a shrub whose setting is `garden` is counted or dropped
+ * (`town-trees.ts`, `lot-gardens.ts`): any other is kept, whatever is ever
+ * planted beside them.
+ *
+ * ⚠️ **Allocates nothing once warm, and hands back ONE array, rewritten by
+ * the next call**: a frame asks every time it is built, on any street of
+ * gardens. Each shrub's rank is reckoned once into {@link CARRIED_RANKS} and
+ * the sixteenth lowest is found by insertion into {@link CARRIED_LOWEST},
+ * with no sort. `scenery` reads the result before it returns and keeps
+ * nothing of it: what it keeps is copied by `nearestWithin` or by the
+ * frame's own list.
+ *
+ * `rider` is where the rider is in plan and `headingX`, `headingZ` the road's
+ * direction there, a unit vector, or nothing where it has none.
+ *
+ * Exported for `garden-shrubs-carried.test.ts`, which holds it on placed
+ * shrubs; a frame reaches it through `scenery`, which `lot-gardens.test.ts`
+ * reads.
  */
-function gardenShrubsCarried(
+export function gardenShrubsCarried(
   planted: readonly ScatterItem[],
-  corridor: RoadCorridor,
-  riderDistance: number,
+  rider: { readonly x: number; readonly z: number },
+  headingX: number,
+  headingZ: number,
 ): readonly ScatterItem[] {
   let shrubs = 0;
-  for (const item of planted) if (item.kind === 'shrub') shrubs += 1;
+  for (const item of planted) if (isGardenShrub(item)) shrubs += 1;
   if (shrubs <= GARDEN_SHRUBS_CARRIED) return planted;
-  const rider = placeOnCorridor(corridor, riderDistance);
-  // The road's direction at the rider; none on a corridor of one point, where nothing is behind.
-  const from = corridor.centre[rider.index] ?? rider;
-  const to = corridor.centre[rider.index + 1] ?? from;
-  const run = Math.hypot(to.x - from.x, to.z - from.z) || 1;
-  const headingX = (to.x - from.x) / run;
-  const headingZ = (to.z - from.z) / run;
-  // A shrub behind the rider is ranked after every one that is not.
-  const BEHIND = 1e9;
-  const rank = (item: ScatterItem): number => {
+  if (CARRIED_RANKS.length < planted.length) CARRIED_RANKS = new Float64Array(planted.length * 2);
+  const ranks = CARRIED_RANKS;
+  const lowest = CARRIED_LOWEST;
+  let held = 0;
+  for (let index = 0; index < planted.length; index += 1) {
+    const item = planted[index] as ScatterItem;
+    if (!isGardenShrub(item)) continue;
     const dx = item.x - rider.x;
     const dz = item.z - rider.z;
     const behind = dx * headingX + dz * headingZ < -GARDEN_SHRUB_BEHIND_METRES;
-    return Math.hypot(dx, dz) + (behind ? BEHIND : 0);
-  };
-  const kept = new Set(
-    planted
-      .filter((item) => item.kind === 'shrub')
-      .sort((a, b) => rank(a) - rank(b))
-      .slice(0, GARDEN_SHRUBS_CARRIED),
-  );
-  return planted.filter((item) => item.kind !== 'shrub' || kept.has(item));
+    // A shrub behind the rider is ranked after every one that is not.
+    const rank = Math.hypot(dx, dz) + (behind ? CARRIED_BEHIND : 0);
+    ranks[index] = rank;
+    // Into the lowest sixteen so far, in order.
+    if (held === lowest.length && rank >= (lowest[held - 1] as number)) continue;
+    let at = held < lowest.length ? held : held - 1;
+    while (at > 0 && (lowest[at - 1] as number) > rank) {
+      lowest[at] = lowest[at - 1] as number;
+      at -= 1;
+    }
+    lowest[at] = rank;
+    if (held < lowest.length) held += 1;
+  }
+  // Every shrub under the sixteenth rank, and of those level with it the first to make up the count.
+  const last = lowest[held - 1] as number;
+  let level = 0;
+  for (let at = 0; at < held; at += 1) if (lowest[at] === last) level += 1;
+  const carried = CARRIED;
+  carried.length = 0;
+  for (let index = 0; index < planted.length; index += 1) {
+    const item = planted[index] as ScatterItem;
+    if (isGardenShrub(item)) {
+      const rank = ranks[index] as number;
+      if (rank > last) continue;
+      if (rank === last) {
+        if (level === 0) continue;
+        level -= 1;
+      }
+    }
+    carried.push(item);
+  }
+  return carried;
 }
+
+/** Whether `item` is a garden's shrub: the one thing {@link gardenShrubsCarried} counts. */
+function isGardenShrub(item: ScatterItem): boolean {
+  return item.kind === 'shrub' && item.setting === 'garden';
+}
+
+/** What a shrub behind the rider is ranked after: further than any frame reaches. */
+const CARRIED_BEHIND = 1e9;
+
+/** {@link gardenShrubsCarried}'s scratch: each planted item's rank by its index, grown and never shrunk. */
+let CARRIED_RANKS = new Float64Array(256);
+
+/** {@link gardenShrubsCarried}'s scratch: the lowest ranks so far, in order. */
+const CARRIED_LOWEST = new Float64Array(GARDEN_SHRUBS_CARRIED);
+
+/** {@link gardenShrubsCarried}'s result, rewritten by each call. */
+const CARRIED: ScatterItem[] = [];
 
 /**
  * Whether `item` is a street tree stood on a pavement's top, which the drawn

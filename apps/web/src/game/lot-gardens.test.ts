@@ -18,6 +18,8 @@ import { footprintPlans, mappedTown } from './footprint-buildings';
 import { landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { standingOnGround } from './landform';
 import {
+  GARDEN_FRONTAGE_METRES,
+  GARDEN_REACH_AT_SCALE_ONE,
   LOT_FRONT_TREE_REACH_METRES,
   LOT_GARDEN_LEAST_REACH_METRES,
   LOT_SHRUB_SPOTS,
@@ -29,8 +31,13 @@ import { nearestOnDrawnRoad } from './road-grid';
 import { levelHairpinRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
 import { GARDEN_SHRUB_BEHIND_METRES, GARDEN_SHRUBS_CARRIED, sceneFrame } from './scene';
-import { SCENERY_PLAN } from './scenery-plan';
-import { BUILDING_CLEARANCE_METRES, structuresAt, type MappedTown } from './settlements';
+import { drawnScale, SCENERY_PLAN } from './scenery-plan';
+import {
+  BUILDING_CLEARANCE_METRES,
+  STRUCTURE_FOOTPRINTS,
+  structuresAt,
+  type MappedTown,
+} from './settlements';
 import { atStartLine } from './simulation';
 import { STREET_TREE_ROAD_METRES } from './street-trees';
 import { KERB_LATERAL_METRES } from './streets';
@@ -449,5 +456,81 @@ describe('a frame’s lot gardens — #4385, through `sceneFrame`', () => {
     for (const item of gardens) {
       if (!keptKeys.has(key(item))) expect(away(item)).toBeGreaterThanOrEqual(farthest - 1e-6);
     }
+  });
+});
+
+describe('a lot’s garden beside a row of shops, on commercial land — #4385', () => {
+  // The lots' street with its land mapped commercial: every fifth plot is a row of
+  // shops 20.4 m long, and the plots either side of it are houses with gardens.
+  const HIGH_STREET = townOf(80, undefined, ROAD, [
+    landBeside(ROAD, corridorOrigin(ROAD), 'landuse', 'commercial', 200, 1_800, -80, 80),
+  ]);
+  const BUILT = structuresOf(HIGH_STREET);
+  const SHOPS = BUILT.filter((item) => item.kind === 'shop-row');
+  /** How far a place is beside a shop row's outline, and before or behind it, metres: 0 where it is level with it. */
+  const gaps = (item: ScatterItem, shop: ScatterItem) => {
+    const { x, back, front } = STRUCTURE_FOOTPRINTS['shop-row'];
+    const dx = item.x - shop.x;
+    const dz = item.z - shop.z;
+    const ahead = dx * Math.sin(shop.rotation) + dz * Math.cos(shop.rotation);
+    const across = dx * Math.cos(shop.rotation) - dz * Math.sin(shop.rotation);
+    return {
+      beside: Math.max(0, Math.abs(across) - x),
+      before: Math.max(0, back - ahead, ahead - front),
+    };
+  };
+  /** Whether an item's crown is in a shop's wall, or before its front with under 2 m between them. */
+  const inAShopFront = (item: ScatterItem, shops: readonly ScatterItem[] = SHOPS): boolean =>
+    shops.some((shop) => {
+      const { beside, before } = gaps(item, shop);
+      return beside < crown(item) && before < crown(item) + GARDEN_FRONTAGE_METRES;
+    });
+  const crown = (item: ScatterItem): number =>
+    GARDEN_REACH_AT_SCALE_ONE[item.kind === 'shrub' ? 'shrub' : 'tree-broadleaf'] *
+    drawnScale(item).across;
+
+  it('stands no tree or bush with its crown in a shop’s wall', () => {
+    expect(SHOPS.length).toBeGreaterThan(10);
+    const gardens = gardensOf(HIGH_STREET, BUILT);
+    expect(gardens.filter((item) => item.kind === 'tree-broadleaf').length).toBeGreaterThan(50);
+    expect(gardens.filter((item) => inAShopFront(item))).toEqual([]);
+    // And front trees still stand beside the houses that have no shop for a neighbour.
+    const lateral = (item: ScatterItem): number =>
+      Math.abs(
+        nearestOnDrawnRoad(HIGH_STREET.profile, HIGH_STREET.origin, item.x, item.z, 100)?.lateral ??
+          Number.NaN,
+      );
+    expect(
+      gardens.filter((item) => item.kind === 'tree-broadleaf' && lateral(item) < 12).length,
+    ).toBeGreaterThan(10);
+  });
+
+  it('CONTROL: each garden asked for alone, with no neighbour to see, plants trees in front of the shops', () => {
+    const alone = housesOf(HIGH_STREET, BUILT).flatMap((house) => gardensOf(HIGH_STREET, [house]));
+    const inAWall = alone.filter((item) => item.kind === 'tree-broadleaf' && inAShopFront(item));
+    // Past the frame's own clearance, which is from a building's middle.
+    for (const tree of inAWall) {
+      for (const shop of SHOPS) {
+        expect(Math.hypot(tree.x - shop.x, tree.z - shop.z)).toBeGreaterThanOrEqual(
+          BUILDING_CLEARANCE_METRES,
+        );
+      }
+    }
+    expect(inAWall.length).toBeGreaterThan(10);
+  });
+
+  it('and none through `sceneFrame`, where the frame’s own clearances have run', () => {
+    let trees = 0;
+    for (const rider of [400, 800, 1_200, 1_600]) {
+      const frame = frameOf(HIGH_STREET, rider);
+      const shops = frame.scatter.filter((item) => item.kind === 'shop-row');
+      expect(shops.length).toBeGreaterThan(0);
+      for (const item of frame.scatter) {
+        if (item.setting !== 'garden') continue;
+        if (item.kind === 'tree-broadleaf') trees += 1;
+        expect(inAShopFront(item, shops)).toBe(false);
+      }
+    }
+    expect(trees).toBeGreaterThan(40);
   });
 });

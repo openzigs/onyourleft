@@ -67,6 +67,11 @@
  *   route's drawn road;
  * - it is in water (`waterways.ts` §`inWater`).
  *
+ * And each frame, where its crown at the size it is drawn reaches the
+ * outline of any building the frame holds, or its frontage
+ * (§`reachesABuilding`): a row of shops on commercial land is 20.4 m long,
+ * and a neighbour's corner is in front of its wall.
+ *
  * Every reach is at least {@link LOT_GARDEN_LEAST_REACH_METRES} from the
  * house's middle, so each spot clears `settlements.ts`
  * §`BUILDING_CLEARANCE_METRES`, which the frame holds every planted tree off
@@ -101,8 +106,10 @@
 import type { RouteProfile } from '@onyourleft/domain';
 
 import type { LandClassMask } from './land-class';
+import { sceneryReach } from './near-field';
 import { nearestOnDrawnRoad } from './road-grid';
 import { sameOrigin, type ScatterItem } from './scatter';
+import { drawnScale } from './scenery-plan';
 import { mixInto, uniformFrom } from './seeded';
 import { BUILDING_CLEARANCE_METRES } from './settlements';
 import { plantedTree, STREET_TREE_ROAD_METRES } from './street-trees';
@@ -232,10 +239,77 @@ export function lotGardensOf(
       entry.gardens.set(key, garden);
     }
     if (garden.length === 0) continue;
-    found ??= [];
-    for (const item of garden) found.push(item);
+    for (const item of garden) {
+      if (reachesABuilding(item, structures)) continue;
+      found ??= [];
+      found.push(item);
+    }
   }
   return found ?? NONE;
+}
+
+/**
+ * How far a garden's tree or bush reaches from where it stands at a drawn
+ * scale of 1, metres: a broadleaf is fitted 4.4 m across at its widest and a
+ * bush is inside `near-field.ts`' 1.1 m (`three-renderer.ts`
+ * §`sceneryFitMetres`, `near-field.ts` §`NATURAL_REACH`).
+ */
+export const GARDEN_REACH_AT_SCALE_ONE = { 'tree-broadleaf': 2.2, shrub: 1.1 } as const;
+
+/**
+ * How far in front of a building's front wall, and behind its back one, a
+ * garden's crown is kept, metres: **2** — a door opens there, and a shop's
+ * window is looked into.
+ */
+export const GARDEN_FRONTAGE_METRES = 2;
+
+/** The kinds a garden's crown is kept off: every building a lot's street has. */
+const WALLED: ReadonlySet<string> = new Set(['building', 'barn', 'church', 'shop-row', 'shed']);
+
+/** No footprint reaches further from its middle than this, metres: a row of shops' corner. */
+const FOOTPRINT_REACH_METRES = 12;
+
+/**
+ * Whether a garden item's crown — its reach at the size it is DRAWN, its age
+ * and its build too (`scenery-plan.ts` §`drawnScale`) — reaches the outline
+ * of any building among `structures`: its own house's, a neighbour's, a row
+ * of shops' — or stands before its front wall or behind its back one with
+ * less than {@link GARDEN_FRONTAGE_METRES} between them.
+ *
+ * ⚠️ **By outline, not by middle.** The frame's own clearance holds a tree
+ * `BUILDING_CLEARANCE_METRES` from a building's MIDDLE, and every reach here
+ * is reasoned against a 9 m house. On commercial land every fifth plot is a
+ * row of shops 20.4 m long: a neighbour's front tree stood 10 m from its
+ * middle and 1.7 m in front of its wall, its crown through the shop front.
+ *
+ * Asked each frame of the frame's own structures and never kept with the
+ * garden, which is built once: a neighbour the frame does not hold is not
+ * drawn, so nothing stands in it. Allocates nothing.
+ */
+function reachesABuilding(item: ScatterItem, structures: readonly ScatterItem[]): boolean {
+  let crown = -1;
+  for (const building of structures) {
+    if (!WALLED.has(building.kind)) continue;
+    const dx = item.x - building.x;
+    const dz = item.z - building.z;
+    if (Math.abs(dx) > FOOTPRINT_REACH_METRES + 4 || Math.abs(dz) > FOOTPRINT_REACH_METRES + 4) {
+      continue;
+    }
+    if (crown < 0) {
+      const kind = item.kind === 'shrub' ? 'shrub' : 'tree-broadleaf';
+      crown = GARDEN_REACH_AT_SCALE_ONE[kind] * drawnScale(item).across;
+    }
+    // Into the building's own frame: its front faces `rotation`, as a lot's house does.
+    const sin = Math.sin(building.rotation);
+    const cos = Math.cos(building.rotation);
+    const ahead = dx * sin + dz * cos;
+    const across = dx * cos - dz * sin;
+    const box = sceneryReach(building.kind, 'realistic');
+    const beside = Math.max(0, Math.abs(across) - box.x);
+    const before = Math.max(0, box.back - ahead, ahead - box.front);
+    if (beside < crown && before < crown + GARDEN_FRONTAGE_METRES) return true;
+  }
+  return false;
 }
 
 /** Where a house stands as one integer, to a sixteenth of a metre. */
