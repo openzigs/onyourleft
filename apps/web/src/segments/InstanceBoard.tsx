@@ -134,13 +134,21 @@ const PERIOD_LABELS: Readonly<Record<BoardPeriod, string>> = {
 
 /**
  * #4473: a withdrawal that could not read the instance's list of the rider's
- * shared efforts. No ride was refused: only the rides this device knows were sent.
+ * shared efforts. No ride was refused: only the rides this device knows were asked.
  */
 const UNLISTED_SENTENCE =
-  'Your instance’s list of the efforts you shared could not be read, so only the rides on this device were sent: any others there are still shared. Try again later.';
+  'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.';
+
+/** #4473: rides listed beyond what one withdrawal takes off, in a sentence. */
+function remainingSentence(remaining: number): string {
+  return `${String(remaining)} more ${remaining === 1 ? 'ride has' : 'rides have'} efforts you shared on this segment, not withdrawn this time: withdraw again to take ${remaining === 1 ? 'it' : 'them'} off.`;
+}
 
 /** What a share or a withdrawal came to, in a sentence. */
 export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'): string {
+  // #4473: a withdrawal that took nothing off and could not read the list says
+  // that alone, not that it withdrew from no ride.
+  if (outcome.unlisted === true && outcome.rides === 0) return UNLISTED_SENTENCE;
   const parts = [
     `${verb} efforts from ${String(outcome.rides)} ${outcome.rides === 1 ? 'ride' : 'rides'}.`,
   ];
@@ -154,6 +162,9 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
       `Your instance did not take ${String(outcome.failed)} ${outcome.failed === 1 ? 'ride' : 'rides'}; nothing about ${outcome.failed === 1 ? 'it' : 'them'} changed there.`,
     );
   }
+  if (outcome.remaining !== undefined && outcome.remaining > 0) {
+    parts.push(remainingSentence(outcome.remaining));
+  }
   if (outcome.unlisted === true) parts.push(UNLISTED_SENTENCE);
   // #3983: what to do about a ride the hosted sign-up held, after what happened.
   if (outcome.unconfirmed === true) parts.push(ACCOUNT_UNCONFIRMED_TEXT);
@@ -162,7 +173,10 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
 
 /** Whether a share or a withdrawal came to all it was asked: anything left over is a warning. */
 export function shareTone(outcome: ShareOutcome): 'success' | 'warning' {
-  return outcome.failed === 0 && outcome.notSynced === 0 && outcome.unlisted !== true
+  return outcome.failed === 0 &&
+    outcome.notSynced === 0 &&
+    outcome.unlisted !== true &&
+    (outcome.remaining ?? 0) === 0
     ? 'success'
     : 'warning';
 }

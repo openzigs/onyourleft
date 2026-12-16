@@ -1684,5 +1684,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 - **2026-12-16** — **The published-segments row gains one route** (#4473). `GET
   /v1/segment-efforts`, the caller's own shared efforts on every segment, or with `?segmentId=` on
   one (the id each was shared under, the ride's file hash, its start, time and visibility), so a
-  device can withdraw them without reading a board, joins the row #68 added. It is marked `only` from the first and listed in
-  `apps/instance/src/sealed/phase-two.ts`. The body above is not edited. (#4473)
+  device can withdraw them without reading a board, joins the row #68 added. It is marked `only`
+  from the first and listed in `apps/instance/src/sealed/phase-two.ts`. The body above is not
+  edited. (#4473)

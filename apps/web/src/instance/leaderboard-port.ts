@@ -101,8 +101,8 @@ export const MAXIMUM_BOARD_ROWS = 50;
 /**
  * #4473: the most rides one withdrawal takes off by the instance's list, one
  * call each, so an answer naming very many cannot turn one press into a very
- * long run of calls. The rest are counted as failed, and the next withdrawal
- * lists them again.
+ * long run of calls. The rest are reported as remaining, and the next
+ * withdrawal lists them again.
  */
 const MAXIMUM_LISTED_RIDES = 100;
 
@@ -188,6 +188,12 @@ export interface ShareOutcome {
    * shared efforts, so only the rides this device knows were sent.
    */
   readonly unlisted?: true;
+  /**
+   * #4473: rides the instance listed beyond the most one withdrawal takes off
+   * ({@link MAXIMUM_LISTED_RIDES}): not asked about, so still offered to
+   * withdraw again.
+   */
+  readonly remaining?: number;
 }
 
 /** What the segment screens may ask of the instance. */
@@ -479,7 +485,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     path: string,
     body?: Readonly<Record<string, unknown>>,
     query?: Readonly<Record<string, string>>,
-  ): Promise<{ status: number; body: unknown } | undefined> {
+  ): Promise<{ status: number; body: unknown; sealed?: boolean } | undefined> {
     try {
       const held = await session();
       if (held.kind === 'closed') return undefined;
@@ -632,12 +638,13 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    * from on `segmentId` — the rider's own list, which does not depend on
    * whether the segment is one they may still see, nor on what this device
    * remembers — or `undefined` when it could not be read. An instance older
-   * than the list answers `404`: it lists nothing, and this device's own
-   * record is all there is to go by, as before the list.
+   * than the list answers `404`, sealed: it lists nothing, and this device's
+   * own record is all there is to go by, as before the list. A not-found answer
+   * that did not come sealed from the instance says nothing about the list.
    */
   async function sharedFrom(segmentId: string): Promise<Set<string> | undefined> {
     const answer = await call('GET', '/v1/segment-efforts', undefined, { segmentId });
-    if (answer?.status === 404) return new Set();
+    if (answer?.status === 404 && answer.sealed === true) return new Set();
     if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.items)) {
       return undefined;
     }
@@ -707,9 +714,10 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       }
     }
     let asked = 0;
+    let remaining = 0;
     for (const file of listed ?? []) {
       if (asked >= MAXIMUM_LISTED_RIDES) {
-        failed += 1;
+        remaining += 1;
         continue;
       }
       asked += 1;
@@ -726,13 +734,18 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     if (kind === 'share' && rides > 0) {
       hold(segment.id, (was) => ({ segmentId, yours: was?.yours ?? false, shared: true }));
     }
-    if (kind === 'withdraw' && failed === 0 && !unlisted) {
+    if (kind === 'withdraw' && failed === 0 && !unlisted && remaining === 0) {
       hold(segment.id, (was) => (was === undefined ? undefined : { ...was, shared: false }));
     }
-    if (unlisted) {
-      return unconfirmed
-        ? { rides, notSynced, failed, unconfirmed, unlisted }
-        : { rides, notSynced, failed, unlisted };
+    if (unlisted || remaining > 0) {
+      return {
+        rides,
+        notSynced,
+        failed,
+        ...(unconfirmed ? { unconfirmed: true as const } : {}),
+        ...(unlisted ? { unlisted: true as const } : {}),
+        ...(remaining > 0 ? { remaining } : {}),
+      };
     }
     return unconfirmed ? { rides, notSynced, failed, unconfirmed } : { rides, notSynced, failed };
   }

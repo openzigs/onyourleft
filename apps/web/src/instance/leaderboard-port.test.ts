@@ -71,7 +71,11 @@ import { LOADED_LOCALLY } from './testing';
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** A second connection to the instance's file: a read the instance's own store did not serve. */
   freshRead<T>(
     read: (store: {
@@ -86,6 +90,12 @@ interface IdentityInstance {
       ): Promise<boolean>;
       withdrawSegment(athleteId: string, segmentId: string): Promise<boolean>;
       putBlock(athleteId: string, blockedAthleteId: string, at: number): Promise<void>;
+      putActivityRecord(record: {
+        athleteId: string;
+        contentSha256: string;
+        signedRecord: Uint8Array;
+        receivedAt: number;
+      }): Promise<unknown>;
       publishSegment(
         athleteId: string,
         segment: {
@@ -729,8 +739,9 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     bea: Device,
     answer: () => Response,
     sent?: string[],
+    sealed = false,
   ) {
-    const replaced = w.answeringAs('/v1/segment-efforts', answer);
+    const replaced = w.answeringAs('/v1/segment-efforts', answer, { sealed });
     return createLeaderboardPort({
       storage: bea.storage,
       loadedFrom: LOADED_LOCALLY,
@@ -773,10 +784,40 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     });
   });
 
-  it('goes by this device’s own record, as before, on an instance that has no list (`404`)', async () => {
-    const { w, bea, ride, segment, segmentId } = await beaShared();
-    const older = answeringList(w, bea, () =>
+  it('says only that the list could not be read when nothing was withdrawn', async () => {
+    const { w, bea, segment } = await beaShared();
+    const flaky = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'internal' } }, { status: 500 }),
+    );
+    const outcome = await flaky.withdraw(segment, []);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+  });
+
+  it('takes a not-found answer that did not come from the instance as a list it could not read', async () => {
+    const { w, bea, ride, segment } = await beaShared();
+    const between = answeringList(w, bea, () =>
       Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+    );
+    const outcome = await between.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareTone(outcome)).toBe('warning');
+    // Still offered: efforts this device does not know of may still be shared.
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+  });
+
+  it('goes by this device’s own record, as before, on an instance that has no list (a sealed `404`)', async () => {
+    const { w, bea, ride, segment, segmentId } = await beaShared();
+    const older = answeringList(
+      w,
+      bea,
+      () => Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+      undefined,
+      true,
     );
     const outcome = await older.withdraw(segment, [effortOn(segment, ride, 95)]);
     expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0 });
@@ -829,25 +870,57 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
   });
 
-  it('sends at most a hundred listed rides one by one, and counts the rest as failed', async () => {
+  it('sends at most a hundred listed rides one by one, and reports the rest as still to withdraw', async () => {
     const { w, bea, segment, segmentId } = await beaShared();
-    const sent: string[] = [];
-    const long = answeringList(
-      w,
-      bea,
-      () =>
-        Response.json({
-          items: Array.from({ length: 105 }, (_, index) => ({
-            segmentId,
-            content: index.toString(16).padStart(64, 'd'),
-          })),
-        }),
-      sent,
+    const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
+    // A hundred and five more of her rides on the instance, each with an effort
+    // shared on this segment, none of which this device knows.
+    await w.freshRead(async (store) => {
+      for (let index = 0; index < 105; index += 1) {
+        const content = index.toString(16).padStart(64, 'd');
+        await store.putActivityRecord({
+          athleteId: athlete,
+          contentSha256: content,
+          signedRecord: new TextEncoder().encode(`ride ${String(index)}`),
+          receivedAt: NOW,
+        });
+        await store.replaceSegmentEfforts(
+          athlete,
+          segmentId,
+          content,
+          [
+            {
+              id: index.toString(16).padStart(32, 'e'),
+              startedAt: NOW,
+              elapsedSeconds: 200,
+              visibility: 'public',
+              excludedReason: null,
+            },
+          ],
+          NOW,
+        );
+      }
+      return Promise.resolve();
+    });
+    const first = await bea.boards.withdraw(segment, []);
+    // A hundred taken off; the other six (her synced ride's among them) not asked.
+    expect(first).toEqual({ rides: 100, notSynced: 0, failed: 0, remaining: 6 });
+    expect(shareSentence(first, 'Withdrew')).toBe(
+      'Withdrew efforts from 100 rides. 6 more rides have efforts you shared on this segment, not withdrawn this time: withdraw again to take them off.',
     );
-    // The instance has none of these rides, so each sent is refused as well.
-    expect(await long.withdraw(segment, [])).toEqual({ rides: 0, notSynced: 0, failed: 105 });
-    // The list, and a hundred withdrawals.
-    expect(sent.filter((path) => path === '/v1/sealed')).toHaveLength(101);
+    expect(shareTone(first)).toBe('warning');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+
+    // The next withdrawal lists, and takes off, the rest.
+    const second = await bea.boards.withdraw(segment, []);
+    expect(second).toEqual({ rides: 6, notSynced: 0, failed: 0 });
+    expect(shareTone(second)).toBe('success');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: false } },
+    });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
   });
 
   it('sends nothing for a listed file that is not a SHA-256, nor for one on another segment', async () => {
