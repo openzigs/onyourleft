@@ -111,7 +111,9 @@ export const MAXIMUM_BOARD_ROWS = 50;
  * #4473: the most rides one withdrawal takes off by the instance's list, one
  * call each, so an answer naming very many cannot turn one press into a very
  * long run of calls. The rest are reported as remaining, and the next
- * withdrawal lists them again.
+ * withdrawal lists them again. The zone sweep ({@link LeaderboardPort.sweepZones},
+ * #4471) holds to the same bound over all the rides it takes off in one run,
+ * and counts the rest as `failed`: the next sync's sweep takes them.
  */
 const MAXIMUM_LISTED_RIDES = 100;
 

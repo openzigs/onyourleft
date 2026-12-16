@@ -1243,11 +1243,14 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     // Shared with the zone already there: `private-match`, ranked on nobody’s board.
     await zoneAt(bea, added.geometry[3]!);
     expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    const definitions = vi.spyOn(w.segments, 'get');
     expect(await bea.boards.sweepZones()).toEqual({
       withdrawnSegments: 0,
       withdrawnRides: 0,
       failed: 0,
     });
+    // Nothing of Bea's is ranked on it, so its path is not even asked for.
+    expect(definitions).not.toHaveBeenCalled();
     expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([
       expect.objectContaining({ rider: 'Bea', yours: true, elapsedSeconds: 95 }),
     ]);
@@ -1387,6 +1390,24 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
       withdrawnRides: 0,
       failed: 1,
     });
+    expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
+  });
+
+  it('counts as not checked the path of a segment the rider shared on that cannot be read, and keeps the record (#4471)', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      `/v1/segments/${segmentId}`,
+      () => new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
     expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
   });
 

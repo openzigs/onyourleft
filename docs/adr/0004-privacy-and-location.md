@@ -599,4 +599,5 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   board, or below a board's first page. The sweep now reads the rider's own shared efforts from the
   instance (`GET /v1/segment-efforts`, #4473), and takes off every ride with an effort ranked on a
   segment whose path enters a zone. A ride whose efforts there are all kept for the rider's own board
-  stays. A segment list cut off at its bound counts as not checked, never as clear.
+  stays; a ride with any other effort there is taken off whole, with those kept efforts too. A segment
+  list cut off at its bound counts as not checked, never as clear.
