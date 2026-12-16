@@ -47,7 +47,12 @@ export interface RateLimiter {
   readonly size: number;
 }
 
-export function createRateLimiter(rate: RateLimit, now: () => number): RateLimiter {
+/**
+ * One limiter, for {@link RateLimiters.make} alone. Not exported (#4469): a
+ * limiter made anywhere but in a set is swept by nothing, so there is no other
+ * way to make one, under any name an import could give it.
+ */
+function createRateLimiter(rate: RateLimit, now: () => number): RateLimiter {
   let window = Number.NaN;
   let counts = new Map<string, number>();
   /** The counts of the current window, dropped when the window they were taken in has ended. */
@@ -89,9 +94,17 @@ export function createRateLimiter(rate: RateLimit, now: () => number): RateLimit
  * the limiters let a limiter missing from it go unswept and uncounted, and
  * every test stayed green: a key it held — an address, among them — would
  * outlive its window.
+ *
+ * Since #4469 a set is the only way to make a limiter anywhere in the
+ * instance: `createRateLimiter` is not exported, and `rate-limits.test.ts`
+ * starts an instance and reads every limiter made in it emptied by its sweep.
  */
 export interface RateLimiters {
-  /** A new limiter, swept with the rest. */
+  /**
+   * A new limiter, swept with the rest. Made while its owner is built, never
+   * per request: a limiter made later would miss the period its owner has
+   * already read, and each request would add one to the set for good.
+   */
   make(rate: RateLimit): RateLimiter;
   /** Forget every key whose window has ended, in every limiter made here. */
   sweep(): void;

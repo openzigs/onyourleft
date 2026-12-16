@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from 'vitest';
 
-import { createRateLimiter, createRateLimiters, sweepPeriodMs } from './rate-limit.ts';
+import * as rateLimit from './rate-limit.ts';
+import { createRateLimiters, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
+
+/** One limiter, made the only way there is: in a set (#4469). */
+const limiterOf = (rate: RateLimit, now: () => number) => createRateLimiters(now).make(rate);
 
 /**
  * #892's review: the privacy policy says the project's instance holds an
@@ -14,7 +16,7 @@ import { createRateLimiter, createRateLimiters, sweepPeriodMs } from './rate-lim
 describe('a rate limiter holds a key no longer than its window', () => {
   it('forgets a key at the end of its window with no further request, and not a millisecond before', () => {
     const clock = { ms: 120_000 + 17 };
-    const limiter = createRateLimiter({ limit: 5, windowMs: 60_000 }, () => clock.ms);
+    const limiter = limiterOf({ limit: 5, windowMs: 60_000 }, () => clock.ms);
     expect(limiter.allow('203.0.113.9')).toBe(true);
     expect(limiter.size).toBe(1);
 
@@ -29,7 +31,7 @@ describe('a rate limiter holds a key no longer than its window', () => {
 
   it('keeps counting inside the window across a sweep', () => {
     const clock = { ms: 0 };
-    const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 }, () => clock.ms);
+    const limiter = limiterOf({ limit: 2, windowMs: 60_000 }, () => clock.ms);
     expect(limiter.allow('a')).toBe(true);
     clock.ms = 30_000;
     limiter.sweep();
@@ -40,7 +42,7 @@ describe('a rate limiter holds a key no longer than its window', () => {
   it('holds an address counted at the start of an hour-long window for the hour and no longer', () => {
     const hour = 3_600_000;
     const clock = { ms: 5 * hour };
-    const limiter = createRateLimiter({ limit: 3, windowMs: hour }, () => clock.ms);
+    const limiter = limiterOf({ limit: 3, windowMs: hour }, () => clock.ms);
     limiter.allow('rider@example.org');
     clock.ms = 6 * hour - 1;
     limiter.sweep();
@@ -101,11 +103,18 @@ describe('a set of limiters sweeps every limiter made in it', () => {
     expect(limiters.size).toBe(0);
   });
 
-  it('is the only way the identity makes a limiter', () => {
-    // A limiter made with `createRateLimiter` directly would be swept by
-    // nothing and counted by nothing, and no other test would notice (#4300).
-    const identity = readFileSync(new URL('./identity.ts', import.meta.url), 'utf8');
-    expect(identity.match(/\bcreateRateLimiter\(/g) ?? []).toEqual([]);
-    expect((identity.match(/\brateLimiters\.make\(/g) ?? []).length).toBeGreaterThan(0);
+  it('is the only way the module offers to make a limiter, under any name', () => {
+    // #4469: a limiter made outside a set is swept by nothing and counted by
+    // nothing (#4300). The module's exports are read, not its text, so an
+    // import that renames the constructor cannot step round this: with no
+    // such export, there is nothing to import under any name. The list is
+    // exact, so a new export — a second way to make one — is read here first.
+    expect(Object.keys(rateLimit).sort()).toEqual([
+      'UNKNOWN_ADDRESS_KEY',
+      'addressKey',
+      'clientKey',
+      'createRateLimiters',
+      'sweepPeriodMs',
+    ]);
   });
 });

@@ -139,7 +139,7 @@ import { MAXIMUM_LAPS } from '@onyourleft/protocol';
 
 import { randomHex } from '../auth/crypto.ts';
 import type { Caller, Outcome } from '../auth/identity.ts';
-import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from '../auth/rate-limit.ts';
+import { clientKey, createRateLimiters, type RateLimit } from '../auth/rate-limit.ts';
 import { sha256Hex, type BlobStore } from '../blob/blob-store.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { ClientInfo } from '../route-kit.ts';
@@ -499,9 +499,11 @@ function checkedGrades(value: unknown): [number, number][] | string {
 export function createRooms(options: RoomsOptions): Rooms {
   const { store, routes, now } = options;
   const limits = options.limits ?? DEFAULT_ROOM_LIMITS;
-  const creates = createRateLimiter(limits.createsPerAthlete, now);
-  const joinsPerAthlete = createRateLimiter(limits.joinsPerAthlete, now);
-  const joinsPerAddress = createRateLimiter(limits.joinsPerAddress, now);
+  // Each swept and counted as it is made (#4469): no list to leave one off.
+  const rateLimiters = createRateLimiters(now);
+  const creates = rateLimiters.make(limits.createsPerAthlete);
+  const joinsPerAthlete = rateLimiters.make(limits.joinsPerAthlete);
+  const joinsPerAddress = rateLimiters.make(limits.joinsPerAddress);
   const code = options.code ?? (() => newRoomCode());
   const newRoomId = options.roomId ?? (() => randomHex(16));
   const seconds = (): number => Math.floor(now() / 1000);
@@ -948,16 +950,10 @@ export function createRooms(options: RoomsOptions): Rooms {
     },
 
     sweepRateLimits() {
-      creates.sweep();
-      joinsPerAthlete.sweep();
-      joinsPerAddress.sweep();
+      rateLimiters.sweep();
     },
-    rateLimitSweepPeriodMs: sweepPeriodMs([
-      limits.createsPerAthlete,
-      limits.joinsPerAthlete,
-      limits.joinsPerAddress,
-    ]),
-    heldRateLimitKeys: () => creates.size + joinsPerAthlete.size + joinsPerAddress.size,
+    rateLimitSweepPeriodMs: rateLimiters.periodMs(),
+    heldRateLimitKeys: () => rateLimiters.size,
   };
   return rooms;
 }

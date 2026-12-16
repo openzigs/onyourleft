@@ -86,7 +86,7 @@ import {
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
-import type { RateLimit } from './rate-limit.ts';
+import { createRateLimiters, type RateLimit } from './rate-limit.ts';
 
 /** The origin every test instance states. */
 export const TEST_ORIGIN = 'https://ride.example';
@@ -364,7 +364,7 @@ export async function startIdentityInstance(
      * Analysis jobs (#1095), built over the world's own store and clock by
      * this function — a test hands the engine and whatever else it sets.
      */
-    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now'>;
+    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now' | 'limiters'>;
     /**
      * The hosted allowance (#3513), built over the world's own store and clock
      * as `instance.ts` builds it, and handed to the jobs and the hosted
@@ -645,6 +645,8 @@ export async function startIdentityInstance(
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
+  // The analysis's and the routing's limiters, in one set as `instance.ts` makes them (#4469).
+  const riderLimiters = createRateLimiters(() => clock.ms);
   const allowance =
     allowanceOptions === undefined
       ? undefined
@@ -656,6 +658,7 @@ export async function startIdentityInstance(
           hold: raceHold,
           ...(allowance === undefined ? {} : { allowance }),
           ...analysis,
+          limiters: riderLimiters,
           store,
           now: () => clock.ms,
         });
@@ -667,6 +670,7 @@ export async function startIdentityInstance(
     store,
     origin: TEST_ORIGIN,
     hold: raceHold,
+    limiters: riderLimiters,
     now: () => clock.ms,
   });
   // A rider's own hosted key and consent (#1199), under the same secret as the keys.
@@ -692,6 +696,7 @@ export async function startIdentityInstance(
     store,
     secret: () => hostedSecret,
     ...(shareModelKey === true ? { sharedKey: true } : {}),
+    limiters: riderLimiters,
     now: () => clock.ms,
     // As `instance.ts` builds them: the store's consent, key and masking item.
     sources: {
@@ -754,6 +759,7 @@ export async function startIdentityInstance(
         createRouting({
           engine: routingOptions?.engine,
           log,
+          limiters: riderLimiters,
           now: () => clock.ms,
           ...(routingOptions?.routeLimit === undefined
             ? {}

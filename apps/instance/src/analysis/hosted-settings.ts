@@ -52,7 +52,7 @@ import type { Caller } from '../auth/identity.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import { askHostedTestQuestion, type HostedTestOutcome } from './hosted-test.ts';
 import type { SourceOptions } from './source.ts';
 import type { AllowanceStatus, HostedAllowance } from './allowance.ts';
@@ -180,6 +180,11 @@ export const DEFAULT_HOSTED_TESTS: RateLimit = { limit: 6, windowMs: 10 * 60 * 1
 export interface HostedSettingsOptions {
   /** The test question's per-rider limit; {@link DEFAULT_HOSTED_TESTS} when absent. */
   readonly tests?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
   readonly store: Pick<
     SqlStore,
     | 'putAthleteHostedKey'
@@ -243,7 +248,7 @@ function shapeProblems(
 
 export function createHostedSettings(options: HostedSettingsOptions): HostedSettings {
   const { store } = options;
-  const testLimit = createRateLimiter(options.tests ?? DEFAULT_HOSTED_TESTS, options.now);
+  const testLimit = options.limiters.make(options.tests ?? DEFAULT_HOSTED_TESTS);
   /** Riders whose test question is out now: one at a time. */
   const testing = new Set<string>();
   /** Aborted by {@link HostedSettings.stop}: every test question out now, and none after (#1796). */
