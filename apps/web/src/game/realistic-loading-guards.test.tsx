@@ -33,7 +33,7 @@ import {
 import { gridGraph, roughGround } from '@onyourleft/domain/rolling-testing';
 
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { GameView, type GamePort, type RidableRoute } from './GameView';
+import { GameView, linkedRouteId, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import { fixtureStart, START_COLUMN, START_ROW } from './open-world/fixture-testing';
 import { OPEN_WORLD_ROUTE_ID, type OpenWorldSessions } from './open-world/ride';
@@ -276,5 +276,14 @@ describe('a ride held for its realistic world tells the recording nothing — #4
     await startTheRide();
     expect(told.routes.length).toBeGreaterThan(0);
     expect(new Set(told.routes)).toStrictEqual(new Set([levelRoute().id]));
+  });
+});
+
+describe('the route a ride is linked to — #4351', () => {
+  it('is the card id for a route, and none for the open world or a room road', () => {
+    expect(linkedRouteId('level:round', false)).toBe('level:round');
+    expect(linkedRouteId('r-1', false)).toBe('r-1');
+    expect(linkedRouteId('r-1', true)).toBeUndefined();
+    expect(linkedRouteId('room:abc123', false)).toBeUndefined();
   });
 });

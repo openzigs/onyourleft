@@ -977,6 +977,16 @@ function roomRouteId(roomId: string): string {
 }
 
 /**
+ * The route id a ride's recording is linked to (#4351): the card's own id,
+ * unless the card is not a route — the open world, or a room's road, whose
+ * `room:` id is no route's (it would be saved as the rider's route link and
+ * count as a saved route ridden).
+ */
+export function linkedRouteId(routeId: string, onOpenWorld: boolean): string | undefined {
+  return onOpenWorld || routeId.startsWith('room:') ? undefined : routeId;
+}
+
+/**
  * How long a standing trainer notice stays open before it gets out of the
  * way, in seconds of RIDE — #437.
  *
@@ -4776,7 +4786,7 @@ function GameScreen({
       setChosen(route);
       // #4351: the route the recording is linked to, told on every frame of
       // the ride. Not the open world's card, which is not a route.
-      gameRouteRef.current = onOpenWorld ? undefined : route.id;
+      gameRouteRef.current = linkedRouteId(route.id, onOpenWorld);
       // #4362: before the loop's first frame, so that frame is held.
       worldHeldRef.current = held;
       setPhase('riding');
