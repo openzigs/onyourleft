@@ -1104,6 +1104,11 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       });
       return found;
     };
+    // #4441: each ride here has a crossing the same ride with nothing
+    // remembered jumps, pops or draws again. 1 000 m with the pacer 70 m ahead
+    // and 2 500 m with it 40 m ahead had none, no crossing under way at a
+    // switch and none held as gone, so guarded nothing; their frames, and the
+    // control's over every ride, ran this case past the default under coverage.
     const RIDES = [
       [400, 120],
       [520, 120],
@@ -1111,8 +1116,6 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       [1_300, 200],
       [1_900, 90],
       [700, 50],
-      [1_000, 70],
-      [2_500, 40],
     ] as const;
     let switchedInView = 0;
     let goneHeld = 0;
@@ -1134,12 +1137,11 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       }
     }
     // Not vacuous: crossings under way at the switches, and the same rides
-    // with nothing remembered do jump — the control.
+    // with nothing remembered do jump — the control, which stops at the first
+    // ride that does (#4441).
     expect(switchedInView).toBeGreaterThan(0);
     expect(goneHeld).toBeGreaterThan(0);
-    expect(
-      RIDES.flatMap(([from, ahead]) => pops(ride(from, ahead, undefined))).length,
-    ).toBeGreaterThan(0);
+    expect(RIDES.some(([from, ahead]) => pops(ride(from, ahead, undefined)).length > 0)).toBe(true);
   });
 
   it('holds a crossed car as gone at least as far past its junction as any crossing car can still be placed', () => {
