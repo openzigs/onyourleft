@@ -74,8 +74,8 @@ import { LOADED_LOCALLY } from './testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
-  /** The instance's segments, which its routes call: spied on to count what a sweep reads (#4470). */
-  readonly segments: Record<'get' | 'board', (...args: never[]) => Promise<unknown>>;
+  /** The instance's segments, which its routes call: spied on to count, or hold, what a sweep reads (#4470). */
+  readonly segments: Record<'get' | 'board' | 'list', (...args: never[]) => Promise<unknown>>;
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
   answeringAs(
     path: string,
@@ -1629,6 +1629,61 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
     await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, radius: metres(300) }));
     await syncedAndSwept(bea);
     expect(definitions).toHaveBeenCalledTimes(2);
+  });
+
+  it('never lets a sweep still running against older zones answer for the new ones', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // A zone the segment does not pass through.
+    await zoneAt(bea, moved(segment, 3, 'Nowhere').geometry[3]!);
+
+    /** A call to the instance's segments held until `release`, and `reached` once it is. */
+    const held = () => {
+      let release!: () => void;
+      let reached!: () => void;
+      return {
+        released: new Promise<void>((resolve) => (release = resolve)),
+        reached: new Promise<void>((resolve) => (reached = resolve)),
+        release: () => release(),
+        arrive: () => reached(),
+      };
+    };
+    const definition = held();
+    const list = held();
+    const get = w.segments.get.bind(w.segments);
+    const listed = w.segments.list.bind(w.segments);
+    vi.spyOn(w.segments, 'get').mockImplementationOnce(async (...args) => {
+      definition.arrive();
+      await definition.released;
+      return get(...args);
+    });
+    vi.spyOn(w.segments, 'list')
+      .mockImplementationOnce(listed)
+      .mockImplementationOnce(async (...args) => {
+        list.arrive();
+        await list.released;
+        return listed(...args);
+      });
+
+    // The first sweep reads the path against the zone that misses it, and is held there.
+    const older = bea.boards.sweepZones();
+    await definition.reached;
+    // The zones change under it: one now covers the segment.
+    await zoneAt(bea, segment.geometry[3]!);
+    // The second sweep has taken the new zone set's answers, and is held at the list.
+    const newer = bea.boards.sweepZones();
+    await list.reached;
+
+    // The first sweep finishes: its answer, "outside every zone", was for the old set.
+    definition.release();
+    expect(await older).toEqual({ withdrawnSegments: 0, withdrawnRides: 0, failed: 0 });
+    // So the second does not take it: it reads the path again and withdraws the segment.
+    list.release();
+    expect(await newer).toEqual({ withdrawnSegments: 1, withdrawnRides: 0, failed: 0 });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toEqual([]);
   });
 
   it('keeps the withdrawal offered when the sweep after a sync could not take it off', async () => {
