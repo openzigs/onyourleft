@@ -295,6 +295,44 @@ describe('a load nobody waits on any longer is aborted — #4375', () => {
     expect(renderer.realisticWorldLoaded()).toBe(true);
   });
 
+  it('asks for nothing when the fresh load’s only ride left before the aborted one settled', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const first = new AbortController();
+    void renderer.loadRealisticWorldOnce(loaders, first.signal);
+    first.abort();
+    // B asks while A settles, and leaves before A has: its load is already
+    // aborted when it comes to start.
+    const second = new AbortController();
+    const outcome = renderer.loadRealisticWorldOnce(loaders, second.signal);
+    second.abort();
+    await letGo(loaders);
+    await letGo(loaders);
+    await expect(outcome).resolves.toMatchObject({ loaded: false });
+    expect(loadsOf(loaders)).toBe(1);
+    expect(renderer.realisticWorldLoaded()).toBe(false);
+  });
+
+  it('joins the fresh load, not a third, when a ride asks after an aborted load settles', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const first = new AbortController();
+    void renderer.loadRealisticWorldOnce(loaders, first.signal);
+    first.abort();
+    const second = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
+    // A settles; B has started and is in flight.
+    await letGo(loaders);
+    expect(loadsOf(loaders)).toBe(2);
+    const third = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
+    expect(loadsOf(loaders)).toBe(2);
+    await letGo(loaders);
+    await expect(second).resolves.toEqual({ loaded: true });
+    await expect(third).resolves.toEqual({ loaded: true });
+    expect(loadsOf(loaders)).toBe(2);
+  });
+
   it('starts nothing for a ride that left before it asked', async () => {
     const renderer = await freshRenderer();
     const loaders = loadersFor(renderer);
