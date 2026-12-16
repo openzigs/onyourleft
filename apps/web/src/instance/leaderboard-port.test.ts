@@ -59,7 +59,9 @@ import {
   FROM_THE_INSTANCE_REFUSAL,
   HELD_STORAGE_KEY,
   IN_A_ZONE_REFUSAL,
+  MAXIMUM_LISTED_RIDES,
   MAXIMUM_SWEEP_PAGES,
+  MAXIMUM_SWEEP_WITHDRAWAL_CALLS,
   NOT_PUBLIC_REFUSAL,
   parseBoard,
   parseSegmentList,
@@ -1365,33 +1367,116 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
   });
 
-  it('counts an efforts list that is not one as not checked, whatever else it holds (#4471)', async () => {
+  /** The file Bea's one synced ride is on the instance as. */
+  const fileOf = async (on: Device): Promise<string> =>
+    (await on.store().listSyncBase(LOCAL_ATHLETE)).find((row) => row.kind === 'activity')!.key;
+
+  /** The efforts list `items`, as the instance answers it. */
+  const listing = (items: readonly unknown[]) => () => Response.json({ items });
+
+  /** What each withdrawal the instance was asked for named: its segment, its ride, its efforts. */
+  const askedOf = (spy: { mock: { calls: readonly (readonly unknown[])[] } }) =>
+    spy.mock.calls.map(([, segmentId, content, body]) => ({ segmentId, content, body }));
+
+  it('skips a malformed item on the efforts list and counts it, still takes the well-formed ones off, and keeps the record (#4471)', async () => {
     const { w, bea, segmentId, ranked } = await rankedOnAnnas();
-    const file = (await bea.store().listSyncBase(LOCAL_ATHLETE)).find(
-      (row) => row.kind === 'activity',
-    )!.key;
-    const sweeping = sweepingWith(w, bea, '/v1/segment-efforts', () =>
-      Response.json({
-        items: [
-          { segmentId, content: file, startedAt: 1, elapsedSeconds: 95, visibility: 'public' },
-          {
-            segmentId,
-            content: '../elsewhere',
-            startedAt: 1,
-            elapsedSeconds: 1,
-            visibility: 'public',
-          },
-        ],
-      }),
+    const file = await fileOf(bea);
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      '/v1/segment-efforts',
+      listing([
+        { segmentId, content: file, startedAt: 1, elapsedSeconds: 95, visibility: 'public' },
+        {
+          segmentId,
+          content: '../elsewhere',
+          startedAt: 1,
+          elapsedSeconds: 1,
+          visibility: 'public',
+        },
+      ]),
     );
+    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
 
     expect(await sweeping.sweepZones()).toEqual({
       withdrawnSegments: 0,
-      withdrawnRides: 0,
+      withdrawnRides: 1,
       failed: 1,
     });
-    expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
+    expect(await ranked()).toEqual([]);
+    // Nothing of the malformed item went into a path.
+    expect(askedOf(withdrawals)).toEqual([{ segmentId, content: file, body: { efforts: [] } }]);
+    // What the malformed item was is not known: the segment is still offered to withdraw.
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
   });
+
+  it('acts on nothing for an item whose segment is not a published id, and counts it (#4471)', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    const file = await fileOf(bea);
+    const unpublished = 'not-a-published-id';
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      '/v1/segment-efforts',
+      listing([
+        { segmentId, content: file, startedAt: 1, elapsedSeconds: 95, visibility: 'public' },
+        {
+          segmentId: unpublished,
+          content: file,
+          startedAt: 1,
+          elapsedSeconds: 95,
+          visibility: 'public',
+        },
+      ]),
+    );
+    const paths = vi.spyOn(w.segments, 'get');
+    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 1,
+    });
+    expect(await ranked()).toEqual([]);
+    // Neither its path nor a withdrawal under it was asked for.
+    expect(paths.mock.calls.map(([, id]) => id)).not.toContain(unpublished);
+    expect(askedOf(withdrawals)).toEqual([{ segmentId, content: file, body: { efforts: [] } }]);
+  });
+
+  for (const order of [
+    ['public', 'private-match'],
+    ['private-match', 'public'],
+  ] as const) {
+    it(`takes a ride off whole when one of its efforts there is ranked and another kept, listed ${order.join(' then ')} (#4471)`, async () => {
+      const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+      const file = await fileOf(bea);
+      const sweeping = sweepingWith(
+        w,
+        bea,
+        '/v1/segment-efforts',
+        listing(
+          order.map((visibility, index) => ({
+            segmentId,
+            content: file,
+            startedAt: 1 + index,
+            elapsedSeconds: 95,
+            visibility,
+          })),
+        ),
+      );
+      const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+
+      expect(await sweeping.sweepZones()).toEqual({
+        withdrawnSegments: 0,
+        withdrawnRides: 1,
+        failed: 0,
+      });
+      // One withdrawal for the ride, with no efforts: every effort of it there is taken off.
+      expect(askedOf(withdrawals)).toEqual([{ segmentId, content: file, body: { efforts: [] } }]);
+      expect(await ranked()).toEqual([]);
+      expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
+    });
+  }
 
   it('counts as not checked the path of a segment the rider shared on that cannot be read, and keeps the record (#4471)', async () => {
     const { w, bea, segmentId, ranked } = await rankedOnAnnas();
@@ -1489,29 +1574,78 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOn(bea, segmentId)).toEqual([]);
   });
 
-  it('takes off at most a hundred rides in one sweep, and counts the rest as not done', async () => {
+  /**
+   * Bea's ranked effort on Anna's segment, a zone on it, and an efforts list
+   * naming `count` rides; each withdrawal is taken or refused by `takes`,
+   * given how many came before it.
+   */
+  async function manyListed(count: number, takes: (before: number) => boolean) {
     const { w, bea, segmentId } = await rankedOnAnnas();
-    const files = Array.from({ length: 101 }, (_, index) => index.toString(16).padStart(64, '0'));
-    const sweeping = sweepingWith(w, bea, '/v1/segment-efforts', () =>
-      Response.json({
-        items: files.map((content) => ({
+    const files = Array.from({ length: count }, (_, index) => index.toString(16).padStart(64, '0'));
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      '/v1/segment-efforts',
+      listing(
+        files.map((content) => ({
           segmentId,
           content,
           startedAt: 1,
           elapsedSeconds: 95,
           visibility: 'public',
         })),
-      }),
+      ),
     );
-    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+    let before = 0;
+    const withdrawals = vi
+      .spyOn(w.segments, 'shareEfforts')
+      .mockImplementation(() =>
+        Promise.resolve(
+          takes((before += 1) - 1)
+            ? { ok: true, value: { efforts: 0 } }
+            : { ok: false, code: 'not_found' },
+        ),
+      );
+    return { sweeping, withdrawals };
+  }
 
-    // None of these files is a ride of Bea's, so every call that is made is refused too.
+  it('takes off at most a hundred rides in one sweep, and counts the rest as not done', async () => {
+    const { sweeping, withdrawals } = await manyListed(MAXIMUM_LISTED_RIDES + 1, () => true);
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: MAXIMUM_LISTED_RIDES,
+      failed: 1,
+    });
+    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_LISTED_RIDES);
+  });
+
+  it('counts only withdrawals taken against the hundred: rides past a run of refused ones are still tried', async () => {
+    const { sweeping, withdrawals } = await manyListed(
+      MAXIMUM_LISTED_RIDES + 1,
+      (before) => before >= MAXIMUM_LISTED_RIDES,
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: MAXIMUM_LISTED_RIDES,
+    });
+    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_LISTED_RIDES + 1);
+  });
+
+  it('makes no more withdrawal calls in one sweep than its bound, every one refused, and counts the rest as not done', async () => {
+    const { sweeping, withdrawals } = await manyListed(
+      MAXIMUM_SWEEP_WITHDRAWAL_CALLS + 1,
+      () => false,
+    );
+
     expect(await sweeping.sweepZones()).toEqual({
       withdrawnSegments: 0,
       withdrawnRides: 0,
-      failed: 101,
+      failed: MAXIMUM_SWEEP_WITHDRAWAL_CALLS + 1,
     });
-    expect(withdrawals).toHaveBeenCalledTimes(100);
+    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_SWEEP_WITHDRAWAL_CALLS);
   });
 
   /** The rider's published segment, a path the instance serves in its place, and a sweeping port. */

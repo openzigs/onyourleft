@@ -112,10 +112,20 @@ export const MAXIMUM_BOARD_ROWS = 50;
  * call each, so an answer naming very many cannot turn one press into a very
  * long run of calls. The rest are reported as remaining, and the next
  * withdrawal lists them again. The zone sweep ({@link LeaderboardPort.sweepZones},
- * #4471) holds to the same bound over all the rides it takes off in one run,
- * and counts the rest as `failed`: the next sync's sweep takes them.
+ * #4471) holds to the same bound over the rides it takes off in one run —
+ * withdrawals the instance took, not attempts, so rides it refused do not use
+ * the bound up — and counts the rest as `failed`: the next sync's sweep takes
+ * them. Its calls are bounded apart, by {@link MAXIMUM_SWEEP_WITHDRAWAL_CALLS}.
  */
-const MAXIMUM_LISTED_RIDES = 100;
+export const MAXIMUM_LISTED_RIDES = 100;
+
+/**
+ * #4471: the most withdrawal calls one zone sweep makes, taken or refused, so
+ * an instance refusing every one cannot turn one sync into a very long run of
+ * calls. Higher than {@link MAXIMUM_LISTED_RIDES}, so rides past a run of
+ * refused ones are still tried in the same sweep.
+ */
+export const MAXIMUM_SWEEP_WITHDRAWAL_CALLS = 200;
 
 /** Who a board ranks: everybody on this instance the rider may see, or the rider alone. */
 export type BoardScope = 'instance' | 'personal';
@@ -853,46 +863,73 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    * the instance lists them (`GET /v1/segment-efforts`, the caller's own and
    * nobody else's, #4473) — whatever board each ranks on, and however far
    * down: no board is read. `ranked` holds the rides with at least one
-   * `public` effort on the segment; `kept` says whether a ride is there whose
-   * every effort is `private-match`, on the rider's own board alone.
+   * `public` effort on the segment; `kept` says whether something of the
+   * rider's may stay on it: a ride whose every effort there is
+   * `private-match`, on the rider's own board alone, or a malformed item that
+   * named the segment.
+   *
+   * A malformed item is skipped and counted in `malformed`, and the rest are
+   * acted on: what the sweep sends from this list is only withdrawals, which
+   * take the rider's efforts off and never put one on, so a well-formed item
+   * beside a malformed one is no less the rider's to withdraw. Nothing of a
+   * malformed item goes into a path.
+   *
    * `undefined` when the list could not be read, or is not one: an instance
    * older than the list (`404`, sealed) cannot be swept for it either.
    */
   async function everySharedEffort(): Promise<
-    Map<string, { readonly ranked: Set<string>; kept: boolean }> | undefined
+    | {
+        readonly shared: Map<string, { readonly ranked: Set<string>; kept: boolean }>;
+        readonly malformed: number;
+      }
+    | undefined
   > {
     const answer = await call('GET', '/v1/segment-efforts');
     if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.items)) {
       return undefined;
     }
     const rides = new Map<string, Map<string, boolean>>();
+    // Segments a malformed item named: whatever it was, it may still be there.
+    const unsure = new Set<string>();
+    let malformed = 0;
     for (const item of answer.body.items as unknown[]) {
-      if (
-        !isRecord(item) ||
-        typeof item.segmentId !== 'string' ||
-        !PUBLISHED_SEGMENT_ID.test(item.segmentId) ||
-        typeof item.content !== 'string' ||
-        // Only a SHA-256: it goes into a path.
-        !/^[0-9a-f]{64}$/.test(item.content) ||
-        (item.visibility !== 'public' && item.visibility !== 'private-match')
-      ) {
-        return undefined;
+      if (!isRecord(item)) {
+        malformed += 1;
+        continue;
       }
-      const onSegment = rides.get(item.segmentId) ?? new Map<string, boolean>();
-      rides.set(item.segmentId, onSegment);
-      onSegment.set(
-        item.content,
-        onSegment.get(item.content) === true || item.visibility === 'public',
-      );
+      const { segmentId, content, visibility } = item;
+      if (typeof segmentId !== 'string' || !PUBLISHED_SEGMENT_ID.test(segmentId)) {
+        malformed += 1;
+        continue;
+      }
+      if (
+        typeof content !== 'string' ||
+        // Only a SHA-256: it goes into a path.
+        !/^[0-9a-f]{64}$/.test(content) ||
+        (visibility !== 'public' && visibility !== 'private-match')
+      ) {
+        malformed += 1;
+        unsure.add(segmentId);
+        continue;
+      }
+      const onSegment = rides.get(segmentId) ?? new Map<string, boolean>();
+      rides.set(segmentId, onSegment);
+      // Ranked when ANY of the ride's efforts there is `public`, in whatever
+      // order they are listed: the ride is then taken off whole, its
+      // `private-match` efforts there with it.
+      onSegment.set(content, onSegment.get(content) === true || visibility === 'public');
     }
     const shared = new Map<string, { readonly ranked: Set<string>; kept: boolean }>();
     for (const [segmentId, onSegment] of rides) {
       const ranked = new Set(
         [...onSegment].filter(([, isPublic]) => isPublic).map(([file]) => file),
       );
-      shared.set(segmentId, { ranked, kept: ranked.size < onSegment.size });
+      shared.set(segmentId, {
+        ranked,
+        kept: ranked.size < onSegment.size || unsure.has(segmentId),
+      });
     }
-    return shared;
+    return { shared, malformed };
   }
 
   /**
@@ -976,7 +1013,8 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    *   {@link MAXIMUM_BOARD_ROWS} rows, is found like any other.
    *
    * A segment list cut off at its bound counts as one thing not checked, and
-   * so does an efforts list that could not be read: neither is clear.
+   * so does an efforts list that could not be read: neither is clear. Each
+   * malformed item on an efforts list that could be read counts as one too.
    *
    * The path is asked once for each zone set ({@link entersZones}, #4470).
    *
@@ -1011,9 +1049,13 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       withdrawnSegments += 1;
       forgetHeld(segmentId);
     }
-    const shared = await everySharedEffort();
-    if (shared === undefined) return { withdrawnSegments, withdrawnRides, failed: failed + 1 };
-    let asked = 0;
+    const listedEfforts = await everySharedEffort();
+    if (listedEfforts === undefined) {
+      return { withdrawnSegments, withdrawnRides, failed: failed + 1 };
+    }
+    const { shared, malformed } = listedEfforts;
+    failed += malformed;
+    let calls = 0;
     for (const [segmentId, { ranked, kept }] of shared) {
       // The rider's own: taken off above with the segment, when a zone covers it.
       if (yours.has(segmentId) || ranked.size === 0) continue;
@@ -1025,11 +1067,14 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       if (!enters) continue;
       let taken = true;
       for (const file of ranked) {
-        // #4473's bound on one run of withdrawals: the rest go at the next sync.
-        const sent =
-          asked < MAXIMUM_LISTED_RIDES &&
-          (await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] })) === true;
-        asked += 1;
+        // #4473's bound on one run of withdrawals, counted in withdrawals the
+        // instance took, and the bound on calls: the rest go at the next sync.
+        let sent = false;
+        if (withdrawnRides < MAXIMUM_LISTED_RIDES && calls < MAXIMUM_SWEEP_WITHDRAWAL_CALLS) {
+          calls += 1;
+          sent =
+            (await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] })) === true;
+        }
         if (sent) {
           withdrawnRides += 1;
         } else {
