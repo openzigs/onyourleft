@@ -82,6 +82,44 @@ export function createRateLimiter(rate: RateLimit, now: () => number): RateLimit
 }
 
 /**
+ * Every limiter one owner makes, each registered with the sweep AS IT IS MADE
+ * (#4300): a limiter has no way into the owner but {@link RateLimiters.make},
+ * so none can be left out of {@link RateLimiters.sweep}, {@link
+ * RateLimiters.size} or {@link RateLimiters.periodMs}. A hand-kept list beside
+ * the limiters let a limiter missing from it go unswept and uncounted, and
+ * every test stayed green: a key it held — an address, among them — would
+ * outlive its window.
+ */
+export interface RateLimiters {
+  /** A new limiter, swept with the rest. */
+  make(rate: RateLimit): RateLimiter;
+  /** Forget every key whose window has ended, in every limiter made here. */
+  sweep(): void;
+  /** How many keys every limiter made here holds now. */
+  readonly size: number;
+  /** {@link sweepPeriodMs} of every limiter made here. */
+  periodMs(): number;
+}
+
+export function createRateLimiters(now: () => number): RateLimiters {
+  const made: { readonly limiter: RateLimiter; readonly rate: RateLimit }[] = [];
+  return {
+    make: (rate) => {
+      const limiter = createRateLimiter(rate, now);
+      made.push({ limiter, rate });
+      return limiter;
+    },
+    sweep: () => {
+      for (const { limiter } of made) limiter.sweep();
+    },
+    get size() {
+      return made.reduce((held, { limiter }) => held + limiter.size, 0);
+    },
+    periodMs: () => sweepPeriodMs(made.map(({ rate }) => rate)),
+  };
+}
+
+/**
  * The period a sweep has to run on for every one of `rates` to be swept at the
  * end of each of its windows: their greatest common divisor, since each
  * window's boundaries are multiples of its own length.
