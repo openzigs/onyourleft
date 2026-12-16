@@ -194,8 +194,16 @@ export const GARDEN_SHRUB_SPREAD_METRES = 1.5;
 /** #4385: how near a garden tree's spot, or another shrub's, a garden shrub may stand, metres: **3**. */
 export const GARDEN_SHRUB_SEPARATION_METRES = 3;
 
-/** #4385: a garden shrub's scale, of its kind's fitted size: **0.75** to **1.05**, hashed. */
-export const GARDEN_SHRUB_SCALE = [0.75, 1.05] as const;
+/**
+ * #4385: a garden shrub's scale, of its kind's fitted size: **0.9** to
+ * **1.45**, hashed. A grown laurel or thorn is fitted 1.6 m across and about
+ * 1 m tall (`grown-trees.ts`, `three-renderer.ts` §`sceneryFitMetres`), so a
+ * garden's bush stands 0.9 to 1.45 m tall and 1.45 to 2.3 m across before its
+ * own build: from knee-high beside a rider to shoulder-high, and no two a
+ * size. At 0.75 to 1.05 every one was under 1.1 m, and beside a house 7 m to
+ * its ridge and 15 m off the road it read as a weed on the lawn.
+ */
+export const GARDEN_SHRUB_SCALE = [0.9, 1.45] as const;
 
 /** The seeds of this file's hashes, each its own. */
 const VERGE_SEED = 0x3578_7e26;

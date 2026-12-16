@@ -34,11 +34,24 @@
  *   as a mapped house's is (`scenery-plan.ts` §`SCENERY_PLAN`'s `garden`: a
  *   maple, a lime, a hornbeam or an oak), at `town-trees.ts`'
  *   `GARDEN_TREE_SCALE`.
+ * - **A front tree** at {@link LOT_FRONT_TREE_SPOT}: one front corner of the
+ *   plot, {@link LOT_FRONT_TREE_REACH_METRES} out, kept by a hashed
+ *   {@link LOT_FRONT_TREE_SHARE}. A garden tree is two thirds of a house's
+ *   height, so the two behind the house are hidden by it from the road, and
+ *   a street planted only there still read as houses on open grass: the
+ *   front tree is the one a rider sees. ⚠️ **One corner only, the same one
+ *   for every lot**: a street's lots all face the road, so one lot's corner
+ *   is never its neighbour's, and two front trees never stand side by side
+ *   on a shared boundary.
  * - **Shrubs** at {@link LOT_SHRUB_SPOTS}: one at each front corner of the
  *   plot and each back corner, {@link LOT_SHRUB_REACH_METRES} out, each kept
  *   by a hashed {@link LOT_SHRUB_SHARE}. A garden bush, a laurel or a thorn,
  *   at a mapped garden's shrub's hashed scale (`town-trees.ts`
- *   §`GARDEN_SHRUB_SCALE`).
+ *   §`GARDEN_SHRUB_SCALE`). None within `town-trees.ts`'
+ *   `GARDEN_SHRUB_SEPARATION_METRES` of a tree of its own garden, as a
+ *   mapped garden's shrub keeps off a tree's spot: the front tree takes its
+ *   corner from the shrub. A NEIGHBOUR'S corner shrub may stand at its foot,
+ *   which reads as one planted corner.
  *
  * Each spot turns and reaches by its own hash, so no two gardens are the
  * same and no street is one tree stamped beside every house. Every one is
@@ -69,8 +82,12 @@
  * the natural scenery's share kept (`scene.ts` §`NATURAL_SCATTER_SHARE`). So
  * the quality ladder's scatter rung thins them as it thins every tree, and
  * a frame carries no more scenery than it did: a garden takes a slot the
- * budget already had. The whole scatter is stood on the frame's drawn ground
- * last, so the height each is built with is only a first guess.
+ * budget already had. Of the gardens' shrubs a frame carries only
+ * `scene.ts` §`GARDEN_SHRUBS_CARRIED`, the nearest not behind the rider: the
+ * realistic world draws eight shrubs as meshes and no other at all, so one
+ * beyond those took a slot from a tree and was never shown. The whole
+ * scatter is stood on the frame's drawn ground last, so the height each is
+ * built with is only a first guess.
  *
  * ## Cost
  *
@@ -91,7 +108,11 @@ import { BUILDING_CLEARANCE_METRES } from './settlements';
 import { plantedTree, STREET_TREE_ROAD_METRES } from './street-trees';
 import { KERB_LATERAL_METRES } from './streets';
 import type { CorridorOrigin } from './terrain';
-import { GARDEN_SHRUB_SCALE, GARDEN_TREE_SCALE } from './town-trees';
+import {
+  GARDEN_SHRUB_SCALE,
+  GARDEN_SHRUB_SEPARATION_METRES,
+  GARDEN_TREE_SCALE,
+} from './town-trees';
 import { inWater, waterways } from './waterways';
 
 /**
@@ -99,6 +120,26 @@ import { inWater, waterways } from './waterways';
  * front faces: two in the back garden, either side of straight behind.
  */
 export const LOT_TREE_SPOTS: readonly number[] = [Math.PI - 0.35, Math.PI + 0.35];
+
+/**
+ * Where round a lot's house its front tree may stand, radians from the way
+ * its front faces: **0.95**, one front corner of the plot. @see the header
+ */
+export const LOT_FRONT_TREE_SPOT = 0.95;
+
+/** The share of lots with a front tree: **0.55**, the back trees' share, before anything refuses one. */
+export const LOT_FRONT_TREE_SHARE = 0.55;
+
+/**
+ * How far from its house's middle a lot's front tree stands, metres: **10**
+ * to **11.2**. Turned by its hash as every spot is, that is 5 to 7.4 m in
+ * front of the house's middle — 7.6 m or more from the road's centreline on
+ * `settlements.ts` §`SETBACK_METRES`, past the road's clearance — and 7.5 to
+ * 9.7 m along the road from it, so on a plot of `settlements.ts`
+ * §`PLOT_METRES` it is almost 10 m from the next house's middle too, past
+ * the frame's `BUILDING_CLEARANCE_METRES`.
+ */
+export const LOT_FRONT_TREE_REACH_METRES = [10, 11.2] as const;
 
 /**
  * Where round a lot's house a garden shrub may stand, radians from the way its
@@ -127,6 +168,9 @@ export const LOT_SHRUB_REACH_METRES = [LOT_GARDEN_LEAST_REACH_METRES, 10.5] as c
 
 /** How far either way a spot's bearing is turned by its hash, radians: **0.1**. */
 const SPOT_TURN = 0.1;
+
+/** The front tree's place in a garden's hashes: after the two back trees' and the four shrubs'. */
+const FRONT_TREE_HASH = LOT_TREE_SPOTS.length + LOT_SHRUB_SPOTS.length;
 
 /** The seed of this file's hashes, its own. */
 const LOT_GARDEN_SEED = 0x4385_9a7d;
@@ -202,7 +246,7 @@ function gardenKey(x: number, z: number): number {
   );
 }
 
-/** One lot's garden: its trees, then its shrubs. */
+/** One lot's garden: its trees, then its shrubs clear of them. */
 function gardenOf(profile: RouteProfile, entry: Built, house: ScatterItem): readonly ScatterItem[] {
   const { origin, seed, land } = entry;
   const ways = waterways(profile, seed, land);
@@ -230,6 +274,17 @@ function gardenOf(profile: RouteProfile, entry: Built, house: ScatterItem): read
       const near = nearestOnDrawnRoad(profile, origin, x, z, ROAD_LOOK_METRES);
       if (near === undefined || near.distance < clear) return;
       if (inWater(ways, profile, near.along, near.lateral)) return;
+      // A shrub gives way to a tree of its own garden: every item so far is one.
+      if (
+        kind === 'shrub' &&
+        garden.some(
+          (tree) =>
+            tree.kind !== 'shrub' &&
+            Math.hypot(tree.x - x, tree.z - z) < GARDEN_SHRUB_SEPARATION_METRES,
+        )
+      ) {
+        return;
+      }
       const scale =
         kind === 'shrub'
           ? GARDEN_SHRUB_SCALE[0] +
@@ -239,6 +294,13 @@ function gardenOf(profile: RouteProfile, entry: Built, house: ScatterItem): read
     });
   };
   plant(LOT_TREE_SPOTS, LOT_TREE_SHARE, LOT_TREE_REACH_METRES, 'tree-broadleaf', 0);
+  plant(
+    [LOT_FRONT_TREE_SPOT],
+    LOT_FRONT_TREE_SHARE,
+    LOT_FRONT_TREE_REACH_METRES,
+    'tree-broadleaf',
+    FRONT_TREE_HASH,
+  );
   plant(LOT_SHRUB_SPOTS, LOT_SHRUB_SHARE, LOT_SHRUB_REACH_METRES, 'shrub', LOT_TREE_SPOTS.length);
   return garden.length === 0 ? NONE : garden;
 }

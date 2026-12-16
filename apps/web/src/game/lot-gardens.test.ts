@@ -18,6 +18,7 @@ import { footprintPlans, mappedTown } from './footprint-buildings';
 import { landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { standingOnGround } from './landform';
 import {
+  LOT_FRONT_TREE_REACH_METRES,
   LOT_GARDEN_LEAST_REACH_METRES,
   LOT_SHRUB_SPOTS,
   LOT_TREE_REACH_METRES,
@@ -27,14 +28,19 @@ import {
 import { nearestOnDrawnRoad } from './road-grid';
 import { levelHairpinRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
-import { sceneFrame } from './scene';
+import { GARDEN_SHRUB_BEHIND_METRES, GARDEN_SHRUBS_CARRIED, sceneFrame } from './scene';
 import { SCENERY_PLAN } from './scenery-plan';
 import { BUILDING_CLEARANCE_METRES, structuresAt, type MappedTown } from './settlements';
 import { atStartLine } from './simulation';
 import { STREET_TREE_ROAD_METRES } from './street-trees';
 import { KERB_LATERAL_METRES } from './streets';
 import { corridorOrigin, type CorridorOrigin } from './terrain';
-import { GARDEN_SHRUB_SCALE, GARDEN_TREE_SCALE } from './town-trees';
+import {
+  GARDEN_SHRUB_SCALE,
+  GARDEN_SHRUB_SEPARATION_METRES,
+  GARDEN_TREE_SCALE,
+  GARDEN_TREE_SEPARATION_METRES,
+} from './town-trees';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -186,6 +192,54 @@ describe('the placer: a lot’s garden — #4385', () => {
     }
   });
 
+  it('plants a front tree at one front corner of about half the lots, where a rider sees it', () => {
+    // A front tree is between its house and the road; a back tree is behind the house.
+    const lateral = (item: ScatterItem): number =>
+      Math.abs(
+        nearestOnDrawnRoad(SUBURB.profile, SUBURB.origin, item.x, item.z, 100)?.lateral ??
+          Number.NaN,
+      );
+    const trees = SUBURB_GARDENS.filter((item) => item.kind === 'tree-broadleaf');
+    const front = trees.filter(
+      (tree) => lateral(tree) < lateral(ownerOf(SUBURB_HOUSES, tree).house),
+    );
+    expect(front.length).toBeGreaterThan(SUBURB_HOUSES.length * 0.35);
+    expect(front.length).toBeLessThan(SUBURB_HOUSES.length * 0.75);
+    expect(trees.length - front.length).toBeGreaterThan(SUBURB_HOUSES.length * 0.5);
+    for (const tree of front) {
+      // Its own house may be the further of the two it stands between.
+      const reaches = SUBURB_HOUSES.map((house) => Math.hypot(tree.x - house.x, tree.z - house.z));
+      expect(Math.min(...reaches)).toBeLessThanOrEqual(LOT_FRONT_TREE_REACH_METRES[1] + 1e-9);
+    }
+    // One corner only, the same for every lot: no two stand side by side on a boundary.
+    for (const [at, tree] of front.entries()) {
+      for (const other of front.slice(at + 1)) {
+        expect(Math.hypot(tree.x - other.x, tree.z - other.z)).toBeGreaterThanOrEqual(
+          GARDEN_TREE_SEPARATION_METRES,
+        );
+      }
+    }
+  });
+
+  it('stands no shrub in the crown of a tree of its own garden', () => {
+    let withBoth = 0;
+    for (const house of SUBURB_HOUSES) {
+      const garden = gardensOf(SUBURB, [house]);
+      const trees = garden.filter((item) => item.kind === 'tree-broadleaf');
+      const shrubs = garden.filter((item) => item.kind === 'shrub');
+      if (trees.length > 0 && shrubs.length > 0) withBoth += 1;
+      for (const shrub of shrubs) {
+        for (const tree of trees) {
+          expect(Math.hypot(shrub.x - tree.x, shrub.z - tree.z)).toBeGreaterThanOrEqual(
+            GARDEN_SHRUB_SEPARATION_METRES,
+          );
+        }
+      }
+    }
+    // Non-vacuity: many gardens have both.
+    expect(withBoth).toBeGreaterThan(SUBURB_HOUSES.length * 0.4);
+  });
+
   it('stands none in the road’s clearance, of any stretch of it', () => {
     // Two legs 32 m apart, residential land over both: a lot between them
     // stands 16 m from each, and its back garden reaches the other leg.
@@ -315,7 +369,7 @@ describe('a frame’s lot gardens — #4385, through `sceneFrame`', () => {
   it('carries the lots’ garden trees and shrubs among the frame’s scenery', () => {
     expect(houses.length).toBeGreaterThan(20);
     expect(gardens.filter((item) => item.kind === 'tree-broadleaf').length).toBeGreaterThan(10);
-    expect(gardens.filter((item) => item.kind === 'shrub').length).toBeGreaterThan(20);
+    expect(gardens.filter((item) => item.kind === 'shrub').length).toBeGreaterThan(10);
     for (const item of gardens) {
       expect(ownerOf(houses, item).distance).toBeLessThanOrEqual(LOT_TREE_REACH_METRES[1] + 1e-9);
     }
@@ -328,6 +382,40 @@ describe('a frame’s lot gardens — #4385, through `sceneFrame`', () => {
     );
     expect(ground).toHaveLength(gardens.length);
     gardens.forEach((item, at) => expect(item.y).toBeCloseTo((ground[at] as ScatterItem).y, 3));
+  });
+
+  it('carries only the shrubs a frame can draw: the nearest not behind the rider', () => {
+    // The road runs north, so a place's `z` is how far along it stands.
+    const rider = 1_000;
+    const carried = gardens.filter((item) => item.kind === 'shrub');
+    const planted = gardensOf(SUBURB, houses).filter((item) => item.kind === 'shrub');
+    // Non-vacuity: the lots in view plant several times what is carried.
+    expect(planted.length).toBeGreaterThan(GARDEN_SHRUBS_CARRIED * 3);
+    const away = (item: ScatterItem): number => Math.hypot(item.x, item.z - rider);
+    const ahead = (item: ScatterItem): boolean => item.z - rider >= -GARDEN_SHRUB_BEHIND_METRES;
+    const key = (item: ScatterItem): string => `${item.x.toFixed(3)},${item.z.toFixed(3)}`;
+    const carriedKeys = new Set(carried.map(key));
+    expect(carried.every(ahead)).toBe(true);
+    const farthest = Math.max(...carried.map(away));
+    const dropped = planted.filter((item) => !carriedKeys.has(key(item)));
+    // Non-vacuity: shrubs behind the rider are nearer than the farthest carried.
+    expect(dropped.some((item) => !ahead(item) && away(item) < farthest)).toBe(true);
+    for (const item of dropped) {
+      if (ahead(item)) expect(away(item)).toBeGreaterThanOrEqual(farthest - 1e-6);
+    }
+    // All of them: none of the nearest is at the edge of the drawn ground, where one may not stand.
+    expect(carried).toHaveLength(GARDEN_SHRUBS_CARRIED);
+    // And the trees are not counted among them.
+    expect(gardens.filter((item) => item.kind === 'tree-broadleaf').length).toBeGreaterThan(
+      carried.length * 2,
+    );
+  });
+
+  it('gives a low rung’s slots to trees, not to shrubs nobody is shown', () => {
+    const low = gardenOf(frameOf(SUBURB, 1_000, { scatterItems: 60 }).scatter);
+    const shrubs = low.filter((item) => item.kind === 'shrub').length;
+    expect(shrubs).toBeLessThanOrEqual(GARDEN_SHRUBS_CARRIED);
+    expect(low.length - shrubs).toBeGreaterThan(40);
   });
 
   it('plants none where no lot is built: the `-lots` control', () => {

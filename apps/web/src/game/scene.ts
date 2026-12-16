@@ -259,7 +259,7 @@ import {
   type MappedBuildings,
   type MappedBuildingsInView,
 } from './mapped-buildings';
-import { MAPPED_RANKED_AHEAD_METRES } from './realistic-budget';
+import { MAPPED_RANKED_AHEAD_METRES, REALISTIC_NEAR_MESHES } from './realistic-budget';
 import {
   clearLateral,
   cyclistLook,
@@ -2657,7 +2657,13 @@ function scenery(
     sideRoads,
   );
   const street = plantedClear(streetTrees, streetTreeRoads);
-  const candidates = town.length === 0 ? street : street.length === 0 ? town : [...street, ...town];
+  // #4385: of the gardens' shrubs, only those the renderer can draw as meshes
+  // are carried, so the rest of their slots go to trees and natural scenery.
+  const candidates = gardenShrubsCarried(
+    town.length === 0 ? street : street.length === 0 ? town : [...street, ...town],
+    corridor,
+    riderDistance,
+  );
   const naturalAt = (most: number): readonly ScatterItem[] =>
     scatterAt(
       input.profile,
@@ -2725,6 +2731,73 @@ function scenery(
  * before it: the town's trees took 55 slots and left the countryside 5.
  */
 export const NATURAL_SCATTER_SHARE = 0.5;
+
+/**
+ * How many of the gardens' shrubs a frame carries: **16**, twice
+ * `realistic-budget.ts` §`REALISTIC_NEAR_MESHES`' shrubs — #4385.
+ *
+ * The realistic world draws the nearest eight shrubs the camera can see as
+ * meshes and no other at all (`three-renderer.ts`
+ * §`RealisticVegetationBelt`). A street of lots plants about one shrub every
+ * 6 m of road, so a full frame carried 71 of them, 63 never drawn, each in a
+ * slot of the scatter budget: at the 60-item rung 32 slots went to shrubs
+ * and 26 to trees, and at a town's edge they came out of the countryside's.
+ * Twice the eight, because the camera's view is narrower than "not behind
+ * the rider" ({@link GARDEN_SHRUB_BEHIND_METRES}).
+ */
+export const GARDEN_SHRUBS_CARRIED = 2 * REALISTIC_NEAR_MESHES.shrub;
+
+/**
+ * How far behind the rider, along the road there, a garden shrub is still
+ * counted among the {@link GARDEN_SHRUBS_CARRIED}, metres: **15** — the
+ * camera's `CAMERA_BEHIND_METRES` (4.5), the widest bush and room for a road
+ * that bends under a camera that turns late. One further back is behind the
+ * camera, and is carried only while there is room for it.
+ */
+export const GARDEN_SHRUB_BEHIND_METRES = 15;
+
+/**
+ * `planted` less every garden shrub beyond the {@link GARDEN_SHRUBS_CARRIED}
+ * that come first — those not behind the rider
+ * ({@link GARDEN_SHRUB_BEHIND_METRES}), the nearest first, and then those
+ * behind — in its own order; `planted` itself where it has no more than
+ * that. So of two shrubs ahead the nearer is never the one dropped, and one
+ * is dropped or taken up far from the rider, or behind the camera.
+ *
+ * Every shrub among the planted trees is a garden's (`town-trees.ts`,
+ * `lot-gardens.ts`): no street tree is one.
+ */
+function gardenShrubsCarried(
+  planted: readonly ScatterItem[],
+  corridor: RoadCorridor,
+  riderDistance: number,
+): readonly ScatterItem[] {
+  let shrubs = 0;
+  for (const item of planted) if (item.kind === 'shrub') shrubs += 1;
+  if (shrubs <= GARDEN_SHRUBS_CARRIED) return planted;
+  const rider = placeOnCorridor(corridor, riderDistance);
+  // The road's direction at the rider; none on a corridor of one point, where nothing is behind.
+  const from = corridor.centre[rider.index] ?? rider;
+  const to = corridor.centre[rider.index + 1] ?? from;
+  const run = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+  const headingX = (to.x - from.x) / run;
+  const headingZ = (to.z - from.z) / run;
+  // A shrub behind the rider is ranked after every one that is not.
+  const BEHIND = 1e9;
+  const rank = (item: ScatterItem): number => {
+    const dx = item.x - rider.x;
+    const dz = item.z - rider.z;
+    const behind = dx * headingX + dz * headingZ < -GARDEN_SHRUB_BEHIND_METRES;
+    return Math.hypot(dx, dz) + (behind ? BEHIND : 0);
+  };
+  const kept = new Set(
+    planted
+      .filter((item) => item.kind === 'shrub')
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, GARDEN_SHRUBS_CARRIED),
+  );
+  return planted.filter((item) => item.kind !== 'shrub' || kept.has(item));
+}
 
 /**
  * Whether `item` is a street tree stood on a pavement's top, which the drawn
