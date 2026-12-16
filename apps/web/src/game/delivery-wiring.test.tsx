@@ -49,7 +49,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { act } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it as vitestIt,
+  vi,
+} from 'vitest';
 
 import { seconds, watts } from '@onyourleft/domain';
 import { openSimulatedController } from '@onyourleft/sensors/protocol/testing';
@@ -337,7 +345,66 @@ function trainerPort(written: Write[]): GameTrainerPort {
   });
 }
 
+/**
+ * #4468: **a case that times out does not take the next case with it.** A
+ * timeout ends a case in the middle of a ride, and the ride runs on: its
+ * frames ran the next case's callbacks, and a shared ride it was riding
+ * ({@link withRound}) failed when the teardown unmounted it, so every case
+ * that read it after failed at once. Under load on 2026-12-16, two cases
+ * timed out at 5 s and most of the eleven after them failed in 0 to 3 ms.
+ *
+ * As `model-pacer-wiring.test.tsx` (#4257) and `group-ride-wiring.test.tsx`
+ * (#4432) have it, in three parts:
+ *
+ * - **the case's own body is kept** ({@link it}), and the teardown waits for
+ *   it ({@link leaveCase}), so the next case starts only once it has stopped;
+ * - **it stops at its next step**: once its teardown has begun
+ *   ({@link caseOver}), {@link pump} and {@link clickThrough} throw rather
+ *   than ride on to its end;
+ * - **a shared ride that stopped so is ridden again** by the next case that
+ *   asks for it ({@link sharedRide}), not handed to it failed.
+ *
+ * `caseOver` is one flag for the file and needs no more: the next case cannot
+ * begin, and clear it, until the body before it has finished.
+ */
+let caseOver = false;
+/** The body of the case that is running, or of the last one that ran. */
+let caseBody: Promise<unknown> = Promise.resolve();
+
+/** Throws in a case whose teardown has begun: before each step, and after each frame. */
+function stillRiding(): void {
+  if (caseOver) throw new Error('the case that took this step has ended');
+}
+
+/** A case's body, kept as it runs so that its teardown can wait for it (#4468). */
+function kept<A extends unknown[]>(
+  body: (...args: A) => void | Promise<void>,
+): (...args: A) => Promise<void> {
+  return (...args) => {
+    const running = (async () => {
+      await body(...args);
+    })();
+    caseBody = running.catch(() => undefined);
+    return running;
+  };
+}
+
+/** Vitest's `it` and `it.each`, each case's body {@link kept} (#4468). */
+const it = Object.assign(
+  (name: string, body: () => void | Promise<void>): void => {
+    vitestIt(name, kept(body));
+  },
+  {
+    each:
+      <T,>(cases: readonly T[]) =>
+      (name: string, body: (row: T) => void | Promise<void>): void => {
+        vitestIt.each(cases)(name, kept(body));
+      },
+  },
+);
+
 beforeEach(() => {
+  caseOver = false;
   pending = [];
   nowMs = START_MS;
   offered.length = 0;
@@ -355,13 +422,28 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
 });
 
-afterEach(() => {
+/** Leave a case's ride: unmounted, and nothing it kept on the device or stubbed. */
+function leaveScreen(): void {
+  caseOver = true;
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
-});
+}
+
+/**
+ * Leave the case: at once, so the teardown is never left undone, then wait
+ * for a body a timeout left running, and leave again whatever it did on its
+ * way to its next step (#4468).
+ */
+async function leaveCase(): Promise<void> {
+  leaveScreen();
+  await caseBody;
+  leaveScreen();
+}
+
+afterEach(leaveCase);
 
 /** The round's seed, as `drawRoundSeed` will draw it. */
 function stubSeed(seed: number): void {
@@ -374,6 +456,7 @@ function stubSeed(seed: number): void {
 }
 
 async function clickThrough(element: HTMLElement | undefined): Promise<void> {
+  stillRiding();
   await act(async () => {
     element?.click();
     await Promise.resolve();
@@ -395,6 +478,7 @@ function buttonStarting(words: string): HTMLButtonElement | undefined {
  * poll, #1821) cannot spend one of the ride's frames.
  */
 async function pump(ms = FRAME_MS): Promise<void> {
+  stillRiding();
   const due = pending;
   if (due.length === 0) throw new Error('the ride asked for no frame');
   pending = [];
@@ -404,6 +488,7 @@ async function pump(ms = FRAME_MS): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+  stillRiding();
 }
 
 /** The key the HUD's throw control maps to a side (`throw-input.ts` §`THROW_KEYS`). */
@@ -809,14 +894,32 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
 }
 
 /**
+ * A ride several cases read, ridden once, by the first case that asks. If
+ * that case timed out mid-ride, the ride stopped with it (#4468), and the
+ * next case that asks rides it again rather than failing on a ride it did not
+ * take.
+ */
+function sharedRide<T>(ride: () => Promise<T>): () => Promise<T> {
+  let riding: Promise<T> | undefined;
+  return () => {
+    if (riding === undefined) {
+      const started = ride();
+      riding = started;
+      started.catch(() => {
+        if (riding === started) riding = undefined;
+      });
+    }
+    return riding;
+  };
+}
+
+/**
  * The two scripted rides several cases read — with a round and without —
  * each ridden once, by the first case that asks, so the file pays for two
  * rides rather than one a case.
  */
-let withRoundRide: Promise<RideResult> | undefined;
-let withoutRide: Promise<RideResult> | undefined;
-const withRound = (): Promise<RideResult> => (withRoundRide ??= rideOnce(true));
-const without = (): Promise<RideResult> => (withoutRide ??= rideOnce(false));
+const withRound = sharedRide(() => rideOnce(true));
+const without = sharedRide(() => rideOnce(false));
 
 /*
  * #2528, #1688's ruling: no case in this file carries a limit of its own; a slow one is
@@ -2409,11 +2512,8 @@ describe('the recorded ride is unchanged by a Delivery round — #1816', () => {
   // each case pays for one ride and asserts the same: the plain ride's
   // non-vacuity in the first, the comparison in the second. A filtered run of
   // the second alone rides both.
-  type RecordedRide = Awaited<ReturnType<typeof recordedRide>>;
-  let plainRide: Promise<RecordedRide> | undefined;
-  let roundRide: Promise<RecordedRide> | undefined;
-  const plainRecorded = (): Promise<RecordedRide> => (plainRide ??= recordedRide(false));
-  const roundRecorded = (): Promise<RecordedRide> => (roundRide ??= recordedRide(true));
+  const plainRecorded = sharedRide(() => recordedRide(false));
+  const roundRecorded = sharedRide(() => recordedRide(true));
 
   it('records the plain ride: power, distance and moving time, and no round', async () => {
     const without = await plainRecorded();
