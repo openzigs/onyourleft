@@ -53,7 +53,8 @@
  * or the rider chooses *Keep riding without the workout* (#3833). *Pause* and
  * *Stop* are never among them: they are how a rider takes the load off.
  * A safety notice ({@link WORKOUT_CONTROL_TEXT}) stands for as long as the
- * workout runs, said once by the ride's one region as it starts. The rides
+ * workout runs with the trainer in its control ({@link workoutInControl}),
+ * said once by the ride's one region as it takes the trainer. The rides
  * still on this device (#212) are one line, and offered only while no ride
  * is in progress.
  *
@@ -124,7 +125,11 @@ import { useUnits } from '../units/context';
 import { formatDistance, measurementText } from '../units/format';
 import type { SidePairingPort } from '../camera/side-pairing-port';
 import { RIDE_CHOICES, RideChoiceCard } from '../home/ride-choices';
-import { WORKOUT_CONTROL_LABEL, WORKOUT_CONTROL_TEXT } from '../workout/workout-control-text';
+import {
+  WORKOUT_CONTROL_LABEL,
+  WORKOUT_CONTROL_TEXT,
+  workoutInControl,
+} from '../workout/workout-control-text';
 import { hrefFor, routeById } from '../shell/routes';
 
 export interface RideViewProps {
@@ -387,6 +392,10 @@ function LiveRide({
   // workout's, so Lap, Zoom, Sensors and manual ERG are put away, and the
   // safety notice stands. The same test the graph below is drawn on.
   const workoutRuns = snapshot.workout !== undefined && snapshot.workout.status !== 'finished';
+  // The owner's ruling of 2026-12-15: the notice only while the workout HAS
+  // the trainer — hidden while control is lost or the link is being got back
+  // (#2669), so it never claims a control the workout does not have.
+  const noticeStands = workoutInControl(snapshot.trainer, snapshot.workout);
   // #655: which of two voices answers a held *Set* — the ERG form's, or the
   // ride's one region. ⚠️ Read ONCE, here, and the same object handed to
   // both (#740): until then `RideAnnouncer` read it again for itself, and the
@@ -478,7 +487,7 @@ function LiveRide({
               {RIDE_MAY_STOP_WITH_SCREEN_OFF}
             </StatusMessage>
           ) : null}
-          {workoutRuns ? (
+          {noticeStands ? (
             // D4, #3837: the safety notice, for as long as the workout runs —
             // its cool-down and a test's effort included. BESIDE the heading,
             // as #647's is, and one line there: under Pause / Stop it put the

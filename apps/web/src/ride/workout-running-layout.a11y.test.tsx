@@ -28,7 +28,8 @@ import {
   type Workout,
 } from '@onyourleft/domain';
 import { recordingSessionId } from '@onyourleft/store';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { accessibleName, auditAccessibility, formatViolations } from '../a11y/audit';
 import type { RecoverableRide } from '../recording/recovery';
@@ -40,9 +41,9 @@ import {
   WORKOUT_CONTROL_TEXT,
 } from '../workout/workout-control-text';
 
-import type { RideSnapshot, RideWorkoutSnapshot } from './controller';
+import type { RideSnapshot, RideWorkoutSnapshot, TrainerSnapshot } from './controller';
 import { idleSnapshot, ridingSnapshot, stubRideController } from './testing';
-import { FINISH_AND_SAVE, KEEP_RIDING_WITHOUT } from './WorkoutPanel';
+import { FINISH_AND_SAVE, KEEP_RIDING_WITHOUT, WorkoutPanel } from './WorkoutPanel';
 
 const plan: Workout = {
   name: 'Three blocks',
@@ -119,6 +120,7 @@ let mounted: Mounted | undefined;
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  vi.useRealTimers();
 });
 
 async function screen(snapshot: RideSnapshot): Promise<ReturnType<typeof stubRideController>> {
@@ -291,6 +293,100 @@ describe('the safety notice is said once — D4, #3837', () => {
     expect(document.querySelector('[data-oyl-announcer="ride"]')?.textContent).not.toContain(
       WORKOUT_CONTROL_SPOKEN,
     );
+  });
+});
+
+describe('the notice is hidden while the workout does not have the trainer — owner ruling 2026-12-15', () => {
+  const inControl = ridingSnapshot().trainer;
+  const lost: TrainerSnapshot = { ...inControl, hasControl: false, lost: 'permission-lost' };
+  const running = ordinary(400, '10 min at 90%');
+
+  it('control lost mid-workout: hidden, Pause and Stop still there; back when control is', async () => {
+    const stub = await screen({ ...ridingSnapshot(), workout: running });
+    expect(notice()?.textContent).toBe(WORKOUT_CONTROL_TEXT);
+
+    stub.set({ trainer: lost, workout: { ...running, status: 'paused' } });
+    await settle();
+    expect(notice(), 'the notice claimed a control the workout has lost').toBeNull();
+    expect(document.body.textContent).not.toContain(`${WORKOUT_CONTROL_LABEL}:`);
+    // Still the workout's screen: only the notice goes.
+    expect(putAway()).toEqual(NONE_SHOWN);
+    expect(operable('Stop')).toBe(true);
+    expect(audit()).toBe('');
+
+    stub.set({ trainer: inControl, workout: running });
+    await settle();
+    expect(notice()?.textContent).toBe(WORKOUT_CONTROL_TEXT);
+  });
+
+  for (const stage of ['reconnecting', 'pedal', 'refused'] as const) {
+    it(`held for the trainer's link (#2669, ${stage}): hidden`, async () => {
+      // `hasControl` left true on purpose: the hold alone must hide it.
+      await screen({ ...ridingSnapshot(), workout: { ...running, carryOn: stage } });
+      expect(notice()).toBeNull();
+      expect(operable('Stop')).toBe(true);
+    });
+  }
+
+  it('carried on (#2669, resumed) with control: it stands', async () => {
+    await screen({ ...ridingSnapshot(), workout: { ...running, carryOn: 'resumed' } });
+    expect(notice()?.textContent).toBe(WORKOUT_CONTROL_TEXT);
+  });
+
+  it('a workout started without control is not said in control; it is said when control comes', async () => {
+    const stub = await screen({ ...ridingSnapshot(), trainer: lost });
+    const region = (): string =>
+      document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '';
+    stub.set({ workout: running });
+    await settle();
+    expect(notice()).toBeNull();
+    expect(region()).not.toContain(WORKOUT_CONTROL_SPOKEN);
+
+    stub.set({ trainer: inControl });
+    await settle();
+    expect(notice()).not.toBeNull();
+    expect(region()).toBe(WORKOUT_CONTROL_SPOKEN);
+  });
+});
+
+describe('a trainer lost inside the notice’s window is held and said, not dropped — #3837 review', () => {
+  it('says "Control lost" once the 3 s window after "Workout in control" opens', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 100;
+    const trainer = ridingSnapshot().trainer;
+    const region = (): string =>
+      document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '<no region>';
+    const panel = (t: TrainerSnapshot, w: RideWorkoutSnapshot | undefined) => (
+      <WorkoutPanel
+        trainer={t}
+        workout={w}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+        announcerClock={() => now}
+      />
+    );
+    const running = ordinary(60, '5 min at 50%');
+    mounted = await mount(panel(trainer, undefined));
+    await mounted.rerender(panel(trainer, running));
+    expect(region()).toBe(WORKOUT_CONTROL_SPOKEN);
+
+    // One second on, inside the notice's window, the trainer takes control back.
+    now = 101;
+    await mounted.rerender(
+      panel(
+        { ...trainer, hasControl: false, lost: 'permission-lost' },
+        { ...running, status: 'paused' },
+      ),
+    );
+    // Waiting for the window: not said yet, and not dropped.
+    expect(region()).toBe(WORKOUT_CONTROL_SPOKEN);
+
+    now = 103.5;
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+      await Promise.resolve();
+    });
+    expect(region()).toMatch(/^Control lost: The trainer took control back/);
   });
 });
 
