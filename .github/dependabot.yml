@@ -99,6 +99,13 @@ updates:
           - 'typescript'
           - 'vitest'
           - '@vitest/*'
+      # ADR 0042 D-1: `tailwindcss`, `@tailwindcss/vite`, `@tailwindcss/node` and
+      # `@tailwindcss/oxide` move together, or the a11y gate compiles with a
+      # version the build does not ship (#4384).
+      tailwind:
+        patterns:
+          - 'tailwindcss'
+          - '@tailwindcss/*'
       react:
         patterns:
           - 'react'

@@ -234,7 +234,7 @@ read the side camera's pairing QR codes and are named in exactly one file,
 neither is in the entry chunk, and — since #673 — `lucide-react` 1.48.0 (ISC, with MIT for the
 icons derived from Feather; **zero dependencies**, a runtime dependency of `apps/web`, named imports
 only — [ADR 0034](../adr/0034-lucide-icons.md)), and — since #950 — `tailwindcss` and
-`@tailwindcss/vite` 4.3.3 (MIT, **build-time** devDependencies of `apps/web`, with
+`@tailwindcss/vite` 4.3.5 (MIT, **build-time** devDependencies of `apps/web`, with
 `@tailwindcss/node` and `@tailwindcss/oxide` pinned beside them for the gate that compiles what the
 source writes) and `@radix-ui/react-alert-dialog` 1.1.23 (MIT, a runtime dependency of `apps/web`
 reached only from the History group's lazily loaded chunk; its closure is sixteen `@radix-ui/*`
