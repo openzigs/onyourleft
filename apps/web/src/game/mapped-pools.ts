@@ -66,6 +66,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 import { triangulate, type LandUseFeature } from '@onyourleft/map-features';
 
+import { insideRing } from './footprint-grid';
 import type { LandClassMask } from './land-class';
 import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import { nearestOnDrawnRoad } from './road-grid';
@@ -296,7 +297,7 @@ function layOnDrawnGround(
   const probes = (pool.probes ??= poolProbes(pool.ring, pool.outer));
   for (let at = 0; at < pool.ring.length; at += 2) {
     const ground = reader(probes[at] as number, probes[at + 1] as number);
-    if (Number.isNaN(ground)) return undefined;
+    if (Number.isNaN(ground)) return offTheGround(pool);
     high = Math.max(high, ground);
     low = Math.min(low, ground);
   }
@@ -312,7 +313,7 @@ function layOnDrawnGround(
   const outlineLow = low;
   for (let at = pool.ring.length; at < probes.length; at += 2) {
     const ground = reader(probes[at] as number, probes[at + 1] as number);
-    if (Number.isNaN(ground)) return undefined;
+    if (Number.isNaN(ground)) return offTheGround(pool);
     high = Math.max(high, ground);
     low = Math.min(low, ground);
   }
@@ -331,12 +332,28 @@ function layOnDrawnGround(
     Math.abs(last.water - water) <= POOL_GROUND_HOLD_METRES &&
     // Clear of the ground still after the outline's own hold is spent.
     last.water - high >= POOL_WATER_CLEAR_METRES + POOL_OUTLINE_HOLD_METRES &&
-    Math.abs(last.foot - foot) <= POOL_GROUND_HOLD_METRES
+    Math.abs(last.foot - foot) <= POOL_GROUND_HOLD_METRES &&
+    // The limit is on the surface handed back, whose water may be the higher.
+    last.edge - low <= POOL_STAND_MAX_METRES + POOL_GROUND_HOLD_METRES
   ) {
     return last;
   }
   pool.drawn = { ...surface, water, edge: water + POOL_EDGE_RISE_METRES, foot };
   return pool.drawn;
+}
+
+/**
+ * A pool with no drawn ground under some reading: not drawn, and nothing of
+ * how it was last laid kept, so the next frame reads its whole footprint
+ * again. Kept, a pool with its corners on the ground and its side off it was
+ * drawn for seven frames in eight over ground that is not there, its outline
+ * holding and the surface it once had handed back.
+ */
+function offTheGround(pool: Pool): undefined {
+  pool.drawn = undefined;
+  pool.outlineHigh = Number.NaN;
+  pool.outlineLow = Number.NaN;
+  return undefined;
 }
 
 const NO_POOLS: readonly PoolSurface[] = Object.freeze([]);
@@ -490,7 +507,7 @@ export function poolProbes(ring: Float32Array, outer: Float32Array): Float32Arra
     const z = minZ + ((row + 0.5) * (maxZ - minZ)) / rows;
     for (let column = 0; column < columns; column += 1) {
       const x = minX + ((column + 0.5) * (maxX - minX)) / columns;
-      if (probes.length < POOL_PROBES_MAX * 2 && within(ring, x, z)) probes.push(x, z);
+      if (probes.length < POOL_PROBES_MAX * 2 && insideRing(ring, x, z)) probes.push(x, z);
     }
   }
   // Along the coping's outer edge, each side cut into equal parts.
@@ -506,20 +523,6 @@ export function poolProbes(ring: Float32Array, outer: Float32Array): Float32Arra
     }
   }
   return Float32Array.from(probes);
-}
-
-/** Whether `(x, z)` is inside the outline `ring`, by crossings. */
-function within(ring: Float32Array, x: number, z: number): boolean {
-  const points = ring.length / 2;
-  let inside = false;
-  for (let point = 0, last = points - 1; point < points; last = point, point += 1) {
-    const ax = ring[point * 2] as number;
-    const az = ring[point * 2 + 1] as number;
-    const bx = ring[last * 2] as number;
-    const bz = ring[last * 2 + 1] as number;
-    if (az > z !== bz > z && x < ax + ((z - az) * (bx - ax)) / (bz - az)) inside = !inside;
-  }
-  return inside;
 }
 
 /**

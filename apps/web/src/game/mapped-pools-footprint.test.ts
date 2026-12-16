@@ -367,6 +367,88 @@ describe('a pool kept, laid again, or not drawn as the ground under it moves —
     expect(answers.filter((each) => each === undefined).length).toBeGreaterThan(0);
   });
 
+  it('holds a kept pool to the limit too, by the surface it hands back', () => {
+    const { mesh, x, z } = groundOf();
+    const first = asker({ x, z })(mesh) as PoolSurface;
+    const stood = first.edge - under(mesh, first).low;
+    const fallenTo = (over: number): TerrainMesh =>
+      movedUnder(mesh, first, () => first.edge - stood - (POOL_STAND_MAX_METRES - stood + over));
+    const ask = asker({ x, z });
+    expect(ask(fallenTo(-0.02))).toBeDefined();
+    // Laid again 0.04 m past the limit, inside the hold, on its turn.
+    const past = fallenTo(0.04);
+    let laid: PoolSurface | undefined;
+    for (let frame = 0; frame < POOL_REREAD_FRAMES; frame += 1) laid = ask(past);
+    expect((laid as PoolSurface).edge - under(past, first).low).toBeCloseTo(
+      POOL_STAND_MAX_METRES + 0.04,
+      3,
+    );
+    // Then all the ground sinks 0.04 m: laid afresh it stands as it did, and
+    // the surface it has, 0.04 m higher, would stand 0.08 m past the limit.
+    const sunk: TerrainMesh = {
+      ...past,
+      vertices: past.vertices.map((value, at) => (at % 3 === 1 ? value - 0.04 : value)),
+    };
+    const kept = ask(sunk) as PoolSurface;
+    expect(kept).toBeDefined();
+    expect(kept.edge - under(sunk, first).low).toBeLessThanOrEqual(
+      POOL_STAND_MAX_METRES + POOL_GROUND_HOLD_METRES + 1e-4,
+    );
+  });
+
+  it('draws no pool, on any frame, whose corners are on the ground and whose middle is off it', () => {
+    const { mesh, x, z } = groundOf();
+    const ask = asker({ x, z });
+    const first = ask(mesh) as PoolSurface;
+    expect(first).toBeDefined();
+    // No ground under the middle of its sides and its water; its corners keep theirs.
+    const holed = movedUnder(mesh, first, () => Number.NaN);
+    const reader = groundHeightReader(holed);
+    expect(Number.isNaN(reader(first.centreX, first.centreZ))).toBe(true);
+    for (let point = 0; point < first.ring.length / 2; point += 1) {
+      const corner = reader(first.ring[point * 2] as number, first.ring[point * 2 + 1] as number);
+      expect(Number.isNaN(corner)).toBe(false);
+    }
+    // Its outline's ground has not moved, so the hole is found on its turn,
+    // within POOL_REREAD_FRAMES …
+    let kept = 0;
+    while (kept < POOL_REREAD_FRAMES && ask(holed) !== undefined) kept += 1;
+    expect(kept).toBeLessThan(POOL_REREAD_FRAMES);
+    // … and from then on the pool it had drawn is never handed back between
+    // its turns: before, seven frames in every eight.
+    for (let frame = 0; frame < POOL_REREAD_FRAMES * 2; frame += 1) {
+      expect(ask(holed)).toBeUndefined();
+    }
+    // The control: the ground back under it, and it is drawn again at once.
+    expect(ask(mesh)).toBeDefined();
+  });
+
+  it('reads a pool’s whole footprint again once its outline is back on the ground', () => {
+    const { mesh, x, z } = groundOf();
+    const ask = asker({ x, z });
+    const first = ask(mesh) as PoolSurface;
+    // No ground anywhere, so none under its outline: not drawn.
+    const none: TerrainMesh = { ...mesh, rows: 1 };
+    expect(ask(none)).toBeUndefined();
+    // Its outline back on the same ground, its middle still off it: the
+    // frame after is not its turn, and must not hand back what it once drew.
+    const holed = movedUnder(mesh, first, () => Number.NaN);
+    expect(ask(holed)).toBeUndefined();
+  });
+
+  it('takes a pool that comes back onto the ground as one first seen, with no hold on the limit', () => {
+    const { mesh, x, z } = groundOf();
+    const first = asker({ x, z })(mesh) as PoolSurface;
+    const stood = first.edge - under(mesh, first).low;
+    const fallenTo = (over: number): TerrainMesh =>
+      movedUnder(mesh, first, () => first.edge - stood - (POOL_STAND_MAX_METRES - stood + over));
+    const ask = asker({ x, z });
+    expect(ask(fallenTo(-0.02))).toBeDefined();
+    // Off the ground altogether, then back on ground it stands 0.02 m too high over.
+    expect(ask({ ...mesh, rows: 1 })).toBeUndefined();
+    expect(ask(fallenTo(0.02))).toBeUndefined();
+  });
+
   it('reads the whole footprint again only on its turn while its outline’s ground holds', () => {
     const { mesh, x, z } = groundOf();
     const ask = asker({ x, z });
