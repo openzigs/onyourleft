@@ -39,21 +39,45 @@ interface Made {
 
 const made = vi.hoisted(() => [] as Made[]);
 
+/**
+ * A window that no identity or rooms period divides (they are 60 s), added to
+ * the set `instance.ts` makes for the analysis and the routing. Every window
+ * that set holds today (1 min, 10 min, 1 h) is a multiple of the identity's
+ * period, so the sweep would still empty them on time if `instance.ts` left
+ * that set's own period out of the sweep's; with this one in the set, it would
+ * not.
+ */
+const OFF_PERIOD = vi.hoisted(() => ({ limit: 1, windowMs: 90_000 }));
+
+/** The module below this file on the current stack, as `src/<path>.ts`. */
+const callerOf = vi.hoisted(
+  () => (): string =>
+    `src/${
+      (new Error().stack ?? '')
+        .split('\n')
+        .slice(1)
+        .map((line) => /\/src\/([\w/.-]+\.ts)/.exec(line)?.[1])
+        .find((file) => file !== undefined && !file.endsWith('rate-limits.test.ts')) ?? 'unknown'
+    }`,
+);
+
 vi.mock('./auth/rate-limit.ts', async (original) => {
   const real = await original<typeof import('./auth/rate-limit.ts')>();
   return {
     ...real,
     createRateLimiters: (now: () => number) => {
       const set = real.createRateLimiters(now);
+      if (callerOf() === 'src/instance.ts') {
+        made.push({
+          limiter: set.make(OFF_PERIOD),
+          rate: OFF_PERIOD,
+          by: 'src/instance.ts (the analysis and routing set, a 90 s window added here)',
+        });
+      }
       return {
         make: (rate: RateLimit) => {
           const limiter = set.make(rate);
-          const caller = (new Error().stack ?? '')
-            .split('\n')
-            .slice(1)
-            .map((line) => /\/src\/([\w/.-]+\.ts)/.exec(line)?.[1])
-            .find((file) => file !== undefined && !file.endsWith('rate-limits.test.ts'));
-          made.push({ limiter, rate, by: `src/${caller ?? 'unknown'}` });
+          made.push({ limiter, rate, by: callerOf() });
           return limiter;
         },
         sweep: () => {
@@ -78,7 +102,15 @@ afterEach(async () => {
   directory = undefined;
 });
 
-/** The modules that make a limiter on an instance with everything on: each must be seen here. */
+/**
+ * The modules that make a limiter on an instance with everything on: each must be seen here.
+ *
+ * This reads only the limiters made under the one start-up config below, while
+ * the instance is built. A new maker built only behind a flag this test leaves
+ * off (`allowance`, `shareModelKey`, voice, a routing of kind `on`) must turn
+ * that flag on here, or a set it leaves unswept is never read. A limiter made
+ * later, per request, is not read either: `RateLimiters.make` forbids that.
+ */
 const MAKERS = [
   'src/admin/admin.ts',
   'src/analysis/hosted-settings.ts',
@@ -156,18 +188,25 @@ describe('every rate limiter in the running instance is swept when its window en
     // limiter whose window has ended by then must hold nothing.
     const last = Math.max(...made.map(endOf));
     const late = new Set<string>();
+    const lateBy = (ended: (end: number) => boolean): void => {
+      for (const each of made) {
+        if (ended(endOf(each)) && each.limiter.size > 0) {
+          late.add(`${each.by} (${String(each.rate.windowMs)} ms window)`);
+        }
+      }
+    };
     for (let step = 0; step < 100_000; step += 1) {
       pending.sort((a, b) => a.at - b.at);
       const next = pending.shift();
       if (next === undefined || next.at > last) break;
+      // Nothing runs between two timers, so a window that ended before the
+      // next one is due is still held until it runs: read that as late too,
+      // or a sweep that misses a boundary but lands on a later one is green.
+      lateBy((end) => end < next.at);
       clock.ms = next.at;
       next.run();
       if ((pending[0]?.at ?? Infinity) === clock.ms) continue;
-      for (const each of made) {
-        if (endOf(each) <= clock.ms && each.limiter.size > 0) {
-          late.add(`${each.by} (${String(each.rate.windowMs)} ms window)`);
-        }
-      }
+      lateBy((end) => end <= clock.ms);
     }
     expect([...late]).toEqual([]);
     expect(clock.ms).toBe(last);
