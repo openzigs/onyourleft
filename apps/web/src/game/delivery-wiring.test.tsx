@@ -3821,14 +3821,27 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
   /**
    * #4468: the level ride the three cases below read, ridden once: what each
    * frame's input asked of the view, in order. Each case rode it itself, 330
-   * frames, among the file's slowest under load.
+   * frames, among the file's slowest under load; ridden once in those frames,
+   * the one case that rode it took 2.3 to 3.5 s of its 5 s in a full parallel
+   * run of `src/game`. So it is ridden as #1688's throw cases are: a frame at
+   * a time from {@link FINE_AROUND} frames before the crash into the parked
+   * car to the ride's end, and {@link COARSE_FRAMES} at once before that. The
+   * eye is moved off the car on two frames only, as the rider passes it after
+   * the stop (frames 322 and 323 of 330, the crash on 311, when measured).
+   * Each case reads every frame built, however long.
    */
   const levelRound = sharedRide(async () => {
+    const crash = crashingRide(LEVEL, 'parked-car');
+    const fine = new Set(
+      Array.from({ length: FRAMES }, (_, each) => each).filter(
+        (each) => each >= crash.frame - FINE_AROUND,
+      ),
+    );
     steeredInputs.length = 0;
     cameraInputs.length = 0;
     parkedInputs.length = 0;
     movingInputs.length = 0;
-    const ridden = await rideLevel('normal');
+    const ridden = await rideLevel('normal', LEVEL, crash.seed, FRAMES, FRAME_MS, new Map(), fine);
     return {
       offered: ridden.offered,
       steered: [...steeredInputs],
