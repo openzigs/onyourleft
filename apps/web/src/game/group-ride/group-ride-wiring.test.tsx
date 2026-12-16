@@ -27,7 +27,16 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it as vitestIt, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it as vitestIt,
+  vi,
+} from 'vitest';
 
 import {
   BOT_TACTIC_WHEEL_GAP_METRES,
@@ -471,6 +480,31 @@ async function leaveCase(): Promise<void> {
 
 beforeEach(freshScreen);
 afterEach(leaveCase);
+
+/**
+ * A ride ridden once for the describe it is called in, before its cases: on a
+ * screen as a case finds it, and left as a case leaves it. Under the same
+ * guard as a case's body (#4432, the review of PR #4475): a hook that reaches
+ * its own stop is left riding as a timed-out case is, and Vitest fails the
+ * describe's cases without running them, then runs its `afterAll`. That hook
+ * waits for the ride here, so the next describe's first case starts only once
+ * it has stopped, and it stops at its next step.
+ */
+function riddenOnce(body: () => Promise<void>): void {
+  beforeAll(() => {
+    const running = (async () => {
+      freshScreen();
+      try {
+        await body();
+      } finally {
+        leaveScreen();
+      }
+    })();
+    caseBody = running.catch(() => undefined);
+    return running;
+  });
+  afterAll(leaveCase);
+}
 
 async function clickThrough(element: HTMLElement | undefined): Promise<void> {
   stillRiding();
@@ -1755,8 +1789,7 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
       }
     | undefined;
 
-  beforeAll(async () => {
-    freshScreen();
+  riddenOnce(async () => {
     noPadsOneLine();
     try {
       const log = structuredClone(await rideToTheFront());
@@ -1773,7 +1806,6 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
       });
     } finally {
       padsAndLineRestored();
-      leaveScreen();
     }
   });
 
@@ -2108,58 +2140,6 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     return ridden + 1;
   }
 
-  /**
-   * One ride that cues with the sounds on, read as the first case reads it
-   * and as the last compares its ride without the group with (#4432). Ridden
-   * once, before every case, on a screen as a case finds it and left as a case
-   * leaves it: the last case rode it a second time, and both rides in one
-   * case were over 5 s on CI. Copies, so nothing ridden after can reach them.
-   */
-  let cued:
-    | {
-        /** The kinds of cue the group's steps selected, in order. */
-        readonly kinds: readonly CueKind[];
-        /** The sounds owed when the ride's last frame had run. */
-        readonly owed: readonly string[];
-        /** The port's calls by then, the screen still mounted. */
-        readonly calls: readonly RecordedCall[];
-        /** And once the ride was left, so its end is among them. */
-        readonly left: readonly RecordedCall[];
-        /** The frames it rode once the rider had eased off. */
-        readonly ridden: number;
-      }
-    | undefined;
-
-  beforeAll(async () => {
-    freshScreen();
-    try {
-      soundsOn();
-      const output = recordingOutput();
-      const ridden = await cuedRide({ sounds: output });
-      const riding = {
-        kinds: seen.selected.map((each) => each.kind),
-        owed: owed(),
-        calls: [...output.calls],
-      };
-      leave();
-      cued = structuredClone({ ...riding, left: [...output.calls], ridden });
-    } finally {
-      leaveScreen();
-    }
-  });
-
-  it('plays one sound per selected cue, in order, each its kind’s, with announcements off', () => {
-    expect(cued).toBeDefined();
-    // More than one kind, so the order is a claim.
-    expect(new Set(cued?.kinds).size).toBeGreaterThanOrEqual(2);
-    expect(cued?.owed.length).toBeGreaterThanOrEqual(2);
-    // Announcements are off (`freshScreen`): no sentence is said, and every sound plays.
-    expect(groupSounds(cued?.calls ?? [])).toEqual(cued?.owed);
-    expect(
-      cued?.calls.every((call) => call.kind !== 'playCue' || call.gain === RIDE_CUE_LEVEL),
-    ).toBe(true);
-  });
-
   it('with sounds off: zero calls on the port across a ride that cues', async () => {
     const output = recordingOutput();
     await cuedRide({ sounds: output });
@@ -2276,32 +2256,83 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     expect(groupSounds(output.calls)).toEqual(seen.offered.map((text) => soundOf.get(text)));
   });
 
-  it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
-    // The ride with the group is the one ridden before every case ({@link cued}).
-    const withGroup = cued?.left ?? [];
-    expect(cued).toBeDefined();
-    expect(groupSounds(withGroup).length).toBeGreaterThan(0);
-    // The same ride on a device that never switched the group on: the same
-    // clock, the same frames, the rider easing off on the same one.
-    soundsOn();
-    const alone = recordingOutput();
-    const rider = easingRider();
-    await ride(
-      { port: ridePort(), sounds: alone, read: rider.read },
-      CUED_RIDE_LEAD_FRAMES,
-      WINDOW_FRAME_MS,
-    );
-    rider.ease();
-    await frames(cued?.ridden ?? 0, WINDOW_FRAME_MS);
-    expect(field('In line'), 'the second ride rode with no group').toBeUndefined();
-    // Both rides left, so each one's end is in its calls too.
-    leave();
-    const others = (calls: readonly RecordedCall[]): RecordedCall[] =>
-      calls.filter((call) => call.kind !== 'playCue' || !call.cue.startsWith('group-'));
-    expect(others(withGroup)).toEqual(others(alone.calls));
-    expect(groupSounds(alone.calls)).toEqual([]);
-    // No tone on either: a ride with no workout holds no target.
-    expect(withGroup.filter((call) => call.kind === 'startTone')).toEqual([]);
+  describe('one ride that cues, the sounds on', () => {
+    /**
+     * One ride that cues with the sounds on, read as the first case here reads
+     * it and as the second compares its ride without the group with (#4432).
+     * Ridden once, before the two ({@link riddenOnce}): the second rode it a
+     * second time, and both rides in one case were over 5 s on CI. Copies, so
+     * nothing ridden after can reach them. A describe of their own, so a ride
+     * that fails here fails the two cases that read it and no other (the
+     * review of PR #4475).
+     */
+    let cued:
+      | {
+          /** The kinds of cue the group's steps selected, in order. */
+          readonly kinds: readonly CueKind[];
+          /** The sounds owed when the ride's last frame had run. */
+          readonly owed: readonly string[];
+          /** The port's calls by then, the screen still mounted. */
+          readonly calls: readonly RecordedCall[];
+          /** And once the ride was left, so its end is among them. */
+          readonly left: readonly RecordedCall[];
+          /** The frames it rode once the rider had eased off. */
+          readonly ridden: number;
+        }
+      | undefined;
+
+    riddenOnce(async () => {
+      soundsOn();
+      const output = recordingOutput();
+      const ridden = await cuedRide({ sounds: output });
+      const riding = {
+        kinds: seen.selected.map((each) => each.kind),
+        owed: owed(),
+        calls: [...output.calls],
+      };
+      leave();
+      cued = structuredClone({ ...riding, left: [...output.calls], ridden });
+    });
+
+    it('plays one sound per selected cue, in order, each its kind’s, with announcements off', () => {
+      expect(cued).toBeDefined();
+      // More than one kind, so the order is a claim.
+      expect(new Set(cued?.kinds).size).toBeGreaterThanOrEqual(2);
+      expect(cued?.owed.length).toBeGreaterThanOrEqual(2);
+      // Announcements are off (`freshScreen`): no sentence is said, and every sound plays.
+      expect(groupSounds(cued?.calls ?? [])).toEqual(cued?.owed);
+      expect(
+        cued?.calls.every((call) => call.kind !== 'playCue' || call.gain === RIDE_CUE_LEVEL),
+      ).toBe(true);
+    });
+
+    it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
+      // The ride with the group is the one ridden before this describe's cases ({@link cued}).
+      const withGroup = cued?.left ?? [];
+      expect(cued).toBeDefined();
+      expect(groupSounds(withGroup).length).toBeGreaterThan(0);
+      // The same ride on a device that never switched the group on: the same
+      // clock, the same frames, the rider easing off on the same one.
+      soundsOn();
+      const alone = recordingOutput();
+      const rider = easingRider();
+      await ride(
+        { port: ridePort(), sounds: alone, read: rider.read },
+        CUED_RIDE_LEAD_FRAMES,
+        WINDOW_FRAME_MS,
+      );
+      rider.ease();
+      await frames(cued?.ridden ?? 0, WINDOW_FRAME_MS);
+      expect(field('In line'), 'the second ride rode with no group').toBeUndefined();
+      // Both rides left, so each one's end is in its calls too.
+      leave();
+      const others = (calls: readonly RecordedCall[]): RecordedCall[] =>
+        calls.filter((call) => call.kind !== 'playCue' || !call.cue.startsWith('group-'));
+      expect(others(withGroup)).toEqual(others(alone.calls));
+      expect(groupSounds(alone.calls)).toEqual([]);
+      // No tone on either: a ride with no workout holds no target.
+      expect(withGroup.filter((call) => call.kind === 'startTone')).toEqual([]);
+    });
   });
 });
 
