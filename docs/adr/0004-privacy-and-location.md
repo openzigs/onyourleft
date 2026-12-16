@@ -587,6 +587,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      the instance lists as the rider's whose path enters one of their zones, and takes their efforts
      off any other rider's segment whose path does and that ranks one of them
      (`apps/web/src/instance/leaderboard-port.ts` §`sweepZones`). Which segments are the rider's is
-     asked of the instance, so a second device, or one erased since, sweeps them too. The app has no
-     screen that creates or enlarges a zone yet, so the sweep runs on the next sync rather than at the
-     moment a zone changes.
+     asked of the instance, so the sweep also reaches a segment another of the rider's devices
+     published. It runs against the zones the sweeping device holds, and a device's zones are never
+     restored from the instance, so a device the zone was not made on, or one erased since, sweeps
+     nothing for it. The app has no screen that creates or enlarges a zone yet, so the sweep runs on
+     the next sync rather than at the moment a zone changes.

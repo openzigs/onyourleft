@@ -135,19 +135,25 @@ describe('who reads a ride’s visibility on the instance (#4283)', () => {
         path,
         readFileSync(join(SOURCE, path), 'utf8')
           .split('\n')
-          .filter((line) => /\.visibility\b/.test(line))
+          // A property read, or a destructuring that names it.
+          .filter((line) => /\.visibility\b|\{[^}]*\bvisibility\b[^}]*\}\s*=[^=>]/.test(line))
           .map((line) => line.trim()),
       ]),
     );
     expect(reads).toEqual({
       'analysis/jobs.ts': [],
       'history/history.ts': [],
-      'segments/segments.ts': [],
+      'segments/segments.ts': [
+        // An effort's own visibility, read off the request body: not the ride's.
+        'const { startedAt, elapsedSeconds, visibility } = fields;',
+      ],
       'sync/sync.ts': [
         // The rider's own export (`GET /v1/sync/export`): the ride, then each effort.
         "visibility: record.visibility ?? 'private',",
         'visibility: effort.visibility,',
-        // The visibility route's answer of what it was before, to the rider alone.
+        // The visibility route: the value asked for, off the request body, and
+        // its answer of what it was before, to the rider alone.
+        'const { visibility } = body;',
         "const previous = held.visibility ?? 'private';",
       ],
     });

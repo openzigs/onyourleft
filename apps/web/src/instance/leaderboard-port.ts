@@ -12,9 +12,9 @@
  *
  * ## What leaves this device, and when
  *
- * Only what the rider presses a button for, and every request SEALED through
- * `instance-transport.ts`, the one module this client sends instance traffic
- * through (ADR 0036 D-3 (a)):
+ * What the rider presses a button for, and, after a sync the rider started,
+ * the zone sweep below. Every request is SEALED through `instance-transport.ts`,
+ * the one module this client sends instance traffic through (ADR 0036 D-3 (a)):
  *
  * - **Publishing a segment** sends its definition — its name, sport, path,
  *   endpoint radius and bearing tolerance (`@onyourleft/domain`
@@ -234,8 +234,10 @@ export interface LeaderboardPort {
  * before the zone existed does not stay where every rider can see it.
  *
  * **Whose is asked of the instance, never of this device's record**: a
- * segment is the rider's when the instance lists it `yours`, so an erased
- * device, or a second one, sweeps what the first published.
+ * segment is the rider's when the instance lists it `yours`, so the sweep
+ * reaches what another of the rider's devices published. It runs against the
+ * zones THIS device holds, which are never restored from the instance: a
+ * device the zone was not made on, or one erased since, sweeps nothing for it.
  */
 export interface ZoneSweep {
   /** The rider's own published segments with a path in a zone: withdrawn, with every effort on them. */
@@ -758,6 +760,19 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
   }
 
   /**
+   * Whether the instance board of `segmentId` ranks an effort of this rider's,
+   * or `undefined` when it could not be read.
+   */
+  async function ranksYours(segmentId: string): Promise<boolean | undefined> {
+    const board = await call('GET', `/v1/segments/${segmentId}/leaderboard`, undefined, {
+      scope: 'instance',
+      period: 'all-time',
+    });
+    const rows = board?.status === 200 ? parseBoard(board.body)?.rows : undefined;
+    return rows?.some((row) => row.yours);
+  }
+
+  /**
    * {@link LeaderboardPort.sweepZones}. Two kinds of item, each by what the
    * instance answers:
    *
@@ -791,16 +806,12 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let files: readonly string[] | undefined;
     for (const { segmentId, yours } of listed) {
       if (!yours) {
-        const board = await call('GET', `/v1/segments/${segmentId}/leaderboard`, undefined, {
-          scope: 'instance',
-          period: 'all-time',
-        });
-        const rows = board?.status === 200 ? parseBoard(board.body)?.rows : undefined;
-        if (rows === undefined) {
+        const ranks = await ranksYours(segmentId);
+        if (ranks === undefined) {
           failed += 1;
           continue;
         }
-        if (!rows.some((row) => row.yours)) continue;
+        if (!ranks) continue;
       }
       const path = await servedPath(segmentId);
       if (path === undefined) {
@@ -828,6 +839,13 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
           failed += 1;
           taken = false;
         }
+      }
+      // Read back: a ride this device holds no sync-base row for (one it has
+      // not pulled yet) was sent nothing above, so only the board says whether
+      // the rider's efforts are off it.
+      if (taken && (await ranksYours(segmentId)) !== false) {
+        failed += 1;
+        taken = false;
       }
       if (taken) {
         rewriteHeld((all) => {
