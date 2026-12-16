@@ -770,9 +770,11 @@ let script: Script;
  * render, and under a parallel run of `src/game` on 2026-12-16 the cases that
  * rode one first timed out at 5 s. The simulation and the round step in
  * fixed ticks whatever the frame (`simulation.ts`
- * §`SIMULATION_STEP_SECONDS`), so a coarse frame rides the same road in one
- * render; the script is made on a shadow pumped the same way, since the power
- * is read once a frame.
+ * §`SIMULATION_STEP_SECONDS`), so a coarse frame rides the same time in one
+ * render. It is not quite the same road: the power is read once a frame, and
+ * the round places the rider along a frame in a straight line. So the script
+ * is made on a shadow pumped the same way, and kept only if everything a case
+ * reads frame by frame still falls on a fine frame (the `beforeAll` below).
  */
 let TRACE: readonly { readonly index: number; readonly ms: number }[] = [];
 
