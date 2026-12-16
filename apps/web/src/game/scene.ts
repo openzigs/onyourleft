@@ -225,8 +225,10 @@ import {
   FIELD_LIFE_CELL_METRES,
   NO_FIELD_LIFE,
   fieldLifeAt,
+  type FieldLife,
   type FieldLifeInView,
 } from './field-life';
+import { fieldAnimalPlace } from './field-life-motion';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
@@ -1802,10 +1804,46 @@ function fieldLife(
     rider.z,
   );
   const stood =
-    planned.pieces.length === 0 ? planned.pieces : standingOnGround(planned.pieces, ground);
+    planned.pieces.length === 0
+      ? planned.pieces
+      : withStrideRise(standingOnGround(planned.pieces, ground), ground);
   const view = stood.length === 0 ? NO_FIELD_LIFE : { pieces: stood };
   lastFieldLife = { profile, corridor, land, seed, cellX, cellZ, view };
   return view;
+}
+
+/**
+ * Each animal's stride stood on the frame's ground too — #4388: the drawn
+ * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
+ * {@link FieldLife.rise} above the ground under it, so an animal that steps
+ * on a slope keeps its hooves on it. An animal whose stride ends where this
+ * frame draws no ground steps nowhere. Exported for
+ * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ */
+export function withStrideRise(
+  pieces: readonly FieldLife[],
+  ground: TerrainMesh,
+): readonly FieldLife[] {
+  const ends = pieces.flatMap((piece) =>
+    (piece.stride ?? 0) > 0
+      ? [
+          {
+            of: piece,
+            ...fieldAnimalPlace(
+              { ...piece, y: 0 },
+              { ahead: piece.stride as number, rise: 0, turn: 0 },
+            ),
+          },
+        ]
+      : [],
+  );
+  if (ends.length === 0) return pieces;
+  const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
+  return pieces.map((piece) => {
+    if ((piece.stride ?? 0) <= 0) return piece;
+    const end = stoodEnds.get(piece);
+    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+  });
 }
 
 /** The golf courses and cemeteries in reach — #2685. @see SceneFrame.parkDressing */
