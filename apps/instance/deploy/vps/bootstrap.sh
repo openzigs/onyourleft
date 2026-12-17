@@ -378,11 +378,14 @@ cap() {
   # its kind (a working /48 rule while a new one cannot go in), and the rules
   # do not grow past the distinct ones plus 2n on repeated failures. The chain
   # is read back after the trim: a delete that reports success is not taken
-  # on trust. A copy still there stops the run before it inserts anything
-  # while a rule of ours heads the chain; under a rule not ours (a RETURN), the
-  # cap still goes in at the head (#4298), so the chain is capped while the
-  # fault lasts. Either way the run fails, and it inserts once: the next run
-  # finds the cap at the head.
+  # on trust. The insert is skipped only when the first n rules are the wanted
+  # ones, in order (#4298): under any other head, a RETURN not ours above some
+  # rule of ours included, the cap goes in at the head, so the chain is capped
+  # while the fault lasts, and the run still fails. A copy still there after
+  # the trim with more than 3n rules of ours stops the run before it inserts
+  # anything, and says so on stderr: so with deletes lost, inserts that never
+  # read back, or another program putting its rule back at the head each run,
+  # repeated runs stop adding rules of ours at 4n.
   if ! head_ok "\${have}"; then
     if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ] && [ -n "\$(copies "\${have}")" ]; then
       echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; removing their copies" >&2
@@ -390,16 +393,21 @@ cap() {
         "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
       done || return 1
       have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-      [ -z "\$(copies "\${have}")" ] || ! first_ours "\${have}" || return 1
+      if [ -n "\$(copies "\${have}")" ] && [ "\$(ours "\${have}")" -gt "\$((3 * n))" ]; then
+        echo "\${ipt}: DOCKER-USER still holds \$(ours "\${have}") rules of the cap after removing their copies; not inserting more" >&2
+        return 1
+      fi
     fi
-    i=1
-    printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
-      # shellcheck disable=SC2086 # the rule's words, as iptables prints them
-      "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
-      i=\$((i + 1))
-    done || return 1
-    have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-    head_ok "\${have}" || return 1
+    if ! head_ok "\${have}"; then
+      i=1
+      printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
+        # shellcheck disable=SC2086 # the rule's words, as iptables prints them
+        "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
+        i=\$((i + 1))
+      done || return 1
+      have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+      head_ok "\${have}" || return 1
+    fi
   fi
   # Already the head of the chain, word for word, with no other copy: done.
   [ "\$(ours "\${have}")" -eq "\${n}" ] && return 0
@@ -425,11 +433,6 @@ nums() {
 copies() {
   printf '%s\n' "\$1" | grep -- '^-A ' \\
     | awk -v re='--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' '\$0 ~ re && seen[\$0]++ { print NR }'
-}
-# first_ours <chain>: its first rule carries the cap's comment.
-first_ours() {
-  [ -n "\$(printf '%s\n' "\$1" | grep -- '^-A ' | sed -n 1p \\
-    | grep -E -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)')" ]
 }
 # ours <chain>: how many of its rules carry the cap's comment.
 ours() {

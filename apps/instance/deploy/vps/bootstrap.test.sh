@@ -787,18 +787,21 @@ check "the cap's unit: the trim's first -D failing is its non-zero exit, with no
   '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -D " "${S}/actions")" -eq 1 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
 
 # Two faults at once (#4274): deletes that report success and delete nothing,
-# and inserts that never read back. Once a rule of ours heads the chain, the
-# read-back after the trim stops each run before it inserts, so ten runs leave
-# the chain bounded (#4298: it inserts after a failed trim only under a rule
-# not ours).
+# and inserts that never read back. A copy still there after the trim, with
+# more than 3n rules of ours, stops each run before it inserts (#4298), so ten
+# runs leave the chain bounded at 4n, and the run says so on stderr.
 new_box
 run_bootstrap
 printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
 : > "${S}/ip6tables-rewords-inserts"
 : > "${S}/ip6tables-loses-deletes"
 fault_runs 10
-check "the cap's unit: deletes lost and inserts reworded, ten runs: each fails, and the chain holds at most 3n rules of ours" \
-  'bounded 6'
+check "the cap's unit: deletes lost and inserts reworded, ten runs: each fails, and the chain holds at most 4n rules of ours" \
+  'bounded 8'
+: > "${S}/actions"
+run_cap_unit_err
+check "the cap's unit: deletes lost and inserts reworded, at the ceiling: no -I, and it says so on stderr" \
+  '[ "${code}" -ne 0 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions" && grep -qxF "ip6tables: DOCKER-USER still holds 8 rules of the cap after removing their copies; not inserting more" <<< "${err}"'
 
 # The trim removes copies of OUR rules only (#4298): a rule not ours, there
 # word for word three times, is left as it was, every copy of it.
@@ -831,6 +834,41 @@ rm "${S}/ip6tables-loses-deletes"
 run_cap_unit
 check "the cap's unit: deletes lost under a RETURN, once they work again: one run leaves the cap at the head, the RETURN after it" \
   '[ "${code}" -eq 0 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; cap_rule 1024 48; printf -- "-A DOCKER-USER -j RETURN\n")" ]'
+
+# A rule of ours at the head is not enough (#4298): the insert is skipped only
+# when the first n rules are the wanted ones. Our /48 rule, a RETURN not ours,
+# three copies of our /64 rule and one of our /48, with deletes lost: the trim
+# removes nothing, and the cap still goes in at the head, over the RETURN.
+ours_over_return6() { printf -- '-N DOCKER-USER\n'; cap_rule 1024 48; printf -- '-A DOCKER-USER -j RETURN\n'; cap_rule 256 64; cap_rule 256 64; cap_rule 256 64; cap_rule 1024 48; }
+new_box
+run_bootstrap
+ours_over_return6 > "${S}/ip6tables"
+: > "${S}/ip6tables-loses-deletes"
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: our /48 rule over a RETURN, deletes lost: the run fails, and the first n rules are the wanted ones" \
+  '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -I " "${S}/actions")" -eq 2 ] && [ "$(sed -n 2,3p "${S}/ip6tables")" = "$(cap_rule 256 64; cap_rule 1024 48)" ]'
+
+# The double fault (#4298): deletes lost, and another program putting its
+# RETURN back at the head before every run. Each run inserts the cap again
+# until the chain holds more than 3n rules of ours; then it stops inserting
+# and says so, so the rules of ours never grow past 4n.
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
+: > "${S}/ip6tables-loses-deletes"
+codes=""
+counts=""
+for _ in $(seq 10); do
+  { head -n 1 "${S}/ip6tables"; printf -- '-A DOCKER-USER -j RETURN\n'; tail -n +2 "${S}/ip6tables"; } > "${S}/ip6tables.new" && mv "${S}/ip6tables.new" "${S}/ip6tables"
+  run_cap_unit_err
+  codes="${codes}${code} "
+  counts="${counts}$(ours6) "
+done
+check "the cap's unit: deletes lost and a RETURN put back at the head each run, ten runs: the chain holds at most 4n rules of ours" \
+  '! grep -qx 0 <<< "$(tr " " "\n" <<< "${counts}")" && [ "$(peak)" -le 8 ] && [ "$(ours6)" -eq 8 ]'
+check "the cap's unit: deletes lost and a RETURN put back at the head each run: the last run fails, and says it inserts no more" \
+  '[ "${code}" -ne 0 ] && grep -qxF "ip6tables: DOCKER-USER still holds 8 rules of the cap after removing their copies; not inserting more" <<< "${err}"'
 
 # A rule not ours at the head, with stale copies of ours below it, more than
 # twice n of them: repaired in one run, and never without a cap on the way.
