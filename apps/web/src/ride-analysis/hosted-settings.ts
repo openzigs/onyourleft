@@ -54,6 +54,7 @@ import {
   HOSTED_NOT_OFFERED,
   HOSTED_TEST_UNREADABLE,
   HOSTED_UNREADABLE,
+  hostedConsentKeyOf,
   type HostedAnswerRefusal,
   type HostedTestResult,
 } from './hosted-consent';
@@ -279,6 +280,28 @@ export async function sendMaskingGuard(
   }
 }
 
+/**
+ * Whether `answer` is a `400` whose every problem is `field` named as no field
+ * of the request (`apps/instance` §`hosted-settings.ts` `shapeProblems`): what
+ * an instance older than `field` answers, and nothing else does (#4250).
+ */
+export function refusedOnlyAsUnknown(
+  answer: { readonly status: number; readonly body?: unknown },
+  field: string,
+): boolean {
+  if (answer.status !== 400) return false;
+  const fields = (answer.body as { error?: { fields?: unknown } } | null)?.error?.fields;
+  return (
+    Array.isArray(fields) &&
+    fields.length > 0 &&
+    fields.every(
+      (each) =>
+        (each as { field?: unknown }).field === field &&
+        (each as { problem?: unknown }).problem === 'is not a field of this request',
+    )
+  );
+}
+
 export interface HostedSettingsPortOptions {
   /** The sealed session this device holds, or why there is none (`heldSealedSession`). */
   readonly session: () => Promise<HeldSealedSession>;
@@ -319,20 +342,37 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     return held.kind === 'open' ? held : failed(held.text);
   }
 
-  /** One sealed call whose answer is the settings; the offer is noted from it. */
+  /**
+   * One sealed call whose answer is the settings; the offer is noted from it.
+   * `older`: what to send again where the instance refused `extra`'s
+   * `omits` field as not a field of the request at all, as an instance older
+   * than that field does (#4250); and, where that was sent, `undo`: whether
+   * the settings it answered must be put back by `undo`'s own call, whose
+   * answer is then this one's.
+   */
   async function settingsCall(
     held: OpenSession,
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     extra: Omit<SealedCallOptions, 'token'> = {},
+    older?: {
+      readonly omits: string;
+      readonly extra: Omit<SealedCallOptions, 'token'>;
+      readonly undo: (settings: HostedSettings) => (() => Promise<HostedSettingsOutcome>) | null;
+    },
   ): Promise<HostedSettingsOutcome> {
     // #1796: a change whose answer was lost may have been made — a call that
     // timed out after it left, an answer that cannot be read — so it is never
     // said to have changed nothing. A read changed nothing whatever happened.
     const unreadable = method === 'GET' ? HOSTED_UNREADABLE : HOSTED_CHANGE_UNKNOWN;
     let answer: { readonly status: number; readonly body: unknown };
+    let asOlder = false;
     try {
       answer = await held.sealed.call(method, path, { token: held.token, ...extra });
+      if (older !== undefined && refusedOnlyAsUnknown(answer, older.omits)) {
+        asOlder = true;
+        answer = await held.sealed.call(method, path, { token: held.token, ...older.extra });
+      }
     } catch (error) {
       if (!(error instanceof InstanceUnreachableError)) throw error;
       return failed(unreadable);
@@ -344,6 +384,8 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     const settings = answer.status === 200 ? hostedSettingsFrom(answer.body) : undefined;
     if (settings === undefined) return failed(unreadable);
     noteHostedOffer(options.storage, held.account.origin, settings);
+    const undo = asOlder ? older?.undo(settings) : null;
+    if (undo) return undo();
     return { kind: 'held', settings };
   }
 
@@ -368,14 +410,35 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
       return settingsCall(held, 'DELETE', HOSTED_KEY_PATH);
     },
 
-    async agreeToHostedService(endpoint) {
+    async agreeToHostedService(endpoint, key) {
       const held = await open();
       if (held.kind === 'failed') return held;
       // The masking list first: no agreement is recorded that the instance could not mask for.
       const guarded = await sendMaskingGuard(held.sealed, held.token, options.guard);
       if (guarded === 'account-unconfirmed') return failed(ACCOUNT_UNCONFIRMED_TEXT);
       if (!guarded) return failed(HOSTED_MASKING_NOT_SENT);
-      return settingsCall(held, 'POST', HOSTED_CONSENT_PATH, { body: { endpoint } });
+      // #4250: which key the rider was shown, so the instance records nothing
+      // for another. An instance older than that refuses the field, and is
+      // asked as it was before it: its own decision, as then. Where that
+      // decision stands for a key of another kind than the rider was shown,
+      // it is withdrawn at once: on an instance that old, the consent standing
+      // after this request is the one this press recorded, so nothing given
+      // elsewhere is undone.
+      return settingsCall(
+        held,
+        'POST',
+        HOSTED_CONSENT_PATH,
+        { body: { endpoint, key } },
+        {
+          omits: 'key',
+          extra: { body: { endpoint } },
+          undo: (settings) =>
+            settings.consent !== null &&
+            (settings.key === null || hostedConsentKeyOf(settings.key) !== key)
+              ? () => settingsCall(held, 'DELETE', HOSTED_CONSENT_PATH)
+              : null,
+        },
+      );
     },
 
     async withdrawHostedAgreement() {

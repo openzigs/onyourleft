@@ -1497,7 +1497,7 @@
     "/v1/analysis/hosted/consent": {
       "post": {
         "operationId": "recordHostedConsent",
-        "summary": "Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had. On the operator’s key offered to you (`instance-shared`, #3512), a consent counts only if given to that key at its origin: one that is not is recorded and at once withdrawn, with the masking list this instance held (#4156), and the answer is 200 with `consent` null, your settings as they now stand, so the app asks you again.",
+        "summary": "Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had. On the operator’s key offered to you (`instance-shared`, #3512), a consent counts only if given to that key at its origin: one that is not is recorded and at once withdrawn, with the masking list this instance held (#4156), and the answer is 200 with `consent` null, your settings as they now stand, so the app asks you again. `key` (#4250, optional) is the key the app showed you: `shared` for that key, `own` for any other. A consent for a kind of key you do not now read is not recorded (`own` needs your own key or the operator’s key held for you; `shared` needs that key offered to you at `endpoint`’s origin): the answer is 200 with your settings as they now stand, so the app shows you the key’s words again. Without `key` the consent is decided as before it.",
         "security": [
           {
             "session": []
@@ -1513,6 +1513,13 @@
                 "properties": {
                   "endpoint": {
                     "type": "string"
+                  },
+                  "key": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "shared"
+                    ]
                   }
                 },
                 "required": [

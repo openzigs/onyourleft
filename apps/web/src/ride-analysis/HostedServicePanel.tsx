@@ -39,6 +39,8 @@ import {
   HOSTED_ADDRESS_HINT,
   HOSTED_ADDRESS_LABEL,
   HOSTED_AGREED,
+  HOSTED_KEY_CHANGED,
+  hostedConsentKeyOf,
   HOSTED_AGREED_TEXT,
   HOSTED_CHANGE_UNKNOWN,
   HOSTED_KEY_LABEL,
@@ -373,8 +375,18 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
                     onChange={(event) => {
                       void (event.target.checked
                         ? run(
-                            () => port.agreeToHostedService(heldKey.origin),
-                            () => ({ tone: 'success', text: HOSTED_AGREED }),
+                            () =>
+                              port.agreeToHostedService(
+                                heldKey.origin,
+                                hostedConsentKeyOf(heldKey),
+                              ),
+                            // #4250: recorded only for the key this page showed.
+                            (now) =>
+                              now.key !== null &&
+                              hostedConsentKeyOf(now.key) === hostedConsentKeyOf(heldKey) &&
+                              now.consent?.origin === heldKey.origin
+                                ? { tone: 'success', text: HOSTED_AGREED }
+                                : { tone: 'warning', text: HOSTED_KEY_CHANGED },
                           )
                         : run(
                             () => port.withdrawHostedAgreement(),

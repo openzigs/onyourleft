@@ -49,7 +49,7 @@
 
 import type { Caller } from '../auth/identity.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
-import type { SqlStore } from '../store/sql-store.ts';
+import type { HostedConsentKind, SqlStore } from '../store/sql-store.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
 import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import { askHostedTestQuestion, type HostedTestOutcome } from './hosted-test.ts';
@@ -128,7 +128,12 @@ export interface HostedSettings {
   setKey(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<HostedOutcome>;
   /** Clear the key the caller stored, scrubbed. Never the operator's one key. */
   clearKey(caller: Caller): Promise<HostedStatus>;
-  /** Record the caller's consent naming an endpoint: `{ endpoint }`. */
+  /**
+   * Record the caller's consent naming an endpoint: `{ endpoint }`, and
+   * optionally `key`, the kind of key the app showed (#4250). A consent for
+   * a kind of key the rider does not now read is not recorded: the answer is
+   * the settings as they stand, for the app to show the rider again.
+   */
   recordConsent(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<HostedOutcome>;
   /** Withdraw the caller's consent. */
   withdrawConsent(caller: Caller): Promise<HostedStatus>;
@@ -225,6 +230,13 @@ const KEY_FIELDS = ['url', 'model', 'key'] as const;
 /** The key request's one optional field: a whole number of tokens, or null for none (#1268). */
 const REASONING_FIELD = 'reasoningTokens';
 const CONSENT_FIELDS = ['endpoint'] as const;
+/**
+ * The consent request's one optional field (#4250): which key the app showed
+ * the rider, `own` or `shared`. Optional, because an app older than #4250
+ * sends only `endpoint`.
+ */
+const CONSENT_KEY_FIELD = 'key';
+const CONSENT_KINDS: readonly HostedConsentKind[] = ['own', 'shared'];
 
 /** A problem for every field not in `allowed`, or not a string among `allowed`. */
 function shapeProblems(
@@ -432,7 +444,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async recordConsent(caller, body) {
-      const problems = shapeProblems(body, CONSENT_FIELDS);
+      const problems = shapeProblems(body, CONSENT_FIELDS, [CONSENT_KEY_FIELD]);
+      const kind = body[CONSENT_KEY_FIELD];
+      if (kind !== undefined && !CONSENT_KINDS.includes(kind as HostedConsentKind)) {
+        problems.push({ field: CONSENT_KEY_FIELD, problem: 'must be "own" or "shared"' });
+      }
       if (problems.length > 0) return { ok: false, code: 'validation_failed', fields: problems };
       const origin = hostedOriginOf(body.endpoint as string);
       if (origin === undefined) {
@@ -448,9 +464,14 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       // §`withdrawUnsharedConsents`). #4106: decided in the write's own
       // transaction, so no key stored or set between a check and the write
       // can leave a consent the shared key's that its use then refuses.
+      // #4250: and refused there, with nothing written, where the rider does
+      // not now read a key of the kind the app showed: their own key removed
+      // on another device, say. The settings as they
+      // stand are the answer, so the app shows the rider the key's words.
       const put = await store.putHostedConsent(
         { athleteId: caller.athleteId, origin, recordedAt: Math.floor(options.now() / 1000) },
         options.sharedKey === true,
+        kind as HostedConsentKind | undefined,
       );
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       return { ok: true, value: await status(caller.athleteId) };

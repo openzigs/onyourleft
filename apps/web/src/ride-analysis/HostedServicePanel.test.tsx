@@ -27,6 +27,7 @@ import {
 } from '../testing/mount';
 import {
   HOSTED_AGREED,
+  HOSTED_KEY_CHANGED,
   HOSTED_AGREED_TEXT,
   HOSTED_CHANGE_UNKNOWN,
   HOSTED_KEY_OPERATOR_CAN_READ,
@@ -338,6 +339,81 @@ describe('agreeing', () => {
     expect(scripted.presses.at(-1)).toBe('withdraw');
     expect(agreeBox()?.checked).toBe(false);
     expect(text()).toContain(HOSTED_WITHDRAWN);
+  });
+
+  it.each([
+    ['their own key', SCRIPTED_HOSTED_KEY, 'own'],
+    ['the instance’s own key', { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, 'shared'],
+  ] as const)('gives the consent to %s, as the page shows it (#4250)', async (_case, key, kind) => {
+    const scripted = scriptedHostedSettings({ key, consent: null });
+    await open(scripted);
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe(kind);
+    expect(agreeBox()?.checked).toBe(true);
+    expect(text()).toContain(HOSTED_AGREED);
+  });
+
+  it('says the agreement was not recorded when the shared key moved origin on another device, though its kind is unchanged (#4250)', async () => {
+    const shared = { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' } as const;
+    const scripted = scriptedHostedSettings({ key: shared, consent: null });
+    await open(scripted);
+    scripted.held = {
+      key: { ...shared, origin: 'https://other.example', host: 'other.example' },
+      consent: null,
+    };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('shared');
+    expect(scripted.held.consent).toBeNull();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
+  it('says the agreement was not recorded, and shows the key the instance holds, when it changed on another device (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Removed on another device: the instance now offers its own key.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+    // The page now shows the instance's own key's words.
+    expect(text()).toContain('Your instance offers you its own key for');
+  });
+
+  it('does not say it was recorded when the answer stands for another kind of key at the same service (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Changed on another device to the instance's own key at the same service,
+    // and the agreement answered as standing, as an instance older than #4250
+    // would record it: only the kind differs from what the page showed.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    scripted.recordsAnyKey = true;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(scripted.held.consent).toEqual({ origin: SCRIPTED_HOSTED_KEY.origin });
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
+  it('shows the failure, not the key-changed sentence, when the withdrawal after a changed key fails (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    // What the port answers when its withdrawal of an older instance's record fails.
+    scripted.failNext = HOSTED_CHANGE_UNKNOWN;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_CHANGE_UNKNOWN);
+    expect(text()).not.toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
   });
 
   it('leaves the switch off, and says why, when the instance did not record it', async () => {

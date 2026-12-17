@@ -107,10 +107,12 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
 
   it('is recorded for its athlete alone, and withdrawn for them alone', async () => {
     harness = await registered();
-    expect(await harness.write((store) => store.putHostedConsent(CONSENT))).toEqual({
+    expect(await harness.write((store) => store.putHostedConsent(CONSENT, false))).toEqual({
       outcome: 'stored',
     });
-    await harness.write((store) => store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B }));
+    await harness.write((store) =>
+      store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B }, false),
+    );
     expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(CONSENT);
     expect(await harness.write((store) => store.clearHostedConsent(ATHLETE_A, { at: 8 }))).toBe(
       true,
@@ -127,7 +129,9 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
   it('writes nothing for an athlete who is not here', async () => {
     harness = await registered();
     expect(
-      await harness.write((store) => store.putHostedConsent({ ...CONSENT, athleteId: 'nobody' })),
+      await harness.write((store) =>
+        store.putHostedConsent({ ...CONSENT, athleteId: 'nobody' }, false),
+      ),
     ).toEqual({ outcome: 'no-athlete' });
   });
 
@@ -136,8 +140,8 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
     await harness.write(async (store) => {
       await store.registerAthlete(registrationFixture(ATHLETE_C));
       await store.putHostedModelKey(ATHLETE_C, SEALED);
-      await store.putHostedConsent(CONSENT);
-      await store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B });
+      await store.putHostedConsent(CONSENT, false);
+      await store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B }, false);
     });
     const read = {
       consent: { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt },
@@ -156,8 +160,10 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
 
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {
     harness = await registered();
-    await harness.write((store) => store.putHostedConsent(CONSENT));
-    await harness.write((store) => store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B }));
+    await harness.write((store) => store.putHostedConsent(CONSENT, false));
+    await harness.write((store) =>
+      store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B }, false),
+    );
     await harness.write((store) => store.putAthleteHostedKey(ATHLETE_A, SEALED));
     // Same origin, another path and model: a rotation, which keeps the consent.
     await harness.write((store) =>
@@ -191,7 +197,7 @@ describe('a withdrawn consent takes the masking list in its own transaction (#42
     await h.write(async (store) => {
       for (const athleteId of [ATHLETE_A, ATHLETE_B]) {
         await store.registerAthlete(registrationFixture(athleteId));
-        await store.putHostedConsent({ ...CONSENT, athleteId });
+        await store.putHostedConsent({ ...CONSENT, athleteId }, false);
         await store.putSyncItem({
           athleteId,
           kind: 'masking',

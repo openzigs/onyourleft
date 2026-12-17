@@ -767,6 +767,21 @@ export type HostedKeyPut =
   | { readonly outcome: 'no-athlete' };
 
 /**
+ * Which key a rider's hosted consent is for, as the app showed it to them
+ * (#4250): `shared` for the operator's one key offered in Share mode (#3512),
+ * `own` for any other.
+ */
+export type HostedConsentKind = 'own' | 'shared';
+
+export type HostedConsentPut =
+  | HostedKeyPut
+  /**
+   * The consent was for another key than the one it would be recorded as
+   * given to (#4250): nothing was written.
+   */
+  | { readonly outcome: 'key-changed' };
+
+/**
  * One of the instance's own keys as the store holds it (#1189, ADR 0047 D-5):
  * the private half WRAPPED, never in clear (`keys/wrap.ts`).
  */
@@ -2330,13 +2345,26 @@ export interface SqlStore {
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
    * they had: `no-athlete` and nothing written for an athlete who is not here.
-   * With `shareMode` (#4106), `consent.shared` is not read: it is decided in
-   * the write's own transaction, true only where the athlete holds no key of
-   * their own and the operator's one key is held for ANOTHER athlete at
-   * `consent.origin`, so no key written between a check and the write can
-   * make a consent the shared key's that the rider did not give to it.
+   * Whether it was is decided in the write's own transaction (#4106): true
+   * only with `shareMode` on, where the athlete holds no key of their own and
+   * the operator's one key is held for ANOTHER athlete at `consent.origin`
+   * (read as {@link hostedKeyOriginOf} reads it, #4250), so no key written
+   * between a check and the write can make a consent the shared key's that
+   * the rider did not give to it. `shareMode` is required (#4250): no caller
+   * can leave it to a default.
+   *
+   * With `kind` (#4250), the key the app showed the rider: `own` needs a key
+   * the rider reads as their own (theirs, or the operator's key held for
+   * them), `shared` the operator's key offered to them in Share mode at
+   * `consent.origin`. Without a key of that kind to read, the answer is
+   * `key-changed` and nothing is written. Absent, as an app older than #4250
+   * sends it, the consent is recorded as decided.
    */
-  putHostedConsent(consent: HostedConsent, shareMode?: boolean): Promise<HostedKeyPut>;
+  putHostedConsent(
+    consent: Omit<HostedConsent, 'shared'>,
+    shareMode: boolean,
+    kind?: HostedConsentKind,
+  ): Promise<HostedConsentPut>;
   /**
    * At a start in Share mode (#3991, the Fable review of #3979): every consent
    * naming the origin of the operator's one key, of every rider with no key of
@@ -3950,6 +3978,26 @@ function originOf(url: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A key's URL's origin exactly as `hosted-key.ts` §`hostedOriginOf` reads it
+ * (#4250), which the store may not import: `undefined` for a URL that is not
+ * `https:`, or that carries a user name, a password, a query or a fragment.
+ * Stricter than {@link originOf}: where a consent is decided to be the shared
+ * key's, a URL its use refuses must match no consent
+ * (`sql-store.shared-key.test.ts` holds the two equal).
+ */
+export function hostedKeyOriginOf(text: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return undefined;
+  if (url.hash !== '' || url.search !== '') return undefined;
+  return url.origin;
 }
 
 /**
@@ -10403,27 +10451,38 @@ function storeOver(
         ),
       ),
 
-    putHostedConsent: (consent, shareMode) =>
+    putHostedConsent: (consent, shareMode, kind) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          let shared = consent.shared === true;
-          if (shareMode !== undefined) {
-            const own = await trx
-              .selectFrom('athlete_hosted_key')
-              .select('athlete_id')
-              .where('athlete_id', '=', consent.athleteId)
-              .executeTakeFirst();
-            const operators = await trx
-              .selectFrom('hosted_model_key')
-              .select(['url', 'athlete_id'])
-              .where('slot', '=', 1)
-              .executeTakeFirst();
-            shared =
-              shareMode &&
-              own === undefined &&
-              operators !== undefined &&
-              operators.athlete_id !== consent.athleteId &&
-              originOf(operators.url) === consent.origin;
+          const own = await trx
+            .selectFrom('athlete_hosted_key')
+            .select('athlete_id')
+            .where('athlete_id', '=', consent.athleteId)
+            .executeTakeFirst();
+          const operators = await trx
+            .selectFrom('hosted_model_key')
+            .select(['url', 'athlete_id'])
+            .where('slot', '=', 1)
+            .executeTakeFirst();
+          // The kind of key the rider reads now, as `hosted-settings.ts`
+          // §`standing` reads it: their own, or the operator's key held for
+          // them; else the operator's key offered to them in Share mode; else
+          // none.
+          const reads: HostedConsentKind | undefined =
+            own !== undefined ||
+            (operators !== undefined && operators.athlete_id === consent.athleteId)
+              ? 'own'
+              : operators !== undefined && shareMode
+                ? 'shared'
+                : undefined;
+          const shared =
+            reads === 'shared' && hostedKeyOriginOf(operators?.url ?? '') === consent.origin;
+          // #4250: the rider agreed to the key their app showed them; a key
+          // changed since (on another device, say) is not what they read.
+          // `own` needs a key of that kind to read, `shared` the shared key at
+          // the consent's origin: with neither, nothing is written.
+          if (kind !== undefined && (kind === 'shared' ? !shared : reads !== 'own')) {
+            return { outcome: 'key-changed' } as const;
           }
           const written = await sql<{ athlete_id: string }>`
             insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
