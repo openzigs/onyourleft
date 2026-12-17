@@ -1007,6 +1007,16 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     "const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);",
   ];
   /**
+   * A hung copier that ignores SIGTERM, SIGINT and SIGHUP (#4296), as a copy
+   * stuck in a handler of its own would: only SIGKILL ends it. It ignores them
+   * before it writes its pid, so the watchdog's kill always finds them ignored.
+   */
+  const DEAF = [
+    process.execPath,
+    '-e',
+    "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {}); const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);",
+  ];
+  /**
    * The watchdog's timer for the hung copier (#4280): it fires once the
    * copier has written its pid, not when a span of wall clock has passed, so
    * a machine under load cannot kill the copier before it has started. It
@@ -1163,6 +1173,38 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     }
     // The copier is gone, if it ever started. The kill can land after it made
     // its pid file and before it wrote to it, so the file may name no pid.
+    expect(await killCopier(offBox)).toBe(false);
+  });
+
+  it('kills with SIGKILL: a copier that ignores SIGTERM is still stopped and the run ends failed (#4296)', async () => {
+    const paths = await migratedAlone();
+    const onBox = join(paths.root, 'on-box');
+    const offBox = join(paths.root, 'off-box');
+    copies.push(offBox);
+    const limits: number[] = [];
+    const quiet = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      // Fired once the copier has written its pid, so its handlers are in
+      // place: a SIGTERM would be ignored and the run would wait on forever.
+      const taken = await backup(paths, onBox, {
+        keep: 1,
+        copyTo: offBox,
+        now: () => new Date('2026-09-01T00:00:00Z'),
+        offBoxWatchdog: {
+          floorMs: 200,
+          bytesPerSecond: Number.MAX_SAFE_INTEGER,
+          copier: DEAF,
+          timer: onceStarted(offBox, limits),
+        },
+      });
+      expect(taken).toMatchObject({ offBox: 'failed', recorded: true, copiedTo: null });
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(limits).toEqual([200]);
+    // The copier started, wrote its pid, and is gone: the run waited for it to exit.
+    const pidFile = (await readdir(offBox)).find((name) => name.endsWith('.pid'));
+    expect(pidIn(await readFile(join(offBox, pidFile ?? ''), 'utf8'))).toEqual(expect.any(Number));
     expect(await killCopier(offBox)).toBe(false);
   });
 
