@@ -406,8 +406,8 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   challengePerAddress: { limit: 60, windowMs: 60_000 },
   renamesPerWindow: 3,
   renameWindowSeconds: 24 * 60 * 60,
-  // Chosen (#4201): as `signInMailsPerUsername`, more than three requesters' worth.
-  emailRecoveryPerAddress: { limit: 10, windowMs: 60 * 60_000 },
+  // Chosen (#4201, maintainer decision 2026-12-17): two requesters' worth.
+  emailRecoveryPerAddress: { limit: 6, windowMs: 60 * 60_000 },
   // Chosen: what one address allowed every requester before #4201.
   emailRecoveryPerRequester: { limit: 3, windowMs: 60 * 60_000 },
   registrationPerAddress: { limit: 3, windowMs: 60 * 60_000 },

@@ -1200,11 +1200,11 @@ still waiting after that is lost with the process.
 **A mail asked for by an address is limited per requester and per address (#4201).** A recovery mail
 by address (`POST /v1/auth/recover/email` with `address`), and a billing mail by address or username
 (`POST /v1/billing/mail`), are limited to three an hour from one client address for one address or
-name, and ten an hour for it from every client address together, each kind counted apart. A request
+name, and six an hour for it from every client address together, each kind counted apart. A request
 the client address's own limits refuse counts against neither, and one the three refuse is not counted
-against the ten; one the ten refuse still spends one of the three. A stranger who knows a rider's
+against the six; one the six refuse still spends one of the three. A stranger who knows a rider's
 address spends their own three and not the rider's, though enough client addresses still spend the
-ten. The answer is the same whether or not the address or name is held.
+six. The answer is the same whether or not the address or name is held.
 It tells requesters apart only where the instance can tell client addresses apart: behind a proxy
 with no client-address header configured, every request shares one requester's three (see
 [Behind a proxy or a tunnel](moderation.md#behind-a-proxy-or-a-tunnel)).
