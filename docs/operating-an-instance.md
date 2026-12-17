@@ -692,7 +692,8 @@ wall), counting the minute it falls in once (migration 0062), and settled as soo
 Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
 instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
-anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+anybody else), which the app shows in the Instance screen's hosted section
+([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
