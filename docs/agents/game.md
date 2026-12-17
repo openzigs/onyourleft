@@ -104,7 +104,15 @@ the simulator) through the Stop, under a spent rider. So a workout's release han
 machine's own minimum, written as a `0x05` immediately before the `0x08` on the client's one queue,
 unless the session knows the trainer is already at the floor with nothing on the wire. A step-down
 the trainer does not confirm is told as `workout/session.ts` §`STEP_DOWN_UNCONFIRMED` on _Not
-released_. _End ERG_ and a game ride's release are unchanged.
+released_. ⚠️ **Since 2026-12-15 every release does, not only a workout's: the owner reversed the end-of-ride
+retention above.** `beginRelease` writes the ease itself on every path — _End ERG_, a game ride ending
+by button, by navigating away or by a fault, stopping a ride, Forget, `dispose`, a workout's end —
+chosen by what this app last wrote to that device so it never raises resistance: a `0x11` flat road
+after a gradient, the floor after an ERG target (never above it, never above
+`workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. The ease waits about a second
+for its answer, and a refused floor is followed by a flat road and a second Stop. One place, so no
+way out of a ride can skip it; `controller.test.ts` §"every way a ride or a trainer mode ends leaves
+the trainer easy to pedal" reads each from the simulated machine.
 ⚠️ **Easing a rider DURING a workout is a different command**
 ([#441](https://github.com/openzigs/onyourleft/issues/441)): this trainer honours `0x05` Set Target
 Power to within ±2 W, so a free-ride block, a stalled rider and a paused ride write the machine's own

@@ -50,8 +50,12 @@
  * - **The end of the workout** — it finished, or the rider ended it, or the
  *   ride stopped — is {@link TrainerControl.letGo}, the ride controller's one
  *   release, which sends a Stop and keeps control. The owner accepted that the
- *   machine may keep its last target after a workout (#372, 2026-09-21).
- * - ⚠️ **So since #2348 the end of a workout steps the trainer down first.**
+ *   machine may keep its last target after a workout (#372, 2026-09-21), and
+ *   reversed that on 2026-12-15 for every release, not only a workout's.
+ * - ⚠️ **So since #2348 the end of a workout steps the trainer down first** —
+ *   and since 2026-12-15 every release does, written by the ride controller
+ *   by what was last written (a flat road after a free stretch, the floor
+ *   after a target), so a `stepDownTo` of `undefined` still eases.
  *   A Stop leaves the last target applied, and the last target of a ramp test
  *   is the highest of the ride, under a rider who is spent: the measured
  *   trainer would have gone on holding 373 W with nothing judging cadence.
@@ -190,6 +194,33 @@ export const CARRY_ON_RAMP_SECONDS = 10;
  * workout file says can put a hill under a rider in an interval.
  */
 export const FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
+ * The flat road a release writes before its Stop (`ride/controller.ts`
+ * §`beginRelease`) — the same road as {@link FLAT_ROAD}, as a different
+ * object. ⚠️ **The identity is the point**: `ride/foreground-trainer.ts` lets
+ * THIS one through from the background on iOS, because a release is never
+ * held, and holds {@link FLAT_ROAD} like every other setpoint, because a
+ * workout's free stretch is not a release (D-15, #1764; owner, 2026-12-15).
+ */
+export const RELEASE_FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
+ * The highest reported floor this app will write as an ease — the release's
+ * step-down (#2348) and a workout's pause or stalled-rider ease (#441).
+ *
+ * ⚠️ **The floor is the machine's own Supported Power Range minimum, and the
+ * protocol bounds it only by `minimum <= maximum <= 2000 W`.** An ERG target
+ * holds power, so its torque rises as cadence falls: a "floor" of 150 W under
+ * a rider who has stopped pushing is a load, not an ease. Above this the ease
+ * is a flat road where the machine takes one; a release that cannot write one
+ * sends its Stop alone and says the machine may still be holding resistance.
+ *
+ * 100 W is a default for the owner to adjust: the smart trainers this project
+ * has seen report a minimum of 0 W, and none it knows of reports one near
+ * 100 W. Not checked against a list of real machines.
+ */
+export const FLOOR_EASE_CEILING: Watts = watts(100);
 
 /**
  * What the session needs from a trainer.
@@ -730,6 +761,14 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    * be overwritten by it on the machine.
    */
   const ease = (): void => {
+    // ⚠️ A floor above {@link FLOOR_EASE_CEILING} is not trusted as an ease:
+    // where the machine rides a flat road, that is the ease instead. Where it
+    // does not, or refused one, the floor is still written — it is at or
+    // below the target it relieves, and leaving that target is #441's spiral.
+    if (powerFloor > FLOOR_EASE_CEILING && !flatRefused && control.canRideFlat()) {
+      rideFree();
+      return;
+    }
     // ⚠️ Before the guard: an ease that is skipped because the trainer was
     // already eased still ends the block a refusal was about, and the
     // sentence (and "raised from") must not outlive it (#1305).

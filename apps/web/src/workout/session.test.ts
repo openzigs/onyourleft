@@ -51,6 +51,7 @@ import {
   createWorkoutSession,
   FLAT_ROAD,
   FLAT_ROAD_REFUSED,
+  FLOOR_EASE_CEILING,
   LARGEST_RAISE_WATTS,
   raiseRefusedText,
   RELEASE_INCOMPLETE,
@@ -2350,6 +2351,65 @@ async function flatLoop(blocks: readonly WorkoutBlock[], supportsSimulation = tr
   });
   return { trainer, session };
 }
+
+describe('a reported floor above the ceiling is not written as an ease', () => {
+  it('a pause on a machine whose floor is over the ceiling rides a flat road, not its floor in ERG', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const trainer = await connectSimulatedTrainer({
+      spec: ftmsTrainer({
+        id: 'kickr',
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(high),
+      }),
+    });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(600, 1.0)])),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control, true),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+    const before = trainer.wire.length;
+
+    session.pause(seconds(3));
+    await ride(session, 3, 4);
+    await session.settled();
+
+    const sent = writesSince(trainer, before);
+    expect(sent.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(trainer.targetPowerOnTheTrainer()).toBeUndefined();
+  });
+
+  it('the same floor on a machine with no flat road is still written: it is below the target it relieves', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const trainer = await connectSimulatedTrainer({
+      spec: ftmsTrainer({
+        id: 'kickr',
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(high),
+        supportsSimulation: false,
+      }),
+    });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(600, 1.0)])),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control, false),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    const before = trainer.wire.length;
+
+    session.pause(seconds(3));
+    await session.settled();
+
+    expect(writesSince(trainer, before)).toStrictEqual([targetWrite(high)]);
+  });
+});
 
 describe('a free stretch is a flat road, not the ERG floor, where the trainer can ride one — #3619', () => {
   // ⚠️ The floor is still ERG: a trainer holding it LOWERS resistance as the

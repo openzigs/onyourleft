@@ -106,7 +106,9 @@ async function riding(refuseTargetsBelow?: number): Promise<Rig> {
     now: () => bench.now,
     openTrainer: simulatedOpenTrainer(bench, {
       written,
-      ...(refuseTargetsBelow === undefined ? {} : { refuseTargetsBelow }),
+      // A refused floor is followed by a flat road where the machine takes
+      // one; these cases are about the notice, so their machine takes none.
+      ...(refuseTargetsBelow === undefined ? {} : { refuseTargetsBelow, canSimulate: false }),
     }),
   });
   rig = {
@@ -184,7 +186,7 @@ describe('the trainer panel after the end of a workout — #2348, owner ruling 2
     expect(text).toContain(STEP_DOWN_UNCONFIRMED);
   });
 
-  it('End ERG after the eased-off workout is said as before: "may still be holding"', async () => {
+  it('End ERG after the eased-off workout eases the hand-set target off too, and says so', async () => {
     const on = await riding();
     expect(on.controller.startWorkout(hardAndLong, THRESHOLD)).toBe(true);
     await ride(on, 3);
@@ -200,8 +202,14 @@ describe('the trainer panel after the end of a workout — #2348, owner ruling 2
     await on.controller.clearTargetPower();
     await flushMicrotasks();
 
+    // Since 2026-12-15 End ERG writes the floor before its Stop too, so the
+    // 200 W is not what the machine is left holding.
+    expect(on.targetOnTheTrainer()).toBe(FLOOR);
     const text = await panelText(on);
-    expect(text).toContain('The trainer may still be holding 200 W — this app can no longer tell.');
-    expect(text).not.toContain('eased off to its lowest setting');
+    expect(text).toContain(
+      `The trainer was eased off to its lowest setting, ${String(FLOOR)} W, and released.`,
+    );
+    expect(text).not.toContain('200 W');
+    expect(text).not.toContain('may still be holding');
   });
 });

@@ -673,6 +673,17 @@ export type ScheduleTimeout = (afterSeconds: Seconds, run: () => void) => () => 
  */
 export const CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS = 5 as Seconds;
 
+/** Per-write options for a setpoint — @see TrainerControl.setTargetPower. */
+export interface ProcedureOptions {
+  /**
+   * How long to wait for the machine's answer, at most
+   * {@link CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS}. Only shortens the wait,
+   * and only where a `scheduleTimeout` was given; anything but a finite
+   * positive number is ignored.
+   */
+  readonly answerWithinSeconds?: Seconds;
+}
+
 /**
  * What a rider is told when the machine answers `0x05` Control Not Permitted.
  *
@@ -755,8 +766,14 @@ export interface TrainerControl {
    * `capability-unsupported`, `control-rejected`, `control-timed-out` or
    * `not-connected`. It never resolves for a setpoint the machine did not
    * confirm.
+   *
+   * `options.answerWithinSeconds` shortens how long this one write waits for
+   * the machine's answer (never longer than
+   * {@link CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS}). The ride controller's
+   * release passes it so a Stop queued behind its ease is not held for the
+   * whole procedure timeout by a machine that does not answer.
    */
-  setTargetPower(target: Watts): Promise<Watts>;
+  setTargetPower(target: Watts, options?: ProcedureOptions): Promise<Watts>;
   /**
    * Set the brake level. @returns the quantised level actually written.
    *
@@ -784,10 +801,22 @@ export interface TrainerControl {
    * writes one flat road straight from ERG. The rate is bound
    * one level up, where the clock and the grade on the wire are: every grade
    * a ride writes leaves `apps/web/src/game/gradient.ts` §`send`, walked by
-   * `@onyourleft/domain` §`limitGradeChange`, and `check:wiring` holds the
-   * seam so that no other production module reaches this method unseen.
+   * `@onyourleft/domain` §`limitGradeChange`, with two exceptions. One is
+   * `rideFlat`. The other is the release at a ride's end
+   * (`apps/web/src/ride/controller.ts` §`beginRelease`, #4424): one flat road
+   * from whatever the trainer was last asked to hold, a grade or an ERG
+   * target, then the Stop queued straight
+   * behind it, because walking down from 25 % at 2 % a second would hold the
+   * Stop back about twelve seconds. A flat road is also what the next ride's
+   * first walked write starts from. `check:wiring` holds the seam so that no
+   * other production module reaches this method unseen.
+   *
+   * `options` as for {@link setTargetPower}.
    */
-  setSimulationParameters(parameters: SimulationParameters): Promise<void>;
+  setSimulationParameters(
+    parameters: SimulationParameters,
+    options?: ProcedureOptions,
+  ): Promise<void>;
   /**
    * Stop the training session — `0x08` with control information `0x01`.
    *
@@ -1007,7 +1036,17 @@ export function createTrainerControl(
 
   // --- One procedure, awaited and correlated --------------------------------
 
-  const runProcedure = async (request: ControlRequest): Promise<ControlResponse> => {
+  const runProcedure = async (
+    request: ControlRequest,
+    answerWithinSeconds: Seconds = CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+  ): Promise<ControlResponse> => {
+    // Only a finite, positive number shortens the wait: NaN, 0 or a negative
+    // would time the write out before the machine could answer it.
+    const deadline = (
+      Number.isFinite(answerWithinSeconds) && answerWithinSeconds > 0
+        ? Math.min(answerWithinSeconds, CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS)
+        : CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS
+    ) as Seconds;
     if (request.opCode !== 'stop') {
       // This client is using control again, so a `0xFF` from here on is a loss
       // to report. @see released
@@ -1043,7 +1082,7 @@ export function createTrainerControl(
       const cancelTimeout =
         scheduleTimeout === undefined
           ? () => undefined
-          : scheduleTimeout(CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS, () => {
+          : scheduleTimeout(deadline, () => {
               if (pending?.resolve === resolve) {
                 pending = undefined;
               }
@@ -1052,7 +1091,7 @@ export function createTrainerControl(
                   'control-timed-out',
                   `the machine did not answer op code 0x${expectedOpCode.toString(
                     16,
-                  )} within ${String(CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS)} s`,
+                  )} within ${String(deadline)} s`,
                 ),
               );
             });
@@ -1224,7 +1263,7 @@ export function createTrainerControl(
     targetPower: () => target,
     requestControl,
 
-    setTargetPower(requested: Watts): Promise<Watts> {
+    setTargetPower(requested: Watts, options?: ProcedureOptions): Promise<Watts> {
       return enqueue(async () => {
         requireControl();
         requireFeature(features?.targetSetting.powerTarget, 'power target setting');
@@ -1246,7 +1285,10 @@ export function createTrainerControl(
           quantise(requested, powerRange.minimum, powerRange.maximum, powerRange.increment),
         );
         try {
-          await runProcedure({ opCode: 'set-target-power', target: quantised });
+          await runProcedure(
+            { opCode: 'set-target-power', target: quantised },
+            options?.answerWithinSeconds,
+          );
         } catch (error) {
           if (error instanceof SensorError && error.code === 'control-timed-out') {
             // The machine may or may not have applied it. Saying "confirmed"
@@ -1306,7 +1348,10 @@ export function createTrainerControl(
       });
     },
 
-    setSimulationParameters(parameters: SimulationParameters): Promise<void> {
+    setSimulationParameters(
+      parameters: SimulationParameters,
+      options?: ProcedureOptions,
+    ): Promise<void> {
       return enqueue(async () => {
         requireControl();
         requireFeature(
@@ -1373,13 +1418,16 @@ export function createTrainerControl(
         if (target.kind === 'confirmed') {
           target = { kind: 'unknown', attempted: target.target };
         }
-        await runProcedure({
-          opCode: 'set-simulation-parameters',
-          parameters: {
-            ...parameters,
-            windSpeed: parameters.windSpeed ?? metresPerSecond(0),
+        await runProcedure(
+          {
+            opCode: 'set-simulation-parameters',
+            parameters: {
+              ...parameters,
+              windSpeed: parameters.windSpeed ?? metresPerSecond(0),
+            },
           },
-        });
+          options?.answerWithinSeconds,
+        );
       });
     },
 

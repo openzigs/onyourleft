@@ -10,8 +10,14 @@
  * `fitness-machine-simulator.test.ts`; neither needs hardware.
  */
 
-import type { GradePercent, MetresPerSecond, ResistanceLevel, Watts } from '@onyourleft/domain';
-import { gradePercent, metresPerSecond, resistanceLevel, watts } from '@onyourleft/domain';
+import type {
+  GradePercent,
+  MetresPerSecond,
+  ResistanceLevel,
+  Seconds,
+  Watts,
+} from '@onyourleft/domain';
+import { gradePercent, metresPerSecond, resistanceLevel, seconds, watts } from '@onyourleft/domain';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSensorError, SensorError } from '../../src/errors';
@@ -757,6 +763,38 @@ describe('a procedure that is never answered', () => {
     await trainer.requestControl();
 
     expect(armed).toStrictEqual([CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS]);
+  });
+
+  it('arms a shorter deadline for one write when asked, and never a longer one', async () => {
+    const armed: number[] = [];
+    const trainer = control({
+      scheduleTimeout: (after) => {
+        armed.push(after);
+        return () => undefined;
+      },
+    });
+    await trainer.requestControl();
+
+    await trainer.setTargetPower(watts(100), { answerWithinSeconds: seconds(1) });
+    await trainer.setSimulationParameters(
+      { grade: gradePercent(0) },
+      { answerWithinSeconds: seconds(1) },
+    );
+    await trainer.setTargetPower(watts(110), { answerWithinSeconds: seconds(60) });
+    // Nothing that is not a finite positive number shortens it.
+    for (const bad of [Number.NaN, 0, -1]) {
+      await trainer.setTargetPower(watts(120), { answerWithinSeconds: bad as Seconds });
+    }
+
+    expect(armed).toStrictEqual([
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      1,
+      1,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+    ]);
   });
 
   it('cancels the timeout when the answer does arrive', async () => {
