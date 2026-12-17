@@ -751,6 +751,7 @@ export {
 // this decides and neither has to know the other's rules.
 
 export type {
+  HeldGrade,
   RiderPosition,
   SimulationDriver,
   SimulationDriverOptions,
@@ -758,6 +759,9 @@ export type {
 } from './trainer/simulation';
 export {
   createSimulationDriver,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
   MAX_SIMULATED_GRADE_PERCENT,
   SIMULATION_GRADE_DEADBAND_PERCENT,
   SIMULATION_SETPOINT_INTERVAL_SECONDS,

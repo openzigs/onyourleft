@@ -1793,6 +1793,38 @@ describe('a target held back by one of the game handle’s holds — #729', () =
   });
 });
 
+describe('a target the trainer never answered — 2026-12-15', () => {
+  // The protocol client's own procedure timeout, in its own words, which say
+  // "did not answer" and neither "timed out" nor "timeout".
+  it('tells the rider the trainer did not answer, not that it refused', async () => {
+    const { trainer } = await loop();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(60, 1.0)])),
+      thresholdPower: THRESHOLD,
+      powerFloor: watts(FLOOR_WATTS),
+      control: {
+        ...NO_FLAT_ROAD,
+        setTargetPower: () =>
+          Promise.reject(
+            new SensorError(
+              'control-timed-out',
+              'the machine did not answer op code 0x5 within 5 s',
+            ),
+          ),
+        stop: () => trainer.control.stop(),
+        targetPower: () => trainer.control.targetPower(),
+        letGo: (stepDownTo) => workoutTrainerOver(trainer.control).letGo(stepDownTo),
+      },
+    });
+    session.start(seconds(0));
+    session.tick(seconds(0));
+    await flush();
+    expect(session.state().lastFault).toBe(
+      'The trainer did not answer. The next target will be sent again.',
+    );
+  });
+});
+
 describe('an acknowledged, unchanged target is written once — #542', () => {
   // ⚠️ Validation 0002 Part S, 2026-09-25: `05 C8 00` written fourteen times in
   // sixteen seconds, every one acknowledged `80 05 01`. The player refreshed an
