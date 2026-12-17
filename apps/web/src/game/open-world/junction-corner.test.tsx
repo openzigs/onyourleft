@@ -121,6 +121,9 @@ import {
   degreesLongitude,
   geographicPosition,
   gradeAt,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   watts,
   type RollingEdge,
 } from '@onyourleft/domain';
@@ -782,13 +785,23 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
      * read where the rider is DRAWN.
      */
     function expectDrawnOnly(): void {
-      for (const write of written.slice(checked)) {
+      for (const [index, write] of written.entries()) {
+        if (index < checked) continue;
         const near = [inputs[write.frame - 1], inputs[write.frame]].filter(
           (input): input is SceneInput => input !== undefined,
         );
+        // Since 2026-12-15 walked from the last write by the domain's
+        // `limitGradeChange`, a whole step a write, and the first from flat.
+        const from = written[index - 1]?.grade ?? GRADE_BEFORE_ANY_WRITE_PERCENT;
         const off = Math.min(
           ...near.map((input) =>
-            Math.abs((gradeAt(input.profile, input.state.ride.distance) as number) - write.grade),
+            Math.abs(
+              limitGradeChange(
+                from,
+                gradeAt(input.profile, input.state.ride.distance),
+                SIMULATION_SETPOINT_INTERVAL_SECONDS,
+              ) - write.grade,
+            ),
           ),
         );
         expect(off, `the write on frame ${String(write.frame)}`).toBeLessThan(1e-6);

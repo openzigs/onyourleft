@@ -321,3 +321,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   item 1 foresaw: the grade, the trainer's timing and the recording stay on the simulation's
   odometer. D-2 items 1, 2, 3 and 5 and the amendment above stand unchanged, and ADR 0094 D-5
   restates item 1 word for word. This entry is a pointer; the body above is not edited.
+
+- **2026-12-15** — **The clamp named in Context is now 25 %, not 40 %, and it now bounds how
+  suddenly a grade arrives as well as how steep it is.** ADR 0087's amendment of this date lowered
+  `MAX_SIMULATED_GRADE_PERCENT` to 25 % and walks every grade written to a trainer at most 2 % a
+  second. Nothing in this ADR's decisions changes: no game event reaches the trainer. This entry is
+  a pointer; the body above is not edited.

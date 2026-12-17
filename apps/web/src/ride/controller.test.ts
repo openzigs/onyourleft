@@ -54,6 +54,7 @@ import {
   REPLAN_MOVE_INTERVAL_SECONDS,
   RELIEF_SHARE,
   TRAINER_SILENT_REASON,
+  THRESHOLD_POWER_MAXIMUM,
 } from '@onyourleft/domain';
 import {
   type DeviceId,
@@ -100,6 +101,8 @@ import {
   privacyZoneId,
   RECORDING_REPLAN_RECORDS_LIMIT,
   recordingSessionId,
+  presetRouteId,
+  routeId,
   workoutId,
   type RecordingSessionId,
   type RoomRaceFact,
@@ -212,7 +215,11 @@ import {
 
 import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
-import { RELEASE_INCOMPLETE, STEP_DOWN_UNCONFIRMED } from '../workout/session';
+import {
+  RELEASE_INCOMPLETE,
+  STEP_DOWN_UNCONFIRMED,
+  THRESHOLD_NOT_RIDDEN,
+} from '../workout/session';
 import {
   heldElsewhere,
   linkNotMade,
@@ -1266,6 +1273,50 @@ describe('#14 — riding a saved workout on this screen', () => {
     expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(false);
     expect(await rig.controller.rideWorkout(twoIntervals(), THRESHOLD)).toBe(false);
     expect(rig.controller.getSnapshot().phase).toBe('idle');
+    rig.controller.dispose();
+  });
+
+  it('refuses a workout against a threshold above the maximum, or not a number, and writes nothing', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const before = rig.written.length;
+
+    for (const threshold of [
+      watts(THRESHOLD_POWER_MAXIMUM + 1),
+      watts(2000),
+      Number.NaN as Watts,
+    ]) {
+      expect(rig.controller.startWorkout(twoIntervals(), threshold)).toBe(false);
+      expect(await rig.controller.rideWorkout(twoIntervals(), threshold)).toBe(false);
+    }
+    await ride(rig, 3);
+
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().trainer.refusal).toBe(THRESHOLD_NOT_RIDDEN);
+    // Nothing at all reached the machine: no target, and no other command.
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    // And the maximum itself is ridden, and the refusal no longer stands.
+    expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD_POWER_MAXIMUM)).toBe(true);
+    expect(rig.controller.getSnapshot().trainer.refusal).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('refuses the Ride press before asking for control or starting a recording', async () => {
+    // Paired, no control held, idle: the press would otherwise ask for
+    // control and begin a recording before the workout itself is refused.
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    const before = rig.written.length;
+
+    expect(await rig.controller.rideWorkout(twoIntervals(), watts(2000))).toBe(false);
+    await ride(rig, 2);
+
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    expect(rig.controller.getSnapshot().phase).toBe('idle');
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().trainer.refusal).toBe(THRESHOLD_NOT_RIDDEN);
     rig.controller.dispose();
   });
 
@@ -11793,6 +11844,63 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     expect(third).not.toBe(next);
     const idle = await harness.read(async (store) => store.getActivity(ATHLETE_A, third!));
     expect(idle?.rideFacts?.groupRide).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('links a game ride to the route it rode, found by its attempts on a fresh store — #4351', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const game = gameTrainerPortOver(rig.controller);
+    const own = routeId('route-hill');
+    const preset = presetRouteId('fixture-climb');
+    await rig.controller.pair('trainer');
+    // A frame ridden before the recording began links nothing.
+    game.rodeRoute?.(String(preset));
+    await rig.controller.start();
+    await ride(rig, 2);
+    game.rodeRoute?.(String(own));
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const onOwn = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(onOwn).toBeDefined();
+    const ownAttempts = await harness.read(async (store) =>
+      store.listRouteAttempts(ATHLETE_A, own),
+    );
+    expect(ownAttempts.map((each) => each.id)).toStrictEqual([onOwn]);
+    expect(ownAttempts[0]?.routeId).toBe(own);
+    expect(
+      await harness.read(async (store) => store.listRouteAttempts(ATHLETE_A, preset)),
+    ).toStrictEqual([]);
+
+    // A ride on a preset names the preset by its stable id.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+    await ride(rig, 2);
+    game.rodeRoute?.(String(preset));
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const onPreset = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(onPreset).not.toBe(onOwn);
+    const read = await harness.read(async (store) => ({
+      ride: await store.getActivity(ATHLETE_A, onPreset!),
+      attempts: await store.listRouteAttempts(ATHLETE_A, preset),
+    }));
+    expect(read.ride?.routeId).toBe(preset);
+    expect(read.attempts.map((each) => each.id)).toStrictEqual([onPreset]);
+
+    // The next ride rode no route, and must not inherit the last one's — nor
+    // one told while nothing was recording.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    game.rodeRoute?.(String(own));
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const free = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(free).not.toBe(onPreset);
+    const after = await harness.read(async (store) => store.getActivity(ATHLETE_A, free!));
+    expect(after?.routeId).toBeUndefined();
     rig.controller.dispose();
   });
 

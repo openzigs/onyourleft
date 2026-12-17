@@ -153,14 +153,17 @@ describe('the gradient written is the gradient at the rider’s position', () =>
     const driver = createSimulationDriver({ profile: RAMPED, gradeDeadbandPercent: 0 });
 
     for (const distance of [0, 600, 1000, 1400, 1900]) {
-      const setpoint = driver.sample({
-        at: unixSeconds(1_800_000_000 + distance),
-        distance: metres(distance),
-      });
-      expect(setpoint).toBeDefined();
-      await trainer.control.setSimulationParameters({
-        grade: (setpoint as NonNullable<typeof setpoint>).grade,
-      });
+      // Since 2026-12-15 a write is at most one step of the driver's walk from
+      // the last, so the rider is held at each position for the seconds the
+      // walk takes to arrive, every setpoint written as it comes.
+      for (let second = 0; second <= 6; second += 1) {
+        const setpoint = driver.sample({
+          at: unixSeconds(1_800_000_000 + distance + second),
+          distance: metres(distance),
+        });
+        if (setpoint === undefined) continue;
+        await trainer.control.setSimulationParameters({ grade: setpoint.grade });
+      }
       // Read back off the MACHINE, not off the setpoint the test just built.
       expect(trainer.gradeOnTheTrainer()).toBeCloseTo(gradeAt(RAMPED, distance), 2);
     }

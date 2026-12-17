@@ -16,9 +16,14 @@
  * `sceneFrame` hands the renderer — the riders, the cyclists and the cars of
  * each — at several speeds, with the pacer on the wheel, level, behind, ahead
  * and well ahead, a bot and the rider pulled off, and the rider stopped.
+ *
+ * #4368: and the owner's ruling of 2026-12-14 that doubles the oncoming cars
+ * on a country lane and the scenery cyclists in open country, read back off
+ * the cars and cyclists a 200 km straight lane's frames carry — towns as they
+ * were — and the same rules held where the lane's cars and cyclists come close.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   buildGhostTrack,
@@ -41,19 +46,23 @@ import {
   CROSSING_CAR_PACE,
   CROSSING_REACH_METRES,
   JUNCTION_CLEAR_METRES,
+  MOVING_CAR_CELL_METRES,
   MOVING_CAR_CLEAR_METRES,
   MOVING_CARS_MAX,
+  ONCOMING_CARS_PER_KM,
   movingCarOutline,
   movingCarTouches,
+  oncomingCarOf,
   outsideMovingCar,
   poseOfCar,
+  trafficSettingAt,
 } from './moving-cars';
 import type { MovingCar } from './moving-car-frame';
 import { PARKED_CAR_BOX, type ParkedCar, type ParkedCarsInView } from './parked-cars';
 import { PEOPLE_NEAR_MAX } from './people';
 import type { RiderMarker } from './port';
 import { nearestOnDrawnRoad } from './road-grid';
-import { windingRoute } from './route-fixtures-testing';
+import { northRoute, windingRoute } from './route-fixtures-testing';
 import {
   CROSSING_GONE_METRES,
   drawnRiderDistance,
@@ -67,10 +76,20 @@ import {
   type SceneInput,
 } from './scene';
 import { scatterSeed } from './scatter';
-import { anchorScenery } from './scenery-anchor';
-import type { CyclistInReach, SceneryCyclist } from './scenery-cyclists';
+import { anchorScenery, sceneryGrid } from './scenery-anchor';
+import {
+  CYCLIST_CELL_METRES,
+  CYCLISTS_PER_CELL,
+  cyclistAlong,
+  encounterOf,
+  townAt,
+  type CyclistInReach,
+  type Encounter,
+  type SceneryCyclist,
+} from './scenery-cyclists';
 import { atStartLine, type GameState } from './simulation';
 import { corridorOrigin, roadCorridor, type CorridorOrigin, type RoadCorridor } from './terrain';
+import { NO_URBAN_CLASS } from './urban-class';
 import type { WorldCorridor } from './world-data/corridor';
 
 /**
@@ -134,8 +153,12 @@ interface Ride {
   readonly land: ReturnType<typeof landClassMask>;
 }
 
-/** The synthetic road, built from nothing each call: the same numbers, new objects. */
-function ride(openWorld = false): Ride {
+/**
+ * The synthetic road, built from nothing each call: the same numbers, new
+ * objects. #4368: mapped as a country lane where `road` says so, the same
+ * road with a lane's traffic.
+ */
+function ride(openWorld = false, road: 'main' | 'lane' = 'main'): Ride {
   const profile = windingRoute(LENGTH);
   if (openWorld) anchorScenery(profile, { seed: 3_283, origin: 0 });
   const origin = corridorOrigin(profile);
@@ -145,8 +168,8 @@ function ride(openWorld = false): Ride {
   main.push([end, 0]);
   const streets: StreetFeature[] = [
     {
-      kind: 'major_road',
-      kindDetail: 'primary',
+      kind: road === 'main' ? 'major_road' : 'minor_road',
+      kindDetail: road === 'main' ? 'primary' : 'unclassified',
       grade: 'ground',
       line: ringBeside(profile, origin, main),
     },
@@ -233,9 +256,9 @@ function placedAt(input: SceneInput): Placed {
 }
 
 /** Every frame of a ride along the road, `step` metres apart. */
-function sweep(more: Partial<SceneInput> = {}, step = 2): readonly Placed[] {
+function sweep(more: Partial<SceneInput> = {}, step = 2, on: Ride = ROAD): readonly Placed[] {
   const frames: Placed[] = [];
-  for (let at = 50; at < LENGTH - 50; at += step) frames.push(placedAt(freeRide(ROAD, at, more)));
+  for (let at = 50; at < LENGTH - 50; at += step) frames.push(placedAt(freeRide(on, at, more)));
   return frames;
 }
 
@@ -244,7 +267,7 @@ function sweep(more: Partial<SceneInput> = {}, step = 2): readonly Placed[] {
  * than it is: a box that enters the rider's half of the road coming the other
  * way, or comes within the gap of the rider, a cyclist or another car.
  */
-function violations(frames: readonly Placed[], widen: number): readonly string[] {
+function violations(frames: readonly Placed[], widen: number, on: Ride = ROAD): readonly string[] {
   const half = PARKED_CAR_BOX.halfWidth + widen / 2;
   const length = PARKED_CAR_BOX.halfLength;
   const found: string[] = [];
@@ -257,7 +280,7 @@ function violations(frames: readonly Placed[], widen: number): readonly string[]
       };
       if (car.kind === 'oncoming') {
         for (const [x, z] of outline) {
-          const near = nearestOnDrawnRoad(ROAD.profile, ROAD.origin, x, z, 20);
+          const near = nearestOnDrawnRoad(on.profile, on.origin, x, z, 20);
           if (near !== undefined && near.lateral > 1e-6) tell('in the rider’s half');
         }
       }
@@ -611,7 +634,7 @@ const FRAME_METRES = 2;
 /** A pacer ride, a frame each {@link FRAME_METRES} of time at 8 m/s: where the rider and the pacer are at each. */
 type PacerPlan = (frame: number) => { readonly rider: number; readonly pacer: number };
 
-function pacerRide(plan: PacerPlan, frames: number, speed = 8): readonly Handed[] {
+function pacerRide(plan: PacerPlan, frames: number, speed = 8, on: Ride = ROAD): readonly Handed[] {
   const out: Handed[] = [];
   // One ride, one memory of its cars, as `GameView` holds one.
   const memory = movingCarMemory();
@@ -619,8 +642,8 @@ function pacerRide(plan: PacerPlan, frames: number, speed = 8): readonly Handed[
     const { rider, pacer } = plan(frame);
     out.push(
       handed(
-        freeRide(ROAD, rider, {
-          state: stateAt(ROAD.profile, rider, speed),
+        freeRide(on, rider, {
+          state: stateAt(on.profile, rider, speed),
           botDistance: metres(pacer),
           movingCarMemory: memory,
         }),
@@ -648,10 +671,11 @@ function groupFrame(
   bots: readonly GroupPlace[],
   steered: number,
   speed = 8,
+  on: Ride = ROAD,
 ): Handed {
   return handed(
-    freeRide(ROAD, rider, {
-      state: stateAt(ROAD.profile, rider, speed),
+    freeRide(on, rider, {
+      state: stateAt(on.profile, rider, speed),
       movingCarMemory: memory,
       groupRide: true,
       steeredLateral: steered,
@@ -1282,5 +1306,357 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
   it('goes red with every bicycle six metres bigger, three either side: the cars pass the riders — the control', () => {
     expect(PACER.flatMap(([, ride]) => touches(ride, 6)).length).toBeGreaterThan(0);
     expect(GROUP.flatMap(([, ride]) => touches(ride, 6)).length).toBeGreaterThan(0);
+  });
+});
+
+// --- Twice the traffic on a country road — #4368 -------------------------
+
+/**
+ * #4368's rates, as the owner ruled them on 2026-12-14: twice #3283's 0.5
+ * oncoming cars a kilometre on a country lane, and twice #2722's 0.08
+ * scenery cyclists a 250 m cell in open country. Written as numbers here, so
+ * a change to either constant is a change to this test.
+ */
+const COUNTRY_CARS_PER_KM = 1;
+const COUNTRY_CYCLISTS_PER_CELL = 0.16;
+
+/** What they were before the ruling, which a placed ride must stand clear of. */
+const BEFORE_RULING = { carsPerKm: 0.5, cyclistsPerCell: 0.08 } as const;
+
+/** What towns hold, which the ruling leaves as it was. */
+const TOWN_CARS_PER_KM = 2.5;
+const TOWN_CYCLISTS_PER_CELL = 0.35;
+
+/**
+ * How long the straight country lane is, metres: **200 km**. About 160 km of
+ * it is out of a village, where twice a rate's count stands more than three
+ * standard deviations clear of the rate's own, both ways.
+ */
+const LANE_LENGTH = 200_000;
+
+/**
+ * Where the seeded lane's first car meets the rider, metres, rounded: a car
+ * **only the doubled rate draws** — its cell's draw falls between #3283's
+ * 0.05 a cell and the ruling's 0.1, so at 0.5 a km it is not there. The
+ * rides past it start short of it where no car is in reach, so a ride's
+ * memory of its cars is as a ride's from the start would be.
+ */
+const DOUBLED_ONLY_MEETING = 220;
+
+/** A straight country lane of `length`, mapped along the whole of it, with no cross street. */
+function straightLane(length: number): Ride {
+  const profile = northRoute(length, () => 10);
+  const origin = corridorOrigin(profile);
+  const end = profile.totalDistance - 5;
+  const line: [number, number][] = [];
+  for (let at = 0; at < end; at += 50) line.push([at, 0]);
+  line.push([end, 0]);
+  const corridor: WorldCorridor = {
+    routeId: 'country-lane-fixture',
+    origin,
+    covered: () => true,
+    coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -length - 500, maxZ: length + 500 }],
+    landUse: [],
+    buildings: [],
+    paths: [],
+    streets: [
+      {
+        kind: 'minor_road',
+        kindDetail: 'unclassified',
+        grade: 'ground',
+        line: ringBeside(profile, origin, line),
+      },
+    ],
+  };
+  return { profile, origin, corridor, land: landClassMask(corridor) };
+}
+
+/** How many of something a placed ride met, out of how many cells that could each have held one. */
+interface Tally {
+  readonly met: number;
+  readonly cells: number;
+}
+
+/** What a placed ride met: its oncoming cars on the lane and in a town, and its cyclists in open country and in a town. */
+interface RideTally {
+  readonly laneCars: Tally;
+  readonly townCars: Tally;
+  readonly countryCyclists: Tally;
+  readonly townCyclists: Tally;
+}
+
+/**
+ * Every oncoming car and scenery cyclist the cells of `on` draw that a placed
+ * frame carries, read back off the frame where each meets the rider — level
+ * with the rider, so surely in reach — and sorted by the road where it meets
+ * the rider, as `scene.ts` §`trafficOf` reads the road. One placed frame for
+ * each thing drawn, rather than a frame every 60 m of the lane.
+ */
+function tallyOf(on: Ride): RideTally {
+  const { profile } = on;
+  const seed = scatterSeed(profile);
+  const town = townAt(profile, seed, NO_URBAN_CLASS);
+  const setting = trafficSettingAt(profile, on.origin, on.corridor, town);
+  // The frame level with each: only the cars, or only the cyclists, `placedAt` would place in it.
+  const levelWith = (meeting: number) => {
+    const input = freeRide(on, Math.min(Math.max(meeting, 0), profile.totalDistance));
+    const rider = drawnRiderDistance(input);
+    const corridor = roadCorridor(profile, on.origin, rider);
+    return { input, corridor, riders: placedRiders(input, corridor), rider };
+  };
+  const cars: number[] = [];
+  const carGrid = sceneryGrid(profile, MOVING_CAR_CELL_METRES);
+  for (let cell = carGrid.first; cell <= carGrid.last; cell += 1) {
+    const car = oncomingCarOf(profile, seed, setting, cell);
+    if (car === undefined) continue;
+    const { input, corridor, riders } = levelWith(car.meeting);
+    const placed = placedMovingCars(input, corridor, riders, groundOf(input, corridor));
+    if (placed.some((each) => each.kind === 'oncoming' && each.look === car.key)) {
+      cars.push(car.meeting);
+    }
+  }
+  const cyclists: Encounter[] = [];
+  const cyclistGrid = sceneryGrid(profile, CYCLIST_CELL_METRES);
+  for (let cell = cyclistGrid.first; cell <= cyclistGrid.last; cell += 1) {
+    const encounter = encounterOf(profile, seed, town, cell);
+    if (encounter === undefined) continue;
+    const { input, corridor, riders, rider } = levelWith(encounter.meeting);
+    const placed = placedCyclists(input, corridor, riders).some(
+      (each) =>
+        each.kind === encounter.kind &&
+        Math.abs(cyclistAlong(encounter, rider) - each.along) < 1e-6,
+    );
+    if (placed) cyclists.push(encounter);
+  }
+  // How much of the ride is each road, a sample every 50 m: half a car's
+  // cell, and a fifth of a cyclist's. Sampled every 10 m it cost a second.
+  const sample = 50;
+  let laneMetres = 0;
+  let townCarMetres = 0;
+  let townMetres = 0;
+  for (let along = sample / 2; along < profile.totalDistance; along += sample) {
+    const here = setting(along);
+    if (here === 'lane') laneMetres += sample;
+    if (here === 'town') townCarMetres += sample;
+    if (town(along)) townMetres += sample;
+  }
+  const countryMetres = profile.totalDistance - townMetres;
+  const carsWhere = (kind: 'lane' | 'town'): number =>
+    cars.filter((meeting) => setting(meeting) === kind).length;
+  const inTown = cyclists.filter((each) => town(each.meeting)).length;
+  return {
+    laneCars: { met: carsWhere('lane'), cells: laneMetres / MOVING_CAR_CELL_METRES },
+    townCars: { met: carsWhere('town'), cells: townCarMetres / MOVING_CAR_CELL_METRES },
+    countryCyclists: {
+      met: cyclists.length - inTown,
+      cells: countryMetres / CYCLIST_CELL_METRES,
+    },
+    townCyclists: { met: inTown, cells: townMetres / CYCLIST_CELL_METRES },
+  };
+}
+
+/**
+ * Where on `on` a car the lane's cells drew meets the rider within 20 m of
+ * where an oncoming cyclist does, metres: the car's meeting point. The two
+ * share the other half of the road, and the car, the faster, passes the
+ * cyclist in sight of the rider — where `moving-cars.ts` §`oncomingCarKept`
+ * has work to do.
+ */
+function closeCallsOnTheLane(on: Ride): readonly number[] {
+  const { profile } = on;
+  const seed = scatterSeed(profile);
+  const town = townAt(profile, seed, NO_URBAN_CLASS);
+  const setting = trafficSettingAt(profile, on.origin, on.corridor, town);
+  const cyclistGrid = sceneryGrid(profile, CYCLIST_CELL_METRES);
+  const cyclists: number[] = [];
+  for (let cell = cyclistGrid.first; cell <= cyclistGrid.last; cell += 1) {
+    const encounter = encounterOf(profile, seed, town, cell);
+    if (encounter?.kind === 'oncoming') cyclists.push(encounter.meeting);
+  }
+  const carGrid = sceneryGrid(profile, MOVING_CAR_CELL_METRES);
+  const close: number[] = [];
+  for (let cell = carGrid.first; cell <= carGrid.last; cell += 1) {
+    const car = oncomingCarOf(profile, seed, setting, cell);
+    if (car === undefined || setting(car.meeting) !== 'lane') continue;
+    if (cyclists.some((meeting) => Math.abs(meeting - car.meeting) < 20)) close.push(car.meeting);
+  }
+  return close;
+}
+
+/** Three standard deviations either side of what `cells` draws at `chance` each meet. */
+function threeSigma(cells: number, chance: number): readonly [number, number] {
+  const mean = cells * chance;
+  const spread = 3 * Math.sqrt(cells * chance * (1 - chance));
+  return [mean - spread, mean + spread];
+}
+
+describe('twice the traffic on a country road, towns as they were — #4368', () => {
+  /**
+   * The straight country lane: a lane's cars, the cyclists' country rate
+   * outside its villages. Straight, because the winding {@link ROAD}'s racing
+   * line crosses the centre at every apex, which keeps a lane's few cars off
+   * it. Built, with the tally the first two tests share, before the tests
+   * rather than as the file is collected; the frames the other two read are
+   * placed inside each.
+   */
+  let COUNTRY: Ride;
+  let TALLY: RideTally;
+  beforeAll(() => {
+    COUNTRY = straightLane(LANE_LENGTH);
+    TALLY = tallyOf(COUNTRY);
+  });
+  /**
+   * How far either side of where a car meets the rider a ride past it runs,
+   * metres: **130**, where #4363's rides run 200. A car is drawn only while
+   * the rider is within 150 / (1 + 1.3) ≈ 65 m of that place
+   * (`MOVING_CAR_DRAW_METRES` at the slowest `ONCOMING_CAR_PACE`), or 75 m
+   * with a bot 10 m up the road; the control's wider car touches somebody
+   * 118 to 120 m past one of the lane's close calls, inside the 130.
+   */
+  const PAST = 130;
+  const frames = (2 * PAST) / FRAME_METRES;
+  /** The frames of a ride {@link FRAME_METRES} apart, from {@link PAST} short of `meeting` to {@link PAST} past it. */
+  const around = (meeting: number, more: Partial<SceneInput> = {}): readonly Placed[] =>
+    Array.from({ length: frames }, (_, f) =>
+      placedAt(freeRide(COUNTRY, meeting - PAST + f * FRAME_METRES, more)),
+    );
+  const left = LANE_OFFSETS_METRES[0] as number;
+  /**
+   * Past the car only the doubled rate draws: the pacer on the wheel, and
+   * the rider and a bot pulled off into the oncoming cars' way — each with
+   * the frames of a rider alone at the same places, which say where the car
+   * is in reach.
+   */
+  const shared = (): readonly (readonly [string, readonly Handed[], readonly Placed[]])[] => {
+    const at = (frame: number): number => DOUBLED_ONLY_MEETING - PAST + frame * FRAME_METRES;
+    const alone = Array.from({ length: frames }, (_, f) => placedAt(freeRide(COUNTRY, at(f))));
+    const group = (bots: readonly GroupPlace[], steered: number): readonly Handed[] => {
+      const memory = movingCarMemory();
+      return Array.from({ length: frames }, (_, f) =>
+        groupFrame(memory, at(f), bots, steered, 8, COUNTRY),
+      );
+    };
+    const name = (what: string): string =>
+      `${what}, the car meeting at ${String(DOUBLED_ONLY_MEETING)} m`;
+    return [
+      [
+        name('the pacer on the wheel'),
+        pacerRide((f) => ({ rider: at(f), pacer: at(f) + 2.5 }), frames, 8, COUNTRY),
+        alone,
+      ],
+      [name('the rider pulled off'), group(SINGLE_FILE, left), alone],
+      [name('a bot pulled off'), group([...SINGLE_FILE, { gap: 10, lateral: left }], 0), alone],
+    ];
+  };
+
+  it('meets an oncoming car about every kilometre and a cyclist about every 1.5 km out of town, read off a placed ride', () => {
+    expect(ONCOMING_CARS_PER_KM.lane).toBe(COUNTRY_CARS_PER_KM);
+    expect(CYCLISTS_PER_CELL.country).toBe(COUNTRY_CYCLISTS_PER_CELL);
+    const { laneCars, countryCyclists } = TALLY;
+    console.log(
+      `#4368: lane ${String(laneCars.met)} cars over ${String(laneCars.cells)} cells, ` +
+        `country ${String(countryCyclists.met)} cyclists over ${countryCyclists.cells.toFixed(0)} cells`,
+    );
+    const carChance = (km: number): number => (km * MOVING_CAR_CELL_METRES) / 1_000;
+    // What the ride met, near the ruling's rates…
+    const [fewestCars, mostCars] = threeSigma(laneCars.cells, carChance(COUNTRY_CARS_PER_KM));
+    expect(laneCars.met).toBeGreaterThanOrEqual(fewestCars);
+    expect(laneCars.met).toBeLessThanOrEqual(mostCars);
+    const [fewestCyclists, mostCyclists] = threeSigma(
+      countryCyclists.cells,
+      COUNTRY_CYCLISTS_PER_CELL,
+    );
+    expect(countryCyclists.met).toBeGreaterThanOrEqual(fewestCyclists);
+    expect(countryCyclists.met).toBeLessThanOrEqual(mostCyclists);
+    // …and more than the rates before it could have met.
+    expect(laneCars.met).toBeGreaterThan(
+      threeSigma(laneCars.cells, carChance(BEFORE_RULING.carsPerKm))[1],
+    );
+    expect(countryCyclists.met).toBeGreaterThan(
+      threeSigma(countryCyclists.cells, BEFORE_RULING.cyclistsPerCell)[1],
+    );
+  });
+
+  it('leaves a town’s and a main road’s traffic as it was', () => {
+    expect(ONCOMING_CARS_PER_KM.town).toBe(TOWN_CARS_PER_KM);
+    expect(ONCOMING_CARS_PER_KM.major).toBe(5);
+    expect(ONCOMING_CARS_PER_KM.path).toBe(0);
+    expect(CYCLISTS_PER_CELL.town).toBe(TOWN_CYCLISTS_PER_CELL);
+    // Read off the same ride, through its villages.
+    const { townCars, townCyclists } = TALLY;
+    const [fewestCars, mostCars] = threeSigma(
+      townCars.cells,
+      (TOWN_CARS_PER_KM * MOVING_CAR_CELL_METRES) / 1_000,
+    );
+    expect(townCars.met).toBeGreaterThanOrEqual(fewestCars);
+    expect(townCars.met).toBeLessThanOrEqual(mostCars);
+    const [fewestCyclists, mostCyclists] = threeSigma(townCyclists.cells, TOWN_CYCLISTS_PER_CELL);
+    expect(townCyclists.met).toBeGreaterThanOrEqual(fewestCyclists);
+    expect(townCyclists.met).toBeLessThanOrEqual(mostCyclists);
+  });
+
+  it('keeps every car on a country lane out of the rider’s half and clear of the rider, a cyclist and another car', () => {
+    // Every place on the lane a car and an oncoming cyclist meet the rider close together, and every frame of a ride past each.
+    const closeCalls = closeCallsOnTheLane(COUNTRY);
+    const pastEach = closeCalls.map((meeting) => around(meeting));
+    const solo = pastEach.flat();
+    const centre = closeCalls.flatMap((meeting) => around(meeting, { centreline: true }));
+    expect(violations(solo, 0, COUNTRY).slice(0, 5)).toEqual([]);
+    expect(violations(centre, 0, COUNTRY).slice(0, 5)).toEqual([]);
+    // Not vacuous: close calls, the oncoming cyclist drawn at each, and cars on the stretches ridden.
+    expect(closeCalls.length).toBeGreaterThan(0);
+    for (const past of pastEach) {
+      expect(past.some((frame) => frame.cyclists.some((each) => each.kind === 'oncoming'))).toBe(
+        true,
+      );
+    }
+    expect(solo.some((frame) => frame.cars.some((car) => car.kind === 'oncoming'))).toBe(true);
+    // The control: a car a metre wider comes within the gap of somebody.
+    expect(violations(centre, 1, COUNTRY).length).toBeGreaterThan(0);
+  });
+
+  it('never draws a car over a rider or a cyclist beside the pacer or in a group on a country lane', () => {
+    // The car the lane's cells draw meeting the rider there, at the doubled rate only.
+    const { profile } = COUNTRY;
+    const seed = scatterSeed(profile);
+    const setting = trafficSettingAt(
+      profile,
+      COUNTRY.origin,
+      COUNTRY.corridor,
+      townAt(profile, seed, NO_URBAN_CLASS),
+    );
+    const grid = sceneryGrid(profile, MOVING_CAR_CELL_METRES);
+    const cell = Math.floor((DOUBLED_ONLY_MEETING + grid.shift) / grid.span);
+    const doubled = oncomingCarOf(profile, seed, setting, cell);
+    expect(doubled?.meeting).toBeCloseTo(DOUBLED_ONLY_MEETING, -1);
+    expect(setting(DOUBLED_ONLY_MEETING)).toBe('lane');
+    const drawsIt = (frame: { readonly cars: readonly MovingCar[] }): boolean =>
+      frame.cars.some((each) => each.kind === 'oncoming' && each.look === doubled?.key);
+    const rides = shared();
+    const [pacer, ...pulledOff] = rides;
+    // Not vacuous: both pulled-off rides have that car to keep out of everybody's way — a frame where a rider alone is drawn it and they are not…
+    expect(
+      pulledOff
+        .filter(([, ride, alone]) =>
+          ride.some((frame, f) => !drawsIt(frame) && alone[f] !== undefined && drawsIt(alone[f])),
+        )
+        .map(([name]) => name),
+    ).toEqual(pulledOff.map(([name]) => name));
+    // …and the pacer's ride draws it, so the clearance below is measured to a car.
+    expect(pacer?.[1].some(drawsIt), pacer?.[0]).toBe(true);
+    for (const [name, ride] of rides) {
+      expect(touches(ride).slice(0, 3), name).toEqual([]);
+      let least = Infinity;
+      for (const frame of ride) {
+        for (const car of frame.cars) {
+          for (const marker of frame.markers) {
+            least = Math.min(least, outside(carFootprint(car), marker.x, marker.z));
+          }
+        }
+      }
+      expect(least, name).toBeGreaterThan(MOVING_CAR_CLEAR_METRES - BEND_GIVES_METRES);
+    }
+    // And cyclists on the stretches ridden.
+    expect(rides.some(([, ride]) => ride.some((frame) => frame.cyclists.length > 0))).toBe(true);
   });
 });

@@ -273,19 +273,105 @@ export function nearestOnDrawnRoad(
     }
   }
   if (best < 0) return undefined;
-  const ax = points[best * 2] as number;
-  const az = points[best * 2 + 1] as number;
-  const dx = (points[best * 2 + 2] as number) - ax;
-  const dz = (points[best * 2 + 3] as number) - az;
+  return onSegment(profile, road, x, z, best, bestT, least);
+}
+
+/** {@link NearestOnRoad} for `(x, z)`, nearest at `t` of `segment`, `squared` off it. */
+function onSegment(
+  profile: RouteProfile,
+  road: RoadGrid,
+  x: number,
+  z: number,
+  segment: number,
+  t: number,
+  squared: number,
+): NearestOnRoad {
+  const points = road.points;
+  const ax = points[segment * 2] as number;
+  const az = points[segment * 2 + 1] as number;
+  const dx = (points[segment * 2 + 2] as number) - ax;
+  const dz = (points[segment * 2 + 3] as number) - az;
   const length = Math.hypot(dx, dz);
-  const distance = Math.sqrt(least);
+  const distance = Math.sqrt(squared);
   // The normal is the forward direction turned a quarter: (−dz, dx), the rider's right.
   const across = length > 0 ? ((x - ax) * -dz + (z - az) * dx) / length : 0;
   return {
     distance,
-    along: Math.min(profile.totalDistance, (best + bestT) * road.step),
+    along: Math.min(profile.totalDistance, (segment + t) * road.step),
     lateral: across >= 0 ? distance : -distance,
   };
+}
+
+/**
+ * Where on EACH pass of the drawn road `(x, z)` is nearest, for every pass
+ * within `reach`, in route order — #4414: a junction a course turns through
+ * twice, out and back, is turned through on both passes, and
+ * {@link nearestOnDrawnRoad} answers for the nearer one only.
+ *
+ * A pass is a run of consecutive segments each within `reach`; one segment
+ * out of reach between two ends a pass. On a loop the closing segment runs
+ * on into the first, so a run at each end of the road is one pass, answered
+ * where it is nearest. A track that wanders out of reach and back in a few
+ * metres along is two passes here; `course-junctions.ts` merges junctions
+ * within `cross-streets.ts` §`JUNCTION_MERGE_METRES` along the route, as it
+ * merges two nodes of one junction.
+ */
+export function passesOnDrawnRoad(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  x: number,
+  z: number,
+  reach: number,
+): readonly NearestOnRoad[] {
+  const road = roadGrid(profile, origin);
+  const points = road.points;
+  const reachSquared = reach * reach;
+  /** Each segment in reach, by index: how far off it, squared, and where along it. */
+  const within = new Map<number, { readonly squared: number; readonly t: number }>();
+  const lastColumn = Math.floor((x + reach) / ROAD_CELL_METRES);
+  const lastRow = Math.floor((z + reach) / ROAD_CELL_METRES);
+  const firstRow = Math.floor((z - reach) / ROAD_CELL_METRES);
+  for (let column = Math.floor((x - reach) / ROAD_CELL_METRES); column <= lastColumn; column += 1) {
+    for (let row = firstRow; row <= lastRow; row += 1) {
+      for (const segment of road.cells.get(roadCellKey(column, row)) ?? NO_SEGMENTS) {
+        if (within.has(segment)) continue;
+        const ax = points[segment * 2] as number;
+        const az = points[segment * 2 + 1] as number;
+        const dx = (points[segment * 2 + 2] as number) - ax;
+        const dz = (points[segment * 2 + 3] as number) - az;
+        const span = dx * dx + dz * dz;
+        const squared = squaredToSegment(x, z, ax, az, dx, dz, span);
+        if (!(squared <= reachSquared)) continue;
+        const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
+        within.set(segment, { squared, t });
+      }
+    }
+  }
+  if (within.size === 0) return [];
+  const runs: number[][] = [];
+  for (const segment of [...within.keys()].sort((a, b) => a - b)) {
+    const run = runs[runs.length - 1];
+    if (run !== undefined && segment === (run[run.length - 1] as number) + 1) run.push(segment);
+    else runs.push([segment]);
+  }
+  const closing = points.length / 2 - 2;
+  const first = runs[0] as number[];
+  const last = runs[runs.length - 1] as number[];
+  if (profile.loop && runs.length > 1 && first[0] === 0 && last[last.length - 1] === closing) {
+    runs.pop();
+    first.push(...last);
+  }
+  const passes = runs.map((run) => {
+    let best = run[0] as number;
+    for (const segment of run) {
+      if ((within.get(segment)?.squared ?? Infinity) < (within.get(best)?.squared ?? Infinity)) {
+        best = segment;
+      }
+    }
+    const nearest = within.get(best) as { readonly squared: number; readonly t: number };
+    return onSegment(profile, road, x, z, best, nearest.t, nearest.squared);
+  });
+  return passes.sort((a, b) => a.along - b.along);
 }
 
 /** The point {@link distanceToDrawnRoad} measures from, reused between calls. */

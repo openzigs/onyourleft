@@ -57,6 +57,26 @@
  * the method is not on the type it holds. A future edit that reaches for one
  * does not compile. That is the difference between a documented trap and a
  * closed one, and `erg-writer.test.ts` pins it with a `@ts-expect-error`.
+ *
+ * ## A per-ride ceiling, below the device cap
+ *
+ * `fitness-machine.ts` §`MAX_PLAUSIBLE_TARGET_POWER_WATTS` refuses any target
+ * above 2000 W, for every rider. That is a device bound, and it is far above
+ * what a workout should ever ask of a particular one. The `ceiling` option is
+ * the bound for this ride, which a workout session derives from the threshold
+ * it rides against (`packages/domain` §`ergCeiling`).
+ *
+ * ⚠️ **It follows the threshold, so it does not make an implausible threshold
+ * safe.** That is refused before a session is built
+ * (`packages/domain` §`usableThresholdPower`); this bounds the targets of a
+ * plausible one, including any not made from a parsed share.
+ *
+ * ⚠️ **A target above it is written AT it, not refused.** The player gets an
+ * answer and the trainer a known, bounded number. The outcome still says
+ * what the machine holds (`quantised`), so a screen shows the ceiling rather
+ * than the number asked for, and the workout session says it was capped. It is applied here, where every target is put on
+ * the wire, rather than by each caller: a target made by a path nobody thought
+ * of passes through `offer` too.
  */
 
 import type { Watts } from '@onyourleft/domain';
@@ -139,7 +159,20 @@ export interface ErgWriter {
   close(): void;
 }
 
-export function createErgWriter(sink: ErgSink): ErgWriter {
+export function createErgWriter(
+  sink: ErgSink,
+  options: {
+    /**
+     * The most this writer will put on the wire, in watts — see "A per-ride
+     * ceiling" in this module's header. An offer above it is written as it.
+     * Absent, the writer is bounded only by the device's own range and its
+     * 2000 W cap, which is right only for a target the rider typed in watts
+     * themselves (manual ERG), where no threshold is involved.
+     */
+    readonly ceiling?: Watts | undefined;
+  } = {},
+): ErgWriter {
+  const { ceiling } = options;
   interface Pending {
     readonly target: Watts;
     readonly settle: (outcome: ErgWriteOutcome) => void;
@@ -168,7 +201,7 @@ export function createErgWriter(sink: ErgSink): ErgWriter {
     inFlight = true;
     attempted += 1;
     void sink
-      .setTargetPower(pending.target)
+      .setTargetPower(ceiling !== undefined && pending.target > ceiling ? ceiling : pending.target)
       .then(
         (quantised: Watts) => {
           lastWritten = quantised;

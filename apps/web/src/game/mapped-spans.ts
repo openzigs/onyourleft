@@ -315,8 +315,8 @@ export function riddenSpanParts(
   });
   const parts: BridgePart[] = [];
   /** Each stretch of parapet to build, with how far its middle is from the rider. */
-  const pieces: { from: number; to: number; gap: number }[] = [];
-  for (const span of spans) {
+  const pieces: Stretch[] = [];
+  for (const [spanAt, span] of spans.entries()) {
     if (span.to < first || span.from > last) continue;
     if (span.grade === 'tunnel') {
       for (const mouth of [span.from, span.to]) {
@@ -344,20 +344,67 @@ export function riddenSpanParts(
       }
       for (const each of open) {
         if (each.to - each.from < 1) continue;
-        pieces.push({ ...each, gap: Math.abs((each.from + each.to) / 2 - riderDistance) });
+        pieces.push({
+          ...each,
+          gap: Math.abs((each.from + each.to) / 2 - riderDistance),
+          span: spanAt,
+          // Which of the span's joins it runs up to, where no cut stops it short.
+          ...(each.from === from ? { starts: piece } : {}),
+          ...(each.to === to ? { ends: piece + 1 } : {}),
+        });
       }
     }
   }
   pieces.sort((a, b) => a.gap - b.gap);
+  // The pieces there is room to draw whole, nearest first: the only ones a
+  // piece beside them may run its parapet on to meet.
+  const drawn: Stretch[] = [];
+  for (let boxes = parts.length; drawn.length < pieces.length; boxes += BOXES_PER_PIECE) {
+    if (boxes + BOXES_PER_PIECE > room) break;
+    drawn.push(pieces[drawn.length] as Stretch);
+  }
+  /** How long the drawn piece is that meets `piece` at the span's join `join`, if one does. */
+  const meeting = (piece: Stretch, join: number | undefined, end: 'starts' | 'ends') => {
+    if (join === undefined) return undefined;
+    const other = drawn.find((each) => each.span === piece.span && each[end] === join);
+    return other === undefined ? undefined : other.to - other.from;
+  };
   for (const piece of pieces) {
     if (parts.length >= room) break;
+    // The piece each way, where it is drawn and runs up to this one: this
+    // one's parapet meets its round a bend (`waterways.ts` §`deckPieces`).
+    // None where it is out of view, cut away or left out for room: the wall
+    // would run on into nothing.
+    const before = meeting(piece, piece.starts, 'ends');
+    const after = meeting(piece, piece.ends, 'starts');
     // One piece, and no slab: the road is on the ground either side of water.
     deckPieces(profile, origin, corridor, piece.from, piece.to, parts, {
       pieceMetres: piece.to - piece.from,
       slab: false,
+      neighbours: {
+        ...(before === undefined ? {} : { before }),
+        ...(after === undefined ? {} : { after }),
+      },
     });
   }
   return parts.length > room ? parts.slice(0, room) : parts;
+}
+
+/** The boxes one piece of a span's parapet is: a wall and its coping each side. */
+const BOXES_PER_PIECE = 4;
+
+/** A stretch of a mapped span's parapet to build. @see riddenSpanParts */
+interface Stretch {
+  readonly from: number;
+  readonly to: number;
+  /** How far its middle is from the rider. */
+  readonly gap: number;
+  /** Which of the view's spans it is on. */
+  readonly span: number;
+  /** The span's join it begins at, counted from the span's start; absent where a cut begins it. */
+  readonly starts?: number;
+  /** The span's join it ends at; absent where a cut ends it. */
+  readonly ends?: number;
 }
 
 const sideParts = new WeakMap<SideRoad, readonly BridgePart[]>();

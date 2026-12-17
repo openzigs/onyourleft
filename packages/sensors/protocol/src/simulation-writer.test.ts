@@ -177,7 +177,9 @@ describe('a stalled control point on the #44 simulator', () => {
     ).length;
 
     trainer.stall();
-    for (let percent = 1; percent <= 30; percent += 1) {
+    // To 25 %, the protocol client's ceiling since 2026-12-15: a grade past it
+    // is refused, which would be another test.
+    for (let percent = 1; percent <= 25; percent += 1) {
       writer.offer({ grade: gradePercent(percent) });
       // Let every promise continuation run, so a writer that queued would have
       // every chance to enqueue.
@@ -190,17 +192,17 @@ describe('a stalled control point on the #44 simulator', () => {
           entry.direction === 'write' &&
           entry.bytes[0] === FTMS_OP_CODE.setIndoorBikeSimulationParameters,
       );
-    // One on the wire. Twenty-nine offers went nowhere.
+    // One on the wire. Twenty-four offers went nowhere.
     expect(simulationWrites().length - before).toBe(1);
-    expect(writer.coalesced()).toBe(28);
+    expect(writer.coalesced()).toBe(23);
 
     trainer.release();
     await writer.idle();
 
-    // Two writes for thirty offers, and the machine ends on the newest.
+    // Two writes for twenty-five offers, and the machine ends on the newest.
     expect(simulationWrites().length - before).toBe(2);
-    expect(writer.attempted() + writer.coalesced()).toBe(30);
-    expect(trainer.gradeOnTheTrainer()).toBeCloseTo(30, 6);
+    expect(writer.attempted() + writer.coalesced()).toBe(25);
+    expect(trainer.gradeOnTheTrainer()).toBeCloseTo(25, 6);
   });
 
   it('is bounded even when the machine refuses everything it is sent', async () => {

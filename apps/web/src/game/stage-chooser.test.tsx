@@ -21,6 +21,7 @@ import {
   degreesLongitude,
   geographicPosition,
   gradePercent,
+  MAX_SIMULATED_GRADE_PERCENT,
   routeProfile,
   type RoutePoint,
 } from '@onyourleft/domain';
@@ -53,8 +54,10 @@ import {
   type DeliveryCourse,
   LAP_RACE_CHOICE_TEXT,
   LOADOUT_HELP,
+  routeFacts,
   RoutePicker,
   steepestClimbPercent,
+  TRAINER_HOLDS_AT_THE_CEILING,
   type RidableRoute,
 } from './StageChooser';
 import { windChoice } from './wind-choice';
@@ -435,6 +438,31 @@ describe('#1011 — tiles, the loadout behind an ⓘ, and the realistic world in
       grades: falling.profile.grades.map((grade) => gradePercent(-Math.abs(grade) - 3)),
     };
     expect(steepestClimbPercent(descent)).toBe(0);
+  });
+
+  it('says before the ride when a route is steeper anywhere than the trainer is sent — 2026-12-15', () => {
+    const [low] = ROUTES as [RidableRoute, RidableRoute];
+    const plain = routeFacts(low.profile, 'metric');
+    // Non-vacuity: the fixture is within the ceiling, and says nothing more.
+    expect(Math.max(...low.profile.grades.map((grade) => Math.abs(grade)))).toBeLessThanOrEqual(
+      MAX_SIMULATED_GRADE_PERCENT,
+    );
+    expect(plain).not.toContain(TRAINER_HOLDS_AT_THE_CEILING);
+    const withGrade = (grade: number) => ({
+      ...low.profile,
+      grades: low.profile.grades.map((each, index) => (index === 3 ? gradePercent(grade) : each)),
+    });
+    // A wall up, or one down, past the ceiling: the tile says the trainer holds there.
+    for (const grade of [MAX_SIMULATED_GRADE_PERCENT + 1, -MAX_SIMULATED_GRADE_PERCENT - 1]) {
+      expect(routeFacts(withGrade(grade), 'metric')).toBe(
+        `${plain.replace(/steepest \d+%/, `steepest ${String(steepestClimbPercent(withGrade(grade)))}%`)} · ${TRAINER_HOLDS_AT_THE_CEILING}`,
+      );
+    }
+    // At the ceiling itself, nothing is held back, and nothing is said.
+    expect(routeFacts(withGrade(MAX_SIMULATED_GRADE_PERCENT), 'metric')).not.toContain(
+      TRAINER_HOLDS_AT_THE_CEILING,
+    );
+    expect(TRAINER_HOLDS_AT_THE_CEILING).toBe('the trainer holds at 25%');
   });
 
   it('marks the chosen tile with a tick and a word, hidden from assistive technology', async () => {

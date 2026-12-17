@@ -7,6 +7,7 @@ import {
   TWENTY_MINUTE_TEST,
   type ThresholdTestKind,
   type Watts,
+  THRESHOLD_POWER_MAXIMUM,
 } from '@onyourleft/domain';
 
 import { setThresholdPower } from '../analysis/set-threshold-power';
@@ -141,6 +142,11 @@ export const THRESHOLD_OFFER_TEXT = {
     'Your threshold could not be saved on this device, so it is as it was. You can set it on ' +
     'the Analysis screen.',
   noStore: 'This browser has no local store, so the estimate cannot be set from here.',
+  /** An estimate above the threshold maximum: shown, never offered to set. */
+  tooHigh: (power: Watts): string =>
+    `${String(power)} W is above the ${String(THRESHOLD_POWER_MAXIMUM)} W this app accepts as a ` +
+    'threshold power, so it cannot be set. A power reading that spiked can do this; ' +
+    'you can set your threshold on the Analysis screen.',
 } as const;
 
 const TEMPLATES = { ramp: RAMP_TEST.template, 'twenty-minute': TWENTY_MINUTE_TEST.template };
@@ -264,6 +270,26 @@ export function ThresholdOffer({
       <p>{suggestionText(offer, shownCurrent)}</p>
       {answer !== undefined ? null : analysis === undefined ? (
         <p>{THRESHOLD_OFFER_TEXT.noStore}</p>
+      ) : power > THRESHOLD_POWER_MAXIMUM ? (
+        // Not offered: the store would refuse it (`setAthleteThresholds`), and
+        // a *Set* that can only fail says nothing about why. *Keep* remains,
+        // so the offer can still be answered and put away.
+        <>
+          <p data-oyl-threshold-too-high="">{THRESHOLD_OFFER_TEXT.tooHigh(power)}</p>
+          <p className="oyl-threshold-offer__answers">
+            <Button
+              variant={primary ? 'primary' : 'secondary'}
+              type="button"
+              onClick={() => {
+                setBefore(current);
+                setAnswer('kept');
+                onAnswered?.();
+              }}
+            >
+              {THRESHOLD_OFFER_TEXT.keep(current)}
+            </Button>
+          </p>
+        </>
       ) : (
         // The ruling of 2026-11-07 (f): the two answers the same width,
         // stacked on a phone, side by side where both fit (`theme.css`).

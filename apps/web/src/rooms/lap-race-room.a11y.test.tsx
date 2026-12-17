@@ -10,8 +10,12 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { gradePercent, MAX_SIMULATED_GRADE_PERCENT, type RouteProfile } from '@onyourleft/domain';
+import { DEFAULT_UNIT_SYSTEM } from '@onyourleft/store';
+
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { circuitRoute } from '../game/route-fixtures-testing';
+import { routeFacts, TRAINER_HOLDS_AT_THE_CEILING } from '../game/StageChooser';
 import type { EnteredRoom, RoomsPort } from '../net/rooms-port';
 import { mount, settle, type Mounted } from '../testing/mount';
 import { RaceResult } from './RaceResult';
@@ -175,6 +179,36 @@ describe('a private lap race on the room panel — #1912', () => {
     );
     expect(document.body.textContent).toContain(ROOM_LAP_RACE_TEXT.entered(3, true));
     expect(document.body.textContent).toContain('watts per kilogram live');
+  });
+
+  it('tells a joiner the room route’s facts, and when the trainer holds at its ceiling — 2026-12-15', async () => {
+    const entered = (profile: RouteProfile): EnteredRoom => ({
+      roomId: 'room-facts',
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: false,
+      madeIt: false,
+      profile,
+      routeSha256: 'b'.repeat(64),
+    });
+    const facts = (): string =>
+      document.querySelector('[data-oyl-room-route-facts]')?.textContent ?? '';
+
+    await shown(panel({ entered: entered(OUT_AND_BACK.profile) }));
+    expect(facts()).toBe(routeFacts(OUT_AND_BACK.profile, DEFAULT_UNIT_SYSTEM));
+    expect(facts()).toContain('steepest');
+    expect(facts()).not.toContain(TRAINER_HOLDS_AT_THE_CEILING);
+    mounted?.unmount();
+
+    // The same route with one sample past the ceiling: the joiner is told.
+    const steep: RouteProfile = {
+      ...OUT_AND_BACK.profile,
+      grades: OUT_AND_BACK.profile.grades.map((grade, index) =>
+        index === 3 ? gradePercent(MAX_SIMULATED_GRADE_PERCENT + 5) : grade,
+      ),
+    };
+    await shown(panel({ entered: entered(steep) }));
+    expect(facts()).toContain(TRAINER_HOLDS_AT_THE_CEILING);
   });
 
   it('shows a flagged rider’s flag in a lap race’s finish order, as the instance publishes it', async () => {

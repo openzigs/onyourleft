@@ -776,7 +776,7 @@ The device is an **actuator** as well as a sensor, so its own advertised limits 
 their own:
 
 1. **This client's ceiling.** `MAX_PLAUSIBLE_TARGET_POWER_WATTS` (2 000 W) and
-   `MAX_PLAUSIBLE_GRADE_PERCENT` (±40 %). `decodeSupportedPowerRange` **refuses a device that
+   `MAX_PLAUSIBLE_GRADE_PERCENT` (±25 % since 2026-12-15, the course ceiling). `decodeSupportedPowerRange` **refuses a device that
    advertises a maximum above the first**, so a hostile trainer cannot define its own ceiling.
 2. **The device's advertised range**, read from Supported Power Range `0x2AD8` — three fields, not
    two, the third being the minimum increment. A range whose increment is zero is refused, because

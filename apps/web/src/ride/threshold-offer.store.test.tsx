@@ -59,6 +59,7 @@ import { NO_ESTIMATE_HEADING } from '../workouts/threshold-test-result';
 import { createRideController, type RideController, type WorkoutChoices } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
+import { START } from './WorkoutPanel';
 
 const THRESHOLD_NOW = 230;
 
@@ -397,7 +398,13 @@ describe('a workout over an unanswered estimate — #3626', () => {
         query={WORKOUT_ADDRESS}
       />,
     );
-    await untilSettled(() => said().includes(RIDE_IT));
+    // A row's *Ride* over a saved card, or (D4, #3836) the ready-to-ride
+    // card's line once the screen is idle.
+    await untilSettled(() =>
+      queryAll(document, 'button').some(
+        (each) => each.textContent === RIDE_IT || each.textContent === START,
+      ),
+    );
   }
 
   async function pressRide(controller: RideController): Promise<void> {
@@ -547,19 +554,22 @@ describe('a workout over an unanswered estimate — #3626', () => {
     expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
   });
 
-  it('Not now hands focus to the recovery offer’s heading where that is on the screen — #3626’s re-review', async () => {
+  it('Not now mid-ride hands focus to the Trainer heading: the rides still on this device are not offered mid-ride — #3626’s re-review, D4 (#3837)', async () => {
     const controller = await rideBuiltIn('ramp-test', 480 + 600);
-    // An older ride left on this device, offered back once the new ride starts.
+    // An older ride left on this device. Until D4 it was offered back beside
+    // the new ride, and *Not now* handed focus to its heading.
     await seedRecording(harness, ATHLETE_A, { state: 'stopped' });
     await workoutScreen(controller);
     await pressRide(controller);
-    await untilSettled(() => said().includes('Rides still on this device'));
+    await untilSettled(() => controller.getSnapshot().recoverable.length > 0);
+    // D4, #3837: never mid-ride.
+    expect(said()).not.toContain('Rides still on this device');
     await activateWithKeyboard(
       buttonSaying(`${THRESHOLD_OFFER_TEXT.notNow}: ${THRESHOLD_OFFER_TEXT.heading}`),
     );
     await settle();
     expect(offerShown()).toBe(false);
-    expect(document.activeElement?.textContent).toBe('Rides still on this device');
+    expect(document.activeElement?.textContent).toBe('Trainer');
     controller.dispose();
   });
 });

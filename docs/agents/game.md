@@ -2242,7 +2242,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         banks, surface, deck, abutments and approaches lie
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
-                        its water lines' alone, as before
+                        its water lines' alone, as before.
+                        Since PR #4428 a parapet and its coping run on to
+                        meet the next piece's round the OUTSIDE of a bend
+                        (`deckPieces`, `joinReach`): square-ended boxes
+                        left the outer wall open in a wedge at each join.
+                        No box more; a deck's two ends stay square
     src/game/mapped-spans.ts
                         the mapped bridges and tunnels an open-world ride is
                         on (#3105): the stretches of the view along a street
@@ -2277,6 +2282,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the map's swimming pools and fountains (#2974), round
                         the camera, as lighter water and a stone coping in the
                         water's one mesh, marked by shore weight; no draw call
+                        added. Since #4357 each is laid on the ground the frame
+                        draws under its WHOLE footprint (`poolProbes`: its
+                        outline, its coping's outer edge and across its water),
+                        the outline read every frame and the rest when that
+                        moves or on the pool's turn of eight; none is drawn
+                        standing more than 3 m over that ground
+                        (`mapped-pools-footprint.test.ts`)
     src/game/settlements.ts
                         places, not houses (#460) — villages and farmsteads on
                         level, low, dry stretches of the route, each building
@@ -2579,8 +2591,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         at ANY speed; the cost is that a car's speed is a share
                         of the rider's. Rates by the ridden road's setting
                         (`trafficSettingAt`, off the mapped way it runs along):
-                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
-                        a town, 5 on a major road. ⚠️ **One rule for the
+                        none on a path or cycleway, 1 a km on a lane (#4368,
+                        twice #3283's 0.5), 2.5 in a town, 5 on a major road.
+                        ⚠️ **One rule for the
                         oncoming half**: a car is dropped where an oncoming
                         cyclist or an earlier cell's car would come within the
                         gap along the road, or where the rider's own line comes

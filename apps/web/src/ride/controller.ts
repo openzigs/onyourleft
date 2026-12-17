@@ -95,6 +95,7 @@ import {
   type WorkoutRescue,
   type WorkoutSegment,
   STOPPED_CADENCE,
+  usableThresholdPower,
 } from '@onyourleft/domain';
 import {
   deviceProvides,
@@ -127,6 +128,7 @@ import type {
   RecordingSessionId,
   RideFacts,
   RoomRaceFact,
+  RouteId,
   WorkoutRecord,
 } from '@onyourleft/store';
 
@@ -199,6 +201,7 @@ import {
   FLAT_ROAD,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
+  THRESHOLD_NOT_RIDDEN,
   type WorkoutRelease,
   type WorkoutSession,
   type WorkoutSessionState,
@@ -1648,6 +1651,15 @@ export interface RideController {
    */
   noteGroupRide(fact: GroupRideFact): void;
   /**
+   * The game is riding this route — #4351, ADR 0112 D-8.2: a saved route's
+   * id, or a built-in circuit's, level's or preset's. Told on every frame of
+   * a game ride on one, so a recording started part-way through the ride is
+   * linked too; the newest replaces the last, and the saved ride carries it as
+   * `ActivityRecord.routeId`, where `listRouteAttempts` finds it. Ignored
+   * unless a ride is recording or paused. Decides no write to the trainer.
+   */
+  noteRoute(route: RouteId): void;
+  /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
    * marked here on the recorder's own clock, kept by the recorder (and so in
@@ -2034,6 +2046,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let soloDraft = NO_SOLO_DRAFT;
   /** The group ride of the ride being recorded — #3303. @see RideController.noteGroupRide */
   let groupRide: GroupRideFact | undefined;
+  /** The route the game rode in the ride being recorded — #4351. @see RideController.noteRoute */
+  let gameRoute: RouteId | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -2829,6 +2843,16 @@ export function createRideController(options: RideControllerOptions): RideContro
     // #758 (#655's nit): the answer describes the writer just closed. Kept, it
     // came back on the next rescue whose pending target was the same number.
     held = undefined;
+  };
+
+  /** Refuse, and say so, a threshold no workout is ridden against. */
+  const refusesThreshold = (thresholdPower: Watts): boolean => {
+    if (usableThresholdPower(thresholdPower) !== undefined) {
+      return false;
+    }
+    refusal = THRESHOLD_NOT_RIDDEN;
+    changed();
+    return true;
   };
 
   /** The hand-set target's writer over this control, built on first use. */
@@ -3988,6 +4012,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     draft?: Pick<RideFacts, 'drafted' | 'draftSpans'>,
     pacerModel?: PacerModelFact,
     group?: GroupRideFact,
+    route?: RouteId,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -4029,6 +4054,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(pacerModel === undefined ? {} : { pacerModel }),
       // #3303: and of its group ride. A recovered ride passes none.
       ...(group === undefined ? {} : { groupRide: group }),
+      // #4351: and the route the game rode. A recovered ride passes none.
+      ...(route === undefined ? {} : { routeId: route }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -4122,6 +4149,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraftFacts(soloDraft, current.session.timeline),
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
+      gameRoute,
     );
     // #2307: a test's estimate, from the blocks and power this save writes —
     // since #3834 by the read the ride's page makes, from the fact the ride
@@ -5456,6 +5484,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       groupRide = fact;
     },
 
+    noteRoute(route: RouteId): void {
+      // #4351. A phase check, as `noteGroupRide` has.
+      if (phase !== 'recording' && phase !== 'paused') return;
+      gameRoute = route;
+    },
+
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
       // #1318: whether a course is under the ride, followed with or without a
       // recording: the game ride has left the line and not yet ended or
@@ -5745,6 +5779,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraft = NO_SOLO_DRAFT;
       // #3303: and the group ride of that ride.
       groupRide = undefined;
+      // #4351: and the route it rode.
+      gameRoute = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;
@@ -5899,6 +5935,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       heartRateHold?: HeartRateHoldContext,
       choices?: WorkoutChoices,
     ): boolean {
+      // A threshold this app does not ride against starts nothing and writes
+      // nothing: every target would be a share of it, and the per-ride
+      // ceiling follows it (`usableThresholdPower`, `session.ts`).
+      if (refusesThreshold(thresholdPower)) {
+        return false;
+      }
       const paired = trainerEntry();
       const connection = paired?.trainer;
       const client = connection?.control;
@@ -6047,6 +6089,10 @@ export function createRideController(options: RideControllerOptions): RideContro
         lastTickAt: undefined,
       };
       workout = started;
+      // An earlier refused start's sentence no longer describes the ride.
+      if (refusal === THRESHOLD_NOT_RIDDEN) {
+        refusal = undefined;
+      }
       // #2307: a threshold test, to estimate from once the ride is saved.
       if (test !== undefined) {
         testInRide = { test, workout: started };
@@ -6091,6 +6137,10 @@ export function createRideController(options: RideControllerOptions): RideContro
     ): Promise<boolean> {
       // A second press while the first is still being answered asks nothing.
       if (workoutPressAnswering) {
+        return false;
+      }
+      // Before control is asked for or a recording begun: nothing at all.
+      if (refusesThreshold(thresholdPower)) {
         return false;
       }
       const client = control();
