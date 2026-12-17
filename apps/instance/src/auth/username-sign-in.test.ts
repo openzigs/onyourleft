@@ -831,6 +831,61 @@ describe('a recovery or billing mail asked for by an address or a name, counted 
     const billed = await billingFrom(w, { address: ADDRESS }, STRANGER);
     expect(billed.status, JSON.stringify(billed.body)).toBe(204);
   });
+
+  it('counts a billing mail apart from a recovery mail for the same address across every requester, each way', async () => {
+    // The address's recovery allowance spent from as many requesters, then a
+    // billing mail for it from one more: it is still mailed.
+    const recoveredFirst = await start({ tlsEndsOnBox: true });
+    await anna(recoveredFirst);
+    for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+      expect((await recoveryFrom(recoveredFirst, ADDRESS, `192.0.2.${i + 1}`)).status).toBe(204);
+    }
+    expect(codeIn(await recoveryFrom(recoveredFirst, ADDRESS, RIDER))).toBe('rate_limited');
+    const billed = await billingFrom(recoveredFirst, { address: ADDRESS }, RIDER);
+    expect(billed.status, JSON.stringify(billed.body)).toBe(204);
+    await recoveredFirst.identity.mailSettled();
+    expect(recoveredFirst.mail).toHaveLength(emailRecoveryPerAddress.limit + 1);
+
+    // And the reverse: the billing allowance spent, then a recovery mail.
+    const billedFirst = await start({ tlsEndsOnBox: true });
+    await anna(billedFirst);
+    for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+      expect(
+        (await billingFrom(billedFirst, { address: ADDRESS }, `192.0.2.${i + 1}`)).status,
+      ).toBe(204);
+    }
+    expect(codeIn(await billingFrom(billedFirst, { address: ADDRESS }, RIDER))).toBe(
+      'rate_limited',
+    );
+    const recovered = await recoveryFrom(billedFirst, ADDRESS, RIDER);
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(204);
+    await billedFirst.identity.mailSettled();
+    expect(billedFirst.mail).toHaveLength(emailRecoveryPerAddress.limit + 1);
+  });
+
+  describe.each([
+    ['a recovery mail', (w: IdentityInstance, client: string) => recoveryFrom(w, ADDRESS, client)],
+    [
+      'a billing mail',
+      (w: IdentityInstance, client: string) => billingFrom(w, { address: ADDRESS }, client),
+    ],
+  ] as const)('%s from IPv6 client addresses', (_, ask) => {
+    it('counts two client addresses in one /64 as one requester, and one in another /64 apart', async () => {
+      const w = await start({ tlsEndsOnBox: true });
+      await anna(w);
+      // Alternating between two addresses of one /64 spends one allowance.
+      const sameRange = ['2001:db8:1:2::a', '2001:db8:1:2:ffff::b'];
+      for (let i = 0; i < emailRecoveryPerRequester.limit; i += 1) {
+        expect((await ask(w, sameRange[i % 2]!)).status).toBe(204);
+      }
+      expect(codeIn(await ask(w, sameRange[0]!))).toBe('rate_limited');
+      expect(codeIn(await ask(w, sameRange[1]!))).toBe('rate_limited');
+      // A client in the next /64 is another requester, with its own.
+      expect((await ask(w, '2001:db8:1:3::a')).status).toBe(204);
+      await w.identity.mailSettled();
+      expect(w.mail).toHaveLength(emailRecoveryPerRequester.limit + 1);
+    });
+  });
 });
 
 describe('a mail’s link (#3509, ADR 0105 D-2.3)', () => {

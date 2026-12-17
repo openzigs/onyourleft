@@ -1205,6 +1205,9 @@ the client address's own limits refuse counts against neither, and one the three
 against the ten; one the ten refuse still spends one of the three. A stranger who knows a rider's
 address spends their own three and not the rider's, though enough client addresses still spend the
 ten. The answer is the same whether or not the address or name is held.
+It tells requesters apart only where the instance can tell client addresses apart: behind a proxy
+with no client-address header configured, every request shares one requester's three (see
+[Behind a proxy or a tunnel](moderation.md#behind-a-proxy-or-a-tunnel)).
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
 account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
