@@ -801,8 +801,14 @@ export interface TrainerControl {
    * writes one flat road straight from ERG. The rate is bound
    * one level up, where the clock and the grade on the wire are: every grade
    * a ride writes leaves `apps/web/src/game/gradient.ts` §`send`, walked by
-   * `@onyourleft/domain` §`limitGradeChange`, and `check:wiring` holds the
-   * seam so that no other production module reaches this method unseen.
+   * `@onyourleft/domain` §`limitGradeChange`, with two exceptions. One is
+   * `rideFlat`. The other is the release at a ride's end
+   * (`apps/web/src/ride/controller.ts` §`beginRelease`, #4424): one flat road
+   * from whatever grade was last written, then the Stop queued straight
+   * behind it, because walking down from 25 % at 2 % a second would hold the
+   * Stop back about twelve seconds. A flat road is also what the next ride's
+   * first walked write starts from. `check:wiring` holds the seam so that no
+   * other production module reaches this method unseen.
    *
    * `options` as for {@link setTargetPower}.
    */
