@@ -4,8 +4,8 @@
 /**
  * What the segment's board says when the instance holds the segment already
  * from a rider hidden from this one (#4448): not "Published", which the next
- * read would contradict, but that nothing was published and why — naming
- * nobody. `instance/leaderboard-port.test.ts` reads the outcome as `hidden`
+ * read would contradict, but that this name and path could not be published,
+ * with no reason given and naming nobody (maintainer decision 2026-12-17). `instance/leaderboard-port.test.ts` reads the outcome as `hidden`
  * through the real instance; this reads what the rendered board says of it.
  */
 
@@ -84,10 +84,14 @@ async function publish(): Promise<void> {
 const said = (): string => document.querySelector('[role="status"]')?.textContent ?? '';
 
 describe('publishing a segment the instance holds already (#4448)', () => {
-  it('says nothing was published and why, naming nobody', async () => {
+  it('says this name and path could not be published, giving no reason and naming nobody', async () => {
     mounted = await mount(<InstanceBoard port={port('hidden')} segment={SEGMENT} efforts={[]} />);
     await publish();
     expect(said()).toContain(publishedByAnotherSentence('rides.example.org'));
+    expect(said()).toContain(
+      'rides.example.org could not publish this segment under this exact name and path.',
+    );
+    expect(said()).not.toMatch(/another rider|hidden|already has/i);
     expect(said()).not.toContain('Published on');
   });
 
