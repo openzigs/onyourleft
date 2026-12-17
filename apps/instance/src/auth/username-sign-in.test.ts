@@ -634,6 +634,9 @@ describe('a recovery or billing mail asked for by an address or a name, counted 
 
   it('the allowance is larger for the account than for one requester', () => {
     expect(emailRecoveryPerAddress.limit).toBeGreaterThan(emailRecoveryPerRequester.limit);
+    // As chosen (maintainer decision 2026-12-17) and as the operator doc and
+    // ADR 0047's amendment say: two requesters' worth, 6 and 3.
+    expect(emailRecoveryPerAddress.limit).toBe(2 * emailRecoveryPerRequester.limit);
     expect(emailRecoveryPerAddress.windowMs).toBe(emailRecoveryPerRequester.windowMs);
   });
 
