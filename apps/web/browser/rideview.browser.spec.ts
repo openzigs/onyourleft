@@ -4428,3 +4428,168 @@ test.describe('a threshold test’s cue line — #3685', () => {
     });
   }
 });
+
+/**
+ * #3659 — the target gauge (`workout/TargetBand.tsx`), redrawn to read at a
+ * glance: a bar at least 48 px tall whose band is a third of it, five
+ * numbers under it (the ends, the band's edges, the target) that never
+ * overlap, and a power past an end pinned to it with an arrowhead.
+ *
+ * Measured at the three sizes the issue's audit used — the owner's tablet in
+ * the shell, an upright phone, and the phone at twice the text size — and at
+ * the tablet at twice the text size, where the band's edge numbers are the
+ * first to go (the container query in `theme.css`). The fold is
+ * §"#3658"'s case: the gauge is after *End workout*, so it cannot move it.
+ */
+interface GaugeSeen {
+  readonly bar: Box;
+  readonly band: Box;
+  readonly card: { readonly spill: number };
+  readonly labels: readonly { readonly kind: string; readonly text: string; readonly box: Box }[];
+  readonly power: { readonly box: Box; readonly beyond: string | null } | undefined;
+  readonly way: string | null;
+  readonly endBottom: number;
+}
+
+async function gaugeOf(page: Page): Promise<GaugeSeen> {
+  return page.evaluate(() => {
+    const box = (element: Element): Box => {
+      const rect = element.getBoundingClientRect();
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+    const card = document.querySelector('[data-oyl-target-band]');
+    const bar = card?.querySelector('.oyl-target-band__gauge');
+    const band = card?.querySelector('.oyl-target-band__band');
+    if (!card || !bar || !band) throw new Error('no target gauge on the Ride screen');
+    const power = card.querySelector('[data-oyl-mark="power"]');
+    const end = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent?.includes('End workout') === true,
+    );
+    return {
+      bar: box(bar),
+      band: box(band),
+      card: { spill: card.scrollWidth - card.clientWidth },
+      labels: [...card.querySelectorAll('.oyl-target-band__label')]
+        .filter((each) => getComputedStyle(each).display !== 'none')
+        .map((each) => ({
+          kind: each.getAttribute('data-oyl-label') ?? '',
+          text: each.textContent ?? '',
+          box: box(each),
+        })),
+      power:
+        power === null
+          ? undefined
+          : { box: box(power), beyond: power.getAttribute('data-oyl-beyond') },
+      way: card.querySelector('.oyl-target-band__way')?.getAttribute('data-oyl-way') ?? null,
+      endBottom: end === undefined ? Number.NaN : end.getBoundingClientRect().bottom,
+    };
+  });
+}
+
+/** Every pair of labels whose boxes overlap, as sentences. Empty is a pass. */
+function overlappingLabels(labels: GaugeSeen['labels']): string[] {
+  const found: string[] = [];
+  labels.forEach((one, index) => {
+    for (const other of labels.slice(index + 1)) {
+      const apart =
+        one.box.right <= other.box.left + SUBPIXEL_TOLERANCE / 2 ||
+        other.box.right <= one.box.left + SUBPIXEL_TOLERANCE / 2;
+      if (!apart) found.push(`"${one.text}" overlaps "${other.text}"`);
+    }
+  });
+  return found;
+}
+
+test(`#3659 — the gauge's band is at least a quarter of a bar at least 48 px tall, under End workout — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}, testInfo) => {
+  await open(page, TABLET_IN_THE_SHELL, '?workout=stepped');
+  const seen = await gaugeOf(page);
+  const share = seen.band.width / seen.bar.width;
+  const note =
+    `bar ${seen.bar.width.toFixed(1)} × ${seen.bar.height.toFixed(1)} px, band ` +
+    `${seen.band.width.toFixed(1)} px (${(share * 100).toFixed(1)} %); labels ` +
+    seen.labels.map((each) => `${each.kind} ${each.text}`).join(', ');
+  testInfo.annotations.push({ type: '#3659 gauge', description: note });
+  console.log(`#3659 — ${TABLET_IN_THE_SHELL.name} — ${note}`);
+  expect(share, note).toBeGreaterThanOrEqual(0.25);
+  expect(seen.bar.height, note).toBeGreaterThanOrEqual(48 - SUBPIXEL_TOLERANCE);
+  // All five numbers fit at the tablet's ordinary text size.
+  expect(seen.labels.map((each) => each.kind)).toEqual(['end', 'edge', 'target', 'edge', 'end']);
+  expect(seen.labels.map((each) => each.text)).toEqual(['224', '250', '263', '276', '302']);
+  expect(overlappingLabels(seen.labels)).toEqual([]);
+  // The gauge is after End workout, so it cannot push it under the fold.
+  expect(seen.bar.top).toBeGreaterThan(seen.endBottom);
+});
+
+for (const [viewport, scale] of [
+  [TABLET_IN_THE_SHELL, 1],
+  [TABLET_IN_THE_SHELL, 2],
+  [PHONE_390, 1],
+  [PHONE_390, 2],
+] as const) {
+  test(`#3659 — the gauge's numbers never overlap and nothing spills, at ${String(scale * 100)} % text — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, '?workout=stepped');
+    if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await gaugeOf(page);
+    const note =
+      `bar ${seen.bar.width.toFixed(1)} × ${seen.bar.height.toFixed(1)} px; labels ` +
+      seen.labels
+        .map((each) => `${each.text} ${each.box.left.toFixed(0)}–${each.box.right.toFixed(0)}`)
+        .join(', ') +
+      `; card spill ${String(seen.card.spill)} px`;
+    testInfo.annotations.push({
+      type: `#3659 gauge at ${String(scale * 100)} %`,
+      description: note,
+    });
+    console.log(`#3659 — ${viewport.name} at ${String(scale * 100)} % — ${note}`);
+    expect(overlappingLabels(seen.labels), note).toEqual([]);
+    // The ends and the target are always there; the band's edges may go.
+    expect(
+      seen.labels.filter((each) => each.kind !== 'edge').map((each) => each.text),
+      note,
+    ).toEqual(['224', '263', '302']);
+    for (const each of seen.labels) {
+      expect(each.box.left, note).toBeGreaterThanOrEqual(seen.bar.left - SUBPIXEL_TOLERANCE);
+      expect(each.box.right, note).toBeLessThanOrEqual(seen.bar.right + SUBPIXEL_TOLERANCE);
+    }
+    expect(seen.card.spill, note).toBeLessThanOrEqual(0);
+    // The bar grows with the text (min-block-size in rem), never fixed in px.
+    expect(seen.bar.height, note).toBeGreaterThanOrEqual(48 * scale - SUBPIXEL_TOLERANCE);
+  });
+}
+
+test(`#3659 — a power past either end of the bar is pinned to it, and under, in and over each draw their own shape — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}) => {
+  const at = async (power: number): Promise<GaugeSeen> => {
+    await open(page, TABLET_IN_THE_SHELL, `?workout=stepped&power=${String(power)}`);
+    return gaugeOf(page);
+  };
+  const over = await at(Math.round(263 * 1.4));
+  expect(over.power?.beyond).toBe('over');
+  expect(
+    Math.abs((over.power?.box.left ?? 0) + (over.power?.box.width ?? 0) / 2 - over.bar.right),
+  ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+  expect(over.way).toBe('down');
+  const under = await at(100);
+  expect(under.power?.beyond).toBe('under');
+  expect(
+    Math.abs((under.power?.box.left ?? 0) + (under.power?.box.width ?? 0) / 2 - under.bar.left),
+  ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+  expect(under.way).toBe('up');
+  const inside = await at(263);
+  expect(inside.power?.beyond).toBeNull();
+  expect(inside.way).toBe('hold');
+  // The power bar is 10 px wide.
+  expect(inside.power?.box.width).toBeCloseTo(10, 0);
+});
