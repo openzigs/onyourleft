@@ -2579,8 +2579,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         at ANY speed; the cost is that a car's speed is a share
                         of the rider's. Rates by the ridden road's setting
                         (`trafficSettingAt`, off the mapped way it runs along):
-                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
-                        a town, 5 on a major road. ⚠️ **One rule for the
+                        none on a path or cycleway, 1 a km on a lane (#4368,
+                        twice #3283's 0.5), 2.5 in a town, 5 on a major road.
+                        ⚠️ **One rule for the
                         oncoming half**: a car is dropped where an oncoming
                         cyclist or an earlier cell's car would come within the
                         gap along the road, or where the rider's own line comes

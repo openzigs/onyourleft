@@ -80,11 +80,15 @@ export const CYCLIST_CELL_METRES = 250;
 
 /**
  * The chance a cell holds an encounter: **0.35** on a town's road (a mapped
- * village, town or city centre, or a procedural village), **0.08** in open
- * country — about 1.4 a kilometre in a town and one every 3 km outside,
+ * village, town or city centre, or a procedural village), **0.16** in open
+ * country — about 1.4 a kilometre in a town and one every 1.5 km outside,
  * which is the issue's "a few per ride, more on town roads".
+ *
+ * The country rate is twice #2722's 0.08 by the owner's ruling of 2026-12-14
+ * (#4368): "double how often scenery cyclists and oncoming cars appear on
+ * country roads. Towns and main roads stay as they are."
  */
-export const CYCLISTS_PER_CELL = { town: 0.35, country: 0.08 } as const;
+export const CYCLISTS_PER_CELL = { town: 0.35, country: 0.16 } as const;
 
 /** The share of encounters of each kind: half come the other way, and a faster rider is the rarest. */
 export const KIND_SHARE: Readonly<Record<CyclistKind, number>> = {
