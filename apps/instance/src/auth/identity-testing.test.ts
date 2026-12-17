@@ -70,4 +70,15 @@ describe('a world’s database — #3943', () => {
       expect(devices.status).toBe(200);
     }
   });
+
+  it('is the same store unsynced (#4485): migrated here when asked, and what it writes a fresh read sees', async () => {
+    const world = await worldAtWorldStart({ unsynced: true, migrateHere: true });
+    expect(stamps(await world.databaseBytes()).has(WORLD_START)).toBe(true);
+    const session = await world.signIn(await testDevice());
+    expect(session.status).toBe(200);
+    const athleteId = session.body.athleteId as string;
+    expect(await world.freshRead((store) => store.getAthlete(athleteId))).toMatchObject({
+      id: athleteId,
+    });
+  });
 });
