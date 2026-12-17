@@ -1278,7 +1278,7 @@ which mails a recovery code to each established address of that account and answ
 or not the name exists. Those requests are limited to three an hour from one client address for one
 name, and ten an hour for the name from every address together (#4190). A request the client address's
 own limits refuse counts against neither, and one the three refuse is not counted against the ten; one
-the ten refuse still spends one of the three (#4210). A stranger who knows the name spends their own
+the ten refuse still spends one of the three (#4288). A stranger who knows the name spends their own
 three and not the rider's, though enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
