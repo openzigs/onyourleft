@@ -39,7 +39,7 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  * {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
  * which the owner approved on 2026-12-12 (#4308), and {@link SYNC_STORAGE_FULL_TEXT}
  * and {@link SYNC_RIDE_LIMIT_TEXT}, which the owner approved on 2026-12-12 (#4324).
- * {@link SYNC_ZONE_SWEEP_FAILED_TEXT} (#4472) is pending owner approval of its revision.
+ * The owner approved {@link SYNC_ZONE_SWEEP_FAILED_TEXT} on 2026-12-16 (#4472).
  */
 
 /** The panel's heading. */
@@ -152,7 +152,7 @@ export function syncFailureNotice(
  * zone may cover. Said where the sync's own state is. It names no control to
  * take it off by hand: the segment page offers one only for a segment this
  * device holds a record for, and the sweep also reaches segments it holds none
- * for. This revision is pending owner approval.
+ * for. Owner-approved 2026-12-16 (#4472).
  */
 export const SYNC_ZONE_SWEEP_FAILED_TEXT =
   'Something one of your privacy zones may cover could not be taken off your instance, or could ' +
