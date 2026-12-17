@@ -61,7 +61,12 @@
  * over {@link SIDE_ROAD_RAMP_METRES} rather than dropping the verge's 0.25 m at
  * once, with a skirt down to the ground along that stretch; past it, it
  * follows the ground wherever the ground goes — never held level over ground
- * falling away (#1993). ⚠️ **It fades by narrowing and going under the
+ * falling away (#1993). ⚠️ **Since #4357 every frame lays it on the ground
+ * it DRAWS** (`nearby-streets.ts` §`layOnDrawnGround`), each vertex its share
+ * of that ground ({@link SideRoadLaying.shares}), not on the ground beside the
+ * nearest stretch of the whole route, which on a tight hairpin's stacked legs
+ * is another pass's; and the frame draws only the junctions on the road it
+ * draws ({@link sideRoadsAt}). ⚠️ **It fades by narrowing and going under the
  * ground**: over its last {@link SIDE_ROAD_FADE_METRES} it narrows to
  * {@link SIDE_ROAD_END_WIDTH_SHARE} of its width and sinks to
  * {@link SIDE_ROAD_SINK_METRES} below it, and the ground covers it —
@@ -303,9 +308,17 @@ export interface SideRoadMesh {
  * mesh its own `lifts` over the drawn ground under it, read again every frame
  * (`nearby-streets.ts` §`layOnDrawnGround`). `ground` is the drawn ground each
  * vertex was last laid on, `NaN` until one is drawn under it.
+ *
+ * #4357: a junction's arm meets the main road at the ROAD's height and comes
+ * down to the ground's over its ramp ({@link standingBesideRoad}), so it takes
+ * only a share of the drawn ground's height: each vertex stands at
+ * `lifts + shares × ground` — `shares` 0 on the carriageway, 1 past the ramp
+ * and through the fade, between across the ramp — and `lifts` holds the rest,
+ * the road's part included. Absent, every share is 1: a street on the ground.
  */
 export interface SideRoadLaying {
   readonly lifts: Float32Array;
+  readonly shares?: Float32Array;
   readonly ground: Float64Array;
 }
 
@@ -327,8 +340,9 @@ export interface SideRoad {
    * #4349: a side street on the ground — a nearby street, a way out of an
    * open-world junction — whose heights are read off the frame's ground and
    * not beside the nearest stretch of the route, which may be a pass the
-   * frame does not draw. Absent on a junction's stub, a deck and the track,
-   * which keep the heights they were built at.
+   * frame does not draw. Since #4357 a junction's arms too, each vertex its
+   * share of that ground ({@link SideRoadLaying.shares}). Absent on a deck
+   * and the track, which keep the heights they were built at.
    */
   readonly laid?: SideRoadLaying;
 }
@@ -1242,17 +1256,39 @@ export const SIDE_ROADS_PER_FRAME = 24;
  */
 export const SIDE_ROAD_FRAME_TRIANGLES = SIDE_ROADS_PER_FRAME * SIDE_ROAD_TRIANGLES_PER_ARM;
 
+/**
+ * How a vertex stands on the frame's ground — #4357: at `lift + share ×` the
+ * drawn ground under it. @see SideRoadLaying
+ */
+interface Standing {
+  readonly lift: number;
+  readonly share: number;
+}
+
 /** Triangles, growing. */
 class MeshBuilder {
   readonly positions: number[] = [];
   readonly colours: number[] = [];
   readonly across: number[] = [];
   readonly indices: number[] = [];
+  /** #4357: each vertex's {@link Standing}, as {@link SideRoadLaying} keeps it. */
+  readonly lifts: number[] = [];
+  readonly shares: number[] = [];
 
-  vertex(x: number, y: number, z: number, colour: readonly number[], across: number): number {
+  /** A vertex at `y`, laid each frame as `standing` says; one with none keeps `y`. */
+  vertex(
+    x: number,
+    y: number,
+    z: number,
+    colour: readonly number[],
+    across: number,
+    standing: Standing = { lift: y, share: 0 },
+  ): number {
     this.positions.push(x, y, z);
     this.colours.push(colour[0] as number, colour[1] as number, colour[2] as number);
     this.across.push(across);
+    this.lifts.push(standing.lift);
+    this.shares.push(standing.share);
     return this.positions.length / 3 - 1;
   }
 
@@ -1267,6 +1303,15 @@ class MeshBuilder {
       colours: Float32Array.from(this.colours),
       across: Float32Array.from(this.across),
       indices: Uint32Array.from(this.indices),
+    };
+  }
+
+  /** #4357: how each vertex is laid on the frame's ground, none laid yet. */
+  laying(): SideRoadLaying {
+    return {
+      lifts: Float32Array.from(this.lifts),
+      shares: Float32Array.from(this.shares),
+      ground: new Float64Array(this.lifts.length).fill(Number.NaN),
     };
   }
 }
@@ -1374,6 +1419,13 @@ export function standingBesideRoad(
  * anywhere along an arm. The ground is read with the ride's `land` mask, so
  * under mapped built-up land the side road stands on #1547's levelled ground,
  * as the mesh beneath it does.
+ *
+ * #4357: and `on`, the same height as a share of the ground's and the rest —
+ * `y` is `on.lift + on.share × ground` — so that each frame lays the arm on
+ * the ground it DRAWS (`nearby-streets.ts` §`layOnDrawnGround`) and not on
+ * `ground`, read beside the nearest stretch of the whole route, which may be
+ * another pass of it the frame does not draw: tens of metres off on a tight
+ * hairpin's stacked legs. The road's part stays: the mouth meets the road.
  */
 function heightAt(
   profile: RouteProfile,
@@ -1383,14 +1435,40 @@ function heightAt(
   z: number,
   out: number,
   land: LandClassMask,
-): { readonly y: number; readonly ground: number } {
+): { readonly y: number; readonly ground: number; readonly on: Standing } {
   const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 40);
-  if (near === undefined) return { y: SIDE_ROAD_LIFT_METRES, ground: 0 };
-  const { standing: blended, ground } = standingBesideRoad(profile, origin, seed, near, land);
+  if (near === undefined) {
+    return {
+      y: SIDE_ROAD_LIFT_METRES,
+      ground: 0,
+      on: { lift: SIDE_ROAD_LIFT_METRES, share: 0 },
+    };
+  }
+  const {
+    standing: blended,
+    ground,
+    share,
+  } = standingBesideRoad(profile, origin, seed, near, land);
   const standing = blended + SIDE_ROAD_LIFT_METRES;
   const sunk = ground - SIDE_ROAD_SINK_METRES;
-  const y = standing + (sunk - standing) * smooth(fadingAt(out));
-  return { y, ground };
+  const fade = smooth(fadingAt(out));
+  const y = standing + (sunk - standing) * fade;
+  // `blended` is `road × (1 − share) + ground × share`, and the fade blends
+  // the lifted blend to `ground` less the sink: the road's part, and the rest.
+  const roadPart = blended - ground * share;
+  return {
+    y,
+    ground,
+    on: {
+      lift: (roadPart + SIDE_ROAD_LIFT_METRES) * (1 - fade) - SIDE_ROAD_SINK_METRES * fade,
+      share: share * (1 - fade) + fade,
+    },
+  };
+}
+
+/** `on` raised by `by` metres. */
+function raised(on: Standing, by: number): Standing {
+  return { lift: on.lift + by, share: on.share };
 }
 
 /**
@@ -1489,10 +1567,10 @@ function armMesh(
     return [-RAIL_HALF_GAUGE_METRES, RAIL_HALF_GAUGE_METRES].flatMap((offset) => {
       const x = station.x + ax * offset;
       const z = station.z + az * offset;
-      const y = heightAt(profile, origin, seed, x, z, out, land).y;
+      const { y, on } = heightAt(profile, origin, seed, x, z, out, land);
       return [
-        mesh.vertex(x, y + RAIL_FOOT_METRES, z, RAIL_STEEL, 0),
-        mesh.vertex(x, y + head, z, RAIL_STEEL, 0),
+        mesh.vertex(x, y + RAIL_FOOT_METRES, z, RAIL_STEEL, 0, raised(on, RAIL_FOOT_METRES)),
+        mesh.vertex(x, y + head, z, RAIL_STEEL, 0, raised(on, head)),
       ];
     });
   };
@@ -1513,8 +1591,8 @@ function armMesh(
     const lh = heightAt(profile, origin, seed, lx, lz, out, land);
     const rh = heightAt(profile, origin, seed, rx, rz, out, land);
     return {
-      l: mesh.vertex(lx, lh.y, lz, surface, acrossAt(-halfHere)),
-      r: mesh.vertex(rx, rh.y, rz, surface, acrossAt(halfHere)),
+      l: mesh.vertex(lx, lh.y, lz, surface, acrossAt(-halfHere), lh.on),
+      r: mesh.vertex(rx, rh.y, rz, surface, acrossAt(halfHere), rh.on),
       out,
       station,
       rails: railsAt(station, out),
@@ -1533,15 +1611,16 @@ function armMesh(
     const centre = stationAt(arm.line, 0);
     const [ax, az] = acrossOf(first);
     const mouthRails = (rows[0] as Row).rails;
-    const road = heightAt(profile, origin, seed, centre.x, centre.z, 0, land).y;
+    const { y: road, on } = heightAt(profile, origin, seed, centre.x, centre.z, 0, land);
     const onRoad = [-RAIL_HALF_GAUGE_METRES, RAIL_HALF_GAUGE_METRES].flatMap((offset) => [
-      mesh.vertex(centre.x + ax * offset, road, centre.z + az * offset, RAIL_STEEL, 0),
+      mesh.vertex(centre.x + ax * offset, road, centre.z + az * offset, RAIL_STEEL, 0, on),
       mesh.vertex(
         centre.x + ax * offset,
         road + RAIL_ON_ROAD_METRES,
         centre.z + az * offset,
         RAIL_STEEL,
         0,
+        raised(on, RAIL_ON_ROAD_METRES),
       ),
     ]);
     for (const at of [0, 2]) {
@@ -1580,12 +1659,15 @@ function armMesh(
         const footB =
           heightAt(profile, origin, seed, p[tb * 3] as number, p[tb * 3 + 2] as number, b.out, land)
             .ground - SKIRT_FOOT_METRES;
+        // #4357: a skirt's foot is on the drawn ground, all of its height.
+        const foot: Standing = { lift: -SKIRT_FOOT_METRES, share: 1 };
         const fa = mesh.vertex(
           p[ta * 3] as number,
           footA,
           p[ta * 3 + 2] as number,
           surface,
           acrossAt(sign * half),
+          foot,
         );
         const fb = mesh.vertex(
           p[tb * 3] as number,
@@ -1593,6 +1675,7 @@ function armMesh(
           p[tb * 3 + 2] as number,
           surface,
           acrossAt(sign * half),
+          foot,
         );
         mesh.quad(ta, tb, fb, fa);
       }
@@ -1616,16 +1699,17 @@ function armMesh(
         [far.x + ax * to, far.z + az * to],
         [near.x + ax * to, near.z + az * to],
       ] as const;
-      const ids = corners.map(([x, z], index) =>
-        mesh.vertex(
+      const ids = corners.map(([x, z], index) => {
+        const { y, on } = heightAt(profile, origin, seed, x, z, regular + offset - mouth, land);
+        return mesh.vertex(
           x,
-          heightAt(profile, origin, seed, x, z, regular + offset - mouth, land).y +
-            PAINT_LIFT_METRES,
+          y + PAINT_LIFT_METRES,
           z,
           PAINT,
           index < 2 ? from : to,
-        ),
-      );
+          raised(on, PAINT_LIFT_METRES),
+        );
+      });
       mesh.quad(ids[0] as number, ids[1] as number, ids[2] as number, ids[3] as number);
     }
   }
@@ -1663,6 +1747,8 @@ function sideRoadOf(
     mesh: mesh.done(),
     segments: Float32Array.from(segments),
     halfWidths: Float32Array.from(halfWidths),
+    // #4357: laid on each frame's ground, its mouth on the road.
+    laid: mesh.laying(),
   };
   byJunction.set(junction, road);
   return road;
@@ -1690,12 +1776,22 @@ const villages = new WeakMap<RouteProfile, Map<number, Junction>>();
 
 /**
  * Every side road whose junction lies within the odometer span
- * `[fromMetres, toMetres)`, widened by {@link SIDE_ROAD_METRES} — the mapped
+ * `[fromMetres, toMetres)`, widened by {@link SIDE_ROAD_METRES} behind and by
+ * `ahead` ({@link SIDE_ROAD_METRES} unless told) in front — the mapped
  * ones from `mapped`, and a crossroads at every procedural village not on
  * mapped land (`settlements.ts` §`siteOnMappedLand`, the rule its houses
  * obey). Each once however many laps the span covers, the nearest
  * {@link SIDE_ROADS_PER_FRAME} arms' junctions to `riderMetres` and no more,
  * and the same objects every call.
+ *
+ * ⚠️ #4357: `scene.ts` widens the ridden road's span by nothing in front. A
+ * junction past the far end of the road a frame draws has no road of its own
+ * drawn under its mouth, and where the route passes close by again the
+ * ground drawn there is another pass's: its arm, laid on it, stood 34 m over
+ * it 55 m from the camera on `switchbacks()`, its mouth at its own road's
+ * height. Behind, the span is still widened: the arms of a junction the
+ * rider has just turned through stay drawn (#3133), and there, laid on the
+ * frame's ground, none was measured off it by more than its ramp.
  */
 export function sideRoadsAt(
   profile: RouteProfile,
@@ -1706,9 +1802,10 @@ export function sideRoadsAt(
   riderMetres: number,
   mapped: readonly Junction[] = [],
   land: LandClassMask = NO_LAND_CLASS,
+  ahead = SIDE_ROAD_METRES,
 ): readonly SideRoad[] {
   const from = fromMetres - SIDE_ROAD_METRES;
-  const to = toMetres + SIDE_ROAD_METRES;
+  const to = toMetres + ahead;
   const total: number = profile.totalDistance;
   const found: { junction: Junction; gap: number }[] = [];
   const consider = (junction: Junction): void => {

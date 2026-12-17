@@ -3116,7 +3116,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         #1626 the winter lights wind lamp posts, string eaves
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
-                        calls), its gate control the `facade-wreath` lever
+                        calls), its gate control the `facade-wreath` lever.
+                        ⚠️ **Since #4357 no street reaching past the far end
+                        of the drawn road onto another pass's ground**
+                        (§`onTheDrawnRoad`, a whole street, so `PavementBelt`
+                        still rebuilds only when the set changes): on stacked
+                        hairpin legs a piece stood 27 m over it in view
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard
@@ -3292,6 +3297,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         scatter item, structure and billboard in view is kept
                         off it (`clearOfSideRoads`), and a village's pavement
                         is broken at its crossroads with dropped kerbs.
+                        ⚠️ **Since #4357 laid on THIS FRAME's drawn ground**
+                        (`nearby-streets.ts` §`layOnDrawnGround`), each vertex
+                        its share of it (`SideRoadLaying.shares`: 0 on the
+                        carriageway, 1 past the ramp), so the mouth still meets
+                        the road; and no junction past the far end of the road
+                        the frame draws (`sideRoadsAt`'s `ahead` 0): on a tight
+                        hairpin's stacked legs an arm stood up to 81 m off the
+                        ground, its mouth 34 m over another pass's.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253
@@ -3372,8 +3385,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`routeGround`), which may be a pass the frame does
                         not draw: between the two legs of a doubled-back
                         descent a street stood up to 270 m off the ground. A
-                        way out (`way-roads.ts`) too; a deck, a stub and the
-                        track keep the heights they were built at. A parked
+                        way out (`way-roads.ts`) too, and since #4357 a
+                        junction's stub, by its share of the ground; a deck
+                        and the track keep the heights they were built at. A parked
                         car, a crossing car and a street name read
                         §`drawnStreetGround`, the same ground. A vertex with
                         no ground under it (past the ground's ends, over the
