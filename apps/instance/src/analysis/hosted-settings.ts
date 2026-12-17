@@ -133,9 +133,8 @@ export interface HostedSettings {
   /**
    * Record the caller's consent naming an endpoint: `{ endpoint }`, and
    * optionally `key`, the kind of key the app showed (#4250). A consent for
-   * another kind of key than the instance would record it as given to is not
-   * recorded: the answer is the settings as they stand, for the app to show
-   * the rider again.
+   * a kind of key the rider does not now read is not recorded: the answer is
+   * the settings as they stand, for the app to show the rider again.
    */
   recordConsent(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<HostedOutcome>;
   /** Withdraw the caller's consent. */
@@ -480,9 +479,9 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       // §`withdrawUnsharedConsents`). #4106: decided in the write's own
       // transaction, so no key stored or set between a check and the write
       // can leave a consent the shared key's that its use then refuses.
-      // #4250: and refused there, with nothing written, where it would be
-      // recorded as given to another kind of key than the app showed: the
-      // rider's own key removed on another device, say. The settings as they
+      // #4250: and refused there, with nothing written, where the rider does
+      // not now read a key of the kind the app showed: their own key removed
+      // on another device, say. The settings as they
       // stand are the answer, so the app shows the rider the key's words.
       const put = await store.putHostedConsent(
         { athleteId: caller.athleteId, origin, recordedAt: Math.floor(options.now() / 1000) },

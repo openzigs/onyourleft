@@ -588,15 +588,64 @@ describe('each call, as it is made', () => {
       OLDER_REFUSAL,
       { status: 200, body: HELD_BODY },
     ]);
-    expect(await port.agreeToHostedService(SERVICE, 'shared')).toMatchObject({
+    expect(await port.agreeToHostedService(SERVICE, 'own')).toMatchObject({
       kind: 'held',
       settings: { consent: { origin: SERVICE } },
     });
     expect(calls.map((call) => call.options.body)).toStrictEqual([
       expect.anything(),
-      { endpoint: SERVICE, key: 'shared' },
+      { endpoint: SERVICE, key: 'own' },
       { endpoint: SERVICE },
     ]);
+  });
+
+  it.each([
+    ['the key changed to the other kind', 'shared', HELD_BODY.key],
+    ['no key left to read', 'own', null],
+  ] as const)(
+    'withdraws at once what an instance older than #4250 recorded with %s (#4250)',
+    async (_case, shown, key) => {
+      const withdrawn = { key, consent: null };
+      const { calls, port } = scripted([
+        { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+        OLDER_REFUSAL,
+        { status: 200, body: { ...HELD_BODY, key } },
+        { status: 200, body: withdrawn },
+      ]);
+      expect(await port.agreeToHostedService(SERVICE, shown)).toMatchObject({
+        kind: 'held',
+        settings: { consent: null },
+      });
+      expect(calls.map((call) => `${call.method} ${call.path}`)).toStrictEqual([
+        `POST ${MASKING_ITEM_PATH}`,
+        `POST ${HOSTED_CONSENT_PATH}`,
+        `POST ${HOSTED_CONSENT_PATH}`,
+        `DELETE ${HOSTED_CONSENT_PATH}`,
+      ]);
+    },
+  );
+
+  it.each([
+    // The older instance recorded nothing: nothing to withdraw.
+    ['an older instance that recorded nothing', [OLDER_REFUSAL], { ...HELD_BODY, consent: null }],
+    // A current instance's answer is its own: never withdrawn by this app.
+    [
+      'a current instance',
+      [],
+      { ...HELD_BODY, key: { ...HELD_BODY.key, setBy: 'instance-shared' } },
+    ],
+  ] as const)('withdraws nothing for %s (#4250)', async (_case, before, body) => {
+    const { calls, port } = scripted([
+      { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+      ...before,
+      { status: 200, body },
+      { status: 200, body: { ...body, consent: null } },
+    ]);
+    expect(await port.agreeToHostedService(SERVICE, 'own')).toMatchObject({
+      kind: 'held',
+      settings: { consent: body.consent === null ? null : { origin: SERVICE } },
+    });
+    expect(calls.map((call) => call.method)).not.toContain('DELETE');
   });
 
   it.each([
@@ -628,18 +677,26 @@ describe('each call, as it is made', () => {
       },
     ],
     ['names no field', { status: 400, body: null }],
-  ])('asks no instance again whose refusal %s (#4250)', async (_case, refusal) => {
-    const { calls, port } = scripted([
-      { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
-      refusal,
-      { status: 200, body: HELD_BODY },
-    ]);
-    expect(await port.agreeToHostedService(SERVICE, 'own')).toStrictEqual({
-      kind: 'failed',
-      text: HOSTED_NOT_ACCEPTED,
-    });
-    expect(calls).toHaveLength(2);
-  });
+    [
+      'names an empty list of fields',
+      { ...OLDER_REFUSAL, body: { error: { ...OLDER_REFUSAL.body.error, fields: [] } } },
+    ],
+    ['comes under another status', { ...OLDER_REFUSAL, status: 409 }, HOSTED_CHANGE_UNKNOWN],
+  ])(
+    'asks no instance again whose refusal %s (#4250)',
+    async (_case, refusal, text = HOSTED_NOT_ACCEPTED) => {
+      const { calls, port } = scripted([
+        { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+        refusal,
+        { status: 200, body: HELD_BODY },
+      ]);
+      expect(await port.agreeToHostedService(SERVICE, 'own')).toStrictEqual({
+        kind: 'failed',
+        text,
+      });
+      expect(calls).toHaveLength(2);
+    },
+  );
 
   it('records no consent when the instance did not take the masking item', async () => {
     for (const refusal of [

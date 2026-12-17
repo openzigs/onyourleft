@@ -2342,10 +2342,12 @@ export interface SqlStore {
    * the rider did not give to it. `shareMode` is required (#4250): no caller
    * can leave it to a default.
    *
-   * With `kind` (#4250), the key the app showed the rider: a consent that
-   * would be recorded as given to another kind of key is `key-changed`, and
-   * nothing is written. Absent, as an app older than #4250 sends it, the
-   * consent is recorded as decided.
+   * With `kind` (#4250), the key the app showed the rider: `own` needs a key
+   * the rider reads as their own (theirs, or the operator's key held for
+   * them), `shared` the operator's key offered to them in Share mode at
+   * `consent.origin`. Without a key of that kind to read, the answer is
+   * `key-changed` and nothing is written. Absent, as an app older than #4250
+   * sends it, the consent is recorded as decided.
    */
   putHostedConsent(
     consent: Omit<HostedConsent, 'shared'>,
@@ -10442,15 +10444,24 @@ function storeOver(
             .select(['url', 'athlete_id'])
             .where('slot', '=', 1)
             .executeTakeFirst();
+          // The kind of key the rider reads now, as `hosted-settings.ts`
+          // §`standing` reads it: their own, or the operator's key held for
+          // them; else the operator's key offered to them in Share mode; else
+          // none.
+          const reads: HostedConsentKind | undefined =
+            own !== undefined ||
+            (operators !== undefined && operators.athlete_id === consent.athleteId)
+              ? 'own'
+              : operators !== undefined && shareMode
+                ? 'shared'
+                : undefined;
           const shared =
-            shareMode &&
-            own === undefined &&
-            operators !== undefined &&
-            operators.athlete_id !== consent.athleteId &&
-            hostedKeyOriginOf(operators.url) === consent.origin;
+            reads === 'shared' && hostedKeyOriginOf(operators?.url ?? '') === consent.origin;
           // #4250: the rider agreed to the key their app showed them; a key
           // changed since (on another device, say) is not what they read.
-          if (kind !== undefined && (kind === 'shared') !== shared) {
+          // `own` needs a key of that kind to read, `shared` the shared key at
+          // the consent's origin: with neither, nothing is written.
+          if (kind !== undefined && (kind === 'shared' ? !shared : reads !== 'own')) {
             return { outcome: 'key-changed' } as const;
           }
           const written = await sql<{ athlete_id: string }>`

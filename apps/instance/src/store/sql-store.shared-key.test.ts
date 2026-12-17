@@ -574,25 +574,37 @@ describe('a consent for the key the app showed (#4250)', () => {
     athleteId: string,
     shareMode: boolean,
     kind: 'own' | 'shared' | undefined,
+    origin = OLD,
   ) =>
     h.write((store) =>
-      store.putHostedConsent({ athleteId, origin: OLD, recordedAt: 40 }, shareMode, kind),
+      store.putHostedConsent({ athleteId, origin, recordedAt: 40 }, shareMode, kind),
     );
 
   it.each([
     // B holds no key of their own and reads A's key in Share mode: the shared key.
-    ['a rider on the shared key, shown their own key’s', ATHLETE_B, true, 'own'],
+    ['a rider on the shared key, shown their own key’s', ATHLETE_B, true, 'own', OLD],
+    // Their own key at another service removed on another device, in Share
+    // mode: they now read the shared key, which their words were not for.
+    [
+      'a rider on the shared key, shown their own key’s at another service',
+      ATHLETE_B,
+      true,
+      'own',
+      NEW,
+    ],
     // C holds a key of their own.
-    ['a rider with a key of their own, shown the shared key’s', ATHLETE_C, true, 'shared'],
+    ['a rider with a key of their own, shown the shared key’s', ATHLETE_C, true, 'shared', OLD],
     // Share mode off: no consent is the shared key's.
-    ['a rider outside Share mode, shown the shared key’s', ATHLETE_B, false, 'shared'],
+    ['a rider outside Share mode, shown the shared key’s', ATHLETE_B, false, 'shared', OLD],
+    // Share mode off and their own key removed on another device: no key to read at all.
+    ['a rider outside Share mode with no key, shown their own key’s', ATHLETE_B, false, 'own', OLD],
   ] as const)(
     'records nothing for %s words, and keeps what was there',
-    async (_case, athleteId, shareMode, kind) => {
+    async (_case, athleteId, shareMode, kind, origin) => {
       harness = await world();
       const h = harness;
       const before = await h.read((store) => store.getHostedConsent(athleteId));
-      expect(await put(h, athleteId, shareMode, kind)).toEqual({ outcome: 'key-changed' });
+      expect(await put(h, athleteId, shareMode, kind, origin)).toEqual({ outcome: 'key-changed' });
       expect(await h.read((store) => store.getHostedConsent(athleteId))).toEqual(before);
       expect(await listHeld(h, athleteId)).toBe(true);
     },
@@ -601,8 +613,12 @@ describe('a consent for the key the app showed (#4250)', () => {
   it.each([
     ['the shared key’s words on the shared key', ATHLETE_B, true, 'shared', true],
     ['their own key’s words on their own key', ATHLETE_C, true, 'own', false],
-    ['their own key’s words outside Share mode', ATHLETE_B, false, 'own', false],
+    ['their own key’s words outside Share mode', ATHLETE_C, false, 'own', false],
+    // A is the operator: the operator's key, held for them, is their own.
+    ['their own key’s words on the operator’s key held for them', ATHLETE_A, true, 'own', false],
     ['no kind, as an app older than #4250 sends it', ATHLETE_B, true, undefined, true],
+    // Decided as before #4250: recorded with no key to read.
+    ['no kind outside Share mode, with no key of their own', ATHLETE_B, false, undefined, false],
   ] as const)(
     'records a consent given to %s',
     async (_case, athleteId, shareMode, kind, shared) => {
@@ -623,6 +639,7 @@ describe('the operator’s key’s origin, read as its use reads it (#4250)', ()
   it.each([
     ['a user name', 'https://someone@models.example/v1'],
     ['a password', 'https://someone:secret@models.example/v1'],
+    ['a password and no user name', 'https://:secret@models.example/v1'],
     ['a query', 'https://models.example/v1?account=1'],
     ['a fragment', 'https://models.example/v1#part'],
   ])('decides no consent the shared key’s at a key URL with %s', async (_case, url) => {
@@ -639,6 +656,7 @@ describe('the operator’s key’s origin, read as its use reads it (#4250)', ()
     'https://models.example/v1',
     ' https://models.example:8443/v1 ',
     'https://someone@models.example/v1',
+    'https://:secret@models.example/v1',
     'https://models.example/v1?q=1',
     'https://models.example/v1#f',
     'http://models.example/v1',

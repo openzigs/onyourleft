@@ -32,6 +32,12 @@ export interface ScriptedHostedSettings {
   lastAnswers: HostedKeyAnswers | undefined;
   /** The key the last agreement was given to (#4250). */
   lastAgreedKey: HostedConsentKey | undefined;
+  /**
+   * When set, an agreement is recorded at the endpoint whatever key it was
+   * given to, as an instance older than #4250 decided it, and is answered as
+   * such, not withdrawn as the port does on that path.
+   */
+  recordsAnyKey: boolean;
 }
 
 export function scriptedHostedSettings(
@@ -58,6 +64,7 @@ export function scriptedHostedSettings(
     test: { kind: 'tested', ...test },
     lastAnswers: undefined,
     lastAgreedKey: undefined,
+    recordsAnyKey: false,
     port: {
       readHostedSettings: () => answer('read', () => undefined),
       storeHostedKey: (answers) =>
@@ -86,12 +93,12 @@ export function scriptedHostedSettings(
       agreeToHostedService: (endpoint, key) =>
         answer(`agree ${endpoint}`, () => {
           scripted.lastAgreedKey = key;
-          // As the instance does (#4250): nothing recorded for another kind of key,
-          // nor for a key that moved to another origin.
+          // As the instance does (#4250): nothing recorded with no key, nor for
+          // another kind of key, nor for a key that moved to another origin.
           const holding = scripted.held.key;
           if (
-            holding !== null &&
-            (hostedConsentKeyOf(holding) !== key || holding.origin !== endpoint)
+            !scripted.recordsAnyKey &&
+            (holding === null || hostedConsentKeyOf(holding) !== key || holding.origin !== endpoint)
           )
             return;
           scripted.held = { ...scripted.held, consent: { origin: endpoint } };

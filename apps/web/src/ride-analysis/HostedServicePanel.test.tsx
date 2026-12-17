@@ -386,6 +386,22 @@ describe('agreeing', () => {
     expect(text()).toContain('Your instance offers you its own key for');
   });
 
+  it('does not say it was recorded when the answer stands for another kind of key at the same service (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Changed on another device to the instance's own key at the same service,
+    // and the agreement answered as standing, as an instance older than #4250
+    // would record it: only the kind differs from what the page showed.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    scripted.recordsAnyKey = true;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(scripted.held.consent).toEqual({ origin: SCRIPTED_HOSTED_KEY.origin });
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
   it('leaves the switch off, and says why, when the instance did not record it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);

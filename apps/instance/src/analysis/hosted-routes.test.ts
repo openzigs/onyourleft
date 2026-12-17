@@ -756,6 +756,30 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     });
   });
 
+  it('records no consent for their own key’s words when no key is left to read: Share mode off, the key removed on another device (#4250)', async () => {
+    const { w, rider } = await sharedWorld(false);
+    await w.call('POST', '/v1/analysis/hosted/key', { token: rider.token, body: KEY_BODY });
+    // On another device, the key is removed: outside Share mode the rider reads no key.
+    await w.call('DELETE', '/v1/analysis/hosted/key', { token: rider.token });
+    const stale = await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://models.example', key: 'own' },
+    });
+    expect(stale.status).toBe(200);
+    expect((stale.body as HostedStatus).key).toBeNull();
+    expect((stale.body as HostedStatus).consent).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    // An app older than #4250 sends no kind, and is decided as before.
+    const older = await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://models.example' },
+    });
+    expect(older.status).toBe(200);
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://models.example',
+    });
+  });
+
   it('reports a consent the shared key refuses as not given, so the rider is asked again (#4071, the reviews of #3999)', async () => {
     const { w, rider } = await sharedWorld(true);
     const read = async () =>

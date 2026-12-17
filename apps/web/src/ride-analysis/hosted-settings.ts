@@ -54,6 +54,7 @@ import {
   HOSTED_NOT_OFFERED,
   HOSTED_TEST_UNREADABLE,
   HOSTED_UNREADABLE,
+  hostedConsentKeyOf,
   type HostedAnswerRefusal,
   type HostedTestResult,
 } from './hosted-consent';
@@ -344,24 +345,32 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
   /**
    * One sealed call whose answer is the settings; the offer is noted from it.
    * `older`: what to send again where the instance refused `extra`'s
-   * `olderOmits` field as not a field of the request at all, as an instance
-   * older than that field does (#4250).
+   * `omits` field as not a field of the request at all, as an instance older
+   * than that field does (#4250); and, where that was sent, `undo`: whether
+   * the settings it answered must be put back by `undo`'s own call, whose
+   * answer is then this one's.
    */
   async function settingsCall(
     held: OpenSession,
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     extra: Omit<SealedCallOptions, 'token'> = {},
-    older?: { readonly omits: string; readonly extra: Omit<SealedCallOptions, 'token'> },
+    older?: {
+      readonly omits: string;
+      readonly extra: Omit<SealedCallOptions, 'token'>;
+      readonly undo: (settings: HostedSettings) => (() => Promise<HostedSettingsOutcome>) | null;
+    },
   ): Promise<HostedSettingsOutcome> {
     // #1796: a change whose answer was lost may have been made — a call that
     // timed out after it left, an answer that cannot be read — so it is never
     // said to have changed nothing. A read changed nothing whatever happened.
     const unreadable = method === 'GET' ? HOSTED_UNREADABLE : HOSTED_CHANGE_UNKNOWN;
     let answer: { readonly status: number; readonly body: unknown };
+    let asOlder = false;
     try {
       answer = await held.sealed.call(method, path, { token: held.token, ...extra });
       if (older !== undefined && refusedOnlyAsUnknown(answer, older.omits)) {
+        asOlder = true;
         answer = await held.sealed.call(method, path, { token: held.token, ...older.extra });
       }
     } catch (error) {
@@ -375,6 +384,8 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     const settings = answer.status === 200 ? hostedSettingsFrom(answer.body) : undefined;
     if (settings === undefined) return failed(unreadable);
     noteHostedOffer(options.storage, held.account.origin, settings);
+    const undo = asOlder ? older?.undo(settings) : null;
+    if (undo) return undo();
     return { kind: 'held', settings };
   }
 
@@ -408,13 +419,25 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
       if (!guarded) return failed(HOSTED_MASKING_NOT_SENT);
       // #4250: which key the rider was shown, so the instance records nothing
       // for another. An instance older than that refuses the field, and is
-      // asked as it was before it: its own decision, as then.
+      // asked as it was before it: its own decision, as then. Where that
+      // decision stands for a key of another kind than the rider was shown,
+      // it is withdrawn at once: on an instance that old, the consent standing
+      // after this request is the one this press recorded, so nothing given
+      // elsewhere is undone.
       return settingsCall(
         held,
         'POST',
         HOSTED_CONSENT_PATH,
         { body: { endpoint, key } },
-        { omits: 'key', extra: { body: { endpoint } } },
+        {
+          omits: 'key',
+          extra: { body: { endpoint } },
+          undo: (settings) =>
+            settings.consent !== null &&
+            (settings.key === null || hostedConsentKeyOf(settings.key) !== key)
+              ? () => settingsCall(held, 'DELETE', HOSTED_CONSENT_PATH)
+              : null,
+        },
       );
     },
 
