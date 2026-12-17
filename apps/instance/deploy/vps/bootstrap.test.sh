@@ -688,8 +688,8 @@ check "the cap's unit: once the -D works again, one run leaves exactly the wante
   '[ "${code}" -eq 0 ] && capped_chains'
 
 # Inserts that never read back as the wanted rules: a run that finds more
-# than twice n rules of ours trims them back to n before it inserts, so the
-# chain never holds more than 3n, and never none.
+# than twice n rules of ours first loses their copies, keeping one of each,
+# so the chain never holds more than 3n, and never none.
 # fault_runs <count>: the unit run that many times; codes and counts kept.
 fault_runs() {
   codes=""
@@ -787,8 +787,10 @@ check "the cap's unit: the trim's first -D failing is its non-zero exit, with no
   '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -D " "${S}/actions")" -eq 1 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
 
 # Two faults at once (#4274): deletes that report success and delete nothing,
-# and inserts that never read back. The read-back after the trim stops each
-# run before it inserts, so ten runs leave the chain bounded.
+# and inserts that never read back. Once a rule of ours heads the chain, the
+# read-back after the trim stops each run before it inserts, so ten runs leave
+# the chain bounded (#4298: it inserts after a failed trim only under a rule
+# not ours).
 new_box
 run_bootstrap
 printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
@@ -797,6 +799,38 @@ printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
 fault_runs 10
 check "the cap's unit: deletes lost and inserts reworded, ten runs: each fails, and the chain holds at most 3n rules of ours" \
   'bounded 6'
+
+# The trim removes copies of OUR rules only (#4298): a rule not ours, there
+# word for word three times, is left as it was, every copy of it.
+foreign() { printf -- '-A DOCKER-USER -p udp -m udp --dport 9 -j DROP\n'; }
+new_box
+run_bootstrap
+{ printf -- '-N DOCKER-USER\n'; foreign; foreign; foreign; cap_rule 256 64; printf -- '-A DOCKER-USER -j RETURN\n'; cap_rule 256 64; cap_rule 256 64; cap_rule 256 64; cap_rule 1024 48; } > "${S}/ip6tables"
+printf '2\n' > "${S}/ip6tables-fails-insert-always"
+run_cap_unit_err
+check "the cap's unit: the trim leaves a rule not ours, and its word-for-word copies, as they were" \
+  '[ "${code}" -ne 0 ] && [ "${err}" = "ip6tables: DOCKER-USER holds 5 rules of the cap; removing their copies" ] && [ "$(grep -cxF -- "$(foreign)" "${S}/ip6tables")" -eq 3 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; foreign; foreign; foreign; cap_rule 256 64; printf -- "-A DOCKER-USER -j RETURN\n"; cap_rule 1024 48)" ]'
+
+# A delete that reports success and deletes nothing, with stale copies of ours
+# under a rule not ours (#4298): the trim's read-back fails, and the cap still
+# goes in at the head, over that rule, so the chain is capped while the fault
+# lasts. It inserts once: the next run finds the cap at the head.
+under_return6() { printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n'; cap_rule 256 64; cap_rule 256 64; cap_rule 256 64; cap_rule 1024 48; cap_rule 1024 48; }
+new_box
+run_bootstrap
+under_return6 > "${S}/ip6tables"
+: > "${S}/ip6tables-loses-deletes"
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: deletes lost under a RETURN: the run fails, and the cap is at the head, over the RETURN" \
+  '[ "${code}" -ne 0 ] && [ "$(sed -n 2,4p "${S}/ip6tables")" = "$(cap_rule 256 64; cap_rule 1024 48; printf -- "-A DOCKER-USER -j RETURN\n")" ]'
+run_cap_unit
+check "the cap's unit: deletes lost under a RETURN, a second run: it fails, and inserts nothing more" \
+  '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -I " "${S}/actions")" -eq 2 ] && [ "$(ours6)" -eq 7 ]'
+rm "${S}/ip6tables-loses-deletes"
+run_cap_unit
+check "the cap's unit: deletes lost under a RETURN, once they work again: one run leaves the cap at the head, the RETURN after it" \
+  '[ "${code}" -eq 0 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; cap_rule 1024 48; printf -- "-A DOCKER-USER -j RETURN\n")" ]'
 
 # A rule not ours at the head, with stale copies of ours below it, more than
 # twice n of them: repaired in one run, and never without a cap on the way.
