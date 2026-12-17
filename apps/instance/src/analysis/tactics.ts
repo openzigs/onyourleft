@@ -113,7 +113,7 @@ import {
 } from '@onyourleft/domain';
 
 import type { Caller, Outcome } from '../auth/identity.ts';
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { Resolver } from '../history/address.ts';
 import type { SqlStore } from '../store/sql-store.ts';
@@ -270,6 +270,11 @@ export interface TacticsOptions {
   readonly now: () => number;
   /** {@link DEFAULT_TACTICS_DECISIONS} unless a test's. */
   readonly decisions?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
   /** {@link TACTICS_ANSWER_WAIT_MS} unless a test's. */
   readonly answerWaitMs?: number;
   /** {@link TACTICS_WARM_UP_WAIT_MS} unless a test's. */
@@ -425,7 +430,7 @@ export function createTactics(options: TacticsOptions): Tactics {
   const { store, hold, now } = options;
   const answerWaitMs = options.answerWaitMs ?? TACTICS_ANSWER_WAIT_MS;
   const warmUpWaitMs = options.warmUpWaitMs ?? TACTICS_WARM_UP_WAIT_MS;
-  const decisions = createRateLimiter(options.decisions ?? DEFAULT_TACTICS_DECISIONS, now);
+  const decisions = options.limiters.make(options.decisions ?? DEFAULT_TACTICS_DECISIONS);
   /** Athletes with a decision out now: one at a time. */
   const deciding = new Set<string>();
   /** Every warm-up out now. */

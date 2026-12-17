@@ -24,6 +24,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller } from '../auth/identity.ts';
+import { createRateLimiters } from '../auth/rate-limit.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -112,6 +113,7 @@ async function racedWith<T>(
       store: racing,
       secret: () => Promise.resolve(secret),
       now: () => NOW_MS,
+      limiters: createRateLimiters(() => NOW_MS),
       sharedKey: true,
     });
     return call(settings);
@@ -301,6 +303,7 @@ async function withdrawing(
         store: settingsOver(store),
         secret: () => Promise.resolve(undefined),
         now: () => 30_000,
+        limiters: createRateLimiters(() => 30_000),
       }),
     );
   });

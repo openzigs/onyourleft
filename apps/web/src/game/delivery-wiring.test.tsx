@@ -49,7 +49,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { act } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it as vitestIt, vi } from 'vitest';
 
 import { seconds, watts } from '@onyourleft/domain';
 import { openSimulatedController } from '@onyourleft/sensors/protocol/testing';
@@ -337,7 +337,66 @@ function trainerPort(written: Write[]): GameTrainerPort {
   });
 }
 
+/**
+ * #4468: **a case that times out does not take the next case with it.** A
+ * timeout ends a case in the middle of a ride, and the ride runs on: its
+ * frames ran the next case's callbacks, and a shared ride it was riding
+ * ({@link withRound}) failed when the teardown unmounted it, so every case
+ * that read it after failed at once. Under load on 2026-12-16, two cases
+ * timed out at 5 s and most of the eleven after them failed in 0 to 3 ms.
+ *
+ * As `model-pacer-wiring.test.tsx` (#4257) and `group-ride-wiring.test.tsx`
+ * (#4432) have it, in three parts:
+ *
+ * - **the case's own body is kept** ({@link it}), and the teardown waits for
+ *   it ({@link leaveCase}), so the next case starts only once it has stopped;
+ * - **it stops at its next step**: once its teardown has begun
+ *   ({@link caseOver}), {@link pump} and {@link clickThrough} throw rather
+ *   than ride on to its end;
+ * - **a shared ride that stopped so is ridden again** by the next case that
+ *   asks for it ({@link sharedRide}), not handed to it failed.
+ *
+ * `caseOver` is one flag for the file and needs no more: the next case cannot
+ * begin, and clear it, until the body before it has finished.
+ */
+let caseOver = false;
+/** The body of the case that is running, or of the last one that ran. */
+let caseBody: Promise<unknown> = Promise.resolve();
+
+/** Throws in a case whose teardown has begun: before each step, and after each frame. */
+function stillRiding(): void {
+  if (caseOver) throw new Error('the case that took this step has ended');
+}
+
+/** A case's body, kept as it runs so that its teardown can wait for it (#4468). */
+function kept<A extends unknown[]>(
+  body: (...args: A) => void | Promise<void>,
+): (...args: A) => Promise<void> {
+  return (...args) => {
+    const running = (async () => {
+      await body(...args);
+    })();
+    caseBody = running.catch(() => undefined);
+    return running;
+  };
+}
+
+/** Vitest's `it` and `it.each`, each case's body {@link kept} (#4468). */
+const it = Object.assign(
+  (name: string, body: () => void | Promise<void>): void => {
+    vitestIt(name, kept(body));
+  },
+  {
+    each:
+      <T,>(cases: readonly T[]) =>
+      (name: string, body: (row: T) => void | Promise<void>): void => {
+        vitestIt.each(cases)(name, kept(body));
+      },
+  },
+);
+
 beforeEach(() => {
+  caseOver = false;
   pending = [];
   nowMs = START_MS;
   offered.length = 0;
@@ -355,13 +414,28 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
 });
 
-afterEach(() => {
+/** Leave a case's ride: unmounted, and nothing it kept on the device or stubbed. */
+function leaveScreen(): void {
+  caseOver = true;
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
-});
+}
+
+/**
+ * Leave the case: at once, so the teardown is never left undone, then wait
+ * for a body a timeout left running, and leave again whatever it did on its
+ * way to its next step (#4468).
+ */
+async function leaveCase(): Promise<void> {
+  leaveScreen();
+  await caseBody;
+  leaveScreen();
+}
+
+afterEach(leaveCase);
 
 /** The round's seed, as `drawRoundSeed` will draw it. */
 function stubSeed(seed: number): void {
@@ -374,6 +448,7 @@ function stubSeed(seed: number): void {
 }
 
 async function clickThrough(element: HTMLElement | undefined): Promise<void> {
+  stillRiding();
   await act(async () => {
     element?.click();
     await Promise.resolve();
@@ -395,6 +470,7 @@ function buttonStarting(words: string): HTMLButtonElement | undefined {
  * poll, #1821) cannot spend one of the ride's frames.
  */
 async function pump(ms = FRAME_MS): Promise<void> {
+  stillRiding();
   const due = pending;
   if (due.length === 0) throw new Error('the ride asked for no frame');
   pending = [];
@@ -404,6 +480,7 @@ async function pump(ms = FRAME_MS): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+  stillRiding();
 }
 
 /** The key the HUD's throw control maps to a side (`throw-input.ts` §`THROW_KEYS`). */
@@ -456,18 +533,60 @@ interface ShadowFrame {
   readonly speed: number;
 }
 
-/** `frames` frames of the scripted ride, advanced as `GameView`'s tick advances its simulation. */
-function shadowRide(frames: number): ShadowFrame[] {
+/** A frame of the shadow ride, and the frame index it ends on (#4468: a coarse frame is several). */
+interface TraceShadow extends ShadowFrame {
+  readonly index: number;
+}
+
+/** #1688, #4468: how many frames' time one coarse frame of {@link frameSteps} is: a second. */
+const COARSE_FRAMES = 5;
+
+/**
+ * #1688: the frames a ride pumps, each in frames of `FRAME_MS`: all of them
+ * one at a time, or with `fine`, {@link COARSE_FRAMES} at once wherever none
+ * of those is in it.
+ */
+function frameSteps(fine: ReadonlySet<number> | undefined): readonly number[] {
+  const steps: number[] = [];
+  for (let index = 0; index < FRAMES;) {
+    const step =
+      fine !== undefined &&
+      index + COARSE_FRAMES <= FRAMES &&
+      Array.from({ length: COARSE_FRAMES }, (_, each) => index + each).every(
+        (each) => !fine.has(each),
+      )
+        ? COARSE_FRAMES
+        : 1;
+    steps.push(step);
+    index += step;
+  }
+  return steps;
+}
+
+/**
+ * The scripted ride's frames, advanced as `GameView`'s tick advances its
+ * simulation: one a step of `steps`, each that many frames of `FRAME_MS`.
+ * The power is read once a frame, as `GameView` reads it, so a ride is
+ * scripted on the shadow pumped as it is itself pumped (#4468).
+ */
+function shadowRide(steps: readonly number[]): TraceShadow[] {
   const simulation = new GameSimulation({
     profile: town.profile,
     conditions: rideConditionsFor(riderMassFor(undefined).mass, DEFAULT_RIDING_POSITION),
   });
-  const out: ShadowFrame[] = [];
-  for (let frame = 1; frame <= frames; frame += 1) {
-    const at = START_MS + frame * FRAME_MS;
+  const out: TraceShadow[] = [];
+  let index = -1;
+  for (const step of steps) {
+    index += step;
+    const at = START_MS + (index + 1) * FRAME_MS;
     const input: RiderInput = { power: watts(powerAt(at)), live: true };
-    const { steps } = simulation.advanceTo(at, input);
-    out.push({ steps, along: simulation.state.ride.distance, speed: simulation.state.ride.speed });
+    const advanced = simulation.advanceTo(at, input);
+    out.push({
+      index,
+      steps: advanced.steps,
+      along: simulation.state.ride.distance,
+      speed: simulation.state.ride.speed,
+    });
   }
   return out;
 }
@@ -534,10 +653,19 @@ interface Script {
   /** What the shadow round came to. */
   readonly ride: DeliveryRide;
   readonly crashes: number;
-  /** Where the shadow round had steered the rider after each frame's tick, by frame index. */
-  readonly steered: readonly number[];
+  /**
+   * Where the shadow round had steered the rider after each frame's tick, by
+   * frame index: none for a frame inside a coarse one (#4468).
+   */
+  readonly steered: readonly (number | undefined)[];
   /** What each parcel came down as, by the frame index it came down on (#4054). */
   readonly landed: ReadonlyMap<number, readonly ParcelLanded['kind'][]>;
+  /**
+   * #4468: the frames on which the round did anything a case reads frame by
+   * frame: a throw, a landing, a house settled, a crash, its stop and its
+   * payout.
+   */
+  readonly busy: ReadonlySet<number>;
 }
 
 /**
@@ -545,7 +673,7 @@ interface Script {
  * rider is nearest the place a parcel lands on each house from, but the
  * {@link SKIPPED} one.
  */
-function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undefined {
+function scriptFor(seed: number, shadow: readonly TraceShadow[]): Script | undefined {
   stubSeed(seed);
   const store = new Map([[DELIVERY_PROGRESS_STORAGE_KEY, JSON.stringify(WEEK)]]);
   let ride = startDeliveryRide({
@@ -560,13 +688,16 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
   if (ride === undefined) return undefined;
   const throws = new Map<number, ThrowSide>();
   const aimedAt = new Set<number>();
-  const steered: number[] = [];
+  const steered: (number | undefined)[] = [];
   const landed = new Map<number, ParcelLanded['kind'][]>();
+  const busy = new Set<number>();
   let crashes = 0;
   let asked: ThrowSide | undefined;
-  shadow.forEach((frame, index) => {
+  shadow.forEach((frame, at) => {
     if (ride === undefined) return;
+    const { index } = frame;
     if (frame.steps > 0) {
+      const settled = JSON.stringify(roundTally(ride.round));
       const stepped = stepDeliveryRide(ride, {
         ticks: frame.steps,
         along: frame.along,
@@ -584,8 +715,17 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
           stepped.landed.map((each) => each.kind),
         );
       }
+      if (
+        stepped.landed.length > 0 ||
+        stepped.crashes > 0 ||
+        ride.stopSeconds > 0 ||
+        ride.crashOffset < 0 ||
+        JSON.stringify(roundTally(ride.round)) !== settled
+      ) {
+        busy.add(index);
+      }
     }
-    steered.push(ride.steer.offset);
+    steered[index] = ride.steer.offset;
     // The lane key pressed after this frame, as `GameView`'s port takes it.
     const intent = STEERS.get(index);
     if (intent !== undefined) ride = { ...ride, steer: steerToward(ride.steer, intent) };
@@ -600,7 +740,7 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
     }
     const paying = ride.crashOffset < 0;
     const here = ride.along;
-    const ahead = (shadow[index + 1]?.along ?? Infinity) - frame.along;
+    const ahead = (shadow[at + 1]?.along ?? Infinity) - frame.along;
     const next = here + (paying ? ahead * (1 + CRASH_PAYOUT_SHARE) : ahead);
     const speed = paying ? payoutSpeed(frame.speed) : frame.speed;
     // One throw at each house but the skipped one, from where its parcel lands on the step.
@@ -616,10 +756,64 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
       break;
     }
   });
-  return { seed, throws, ride, crashes, steered, landed };
+  for (const index of throws.keys()) busy.add(index);
+  return { seed, throws, ride, crashes, steered, landed, busy };
 }
 
 let script: Script;
+
+/**
+ * #4468: the frames {@link rideTheTrace} pumps, in order: the frame index each
+ * ends on, and its length. One a frame where any case reads frame by frame,
+ * and a second ({@link COARSE_FRAMES} frames) at once on the stretches between,
+ * where none does: a ride of the whole trace was 330 frames, each a React
+ * render, and under a parallel run of `src/game` on 2026-12-16 the cases that
+ * rode one first timed out at 5 s. The simulation and the round step in
+ * fixed ticks whatever the frame (`simulation.ts`
+ * §`SIMULATION_STEP_SECONDS`), so a coarse frame rides the same time in one
+ * render. It is not quite the same road: the power is read once a frame, and
+ * the round places the rider along a frame in a straight line. So the script
+ * is made on a shadow pumped the same way, and kept only if everything a case
+ * reads frame by frame still falls on a fine frame (the `beforeAll` below).
+ */
+let TRACE: readonly { readonly index: number; readonly ms: number }[] = [];
+
+/** #4468: the whole seconds a ride of the trace has ridden by the end of frame `index`. */
+function secondsBy(index: number): number {
+  return Math.floor(((index + 1) * FRAME_MS) / 1_000);
+}
+
+/**
+ * #4468: the frames at the trace's start kept fine whatever the script: the
+ * cases that ride part of it count its frames (the room's 40, DL9).
+ */
+const FINE_START = 45;
+
+/**
+ * #4468: how many frames either side of a busy one ({@link Script.busy}), a
+ * lane press or the wasted throw are kept fine: a second, so that the frames
+ * a case reads around each are ridden one at a time.
+ */
+const FINE_BESIDE = 5;
+
+/** #4468: the frames to keep fine for `found`, the script made on a ride pumped a frame at a time. */
+function fineFrames(found: Script): ReadonlySet<number> {
+  const fine = new Set<number>();
+  for (let index = 0; index < FINE_START; index += 1) fine.add(index);
+  for (const at of [...found.busy, ...STEERS.keys(), WASTED]) {
+    for (let index = at - FINE_BESIDE; index <= at + FINE_BESIDE; index += 1) fine.add(index);
+  }
+  return fine;
+}
+
+/** Whether `found` rides what the cases read: a delivery, a miss, a parcel no house caught and a crash. */
+function scripted(found: Script): boolean {
+  const tally = roundTally(found.ride.round);
+  const wasted = [...found.landed.values()].some((kinds) => kinds.includes('missed'));
+  return (
+    found.crashes > 0 && tally.delivered > 0 && tally.missed > 0 && tally.expecting === 0 && wasted
+  );
+}
 
 /**
  * Every name a parcel's landing has been heard by: #3012's two on the game bus
@@ -634,22 +828,24 @@ const LANDING_SOUNDS: readonly string[] = [
 ];
 
 beforeAll(() => {
-  const shadow = shadowRide(FRAMES);
+  const shadow = shadowRide(frameSteps(undefined));
   for (let seed = 1; seed < 400; seed += 1) {
-    const found = scriptFor(seed, shadow);
-    if (found === undefined) continue;
-    const tally = roundTally(found.ride.round);
-    const wasted = [...found.landed.values()].some((kinds) => kinds.includes('missed'));
-    if (
-      found.crashes > 0 &&
-      tally.delivered > 0 &&
-      tally.missed > 0 &&
-      tally.expecting === 0 &&
-      wasted
-    ) {
-      script = found;
-      return;
-    }
+    const first = scriptFor(seed, shadow);
+    if (first === undefined || !scripted(first)) continue;
+    // #4468: scripted again on the ride pumped as `rideTheTrace` pumps it,
+    // which keeps it only if everything a case reads is still on a fine frame.
+    const fine = fineFrames(first);
+    const steps = frameSteps(fine);
+    const found = scriptFor(seed, shadowRide(steps));
+    if (found === undefined || !scripted(found)) continue;
+    if ([...found.busy].some((index) => !fine.has(index))) continue;
+    script = found;
+    let index = -1;
+    TRACE = steps.map((step) => {
+      index += step;
+      return { index, ms: step * FRAME_MS };
+    });
+    return;
   }
   throw new Error(
     'no seed gave the scripted ride a delivery, a miss, a parcel no house caught and a crash',
@@ -692,9 +888,10 @@ async function rideTheTrace(options: {
   );
   await settle();
   await clickThrough(buttonStarting('Ride '));
-  for (let index = 0; index < (options.frames ?? FRAMES); index += 1) {
+  for (const { index, ms } of TRACE) {
+    if (index >= (options.frames ?? FRAMES)) break;
     const built = steeredInputs.length;
-    await pump();
+    await pump(ms);
     if (steeredInputs.length > built) options.steered?.set(index, steeredInputs.at(-1));
     if (steeredInputs.length > built) options.drawnAlong?.set(index, drawnAlongInputs.at(-1));
     await options.onFrame?.(index);
@@ -737,6 +934,11 @@ interface RideResult {
   readonly cuesByFrame: readonly (readonly string[])[];
   /** The Houses field's phrase after each frame, in order (#4038). */
   readonly housesDetails: readonly (string | undefined)[];
+  /**
+   * #4468: the frame index each of the four reads above was taken after, in
+   * order: a coarse frame is several frames' time ({@link TRACE}).
+   */
+  readonly indexes: readonly number[];
 }
 
 /** The scripted ride, start to *End ride*, read and unmounted. */
@@ -755,6 +957,7 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
   const nextHouses: (string | undefined)[] = [];
   const cuesByFrame: string[][] = [];
   const housesDetails: (string | undefined)[] = [];
+  const indexes: number[] = [];
   // #2577: the rider's sounds on, into a recording double.
   localStorage.setItem(CUES_STORAGE_KEY, JSON.stringify({ ...DEFAULT_CUES, enabled: true }));
   const sounds = recordingOutput();
@@ -766,7 +969,8 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     drawn,
     steered,
     drawnAlong,
-    onFrame: () => {
+    onFrame: (index) => {
+      indexes.push(index);
       scoreDetails.push(field('Score')?.detail);
       nextHouses.push(field('Next house')?.value);
       housesDetails.push(field('Houses')?.detail);
@@ -785,6 +989,7 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     nextHouses,
     cuesByFrame,
     housesDetails,
+    indexes,
     started: [...startedRounds],
     houses: field('Houses'),
     score: field('Score'),
@@ -809,14 +1014,32 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
 }
 
 /**
+ * A ride several cases read, ridden once, by the first case that asks. If
+ * that case timed out mid-ride, the ride stopped with it (#4468), and the
+ * next case that asks rides it again rather than failing on a ride it did not
+ * take.
+ */
+function sharedRide<T>(ride: () => Promise<T>): () => Promise<T> {
+  let riding: Promise<T> | undefined;
+  return () => {
+    if (riding === undefined) {
+      const started = ride();
+      riding = started;
+      started.catch(() => {
+        if (riding === started) riding = undefined;
+      });
+    }
+    return riding;
+  };
+}
+
+/**
  * The two scripted rides several cases read — with a round and without —
  * each ridden once, by the first case that asks, so the file pays for two
  * rides rather than one a case.
  */
-let withRoundRide: Promise<RideResult> | undefined;
-let withoutRide: Promise<RideResult> | undefined;
-const withRound = (): Promise<RideResult> => (withRoundRide ??= rideOnce(true));
-const without = (): Promise<RideResult> => (withoutRide ??= rideOnce(false));
+const withRound = sharedRide(() => rideOnce(true));
+const without = sharedRide(() => rideOnce(false));
 
 /*
  * #2528, #1688's ruling: no case in this file carries a limit of its own; a slow one is
@@ -1022,8 +1245,9 @@ describe('a Delivery round inside a game ride — #1816', () => {
     expect(wasted.length).toBeGreaterThan(0);
     for (const index of wasted) {
       // Read back where the rider sees it: the Score field says the miss on that frame.
-      expect(ride.scoreDetails[index], `frame ${String(index)}`).toBe('Missed');
-      const heard = (ride.cuesByFrame[index] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
+      const read = ride.indexes.indexOf(index);
+      expect(ride.scoreDetails[read], `frame ${String(index)}`).toBe('Missed');
+      const heard = (ride.cuesByFrame[read] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
       expect(heard, `frame ${String(index)}`).toEqual(['delivery-missed']);
     }
     // And no frame plays a landing sound twice, whichever it is.
@@ -1067,12 +1291,15 @@ describe('a Delivery round inside a game ride — #1816', () => {
     );
     await settle();
     await clickThrough(buttonStarting('Ride '));
-    for (let index = 1; index < frame; index += 1) await pump();
+    // #4468: in the frames the plain ride was pumped in, to the one it wrote on.
+    const fault = TRACE.findIndex(({ index }) => index === frame - 1);
+    expect(fault).toBeGreaterThan(0);
+    for (const { ms } of TRACE.slice(0, fault)) await pump(ms);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     roundFaults.on = true;
     try {
       // #3404: the fault is the frame's to contain, and no longer escapes it.
-      await pump();
+      await pump(TRACE[fault]?.ms);
     } finally {
       roundFaults.on = false;
     }
@@ -1083,7 +1310,7 @@ describe('a Delivery round inside a game ride — #1816', () => {
     // again, the rider is told, and the trainer is sent what the plain ride
     // sent, write for write, through ten more seconds.
     const stepsAtTheFault = steppedAlong.length;
-    for (let index = 0; index < 40; index += 1) await pump();
+    for (const { ms } of TRACE.slice(fault + 1, fault + 41)) await pump(ms);
     await settle();
     expect(steppedAlong).toHaveLength(stepsAtTheFault);
     expect(mounted?.container.textContent).toContain(modeEndedText(['delivery']));
@@ -1491,8 +1718,8 @@ describe('a crash drawn inside a game ride — #2454', () => {
     await settle();
     await clickThrough(buttonStarting('Ride '));
     const watch = watching(drawn, sights);
-    for (let index = 0; index < FRAMES; index += 1) {
-      await pump();
+    for (const { index, ms } of TRACE) {
+      await pump(ms);
       await watch(index);
       if ((sights.at(-1)?.lean ?? 0) > 70) break;
       const side = script.throws.get(index);
@@ -1546,8 +1773,8 @@ describe('a crash drawn inside a game ride — #2454', () => {
     );
     await settle();
     await clickThrough(buttonStarting('Ride '));
-    for (let index = 0; index < FRAMES; index += 1) {
-      await pump();
+    for (const { index, ms } of TRACE) {
+      await pump(ms);
       details.push(field('Score')?.detail);
       const side = script.throws.get(index);
       if (side !== undefined) await pressThrow(side);
@@ -1622,13 +1849,16 @@ describe('a crash stops the drawn rider, who gets back on and rides on — #3021
     expect(stopFrames(plain.drawnAlong).length).toBeLessThan(3);
     // It is the crash's: "Crashed" from the frame the stop starts on, or the one before.
     const first = stop[0] as number;
-    const crashedFrom = round.scoreDetails.findIndex((detail) => detail === 'Crashed');
+    const crashedFrom =
+      round.indexes[round.scoreDetails.findIndex((detail) => detail === 'Crashed')];
     expect(crashedFrom).toBeGreaterThanOrEqual(first - 2);
     expect(crashedFrom).toBeLessThanOrEqual(first);
     // D-6.3: the next house's countdown reads the drawn distance, so it holds
     // too. It reads the newest step, a step ahead of the drawing's blend, so
     // it moves on the stop's last frame, as the rider does on the next.
-    const counted = stop.slice(0, -1).map((index) => round.nextHouses[index]);
+    const counted = stop
+      .slice(0, -1)
+      .map((index) => round.nextHouses[round.indexes.indexOf(index)]);
     expect(counted.length).toBeGreaterThanOrEqual(STOP_FRAMES - 2);
     expect(Number(counted[0])).toBeGreaterThan(0);
     expect(new Set(counted).size).toBe(1);
@@ -1718,9 +1948,8 @@ describe('a crash stops the drawn rider, who gets back on and rides on — #3021
     );
     await settle();
     await clickThrough(buttonStarting('Ride '));
-    let index = 0;
-    for (; index < FRAMES; index += 1) {
-      await pump();
+    for (const { index, ms } of TRACE) {
+      await pump(ms);
       if (field('Score')?.detail === 'Crashed') break;
       const side = script.throws.get(index);
       if (side !== undefined) await pressThrow(side);
@@ -2208,6 +2437,7 @@ describe('a steering controller inside a game ride — #1827', () => {
     localStorage.setItem(DELIVERY_PROGRESS_STORAGE_KEY, JSON.stringify(WEEK));
     const writes: Write[] = [];
     const steered = new Map<number, number | undefined>();
+    let clocked = 0;
     await rideTheTrace({
       delivery: true,
       trainer: trainerPort(writes),
@@ -2215,7 +2445,7 @@ describe('a steering controller inside a game ride — #1827', () => {
       controller: rig.steering,
       // The controller's clock: a second every five frames, a frame being 0.2 s.
       onFrame: (index) => {
-        if (index % 5 === 4) rig.bench.advance(seconds(1));
+        for (; clocked < secondsBy(index); clocked += 1) rig.bench.advance(seconds(1));
         return Promise.resolve();
       },
     });
@@ -2337,6 +2567,7 @@ describe('the recorded ride is unchanged by a Delivery round — #1816', () => {
     await controller.start();
     const steered = new Map<number, number | undefined>();
     const drawnAlong = new Map<number, number | undefined>();
+    let ticked = 0;
     await rideTheTrace({
       delivery,
       steered,
@@ -2344,7 +2575,7 @@ describe('the recorded ride is unchanged by a Delivery round — #1816', () => {
       trainer: gameTrainerPortOver(controller),
       // The bench keeps whole seconds; five of the game's frames are one.
       onFrame: async (index) => {
-        if (index % 5 === 4) {
+        for (; ticked < secondsBy(index); ticked += 1) {
           await act(async () => {
             bench.advance(seconds(1));
             await controller.tick(bench.now);
@@ -2409,11 +2640,8 @@ describe('the recorded ride is unchanged by a Delivery round — #1816', () => {
   // each case pays for one ride and asserts the same: the plain ride's
   // non-vacuity in the first, the comparison in the second. A filtered run of
   // the second alone rides both.
-  type RecordedRide = Awaited<ReturnType<typeof recordedRide>>;
-  let plainRide: Promise<RecordedRide> | undefined;
-  let roundRide: Promise<RecordedRide> | undefined;
-  const plainRecorded = (): Promise<RecordedRide> => (plainRide ??= recordedRide(false));
-  const roundRecorded = (): Promise<RecordedRide> => (roundRide ??= recordedRide(true));
+  const plainRecorded = sharedRide(() => recordedRide(false));
+  const roundRecorded = sharedRide(() => recordedRide(true));
 
   it('records the plain ride: power, distance and moving time, and no round', async () => {
     const without = await plainRecorded();
@@ -2487,6 +2715,15 @@ describe('offered in the chooser, with the short round and the no-round fallback
   }
 
   /**
+   * #4468: the frame a ride of the whole trace no case reads frame by frame is
+   * ridden in, ms: a second, {@link COARSE_FRAMES} of `FRAME_MS`. The three
+   * such rides here read only where the ride ends (the houses passed, what was
+   * said, the week kept), and were 330 frames each, among the file's slowest
+   * cases under load. The round steps in ticks whatever the frame.
+   */
+  const WHOLE_RIDE_FRAME_MS = COARSE_FRAMES * FRAME_MS;
+
+  /**
    * Mount the game as a rider reaches it — no `delivery` prop — with the
    * realistic world chosen unless `world` is false, switch the round on when
    * `choose`, press *Ride* and ride `frames` frames with no throw. Returns the
@@ -2498,6 +2735,12 @@ describe('offered in the chooser, with the short round and the no-round fallback
     readonly load?: GamePort['loadWorldCorridor'];
     readonly choose: boolean;
     readonly frames: number;
+    /**
+     * #4468: each frame's length; the ride is the same `frames` in fewer,
+     * longer ones. A case that reads only where the ride ends rides in frames
+     * of a second, {@link WHOLE_RIDE_FRAME_MS}.
+     */
+    readonly frameMs?: number | undefined;
   }): Promise<string> {
     writeRealisticWorldChoice(localStorage, true);
     stubSeed(script.seed);
@@ -2514,7 +2757,10 @@ describe('offered in the chooser, with the short round and the no-round fallback
     const chooserLine = document.getElementById('oyl-game-delivery-week')?.textContent ?? '';
     if (options.choose) await clickThrough(deliverySwitch());
     await clickThrough(buttonStarting('Ride '));
-    for (let index = 0; index < options.frames; index += 1) await pump();
+    const frameMs = options.frameMs ?? FRAME_MS;
+    for (let index = 0; index < (options.frames * FRAME_MS) / frameMs; index += 1) {
+      await pump(frameMs);
+    }
     await settle();
     return chooserLine;
   }
@@ -2617,6 +2863,7 @@ describe('offered in the chooser, with the short round and the no-round fallback
       corridor: deliveryTown(ROUTE.id, { lastAlong: 300 }).corridor,
       choose: true,
       frames: FRAMES,
+      frameMs: WHOLE_RIDE_FRAME_MS,
     });
     for (const text of [TOO_FEW_HOUSES_TEXT, HOUSES_NOT_READY_TEXT]) {
       expect(said).not.toContain(text);
@@ -2722,7 +2969,8 @@ describe('offered in the chooser, with the short round and the no-round fallback
     {
       cause: 'two houses in reach, fewer than the fewest',
       corridor: deliveryTown(ROUTE.id, { lastAlong: 220 }).corridor,
-      frames: 330,
+      frames: FRAMES,
+      frameMs: WHOLE_RIDE_FRAME_MS,
       text: TOO_FEW_HOUSES_TEXT,
     },
     // #1856: every front step past a parcel's reach, so the pick finds none.
@@ -2796,7 +3044,7 @@ describe('offered in the chooser, with the short round and the no-round fallback
   it('carries the assist setting into the ride: a round of misses keeps its count (#1813)', async () => {
     const assist: DeliveryAssist = { widerWindows: false, obstacles: 'none', noFail: true };
     localStorage.setItem(DELIVERY_ASSIST_STORAGE_KEY, JSON.stringify(assist));
-    await chooseAndRide({ choose: true, frames: FRAMES });
+    await chooseAndRide({ choose: true, frames: FRAMES, frameMs: WHOLE_RIDE_FRAME_MS });
     // Every house passed with no throw, so every one missed, as the HUD says.
     expect(field('Houses')).toEqual({
       value: '0',
@@ -3215,32 +3463,8 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     'fixture-level',
   );
 
-  /** #1688: how many frames' time one coarse frame of {@link frameSteps} is. */
-  const COARSE_FRAMES = 5;
   /** #1688: how many frames either side of a throw {@link frameSteps} keeps fine. */
   const FINE_AROUND = 8;
-
-  /**
-   * #1688: the frames a level ride pumps, each in frames of `FRAME_MS`: all
-   * of them one at a time, or with `fine`, {@link COARSE_FRAMES} at once
-   * wherever none of those is in it.
-   */
-  function frameSteps(fine: ReadonlySet<number> | undefined): readonly number[] {
-    const steps: number[] = [];
-    for (let index = 0; index < FRAMES;) {
-      const step =
-        fine !== undefined &&
-        index + COARSE_FRAMES <= FRAMES &&
-        Array.from({ length: COARSE_FRAMES }, (_, each) => index + each).every(
-          (each) => !fine.has(each),
-        )
-          ? COARSE_FRAMES
-          : 1;
-      steps.push(step);
-      index += step;
-    }
-    return steps;
-  }
 
   /**
    * #2365: after which frame to press a throw at each house on `SKIP_LEVEL`
@@ -3594,14 +3818,45 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     expect(thrown.writes).toStrictEqual(without.writes);
   });
 
-  it('builds every frame of the level round with the camera’s eye, moved off the parked car the rider rode into — #2396', async () => {
+  /**
+   * #4468: the level ride the three cases below read, ridden once: what each
+   * frame's input asked of the view, in order. Each case rode it itself, 330
+   * frames, among the file's slowest under load; ridden once in those frames,
+   * the one case that rode it took 2.3 to 3.5 s of its 5 s in a full parallel
+   * run of `src/game`. So it is ridden as #1688's throw cases are: a frame at
+   * a time from {@link FINE_AROUND} frames before the crash into the parked
+   * car to the ride's end, and {@link COARSE_FRAMES} at once before that. The
+   * eye is moved off the car on two frames only, as the rider passes it after
+   * the stop (frames 322 and 323 of 330, the crash on 311, when measured).
+   * Each case reads every frame built, however long.
+   */
+  const levelRound = sharedRide(async () => {
+    const crash = crashingRide(LEVEL, 'parked-car');
+    const fine = new Set(
+      Array.from({ length: FRAMES }, (_, each) => each).filter(
+        (each) => each >= crash.frame - FINE_AROUND,
+      ),
+    );
     steeredInputs.length = 0;
     cameraInputs.length = 0;
-    const ridden = await rideLevel('normal');
+    parkedInputs.length = 0;
+    movingInputs.length = 0;
+    const ridden = await rideLevel('normal', LEVEL, crash.seed, FRAMES, FRAME_MS, new Map(), fine);
+    return {
+      offered: ridden.offered,
+      steered: [...steeredInputs],
+      camera: [...cameraInputs],
+      parked: [...parkedInputs],
+      moving: [...movingInputs],
+    };
+  });
+
+  it('builds every frame of the level round with the camera’s eye, moved off the parked car the rider rode into — #2396', async () => {
+    const ridden = await levelRound();
     expect(ridden.offered).toContain('delivery-crash');
     // Every frame a round steered carried the eye too: none forgot it.
-    const steered = steeredInputs.flatMap((lateral, index) =>
-      lateral === undefined ? [] : [{ lateral, eye: cameraInputs[index] }],
+    const steered = ridden.steered.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [{ lateral, eye: ridden.camera[index] }],
     );
     expect(steered.length).toBeGreaterThan(20);
     for (const frame of steered) expect(typeof frame.eye).toBe('number');
@@ -3613,23 +3868,19 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
   });
 
   it('builds every frame of a round saying it may stand no scenery car: its parked cars are its obstacles — #3278', async () => {
-    steeredInputs.length = 0;
-    parkedInputs.length = 0;
-    await rideLevel('normal');
+    const ridden = await levelRound();
     // Every frame a round steered: none of them asked for scenery cars.
-    const inRound = steeredInputs.flatMap((lateral, index) =>
-      lateral === undefined ? [] : [parkedInputs[index]],
+    const inRound = ridden.steered.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [ridden.parked[index]],
     );
     expect(inRound.length).toBeGreaterThan(20);
     expect(new Set(inRound)).toEqual(new Set([false]));
   });
 
   it('builds every frame of a round saying it may put no moving car on the road — #3283', async () => {
-    steeredInputs.length = 0;
-    movingInputs.length = 0;
-    await rideLevel('normal');
-    const inRound = steeredInputs.flatMap((lateral, index) =>
-      lateral === undefined ? [] : [movingInputs[index]],
+    const ridden = await levelRound();
+    const inRound = ridden.steered.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [ridden.moving[index]],
     );
     expect(inRound.length).toBeGreaterThan(20);
     expect(new Set(inRound)).toEqual(new Set([false]));
