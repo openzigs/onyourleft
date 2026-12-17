@@ -101,6 +101,8 @@ import {
   privacyZoneId,
   RECORDING_REPLAN_RECORDS_LIMIT,
   recordingSessionId,
+  presetRouteId,
+  routeId,
   workoutId,
   type RecordingSessionId,
   type RoomRaceFact,
@@ -12568,6 +12570,63 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     expect(third).not.toBe(next);
     const idle = await harness.read(async (store) => store.getActivity(ATHLETE_A, third!));
     expect(idle?.rideFacts?.groupRide).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('links a game ride to the route it rode, found by its attempts on a fresh store — #4351', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const game = gameTrainerPortOver(rig.controller);
+    const own = routeId('route-hill');
+    const preset = presetRouteId('fixture-climb');
+    await rig.controller.pair('trainer');
+    // A frame ridden before the recording began links nothing.
+    game.rodeRoute?.(String(preset));
+    await rig.controller.start();
+    await ride(rig, 2);
+    game.rodeRoute?.(String(own));
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const onOwn = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(onOwn).toBeDefined();
+    const ownAttempts = await harness.read(async (store) =>
+      store.listRouteAttempts(ATHLETE_A, own),
+    );
+    expect(ownAttempts.map((each) => each.id)).toStrictEqual([onOwn]);
+    expect(ownAttempts[0]?.routeId).toBe(own);
+    expect(
+      await harness.read(async (store) => store.listRouteAttempts(ATHLETE_A, preset)),
+    ).toStrictEqual([]);
+
+    // A ride on a preset names the preset by its stable id.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+    await ride(rig, 2);
+    game.rodeRoute?.(String(preset));
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const onPreset = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(onPreset).not.toBe(onOwn);
+    const read = await harness.read(async (store) => ({
+      ride: await store.getActivity(ATHLETE_A, onPreset!),
+      attempts: await store.listRouteAttempts(ATHLETE_A, preset),
+    }));
+    expect(read.ride?.routeId).toBe(preset);
+    expect(read.attempts.map((each) => each.id)).toStrictEqual([onPreset]);
+
+    // The next ride rode no route, and must not inherit the last one's — nor
+    // one told while nothing was recording.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    game.rodeRoute?.(String(own));
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const free = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(free).not.toBe(onPreset);
+    const after = await harness.read(async (store) => store.getActivity(ATHLETE_A, free!));
+    expect(after?.routeId).toBeUndefined();
     rig.controller.dispose();
   });
 
