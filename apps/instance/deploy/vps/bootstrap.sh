@@ -385,7 +385,10 @@ cap() {
   # the trim with more than 3n rules of ours stops the run before it inserts
   # anything, and says so on stderr: so with deletes lost, inserts that never
   # read back, or another program putting its rule back at the head each run,
-  # repeated runs stop adding rules of ours at 4n.
+  # repeated runs stop adding rules of ours at 4n. The cost of that ceiling:
+  # a chain already past 3n rules of ours, with copies, all below a rule not
+  # ours, gets no cap at its head while deletes stay lost; the run fails each
+  # time, and the first run whose deletes work trims and inserts in one go.
   if ! head_ok "\${have}"; then
     if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ] && [ -n "\$(copies "\${have}")" ]; then
       echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; removing their copies" >&2
