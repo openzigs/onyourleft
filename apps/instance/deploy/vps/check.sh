@@ -27,8 +27,9 @@
 #                                (default: one.one.one.one)
 #   OYL_VPS_MAIL_DOMAIN          the instance's sending subdomain (#3735), or
 #                                `none` when it sends no mail; unset is a FAIL
-#   OYL_VPS_NO_MAIL_NAMES        other names that send no mail, comma-separated
-#                                (optional): each must say v=spf1 -all
+#   OYL_VPS_NO_MAIL_NAMES        other names that send no mail, comma-separated,
+#                                each of which must say v=spf1 -all, or `none`
+#                                when there are none; unset is a FAIL
 # Run it from a network with IPv6: a TCP scan from one without finds every
 # IPv6 port closed and cannot tell that from a firewall. So before the IPv6
 # scan it connects to the validating resolver's name over IPv6 (port 443), and
@@ -193,6 +194,13 @@ dmarc_tag() {
     | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p" | head -n 1
 }
 
+# dmarc_doubled: true when the DMARC record on stdin writes any tag twice
+# (#3981). dmarc_tag reads the first, and a receiver may read another.
+dmarc_doubled() {
+  tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -n 's/^[[:space:]]*\([a-z0-9_]*\)[[:space:]]*=.*/\1/p' | sort | uniq -d | grep -q .
+}
+
 # dmarc_records <name>: the DMARC records published for the name, one per line.
 dmarc_records() {
   txt_records "_dmarc.$1" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)'
@@ -200,6 +208,10 @@ dmarc_records() {
 
 # org_domain <host>: the host's organisational domain as dmarc_held_back's
 # climb ends on it, its last two labels (the public suffix list is not read).
+# Under a two-label public suffix (box.example.co.uk) that is the suffix
+# (co.uk), which publishes no DMARC record of a domain's, so the line that
+# reads it FAILs for such a domain: a false FAIL, never a false PASS
+# (#3981). docs/self-hosting/vps.md 4.1 says so.
 org_domain() {
   local name="$1"
   while :; do
@@ -254,16 +266,28 @@ dmarc_subdomains_rejected() {
 # of it) with adkim=s, the DKIM signature the mail subdomain's own, and aspf
 # relaxed: a provider's bounce domain is a name below the mail subdomain,
 # which aligns only relaxed. A missing adkim= or aspf= is r (RFC 7489 6.3), so
-# adkim= must be written and aspf= may be left out. Prints the reason for a
-# FAIL and never a record or the name.
+# adkim= must be written and aspf= may be left out. Its sp=, which governs the
+# names below the mail subdomain, holds their mail back too, or is left out
+# for p= to stand in (#3981). A tag written twice is refused: which one a
+# receiver reads is not known. Prints the reason for a FAIL and never a
+# record or the name.
 dmarc_mail_aligned() {
   local record
   record="$(dmarc_one "$1" 'the mail subdomain')" || {
     printf '%s' "${record}"
     return 1
   }
+  if dmarc_doubled <<< "${record}"; then
+    printf "the mail subdomain's DMARC record writes a tag twice"
+    return 1
+  fi
   case "$(dmarc_tag p <<< "${record}")" in reject | quarantine) ;; *)
     printf "the mail subdomain's DMARC p= is not reject or quarantine"
+    return 1
+    ;;
+  esac
+  case "$(dmarc_tag sp <<< "${record}")" in '' | reject | quarantine) ;; *)
+    printf "the mail subdomain's DMARC sp= is not reject or quarantine"
     return 1
     ;;
   esac
@@ -353,10 +377,12 @@ cloudflare_ranges() {
 # (OYL_VPS_MAIL_DOMAIN) aligns DKIM strictly and SPF relaxed, a line that
 # FAILs while the variable is unset and is left out with it `none`, for an
 # instance that sends no mail; and every name in OYL_VPS_NO_MAIL_NAMES has
-# the one SPF record v=spf1 -all, a line printed only when it names any. No
-# line names a name: a FAIL gives a name's place in the list.
+# the one SPF record v=spf1 -all, a line that FAILs while the variable is
+# unset and is left out with it `none` (#3981). Each name must pass
+# valid_name before dig is given it. No line names a name: a FAIL gives a
+# name's place in the list.
 check_mail_dns() {
-  local why mail="${OYL_VPS_MAIL_DOMAIN:-}" names name n=0 bad=0
+  local why mail="${OYL_VPS_MAIL_DOMAIN:-}" names name n=0 bad=0 invalid=0 list=()
   local sp_line="outside: the domain's DMARC rejects mail forged from the names below it (sp=reject)"
   local mail_line="outside: the mail subdomain's DMARC holds mail back with adkim=s and aspf=r"
   local spf_line="outside: SPF says each other name that sends no mail sends none (v=spf1 -all)"
@@ -370,7 +396,9 @@ check_mail_dns() {
   if [ -z "${mail}" ]; then
     vps_fail "${mail_line}" "OYL_VPS_MAIL_DOMAIN is not set (none for an instance that sends no mail)"
   elif [ "${mail}" != none ]; then
-    if why="$(dmarc_mail_aligned "${mail}")"; then
+    if ! valid_name "${mail}"; then
+      vps_fail "${mail_line}" "OYL_VPS_MAIL_DOMAIN is not a name: letters, digits, dots and hyphens, not starting with - . + or @"
+    elif why="$(dmarc_mail_aligned "${mail}")"; then
       vps_pass "${mail_line}"
     else
       vps_fail "${mail_line}" "${why}"
@@ -378,13 +406,27 @@ check_mail_dns() {
   fi
 
   names="${OYL_VPS_NO_MAIL_NAMES:-}"
-  [ -n "${names}" ] || return 0
-  for name in ${names//,/ }; do
+  if [ -z "${names}" ]; then
+    vps_fail "${spf_line}" "OYL_VPS_NO_MAIL_NAMES is not set (none when no other name sends no mail)"
+    return 0
+  fi
+  [ "${names}" != none ] || return 0
+  # Split on commas and spaces by read, not by an unquoted expansion, which
+  # would also expand a `*` among them into the files here.
+  IFS=', ' read -r -a list <<< "${names}"
+  for name in ${list[@]+"${list[@]}"}; do
+    [ -n "${name}" ] || continue
     n=$((n + 1))
-    if [ "${bad}" -eq 0 ] && ! spf_sends_none "${name}"; then bad="${n}"; fi
+    if ! valid_name "${name}"; then
+      [ "${invalid}" -ne 0 ] || invalid="${n}"
+    elif [ "${bad}" -eq 0 ] && ! spf_sends_none "${name}"; then
+      bad="${n}"
+    fi
   done
   if [ "${n}" -eq 0 ]; then
     vps_fail "${spf_line}" "OYL_VPS_NO_MAIL_NAMES names no name"
+  elif [ "${invalid}" -ne 0 ]; then
+    vps_fail "${spf_line}" "name ${invalid} of OYL_VPS_NO_MAIL_NAMES is not a name: letters, digits, dots and hyphens, not starting with - . + or @"
   elif [ "${bad}" -ne 0 ]; then
     vps_fail "${spf_line}" "name ${bad} of OYL_VPS_NO_MAIL_NAMES has an SPF record missing, doubled, or letting a server send"
   else
