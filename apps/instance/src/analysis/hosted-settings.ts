@@ -28,14 +28,13 @@
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
  *   key, **deletes** it, and so does a key at another origin, because that
  *   withdraws the consent, and so does a consent its use refuses, withdrawn
- *   where it is read (#4156). It is tombstoned as a sync delete is: in the
- *   same store transaction where the consent is withdrawn (a key at another
- *   origin, a consent refused where it is read: #4213; the rider's own
- *   withdrawal: #4277), so a consent and list the rider sends meanwhile are
- *   never split; else AFTER the key is gone, and a request that failed in
- *   between tombstones it when it is sent again. Either way no hosted job can
- *   run without the consent, so nothing is sent unmasked. The app sends it
- *   again when the rider next agrees.
+ *   where it is read (#4156). It is tombstoned as a sync delete is, always in
+ *   the same store transaction as the write that removes the consent or the
+ *   key (a key at another origin, a consent refused where it is read: #4213;
+ *   the rider's own withdrawal: #4277; the rider's key removed: #4301), so a
+ *   consent, key and list the rider sends meanwhile are never split. No
+ *   hosted job can run without the consent, so nothing is sent unmasked. The
+ *   app sends it again when the rider next agrees.
  *
  * ⚠️ **Every route that reaches this is sealed-only** (ADR 0047 D-7, D-13;
  * `sealed/phase-one.ts`): a pasted key is accepted from anywhere, but only
@@ -65,7 +64,6 @@ import {
   sealHostedKey,
   type SecretKey,
 } from './hosted-key.ts';
-import { MASKING_ITEM_KEY } from './masking-item.ts';
 
 /**
  * What the instance says when it has no `OYL_INSTANCE_SECRET_KEY` to seal a
@@ -195,7 +193,6 @@ export interface HostedSettingsOptions {
     | 'getHostedConsent'
     | 'clearHostedConsent'
     | 'withdrawRefusedConsent'
-    | 'deleteSyncItem'
   >;
   /** The instance's secret, or `undefined` when it has none. */
   readonly secret: () => Promise<SecretKey | undefined>;
@@ -253,16 +250,6 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
   const testing = new Set<string>();
   /** Aborted by {@link HostedSettings.stop}: every test question out now, and none after (#1796). */
   const stopping = new AbortController();
-
-  /** Tombstone the athlete's masking list (#1251, owner ruling 2026-10-26). */
-  async function forgetMasking(athleteId: string): Promise<void> {
-    await store.deleteSyncItem(
-      athleteId,
-      'masking',
-      MASKING_ITEM_KEY,
-      Math.floor(options.now() / 1000),
-    );
-  }
 
   /** What the operator's settings offer `athleteId` now (#2609). */
   async function offered(athleteId: string): Promise<HostedStatus['offered']> {
@@ -429,21 +416,19 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async clearKey(caller) {
-      // #3512 (the reviews of #3979): in Share mode, a rider whose removed key
-      // leaves them on the operator's key has their consent, given to their
-      // OWN key's service under the own-key consent's words, withdrawn with
-      // their list, in the key delete's own transaction: never carried over
-      // to the shared key, whose consent says whose key it is and what the
-      // allowance is. Only when a key was removed (the store's answer).
-      await store.clearAthleteHostedKey(
-        caller.athleteId,
-        options.sharedKey === true ? { at: Math.floor(options.now() / 1000) } : undefined,
-      );
-      const now = await status(caller.athleteId);
-      // Nothing left to use: the list goes (#1251). The operator's own key,
-      // still held, is removed only by its command.
-      if (now.key === null) await forgetMasking(caller.athleteId);
-      return now;
+      // In the key delete's own transaction (#4301): with nothing left to use,
+      // the list goes (#1251), so a key and list the rider sends meanwhile
+      // are never split. #3512 (the reviews of #3979): in Share mode, a rider
+      // whose removed key leaves them on the operator's key has their
+      // consent, given to their OWN key's service under the own-key consent's
+      // words, withdrawn with their list: never carried over to the shared
+      // key, whose consent says whose key it is and what the allowance is.
+      // The operator's own key, still held, is removed only by its command.
+      await store.clearAthleteHostedKey(caller.athleteId, {
+        at: Math.floor(options.now() / 1000),
+        shareMode: options.sharedKey === true,
+      });
+      return status(caller.athleteId);
     },
 
     async recordConsent(caller, body) {
