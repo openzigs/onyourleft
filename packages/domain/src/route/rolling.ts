@@ -114,10 +114,13 @@ import {
 } from './profile';
 
 /**
- * The steepest grade a trainer is ever sent, in percent: **40**. The same
- * number as `trainer/simulation.ts` §`MAX_SIMULATED_GRADE_PERCENT`, written
- * again here because that module imports this directory;
- * `rolling.heights.test.ts` holds the two equal.
+ * The grade ADR 0087 D-3's step row was written against, in percent: **40**,
+ * which was `trainer/simulation.ts` §`MAX_SIMULATED_GRADE_PERCENT` until
+ * 2026-12-15. That ceiling is now 25 % and this row is deliberately unchanged
+ * (ADR 0087's amendment of that date): it decides which tile heights are
+ * believed at all, and a grade it lets through is still clamped and walked
+ * before it reaches a trainer. `rolling.heights.test.ts` holds it at or above
+ * the ceiling.
  */
 const MOST_GRADE_PERCENT = 40;
 

@@ -2170,6 +2170,15 @@ async function run(): Promise<void> {
     await until('the sensor banner', () => document.querySelector('[data-oyl-sensor-banner]'));
   } else if (RIDE_STATE === 'saved') {
     await until('the result card', () => document.querySelector('[data-oyl-result-card]'));
+  } else if (RIDE_STATE === 'idle' && STARTING_POINT !== null) {
+    // D4, #3836: idle with a test in the address, the ready-to-ride card's
+    // *Start* is the screen's one primary, and *Start recording* is under
+    // *More options*, not drawn until that is opened.
+    await until('the ready-to-ride card’s Start', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Start',
+      ),
+    );
   } else if (RIDE_STATE === 'idle' || RIDE_STATE === 'armed') {
     const awaited = RIDE_STATE === 'idle' ? 'Start recording' : 'Keep riding';
     await until(awaited, () =>

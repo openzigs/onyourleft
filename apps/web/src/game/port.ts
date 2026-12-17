@@ -961,6 +961,11 @@ export interface GameRenderer {
    * reasoning: an optional member nobody supplies is green in every gate here,
    * and a renderer that could not load the world would then offer a rider a
    * choice that silently did nothing.
+   *
+   * @param signal #4375: aborted when this ride stops waiting — the rider left
+   *   the loading screen. Once no ride waits, the load's requests still in
+   *   flight are aborted and nothing of it is kept. A caller with no signal
+   *   waits for the load to end.
    */
-  loadRealisticWorld(): Promise<RealisticWorldOutcome>;
+  loadRealisticWorld(signal?: AbortSignal): Promise<RealisticWorldOutcome>;
 }

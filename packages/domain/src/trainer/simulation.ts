@@ -32,6 +32,7 @@
  * | Where the rider is **on the route** | `distanceOnRoute` wraps a loop and clamps a point-to-point, so a second lap re-rides the same hills rather than running off the end |
  * | The gradient there | `gradeAt`, interpolated between grid points — a held value steps by the whole difference between two samples every 10 m and a step in commanded resistance is felt |
  * | Clamp to {@link MAX_SIMULATED_GRADE_PERCENT} | **bounded before it is written, never after.** CLAUDE.md §6: a trainer applies physical resistance to a person who is pedalling |
+ * | Walk at most {@link MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND} from the last write | a route file can put any step in its heights, and a step in the grade sent is a step in the brake under a rider who is pedalling. {@link limitGradeChange} is the one rule, and `apps/web/src/game/gradient.ts` puts every write it makes through it as well |
  * | Rate limit to {@link SIMULATION_SETPOINT_INTERVAL_SECONDS} | one procedure per second is what a real FTMS host has been observed doing, and the control point runs one procedure at a time |
  * | Deadband of {@link SIMULATION_GRADE_DEADBAND_PERCENT} | a flat road should not spend a write a second saying nothing changed |
  *
@@ -78,15 +79,82 @@ export const SIMULATION_SETPOINT_INTERVAL_SECONDS = 1;
 export const SIMULATION_GRADE_DEADBAND_PERCENT = 0.1;
 
 /**
- * The steepest gradient this driver will ask for, in either direction: **40 %**.
+ * The steepest gradient a trainer is asked for, in either direction: **25 %**.
  *
- * Deliberately the same number as the protocol client's own ceiling, and
- * deliberately not imported from it — `packages/domain` does not depend on
- * `packages/sensors`, and the two exist for different reasons. This one bounds
- * what a *course file* can ask for; that one bounds what any caller can write.
- * The steepest paved road in the world is about 35 %.
+ * It was 40 % until 2026-12-15 (ADR 0087's amendment of that date). 40 % was
+ * chosen as "steeper than the steepest paved road in the world" (about 35 %),
+ * which bounds what a course file can claim, not what a rider should be put
+ * under: a handful of streets on earth pass 25 %, a hard mountain pass tops out
+ * near 20–24 % for a few hundred metres, and the smart trainers this program
+ * drives are rated to simulate about 16–25 % at most. A route steeper than this
+ * in places is ridden, and drawn, as it is; only the brake holds at 25 %.
+ *
+ * Deliberately the same number as the protocol client's own ceiling
+ * (`MAX_PLAUSIBLE_GRADE_PERCENT`), and deliberately not imported from it —
+ * `packages/domain` does not depend on `packages/sensors`, and the two exist
+ * for different reasons. This one bounds what a *course file* can ask for and
+ * saturates; that one bounds what any caller can write and refuses.
  */
-export const MAX_SIMULATED_GRADE_PERCENT = 40;
+export const MAX_SIMULATED_GRADE_PERCENT = 25;
+
+/**
+ * How fast the grade written may change: **2 % a second**, and since writes
+ * are at most once a second ({@link SIMULATION_SETPOINT_INTERVAL_SECONDS}), at
+ * most 2 % from one write to the next.
+ *
+ * The number is read from the road rather than picked: a route's grade is the
+ * least-squares slope over `route/profile.ts`'s 100 m window, so a real road
+ * that kicks up from flat to a grade `G` reaches the rider over about 100 m,
+ * at `G × speed / 100 m` a second — a 10 % ramp at 50 km/h is about 1.4 % a
+ * second, and nothing a rider can ride into on a real road at a real speed
+ * comes close to 2. What does is a step in a file's *heights*: a plateau two
+ * samples wide survives the despike median and turns into a grade that jumps
+ * to the ceiling between one write and the next. At 2 % a second 0 → 25 % takes
+ * 12.5 s, about 100 m at 30 km/h.
+ *
+ * It is twice the 1 % a second a room correction or a turn-around walks at
+ * (`apps/web/src/net/correction.ts`, ADR 0087 D-6.4), which stays as it was:
+ * those are changes the rider did not ride into, and are walked more gently.
+ */
+export const MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND = 2;
+
+/**
+ * The grade a trainer is taken to hold when this program has written none —
+ * at the start of a ride, and when a write was refused before any was
+ * confirmed: **flat**. What the machine really holds then is not known (FTMS
+ * parameters persist after a Stop, #372), and flat is the one guess under
+ * which the first write is a small step whichever way the road goes.
+ */
+export const GRADE_BEFORE_ANY_WRITE_PERCENT = 0;
+
+/**
+ * The grade to write next, **from** the grade the trainer was last asked for,
+ * **toward** the grade wanted, `elapsedSeconds` after that write.
+ *
+ * Every grade this program sends a trainer goes through here: the driver
+ * below for ordinary riding, and `apps/web/src/game/gradient.ts` for every
+ * write it makes, so a path that forgets to walk is still walked. Two bounds,
+ * in order:
+ *
+ * 1. **The ceiling**, {@link MAX_SIMULATED_GRADE_PERCENT}, on both the wanted
+ *    grade and the one walked from. A non-finite grade is flat.
+ * 2. **The rate**, {@link MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND} times
+ *    the time since the last write, and that time is **capped at one write
+ *    interval**: FTMS parameters persist, so a trainer that has held 4 % for a
+ *    minute of steady climbing is still on 4 %, and a minute is no licence to
+ *    step to 25 %. A time that is negative or not a number allows no change.
+ *
+ * Pure, and the `+ 0` makes flat from below 0 %, not −0 %.
+ */
+export function limitGradeChange(from: number, to: number, elapsedSeconds: number): number {
+  const ceiling = MAX_SIMULATED_GRADE_PERCENT;
+  const start = clampGrade(from, ceiling);
+  const target = clampGrade(to, ceiling);
+  const elapsed =
+    elapsedSeconds > 0 ? Math.min(elapsedSeconds, SIMULATION_SETPOINT_INTERVAL_SECONDS) : 0;
+  const step = MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND * elapsed;
+  return Math.max(start - step, Math.min(start + step, target)) + 0;
+}
 
 /** Where the rider has got to, and when. */
 export interface RiderPosition {
@@ -120,6 +188,18 @@ export interface SimulationDriverOptions {
   readonly gradeDeadbandPercent?: number | undefined;
   /** Defaults to {@link MAX_SIMULATED_GRADE_PERCENT}. */
   readonly maximumGradePercent?: number | undefined;
+  /**
+   * The grade the first write walks from. Defaults to
+   * {@link GRADE_BEFORE_ANY_WRITE_PERCENT}, flat.
+   */
+  readonly walkFrom?: number | undefined;
+}
+
+/** The grade a trainer holds, and since when, for the walk to step from. */
+export interface HeldGrade {
+  readonly grade: GradePercent;
+  /** Omitted: long enough ago that the next write may take a whole step. */
+  readonly at?: UnixSeconds | undefined;
 }
 
 export interface SimulationDriver {
@@ -142,8 +222,15 @@ export interface SimulationDriver {
    * rider on a 9 % wall whose trainer is still simulating the flat it was on
    * when the link dropped, with the driver's deadband holding the correction
    * back because *this* code thinks it already sent it.
+   *
+   * ⚠️ **It forgets the deadband, never the walk** (2026-12-15): the next
+   * write is still at most one step of {@link limitGradeChange} from the grade
+   * the trainer holds — `holding` when the caller knows it (a grade it wrote
+   * itself, or the last one the machine confirmed), otherwise the last grade
+   * this driver wrote. A restart that forgot the walk would put the road's
+   * grade on the trainer at once, which is the step the walk exists to stop.
    */
-  restart(): void;
+  restart(holding?: HeldGrade): void;
 }
 
 /** Saturate rather than refuse — see the header. */
@@ -161,6 +248,11 @@ export function createSimulationDriver(options: SimulationDriverOptions): Simula
   const ceiling = options.maximumGradePercent ?? MAX_SIMULATED_GRADE_PERCENT;
 
   let written: SimulationSetpoint | undefined;
+  /** What the walk steps from: the last write, or what a restart was told. */
+  let reference: { readonly grade: number; readonly at: number } = {
+    grade: options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT,
+    at: Number.NEGATIVE_INFINITY,
+  };
 
   return {
     sample(position: RiderPosition): SimulationSetpoint | undefined {
@@ -181,7 +273,11 @@ export function createSimulationDriver(options: SimulationDriverOptions): Simula
       }
 
       const on = distanceOnRoute(profile, position.distance);
-      const grade = clampGrade(gradeAt(profile, on), ceiling);
+      const grade = limitGradeChange(
+        reference.grade,
+        clampGrade(gradeAt(profile, on), ceiling),
+        position.at - reference.at,
+      );
 
       if (previous !== undefined && Math.abs(grade - previous.grade) < deadband) {
         return undefined;
@@ -193,13 +289,17 @@ export function createSimulationDriver(options: SimulationDriverOptions): Simula
         grade: gradePercent(grade),
       };
       written = setpoint;
+      reference = { grade, at: position.at };
       return setpoint;
     },
 
     last: () => written,
 
-    restart(): void {
+    restart(holding?: HeldGrade): void {
       written = undefined;
+      if (holding !== undefined) {
+        reference = { grade: holding.grade, at: holding.at ?? Number.NEGATIVE_INFINITY };
+      }
     },
   };
 }

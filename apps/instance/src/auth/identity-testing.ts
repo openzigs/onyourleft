@@ -60,6 +60,7 @@ import { scriptedEmbedder } from '../history/history-testing.ts';
 import { createSegments, type Segments } from '../segments/segments.ts';
 import { createSync, type Sync } from '../sync/sync.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
+import { openUnsyncedSqlStore } from '../store/testing/index.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import type { InstanceProbes } from '../route-kit.ts';
 import { createRooms, type RoomLimits, type Rooms } from '../rooms/rooms.ts';
@@ -327,6 +328,13 @@ export async function startIdentityInstance(
      * test of what migrating writes into the file, the ledger's stamps.
      */
     migrateHere?: boolean;
+    /**
+     * #4485: the world's store, and each {@link IdentityInstance.freshRead}'s,
+     * on connections whose commits are not synced to the disk
+     * (`openUnsyncedSqlStore`): for a case that sets up, or sends, hundreds of
+     * writes, each its own transaction.
+     */
+    unsynced?: boolean;
     /** What `/ready`, `/metrics` and a room's start answer (#780). */
     probes?: InstanceProbes;
     /**
@@ -469,6 +477,7 @@ export async function startIdentityInstance(
   const notices: { address: string; subject: string; text: string }[] = [];
   const {
     migrateHere,
+    unsynced = false,
     emailRecovery,
     storeSeenBy,
     probes,
@@ -503,7 +512,8 @@ export async function startIdentityInstance(
     ...rest
   } = options;
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
-  const store = await openSqlStore(path);
+  const openStore = unsynced ? openUnsyncedSqlStore : openSqlStore;
+  const store = await openStore(path);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
@@ -1065,7 +1075,7 @@ export async function startIdentityInstance(
       return parts.join('');
     },
     freshRead: async (read) => {
-      const fresh = await openSqlStore(path);
+      const fresh = await openStore(path);
       try {
         return await read(fresh);
       } finally {

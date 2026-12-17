@@ -24,11 +24,14 @@ import { REALISTIC_CHAIN_LINK, realisticVegetation } from './realistic-assets';
 import {
   HARD_SWAP_TREE_LEVELS,
   REALISTIC_GROWN_TRIANGLES,
+  REALISTIC_NEAR_MESHES,
+  REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
 } from './realistic-budget';
 import { chainLinkFacts } from './realistic-bytes-testing';
 import type { ScatterItem } from './scatter';
 import {
+  SCENERY_PLAN,
   ageScale,
   drawnScale,
   fenceFoldOf,
@@ -57,6 +60,7 @@ import {
   treeCanBeSeen,
   type RealisticShape,
 } from './three-renderer';
+import { GARDEN_SHRUB_SCALE } from './town-trees';
 
 const SHIPPED = fileURLToPath(new URL('../../public/realistic/', import.meta.url));
 
@@ -480,6 +484,74 @@ describe('a rock sits in the ground — #3252', () => {
     const drawn = placed(nearMeshOf(belt, shapeOf(world, 'shrub_02_a')));
     expect(drawn.y).toBe(shrub.y);
     expect(drawn.lean).toBeCloseTo(0, 6);
+    belt.dispose();
+  });
+});
+
+describe('a garden’s bush beside a house and a rider — #4385', () => {
+  it('stands from knee-high to shoulder-high, of either garden shape', () => {
+    const fit = sceneryFitMetres('shrub');
+    const names = new Set(SCENERY_PLAN.garden.shrub);
+    expect(names.size).toBe(2);
+    for (const name of names) {
+      const species = GROWN_SPECIES.find((each) => each.id === name);
+      if (species === undefined) throw new Error(`${name}: not grown`);
+      const bush = growTree(species);
+      // Fitted by its largest extent, as the belt fits it: its height at a scale of 1.
+      const tall = (fit * bush.heightMetres) / Math.max(bush.heightMetres, bush.widthMetres);
+      const [least, most] = GARDEN_SHRUB_SCALE;
+      expect(tall * least, name).toBeGreaterThanOrEqual(0.85);
+      expect(tall * most, name).toBeGreaterThanOrEqual(1.35);
+      // Below a rider's eye on the bike, and well under a house's eaves.
+      expect(tall * most, name).toBeLessThanOrEqual(1.6);
+    }
+    // No two a size: the largest is half as big again as the smallest, and more.
+    expect(GARDEN_SHRUB_SCALE[1] / GARDEN_SHRUB_SCALE[0]).toBeGreaterThan(1.5);
+  });
+});
+
+describe('the shrub meshes are spent on screen — #4385', () => {
+  /** A street of garden bushes: one every 6 m, 9 m off the road, from `from` to `to` along it. */
+  const bushes = (from: number, to: number): ScatterItem[] => {
+    const found: ScatterItem[] = [];
+    for (let z = from; z <= to; z += 6) found.push(item('shrub', { setting: 'garden', x: 9, z }));
+    return found;
+  };
+  const drawnAlong = (belt: Belt, world: ReturnType<typeof aWorld>): number[] => {
+    const found: number[] = [];
+    for (const name of ['grown_laurel', 'grown_thorn']) {
+      const mesh = nearMeshOf(belt, shapeOf(world, name));
+      for (let at = 0; at < mesh.count; at += 1) found.push(placed(mesh, at).z);
+    }
+    return found.sort((a, b) => a - b);
+  };
+
+  it('draws the nearest eight the camera can see, and none of them behind it', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    // Nine behind the rider, every one nearer than the eighth ahead, and twelve ahead.
+    const behind = bushes(-54, -6);
+    const ahead = bushes(18, 84);
+    expect(behind.length).toBeGreaterThan(REALISTIC_NEAR_MESHES.shrub);
+    belt.update([...behind, ...ahead], POSE);
+    expect(drawnAlong(belt, world)).toEqual(
+      ahead.slice(0, REALISTIC_NEAR_MESHES.shrub).map((bush) => bush.z),
+    );
+    // And a ground blob under each of them, as under every shrub drawn as a mesh.
+    expect(belt.grounded.count).toBe(REALISTIC_NEAR_MESHES.shrub);
+    belt.dispose();
+  });
+
+  it('CONTROL: ranked as before #617’s review, the bushes behind the rider take the meshes', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world, {
+      ...REALISTIC_TREE_LEVELS,
+      rankOnly: 'in-view',
+    });
+    belt.update([...bushes(-54, -6), ...bushes(18, 84)], POSE);
+    const drawn = drawnAlong(belt, world);
+    expect(drawn).toHaveLength(REALISTIC_NEAR_MESHES.shrub);
+    expect(drawn.filter((z) => z < 0).length).toBeGreaterThan(REALISTIC_NEAR_MESHES.shrub / 2);
     belt.dispose();
   });
 });

@@ -292,6 +292,8 @@ function treeAt(
  * street tree, and since the owner's ruling of 2026-12-02 a town's verge and
  * garden trees (`town-trees.ts`). Its variant and turn are hashed from where
  * it stands under `hashSeed`, so it is the same tree on every frame and lap.
+ * Since #4385 a garden's shrub too, `kind` `shrub` (`town-trees.ts`,
+ * `lot-gardens.ts`): planted, placed and hashed alike.
  */
 export function plantedTree(
   x: number,
@@ -300,13 +302,14 @@ export function plantedTree(
   scale: number,
   setting: 'street' | 'garden',
   hashSeed: number,
+  kind: 'tree-broadleaf' | 'shrub' = 'tree-broadleaf',
 ): ScatterItem {
   const key = mixInto(
     mixInto(hashSeed, Math.round(x * KEY_STEPS_PER_METRE)),
     Math.round(z * KEY_STEPS_PER_METRE),
   );
   return {
-    kind: 'tree-broadleaf',
+    kind,
     x,
     y,
     z,
