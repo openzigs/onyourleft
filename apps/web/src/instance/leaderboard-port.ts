@@ -76,6 +76,8 @@ import {
   type GeographicPosition,
   type PrivacyCircle,
   type Sha256,
+  toHex,
+  utf8Encode,
 } from '@onyourleft/domain';
 import {
   segmentId as asSegmentId,
@@ -425,6 +427,20 @@ export function publishRefusal(
   if (segment.visibility !== 'public') return NOT_PUBLIC_REFUSAL;
   if (pathEntersPrivacyZone(segment.geometry, zones)) return IN_A_ZONE_REFUSAL;
   return undefined;
+}
+
+/**
+ * A digest of the zone set as the sweep checks against it: each zone's centre
+ * and radius, in an order that does not depend on how the store listed them
+ * (#4470). It keys the sweep's remembered answers, so no coordinate is a key,
+ * and any change to a zone, one added or one removed, is a different key.
+ */
+async function zoneSetKey(zones: readonly PrivacyZoneRecord[], sha256: Sha256): Promise<string> {
+  const canonical = zones
+    .map((zone) => JSON.stringify([zone.centre.latitude, zone.centre.longitude, zone.radius]))
+    .sort()
+    .join('\n');
+  return toHex(await sha256(utf8Encode(canonical)));
 }
 
 const SCOPES: readonly BoardScope[] = ['instance', 'personal'];
@@ -837,6 +853,51 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
   }
 
   /**
+   * #4470: each segment's zone answer — whether its served path enters one of
+   * the zones — by its id, for the one zone set it was answered against. A
+   * segment's id is the digest of its definition, path included, so the answer
+   * cannot go stale while the zones stay as they were; a change to the zones
+   * starts an empty map, and every segment is checked again. Kept for the
+   * port's life (`late-ports.ts` builds it once), never written anywhere: what
+   * a sync that changed nothing asks no longer grows with the instance.
+   * Keyed by {@link zoneSetKey}, a digest: no coordinate is in a key.
+   */
+  let zoneAnswers: { readonly zones: string; readonly answers: Map<string, boolean> } = {
+    zones: '',
+    answers: new Map(),
+  };
+
+  /**
+   * The answers for `zones`, the same map while the zone set is unchanged. A
+   * sweep holds the map it began with, so one still running against an older
+   * zone set never writes into the new one.
+   */
+  async function answersFor(zones: readonly PrivacyZoneRecord[]): Promise<Map<string, boolean>> {
+    const key = await zoneSetKey(zones, sha256);
+    if (zoneAnswers.zones !== key) zoneAnswers = { zones: key, answers: new Map() };
+    return zoneAnswers.answers;
+  }
+
+  /**
+   * Whether the path `segmentId` names enters one of `zones`: from `answers`
+   * when it was checked against them before, else read and remembered.
+   * `undefined`, and nothing remembered, when no path it names was served.
+   */
+  async function entersZones(
+    segmentId: string,
+    zones: readonly PrivacyZoneRecord[],
+    answers: Map<string, boolean>,
+  ): Promise<boolean | undefined> {
+    const known = answers.get(segmentId);
+    if (known !== undefined) return known;
+    const path = await servedPath(segmentId);
+    if (path === undefined) return undefined;
+    const enters = pathEntersPrivacyZone(path, zones);
+    answers.set(segmentId, enters);
+    return enters;
+  }
+
+  /**
    * Whether the instance board of `segmentId` ranks an effort of this rider's,
    * or `undefined` when it could not be read.
    */
@@ -856,8 +917,8 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    * - **A segment the instance lists as the rider's** whose served path enters
    *   a zone is withdrawn, with every effort on it — what
    *   {@link LeaderboardPort.withdrawSegment} does from the button.
-   * - **Another rider's segment** that ranks an effort of the rider's on its
-   *   instance board, and whose path enters a zone, has every synced ride's
+   * - **Another rider's segment** whose path enters a zone, and that ranks an
+   *   effort of the rider's on its instance board, has every synced ride's
    *   efforts on it taken off. Every ride, not the ones this device matched:
    *   the instance names an effort by an opaque id, never by its ride, and a
    *   device erased since, or a second one, matched none. So it takes the
@@ -869,12 +930,19 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    *   ranked below the board's {@link MAXIMUM_BOARD_ROWS} rows is shown to
    *   nobody until it rises into them, when the next sync takes it.
    *
+   * The path is asked first, and once for each zone set ({@link entersZones},
+   * #4470): a segment it clears is not asked about again — no definition and
+   * no board — until the zones change. A board is read only for a segment the
+   * zones cover, every sweep, since an effort can be shared on it at any time
+   * from a device that does not hold the zone.
+   *
    * It sends no point and no effort: only withdrawals, and reads.
    */
   async function sweepZones(): Promise<ZoneSweep | undefined> {
     const zones = await dependencies.store().listPrivacyZones(athleteId);
     // No zone covers anything: nothing to take off, and nothing is asked.
     if (zones.length === 0) return { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    const answers = await answersFor(zones);
     const listed = await everyListed();
     if (listed === undefined) return undefined;
     let withdrawnSegments = 0;
@@ -882,6 +950,12 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let failed = 0;
     let files: readonly string[] | undefined;
     for (const { segmentId, yours } of listed) {
+      const enters = await entersZones(segmentId, zones, answers);
+      if (enters === undefined) {
+        failed += 1;
+        continue;
+      }
+      if (!enters) continue;
       if (!yours) {
         const ranks = await ranksYours(segmentId);
         if (ranks === undefined) {
@@ -890,12 +964,6 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         }
         if (!ranks) continue;
       }
-      const path = await servedPath(segmentId);
-      if (path === undefined) {
-        failed += 1;
-        continue;
-      }
-      if (!pathEntersPrivacyZone(path, zones)) continue;
       if (yours) {
         const status = (await call('DELETE', `/v1/segments/${segmentId}`))?.status;
         // Gone already (`404`) is gone: nothing of it is left to take off.

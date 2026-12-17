@@ -64,6 +64,7 @@ import {
   parseBoard,
   parseSegmentList,
   pathEntersPrivacyZone,
+  type ZoneSweep,
 } from './leaderboard-port';
 import { shareSentence, shareTone } from '../segments/InstanceBoard';
 import { ACCOUNT_UNCONFIRMED_TEXT } from './account-unconfirmed';
@@ -73,6 +74,8 @@ import { LOADED_LOCALLY } from './testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
+  /** The instance's segments, which its routes call: spied on to count, or hold, what a sweep reads (#4470). */
+  readonly segments: Record<'get' | 'board' | 'list', (...args: never[]) => Promise<unknown>>;
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
   answeringAs(
     path: string,
@@ -261,10 +264,20 @@ async function importedRide(
   return report.outcomes[0]?.activityId as ActivityId;
 }
 
+/**
+ * A sync, and the zone sweep it started after reporting (#4470), both done:
+ * what the sweep came to.
+ */
+async function syncedAndSwept(on: Device): Promise<ZoneSweep | undefined> {
+  const outcome = await on.sync.sync();
+  expect(outcome).toMatchObject({ kind: 'synced', report: { failures: [] } });
+  return outcome.kind === 'synced' ? outcome.swept : undefined;
+}
+
 /** A ride from the corpus, imported, and synced to the instance. */
 async function syncedRide(on: Device): Promise<{ id: ActivityId; startedAt: number }> {
   const id = await importedRide(on);
-  expect(await on.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
+  await syncedAndSwept(on);
   const ride = await on.store().getActivity(LOCAL_ATHLETE, id);
   return { id, startedAt: ride!.startedAt };
 }
@@ -1112,7 +1125,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     bea.storage.removeItem(HELD_STORAGE_KEY);
     await zoneAt(bea, segment.geometry[3]!);
 
-    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+    await syncedAndSwept(bea);
 
     // Gone for everybody, read back through another rider’s device.
     const anna = await connected(send, w, 'Anna');
@@ -1145,7 +1158,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     bea.storage.removeItem(HELD_STORAGE_KEY);
     await zoneAt(bea, added.geometry[3]!);
 
-    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+    await syncedAndSwept(bea);
 
     expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
     expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
@@ -1165,7 +1178,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(bea.storage.getItem(HELD_STORAGE_KEY)).toContain(segmentId);
     await zoneAt(bea, segment.geometry[3]!);
 
-    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+    await syncedAndSwept(bea);
 
     expect(bea.storage.getItem(HELD_STORAGE_KEY) ?? '').not.toContain(segmentId);
     // Withheld by the zone, with no record left to offer a withdrawal from.
@@ -1199,7 +1212,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOf()).toEqual([true]);
     await zoneAt(bea, added.geometry[3]!);
 
-    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced' });
+    await syncedAndSwept(bea);
 
     // Not yours and no longer shared: nothing is left to record.
     expect(sharedOf()).toEqual([]);
@@ -1246,7 +1259,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     const bea = await connected(send, w, 'Bea');
     const ranked = await syncedRide(bea);
     const id = await importedRide(bea, 'paused-laps.fit');
-    expect(await bea.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
+    await syncedAndSwept(bea);
     const later = { id, startedAt: (await bea.store().getActivity(LOCAL_ATHLETE, id))!.startedAt };
     expect(await bea.boards.addSegment(segmentId)).toBe('added');
     const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
@@ -1312,7 +1325,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     const ride = await syncedRide(bea);
     const later = secondRide ? await importedRide(bea, 'paused-laps.fit') : undefined;
     if (later !== undefined) {
-      expect(await bea.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
+      await syncedAndSwept(bea);
     }
     expect(await bea.boards.addSegment(segmentId)).toBe('added');
     const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
@@ -1547,6 +1560,223 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     });
     expect(await sweeping.sweepZones()).toBeUndefined();
     expect((await bea.boards.listSegments())?.length).toBe(1);
+  });
+});
+
+describe('what a sweep asks again, sync after sync (#4470)', () => {
+  /** `segment`'s path moved `east` degrees: another segment, with another id. */
+  const moved = (segment: SegmentRecord, east: number, name: string): SegmentRecord => ({
+    ...ownSegment('public', name),
+    geometry: segment.geometry.map((at) =>
+      geographicPosition(at.latitude, (at.longitude + east) as DegreesLongitude),
+    ),
+  });
+
+  it('reads no definition and no board again for a segment it checked, until the zones change', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const first = await withSegment(anna, ownSegment('public', 'Anna’s first'));
+    expect(await anna.boards.publish(first)).toBe('published');
+    expect(
+      await anna.boards.publish(await withSegment(anna, moved(first, 1, 'Anna’s second'))),
+    ).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    expect(await bea.boards.publish(await withSegment(bea, moved(first, 2, 'Bea’s')))).toBe(
+      'published',
+    );
+    // A zone of Bea's that none of the three passes through.
+    await zoneAt(bea, moved(first, 3, 'Nowhere').geometry[3]!);
+    const definitions = vi.spyOn(w.segments, 'get');
+    const boards = vi.spyOn(w.segments, 'board');
+    const clear = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+
+    // The first sweep checks each path once, and reads no board: none is in a zone.
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([3, 0]);
+
+    // The same zones and the same segments: nothing is read again.
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([0, 0]);
+
+    // A new segment is checked, and only it.
+    expect(
+      await anna.boards.publish(await withSegment(anna, moved(first, 4, 'Anna’s third'))),
+    ).toBe('published');
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([1, 0]);
+
+    // A zone added: every segment is checked again. The one it covers is
+    // Anna's, so its board is read; it ranks nothing of Bea's.
+    await zoneAt(bea, first.geometry[3]!);
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([4, 1]);
+  });
+
+  it('checks every segment again when a zone is enlarged', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, moved(segment, 3, 'Nowhere').geometry[3]!);
+    const definitions = vi.spyOn(w.segments, 'get');
+    await syncedAndSwept(bea);
+    await syncedAndSwept(bea);
+    expect(definitions).toHaveBeenCalledTimes(1);
+    const [zone] = await bea.store().listPrivacyZones(LOCAL_ATHLETE);
+    await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, radius: metres(300) }));
+    await syncedAndSwept(bea);
+    expect(definitions).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['north–south', (at: SegmentRecord['start']['position']) => ({ ...at, latitude: 11 })],
+    ['east–west', (at: SegmentRecord['start']['position']) => ({ ...at, longitude: 23 })],
+  ] as const)(
+    'checks every segment again when a zone is moved %s onto one it missed',
+    async (_, away) => {
+      const { w, send } = await world();
+      const bea = await connected(send, w, 'Bea');
+      const segment = await withSegment(bea, ownSegment());
+      expect(await bea.boards.publish(segment)).toBe('published');
+      const on = segment.geometry[3]!;
+      // The zone misses the segment by one coordinate alone, the other is the same.
+      await zoneAt(bea, away(on) as typeof on);
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 0,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+
+      // Moved onto the segment, the radius as it was: a new zone set.
+      const [zone] = await bea.store().listPrivacyZones(LOCAL_ATHLETE);
+      await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, centre: on }));
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 1,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+      // Gone for everybody, read back through another rider's device.
+      const anna = await connected(send, w, 'Anna');
+      expect(await anna.boards.listSegments()).toEqual([]);
+    },
+  );
+
+  it('remembers nothing for a path it could not read, and sweeps it on the next sync', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    // The first sweep's read of the path is refused.
+    vi.spyOn(w.segments, 'get').mockResolvedValueOnce({ ok: false, code: 'not_found' });
+
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toHaveLength(1);
+
+    // The next sync reads it again, finds it in the zone, and takes it off.
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 1,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
+  it('never lets a sweep still running against older zones answer for the new ones', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // A zone the segment does not pass through.
+    await zoneAt(bea, moved(segment, 3, 'Nowhere').geometry[3]!);
+
+    /** A call to the instance's segments held until `release`, and `reached` once it is. */
+    const held = () => {
+      let release!: () => void;
+      let reached!: () => void;
+      return {
+        released: new Promise<void>((resolve) => (release = resolve)),
+        reached: new Promise<void>((resolve) => (reached = resolve)),
+        release: () => release(),
+        arrive: () => reached(),
+      };
+    };
+    const definition = held();
+    const list = held();
+    const get = w.segments.get.bind(w.segments);
+    const listed = w.segments.list.bind(w.segments);
+    vi.spyOn(w.segments, 'get').mockImplementationOnce(async (...args) => {
+      definition.arrive();
+      await definition.released;
+      return get(...args);
+    });
+    vi.spyOn(w.segments, 'list')
+      .mockImplementationOnce(listed)
+      .mockImplementationOnce(async (...args) => {
+        list.arrive();
+        await list.released;
+        return listed(...args);
+      });
+
+    // The first sweep reads the path against the zone that misses it, and is held there.
+    const older = bea.boards.sweepZones();
+    await definition.reached;
+    // The zones change under it: one now covers the segment.
+    await zoneAt(bea, segment.geometry[3]!);
+    // The second sweep has taken the new zone set's answers, and is held at the list.
+    const newer = bea.boards.sweepZones();
+    await list.reached;
+
+    // The first sweep finishes: its answer, "outside every zone", was for the old set.
+    definition.release();
+    expect(await older).toEqual({ withdrawnSegments: 0, withdrawnRides: 0, failed: 0 });
+    // So the second does not take it: it reads the path again and withdraws the segment.
+    list.release();
+    expect(await newer).toEqual({ withdrawnSegments: 1, withdrawnRides: 0, failed: 0 });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
+  it('keeps the withdrawal offered when the sweep after a sync could not take it off', async () => {
+    const { w } = await world();
+    const segment = ownSegment();
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    // Every call to the segment is answered with its definition: a read of
+    // the path is served, and a withdrawal (which wants a `204`) is refused.
+    let calls = 0;
+    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () => {
+      calls += 1;
+      return Response.json({ definition: publishedDefinitionOf(segment), yours: true });
+    });
+    const bea = await connected(async (url, init) => answering(new Request(url, init)), w, 'Bea');
+    const ride = await syncedRide(bea);
+    await withSegment(bea, segment);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    const failed = { withdrawnSegments: 0, withdrawnRides: 0, failed: 1 };
+    expect(await syncedAndSwept(bea)).toEqual(failed);
+    // Where it shows today: the segment screen still offers to take it off.
+    expect(await bea.boards.standing(segment)).toEqual({
+      kind: 'withheld',
+      refusal: IN_A_ZONE_REFUSAL,
+      held: { segmentId, yours: true, shared: true },
+    });
+    // One read of the path and one withdrawal so far.
+    expect(calls).toBe(2);
+    // The next sync tries the withdrawal again, and does not read the path
+    // again: one call more, where a second read would make it two.
+    expect(await syncedAndSwept(bea)).toEqual(failed);
+    expect(calls).toBe(3);
   });
 });
 

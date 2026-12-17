@@ -34,6 +34,7 @@ import {
   type InstanceStorage,
 } from './instance-port';
 import type { InstanceSend } from './instance-transport';
+import type { ZoneSweep } from './leaderboard-port';
 import { answeringTransport, createSyncPort, SYNC_REFUSAL_TEXT } from './sync-port';
 import { INSTANCE_ACCOUNT_STORAGE_KEY } from './sign-in';
 import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
@@ -113,7 +114,7 @@ function mapStorage(): InstanceStorage {
 async function device(
   send: InstanceSend,
   loadedFrom: LoadedFrom = LOADED_LOCALLY,
-  afterSync?: () => Promise<unknown>,
+  afterSync?: () => Promise<ZoneSweep | undefined>,
 ) {
   const harness = createStoreHarness();
   harnesses.push(harness);
@@ -259,8 +260,93 @@ describe('what runs after a sync (#4283)', () => {
     });
     await importRides(on.harness, ['paused-laps.fit']);
     await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
-    expect(await on.sync.sync()).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    const outcome = await on.sync.sync();
+    expect(outcome).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    // A sweep that failed is one that could not be asked: `undefined`, never a rejection.
+    expect(outcome.kind === 'synced' ? await outcome.swept : 'not synced').toBeUndefined();
     expect(swept).toBe(1);
+  });
+
+  it('reports the sync before the sweep has run, and starts the next sweep only after it (#4470)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    const on = await device(
+      net.send,
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+
+    // The sweep has not finished, and the sync has reported.
+    const first = await on.sync.sync();
+    expect(first).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    // A second sync reports too, and its sweep waits for the first one's.
+    const second = await on.sync.sync();
+    expect(second).toMatchObject({ kind: 'synced', report: { pushed: 0 } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(1);
+
+    const done = { withdrawnSegments: 1, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(first.kind === 'synced' ? await first.swept : undefined).toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+    finish[1]!({ ...done, failed: 1 });
+    expect(second.kind === 'synced' ? await second.swept : undefined).toEqual({
+      ...done,
+      failed: 1,
+    });
+  });
+
+  it('queues at most one sweep behind the running one, shared by the syncs while it waits (#4470)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    const on = await device(
+      net.send,
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const swept = async (outcome: Awaited<ReturnType<typeof on.sync.sync>>) =>
+      outcome.kind === 'synced' ? await outcome.swept : 'not synced';
+
+    // The first sync's sweep runs; three more syncs while it does.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const later = [await on.sync.sync(), await on.sync.sync(), await on.sync.sync()];
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(await swept(first)).toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // One sweep waited behind it, not three, and it is running now.
+    expect(finish).toHaveLength(2);
+    // Started, it read the zones before this sync: the sync queues its own.
+    const next = await on.sync.sync();
+    const after = { ...done, withdrawnSegments: 2 };
+    finish[1]!(after);
+    // The one sweep answers for all three syncs that shared it.
+    expect(await Promise.all(later.map(swept))).toEqual([after, after, after]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(3);
+    finish[2]!(done);
+    expect(await swept(next)).toEqual(done);
+  });
+
+  it('has nothing to wait for with no sweep to run', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    expect(await on.sync.sync()).not.toHaveProperty('swept');
   });
 });
 

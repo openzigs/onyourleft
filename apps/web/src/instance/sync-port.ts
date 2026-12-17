@@ -56,6 +56,7 @@ import type { ActivityId, ActivityStore, AthleteId } from '@onyourleft/store';
 import { webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
 
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
+import type { ZoneSweep } from './leaderboard-port';
 import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
@@ -95,9 +96,12 @@ export interface SyncPortDependencies extends SealingDependencies {
    * Run after every sync that ran (#4283): the leaderboard port's
    * `sweepZones`, bound in `late-ports.ts`, so what a zone added since now
    * covers comes off the instance on the next sync. What it came to is not
-   * the sync's: a sweep that fails is tried again on the next one.
+   * the sync's: a sweep that fails is tried again on the next one. Since
+   * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
+   * one sweep at a time, with at most one waiting behind it: the syncs while
+   * one waits share it.
    */
-  readonly afterSync?: () => Promise<unknown>;
+  readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
 
 /** Whether this device may sync now, read from this device alone. */
@@ -110,7 +114,17 @@ export type SyncAvailability =
   | { readonly kind: 'offered' };
 
 export type SyncOutcome =
-  | { readonly kind: 'synced'; readonly report: SyncReport }
+  | {
+      readonly kind: 'synced';
+      readonly report: SyncReport;
+      /**
+       * #4470: the zone sweep this sync started, which runs after the sync
+       * has reported, so a sync's time does not grow with the instance's size.
+       * `undefined` when it could not ask the instance, or failed; absent with
+       * no sweep to run.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    }
   | { readonly kind: 'refused'; readonly text: string };
 
 export type AdmitOutcome =
@@ -205,6 +219,34 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
   const session = heldSealedSession(dependencies);
   const now = (): number => (dependencies.now ?? (() => Date.now()))();
   let running: Promise<SyncOutcome> | undefined;
+  /**
+   * #4470: the last sweep started, so the next waits for it: one sweep at a
+   * time, each asking the instance one request at a time.
+   */
+  let sweeping: Promise<unknown> = Promise.resolve();
+  /**
+   * The sweep waiting behind the running one, until it starts. A sync while
+   * one waits shares it rather than queueing another: a sweep reads the zones
+   * and the list when it starts, so the waiting one already answers for that
+   * sync, and syncs during a long sweep queue one full list read, not one each.
+   */
+  let waiting: Promise<ZoneSweep | undefined> | undefined;
+
+  /** Start `afterSync` once the sweep before it is done; a failure of it is not the sync's. */
+  const sweepAfter = (
+    afterSync: () => Promise<ZoneSweep | undefined>,
+  ): Promise<ZoneSweep | undefined> => {
+    if (waiting !== undefined) return waiting;
+    const swept = sweeping
+      .then(() => {
+        waiting = undefined;
+        return afterSync();
+      })
+      .catch(() => undefined);
+    waiting = swept;
+    sweeping = swept;
+    return swept;
+  };
 
   const run = async (): Promise<SyncOutcome> => {
     const held = await session();
@@ -226,8 +268,10 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         newDocumentId: dependencies.newDocumentId,
         raceRoute: dependencies.raceRoute,
       });
-      await dependencies.afterSync?.().catch(() => undefined);
-      return { kind: 'synced', report };
+      const { afterSync } = dependencies;
+      return afterSync === undefined
+        ? { kind: 'synced', report }
+        : { kind: 'synced', report, swept: sweepAfter(afterSync) };
     } catch (error) {
       if (error instanceof InstanceSyncError) {
         if (error.code === 'no-answer')
