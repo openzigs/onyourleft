@@ -162,6 +162,16 @@ describe('From your rides — #3683', () => {
     expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_BEFORE));
   });
 
+  it('an estimate from rides above the threshold maximum is not offered', async () => {
+    // 700 W held for the window estimates above 600 W, which the store would
+    // refuse; the card is not drawn, so there is no *Set* that can only fail.
+    await writeRide(ATHLETE_A, 3, 700);
+    await openScreen();
+    expect(card()).toBeNull();
+    const onDisk = await harness.read((store) => store.getAthlete(ATHLETE_A));
+    expect(onDisk?.thresholdPower).toBe(THRESHOLD_BEFORE);
+  });
+
   it('with no rides, there is no "From your rides" section at all', async () => {
     await openScreen();
     expect(card()).toBeNull();

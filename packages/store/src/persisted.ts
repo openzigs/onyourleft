@@ -605,6 +605,14 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
   // Present is still validated, on the same terms as every other field: a
   // negative threshold on disk is a `StoreDecodeError` rather than a zone
   // table with a negative boundary.
+  //
+  // ⚠️ One above `THRESHOLD_POWER_MAXIMUM` is NOT refused here, though
+  // `setAthleteThresholds` will not write one. A row saved before the maximum
+  // existed may hold it, and every other athlete setting's write (units, mass
+  // and the rest) rebuilds the row from this decode: dropping it here would
+  // erase it from disk on the next such save, and refusing it would make the
+  // whole row unreadable. It is read as it is, kept, exported, and ignored by
+  // every reader that sets zones or a trainer target (`@onyourleft/domain` §`usableThresholdPower`).
   if (row.thresholdPower !== undefined) {
     record.thresholdPower = decoded(
       'athlete.thresholdPower',

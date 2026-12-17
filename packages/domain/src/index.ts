@@ -557,8 +557,10 @@ export {
   POWER_ZONE_NAMES,
   powerZones,
   SWEET_SPOT_FRACTIONS,
+  THRESHOLD_POWER_MAXIMUM,
   timeInZones,
   TimeInZonesFold,
+  usableThresholdPower,
   zoneOf,
 } from './analysis/zones';
 

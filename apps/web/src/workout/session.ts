@@ -113,7 +113,10 @@
 import {
   createThresholdTestPlayer,
   createWorkoutPlayer,
+  ergCeiling,
   seconds,
+  THRESHOLD_POWER_MAXIMUM,
+  usableThresholdPower,
   watts,
   type CadenceReading,
   type HeartRateHoldContext,
@@ -518,8 +521,18 @@ export interface WorkoutSession {
   settled(): Promise<void>;
 }
 
+/**
+ * @throws {RangeError} with {@link THRESHOLD_NOT_RIDDEN} when `thresholdPower`
+ * is not a usable threshold (`usableThresholdPower`: finite, above zero, and
+ * at most `THRESHOLD_POWER_MAXIMUM`). Thrown before anything is built, so no
+ * target of such a workout reaches the trainer. The ride controller checks
+ * first and refuses with the same words, so a rider never meets the throw.
+ */
 export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSession {
   const { thresholdPower, control, powerFloor, onChange } = options;
+  if (usableThresholdPower(thresholdPower) === undefined) {
+    throw new RangeError(THRESHOLD_NOT_RIDDEN);
+  }
 
   const trainerRange =
     options.powerCeiling === undefined
@@ -539,7 +552,13 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
           trainerRange,
         })
       : asWorkoutPlayer(test);
-  const writer: ErgWriter = createErgWriter(control);
+  // Every target of this ride, an ease and a hold's included, is bounded by
+  // a multiple of the threshold before it reaches the wire, not only by the
+  // device's 2000 W cap (`erg-writer.ts` §"A per-ride ceiling"). The ceiling
+  // follows the threshold, so it does not make an implausible threshold
+  // safe; that is refused above, before anything is built.
+  const ceiling = ergCeiling(thresholdPower, powerFloor);
+  const writer: ErgWriter = createErgWriter(control, { ceiling });
 
   let cadence: CadenceReading[] = [];
   let heartRate: HeartRateSample[] = [];
@@ -962,7 +981,12 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         case 'written':
           // #1764: the first target to land after the iOS app was in the
           // background says what the rider missed, in place of nothing.
-          lastFault = missedInBackground ? MISSED_IN_BACKGROUND : undefined;
+          // A target over the ceiling was written AT it: said, not silent.
+          lastFault = missedInBackground
+            ? MISSED_IN_BACKGROUND
+            : offered.target > ceiling
+              ? targetCappedText(ceiling)
+              : undefined;
           missedInBackground = false;
           offered.landed = outcome.quantised;
           // ⚠️ #579. An older write answered late is not an answer to the
@@ -1300,6 +1324,21 @@ export const STEP_DOWN_UNCONFIRMED =
  * older target, one from another app or from the machine's own buttons is
  * not known here, and the trainer keeps it.
  */
+/**
+ * What a rider is told when a target was over the ride's ERG ceiling
+ * (`ergCeiling`) and the trainer was given the ceiling instead. A parsed
+ * workout cannot ask for this; a target made another way can.
+ */
+export function targetCappedText(ceiling: Watts): string {
+  return `This step asks for more than ${String(ceiling)} W, three times the threshold it is ridden against, so the trainer was given ${String(ceiling)} W.`;
+}
+
+/**
+ * Why a workout was not started: the threshold it would be ridden against is
+ * not one this app rides against (`usableThresholdPower`). Nothing was sent.
+ */
+export const THRESHOLD_NOT_RIDDEN = `Nothing was sent to the trainer: a workout is ridden only against a threshold power above 0 and at most ${String(THRESHOLD_POWER_MAXIMUM)} W. Check yours on the Analysis screen.`;
+
 export function raiseRefusedText(minimum: Watts): string {
   return `This trainer's lowest target is ${String(minimum)} W, more than ${String(LARGEST_RAISE_WATTS)} W above what this block asks for, so no target was sent for it.`;
 }

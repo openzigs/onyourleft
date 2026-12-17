@@ -156,3 +156,20 @@ describe('useOwnThresholds — #3746', () => {
     expect(seen).toEqual({ power: undefined, heartRate: undefined, read: true, failed: false });
   });
 });
+
+describe('useOwnThresholds — the threshold power maximum', () => {
+  it('reads a stored threshold above the maximum as not set, so no workout rides against it', async () => {
+    // Saved before the maximum existed; `setAthleteThresholds` now refuses it,
+    // so the row is written as it would have been then.
+    await harness.write(async (store) => {
+      const athlete = await store.getAthlete(ATHLETE_A);
+      if (athlete === undefined) throw new Error('seeded athlete missing');
+      await store.putAthlete({ ...athlete, thresholdPower: watts(2000) });
+    });
+    const store = openActivityStore(harness.databaseName);
+    opened.push(store);
+    mounted = await mount(<Probe analysis={{ athleteId: ATHLETE_A, store }} version={0} />);
+    await turns();
+    expect(seen).toEqual({ power: undefined, heartRate: undefined, read: true, failed: false });
+  });
+});

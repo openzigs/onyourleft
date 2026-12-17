@@ -97,6 +97,7 @@ import {
   type WorkoutRescue,
   type WorkoutSegment,
   STOPPED_CADENCE,
+  usableThresholdPower,
 } from '@onyourleft/domain';
 import {
   deviceProvides,
@@ -205,6 +206,7 @@ import {
   RELEASE_FLAT_ROAD,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
+  THRESHOLD_NOT_RIDDEN,
   type WorkoutRelease,
   type WorkoutSession,
   type WorkoutSessionState,
@@ -3014,6 +3016,16 @@ export function createRideController(options: RideControllerOptions): RideContro
     // #758 (#655's nit): the answer describes the writer just closed. Kept, it
     // came back on the next rescue whose pending target was the same number.
     held = undefined;
+  };
+
+  /** Refuse, and say so, a threshold no workout is ridden against. */
+  const refusesThreshold = (thresholdPower: Watts): boolean => {
+    if (usableThresholdPower(thresholdPower) !== undefined) {
+      return false;
+    }
+    refusal = THRESHOLD_NOT_RIDDEN;
+    changed();
+    return true;
   };
 
   /** The hand-set target's writer over this control, built on first use. */
@@ -6230,6 +6242,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       heartRateHold?: HeartRateHoldContext,
       choices?: WorkoutChoices,
     ): boolean {
+      // A threshold this app does not ride against starts nothing and writes
+      // nothing: every target would be a share of it, and the per-ride
+      // ceiling follows it (`usableThresholdPower`, `session.ts`).
+      if (refusesThreshold(thresholdPower)) {
+        return false;
+      }
       const paired = trainerEntry();
       const connection = paired?.trainer;
       const client = connection?.control;
@@ -6378,6 +6396,10 @@ export function createRideController(options: RideControllerOptions): RideContro
         lastTickAt: undefined,
       };
       workout = started;
+      // An earlier refused start's sentence no longer describes the ride.
+      if (refusal === THRESHOLD_NOT_RIDDEN) {
+        refusal = undefined;
+      }
       // #2307: a threshold test, to estimate from once the ride is saved.
       if (test !== undefined) {
         testInRide = { test, workout: started };
@@ -6422,6 +6444,10 @@ export function createRideController(options: RideControllerOptions): RideContro
     ): Promise<boolean> {
       // A second press while the first is still being answered asks nothing.
       if (workoutPressAnswering) {
+        return false;
+      }
+      // Before control is asked for or a recording begun: nothing at all.
+      if (refusesThreshold(thresholdPower)) {
         return false;
       }
       const client = control();

@@ -202,8 +202,15 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
     if (zones === undefined) {
       return;
     }
+    // A stored threshold above the maximum is shown as it is, unused, so a
+    // save of the other box does not clear it unseen; saving it is refused.
+    const { ignoredPower } = zones.thresholds;
     setPowerField(
-      zones.thresholds.assumed.power ? '' : String(Math.round(zones.thresholds.thresholdPower)),
+      ignoredPower !== undefined
+        ? String(Math.round(ignoredPower))
+        : zones.thresholds.assumed.power
+          ? ''
+          : String(Math.round(zones.thresholds.thresholdPower)),
     );
     setHeartRateField(
       zones.thresholds.assumed.heartRate

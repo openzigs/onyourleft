@@ -29,10 +29,14 @@ import {
   revolutionsPerMinute,
   seconds,
   thresholdShare,
+  THRESHOLD_POWER_MAXIMUM,
   TRAINER_SILENT_REASON,
   watts,
   type CadenceReading,
   type Seconds,
+  type ThresholdShare,
+  type Watts,
+  type WorkoutTimeline,
   type Workout,
   type WorkoutBlock,
 } from '@onyourleft/domain';
@@ -52,6 +56,8 @@ import {
   raiseRefusedText,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
+  targetCappedText,
+  THRESHOLD_NOT_RIDDEN,
   type WorkoutRelease,
   type WorkoutSession,
   type WorkoutTrainer,
@@ -2629,5 +2635,82 @@ describe('the rider’s ERG switch — #3619', () => {
     }));
     expect(session.state().player.rescue).toBeDefined();
     expect(session.state().rescue).toBeUndefined();
+  });
+});
+
+describe('a threshold no workout is ridden against', () => {
+  it('builds no session, and nothing reaches the machine', async () => {
+    const trainer = await connectSimulatedTrainer({});
+    await trainer.control.requestControl();
+    const before = trainer.wire.filter((entry) => entry.direction === 'write').length;
+
+    for (const threshold of [watts(THRESHOLD_POWER_MAXIMUM + 1), Number.NaN as Watts, 0 as Watts]) {
+      expect(() =>
+        createWorkoutSession({
+          timeline: TWO_INTERVALS(),
+          thresholdPower: threshold,
+          control: workoutTrainerOver(trainer.control),
+          powerFloor: trainer.powerRange.minimum,
+        }),
+      ).toThrow(THRESHOLD_NOT_RIDDEN);
+    }
+    await flush();
+
+    expect(trainer.wire.filter((entry) => entry.direction === 'write')).toHaveLength(before);
+    expect(trainer.targetPowerOnTheTrainer()).toBeUndefined();
+  });
+
+  it('builds one at the maximum itself', async () => {
+    const trainer = await connectSimulatedTrainer({});
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: TWO_INTERVALS(),
+      thresholdPower: THRESHOLD_POWER_MAXIMUM,
+      control: workoutTrainerOver(trainer.control),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(360);
+  });
+});
+
+describe('a per-ride ERG ceiling from the threshold', () => {
+  /**
+   * A 30 s block (so it is ridden in ERG, not free as a short hard block,
+   * `short-hard-block.ts`) whose share is set past the format's maximum. No
+   * parsed workout carries one; it stands for a target made another way,
+   * which the ceiling exists for.
+   */
+  const beyondTheFormat = (share: number) => (): WorkoutTimeline => {
+    const timeline = expandWorkout(workout([steady(30, 3.0)]));
+    return {
+      ...timeline,
+      segments: timeline.segments.map((segment) => ({
+        ...segment,
+        from: share as ThresholdShare,
+        to: share as ThresholdShare,
+      })),
+    };
+  };
+
+  it('writes a target above the ceiling AT it, on the machine itself, and says so', async () => {
+    const { trainer, session } = await loop(beyondTheFormat(3.5));
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+
+    // 3.5 × 250 W asked; 3 × 250 W is the ceiling.
+    expect(trainer.targetPowerOnTheTrainer()).toBe(750);
+    expect(session.state().holding).toBe(750);
+    expect(session.state().lastFault).toBe(targetCappedText(watts(750)));
+  });
+
+  it('leaves a target at the ceiling as asked, and says nothing', async () => {
+    const { trainer, session } = await loop(() => expandWorkout(workout([steady(30, 3.0)])));
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+
+    expect(trainer.targetPowerOnTheTrainer()).toBe(750);
+    expect(session.state().lastFault).toBeUndefined();
   });
 });
