@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useMemo, type JSX } from 'react';
+import { Fragment, useMemo, type JSX } from 'react';
 
 import { RenderBoundary } from '../design/ChartSlot';
 import { BAND_TOKENS, type ColourToken } from '../design/tokens';
@@ -65,9 +65,14 @@ export const WORKOUT_GRAPH_PAINTS: readonly {
   { className: 'oyl-workout-graph__range', token: 'surfaceRaised', property: 'fill' },
   { className: 'oyl-workout-graph__range-edge', token: 'inkMuted', property: 'stroke' },
   { className: 'oyl-workout-graph__heart-rate', token: 'ink', property: 'stroke' },
-  { className: 'oyl-workout-graph__target', token: 'surfaceRaised', property: 'fill' },
-  { className: 'oyl-workout-graph__target-edge', token: 'ink', property: 'stroke' },
+  // #3661: the band to ride in — shaded, its two edges and its centre line
+  // in ink — the power line, and the newest reading as a dot over a casing.
+  { className: 'oyl-workout-graph__band', token: 'surfaceRaised', property: 'fill' },
+  { className: 'oyl-workout-graph__band-edge', token: 'ink', property: 'stroke' },
+  { className: 'oyl-workout-graph__band-centre', token: 'ink', property: 'stroke' },
   { className: 'oyl-workout-graph__power', token: 'accentText', property: 'stroke' },
+  { className: 'oyl-workout-graph__newest-casing', token: 'surface', property: 'stroke' },
+  { className: 'oyl-workout-graph__newest', token: 'accentText', property: 'stroke' },
 ];
 
 /**
@@ -149,7 +154,25 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
   return (
     <p className="oyl-workout-graph__caption">
       <span>{label.title}</span>
-      <span className="oyl-workout-graph__reading">{label.reading}</span>
+      {label.parts === undefined ? (
+        <span className="oyl-workout-graph__reading">{label.reading}</span>
+      ) : (
+        // #3661: the live numbers apart, at the `lead` size. The separator is
+        // in the text and not drawn, so the caption reads as it always did.
+        <span
+          className="oyl-workout-graph__readings"
+          data-oyl-qualified={label.qualified === true ? '' : undefined}
+        >
+          {label.parts.map((part, index) => (
+            <Fragment key={part}>
+              {index === 0 ? null : <span className="oyl-workout-graph__separator"> · </span>}
+              <span className="oyl-workout-graph__reading oyl-workout-graph__reading--lead">
+                {part}
+              </span>
+            </Fragment>
+          ))}
+        </span>
+      )}
     </p>
   );
 }
@@ -324,16 +347,48 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
             <Caption label={labels.trace} />
             <div className="oyl-workout-graph__well">
               <svg {...laneSvg('trace', TRACE_LANE_HEIGHT)}>
-                {optional('oyl-workout-graph__target', trace.targetArea)}
-                {optional('oyl-workout-graph__target-edge', trace.targetEdge)}
+                {optional('oyl-workout-graph__band', trace.bandArea)}
+                {optional('oyl-workout-graph__band-edge', trace.bandEdges)}
+                {optional('oyl-workout-graph__band-centre', trace.targetEdge)}
                 {optional('oyl-workout-graph__power', trace.power)}
+                {/* The newest reading: the wider `surface` dot first, then the reading's. */}
+                {optional('oyl-workout-graph__newest-casing', trace.newest)}
+                {optional('oyl-workout-graph__newest', trace.newest)}
               </svg>
+              {/* #3661: the scale's two ends and the target now, in watts. */}
               <span className="oyl-workout-graph__scale oyl-workout-graph__scale--top">
-                {String(trace.topWatts)} W
+                {String(trace.topWatts)}
               </span>
+              {trace.target === undefined ? null : (
+                <span
+                  className="oyl-workout-graph__scale oyl-workout-graph__scale--target"
+                  style={{ top: `${(trace.target.at * 100).toFixed(2)}%` }}
+                >
+                  {String(trace.target.watts)}
+                </span>
+              )}
               <span className="oyl-workout-graph__scale oyl-workout-graph__scale--bottom">
-                {String(trace.bottomWatts)} W
+                {String(trace.bottomWatts)}
               </span>
+            </div>
+            {/* #3661: the five-minute lanes' one time axis, under the lowest of them. */}
+            <div className="oyl-workout-graph__timeline oyl-workout-graph__timeline--trace">
+              <div className="oyl-workout-graph__axis">
+                {trace.axis.map((label, index) => (
+                  <span
+                    key={label.text}
+                    className={[
+                      'oyl-workout-graph__tick',
+                      ...(label.keep ? ['oyl-workout-graph__tick--keep'] : []),
+                      ...(index === 0 ? ['oyl-workout-graph__tick--start'] : []),
+                      ...(index === trace.axis.length - 1 ? ['oyl-workout-graph__tick--end'] : []),
+                    ].join(' ')}
+                    style={{ left: `${(label.at * 100).toFixed(2)}%` }}
+                  >
+                    {label.text}
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
         </div>

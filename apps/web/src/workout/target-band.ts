@@ -39,17 +39,15 @@ import { COLLAPSE_RPM, STALLING_CADENCE, STOPPED_CADENCE } from '@onyourleft/dom
 
 import { formatDuration } from '../format';
 
+import { bandLimits } from './band-limits';
 import { nowNext } from './now-next';
 import { heldNow, type WorkoutGraphInput } from './workout-graph';
 
 /** How far back the rider's power is averaged for the marker: three seconds. */
 export const SMOOTHING_SECONDS = 3;
 
-/** The band's half-width, as a share of the target: ±5 %. */
-export const BAND_SHARE = 0.05;
-
-/** The least half-width, in watts, so a low target still has a band to ride in. */
-export const BAND_MINIMUM_WATTS = 5;
+// #3661: the band's width is `band-limits.ts`'s, which the graph's live lane draws too.
+export { BAND_MINIMUM_WATTS, BAND_SHARE } from './band-limits';
 
 /** How far the drawn scale reaches either side of the target: half of it, at least 50 W. */
 const SCALE_SHARE = 0.5;
@@ -159,9 +157,7 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
   if (now.current === undefined || now.current.fromShare === undefined) {
     return undefined;
   }
-  const half = Math.max(BAND_MINIMUM_WATTS, Math.round(target * BAND_SHARE));
-  const low = Math.max(0, target - half);
-  const high = target + half;
+  const { low, high } = bandLimits(target);
   const reach = Math.max(SCALE_MINIMUM_WATTS, target * SCALE_SHARE);
   const bottom = Math.max(0, target - reach);
   const top = target + reach;
