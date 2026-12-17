@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useId, useState, type JSX } from 'react';
+import { useId, useRef, useState, type JSX } from 'react';
 import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { ConfirmDialog } from '../design/ConfirmDialog';
 import { StatusMessage } from '../design/StatusMessage';
+import type { ZoneSweep } from '../instance/leaderboard-port';
 import type { SyncReport } from '../instance/sync';
 import {
   keyFingerprint,
@@ -38,6 +39,7 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  * {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
  * which the owner approved on 2026-12-12 (#4308), and {@link SYNC_STORAGE_FULL_TEXT}
  * and {@link SYNC_RIDE_LIMIT_TEXT}, which the owner approved on 2026-12-12 (#4324).
+ * The owner approved {@link SYNC_ZONE_SWEEP_FAILED_TEXT} on 2026-12-16 (#4472).
  */
 
 /** The panel's heading. */
@@ -142,6 +144,26 @@ export function syncFailureNotice(
   if (said('storage_limit_reached')) return SYNC_STORAGE_FULL_TEXT;
   if (said('ride_limit_reached')) return SYNC_RIDE_LIMIT_TEXT;
   return syncFailuresText(failures.length);
+}
+
+/**
+ * #4472: the zone sweep after a sync (#4283, `leaderboard-port.ts`
+ * §`sweepZones`) could not take off, or could not check, something a privacy
+ * zone may cover. Said where the sync's own state is. It names no control to
+ * take it off by hand: the segment page offers one only for a segment this
+ * device holds a record for, and the sweep also reaches segments it holds none
+ * for. Owner-approved 2026-12-16 (#4472).
+ */
+export const SYNC_ZONE_SWEEP_FAILED_TEXT =
+  'Something one of your privacy zones may cover could not be taken off your instance, or could ' +
+  'not be checked, so it may still be shared. A later sync tries again.';
+
+/**
+ * Whether what a zone sweep came to is worth a sentence: something it could
+ * not take off or could not check, or a sweep that could not ask at all.
+ */
+export function sweepFailed(sweep: ZoneSweep | undefined): boolean {
+  return sweep === undefined || sweep.failed > 0;
 }
 
 /** The key question's heading and lead. */
@@ -279,6 +301,18 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
    * says to sync again.
    */
   const gaveHere = offered && consent === 'given';
+  /**
+   * #4472: the zone sweep this sync started, which ends after the sync has
+   * reported (#4470), could not take off or check something.
+   */
+  const [sweepNotice, setSweepNotice] = useState(false);
+  /**
+   * Which sweep an answer belongs to. Only a later sweep's answer replaces an
+   * earlier one's: a later press whose sync started no sweep (refused before
+   * it reached the instance) says nothing about what the earlier sweep could
+   * not take off, so it does not drop that sweep's sentence.
+   */
+  const sweeps = useRef({ started: 0, answered: 0 });
   const headingId = useId();
   const keysHeadingId = useId();
   const heading = usePanelHeading(headingId);
@@ -291,9 +325,18 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     setAdmitRefusal(undefined);
     setConsent(undefined);
     setOffered(false);
+    setSweepNotice(false);
     // The last sync's report goes, so no held sentence shows while this one runs.
     setOutcome(undefined);
     const next = await port.sync();
+    if (next.swept !== undefined) {
+      const own = (sweeps.current.started += 1);
+      void next.swept.then((sweep) => {
+        if (own < sweeps.current.answered) return;
+        sweeps.current.answered = own;
+        setSweepNotice(sweepFailed(sweep));
+      });
+    }
     // #3974: held, the sentence names the consent only if it is what is
     // missing, so the account is read before the sentence is shown.
     const held =
@@ -358,6 +401,11 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
                 {syncFailureNotice(report.failures, consent)}
               </StatusMessage>
             )}
+            {sweepNotice ? (
+              <StatusMessage tone="warning" label="Privacy zones">
+                {SYNC_ZONE_SWEEP_FAILED_TEXT}
+              </StatusMessage>
+            ) : null}
           </div>
           {offered ? (
             <HealthConsentOffer
