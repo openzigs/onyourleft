@@ -465,6 +465,7 @@ import {
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
 import { lapRaceStandings, riderEntry, type LapRaceHud } from './hud/lap-race-hud';
+import { nearbyRiders, pacerEntrant } from './hud/nearby-riders';
 import {
   deliveryEvents,
   deliverySpoken,
@@ -7566,6 +7567,35 @@ function GameScreen({
           riderWattsPerKilogram: undefined,
           speedMetresPerSecond: state?.ride.speed ?? 0,
         };
+  /**
+   * #2386: the riders near this one, on a free ride only — no room, no lap
+   * race, no group ride and no Delivery round, each of which has a panel of
+   * its own or, in a room, no list at all (ADR 0051 D-3). The pacer is the
+   * one rider this device knows of there (`hud/nearby-riders.ts`).
+   */
+  const nearbyNow = (() => {
+    if (
+      roomRef.current !== undefined ||
+      lapRaceRef.current !== undefined ||
+      groupRideRef.current !== undefined ||
+      deliveryRef.current !== undefined
+    ) {
+      return undefined;
+    }
+    const pacer = pacerEntrant(state?.bot);
+    if (state === undefined || pacer === undefined) return undefined;
+    const power = state.input.live ? (state.input.power as number) : undefined;
+    const mass = props.riderMass as number | undefined;
+    return nearbyRiders(
+      {
+        distanceMetres: state.ride.distance,
+        speedMetresPerSecond: state.ride.speed,
+        wattsPerKilogram: power === undefined || mass === undefined ? undefined : power / mass,
+      },
+      [pacer],
+      unitsRef.current,
+    );
+  })();
   const riderLapRaceHud = (race: LapRaceRide): LapRaceHud => {
     const power = state?.input.live === true ? (state.input.power as number) : undefined;
     const mass = riderMassFor(props.riderMass).mass as number;
@@ -7784,6 +7814,8 @@ function GameScreen({
                 note: lapRaceStandingsNote(lapRaceRef.current),
               })
         }
+        // #2386: the riders near this one, on a free ride.
+        nearby={nearbyNow}
         // #1816: the round on the HUD — its houses and its score, crashes in
         // it — and the throw control and the lane keys (#1853), only on a
         // ride running a round.

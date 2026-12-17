@@ -11994,6 +11994,19 @@ html:has(.oyl-open-world__go) {
   white-space: nowrap;
 }
 
+/* THE RIDERS NEAR YOU — #2386: a free ride's panel, in the standings' place
+   and drawn by their rules (shown on a tablet, visually hidden on a phone).
+   No place column: who, the time gap, the distance and the W/kg. */
+.oyl-hud__nearby .oyl-hud__standings-line {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+.oyl-hud__nearby-distance {
+  text-align: end;
+  white-space: nowrap;
+  color: var(--oyl-color-hud-ink-muted);
+}
+
 /* The rider's own line: said by its word ("You") and its weight, never by a tint alone. */
 .oyl-hud__standings-line--you {
   font-weight: 700;

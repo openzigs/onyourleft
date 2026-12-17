@@ -480,6 +480,62 @@ describe('riding against a pacer', () => {
   });
 });
 
+describe('the riders near you on a free ride, with no instance — #2386', () => {
+  afterEach(() => {
+    localStorage.removeItem(HUD_LAYOUT_STORAGE_KEY);
+  });
+
+  /** The panel's lines as a rider reads them: who, the gap, the distance and the W/kg. */
+  function nearbyLines(): string[][] {
+    const panel = (mounted?.container ?? document).querySelector(
+      'section[aria-label="Riders near you"]',
+    );
+    return queryAll(panel ?? document.createElement('div'), 'li').map((line) =>
+      queryAll(line, 'span').map((part) => part.textContent ?? ''),
+    );
+  }
+
+  it('lists the pacer with its gap, its distance and its W/kg, and the rider’s own line', async () => {
+    // The pacer at 0.5 W/kg against a rider on 220 W: the rider goes ahead.
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(60);
+
+    const lines = nearbyLines();
+    expect(lines.map((line) => line[0])).toEqual(['You', 'Pacer']);
+    const [who, gap, distance, figure] = lines[1] ?? [];
+    expect(who).toBe('Pacer');
+    // Behind, so a plus, and not nought: a gap measured against the rider
+    // themselves would read "0 s".
+    expect(gap).toMatch(/^\+\d+ s$/);
+    expect(gap).not.toBe('+0 s');
+    expect(distance).toMatch(/^\d+ m$/);
+    expect(distance).not.toBe('0 m');
+    // The bot's power at the bot's own mass.
+    const wattsPerKilogram = Number(/^(\d+\.\d) W\/kg$/.exec(figure ?? '')?.[1]);
+    expect(wattsPerKilogram).toBeGreaterThan(0.2);
+    expect(wattsPerKilogram).toBeLessThan(0.9);
+  });
+
+  it('draws no panel on a ride with nobody else on the road', async () => {
+    await startRiding({ pacer: false });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+  });
+
+  it('is hidden like the other panels, when the rider turned it off in Settings', async () => {
+    writeHudLayout(localStorage, { hidden: ['nearby'], textSize: 'normal' });
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer's own gap is still on the HUD: only the panel went.
+    expect(hudField('Pacer')).not.toBe('');
+  });
+});
+
 describe('racing another rider’s ghost (#331)', () => {
   /** A port offering another rider's ghost, with spies on both ghost reads. */
   function riderPort(route: RidableRoute, answer: RiderGhostLoad) {
