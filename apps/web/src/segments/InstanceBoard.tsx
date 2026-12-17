@@ -100,6 +100,14 @@ const HAZARD_REASON_LABELS: Readonly<Record<HazardReason, string>> = {
   other: 'Something else',
 };
 
+/**
+ * What publishing a segment the instance already holds from a rider hidden
+ * from this one came to (#4448). It names nobody: the instance does not say who.
+ */
+export function publishedByAnotherSentence(instance: string): string {
+  return `${instance} already has this exact segment from a rider whose segments are hidden from you, so nothing was published and it is not shown to you. Changing its name or path makes it a segment of your own.`;
+}
+
 /** What a flag came to, in a sentence. */
 export function flagSentence(outcome: FlagOutcome, instance: string): string {
   switch (outcome) {
@@ -302,11 +310,13 @@ export function InstanceBoard({
         setSaid({
           tone: 'warning',
           text:
-            outcome === 'refused'
-              ? `${instance} did not take this segment, so nothing was published.`
-              : outcome === 'unconfirmed'
-                ? `Nothing was published. ${ACCOUNT_UNCONFIRMED_TEXT}`
-                : `${instance} could not be reached, so nothing was published.`,
+            outcome === 'hidden'
+              ? publishedByAnotherSentence(instance)
+              : outcome === 'refused'
+                ? `${instance} did not take this segment, so nothing was published.`
+                : outcome === 'unconfirmed'
+                  ? `Nothing was published. ${ACCOUNT_UNCONFIRMED_TEXT}`
+                  : `${instance} could not be reached, so nothing was published.`,
         });
       }
     } finally {
