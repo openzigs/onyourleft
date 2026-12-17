@@ -2282,6 +2282,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the map's swimming pools and fountains (#2974), round
                         the camera, as lighter water and a stone coping in the
                         water's one mesh, marked by shore weight; no draw call
+                        added. Since #4357 each is laid on the ground the frame
+                        draws under its WHOLE footprint (`poolProbes`: its
+                        outline, its coping's outer edge and across its water),
+                        the outline read every frame and the rest when that
+                        moves or on the pool's turn of eight; none is drawn
+                        standing more than 3 m over that ground
+                        (`mapped-pools-footprint.test.ts`)
     src/game/settlements.ts
                         places, not houses (#460) — villages and farmsteads on
                         level, low, dry stretches of the route, each building
