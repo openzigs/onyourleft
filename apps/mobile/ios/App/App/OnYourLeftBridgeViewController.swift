@@ -19,5 +19,7 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(RideKeepAlivePlugin())
         // #1763: CoreBluetooth state restoration, `RideRestoration` to the web side.
         bridge?.registerPluginInstance(RideRestorationPlugin())
+        // #3788: the recovery codes' copy, marked sensitive, `SensitiveClipboard` to the web side.
+        bridge?.registerPluginInstance(SensitiveClipboardPlugin())
     }
 }
