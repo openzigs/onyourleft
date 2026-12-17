@@ -1,8 +1,8 @@
 # Spike 0049: does the Android WebView take audio focus when the menu music plays?
 
 - **Date measured**: **2026-12-17**, between 18:02 and 18:06 device time, over adb, with the owner's
-  approval of that day. Every focus line in §3 is from `adb shell dumpsys audio` read in that
-  window
+  approval of that day. Every focus line in §3 was read with `adb shell dumpsys audio` in that
+  window; a line stamped earlier (17:58) is history the dump keeps, not an event of the run
 - **Issue**: [#2060](https://github.com/openzigs/onyourleft/issues/2060), under the audio epic
   [#2033](https://github.com/openzigs/onyourleft/issues/2033). It gates
   [#2061](https://github.com/openzigs/onyourleft/issues/2061), the in-tree audio-focus plugin
@@ -48,7 +48,7 @@ rider's player reads not in use (`AUTOPLAY_WAIT_MS`, #2357, #2253).
 
 | Case | What was done | What happened |
 |---|---|---|
-| **1a. Another app already playing, our app opened (the app as built)** | Our app force-stopped; the Files preview started (it took `GAIN`); our app launched, the preview paused itself as it went behind our page, and `dispatch play` sent at once resumed it there (18:04:31); read 12 s later | **The other app kept playing and kept focus.** Our page made no media element and no audio context: the rider's-player gate held the loop silent, so the WebView requested no focus. Only the other app played, because ours never started |
+| **1a. Another app already playing, our app opened (the app as built)** | Our app force-stopped; the Files preview started (it took `GAIN`); our app launched, the preview paused itself as it went behind our page, and `dispatch play` sent at once resumed it there (18:04:31); read 12 s later. Resuming about 1 s after launch stands for playing straight through it: the gate reads the rider's player only after its 3 s wait (`AUTOPLAY_WAIT_MS`), when the other app was playing again either way | **The other app kept playing and kept focus.** Our page made no media element and no audio context: the rider's-player gate held the loop silent, so the WebView requested no focus. Only the other app played, because ours never started |
 | **1b. Another app already playing, our loop started anyway (the WebView alone)** | Our loop playing; the loop element paused over CDP; `dispatch play` (Files took `GAIN` from us); then `play()` called on the app's own loop element over CDP, as a press that bypassed the gate would | **Focus taken.** Chromium requested `GAIN`; Android told the Files player `loss after fade` and it paused about 2 s later. Our loop played on, alone |
 | **2. Another app starts while our loop plays** | Our loop playing on a visible menu page, holding `GAIN`; `dispatch play` started the Files player in the background | **Ours stopped.** Files requested `GAIN`; Chromium handled the loss and abandoned focus 1 ms later; the loop element read `paused: true` with `document.hidden` false. It had not restarted 20 s later. Our audio context stayed `running` and its AAudio stream stayed `started` (it sounds nothing once the element is paused) |
 | 2′. Another app opened in front of our loop | `am start` of the Files preview while our loop played | Confounded and recorded only for completeness: our page went hidden and `menu-music.ts` paused the loop itself 38 ms **before** Files asked for focus. Chromium then answered the loss the same way as in case 2 |
@@ -160,7 +160,7 @@ partial`). That changes the other app's loudness, not its focus: the Files playe
 - **Whether `menu-music.ts` notices.** After case 2 the module still holds `playing = true` for an
   element Chromium paused, so its quiet-route suspension of the context (`mayHush`) does not run and
   the header's readings of the rider's player are not believed until the page is next hidden. That
-  is a reading of the code, not measured; it is a candidate for its own issue, not for #2061.
+  is a reading of the code, not measured; it is filed as #4526, not as part of #2061.
 
 ## 5. Recommendation for #2061
 
@@ -174,10 +174,20 @@ tablet with no new native code:
   loop element on the focus loss and abandons focus.
 
 The plugin's other parts add nothing measured here: `otherAppPlaying()` is what
-`OtherPlayerPlugin.java`'s `isMusicActive()` already answers, and `USAGE_GAME` attributes would
-change only how the system classes our stream, not whether focus is taken or lost. If a later run
+`OtherPlayerPlugin.java`'s `isMusicActive()` already answers. As for `USAGE_GAME` attributes, this is
+reasoning, not measured: they would change how the system classes our stream, not whether focus is
+taken or lost. If a later run
 on another device or WebView version contradicts §2, that is a second write-up, and #2061 can be
 reconsidered then.
+
+**#2062** is blocked by #2061 and asks the app to consult the plugin before the menu music plays
+and to stop on a focus loss. With no plugin, the first half is the #2253 gate already on `main`,
+and the stop on a focus loss is what Chromium does in case 2. One of its criteria was not measured
+here: that the loop *stays paused after the next press*. Read from the code on `main`, it does
+stay paused after a Home press, but only because `menu-music.ts` still holds a stale
+`playing = true` (§4), which also keeps `setMusicOn(true)` and `mayHush()` wrong while it lasts.
+So #2062 can close with #2061, and the stale state is fixed under #4526, where the stays-paused
+behaviour gets its test.
 
 ## 6. The device afterwards
 
