@@ -102,10 +102,11 @@ const HAZARD_REASON_LABELS: Readonly<Record<HazardReason, string>> = {
 
 /**
  * What publishing a segment the instance already holds from a rider hidden
- * from this one came to (#4448). It names nobody: the instance does not say who.
+ * from this one came to (#4448). It names nobody, and says only that this name
+ * and path could not be published, not why (maintainer decision 2026-12-17).
  */
 export function publishedByAnotherSentence(instance: string): string {
-  return `${instance} already has this exact segment from a rider whose segments are hidden from you, so nothing was published and it is not shown to you. Changing its name or path makes it a segment of your own.`;
+  return `${instance} could not publish this segment under this exact name and path. Changing either makes it a segment of your own.`;
 }
 
 /** What a flag came to, in a sentence. */
