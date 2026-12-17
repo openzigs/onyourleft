@@ -6607,6 +6607,79 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
     rig.controller.dispose();
   });
 
+  // #4317: a game ride with no recording under it does not pass through
+  // `start`, so it is the game ride's own opening that keeps the debt unpaid.
+  describe('while a game ride is open — #4317', () => {
+    const SIMULATION = 0x11;
+    const CLIMB = { grade: gradePercent(6) };
+
+    /** A Stop owed, the other app gone, and a game ride open over the real port. */
+    async function owedWithAGameRideOpen(): Promise<{
+      readonly rig: Bench;
+      readonly port: ReturnType<typeof gameTrainerPortOver>;
+    }> {
+      const rig = await rideWithTheAllowanceSpent();
+      rig.anotherAppKeepsControl(true);
+      await endTheRide(rig);
+      rig.anotherAppKeepsControl(false);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      return { rig, port };
+    }
+
+    it('asks a trainer paired again for nothing, and its gradients wait for the rider', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      rig.written.length = 0;
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+
+      // No Request Control, so no control held: the game's handle is refused.
+      expect(opcodes(rig)).toEqual([]);
+      expect(rig.trainerControl()?.hasControl()).toBe(false);
+      expect(port.readTrainer().kind).toBe('no-control');
+      const handle = rig.controller.simulationControl();
+      await expect(handle?.setSimulationParameters(CLIMB)).rejects.toThrow();
+      expect(opcodes(rig)).not.toContain(SIMULATION);
+      // The rider is told the machine may still hold the last ride's resistance.
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+
+      // Until the rider asks: then the same handle's gradient reaches it.
+      await port.askForControlOnRide();
+      await handle?.setSimulationParameters(CLIMB);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, SIMULATION]);
+      rig.controller.dispose();
+    });
+
+    it('drops the debt: the trainer paired again after the game ride is asked for nothing', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      port.gameRideEnded(undefined);
+
+      rig.written.length = 0;
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      expect(opcodes(rig)).toEqual([]);
+      rig.controller.dispose();
+    });
+
+    it('pays it as before once the game ride has ended, the trainer away throughout', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      await rig.controller.unpair(TRAINER);
+      port.gameRideEnded(undefined);
+
+      rig.written.length = 0;
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+      rig.controller.dispose();
+    });
+  });
+
   it('asks for nothing at the end of a ride whose trainer the rider never took control of', async () => {
     // Without `reacquireControl`, so that the client does not take the
     // machine by itself on the `0xFF` and end the ride holding it.

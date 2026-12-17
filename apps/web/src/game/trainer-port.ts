@@ -385,6 +385,17 @@ export interface GameTrainerPort {
    */
   gameRideEnded(outcome: GhostOutcome | undefined, drafted?: boolean): void;
   /**
+   * A game ride has been put on the stage — #4317. `GameView` §`begin` calls
+   * it once per ride, beside the simulation that makes §`teardown` call
+   * {@link gameRideEnded}, so the two always pair. About the trainer: while a
+   * game ride is open the ride controller drops a Stop an earlier ride owes
+   * rather than asking the machine for control to send it
+   * (`ride/controller.ts` §`payOwedStop`), so this ride's gradient handle never
+   * reaches a machine the rider did not ask for. Writes nothing. Optional only
+   * so a double with no controller need not say.
+   */
+  gameRideBegan?(): void;
+  /**
    * The simulation stepped a solo ride with a draft to give — #2451, ADR 0066
    * D-5.3: its in-draft state and the metres behind it, on every frame, kept
    * by the ride controller (`noteSoloDraft`) so the saved ride says whether it
@@ -783,6 +794,8 @@ interface GameTrainerSource {
   powerZoneTime?(threshold: Watts): TimeInZones | undefined;
   /** #1042. @see GameTrainerPort.gameRideEnded */
   noteGameRideEnded(outcome: GhostOutcome | undefined, drafted?: boolean): void;
+  /** #4317. @see GameTrainerPort.gameRideBegan */
+  noteGameRideBegan?(): void;
   /** #2451. @see GameTrainerPort.soloDraftStepped. Optional for a source with no recording. */
   noteSoloDraft?(reading: SoloDraftState): void;
   /** #2712. @see GameTrainerPort.pacerDecided. Optional for a source with no recording. */
@@ -962,6 +975,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
       return isDrawable(workout) ? workout : undefined;
     },
     recordingMayStop: () => controller?.getSnapshot().keepAliveFailed ?? false,
+    gameRideBegan: () => {
+      controller?.noteGameRideBegan?.();
+    },
     gameRideEnded: (outcome, drafted) => {
       controller?.noteGameRideEnded(outcome, drafted);
     },

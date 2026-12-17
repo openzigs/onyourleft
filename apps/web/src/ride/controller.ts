@@ -29,7 +29,9 @@
  *    {@link TrainerSnapshot.lost}, and every path that could quietly clear it
  *    goes through `requestTrainerControl`, which is a thing the rider does —
  *    but one: a ride that ended with its control taken asks for it once to
- *    send its Stop (#4297, §`payOwedStop`), and a grant then clears it.
+ *    send its Stop (#4297, §`payOwedStop`), and a grant then clears it. Not
+ *    while a game ride is open: its gradient handle would then write to a
+ *    machine the rider never asked for, so the Stop is dropped (#4317).
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
  *    which eases the machine by what this app last wrote to it (a flat road
@@ -60,7 +62,8 @@
  * exceptions: a workout that was riding on it when it dropped carries on once
  * the rider is pedalling again, easing back up (§`carryOnWorkout`); and a
  * ride that ended while it was away sends it the Stop it owes, a Request
- * Control and a Stop and never a target (#4297, §`payOwedStop`).
+ * Control and a Stop and never a target (#4297, §`payOwedStop`) — unless a
+ * game ride is open then, when it is dropped and asks nothing (#4317).
  *
  * **No timers.** `tick(now)` is called by whatever owns the clock — a browser
  * interval in `useRideController`, a loop in a test. A controller that set its
@@ -1579,13 +1582,25 @@ export interface RideController {
    * — an `undefined` never clears one (#1049's review) — and stated on the
    * result card when it is saved. Ignored unless a
    * ride is recording or paused: a game ride with no recording under it is
-   * saved nowhere, so there is nothing to attach it to. Decides no write.
+   * saved nowhere, so there is nothing to attach it to. Decides no write;
+   * closes the game ride {@link noteGameRideBegan} opened, whatever the phase
+   * (#4317).
    *
    * `drafted` (#2425, ADR 0066 D-5.1): that attempt was ridden in the pacer's
    * or the ghost's draft, latched by the game with the outcome; kept beside
    * the outcome it came with, and with it only.
    */
   noteGameRideEnded(outcome: GhostOutcome | undefined, drafted?: boolean): void;
+  /**
+   * A game ride has begun — #4317: `GameView` §`begin` calls it once per ride
+   * it puts on the stage, and §`teardown`'s {@link noteGameRideEnded} closes
+   * it. While one is open a Stop an earlier ride owes is dropped rather than
+   * paid (§`payOwedStop`): paying it asks the machine for control, and the
+   * grant would outlast the Stop, so the game's gradient handle would read as
+   * ready and write to a trainer the rider never asked for (rule 2 at the top
+   * of the file). Writes nothing.
+   */
+  noteGameRideBegan(): void;
   /**
    * The game stepped a solo ride with a draft to give — #2451, ADR 0066 D-5.3:
    * its in-draft state and the metres behind it (`GameState.soloDraft`), on
@@ -2335,6 +2350,13 @@ export function createRideController(options: RideControllerOptions): RideContro
    * the top of the file).
    */
   let stopOwedTo: DeviceId | undefined;
+  /**
+   * Whether a game ride is open — #4317, from
+   * {@link RideController.noteGameRideBegan} to
+   * {@link RideController.noteGameRideEnded}. While it is, {@link payOwedStop}
+   * drops the debt instead of paying it.
+   */
+  let gameRideOpen = false;
   /**
    * What a ride starts with on the trainer-control side — #4282 and #4297: a
    * fresh allowance of automatic re-acquires, no loss on record and no Stop
@@ -5722,7 +5744,14 @@ export function createRideController(options: RideControllerOptions): RideContro
       void refreshLiveRider(recording());
     },
 
+    noteGameRideBegan(): void {
+      gameRideOpen = true;
+    },
+
     noteGameRideEnded(outcome: GhostOutcome | undefined, drafted = false): void {
+      // #4317: before the phase test — a game ride with no recording under it
+      // is the one this closes.
+      gameRideOpen = false;
       // #2451: the game ride's span in the draft ends with it, and the next
       // game ride counts its metres from nought.
       soloDraft = endSoloDraftRide(soloDraft, draftClock());
@@ -7007,6 +7036,16 @@ export function createRideController(options: RideControllerOptions): RideContro
   async function payOwedStop(entry: SensorEntry): Promise<void> {
     const id = entry.device.identity.id;
     if (stopOwedTo !== id || sensors.get(id) !== entry || disposed) {
+      return;
+    }
+    // ⚠️ #4317: dropped, not paid, while a game ride is open. A game ride with
+    // no recording under it does not pass through `start`, so nothing else
+    // drops the debt; paid, its Request Control would be granted and kept
+    // after the Stop, and the game's gradient handle would then reach a
+    // machine the rider never asked for control of. The end of the ride's
+    // RELEASE_INCOMPLETE stays on screen, as when the next ride drops it.
+    if (gameRideOpen) {
+      stopOwedTo = undefined;
       return;
     }
     const client = entry.trainer?.control;

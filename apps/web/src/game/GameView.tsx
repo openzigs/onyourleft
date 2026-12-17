@@ -4298,6 +4298,9 @@ function GameScreen({
         ...(withDraftRef.current ? offeredDraft : {}),
       });
       simulationRef.current = simulation;
+      // #4317: the ride is open for the trainer from here, and only from here:
+      // `teardown` says it ended exactly when `simulationRef` is set.
+      trainerPortRef.current?.gameRideBegan?.();
       movingCarMemoryRef.current = movingCarMemory();
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
