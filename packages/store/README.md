@@ -235,6 +235,13 @@ cannot destroy their display name. ⚠️ **It replaces both, and `undefined` me
 than "leave alone"** — with the other reading there would be no way to clear a threshold at all, and
 a rider who set one by mistake could never get back to the default.
 
+Since [#3689](https://github.com/openzigs/onyourleft/issues/3689) it also takes an optional
+`setBy` (`{ how, at }`: typed, a ramp test, a 20-minute test or from rides), stored as the optional
+`AthleteRecord.thresholdPowerSetBy`, on this device only. ⚠️ **It never outlives the power it
+describes**: given, it is stored with the power; not given, it stays only where the power is the one
+already stored (a heart-rate-only save); a power cleared clears it. `at` comes from the caller's
+clock, since this package reads none. `activity-store.threshold-set-by.test.ts` holds each rule.
+
 `setAthleteMass(id, mass)` ([#325](https://github.com/openzigs/onyourleft/issues/325)) is the third
 narrow athlete write, and it arrived a long way after the field it writes. `AthleteRecord.mass` has
 been on this row since **schema 6**; the segment matcher froze it onto an effort and the account
