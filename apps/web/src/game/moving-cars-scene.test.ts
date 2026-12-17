@@ -44,6 +44,7 @@ import {
   MOVING_CAR_CLEAR_METRES,
   MOVING_CARS_MAX,
   movingCarOutline,
+  movingCarTouches,
   outsideMovingCar,
   poseOfCar,
 } from './moving-cars';
@@ -67,7 +68,7 @@ import {
 } from './scene';
 import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
-import type { SceneryCyclist } from './scenery-cyclists';
+import type { CyclistInReach, SceneryCyclist } from './scenery-cyclists';
 import { atStartLine, type GameState } from './simulation';
 import { corridorOrigin, roadCorridor, type CorridorOrigin, type RoadCorridor } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
@@ -83,6 +84,9 @@ const planted = vi.hoisted(() => ({
   cars: undefined as readonly unknown[] | undefined,
   /** #4363: where the ground answers none, as over water or off the drawn ground. */
   noGround: undefined as ((x: number, z: number) => boolean) | undefined,
+  /** #4407: the cyclists in reach of a ride on this road, stood in for the plan's. */
+  cyclists: undefined as
+    { readonly profile: RouteProfile; readonly inReach: readonly unknown[] } | undefined,
 }));
 vi.mock('./parked-cars', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./parked-cars')>();
@@ -92,6 +96,19 @@ vi.mock('./parked-cars', async (importOriginal) => {
       planted.cars === undefined
         ? actual.parkedCarsAt(...args)
         : { cars: planted.cars as readonly ParkedCar[] },
+  };
+});
+vi.mock('./scenery-cyclists', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./scenery-cyclists')>();
+  return {
+    ...actual,
+    // Only on the ridden road: a way out's own cyclists are the plan's.
+    cyclistsInReach: (
+      ...args: Parameters<typeof actual.cyclistsInReach>
+    ): readonly CyclistInReach[] =>
+      planted.cyclists?.profile === args[0]
+        ? (planted.cyclists.inReach as readonly CyclistInReach[])
+        : actual.cyclistsInReach(...args),
   };
 });
 vi.mock('./nearby-streets', async (importOriginal) => {
@@ -211,19 +228,7 @@ function placedAt(input: SceneInput): Placed {
   return {
     rider: own,
     cyclists: placedCyclists(input, corridor, riders),
-    cars: placedMovingCars(
-      input,
-      corridor,
-      riders,
-      // The ground `sceneFrame` builds from the same corridor (#4349).
-      terrainCorridor(
-        input.profile,
-        input.origin,
-        corridor,
-        scatterSeed(input.profile),
-        input.landClass ?? NO_LAND_CLASS,
-      ),
-    ),
+    cars: placedMovingCars(input, corridor, riders, groundOf(input, corridor)),
   };
 }
 
@@ -873,10 +878,40 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
         { ...input, movingCarMemory: movingCarMemory() },
         corridor,
         riders,
-        groundOf({ ...input, movingCarMemory: movingCarMemory() }, corridor),
+        groundOf(input, corridor),
       ),
     ).toContainEqual(car);
     expect(along).toBeGreaterThan(0);
+  });
+
+  it('keeps an oncoming car off a scenery cyclist the frame draws over it — #4407', () => {
+    // Through `sceneFrame`, the path a ride's frame takes: the plan keeps the
+    // cyclists clear of the cars, so the ride's cyclists in reach are stood in
+    // by hand — one oncoming cyclist on the oncoming car beside the pacer.
+    const { input, car } = pacerOverAnOncomingCar();
+    const on = nearestOnDrawnRoad(ROAD.profile, ROAD.origin, car.x, car.z, 20);
+    if (on === undefined) throw new Error('the car is off the drawn road');
+    const over: CyclistInReach = {
+      encounter: { kind: 'oncoming', meeting: on.along, pace: 1, lane: on.lateral, key: 4_407 },
+      along: on.along,
+      ridden: 0,
+    };
+    const frameWith = (inReach: readonly CyclistInReach[] | undefined): Handed => {
+      planted.cyclists = inReach === undefined ? undefined : { profile: input.profile, inReach };
+      try {
+        return handed(input);
+      } finally {
+        planted.cyclists = undefined;
+      }
+    };
+    const frame = frameWith([over]);
+    // The frame draws the cyclist, over the car…
+    expect(frame.cyclists).toHaveLength(1);
+    expect(movingCarTouches(car, frame.cyclists[0] as SceneryCyclist)).toBe(true);
+    // …and not the car.
+    expect(frame.cars).not.toContainEqual(car);
+    // Not vacuous: with the ride's own cyclists, the same frame draws it.
+    expect(frameWith(undefined).cars).toContainEqual(car);
   });
 
   it('keeps a hidden car hidden on a frame with nobody else on the road, and forgets it once out of reach', () => {
@@ -964,7 +999,7 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
         { ...input, movingCarMemory: movingCarMemory() },
         corridor,
         riders,
-        groundOf({ ...input, movingCarMemory: movingCarMemory() }, corridor),
+        groundOf(input, corridor),
       ),
     ).toContainEqual(car);
   });
