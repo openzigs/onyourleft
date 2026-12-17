@@ -9,6 +9,7 @@ import {
   type Watts,
   THRESHOLD_POWER_MAXIMUM,
 } from '@onyourleft/domain';
+import type { ThresholdPowerSource } from '@onyourleft/store';
 
 import { setThresholdPower } from '../analysis/set-threshold-power';
 import type { AnalysisPort } from '../analysis/store-port';
@@ -151,6 +152,12 @@ export const THRESHOLD_OFFER_TEXT = {
 
 const TEMPLATES = { ramp: RAMP_TEST.template, 'twenty-minute': TWENTY_MINUTE_TEST.template };
 
+/** How a threshold accepted from each test's estimate was set — #3689. */
+const SET_BY_TEST = {
+  ramp: 'ramp-test',
+  'twenty-minute': 'twenty-minute-test',
+} as const satisfies Record<ThresholdTestKind, ThresholdPowerSource>;
+
 /** Where a way on goes. */
 function hrefOf(way: WayOn): string {
   return way.to.kind === 'devices'
@@ -207,7 +214,8 @@ export function ThresholdOffer({
     setBefore(current);
     try {
       // Heart rate stays: the one writer reads it first (#3683 shares it).
-      await setThresholdPower(analysis, power);
+      // #3689: stored with which test it came from, for Analysis to say.
+      await setThresholdPower(analysis, power, SET_BY_TEST[offer.test]);
       setAnswer('accepted');
       onAccepted(power);
     } catch {

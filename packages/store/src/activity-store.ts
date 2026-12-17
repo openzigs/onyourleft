@@ -142,6 +142,7 @@ import type {
   ActivitySummary,
   RideFacts,
   AthleteRecord,
+  ThresholdPowerSetBy,
   CameraFrameRecord,
   FramingReferenceRecord,
   SideCameraReportRecord,
@@ -748,6 +749,13 @@ export class ActivityStore {
    * already holds one is read back as it is — see `persisted.ts`
    * §`fromPersistedAthlete`.
    *
+   * `setBy` says how and when the power was set (#3689), and it never
+   * outlives the power it describes. Given, it is stored with the power. Not
+   * given, it stays only where the power is the one already stored (a write
+   * that changed the heart rate alone); a power changed without one clears
+   * it, so a typed number never reads "from a ramp test". A power cleared
+   * clears it, given or not.
+   *
    * @returns the stored record, or `undefined` if there is no such athlete —
    * which is not an error: a device whose athlete row has not been created yet
    * has no thresholds to set, and {@link ensureAthlete} is what creates it.
@@ -758,6 +766,7 @@ export class ActivityStore {
     thresholds: {
       readonly thresholdPower?: Watts | undefined;
       readonly thresholdHeartRate?: BeatsPerMinute | undefined;
+      readonly setBy?: ThresholdPowerSetBy | undefined;
     },
   ): Promise<AthleteRecord | undefined> {
     // Negated so that NaN is refused too: every comparison with NaN is false.
@@ -785,11 +794,19 @@ export class ActivityStore {
       // neighbouring field is gone. Spreading the decoded record and then
       // overriding is what makes a field added to `AthleteRecord` survive a
       // threshold save without anyone remembering to edit this line.
+      const setBy =
+        thresholds.thresholdPower === undefined
+          ? undefined
+          : (thresholds.setBy ??
+            (thresholds.thresholdPower === existing.thresholdPower
+              ? existing.thresholdPowerSetBy
+              : undefined));
       const updated: AthleteRecord = {
         ...withoutThresholds(existing),
         ...(thresholds.thresholdPower === undefined
           ? {}
           : { thresholdPower: thresholds.thresholdPower }),
+        ...(setBy === undefined ? {} : { thresholdPowerSetBy: setBy }),
         ...(thresholds.thresholdHeartRate === undefined
           ? {}
           : { thresholdHeartRate: thresholds.thresholdHeartRate }),
@@ -4658,7 +4675,7 @@ async function inflate(
 }
 
 /**
- * The athlete row with both threshold fields removed.
+ * The athlete row with both threshold fields, and how the power was set (#3689), removed.
  *
  * `delete` on a copy rather than a rest destructure, because
  * `exactOptionalPropertyTypes` makes `{ ...record, thresholdPower: undefined }`
@@ -4670,6 +4687,7 @@ async function inflate(
 function withoutThresholds(record: AthleteRecord): AthleteRecord {
   const copy: { -readonly [K in keyof AthleteRecord]?: AthleteRecord[K] } = { ...record };
   delete copy.thresholdPower;
+  delete copy.thresholdPowerSetBy;
   delete copy.thresholdHeartRate;
   return copy as AthleteRecord;
 }

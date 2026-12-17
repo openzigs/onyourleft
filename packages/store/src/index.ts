@@ -82,6 +82,8 @@ export type {
   WorkoutRecord,
   WorldCorridorRecord,
   RiddenBlockRecord,
+  ThresholdPowerSetBy,
+  ThresholdPowerSource,
   WorldCorridorTileState,
 } from './records';
 export {
@@ -95,12 +97,14 @@ export {
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
+  parseThresholdPowerSetBy,
   RIDE_WRITE_UP_SOURCES,
   RIDER_TEXT_KINDS,
   RIDERLESS_SYNC_BASE_KINDS,
   SYNC_BASE_KINDS,
   SIDE_SESSION_KINDS,
   SIDE_SESSION_SOURCES,
+  THRESHOLD_POWER_SOURCES,
   WORLD_CORRIDOR_FEATURES_LIMIT_BYTES,
   RIDDEN_BLOCK_FEATURES_LIMIT_BYTES,
   RIDDEN_BLOCKS_LIMIT,

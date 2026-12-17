@@ -20,7 +20,9 @@ import {
   RAMP_TEST,
   beatsPerMinute,
   seconds,
+  unixSeconds,
   watts,
+  type UnixSeconds,
   type Watts,
   type WorkoutTemplate,
 } from '@onyourleft/domain';
@@ -44,7 +46,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { matchHash } from '../shell/routes';
-import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
 import { ActivityDetailView, READING_RIDE_TEXT } from '../views/ActivityDetailView';
 import { AnalysisView } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
@@ -238,6 +247,75 @@ async function previewWattsLine(): Promise<string> {
   );
   return line?.textContent ?? '';
 }
+
+/**
+ * Close everything, as a reload does, and open the Analysis screen on a fresh
+ * store with the clock at `now`: what it says under the threshold power —
+ * #3689.
+ */
+async function analysisSetByAfterReload(now: UnixSeconds): Promise<string> {
+  mounted?.unmount();
+  for (const store of opened.splice(0)) store.close();
+  await harness.discard();
+  mounted = await mount(
+    <AnalysisView port={{ athleteId: ATHLETE_A, store: freshStore(), now: () => now }} />,
+  );
+  const line = (): Element | null => document.querySelector('[data-oyl-threshold-set-by]');
+  await untilSettled(() => line() !== null);
+  return line()?.textContent ?? '';
+}
+
+/** 3 December 2026, midday UTC: the day the threshold is set on (#3689). */
+const SET_AT = unixSeconds(1_796_299_200);
+const DAY = 24 * 60 * 60;
+
+describe('the Analysis screen says how and when the threshold was set — #3689', () => {
+  it('after Set on a ramp’s result: "Set from a ramp test on" the clock’s day, read from a fresh store', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const offer = controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'estimate') throw new Error('no estimate was made');
+    const estimate = offer.estimate.thresholdPower;
+    mounted = await mount(
+      <RideView
+        controller={controller}
+        analysis={{ athleteId: ATHLETE_A, store: freshStore(), now: () => SET_AT }}
+      />,
+    );
+    await untilSettled(() =>
+      (document.body.textContent ?? '').includes(`it is ${String(THRESHOLD_NOW)} W now`),
+    );
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(estimate)));
+    await untilSettled(() =>
+      (document.body.textContent ?? '').includes(THRESHOLD_OFFER_TEXT.accepted(estimate)),
+    );
+    controller.dispose();
+
+    expect(await analysisSetByAfterReload(unixSeconds(SET_AT + DAY))).toBe(
+      'Set from a ramp test on 3 December 2026.',
+    );
+  });
+
+  it('after a number typed on the Analysis form and saved: "Typed in on" the clock’s day', async () => {
+    mounted = await mount(
+      <AnalysisView port={{ athleteId: ATHLETE_A, store: freshStore(), now: () => SET_AT }} />,
+    );
+    const field = (): HTMLInputElement | null =>
+      document.querySelector<HTMLInputElement>('#oyl-threshold-power');
+    // No ride on this device, so the box is not seeded; the stored power is read for the save.
+    await untilSettled(() => field() !== null);
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    const power = field();
+    if (power === null) throw new Error('no threshold power field');
+    await typeInto(power, '262');
+    await activateWithKeyboard(buttonSaying('Save thresholds'));
+    await untilSettled(() => (document.body.textContent ?? '').includes('Saved.'));
+
+    expect(await analysisSetByAfterReload(unixSeconds(SET_AT + 57 * DAY))).toBe(
+      'Typed in on 3 December 2026. That was 8 weeks ago. A fresh test keeps workout targets ' +
+        'right for you.',
+    );
+  });
+});
 
 describe('a test ridden from a starting point offers itself again from it — #3687', () => {
   it('a ramp stopped in its warm-up, begun against a starting point, links on with that number', async () => {
