@@ -86,9 +86,14 @@ export function scriptedHostedSettings(
       agreeToHostedService: (endpoint, key) =>
         answer(`agree ${endpoint}`, () => {
           scripted.lastAgreedKey = key;
-          // As the instance does (#4250): nothing recorded for another kind of key.
+          // As the instance does (#4250): nothing recorded for another kind of key,
+          // nor for a key that moved to another origin.
           const holding = scripted.held.key;
-          if (holding !== null && hostedConsentKeyOf(holding) !== key) return;
+          if (
+            holding !== null &&
+            (hostedConsentKeyOf(holding) !== key || holding.origin !== endpoint)
+          )
+            return;
           scripted.held = { ...scripted.held, consent: { origin: endpoint } };
         }),
       withdrawHostedAgreement: () =>

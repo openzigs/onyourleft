@@ -354,6 +354,23 @@ describe('agreeing', () => {
     expect(text()).toContain(HOSTED_AGREED);
   });
 
+  it('says the agreement was not recorded when the shared key moved origin on another device, though its kind is unchanged (#4250)', async () => {
+    const shared = { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' } as const;
+    const scripted = scriptedHostedSettings({ key: shared, consent: null });
+    await open(scripted);
+    scripted.held = {
+      key: { ...shared, origin: 'https://other.example', host: 'other.example' },
+      consent: null,
+    };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('shared');
+    expect(scripted.held.consent).toBeNull();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
   it('says the agreement was not recorded, and shows the key the instance holds, when it changed on another device (#4250)', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);
