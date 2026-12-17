@@ -605,7 +605,13 @@ describe('#3666 — a saved workout’s blocks as a table', () => {
     const rows = [...(await table()).querySelectorAll('tbody tr')].map(cells);
     expect(rows).toEqual([
       ['1', 'Steady: Warm-up', '10 min', '60% of threshold', '2 Endurance'],
-      ['2', 'Intervals', '20 min', '5 × 2 min at 105%, 2 min at 55%', '4 Threshold, then 1 Recovery'],
+      [
+        '2',
+        'Intervals',
+        '20 min',
+        '5 × 2 min at 105%, 2 min at 55%',
+        '4 Threshold, then 1 Recovery',
+      ],
       ['3', 'Ramp', '5 min', '90% to 50% of threshold', '3 Tempo to 1 Recovery'],
       ['4', 'Free ride', '2 min', 'None: the trainer is released', 'None'],
     ]);
