@@ -45,6 +45,7 @@ import { describe, expect, it } from 'vitest';
 import type { RideController } from './controller';
 import { CARRY_ON_NOTICE_SECONDS, RECONNECT_BACKOFF_SECONDS } from './controller';
 import { CARRY_ON_RAMP_SECONDS, RELEASE_INCOMPLETE } from '../workout/session';
+import { noRecordingStore } from '../testing/no-recording-store';
 import {
   createRememberedSensors,
   transportSeed,
@@ -167,13 +168,7 @@ function openApp(
     },
     {
       transport,
-      store: {
-        putRecordingSession: async (record) => Promise.resolve(record.id),
-        appendRecordingChunk: async () => Promise.resolve(0),
-        readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: async () => Promise.resolve(undefined),
-        deleteRecordingSession: async () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('shell'),
       newSessionId: () => recordingSessionId('shell-ride'),
       now: () => clock,

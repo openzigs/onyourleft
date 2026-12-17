@@ -20,8 +20,13 @@
  * world loads (`three-renderer.ts` §`fieldLifeShapesOf`) and bakes the
  * frame's pieces into one mesh (§`FieldLifeBelt`).
  *
- * An animal faces `+z` in its own frame, standing on `y = 0`, and is still: a
- * pose moves its neck and its head, never a leg in a stride.
+ * An animal faces `+z` in its own frame, standing on `y = 0`, and each shape
+ * is still: a pose moves its neck and its head, never a leg in a stride.
+ * Since #4388 the view moves a near animal by its parts
+ * (`field-life-motion.ts`): the near, head-up shapes carry which part each
+ * corner is (the fourth channel of its colour) and where the parts turn
+ * (the node's `extras.rig`). No shape's corners, normals or colours moved for
+ * it.
  *
  * | Shape | Near | Far |
  * |---|--:|--:|
@@ -38,6 +43,7 @@
  * script, and so it is this repository's own work, as the animals are.
  */
 
+import type { FieldAnimalRig } from './field-life-motion';
 import {
   fieldLifeLook,
   type FieldLife,
@@ -53,6 +59,13 @@ export interface FieldLifeShape {
   /** Each corner's colour, linear RGB, three floats a corner. */
   readonly colour: Float32Array;
   readonly triangles: number;
+  /**
+   * Where its parts turn — #4388 (`field-life-motion.ts`): on the near,
+   * head-up animals only, and with it {@link part}.
+   */
+  readonly rig?: FieldAnimalRig;
+  /** Each corner's part, a number of `field-life-motion.ts` §`FIELD_ANIMAL_PARTS`. */
+  readonly part?: Uint8Array;
 }
 
 /** Every shape, by its node's name. @see fieldLifeNodeName */

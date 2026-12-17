@@ -30,10 +30,12 @@ import {
   WET_GROUND_TINT,
   terrainHeightAt,
 } from './landform';
+import { SPAN_PIECE_METRES, riddenSpanParts, type RiddenSpan } from './mapped-spans';
 import {
   bentValleyRoute,
   circuitRoute,
   flatFloorValleyRoute,
+  hairpinRoute,
   hillRoute,
   lakeValleyRoute,
   northRoute,
@@ -69,12 +71,14 @@ import {
   WET_REACH_METRES,
   DRY,
   bridgeParts,
+  deckPieces,
   inWater,
   sinkUnderDrawnRoad,
   waterNearRoute,
   waterShaping,
   waterSurface,
   waterways,
+  type BridgePart,
   type Waterways,
 } from './waterways';
 
@@ -776,6 +780,356 @@ describe('the parapets are a country bridge’s — #501', () => {
       expect(Math.abs(coping.x) + coping.width / 2).toBeGreaterThan(
         Math.abs(parapet.x) + parapet.width / 2,
       );
+    }
+  });
+});
+
+describe('a parapet’s pieces meet round the outside of a bend', () => {
+  // Each piece of a deck is a box along a straight chord of the road, cut
+  // square at both ends. Until this, two pieces that met on a bend left the
+  // OUTER wall open in a wedge: 0.63 m at its outer face on the 45° corner
+  // below and 1.5 m on the 90° one, measured before the change.
+  interface Piece {
+    readonly right: BridgePart;
+    readonly rightCoping: BridgePart;
+    readonly left: BridgePart;
+    readonly leftCoping: BridgePart;
+    readonly slab: BridgePart | undefined;
+  }
+  /** A deck's pieces, as `deckPieces` pushes them: each side's parapet and coping, then the slab. */
+  const piecesOf = (parts: readonly BridgePart[], count: number, slabbed: boolean): Piece[] => {
+    const each = slabbed ? 5 : 4;
+    const pieces: Piece[] = [];
+    for (let piece = 0; piece < count; piece += 1) {
+      const [right, rightCoping, left, leftCoping, slab] = parts.slice(piece * each) as [
+        BridgePart,
+        BridgePart,
+        BridgePart,
+        BridgePart,
+        BridgePart,
+      ];
+      for (const parapet of [right, left]) {
+        expect(parapet.height).toBeCloseTo(PARAPET_HEIGHT_METRES + 0.1, 9);
+      }
+      for (const coping of [rightCoping, leftCoping]) {
+        expect(coping.height).toBeCloseTo(COPING_DEPTH_METRES, 9);
+      }
+      pieces.push({ right, rightCoping, left, leftCoping, slab: slabbed ? slab : undefined });
+    }
+    return pieces;
+  };
+  /** A wall's corner in plan at one `end` of it (1 its far end), on its face `side` of its own middle. */
+  const corner = (part: BridgePart, end: 1 | -1, side: number): { x: number; z: number } => {
+    const flat = Math.hypot(part.axisX, part.axisZ);
+    const half = (part.length * flat) / 2;
+    const ux = part.axisX / flat;
+    const uz = part.axisZ / flat;
+    // The road's right in plan, as `deckPieces` reckons it.
+    return {
+      x: part.x + ux * half * end - uz * (part.width / 2) * side,
+      z: part.z + uz * half * end + ux * (part.width / 2) * side,
+    };
+  };
+  const apart = (a: { x: number; z: number }, b: { x: number; z: number }): number =>
+    Math.hypot(a.x - b.x, a.z - b.z);
+  /**
+   * Between each wall and the next: the widest opening at their outer faces,
+   * and the least that one's road face runs on past where the next one's
+   * begins, along the next (negative where the road face is left open).
+   */
+  const openings = (
+    pieces: readonly Piece[],
+    wall: (piece: Piece) => BridgePart,
+    side: number,
+  ): { readonly outer: number; readonly lap: number } => {
+    let outer = 0;
+    let lap = Number.POSITIVE_INFINITY;
+    for (let piece = 0; piece + 1 < pieces.length; piece += 1) {
+      const a = wall(pieces[piece] as Piece);
+      const b = wall(pieces[piece + 1] as Piece);
+      outer = Math.max(outer, apart(corner(a, 1, side), corner(b, -1, side)));
+      const end = corner(a, 1, -side);
+      const start = corner(b, -1, -side);
+      const flat = Math.hypot(b.axisX, b.axisZ);
+      lap = Math.min(lap, ((end.x - start.x) * b.axisX + (end.z - start.z) * b.axisZ) / flat);
+    }
+    return { outer, lap };
+  };
+  /** Which side of the road is the outside of `pieces`' bend: 1 its right, −1 its left. */
+  const outsideOf = (pieces: readonly Piece[]): number => {
+    const first = pieces[0] as Piece;
+    const last = pieces[pieces.length - 1] as Piece;
+    const turn = first.right.axisX * last.right.axisZ - first.right.axisZ * last.right.axisX;
+    // Non-vacuity: the deck really bends, by more than ten degrees end to end.
+    expect(Math.abs(turn)).toBeGreaterThan(Math.sin(Math.PI / 18));
+    return turn > 0 ? -1 : 1;
+  };
+
+  /**
+   * How far the wall on the `outside` of `piece` runs on past the inside one
+   * at one `end` of it (1 its far end), along the piece: nought where that end
+   * is square.
+   */
+  const overrun = (piece: Piece, end: 1 | -1, outside: number): number => {
+    const [outer, inner] = outside === 1 ? [piece.right, piece.left] : [piece.left, piece.right];
+    const a = corner(outer, end, 0);
+    const b = corner(inner, end, 0);
+    const flat = Math.hypot(inner.axisX, inner.axisZ);
+    return (((a.x - b.x) * inner.axisX + (a.z - b.z) * inner.axisZ) / flat) * end;
+  };
+
+  for (const degrees of [45, 90]) {
+    it(`closes the outer wall of a stream’s bridge on a ${String(degrees)}° corner`, () => {
+      const bent = bentValleyRoute(degrees);
+      const origin = corridorOrigin(bent);
+      const ways = waysOf(bent);
+      const at = ways.crossings[0]?.distance ?? Number.NaN;
+      const corridor = roadCorridor(bent, origin, at - 50);
+      const pieces = piecesOf(bridgeParts(bent, origin, corridor, ways), 6, true);
+      const outside = outsideOf(pieces);
+      const outerWall = (piece: Piece): BridgePart => (outside === 1 ? piece.right : piece.left);
+      const outerCoping = (piece: Piece): BridgePart =>
+        outside === 1 ? piece.rightCoping : piece.leftCoping;
+      const innerWall = (piece: Piece): BridgePart => (outside === 1 ? piece.left : piece.right);
+
+      // The outer faces of the outside wall and of its coping meet on one line.
+      expect(openings(pieces, outerWall, outside).outer).toBeLessThan(0.01);
+      expect(openings(pieces, outerCoping, outside).outer).toBeLessThan(0.01);
+      // And no face of it is left open: its road face is closed too.
+      expect(openings(pieces, outerWall, outside).lap).toBeGreaterThanOrEqual(0);
+
+      for (const piece of pieces) {
+        const chord = piece.slab?.length ?? Number.NaN;
+        // The inside wall is its chord, as it was: square ends overlap there.
+        expect(innerWall(piece).length).toBeCloseTo(chord, 9);
+        // The outside one is longer, and by no more than half as much again.
+        expect(outerWall(piece).length).toBeGreaterThan(chord);
+        expect(outerWall(piece).length).toBeLessThan(chord * 1.5);
+      }
+      // A deck's own two ends are square.
+      expect(overrun(pieces[0] as Piece, -1, outside)).toBeCloseTo(0, 9);
+      expect(overrun(pieces[pieces.length - 1] as Piece, 1, outside)).toBeCloseTo(0, 9);
+
+      // Nothing is nearer the carriageway for it: every corner of the outside
+      // wall's road face is on or outside the line its own piece's face had.
+      const centre = corridor.centre;
+      const toDrawnRoad = (point: { x: number; z: number }): number => {
+        let nearest = Number.POSITIVE_INFINITY;
+        for (let index = 0; index + 1 < centre.length; index += 1) {
+          const a = centre[index] as CorridorPoint;
+          const b = centre[index + 1] as CorridorPoint;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const t = Math.max(
+            0,
+            Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / (dx * dx + dz * dz)),
+          );
+          nearest = Math.min(nearest, apart(point, { x: a.x + dx * t, z: a.z + dz * t }));
+        }
+        return nearest;
+      };
+      for (const piece of pieces) {
+        for (const end of [1, -1] as const) {
+          expect(toDrawnRoad(corner(outerWall(piece), end, -outside))).toBeGreaterThan(
+            ROAD_WIDTH_METRES / 2 - 0.01,
+          );
+        }
+      }
+    });
+  }
+
+  it('leaves a straight bridge’s pieces exactly their chords', () => {
+    const profile = valleyRoute();
+    const origin = corridorOrigin(profile);
+    const ways = waysOf(profile);
+    const at = ways.crossings[0]?.distance ?? 0;
+    const pieces = piecesOf(
+      bridgeParts(profile, origin, roadCorridor(profile, origin, at - 50), ways),
+      6,
+      true,
+    );
+    for (const piece of pieces) {
+      for (const wall of [piece.right, piece.rightCoping, piece.left, piece.leftCoping]) {
+        expect(wall.length).toBe(piece.slab?.length);
+      }
+    }
+  });
+
+  it('runs a wall on by no more than half its piece at each end, however sharp the bend', () => {
+    // A hairpin of 5 m radius, which no bridge is on: the turn at a join there
+    // asks for more than the piece is long.
+    const hairpin = hairpinRoute(5);
+    const origin = corridorOrigin(hairpin);
+    const parts: BridgePart[] = [];
+    deckPieces(hairpin, origin, roadCorridor(hairpin, origin, 350), 396, 404 + Math.PI * 5, parts);
+    const pieces = piecesOf(parts, 6, true);
+    let longest = 0;
+    for (const piece of pieces) {
+      const chord = piece.slab?.length ?? Number.NaN;
+      for (const wall of [piece.right, piece.left]) {
+        expect(wall.length).toBeLessThanOrEqual(chord * 2 + 1e-9);
+        longest = Math.max(longest, wall.length / chord);
+      }
+    }
+    // Non-vacuity: one wall here is held at both ends.
+    expect(longest).toBeCloseTo(2, 9);
+  });
+
+  it('closes the outer wall between a mapped span’s pieces, each laid by a call of its own', () => {
+    const bent = bentValleyRoute(45);
+    const origin = corridorOrigin(bent);
+    const at = waysOf(bent).crossings[0]?.distance ?? Number.NaN;
+    const corridor = roadCorridor(bent, origin, at - 50);
+    const span: RiddenSpan = {
+      from: at - 2 * SPAN_PIECE_METRES,
+      to: at + 2 * SPAN_PIECE_METRES,
+      grade: 'bridge',
+    };
+    // No water under it, and the rider at its near end: the pieces come back
+    // nearest first, which is in order along the road.
+    const none = { crossings: [], lakes: [] };
+    const parts = riddenSpanParts(bent, origin, corridor, [span], none, span.from, 1_000);
+    expect(parts).toHaveLength(16);
+    const pieces = piecesOf(parts, 4, false);
+    const outside = outsideOf(pieces);
+    const outerWall = (piece: Piece): BridgePart => (outside === 1 ? piece.right : piece.left);
+    expect(openings(pieces, outerWall, outside).outer).toBeLessThan(0.01);
+    // The span's own two ends are square, as a deck's are.
+    expect(overrun(pieces[0] as Piece, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(pieces[3] as Piece, 1, outside)).toBeCloseTo(0, 9);
+    // And where a span begins inside the bend, with the road turning there.
+    const late: RiddenSpan = { from: at - 4, to: at + 20, grade: 'bridge' };
+    const begun = piecesOf(
+      riddenSpanParts(bent, origin, corridor, [late], none, late.from, 1_000),
+      2,
+      false,
+    );
+    expect(overrun(begun[0] as Piece, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(begun[0] as Piece, 1, outside)).toBeGreaterThan(0.05);
+  });
+
+  it('leaves a mapped span’s piece square where the piece beside it is not drawn', () => {
+    const bent = bentValleyRoute(45);
+    const origin = corridorOrigin(bent);
+    const at = waysOf(bent).crossings[0]?.distance ?? Number.NaN;
+    const span: RiddenSpan = {
+      from: at - 2 * SPAN_PIECE_METRES,
+      to: at + 2 * SPAN_PIECE_METRES,
+      grade: 'bridge',
+    };
+    const none = { crossings: [], lakes: [] };
+    const whole = roadCorridor(bent, origin, at - 50);
+    const all = piecesOf(
+      riddenSpanParts(bent, origin, whole, [span], none, span.from, 1_000),
+      4,
+      false,
+    );
+    const outside = outsideOf(all);
+    // Control: with all four drawn, the third runs on at both its ends.
+    expect(overrun(all[2] as Piece, -1, outside)).toBeGreaterThan(0.05);
+    expect(overrun(all[2] as Piece, 1, outside)).toBeGreaterThan(0.05);
+
+    // A view that begins a metre past the corner: the span's first two pieces
+    // are behind it and not drawn, so the third begins square.
+    const late = roadCorridor(bent, origin, at + 61);
+    expect((late.centre[0] as CorridorPoint).along).toBeCloseTo(at + 1, 6);
+    const seen = riddenSpanParts(bent, origin, late, [span], none, span.from, 1_000);
+    expect(seen).toHaveLength(8);
+    const [third] = piecesOf(seen, 2, false) as [Piece, Piece];
+    expect(overrun(third, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(third, 1, outside)).toBeGreaterThan(0.05);
+
+    // Room for one piece only, the rider on the third: it is square at both
+    // ends, since neither piece beside it is drawn.
+    const alone = riddenSpanParts(bent, origin, whole, [span], none, at + 6, 4);
+    expect(alone).toHaveLength(4);
+    const [only] = piecesOf(alone, 1, false) as [Piece];
+    expect(only.right.x).toBeCloseTo((all[2] as Piece).right.x, 0);
+    expect(overrun(only, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(only, 1, outside)).toBeCloseTo(0, 9);
+
+    // Room for one and a half: the second is drawn in part, and the whole one
+    // does not run on to meet it.
+    const half = riddenSpanParts(bent, origin, whole, [span], none, at + 6, 6);
+    expect(half).toHaveLength(6);
+    const [kept] = piecesOf(half, 1, false) as [Piece];
+    expect(overrun(kept, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(kept, 1, outside)).toBeCloseTo(0, 9);
+  });
+
+  it('leaves a mapped span’s piece square where a stream’s bridge cuts it short', () => {
+    const bent = bentValleyRoute(45);
+    const origin = corridorOrigin(bent);
+    const ways = waysOf(bent);
+    const at = ways.crossings[0]?.distance ?? Number.NaN;
+    const corridor = roadCorridor(bent, origin, at - 50);
+    // Five pieces of 12 m, and a stream's bridge from 2 m to 26 m past the
+    // corner: the third piece is cut to its first 8 m, inside the bend, the
+    // fourth is under the stream's bridge and the fifth is cut to its last 4 m.
+    const span: RiddenSpan = { from: at - 30, to: at + 30, grade: 'bridge' };
+    const cut: Waterways = {
+      crossings: [{ distance: at + 14, waterElevation: ways.crossings[0]?.waterElevation ?? 0 }],
+      lakes: [],
+    };
+    const parts = riddenSpanParts(bent, origin, corridor, [span], cut, span.from, 1_000);
+    expect(parts).toHaveLength(16);
+    const pieces = piecesOf(parts, 4, false);
+    const outside = outsideOf(pieces);
+    const third = pieces[2] as Piece;
+    expect(third.right.length).toBeLessThan(SPAN_PIECE_METRES - 2);
+    // It runs on to the span's piece before it, and stops square at the cut.
+    expect(overrun(third, -1, outside)).toBeGreaterThan(0.05);
+    expect(overrun(third, 1, outside)).toBeCloseTo(0, 9);
+
+    // The same before the corner, from 26 m to 2 m short of it: the third
+    // piece is cut to its last 8 m, and comes back second, after the first's
+    // 4 m. Square at the cut, and on to the piece after it.
+    const before: Waterways = {
+      crossings: [{ distance: at - 14, waterElevation: cut.crossings[0]?.waterElevation ?? 0 }],
+      lakes: [],
+    };
+    const mirrored = piecesOf(
+      riddenSpanParts(bent, origin, corridor, [span], before, span.from, 1_000),
+      4,
+      false,
+    );
+    const second = mirrored[1] as Piece;
+    expect(second.right.length).toBeLessThan(SPAN_PIECE_METRES - 2);
+    expect(overrun(second, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(second, 1, outside)).toBeGreaterThan(0.05);
+    // And the piece after it meets the 8 m it was cut to, not the 12 m it was.
+    const outerWall = (piece: Piece): BridgePart => (outside === 1 ? piece.right : piece.left);
+    expect(openings(mirrored.slice(1, 3), outerWall, outside).outer).toBeLessThan(0.01);
+
+    // Two spans, and the stream's bridge over the first 24 m of the later
+    // one: its third piece begins at the corner with no piece before it, and
+    // the earlier span's last piece, which ends at its own second join too,
+    // is not taken for one.
+    const earlier: RiddenSpan = { from: at - 60, to: at - 36, grade: 'bridge' };
+    const later: RiddenSpan = { from: at - 24, to: at + 24, grade: 'bridge' };
+    const under: Waterways = {
+      crossings: [{ distance: at - 12, waterElevation: cut.crossings[0]?.waterElevation ?? 0 }],
+      lakes: [],
+    };
+    const both = riddenSpanParts(bent, origin, corridor, [earlier, later], under, at + 6, 1_000);
+    expect(both).toHaveLength(16);
+    const [nearest] = piecesOf(both, 4, false) as [Piece, Piece, Piece, Piece];
+    expect(overrun(nearest, -1, outside)).toBeCloseTo(0, 9);
+    expect(overrun(nearest, 1, outside)).toBeGreaterThan(0.05);
+
+    // A span of two pieces whose one join is under the stream's own bridge:
+    // each is cut to a stub at the span's end, and neither takes the other,
+    // across the stream, for the piece it meets.
+    const short: RiddenSpan = { from: at - 14.5, to: at + 14.5, grade: 'bridge' };
+    const stubs = piecesOf(
+      riddenSpanParts(bent, origin, corridor, [short], ways, short.from, 1_000),
+      2,
+      false,
+    );
+    for (const stub of stubs) {
+      expect(stub.right.length).toBeLessThan(3);
+      expect(overrun(stub, -1, outside)).toBeCloseTo(0, 9);
+      expect(overrun(stub, 1, outside)).toBeCloseTo(0, 9);
     }
   });
 });

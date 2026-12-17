@@ -2242,7 +2242,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         banks, surface, deck, abutments and approaches lie
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
-                        its water lines' alone, as before
+                        its water lines' alone, as before.
+                        Since PR #4428 a parapet and its coping run on to
+                        meet the next piece's round the OUTSIDE of a bend
+                        (`deckPieces`, `joinReach`): square-ended boxes
+                        left the outer wall open in a wedge at each join.
+                        No box more; a deck's two ends stay square
     src/game/mapped-spans.ts
                         the mapped bridges and tunnels an open-world ride is
                         on (#3105): the stretches of the view along a street
@@ -2277,6 +2282,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the map's swimming pools and fountains (#2974), round
                         the camera, as lighter water and a stone coping in the
                         water's one mesh, marked by shore weight; no draw call
+                        added. Since #4357 each is laid on the ground the frame
+                        draws under its WHOLE footprint (`poolProbes`: its
+                        outline, its coping's outer edge and across its water),
+                        the outline read every frame and the rest when that
+                        moves or on the pool's turn of eight; none is drawn
+                        standing more than 3 m over that ground
+                        (`mapped-pools-footprint.test.ts`)
     src/game/settlements.ts
                         places, not houses (#460) — villages and farmsteads on
                         level, low, dry stretches of the route, each building
@@ -2484,7 +2496,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         land use is mapped (mask `other`, ≥ 100 m from
                         built-up land, ≤ 12 footprints within 200 m; share
                         0.12, against 0.4 on a mapped field),
-                        still (grazing or head up, by hash; no walk cycle),
+                        placed grazing or head up by hash (moved by the view
+                        since #4388, the next entry),
                         and round bales on mapped `farmland`. Hashed
                         from the seed and a fixed cell of the ground, so a
                         place is the same on every ask. A piece stands inside
@@ -2517,6 +2530,54 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         field starts past another mapped class (`settlements.ts`
                         §`atFieldMouth`), in the fence's own draw. Lever
                         `-field-life`.
+    src/game/field-life-motion.ts
+                        how the field animals MOVE (#4388, the owner's ruling
+                        of 2026-12-14): a grazing head down and up and now and
+                        then right up, a look round, ear flicks, a tail swing
+                        and swish, and rarely a slow step or a turn round.
+                        ⚠️ **Stateless**: `fieldAnimalMotion` is a function of
+                        the ride's clock (`frame.water.seconds`, so a held ride
+                        holds them) and the animal's own hash
+                        (`FieldLife.beat`, one a member, where `look` is the
+                        herd's), every period and phase from a stream of its
+                        own, so no two of a herd are in step. ⚠️ **An animal
+                        never leaves its place's rules**: it steps only its
+                        `FieldLife.stride` forward along its heading and back
+                        (a cow 1 m, a sheep 0.6 m), which `field-life.ts`
+                        §`strideOf` grants whole or not at all, by asking the
+                        placement's own rules of four points along it with
+                        half a gap to spare, against the other members and
+                        the strides already granted; none granted, it only
+                        turns about its middle. No place moved for it.
+                        ⚠️ **A stride costs about what a place does, and
+                        that is held** (PR #4406): each rule is asked once
+                        of the animal's own place with the stride added to
+                        its clearance, and of the four points only where
+                        that fails; and only a herd that puts an animal
+                        among those a frame draws is asked at all (`Herd`).
+                        `field-life-motion.test.ts` counts the asks.
+                        `scene.ts` §`withStrideRise` stands the stride's end
+                        on the frame's ground. **Drawn by bones, still ONE
+                        merged mesh and one call**: `FieldLifeBelt` is a
+                        skinned mesh of 91 bones where the shapes carry a rig;
+                        a corner is baked where the still animal has it and
+                        names one bone, and a frame writes each bone's move
+                        (`writeFieldAnimalBones`) and rebuilds nothing. A near
+                        animal is its head-up shape, its head put down by its
+                        neck's bone (held equal to the modelled grazing shape
+                        by `field-life-belt.test.ts`); a far one keeps its
+                        still shape and one bone, so it only steps and turns.
+                        The rig is the file's: each corner's part is the
+                        FOURTH channel of its colour (part ÷ 15) and the near,
+                        head-up nodes carry `extras.rig`
+                        (`process_field_life.py` step 6); no corner, normal or
+                        colour moved. Held still under
+                        `prefers-reduced-motion`; shed with the field life at
+                        rung 2, having no existence outside its belt. ⚠️ The
+                        realistic page holds the clock at nought with `at=`,
+                        so a held screenshot shows them as placed; name
+                        `clock=` beside it for the same frame at another
+                        moment.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming
@@ -2530,8 +2591,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         at ANY speed; the cost is that a car's speed is a share
                         of the rider's. Rates by the ridden road's setting
                         (`trafficSettingAt`, off the mapped way it runs along):
-                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
-                        a town, 5 on a major road. ⚠️ **One rule for the
+                        none on a path or cycleway, 1 a km on a lane (#4368,
+                        twice #3283's 0.5), 2.5 in a town, 5 on a major road.
+                        ⚠️ **One rule for the
                         oncoming half**: a car is dropped where an oncoming
                         cyclist or an earlier cell's car would come within the
                         gap along the road, or where the rider's own line comes

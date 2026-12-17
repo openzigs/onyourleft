@@ -108,6 +108,7 @@ function heldPort(standing: SegmentStanding): LeaderboardPort {
     withdraw: () => Promise.resolve({ rides: 1, notSynced: 0, failed: 0 }),
     listSegments: () => Promise.resolve([]),
     addSegment: () => Promise.resolve('added'),
+    sweepZones: () => Promise.resolve(undefined),
   };
 }
 

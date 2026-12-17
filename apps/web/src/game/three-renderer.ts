@@ -223,12 +223,12 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
-  type Bone,
+  Bone,
   type DepthModes,
   type Material,
   type Object3D,
-  type SkinnedMesh,
-  type Skeleton,
+  SkinnedMesh,
+  Skeleton,
   type Sphere,
   type Texture,
 } from 'three';
@@ -680,6 +680,14 @@ import {
   type FieldLife,
   type FieldLifeInView,
 } from './field-life';
+import {
+  FIELD_ANIMAL_BONES,
+  FIELD_ANIMAL_PART_STEPS,
+  fieldAnimalMotion,
+  fieldAnimalRigOf,
+  writeFieldAnimalBones,
+  type FieldAnimalRig,
+} from './field-life-motion';
 import {
   FIELD_LIFE_NODES,
   fieldLifeNodeOf,
@@ -8138,6 +8146,11 @@ export function roadsideGeometryOf(scene: Object3D): RoadsideGeometry | undefine
  * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names, its triangles not
  * indexed, with its colour a corner as linear RGB, by its name; or `undefined`
  * where any one is missing or has no colour.
+ *
+ * Since #4388 a shape whose node carries a rig (`field-life-motion.ts`
+ * §`fieldAnimalRigOf`: the near, head-up animals) is read with it and with
+ * each corner's part, the fourth channel of its colour; a file with neither
+ * gives the shapes alone, and its animals are drawn still.
  */
 export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined {
   const meshes = new Map<string, Mesh>();
@@ -8148,11 +8161,38 @@ export function fieldLifeShapesOf(scene: Object3D): FieldLifeShapes | undefined 
   });
   const shapes = new Map<string, FieldLifeShape>();
   for (const { name } of FIELD_LIFE_NODES) {
-    const geometry = meshGeometryOf(meshes.get(name));
-    if (geometry === undefined) return undefined;
-    shapes.set(name, geometry);
+    const mesh = meshes.get(name);
+    const geometry = meshGeometryOf(mesh);
+    if (mesh === undefined || geometry === undefined) return undefined;
+    const rig = fieldAnimalRigOf((mesh.userData as Record<string, unknown> | undefined)?.['rig']);
+    const part = rig === undefined ? undefined : fieldLifePartsOf(mesh);
+    shapes.set(
+      name,
+      rig === undefined || part === undefined ? geometry : { ...geometry, rig, part },
+    );
   }
   return shapes;
+}
+
+/**
+ * Each corner's part of one field-life mesh — #4388: the fourth channel of
+ * its colour, in `field-life-motion.ts` §`FIELD_ANIMAL_PART_STEPS`' steps, in
+ * the order {@link meshGeometryOf} copies its corners; or `undefined` where
+ * its colour has no fourth channel or names a part no animal has.
+ */
+function fieldLifePartsOf(mesh: Mesh): Uint8Array | undefined {
+  const colours = mesh.geometry.getAttribute('color');
+  if (colours.itemSize < 4) return undefined;
+  const index = mesh.geometry.index;
+  const count = index === null ? colours.count : index.count;
+  const part = new Uint8Array(count);
+  for (let corner = 0; corner < count; corner += 1) {
+    const vertex = index === null ? corner : index.getX(corner);
+    const each = Math.round(colours.getW(vertex) * FIELD_ANIMAL_PART_STEPS);
+    if (!(each >= 0 && each < FIELD_ANIMAL_BONES)) return undefined;
+    part[corner] = each;
+  }
+  return part;
 }
 
 /**
@@ -8367,6 +8407,14 @@ export interface RealisticLoaders {
    */
   readonly dispose?: () => void;
   /**
+   * Aborts every request these loaders have in flight — #4375: the rider left
+   * the loading screen and no ride waits on the load any longer, so the rest
+   * of the ~33 MiB is not downloaded on a metered connection for nothing. A
+   * request it aborts rejects, and the load settles as failed and releases
+   * what it had. Optional, for a test's loaders that answer from memory.
+   */
+  readonly abort?: () => void;
+  /**
    * Reads a glyph range file's bytes — #679: the gantries' banners are
    * lettered from the map's own glyphs (`banner-atlas.ts`). Optional, for a
    * test's loaders that build a world with no banners; the product's supply
@@ -8475,19 +8523,27 @@ function probedCompressionExtensions(): CompressionExtensions {
 export function compressedRealisticLoaders(
   extensions: CompressionExtensions,
   transcoderPath: string = `${import.meta.env.BASE_URL}${REALISTIC_TRANSCODER_DIRECTORY}`,
-): RealisticLoaders & { readonly dispose: () => void } {
+): RealisticLoaders & { readonly dispose: () => void; readonly abort: () => void } {
   // #1683: a transcoder that cannot start fails the load instead of hanging it.
   // `KTX2Loader` reads its worker's source off this static, which three's
   // types do not declare. @see basis-worker.ts
   const withWorker = KTX2Loader as unknown as { BasisWorker: () => void };
   withWorker.BasisWorker = settlingBasisWorker(withWorker.BasisWorker);
-  const ktx2 = new KTX2Loader()
+  // #4375: every request is signalled from a manager this set holds, so
+  // `abort` reaches them all — the textures and the transcoder's own files
+  // (through the `KTX2Loader`), the sky, and each model. three's loaders
+  // otherwise share its default manager, which nothing here may abort.
+  const shared = new LoadingManager();
+  const managers = new Set<LoadingManager>([shared]);
+  const ktx2 = new KTX2Loader(shared)
     .setTranscoderPath(transcoderPath)
     // `detectSupport` reads `renderer.extensions` and nothing else of it.
     .detectSupport({ extensions } as unknown as WebGLRenderer);
   return {
     model: async (url) => {
+      // A manager a model, for its own URL rule; held so `abort` reaches it.
       const manager = new LoadingManager();
+      managers.add(manager);
       manager.setURLModifier(realisticResourceUrl(url));
       const gltf = await new GLTFLoader(manager).setKTX2Loader(ktx2).loadAsync(url);
       // #2493: a model's clips travel on its scene, where three keeps them:
@@ -8496,9 +8552,12 @@ export function compressedRealisticLoaders(
       return gltf.scene;
     },
     texture: (url) => ktx2.loadAsync(url),
-    sky: (url) => new HDRLoader().loadAsync(url),
+    sky: (url) => new HDRLoader(shared).loadAsync(url),
     dispose: () => {
       ktx2.dispose();
+    },
+    abort: () => {
+      for (const manager of managers) manager.abort();
     },
   };
 }
@@ -8519,6 +8578,8 @@ function productRealisticLoaders(): RealisticLoaders {
   let built: ReturnType<typeof compressedRealisticLoaders> | undefined;
   const loaders = (): ReturnType<typeof compressedRealisticLoaders> =>
     (built ??= compressedRealisticLoaders(probedCompressionExtensions()));
+  // #4375: the glyphs' own manager, so `abort` reaches their request too.
+  const glyphManager = new LoadingManager();
   return {
     model: (url) => loaders().model(url),
     texture: (url) => loaders().texture(url),
@@ -8527,11 +8588,17 @@ function productRealisticLoaders(): RealisticLoaders {
     // network rule this client keeps names no `fetch` here (`no-network.test.ts`).
     glyphs: async (url) =>
       new Uint8Array(
-        (await new FileLoader().setResponseType('arraybuffer').loadAsync(url)) as ArrayBuffer,
+        (await new FileLoader(glyphManager)
+          .setResponseType('arraybuffer')
+          .loadAsync(url)) as ArrayBuffer,
       ),
     dispose: () => {
       built?.dispose();
       built = undefined;
+    },
+    abort: () => {
+      built?.abort();
+      glyphManager.abort();
     },
   };
 }
@@ -8751,17 +8818,38 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
  */
 export async function loadRealisticWorld(
   loaders: RealisticLoaders = productRealisticLoaders(),
+  signal?: AbortSignal,
 ): Promise<RealisticWorldOutcome> {
+  // #4375: nobody waits on it any longer, so it asks for nothing.
+  if (signal?.aborted === true) {
+    loaders.dispose?.();
+    return ABORTED_LOAD;
+  }
+  const abort = (): void => {
+    loaders.abort?.();
+  };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
-    return await loadEveryRealisticFile(loaders);
+    return await loadEveryRealisticFile(loaders, signal);
   } finally {
+    signal?.removeEventListener('abort', abort);
     // #618: the transcoder's workers, whether the world loaded or not.
     loaders.dispose?.();
   }
 }
 
+/** What a load that was aborted (#4375) settles as: not loaded, and not offline. */
+const ABORTED_LOAD: RealisticWorldOutcome = {
+  loaded: false,
+  offline: false,
+  detail: 'aborted: no ride was waiting on the realistic world',
+};
+
 /** {@link loadRealisticWorld}, before its loaders are released. */
-async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<RealisticWorldOutcome> {
+async function loadEveryRealisticFile(
+  loaders: RealisticLoaders,
+  signal: AbortSignal | undefined,
+): Promise<RealisticWorldOutcome> {
   // Everything that has been loaded or built so far, so that a failure can
   // release all of it. @see the ⚠️ on settling below
   const loaded: { textures: Texture[]; objects: Object3D[]; shapes: RealisticShape[] } = {
@@ -9180,6 +9268,10 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       : undefined;
     // #3286: the field life's shapes, copied once, or none.
     const fieldLife = fieldLifeShapesOf(await fieldLifeScene);
+    // #4375: aborted after every file had arrived, it is still nobody's
+    // world. It swaps in nothing, and the release below lets all of it go —
+    // a world swapped in now could replace one a fresh load is building.
+    if (signal?.aborted === true) throw new RealisticLoadAborted();
     const previous = realisticWorld;
     realisticWorld = {
       sky: skyRead,
@@ -9224,6 +9316,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
     for (const shape of loaded.shapes) attempt(() => releaseRealisticShape(shape));
     for (const each of loaded.textures) attempt(() => each.dispose());
     for (const scene of loaded.objects) attempt(() => releaseLoadedScene(scene));
+    if (signal?.aborted === true) return ABORTED_LOAD;
     return {
       loaded: false,
       offline: typeof navigator !== 'undefined' && navigator.onLine === false,
@@ -9327,8 +9420,28 @@ export function setRealisticChainLink(on: boolean): void {
   realisticChainLink = on;
 }
 
+/** Thrown inside a load that was aborted after its files arrived — #4375. */
+class RealisticLoadAborted extends Error {
+  constructor() {
+    super('aborted');
+  }
+}
+
+/** A realistic load rides wait on, and how many of them still do — #4375. */
+interface RealisticLoad {
+  readonly settled: Promise<RealisticWorldOutcome>;
+  readonly abort: AbortController;
+  waiting: number;
+}
+
 /** The load a ride is waiting on, if one is in flight. @see loadRealisticWorldOnce */
-let realisticLoading: Promise<RealisticWorldOutcome> | undefined;
+let realisticLoading: RealisticLoad | undefined;
+
+/**
+ * An aborted load that has not settled yet, which the next load waits for —
+ * #4375. @see loadRealisticWorldOnce
+ */
+let realisticAborting: Promise<unknown> | undefined;
 
 /**
  * The realistic world for a RIDE: the one already loaded, or the load already
@@ -9350,17 +9463,79 @@ let realisticLoading: Promise<RealisticWorldOutcome> | undefined;
  * A load that FAILED leaves nothing loaded and nothing in flight, so the next
  * ride tries again — which is D-7's fallback being per ride, not per visit.
  *
+ * ⚠️ **A load nobody waits on any longer is ABORTED — #4375.** Each ride that
+ * hands a `signal` is counted while it waits, and aborts the signal when it
+ * leaves the loading screen; when the last one has left, every request still
+ * in flight is aborted (`RealisticLoaders.abort`), so a rider on a metered
+ * connection does not pay for ~33 MiB they walked away from. A caller with no
+ * signal never leaves, so a load it waits on is never aborted. Then:
+ *
+ * - **It is forgotten at once**, so the next ride starts a fresh load rather
+ *   than joining one that will fail — which would be D-7's notice for a world
+ *   that is not missing.
+ * - **The fresh load waits for the aborted one to settle** before it asks for
+ *   a file: three joins a request for a URL already in flight
+ *   (`FileLoader`'s `loading`), and an aborted one fails everything joined to
+ *   it. The wait is short — what is left is requests failing and any texture
+ *   mid-transcode — and it means two loads never run at once.
+ * - **It swaps nothing in and releases what it had**, even if every file had
+ *   arrived (`loadRealisticWorld`).
+ *
  * @param loaders the same seam `loadRealisticWorld` takes; only the call that
  *   starts a load uses it, and a call that joins or finds a world ignores it.
+ * @param signal aborted when this ride no longer waits on the world; with
+ *   none, the caller waits for as long as the load takes.
  */
-export function loadRealisticWorldOnce(loaders?: RealisticLoaders): Promise<RealisticWorldOutcome> {
+export function loadRealisticWorldOnce(
+  loaders?: RealisticLoaders,
+  signal?: AbortSignal,
+): Promise<RealisticWorldOutcome> {
   if (realisticWorld !== undefined) {
     return Promise.resolve({ loaded: true });
   }
-  realisticLoading ??= loadRealisticWorld(loaders).finally(() => {
+  if (signal?.aborted === true) return Promise.resolve(ABORTED_LOAD);
+  let load = realisticLoading;
+  if (load === undefined) {
+    const abort = new AbortController();
+    const settled =
+      realisticAborting === undefined
+        ? loadRealisticWorld(loaders, abort.signal)
+        : realisticAborting.then(() => loadRealisticWorld(loaders, abort.signal));
+    const started: RealisticLoad = {
+      settled: settled.finally(() => {
+        if (realisticLoading === started) realisticLoading = undefined;
+      }),
+      abort,
+      waiting: 0,
+    };
+    load = started;
+    realisticLoading = load;
+  }
+  const joined = load;
+  joined.waiting += 1;
+  if (signal === undefined) return joined.settled;
+  const leave = (): void => {
+    joined.waiting -= 1;
+    if (joined.waiting > 0 || realisticLoading !== joined) return;
     realisticLoading = undefined;
-  });
-  return realisticLoading;
+    const aborting = joined.settled.then(
+      () => undefined,
+      () => undefined,
+    );
+    realisticAborting = aborting;
+    void aborting.then(() => {
+      if (realisticAborting === aborting) realisticAborting = undefined;
+    });
+    joined.abort.abort();
+  };
+  signal.addEventListener('abort', leave, { once: true });
+  // Once the load has settled there is nothing left to abort, so the ride's
+  // signal stops holding the load — PR #4433's review.
+  const forget = (): void => {
+    signal.removeEventListener('abort', leave);
+  };
+  void joined.settled.then(forget, forget);
+  return joined.settled;
 }
 
 /** A load started, with a loader that throws rather than rejecting turned into a rejection. */
@@ -17344,13 +17519,40 @@ function rainShape(): BufferGeometry {
   return geometry;
 }
 
-/** Whether the rider asked for reduced motion: no falling rain is drawn for them (#2366). */
+/**
+ * The one list {@link prefersReducedMotion} reads, and the `matchMedia` it
+ * was asked of: asked again only if the page's `matchMedia` is another
+ * function (a suite's stub). `null` where asking threw.
+ *
+ * ⚠️ Kept for the whole module and keyed on the function's identity alone, as
+ * `hud/panel-tabs.ts` keys its own: a stub must be a NEW function to be asked
+ * again. The same `vi.fn` stubbed twice with another answer is not asked the
+ * second time, and the first list is read.
+ */
+let reducedMotion:
+  { readonly of: typeof globalThis.matchMedia; readonly list: MediaQueryList | null } | undefined;
+
+/**
+ * Whether the rider asked for reduced motion: no falling rain is drawn for
+ * them (#2366), and since #4388 the field animals stand as they were placed.
+ *
+ * Asked on every frame, so `matchMedia` is called ONCE and its list kept: a
+ * `MediaQueryList`'s `matches` is live, so a rider who changes the setting
+ * mid-ride is still heard on the next frame, with no list made a frame.
+ */
 function prefersReducedMotion(): boolean {
-  try {
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
+  const ask = globalThis.matchMedia;
+  if (typeof ask !== 'function') return false;
+  if (reducedMotion?.of !== ask) {
+    let list: MediaQueryList | null = null;
+    try {
+      list = ask.call(globalThis, '(prefers-reduced-motion: reduce)');
+    } catch {
+      // No answer: motion as drawn.
+    }
+    reducedMotion = { of: ask, list };
   }
+  return reducedMotion.list?.matches === true;
 }
 
 /**
@@ -18778,7 +18980,10 @@ function groundedTrees(levels: TreeLevels): number {
  * For a shrub or a rock, the `realistic-budget.ts` §`REALISTIC_NEAR_MESHES`
  * nearest of its kind are drawn as meshes and every other is not drawn at
  * all, because a 1.5 m shrub beyond the nearest eight is a handful of pixels
- * the fog is already taking.
+ * the fog is already taking. Since #4385 a shrub is ranked only where the
+ * camera can see it ({@link treeCanBeSeen}, as a tree is since #617's
+ * review), so the eight are the nearest eight ON SCREEN: the same meshes and
+ * triangles, none of them spent behind the rider.
  *
  * ## Trees: three levels, and a dithered hand-over — #617
  *
@@ -19204,7 +19409,11 @@ export class RealisticVegetationBelt {
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
-      if (each.tree && each.shapes.length > 0 && visibleOnly) {
+      // #4385: and a shrub only if the camera can see it. The nearest eight
+      // were ranked by `inView`, which keeps an item 60 m behind the rider, so
+      // on a street of gardens half the shrub meshes were spent behind the
+      // camera and the bushes ahead stopped 25 m out.
+      if ((each.tree || each.kind === 'shrub') && each.shapes.length > 0 && visibleOnly) {
         const variant = shapeIndexOf(each, item);
         const shape = each.shapes[variant] as RealisticShape;
         const reach = each.reach[variant];
@@ -20950,6 +21159,31 @@ export interface FieldLifeStats {
   readonly triangles: number;
   /** How many times the one mesh has been rebuilt. */
   readonly rebuilds: number;
+  /** How many of the near animals are drawn through their parts' bones, so move — #4388. */
+  readonly rigged: number;
+  /**
+   * The second of the ride's clock its animals were last moved to — #4388;
+   * absent while none has bones, and while they are held still for a rider
+   * who asked for reduced motion.
+   */
+  readonly clock?: number;
+}
+
+/**
+ * How many bones the field life's one mesh has — #4388: the first, which
+ * never moves, for the bales; a part's each for the animals at their near
+ * level; and one each for every animal a frame can carry, which the far ones
+ * step and turn by.
+ */
+export const FIELD_LIFE_BONES = 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES + FIELD_ANIMALS_MAX;
+
+/** One animal the belt moves: its piece, its rig where it is drawn by its parts, and its first bone. */
+interface MovedAnimal {
+  readonly piece: FieldLife;
+  /** The piece with no hash to move by: how it is held still, made once a rebuild and not a frame. */
+  readonly held: FieldLife;
+  readonly rig: FieldAnimalRig | undefined;
+  readonly bone: number;
 }
 
 /**
@@ -20957,12 +21191,41 @@ export interface FieldLifeStats {
  * mesh and ONE draw call of its own**, and none on a frame that carries no
  * piece. Merged rather than instanced for {@link ParkedCarBelt}'s reason: a
  * cow, a sheep and a bale at two levels and three poses are many shapes, and
- * an instanced draw is one. Nothing moves, so each piece's place, heading and
+ * an instanced draw is one. Each piece's place, heading and
  * colours are baked into the mesh's corners, and the mesh is rebuilt only when
  * the frame's pieces are not the last frame's — `scene.ts` hands the same list
  * until the road ahead of the rider enters another
  * `field-life.ts` §`FIELD_LIFE_CELL_METRES` cell — or the season says the bales
  * have come or gone.
+ *
+ * ⚠️ **Since #4388 the animals MOVE, and the mesh is still baked and still one
+ * call**: where the shapes carry a rig the one mesh is a skinned mesh of
+ * {@link FIELD_LIFE_BONES} bones. A corner is baked where the STILL animal
+ * has it and names one bone, its part's; each frame writes each bone the move
+ * `field-life-motion.ts` §`writeFieldAnimalBones` gives for the ride's clock,
+ * and three's own skinning draws it. So a frame that moves every animal
+ * rebuilds nothing and uploads one small table. A near animal is its
+ * head-up shape, its head put down by its neck's bone; a far animal keeps its
+ * still shape and one bone, so it only steps and turns. Under
+ * `prefers-reduced-motion` every animal is held as it was placed. A file with
+ * no rig (a test's) gives a plain mesh and still animals, as before #4388.
+ *
+ * ⚠️ **The skinning assumes the mesh sits at the scene's ROOT, unmoved**: its
+ * corners and its bones' moves are both in the corridor's metres, the
+ * skeleton is bound with the identity, and each frame writes the bones'
+ * `matrixWorld` directly. That holds because {@link addTo} adds the mesh
+ * straight to the scene. Parent it under anything with a transform of its
+ * own, or move the mesh, and every animal is moved twice, with nothing here
+ * to say so.
+ *
+ * ⚠️ **Built with its attributes, before it has a piece**: three keys a
+ * program on whether the geometry has normals and a position
+ * (`WebGLPrograms.getParameters`), and on the mesh being skinned. So the
+ * belt's empty mesh already carries every attribute a rebuild gives it, and
+ * the view builds the belt on the first frame of a rung that draws field
+ * life rather than the first that carries a piece: `ThreeGameView.prepare`'s
+ * `compile` then links the one skinned program this mesh is ever drawn with,
+ * and no herd's first frame compiles it mid-ride.
  *
  * ⚠️ **The season is this belt's, not the scene's**: the bales are drawn only
  * while `field-life.ts` §`balesInSeason` says so of the season the view was
@@ -20981,6 +21244,13 @@ export interface FieldLifeStats {
  */
 export class FieldLifeBelt {
   readonly #mesh: Mesh;
+  /** The skinned mesh's bones, a part's each; none where the shapes carry no rig. */
+  readonly #bones: readonly Bone[];
+  readonly #boneScratch = new Float64Array(FIELD_ANIMAL_BONES * 16);
+  /** The animals of the last rebuild that have bones. */
+  #moved: readonly MovedAnimal[] = [];
+  /** @see FieldLifeStats.clock */
+  #clock: number | undefined;
   readonly #shapes: FieldLifeShapes;
   readonly #matrix = new Matrix4();
   readonly #turn = new Quaternion();
@@ -20990,23 +21260,38 @@ export class FieldLifeBelt {
   readonly #corner = new Vector3();
   #held: readonly FieldLife[] | undefined;
   #heldBales = false;
-  #stats: FieldLifeStats = { animals: 0, near: 0, bales: 0, triangles: 0, rebuilds: 0 };
+  #stats: FieldLifeStats = {
+    animals: 0,
+    near: 0,
+    bales: 0,
+    triangles: 0,
+    rebuilds: 0,
+    rigged: 0,
+  };
 
   constructor(shapes: FieldLifeShapes) {
     this.#shapes = shapes;
-    this.#mesh = new Mesh(
-      new BufferGeometry(),
-      withAtmosphere(
-        constructed(
-          new MeshStandardMaterial({
-            color: 0xffffff,
-            roughness: 0.9,
-            metalness: 0,
-            vertexColors: true,
-          }),
-        ),
+    const material = withAtmosphere(
+      constructed(
+        new MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.9,
+          metalness: 0,
+          vertexColors: true,
+        }),
       ),
     );
+    // #4388: bones only where a shape can be moved by them.
+    if ([...shapes.values()].some((shape) => shape.rig !== undefined)) {
+      this.#bones = Array.from({ length: FIELD_LIFE_BONES }, () => new Bone());
+      const skinned = new SkinnedMesh(fieldLifeGeometry(0, true), material);
+      // The corners are baked in the corridor's metres, and so are the bones' moves.
+      skinned.bind(new Skeleton([...this.#bones]), new Matrix4());
+      this.#mesh = skinned;
+    } else {
+      this.#bones = [];
+      this.#mesh = new Mesh(fieldLifeGeometry(0, false), material);
+    }
     // Spread over the fields: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
     this.#mesh.visible = false;
@@ -21023,15 +21308,24 @@ export class FieldLifeBelt {
 
   /** What the last frame drew. */
   get stats(): FieldLifeStats {
-    return this.#stats;
+    return this.#clock === undefined ? this.#stats : { ...this.#stats, clock: this.#clock };
   }
 
   /**
    * This frame's field life in `season`: the mesh is rebuilt only when the
    * pieces are not the last frame's or the bales come into or go out of
-   * season; none hides it.
+   * season; none hides it. Since #4388 its animals are held as
+   * `field-life-motion.ts` has them at `seconds` on the ride's clock, or as
+   * they were placed where `still`: by default where the rider asked for
+   * reduced motion, which the belt reads itself as the delivery belt does
+   * for its rain (#2366).
    */
-  update(view: FieldLifeInView | undefined, season: Season): void {
+  update(
+    view: FieldLifeInView | undefined,
+    season: Season,
+    seconds = 0,
+    still = prefersReducedMotion(),
+  ): void {
     const pieces = view?.pieces ?? NO_FIELD_PIECES;
     const bales = balesInSeason(season);
     if (pieces !== this.#held || bales !== this.#heldBales) {
@@ -21040,34 +21334,105 @@ export class FieldLifeBelt {
       this.#rebuild(pieces, bales);
     }
     this.#mesh.visible = this.#stats.triangles > 0;
+    if (this.#mesh.visible) this.#pose(seconds, still);
+  }
+
+  /**
+   * Writes every moved animal's bones for `seconds`, or as it was placed
+   * where `still`. Run on every frame the mesh is drawn, still or not: a
+   * rebuild leaves the bones unwritten, and a rider may ask for reduced
+   * motion, or stop asking, mid-ride.
+   */
+  #pose(seconds: number, still: boolean): void {
+    this.#clock = still || this.#moved.length === 0 ? undefined : seconds;
+    const scratch = this.#boneScratch;
+    for (const { piece, held, rig, bone } of this.#moved) {
+      // Held still, an animal has no hash to move by: it stands as it was placed.
+      const motion = fieldAnimalMotion(seconds, still ? held : piece);
+      writeFieldAnimalBones(scratch, 0, piece, motion, rig);
+      const parts = rig === undefined ? 1 : FIELD_ANIMAL_BONES;
+      for (let part = 0; part < parts; part += 1) {
+        (this.#bones[bone + part] as Bone).matrixWorld.fromArray(scratch, part * 16);
+      }
+    }
+  }
+
+  /**
+   * Where the belt draws every corner of its mesh now, bones and all, three
+   * numbers a corner, by three's own twin of its skinning shader.
+   *
+   * @test-facing `field-life-belt.test.ts` reads the moving animals back by it
+   */
+  drawnCorners(): Float32Array {
+    if (this.#mesh instanceof SkinnedMesh) this.#mesh.skeleton.update();
+    const corners = this.#mesh.geometry.getAttribute('position')?.count ?? 0;
+    const out = new Float32Array(corners * 3);
+    for (let corner = 0; corner < corners; corner += 1) {
+      this.#mesh.getVertexPosition(corner, this.#corner).toArray(out, corner * 3);
+    }
+    return out;
   }
 
   #rebuild(pieces: readonly FieldLife[], bales: boolean): void {
     let animals = 0;
     let nearLeft = FIELD_ANIMALS_NEAR_MAX;
     let baleCount = 0;
-    const drawn: { readonly piece: FieldLife; readonly shape: FieldLifeShape }[] = [];
+    const drawn: {
+      readonly piece: FieldLife;
+      readonly shape: FieldLifeShape;
+      /** Its first bone: nought, which never moves, for a bale and where there are no bones. */
+      readonly bone: number;
+      readonly rigged: boolean;
+    }[] = [];
+    const boned = this.#bones.length > 0;
+    const moved: MovedAnimal[] = [];
+    let rigged = 0;
     for (const piece of pieces) {
       if (piece.kind === 'bale') {
         if (!bales || baleCount >= FIELD_BALES_MAX) continue;
         baleCount += 1;
-        drawn.push({ piece, shape: fieldLifeShapeOf(this.#shapes, piece) });
+        drawn.push({ piece, shape: fieldLifeShapeOf(this.#shapes, piece), bone: 0, rigged: false });
         continue;
       }
       if (animals >= FIELD_ANIMALS_MAX) continue;
-      animals += 1;
       // No animal past the near cap is drawn at its near level, whatever the list says.
       const near = piece.level === 'near' && nearLeft > 0;
       if (near) nearLeft -= 1;
       const shown = near || piece.level === 'far' ? piece : { ...piece, level: 'far' as const };
-      drawn.push({ piece: shown, shape: fieldLifeShapeOf(this.#shapes, shown) });
+      // #4388: a near animal is drawn by its parts' bones where its head-up
+      // shape has a rig: that shape, its head put down by its neck's bone.
+      const rest =
+        boned && near ? fieldLifeShapeOf(this.#shapes, { ...shown, pose: 'head-up' }) : undefined;
+      if (rest?.rig !== undefined && rest.part !== undefined) {
+        const bone = 1 + rigged * FIELD_ANIMAL_BONES;
+        rigged += 1;
+        moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: rest.rig, bone });
+        drawn.push({ piece: shown, shape: rest, bone, rigged: true });
+      } else {
+        const bone = boned ? 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES + animals : 0;
+        if (boned) {
+          moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: undefined, bone });
+        }
+        drawn.push({
+          piece: shown,
+          shape: fieldLifeShapeOf(this.#shapes, shown),
+          bone,
+          rigged: false,
+        });
+      }
+      animals += 1;
     }
+    this.#moved = moved;
     const corners = drawn.reduce((sum, each) => sum + each.shape.triangles * 3, 0);
-    const position = new Float32Array(corners * 3);
-    const normal = new Float32Array(corners * 3);
-    const colour = new Float32Array(corners * 3);
+    const geometry = fieldLifeGeometry(corners, boned);
+    const position = geometry.getAttribute('position').array as Float32Array;
+    const normal = geometry.getAttribute('normal').array as Float32Array;
+    const colour = geometry.getAttribute('color').array as Float32Array;
+    // #4388: each corner's one bone, whole.
+    const skinIndex = geometry.getAttribute('skinIndex')?.array as Uint16Array | undefined;
+    const skinWeight = geometry.getAttribute('skinWeight')?.array as Float32Array | undefined;
     let at = 0;
-    for (const { piece, shape } of drawn) {
+    for (const { piece, shape, bone, rigged: byParts } of drawn) {
       this.#turn.setFromAxisAngle(this.#up, piece.heading);
       this.#matrix.compose(this.#at.set(piece.x, piece.y, piece.z), this.#turn, this.#one);
       for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
@@ -21080,15 +21445,15 @@ export class FieldLifeBelt {
           .fromArray(shape.normal, corner * 3)
           .applyQuaternion(this.#turn)
           .toArray(normal, to);
+        if (skinIndex !== undefined && skinWeight !== undefined) {
+          skinIndex[(at + corner) * 4] = bone + (byParts ? (shape.part?.[corner] ?? 0) : 0);
+          skinWeight[(at + corner) * 4] = 1;
+        }
       }
       // The pack's colours, linear, a corner at a time.
       colour.set(shape.colour, at * 3);
       at += shape.triangles * 3;
     }
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('color', new BufferAttribute(colour, 3));
     this.#mesh.geometry.dispose();
     this.#mesh.geometry = geometry;
     this.#stats = {
@@ -21097,13 +21462,63 @@ export class FieldLifeBelt {
       bales: baleCount,
       triangles: corners / 3,
       rebuilds: this.#stats.rebuilds + 1,
+      rigged,
     };
   }
 
   dispose(): void {
     this.#mesh.geometry.dispose();
     (this.#mesh.material as Material).dispose();
+    if (this.#mesh instanceof SkinnedMesh) this.#mesh.skeleton.dispose();
   }
+}
+
+/**
+ * The field life's mesh's geometry for `corners` corners, nothing written:
+ * the SAME attributes whether it has any corner or none, which is what lets
+ * the empty belt's program be the full one's (@see FieldLifeBelt), and a
+ * bone and its weight a corner where the mesh is `boned` — #4388.
+ */
+function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(corners * 3), 3));
+  if (boned) {
+    geometry.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(corners * 4), 4));
+    geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(corners * 4), 4));
+  }
+  return geometry;
+}
+
+/**
+ * The belt a view draws its field life with, added to `scene`, or `undefined`
+ * where there is none to build yet: the realistic world's shapes have not
+ * loaded, or the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whether or not the frame carries field life, and whatever the
+ * rung** — PR #4406's reviews. `ThreeGameView.prepare` compiles what is in the
+ * scene when it runs, and the belt's program is a skinned one of its own.
+ * Built on the first frame WITH a piece, that program was compiled on the
+ * frame the first herd came into reach, mid-ride; built on the first frame
+ * of a rung that draws field life, it was still compiled mid-ride where the
+ * quality ladder stepped UP to such a rung, and where the ride was prepared
+ * before it had a corridor. An empty belt is one hidden mesh: it is drawn
+ * nothing and written nothing until a frame hands it a piece.
+ *
+ * Exported for `field-life-belt.test.ts`, which holds this condition: no
+ * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
+ * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
+ */
+export function fieldLifeBeltFor(
+  scene: Scene,
+  shapes: FieldLifeShapes | undefined,
+  realistic: boolean,
+): FieldLifeBelt | undefined {
+  if (shapes === undefined || !realistic) return undefined;
+  const belt = new FieldLifeBelt(shapes);
+  belt.addTo(scene);
+  return belt;
 }
 
 /** No field life: a frame that carries none. @see FieldLifeBelt.update */
@@ -31318,7 +31733,8 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
 
 /**
  * What a view's field life's belt drew on its last frame — #3286, for the
- * browser gate's counts. `undefined` before a realistic frame carried a piece.
+ * browser gate's counts. `undefined` before a realistic frame; all noughts
+ * until one carries a piece on a rung that draws field life.
  *
  * @test-facing read by `realistic-harness.ts`; the product reads the stats nowhere
  */
@@ -32398,6 +32814,7 @@ class ThreeGameView implements GameView {
       this.#drawing === 'realistic' && this.#quality.scenery.fieldLife
         ? frame.fieldLife
         : undefined,
+      frame.water.seconds,
     );
     // #4365: and the traffic lights at the mapped signals, on a rung that
     // draws them — scenery, the realistic world's alone.
@@ -32615,17 +33032,22 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The cows, sheep and bales in reach — #3286: the belt built on the first
-   * realistic frame that carries a piece, and handed the season this view was
-   * last told ({@link setSeason}); hidden on every frame with none.
+   * The cows, sheep and bales in reach — #3286: the belt handed the season
+   * this view was last told ({@link setSeason}), and hidden on every frame
+   * with no piece.
+   *
+   * ⚠️ **When it is built is {@link fieldLifeBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries field life.
    */
-  #updateFieldLife(view: FieldLifeInView | undefined): void {
-    const shapes = realisticWorld?.fieldLife;
-    if (this.#fieldLife === undefined && shapes !== undefined && (view?.pieces.length ?? 0) > 0) {
-      this.#fieldLife = new FieldLifeBelt(shapes);
-      this.#fieldLife.addTo(this.#scene);
-    }
-    this.#fieldLife?.update(view, this.#season);
+  #updateFieldLife(view: FieldLifeInView | undefined, seconds: number): void {
+    this.#fieldLife ??= fieldLifeBeltFor(
+      this.#scene,
+      realisticWorld?.fieldLife,
+      this.#drawing === 'realistic',
+    );
+    // #4388: its animals idle on the ride's clock, unless the rider asked for reduced motion.
+    this.#fieldLife?.update(view, this.#season, seconds);
   }
 
   /**
@@ -33992,5 +34414,5 @@ export const threeGameRenderer: GameRenderer = {
   // ⚠️ Through `loadRealisticWorldOnce`, never the raw loader: a second
   // realistic ride in one visit must reuse the world, not replace it under a
   // view that is drawing it — #475's review.
-  loadRealisticWorld: () => loadRealisticWorldOnce(),
+  loadRealisticWorld: (signal) => loadRealisticWorldOnce(undefined, signal),
 };

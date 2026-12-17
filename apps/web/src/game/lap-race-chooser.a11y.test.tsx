@@ -15,7 +15,7 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BOT_PLAN_SURGE_CEILING,
@@ -117,6 +117,23 @@ function step<T>(work: () => Promise<T>): Promise<T> {
   inFlight = running.catch(() => undefined);
   return running;
 }
+
+/**
+ * #4257: what pressing the way to Settings loads, loaded once, here, rather
+ * than inside the keyboard case's 5 s. In Vitest a chunk's first `import()` is
+ * a module transform: the Settings view's chunk was 1.6 s of that case's 1.7 s
+ * at a load average of 25, where opening the shell took 0.04 s, and the whole
+ * step took 4.0 s at a load average of 44. A hook's budget is the place for a
+ * one-time load (`hud-announcer.a11y.test.tsx`, #3636); no case's is raised.
+ * The charts are what `openRoute` loads before it mounts the shell.
+ */
+beforeAll(async () => {
+  await Promise.all([
+    import('../shell/lazy/more'),
+    import('../detail/TraceChart'),
+    import('../detail/PowerCurveChart'),
+  ]);
+});
 
 beforeEach(() => {
   pending = [];

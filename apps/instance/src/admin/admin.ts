@@ -122,13 +122,7 @@
 
 import { randomHex, randomToken, sha256Hex } from '../auth/crypto.ts';
 import type { Caller } from '../auth/identity.ts';
-import {
-  addressKey,
-  clientKey,
-  createRateLimiter,
-  sweepPeriodMs,
-  type RateLimit,
-} from '../auth/rate-limit.ts';
+import { addressKey, clientKey, createRateLimiters, type RateLimit } from '../auth/rate-limit.ts';
 import {
   analysisHolds,
   type OperateAnalysisAnswer,
@@ -815,9 +809,11 @@ const TOOL_CHECK_WORDS: readonly string[] = [
 export function createAdmin(options: AdminOptions): Admin {
   const { store } = options;
   const limits = { ...DEFAULT_ADMIN_LIMITS, ...options.limits };
-  const perAddress = createRateLimiter(limits.perAddress, options.now);
-  const overall = createRateLimiter(limits.overall, options.now);
-  const stepUps = createRateLimiter(limits.stepUpPerSession, options.now);
+  // Each swept as it is made (#4469): no list to leave one off.
+  const rateLimiters = createRateLimiters(options.now);
+  const perAddress = rateLimiters.make(limits.perAddress);
+  const overall = rateLimiters.make(limits.overall);
+  const stepUps = rateLimiters.make(limits.stepUpPerSession);
   const seconds = (): number => Math.floor(options.now() / 1000);
   const expected = options.origin === null ? null : new URL(options.origin);
   /** Refusals since the last flush, by listener's source and kind. */
@@ -2525,14 +2521,8 @@ export function createAdmin(options: AdminOptions): Admin {
     },
 
     sweepRateLimits() {
-      perAddress.sweep();
-      overall.sweep();
-      stepUps.sweep();
+      rateLimiters.sweep();
     },
-    rateLimitSweepPeriodMs: sweepPeriodMs([
-      limits.perAddress,
-      limits.overall,
-      limits.stepUpPerSession,
-    ]),
+    rateLimitSweepPeriodMs: rateLimiters.periodMs(),
   };
 }

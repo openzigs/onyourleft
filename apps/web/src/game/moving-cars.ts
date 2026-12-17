@@ -152,12 +152,16 @@ export const MOVING_CAR_CELL_METRES = 100;
 
 /**
  * How many oncoming cars a kilometre of each setting holds, on average:
- * **none** on a path or a cycleway, **0.5** on a rural lane (one in 2 km), **2.5**
+ * **none** on a path or a cycleway, **1** on a rural lane (one a kilometre), **2.5**
  * on a town's road and **5** on a major road.
+ *
+ * The lane's is twice #3283's 0.5 by the owner's ruling of 2026-12-14
+ * (#4368): "double how often scenery cyclists and oncoming cars appear on
+ * country roads. Towns and main roads stay as they are."
  */
 export const ONCOMING_CARS_PER_KM: Readonly<Record<TrafficSetting, number>> = {
   path: 0,
-  lane: 0.5,
+  lane: 1,
   town: 2.5,
   major: 5,
 };

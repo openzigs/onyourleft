@@ -94,7 +94,7 @@ import type { Proposal } from '@onyourleft/domain';
 
 import type { Caller, Outcome } from '../auth/identity.ts';
 import { RIDE_ID, rideStarts } from '../history/history.ts';
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import type { FieldProblem } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
 import type {
@@ -356,6 +356,11 @@ export interface AnalysisJobsOptions {
   readonly heartbeatMs?: number;
   readonly timers?: JobTimers;
   readonly starts?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
   readonly retentionMs?: number;
 }
 
@@ -558,9 +563,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const timers = options.timers ?? PLATFORM_TIMERS;
   const retentionMs = options.retentionMs ?? DEFAULT_RETENTION_MS;
-  const starts = createRateLimiter(options.starts ?? DEFAULT_ANALYSIS_STARTS, now);
-  const replanStarts = createRateLimiter(options.replanStarts ?? DEFAULT_REPLAN_STARTS, now);
-  const replanWarms = createRateLimiter(DEFAULT_REPLAN_WARMS, now);
+  const starts = options.limiters.make(options.starts ?? DEFAULT_ANALYSIS_STARTS);
+  const replanStarts = options.limiters.make(options.replanStarts ?? DEFAULT_REPLAN_STARTS);
+  const replanWarms = options.limiters.make(DEFAULT_REPLAN_WARMS);
   /** The athletes whose warm-up is in flight, and how to stop each: one at a time an athlete. */
   const warming = new Map<string, AbortController>();
 

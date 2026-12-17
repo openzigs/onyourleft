@@ -99,7 +99,7 @@ export const CHOOSE_OTHER = 'Choose this test instead';
 export const GO_TO_RIDE = 'Go to the Ride screen';
 /** Said once under that primary: the Ride screen is where the trainer is paired and the ride starts. */
 export const ON_THE_RIDE_SCREEN =
-  'On the Ride screen, pair your trainer if it is not paired, then press Ride.';
+  'On the Ride screen, pair your trainer if it is not paired, then press Start.';
 
 export const HISTORY_HEADING = 'From your rides';
 

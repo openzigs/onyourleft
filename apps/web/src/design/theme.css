@@ -5216,6 +5216,30 @@ select.oyl-ride-picker {
   margin-block: calc((1.5rem - 2.75rem) / 2);
 }
 
+/*
+ * D4, #3836: the ready-to-ride card — the workout the Ride screen is loaded
+ * with, on the idle screen, and its one big *Start* (`ride/WorkoutPanel.tsx`
+ * §`ReadyCard`). Drawn as the result card is (`.oyl-result`), a raised surface
+ * with the card radius, so it reads as one thing. *Start* is wider than a
+ * 48 px target needs, as the one press it is; `ride-chooser.browser.spec.ts`
+ * §"#3836" holds it on the screen at the tablet and the phone.
+ */
+.oyl-ready {
+  margin-block: 0 var(--oyl-space-sm);
+  padding: var(--oyl-space-sm) var(--oyl-space-md);
+  border-radius: var(--oyl-radius-card);
+  background: var(--oyl-color-surface-raised);
+}
+
+.oyl-ready__workout {
+  margin-block-start: 0;
+  font-weight: 700;
+}
+
+.oyl-ready__start {
+  min-inline-size: 10rem;
+}
+
 .oyl-workout-controls {
   display: flex;
   flex-wrap: wrap;

@@ -59,6 +59,7 @@ import { NO_ESTIMATE_HEADING } from '../workouts/threshold-test-result';
 import { createRideController, type RideController, type WorkoutChoices } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
+import { START } from './WorkoutPanel';
 
 const THRESHOLD_NOW = 230;
 
@@ -397,7 +398,13 @@ describe('a workout over an unanswered estimate — #3626', () => {
         query={WORKOUT_ADDRESS}
       />,
     );
-    await untilSettled(() => said().includes(RIDE_IT));
+    // A row's *Ride* over a saved card, or (D4, #3836) the ready-to-ride
+    // card's line once the screen is idle.
+    await untilSettled(() =>
+      queryAll(document, 'button').some(
+        (each) => each.textContent === RIDE_IT || each.textContent === START,
+      ),
+    );
   }
 
   async function pressRide(controller: RideController): Promise<void> {

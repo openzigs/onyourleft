@@ -38,6 +38,7 @@ import { athleteId, recordingSessionId, workoutId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { mount, settle as settleView, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 import { MISSED_IN_BACKGROUND } from '../workout/session';
 import { documentInForeground, trainerForShell } from './foreground-trainer';
 import { TargetHeldBack } from './held-back';
@@ -133,13 +134,7 @@ function openApp(shell: CapacitorPlatform) {
     },
     {
       transport,
-      store: {
-        putRecordingSession: async (record) => Promise.resolve(record.id),
-        appendRecordingChunk: async () => Promise.resolve(0),
-        readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: async () => Promise.resolve(undefined),
-        deleteRecordingSession: async () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('ios'),
       newSessionId: () => recordingSessionId('ios-ride'),
       now: () => clock,

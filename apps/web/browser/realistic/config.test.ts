@@ -944,6 +944,18 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(() => parseConfig('?at=-5')).toThrow(/at is a number of at least 0/);
   });
 
+  it('reads a held frame’s clock, and refuses one on a page that is not held — #4388', () => {
+    expect(parseConfig('?at=1000').clock).toBeUndefined();
+    expect(parseConfig('?at=1000&clock=47.5').clock).toBe(47.5);
+    expect(parseConfig('?at=1000&clock=0').clock).toBe(0);
+    expect(configQuery(parseConfig('?town=pasture&clock=12&at=1000'))).toBe(
+      '?at=1000&clock=12&town=pasture',
+    );
+    expect(() => parseConfig('?clock=12')).toThrow(/name at/);
+    expect(() => parseConfig('?at=1000&clock=-1')).toThrow(/clock is a number of at least 0/);
+    expect(() => parseConfig('?at=1000&clock=soon')).toThrow(/clock is a number of at least 0/);
+  });
+
   it('writes back a query that reads as the same configuration', () => {
     for (const search of [
       '',

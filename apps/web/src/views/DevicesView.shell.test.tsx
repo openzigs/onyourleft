@@ -38,6 +38,7 @@ import type { CapabilityProbe } from '../support/bluetooth-support';
 import { capacitorShellSupport, SHELL_ANSWER_TIMEOUT } from '../support/shell-support';
 import type { ShellSupportPort } from '../support/shell-support-port';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 import { createRideController, type RideController, type RideSnapshot } from '../ride/controller';
 import { idleSnapshot, stubRideController } from '../ride/testing';
 import {
@@ -254,13 +255,7 @@ describe('#659 — inside the shell, Devices pairs through the Capacitor transpo
       }),
       controller: createRideController({
         transport,
-        store: {
-          putRecordingSession: (record) => Promise.resolve(record.id),
-          appendRecordingChunk: () => Promise.resolve(0),
-          readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-          recoverRecording: () => Promise.resolve(undefined),
-          deleteRecordingSession: () => Promise.resolve(false),
-        },
+        store: noRecordingStore(),
         athleteId: athleteId('shell'),
         newSessionId: () => recordingSessionId('shell-ride'),
         now: () => unixSeconds(0),
@@ -430,13 +425,7 @@ describe('#2669 — the sensors a phone remembers, on the Devices screen', () =>
       },
       {
         transport,
-        store: {
-          putRecordingSession: (record) => Promise.resolve(record.id),
-          appendRecordingChunk: () => Promise.resolve(0),
-          readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-          recoverRecording: () => Promise.resolve(undefined),
-          deleteRecordingSession: () => Promise.resolve(false),
-        },
+        store: noRecordingStore(),
         athleteId: athleteId('shell'),
         newSessionId: () => recordingSessionId('shell-ride'),
         now: () => unixSeconds(0),
@@ -1266,13 +1255,7 @@ describe('#3605 — the Devices screen says a sensor may be held by another devi
       },
       {
         transport,
-        store: {
-          putRecordingSession: (record) => Promise.resolve(record.id),
-          appendRecordingChunk: () => Promise.resolve(0),
-          readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-          recoverRecording: () => Promise.resolve(undefined),
-          deleteRecordingSession: () => Promise.resolve(false),
-        },
+        store: noRecordingStore(),
         athleteId: athleteId('shell'),
         newSessionId: () => recordingSessionId('shell-ride'),
         now: () => unixSeconds(0),

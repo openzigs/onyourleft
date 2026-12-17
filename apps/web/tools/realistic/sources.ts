@@ -2977,7 +2977,7 @@ export const OUTPUTS: readonly OutputSpec[] = [
       script: FIELD_LIFE_SCRIPT,
       args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
     },
-    modified: `a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, one colour a corner; and a round bale`,
+    modified: `a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, one colour a corner; and a round bale. Since #4388 each animal corner's part is its colour's fourth channel, and each near, head-up animal's node carries the points and the angle its parts turn about and by`,
   },
 ];
 
