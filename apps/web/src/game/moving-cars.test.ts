@@ -242,6 +242,70 @@ describe('one rule for the oncoming half — #3283', () => {
     }
     expect(wouldHave).toBeGreaterThan(0);
   });
+
+  it('drops a car that would come within the gap of an oncoming cyclist only at the edge of view — #4416', () => {
+    // A car is faster than any oncoming cyclist, so where the two come level
+    // while both are drawn the car drives through the cyclist, and the rule
+    // drops it with metres to spare. The near miss — the car still short of
+    // the cyclist, or past it, as one of the two leaves the view — comes
+    // within the gap by less than a metre, about once in 600 km of busy road:
+    // twenty seeds of 30 km, every road a town's, find it. Nothing else keeps
+    // that car off the cyclist: on a ride alone, `scene.ts` hides no car.
+    const profile = northRoute(30_000, () => 10);
+    const origin = corridorOrigin(profile);
+    const setting: TrafficSettingAt = () => 'major';
+    const town = (): boolean => true;
+    const cars = sceneryGrid(profile, MOVING_CAR_CELL_METRES);
+    const cyclistGrid = sceneryGrid(profile, CYCLIST_CELL_METRES);
+    /** Where the rider is while a road user `pace` times their speed toward them, meeting them at `meeting`, is within `reach`. */
+    const drawn = (meeting: number, pace: number, reach: number): readonly [number, number] => [
+      meeting - reach / (1 + pace),
+      meeting + reach / (1 + pace),
+    ];
+    const nearMisses: { seed: number; car: OncomingCar; rider: number }[] = [];
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const cyclists: Encounter[] = [];
+      for (let cell = cyclistGrid.first; cell <= cyclistGrid.last; cell += 1) {
+        const each = encounterOf(profile, seed, town, cell);
+        if (each?.kind === 'oncoming') cyclists.push(each);
+      }
+      for (let cell = cars.first; cell <= cars.last; cell += 1) {
+        const car = oncomingCarOf(profile, seed, setting, cell);
+        if (car === undefined) continue;
+        const [carFrom, carTo] = drawn(car.meeting, car.pace, MOVING_CAR_DRAW_METRES);
+        for (const cyclist of cyclists) {
+          const [theirFrom, theirTo] = drawn(cyclist.meeting, cyclist.pace, CYCLIST_DRAW_METRES);
+          const from = Math.max(carFrom, theirFrom);
+          const to = Math.min(carTo, theirTo);
+          if (from > to) continue;
+          const apart = (rider: number): number =>
+            oncomingCarAlong(car, rider) - cyclistAlong(cyclist, rider);
+          // Never level while both are drawn: the least is at an end.
+          if (apart(from) * apart(to) <= 0) continue;
+          const end = Math.abs(apart(from)) < Math.abs(apart(to)) ? from : to;
+          const gap = Math.abs(apart(end)) - PARKED_CAR_BOX.halfLength - BICYCLE_LENGTH_METRES / 2;
+          // Read a centimetre inside the end, where both are in reach.
+          const rider = end === from ? from + 0.01 : to - 0.01;
+          if (gap < MOVING_CAR_CLEAR_METRES) nearMisses.push({ seed, car, rider });
+        }
+      }
+    }
+    // Not vacuous: there is a near miss to drop.
+    expect(nearMisses.length).toBeGreaterThan(0);
+    for (const { seed, car, rider } of nearMisses) {
+      const cell = Math.floor((car.meeting + cars.shift) / cars.span);
+      expect(
+        oncomingCarKept(profile, seed, setting, town, HOME, cell),
+        `seed ${String(seed)}`,
+      ).toBe(undefined);
+      // And the frame's own list of cars in reach, there, has none of it.
+      const inReach = oncomingCarsInReach(profile, origin, seed, setting, town, HOME, rider);
+      expect(
+        inReach.some((each) => each.car.meeting === car.meeting),
+        `seed ${String(seed)}`,
+      ).toBe(false);
+    }
+  });
 });
 
 describe('two oncoming cars — #3283', () => {
