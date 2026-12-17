@@ -2251,6 +2251,42 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * A saved workout's two actions — #3666: *Export* and *Delete* on one row,
+ * each as wide as its one word, and the destructive one last with two
+ * spacing steps before it, so it is never pressed for its neighbour.
+ */
+.oyl-workout-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+  margin-top: var(--oyl-space-md);
+}
+
+.oyl-blocks-summary {
+  margin: var(--oyl-space-sm) 0 var(--oyl-space-xs);
+}
+
+.oyl-blocks-summary dt {
+  color: var(--oyl-color-ink-muted);
+  display: inline;
+  font-size: var(--oyl-font-size-sm);
+}
+
+.oyl-blocks-summary dt::after {
+  content: ': ';
+}
+
+.oyl-blocks-summary dd {
+  display: inline;
+  margin: 0;
+}
+
+.oyl-workout-actions__delete {
+  margin-inline-start: var(--oyl-space-md);
+}
+
+/*
  * WORKOUTS' TWO LISTS — #2304 (`WorkoutsView.tsx` §`ListSwitch`): the rider's
  * own or the built-ins, drawn as the section tabs (§`.oyl-subnav-link`) and
  * the current one told the same three ways. `aria-current="true"` rather than
@@ -8947,6 +8983,116 @@ html:has(.oyl-open-world__go) {
   stroke-dasharray: 6 4;
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
+}
+
+/*
+ * THE WORKOUT PROFILE (#3666) — `workouts/ProfileChart.tsx`.
+ *
+ * The block chart drawn large, with its scale in a gutter on the left and the
+ * minutes under it (`workouts/profile-chart.ts`). The well, the blocks and the
+ * dashed 100 % rule are the block chart's; this adds the rules at 50 % and
+ * 150 % in `border`, quieter than threshold's `ink`, and the labels in
+ * `inkMuted` on the page's `surface`. `PROFILE_CHART_PAINTS` is the same
+ * table, held to these rules by its test. Each label is placed by the
+ * component's `left` or `bottom`, as a share of the box.
+ *
+ * 10rem tall: at least 160 px at 1280 × 800, and never under 120 px.
+ */
+.oyl-profile-chart {
+  column-gap: var(--oyl-space-xs);
+  display: grid;
+  grid-template-areas:
+    'scale plot'
+    'unit axis';
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-top: var(--oyl-space-sm);
+}
+
+.oyl-profile-chart__scale {
+  grid-area: scale;
+  min-inline-size: 2.5em;
+  position: relative;
+}
+
+.oyl-profile-chart__plot {
+  block-size: 10rem;
+  grid-area: plot;
+  min-block-size: 120px;
+  position: relative;
+}
+
+.oyl-block-chart--profile {
+  height: 100%;
+  margin-top: 0;
+}
+
+.oyl-profile-chart__rules {
+  block-size: 100%;
+  inline-size: 100%;
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.oyl-profile-chart__rule {
+  fill: none;
+  stroke: var(--oyl-color-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-profile-chart__axis {
+  block-size: calc(var(--oyl-font-size-sm) + var(--oyl-space-xs));
+  container: oyl-profile-axis / inline-size;
+  grid-area: axis;
+  position: relative;
+}
+
+.oyl-profile-chart__unit {
+  grid-area: unit;
+  position: relative;
+}
+
+.oyl-profile-chart__label {
+  color: var(--oyl-color-ink-muted);
+  font-size: var(--oyl-font-size-sm);
+  line-height: 1;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.oyl-profile-chart__scale > .oyl-profile-chart__label {
+  inset-inline-end: 0;
+  transform: translateY(50%);
+}
+
+.oyl-profile-chart__unit > .oyl-profile-chart__label {
+  inset-block-end: 0;
+  inset-inline-end: 0;
+}
+
+.oyl-profile-chart__axis > .oyl-profile-chart__tick {
+  inset-block-end: 0;
+  transform: translateX(-50%);
+}
+
+.oyl-profile-chart__axis > .oyl-profile-chart__tick--first {
+  transform: none;
+}
+
+.oyl-profile-chart__axis > .oyl-profile-chart__tick--last {
+  transform: translateX(-100%);
+}
+
+/*
+ * A narrow axis for its text — a phone at twice the text size — keeps every
+ * other minute, counted back from the last, so no two labels
+ * overlap (`list-detail.browser.spec.ts` §"#3666" measures it).
+ */
+@container oyl-profile-axis (max-width: 24rem) {
+  .oyl-profile-chart__tick--thin {
+    display: none;
+  }
 }
 
 /*
