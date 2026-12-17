@@ -1538,6 +1538,24 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOn(bea, segmentId)).toEqual([]);
   });
 
+  it('reads the path from a copy this device added, by the segment’s id, when it keeps no record of the segment (#4471)', async () => {
+    const { w, bea, segmentId, onCysBoard } = await rankedOutOfSight();
+    // As after a disconnect: this device's record of what it shared is gone; its copy is not.
+    bea.storage.removeItem(HELD_STORAGE_KEY);
+    expect(sharedOn(bea, segmentId)).toEqual([]);
+    expect(await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId))).toBeDefined();
+    const paths = vi.spyOn(w.segments, 'get');
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 0,
+    });
+    // The instance was asked, and served nothing: the path came from the device.
+    expect(paths.mock.calls.map(([, id]) => id)).toEqual([segmentId]);
+    expect(await onCysBoard()).toEqual([]);
+  });
+
   it('does not use a copy on this device that is not the definition the segment’s id names (#4471)', async () => {
     const { w, bea, added, segmentId, onCysBoard } = await rankedOutOfSight();
     // Another path under the same id: a zone covers it, but it is not the segment's.
