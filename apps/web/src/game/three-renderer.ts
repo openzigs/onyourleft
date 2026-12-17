@@ -18845,7 +18845,10 @@ function groundedTrees(levels: TreeLevels): number {
  * For a shrub or a rock, the `realistic-budget.ts` §`REALISTIC_NEAR_MESHES`
  * nearest of its kind are drawn as meshes and every other is not drawn at
  * all, because a 1.5 m shrub beyond the nearest eight is a handful of pixels
- * the fog is already taking.
+ * the fog is already taking. Since #4385 a shrub is ranked only where the
+ * camera can see it ({@link treeCanBeSeen}, as a tree is since #617's
+ * review), so the eight are the nearest eight ON SCREEN: the same meshes and
+ * triangles, none of them spent behind the rider.
  *
  * ## Trees: three levels, and a dithered hand-over — #617
  *
@@ -19271,7 +19274,11 @@ export class RealisticVegetationBelt {
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
-      if (each.tree && each.shapes.length > 0 && visibleOnly) {
+      // #4385: and a shrub only if the camera can see it. The nearest eight
+      // were ranked by `inView`, which keeps an item 60 m behind the rider, so
+      // on a street of gardens half the shrub meshes were spent behind the
+      // camera and the bushes ahead stopped 25 m out.
+      if ((each.tree || each.kind === 'shrub') && each.shapes.length > 0 && visibleOnly) {
         const variant = shapeIndexOf(each, item);
         const shape = each.shapes[variant] as RealisticShape;
         const reach = each.reach[variant];

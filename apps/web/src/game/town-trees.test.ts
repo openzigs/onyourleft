@@ -56,6 +56,9 @@ import { KERB_LATERAL_METRES, streetsAt } from './streets';
 import { atStartLine } from './simulation';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import {
+  GARDEN_SHRUB_SCALE,
+  GARDEN_SHRUB_SEPARATION_METRES,
+  GARDEN_SHRUB_SPREAD_METRES,
   GARDEN_SPOTS,
   GARDEN_TREE_SCALE,
   GARDEN_TREE_SEPARATION_METRES,
@@ -256,7 +259,10 @@ describe('the placer: a mapped town’s verge trees — PR #3578, the owner’s 
 });
 
 describe('the placer: a mapped town’s garden trees — PR #3578, the owner’s ruling of 2026-12-02', () => {
-  const trees = placed(MIXED).filter((tree) => tree.setting === 'garden');
+  // #4385: the trees among a garden's shrubs, which are tested below.
+  const trees = placed(MIXED).filter(
+    (tree) => tree.setting === 'garden' && tree.kind === 'tree-broadleaf',
+  );
   const houses = MIXED.plans.filter((plan) => plan.frontStep !== undefined);
 
   it('plants a few trees round the houses, each a garden broadleaf', () => {
@@ -410,6 +416,90 @@ describe('the placer: a mapped town’s garden trees — PR #3578, the owner’s
     // CONTROL: a different frame of reference is a different world.
     const moved = { ...fresh.origin, elevation: fresh.origin.elevation + 1 };
     expect(ask(moved)).not.toBe(first);
+  });
+});
+
+describe('the placer: a mapped town’s garden shrubs — #4385', () => {
+  const garden = placed(MIXED).filter((item) => item.setting === 'garden');
+  const shrubs = garden.filter((item) => item.kind === 'shrub');
+  const trees = garden.filter((item) => item.kind === 'tree-broadleaf');
+  const houses = MIXED.plans.filter((plan) => plan.frontStep !== undefined);
+  /** The house whose centroid is nearest `item`. */
+  const ownerOf = (item: ScatterItem): FootprintPlan => {
+    let best = houses[0] as FootprintPlan;
+    let least = Number.POSITIVE_INFINITY;
+    for (const plan of houses) {
+      const distance = Math.hypot(item.x - plan.centroid.x, item.z - plan.centroid.z);
+      if (distance < least) {
+        least = distance;
+        best = plan;
+      }
+    }
+    return best;
+  };
+
+  it('plants shrubs round the houses as well as trees, each a garden bush', () => {
+    expect(shrubs.length).toBeGreaterThan(houses.length * 0.5);
+    expect(trees.length + shrubs.length).toBe(garden.length);
+    for (const shrub of shrubs) {
+      expect(shrub.scale).toBeGreaterThanOrEqual(GARDEN_SHRUB_SCALE[0]);
+      expect(shrub.scale).toBeLessThanOrEqual(GARDEN_SHRUB_SCALE[1]);
+    }
+    const shapes = new Set(
+      shrubs.map((shrub) => SCENERY_PLAN.garden.shrub[((shrub.variant % 6) + 6) % 6]),
+    );
+    expect(shapes.size).toBe(2);
+    expect(new Set(shrubs.map((shrub) => shrub.scale.toFixed(3))).size).toBeGreaterThan(10);
+  });
+
+  it('gives most houses within reach a tree or a shrub, where trees alone gave three in five', () => {
+    // Every house whose road is 950 m to 2 050 m along: the span is 900 m to 2 100 m.
+    const within = houses.filter((plan) => {
+      const along = beside(MIXED, plan.centroid).along;
+      return along >= 950 && along < 2_050;
+    });
+    expect(within.length).toBeGreaterThan(100);
+    const owners = (items: readonly ScatterItem[]) => new Set(items.map(ownerOf));
+    const withTree = within.filter((plan) => owners(trees).has(plan)).length;
+    const withAny = within.filter((plan) => owners(garden).has(plan)).length;
+    // Measured on this fixture: 72 of 123 houses with a tree, 105 with either.
+    expect(withTree).toBeLessThan(within.length * 0.65);
+    expect(withAny).toBeGreaterThan(within.length * 0.8);
+  });
+
+  it('stands each one in a house’s garden, a margin out from its walls, and none on any building’s ground', () => {
+    for (const shrub of shrubs) {
+      expect(
+        houses.some(
+          (plan) =>
+            toRing(shrub, plan.footprint) < GARDEN_WALL_METRES + GARDEN_SHRUB_SPREAD_METRES + 1 &&
+            toRing(shrub, plan.footprint) >= GARDEN_WALL_METRES - 1e-6,
+        ),
+      ).toBe(true);
+      for (const plan of MIXED.plans) {
+        expect(inside(shrub, plan.footprint)).toBe(false);
+        expect(toRing(shrub, plan.footprint)).toBeGreaterThan(SETTLEMENT_MARGIN_METRES);
+        if (plan.driveway.length > 0) {
+          expect(inside(shrub, plan.driveway)).toBe(false);
+          expect(toRing(shrub, plan.driveway)).toBeGreaterThan(1);
+        }
+      }
+    }
+  });
+
+  it('stands none in the road’s clearance, nor within its separation of a tree or another shrub', () => {
+    const clear = KERB_LATERAL_METRES + STREET_TREE_ROAD_METRES;
+    for (const shrub of shrubs) {
+      expect(
+        distanceToDrawnRoad(MIXED.profile, MIXED.origin, shrub.x, shrub.z, clear),
+      ).toBeGreaterThanOrEqual(clear);
+      for (const other of garden) {
+        if (other === shrub) continue;
+        expect(Math.hypot(other.x - shrub.x, other.z - shrub.z)).toBeGreaterThanOrEqual(
+          GARDEN_SHRUB_SEPARATION_METRES,
+        );
+      }
+    }
   });
 });
 
@@ -612,26 +702,35 @@ describe('the placer: no town tree in water — PR #3578’s review', () => {
   // Each stream crosses the road where the dry town plants a tree of the
   // kind it holds, so the refusal is what keeps that tree out of it.
   const dry = placed(MIXED);
-  const nearest = (setting: 'street' | 'garden'): number =>
+  // #4385: a garden's shrubs as its trees.
+  const cases = [
+    { name: 'verge tree', setting: 'street', kind: 'tree-broadleaf' },
+    { name: 'garden tree', setting: 'garden', kind: 'tree-broadleaf' },
+    { name: 'garden shrub', setting: 'garden', kind: 'shrub' },
+  ] as const;
+  type Case = (typeof cases)[number];
+  const isCase = (tree: ScatterItem, which: Case): boolean =>
+    tree.setting === which.setting && tree.kind === which.kind;
+  const nearest = (which: Case): number =>
     dry
-      .filter((tree) => tree.setting === setting && beside(MIXED, tree).along > 1_250)
+      .filter((tree) => isCase(tree, which) && beside(MIXED, tree).along > 1_250)
       .map((tree) => beside(MIXED, tree).along)
       .sort((a, b) => a - b)[0] ?? Number.NaN;
 
-  for (const setting of ['street', 'garden'] as const) {
-    it(`stands no ${setting === 'street' ? 'verge' : 'garden'} tree in a stream or on its banks`, () => {
-      const at = nearest(setting);
+  for (const which of cases) {
+    it(`stands no ${which.name} in a stream or on its banks`, () => {
+      const at = nearest(which);
       const town = withStream(at);
       // Non-vacuity: the stream is a crossing, and the dry town's tree there is in it, on built-up land.
       expect(waterways(town.profile, town.seed, town.land).crossings.length).toBeGreaterThan(0);
       const drowned = dry.filter(
         (tree) =>
-          tree.setting === setting &&
+          isCase(tree, which) &&
           wet(town, tree) &&
           town.land.classAt(tree.x, tree.z) === 'built-up',
       );
       expect(drowned.length).toBeGreaterThan(0);
-      const trees = placed(town).filter((tree) => tree.setting === setting);
+      const trees = placed(town).filter((tree) => isCase(tree, which));
       expect(trees.length).toBeGreaterThan(10);
       expect(trees.filter((tree) => wet(town, tree))).toEqual([]);
     });
