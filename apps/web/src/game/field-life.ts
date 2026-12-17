@@ -75,12 +75,17 @@
  * has none, and a ride with no corridor is never asked: with no mask nothing
  * reads `other`.
  *
- * ## Still, by the issue
+ * ## Placed still; moved by the view since #4388
  *
- * No walk cycle: an animal is grazing (head down) or head up, chosen by its
- * hash. Since the owner's ruling of 2026-11-28 on #3384 the animals are
- * models (`field-life-shapes.ts`; since #4387 modelled by the asset pipeline),
- * held in those two poses; none lies down.
+ * An animal is PLACED grazing (head down) or head up, chosen by its hash.
+ * Since the owner's ruling of 2026-11-28 on #3384 the animals are models
+ * (`field-life-shapes.ts`; since #4387 modelled by the asset pipeline); none
+ * lies down. Since #4388 the view moves them as they idle
+ * (`field-life-motion.ts`): the place, the heading and the pose here are
+ * where each stands and how it mostly holds itself, and what this file adds
+ * for that is each animal's own hash ({@link FieldLife.beat}) and how far it
+ * may step ({@link FieldLife.stride}) without leaving the rules above. No
+ * place moved for it: the same animals stand where they stood.
  *
  * ## The season is the view's
  *
@@ -122,6 +127,25 @@ export interface FieldLife {
   readonly level: FieldLifeLevel;
   /** Its hash: which coat it wears. @see fieldLifeLook */
   readonly look: number;
+  /**
+   * An animal's own hash — #4388: when it lifts its head, flicks an ear or
+   * steps (`field-life-motion.ts`). A herd shares a {@link look}; no two of
+   * its members share this. Absent on a bale, and an animal without one is
+   * drawn still.
+   */
+  readonly beat?: number | undefined;
+  /**
+   * How far an animal may step forward along its heading and back, metres —
+   * #4388: {@link FIELD_LIFE_STRIDE_METRES} where every point of that step
+   * passes the rules its place passed, else nought, and then it only turns
+   * where it stands. @see strideOf
+   */
+  readonly stride?: number | undefined;
+  /**
+   * How far the drawn ground at the end of its stride is above the ground
+   * under it, metres (`scene.ts` §`fieldLife`). Absent, it steps level.
+   */
+  readonly rise?: number | undefined;
 }
 
 /** The field life a frame carries: the animals, nearest the rider first, then the bales. */
@@ -160,6 +184,18 @@ export const FIELD_LIFE_EDGE_METRES = 4;
 
 /** How far apart two pieces of one cell stand at least, in metres: **2.5**. */
 export const FIELD_LIFE_SPACING_METRES = 2.5;
+
+/**
+ * How far an animal steps when it steps, metres — #4388: a cow **1**, about
+ * two of its paces, a sheep **0.6**. All of it or none: {@link strideOf}.
+ */
+export const FIELD_LIFE_STRIDE_METRES: Readonly<Record<'cow' | 'sheep', number>> = {
+  cow: 1,
+  sheep: 0.6,
+};
+
+/** How many points of a stride are asked about, evenly, its end among them: **4**. */
+export const FIELD_LIFE_STRIDE_SAMPLES = 4;
 
 /** The side of a herd's cell, metres: **60**. One herd a cell at most. */
 export const FIELD_HERD_CELL_METRES = 60;
@@ -254,6 +290,9 @@ export const FIELD_LIFE_CELL_METRES = 16;
 
 /** The key field life is hashed under, outside anything else's. */
 const FIELD_LIFE_KEY = 0x3286_0000;
+
+/** What a member's hash is mixed with for its {@link FieldLife.beat}, apart from its place's streams. */
+const FIELD_LIFE_BEAT_KEY = 0x4388;
 
 /** What {@link fieldLifeAt} is planned from. */
 export interface FieldLifeSite {
@@ -418,8 +457,12 @@ function eachFootprintNear(
  * box that comes that near from a middle further off is more than 180 m long,
  * a factory's, and is missed.
  */
-function nearABuilding(footprints: Footprints, x: number, z: number): boolean {
-  const clear = FIELD_LIFE_BUILDING_CLEAR_METRES;
+function nearABuilding(
+  footprints: Footprints,
+  x: number,
+  z: number,
+  clear = FIELD_LIFE_BUILDING_CLEAR_METRES,
+): boolean {
   let near = false;
   eachFootprintNear(footprints, x, z, FOOTPRINT_CELL_METRES, (box) => {
     const ox = Math.max(box.minX - x, 0, x - box.maxX);
@@ -546,6 +589,33 @@ function wellInside(field: Field, x: number, z: number, margin: number): boolean
   );
 }
 
+/**
+ * Whether every point within `room` of `(x, z)`, a point INSIDE `field`, is
+ * inside it too: no stretch of any ring comes that near. Then
+ * {@link wellInside} holds of every point whose own margin is still within
+ * `room` of `(x, z)`, which is what a stride asks of its samples at once.
+ * Asked only of a member's own place, which {@link standsAt} found inside.
+ */
+function insideWithRoom(field: Field, x: number, z: number, room: number): boolean {
+  const squared = room * room;
+  for (const ring of field.feature.rings) {
+    const count = ring.length / 2;
+    for (let i = 0, j = count - 1; i < count; j = i, i += 1) {
+      const ax = ring[j * 2] as number;
+      const az = ring[j * 2 + 1] as number;
+      const dx = (ring[i * 2] as number) - ax;
+      const dz = (ring[i * 2 + 1] as number) - az;
+      const length = dx * dx + dz * dz;
+      const t =
+        length === 0 ? 0 : Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / length));
+      const ox = x - (ax + dx * t);
+      const oz = z - (az + dz * t);
+      if (ox * ox + oz * oz <= squared) return false;
+    }
+  }
+  return true;
+}
+
 /** Whether `(x, z)` is within `clear` of any of `lines`. */
 function nearALine(lines: readonly Line[], x: number, z: number, clear: number): boolean {
   const squared = clear * clear;
@@ -588,6 +658,20 @@ interface Candidate {
   readonly z: number;
   readonly heading: number;
   readonly look: number;
+  readonly beat?: number;
+  /** An animal's herd, which says how far it may step: asked only of an animal that is drawn. */
+  readonly herd?: Herd;
+}
+
+/**
+ * A herd's strides — #4388: how far each member may step, worked out for the
+ * whole herd the first time any member is asked and kept. A member's stride
+ * depends on its herd's other members and on the strides granted before its
+ * own, so it is the herd's to decide; and most herds a window plans put no
+ * member among the animals it draws, so most are never asked.
+ */
+interface Herd {
+  readonly stride: (member: Candidate) => number;
 }
 
 /** Whether `(x, z)` and the four points `margin` from it along each axis all read `other` — #4366. */
@@ -641,7 +725,121 @@ interface Plan {
   readonly lines: readonly Line[];
   readonly footprints: Footprints;
   readonly mapped: readonly Field[];
-  readonly apart: (x: number, z: number) => boolean;
+  readonly apart: (x: number, z: number, spare?: number) => boolean;
+}
+
+/**
+ * How far `member` may step forward along its heading — #4388: its kind's
+ * {@link FIELD_LIFE_STRIDE_METRES} where each of {@link FIELD_LIFE_STRIDE_SAMPLES}
+ * points along that step, its end the last, passes every rule its place
+ * passed, else nought.
+ *
+ * The rules are {@link standsAt}'s, each with half the gap between two
+ * samples to spare, so that the stretch between two samples that pass is
+ * clear too: further inside the field's edge, further from the road and from
+ * every street and path. And it keeps {@link FIELD_LIFE_SPACING_METRES}, and
+ * a whole gap more, from where every other member of its cell stands and from
+ * every point of a stride already granted to one (`taken`, an `x` and a `z`
+ * a point) — so two animals stepping at once are never nearer than two
+ * standing still may be.
+ *
+ * ⚠️ **Each rule is asked ONCE first, of the animal's own place with the
+ * whole stride added to its clearance**, and of each sample only where that
+ * fails. Every sample is within a stride of the place, so a place that far
+ * clear of the road, a street, a footprint, a bale or its field's edge has
+ * every sample clear of it by the sample's own rule: the answer is the one
+ * the samples would give. It is what makes a stride cost about what a place
+ * does — most animals stand nowhere near any of them. The mask is the one
+ * rule with no distance to ask, and is read at every sample. ⚠️ A footprint
+ * is searched for from the animal's own cell, as its place's is
+ * ({@link nearABuilding}): one that search misses is missed for its stride.
+ */
+function strideOf(
+  site: FieldLifeSite,
+  field: Field | undefined,
+  plan: Plan,
+  placed: readonly Candidate[],
+  taken: readonly number[],
+  member: Candidate,
+): number {
+  if (member.kind === 'bale') return 0;
+  const length = FIELD_LIFE_STRIDE_METRES[member.kind];
+  const gap = length / FIELD_LIFE_STRIDE_SAMPLES;
+  const spare = gap / 2;
+  const { x, z } = member;
+  const edge = FIELD_LIFE_EDGE_METRES + spare;
+  const road = FIELD_LIFE_ROAD_CLEAR_METRES + spare;
+  const street = FIELD_LIFE_STREET_CLEAR_METRES + spare;
+  const building = FIELD_LIFE_BUILDING_CLEAR_METRES + spare;
+  // The whole stride clear at once, a rule each: see the header.
+  const insideClear = field !== undefined && insideWithRoom(field, x, z, edge + length);
+  const roadClear = site.road(x, z, road + length) >= road + length;
+  const streetsClear = !nearALine(plan.lines, x, z, street + length);
+  const buildingsClear = !nearABuilding(plan.footprints, x, z, building + length);
+  const balesClear = plan.apart(x, z, spare + length);
+  const apart = (FIELD_LIFE_SPACING_METRES + gap) ** 2;
+  const sin = Math.sin(member.heading);
+  const cos = Math.cos(member.heading);
+  for (let sample = 1; sample <= FIELD_LIFE_STRIDE_SAMPLES; sample += 1) {
+    const sx = x + sin * gap * sample;
+    const sz = z + cos * gap * sample;
+    if (field === undefined) {
+      if (!wellInsideOpenGround(site, sx, sz, edge)) return 0;
+      if (fieldAt(plan.mapped, sx, sz) !== undefined) return 0;
+    } else {
+      if (!insideClear && !wellInside(field, sx, sz, edge)) return 0;
+      if (site.land.classAt(sx, sz) !== 'farmland') return 0;
+    }
+    if (!roadClear && site.road(sx, sz, road) < road) return 0;
+    if (!streetsClear && nearALine(plan.lines, sx, sz, street)) return 0;
+    if (!buildingsClear && nearABuilding(plan.footprints, sx, sz, building)) return 0;
+    if (!balesClear && !plan.apart(sx, sz, spare)) return 0;
+    for (const other of placed) {
+      if (other === member) continue;
+      if ((other.x - sx) ** 2 + (other.z - sz) ** 2 < apart) return 0;
+    }
+    for (let at = 0; at < taken.length; at += 2) {
+      const dx = (taken[at] as number) - sx;
+      const dz = (taken[at + 1] as number) - sz;
+      if (dx * dx + dz * dz < apart) return 0;
+    }
+  }
+  return length;
+}
+
+/**
+ * The herd of `placed`, whose strides are worked out when the first is asked
+ * for: in the order the members were placed, each against the strides
+ * granted before it.
+ */
+function herdOf(
+  site: FieldLifeSite,
+  field: Field | undefined,
+  plan: Plan,
+  placed: readonly Candidate[],
+): Herd {
+  let strides: Map<Candidate, number> | undefined;
+  return {
+    stride: (member) => {
+      if (strides === undefined) {
+        strides = new Map();
+        const taken: number[] = [];
+        for (const each of placed) {
+          const stride = strideOf(site, field, plan, placed, taken, each);
+          strides.set(each, stride);
+          if (stride <= 0) continue;
+          const gap = stride / FIELD_LIFE_STRIDE_SAMPLES;
+          for (let sample = 1; sample <= FIELD_LIFE_STRIDE_SAMPLES; sample += 1) {
+            taken.push(
+              each.x + Math.sin(each.heading) * gap * sample,
+              each.z + Math.cos(each.heading) * gap * sample,
+            );
+          }
+        }
+      }
+      return strides.get(member) ?? 0;
+    },
+  };
 }
 
 /** The first of `fields` whose polygon holds `(x, z)`, in the corridor's order. */
@@ -687,6 +885,8 @@ function cellMembers(
   // A herd wears one coat, as a farm's stock does.
   const look = Math.floor(uniformFrom(hash, 5) * 0x1_0000);
   const placed: Candidate[] = [];
+  // #4388: how far each may step is the herd's to say, once every member has its place.
+  const herd = kind === 'bale' ? undefined : herdOf(site, field, plan, placed);
   for (let member = 0; member < count; member += 1) {
     const each = mixInto(hash, member + 1);
     // Uniform over the disc about the middle.
@@ -703,6 +903,8 @@ function cellMembers(
       z,
       heading: uniformFrom(each, 2) * 2 * Math.PI,
       look,
+      // #4388: an animal's own hash, which nothing above was drawn from.
+      ...(herd === undefined ? {} : { beat: mixInto(each, FIELD_LIFE_BEAT_KEY), herd }),
     });
   }
   for (const each of placed) found.push(each);
@@ -817,7 +1019,13 @@ export function fieldLifeAt(
   // lies in is the corridor's, whatever the window. A cell further off may be
   // planned against fewer fields, but none of its bales is drawn or comes
   // within a member's spacing.
-  const nearArable = fieldsNear(arable, x, z, FIELD_HERD_PLAN_REACH_METRES + baleReach);
+  // A member's stride (#4388) asks the same of points up to a stride further out.
+  const nearArable = fieldsNear(
+    arable,
+    x,
+    z,
+    FIELD_HERD_PLAN_REACH_METRES + baleReach + 2 * FIELD_LIFE_STRIDE_METRES.cow,
+  );
   const balesOfCell = new Map<number, readonly Candidate[]>();
   const balesIn = (cellX: number, cellZ: number): readonly Candidate[] => {
     const key = cellKey(cellX, cellZ);
@@ -830,21 +1038,21 @@ export function fieldLifeAt(
     }
     return held;
   };
-  const clearOfBales = (px: number, pz: number): boolean => {
+  const clearOfBales = (px: number, pz: number, spare = 0): boolean => {
     if (nearArable.length === 0) return true;
     const side = FIELD_BALE_CELL_METRES;
-    for (
-      let cx = Math.floor((px - baleReach) / side);
-      cx <= Math.floor((px + baleReach) / side);
-      cx += 1
-    ) {
+    // `spare` is a stride's half gap (#4388): the same bales, asked from a little further.
+    const reach = baleReach + spare;
+    for (let cx = Math.floor((px - reach) / side); cx <= Math.floor((px + reach) / side); cx += 1) {
       for (
-        let cz = Math.floor((pz - baleReach) / side);
-        cz <= Math.floor((pz + baleReach) / side);
+        let cz = Math.floor((pz - reach) / side);
+        cz <= Math.floor((pz + reach) / side);
         cz += 1
       ) {
         for (const bale of balesIn(cx, cz)) {
-          if (Math.hypot(bale.x - px, bale.z - pz) < FIELD_LIFE_SPACING_METRES) return false;
+          if (Math.hypot(bale.x - px, bale.z - pz) < FIELD_LIFE_SPACING_METRES + spare) {
+            return false;
+          }
         }
       }
     }
@@ -887,11 +1095,16 @@ export function fieldLifeAt(
   );
   return {
     pieces: [
-      ...animals.map((each) => ({
-        ...each,
-        y: 0,
-        level: nearOnes.has(each) ? ('near' as const) : ('far' as const),
-      })),
+      // #4388: only an animal that is drawn asks its herd how far it may step.
+      ...animals.map((animal) => {
+        const { herd, ...each } = animal;
+        return {
+          ...each,
+          stride: herd?.stride(animal) ?? 0,
+          y: 0,
+          level: nearOnes.has(animal) ? ('near' as const) : ('far' as const),
+        };
+      }),
       ...bales.map((each) => ({ ...each, y: 0, level: 'far' as const })),
     ],
   };

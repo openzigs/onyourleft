@@ -49,6 +49,7 @@ import {
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
 } from '../workout/session';
+import { noRecordingStore } from '../testing/no-recording-store';
 import {
   createRememberedSensors,
   transportSeed,
@@ -171,13 +172,7 @@ function openApp(
     },
     {
       transport,
-      store: {
-        putRecordingSession: async (record) => Promise.resolve(record.id),
-        appendRecordingChunk: async () => Promise.resolve(0),
-        readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: async () => Promise.resolve(undefined),
-        deleteRecordingSession: async () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('shell'),
       newSessionId: () => recordingSessionId('shell-ride'),
       now: () => clock,

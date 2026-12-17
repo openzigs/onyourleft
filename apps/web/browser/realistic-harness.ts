@@ -463,7 +463,8 @@ declare global {
       /**
        * #3286: the cows, sheep and bales the view's belt drew on the last
        * frame before the result was published (`three-renderer.ts`
-       * §`fieldLifeStatsOf`). Absent until a realistic frame carried a piece.
+       * §`fieldLifeStatsOf`). Absent until a realistic frame; all noughts
+       * until one carries a piece on a rung that draws field life.
        */
       readonly fieldLife?: FieldLifeStats;
       /**
@@ -905,7 +906,8 @@ async function run(): Promise<void> {
       profile,
       origin,
       distance,
-      elapsed: config.at === undefined ? elapsed : 0,
+      // #4388: a held frame's clock is nought, or the moment `clock` names.
+      elapsed: config.at === undefined ? elapsed : (config.clock ?? 0),
       // #1972: a stylised race is held to the SCENERY-FREE frame's ceiling, so
       // it carries none; #1971: a realistic one is held on the village's frame.
       rung:

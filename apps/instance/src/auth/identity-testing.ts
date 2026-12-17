@@ -86,7 +86,7 @@ import {
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
-import type { RateLimit } from './rate-limit.ts';
+import { createRateLimiters, type RateLimit } from './rate-limit.ts';
 
 /** The origin every test instance states. */
 export const TEST_ORIGIN = 'https://ride.example';
@@ -215,9 +215,14 @@ export interface IdentityInstance {
    * context, anything else as it is, as a proxy's page would be — and hands
    * everything else to the real handler (#1192). For a client's test of an
    * answer only the instance could now give: since every moderator and sync
-   * route is sealed, nobody on the way can write one.
+   * route is sealed, nobody on the way can write one. With `sealed` (#4473),
+   * an answer of any status is sealed back, as the instance itself answers.
    */
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** Challenge, sign, sign in: the session the device gets. */
   signIn(
     device: TestDevice,
@@ -364,7 +369,7 @@ export async function startIdentityInstance(
      * Analysis jobs (#1095), built over the world's own store and clock by
      * this function — a test hands the engine and whatever else it sets.
      */
-    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now'>;
+    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now' | 'limiters'>;
     /**
      * The hosted allowance (#3513), built over the world's own store and clock
      * as `instance.ts` builds it, and handed to the jobs and the hosted
@@ -645,6 +650,8 @@ export async function startIdentityInstance(
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
+  // The analysis's and the routing's limiters, in one set as `instance.ts` makes them (#4469).
+  const riderLimiters = createRateLimiters(() => clock.ms);
   const allowance =
     allowanceOptions === undefined
       ? undefined
@@ -656,6 +663,7 @@ export async function startIdentityInstance(
           hold: raceHold,
           ...(allowance === undefined ? {} : { allowance }),
           ...analysis,
+          limiters: riderLimiters,
           store,
           now: () => clock.ms,
         });
@@ -667,6 +675,7 @@ export async function startIdentityInstance(
     store,
     origin: TEST_ORIGIN,
     hold: raceHold,
+    limiters: riderLimiters,
     now: () => clock.ms,
   });
   // A rider's own hosted key and consent (#1199), under the same secret as the keys.
@@ -692,6 +701,7 @@ export async function startIdentityInstance(
     store,
     secret: () => hostedSecret,
     ...(shareModelKey === true ? { sharedKey: true } : {}),
+    limiters: riderLimiters,
     now: () => clock.ms,
     // As `instance.ts` builds them: the store's consent, key and masking item.
     sources: {
@@ -754,6 +764,7 @@ export async function startIdentityInstance(
         createRouting({
           engine: routingOptions?.engine,
           log,
+          limiters: riderLimiters,
           now: () => clock.ms,
           ...(routingOptions?.routeLimit === undefined
             ? {}
@@ -992,7 +1003,7 @@ export async function startIdentityInstance(
     notices,
     call,
     request,
-    answeringAs: (path, answer) => async (request) => {
+    answeringAs: (path, answer, options) => async (request) => {
       if (new URL(request.url).pathname !== SEALED_PATH) return instance.handler(request);
       let parsed: unknown;
       try {
@@ -1023,11 +1034,15 @@ export async function startIdentityInstance(
       const inner = (typeof named === 'string' ? named : '').split('?')[0];
       if (inner !== path) return instance.handler(request);
       const replaced = answer();
-      if (replaced.status !== 200) return replaced;
+      if (replaced.status !== 200 && options?.sealed !== true) return replaced;
       const writer = await sealedReplyWriter(instanceHpkePrimitives, opened.context, binding);
       const body = new Uint8Array(await replaced.arrayBuffer());
       return Response.json(
-        await writer.reply(200, replaced.headers.get('content-type') ?? 'application/json', body),
+        await writer.reply(
+          replaced.status,
+          replaced.headers.get('content-type') ?? 'application/json',
+          body,
+        ),
       );
     },
     holds: (device, token) => {

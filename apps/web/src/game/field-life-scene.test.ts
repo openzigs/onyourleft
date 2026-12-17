@@ -32,6 +32,7 @@ import {
   FIELD_LIFE_STREET_CLEAR_METRES,
   type FieldLife,
 } from './field-life';
+import { fieldAnimalPlace } from './field-life-motion';
 import {
   STREET_SUBURB_FROM,
   STREET_SUBURB_TO,
@@ -52,7 +53,7 @@ import { standingOnGround } from './landform';
 import type { SceneFrame } from './port';
 import { distanceToDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
-import { sceneFrame, type SceneInput } from './scene';
+import { sceneFrame, withStrideRise, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
@@ -391,6 +392,72 @@ describe('#3286 field life, read back off the frame', () => {
     const cellStart =
       Math.ceil((1_240 + 40) / FIELD_LIFE_CELL_METRES) * FIELD_LIFE_CELL_METRES - 40;
     expect(frameAt(cellStart + 1).fieldLife).toBe(frameAt(cellStart + 2).fieldLife);
+  });
+});
+
+describe('#4388 what a frame hands the view to move its animals by', () => {
+  it('gives every animal a hash of its own, and stands the end of each stride on the frame’s drawn ground', () => {
+    let strides = 0;
+    let sloped = 0;
+    const beats = new Map<string, number>();
+    for (let distance = 1_700; distance <= 2_500; distance += 100) {
+      const frame = frameAt(distance);
+      const animals = (frame.fieldLife?.pieces ?? []).filter((piece) => piece.kind !== 'bale');
+      for (const animal of animals) {
+        expect(animal.beat).toBeTypeOf('number');
+        beats.set(`${String(animal.x)},${String(animal.z)}`, animal.beat as number);
+      }
+      const striding = animals.filter((animal) => (animal.stride ?? 0) > 0);
+      // Where each stride ends, stood on this frame's ground as the pieces themselves are.
+      const ends = standingOnGround(
+        striding.map((animal) => ({
+          ...fieldAnimalPlace(animal, { ahead: animal.stride as number, rise: 0, turn: 0 }),
+          y: Number.NaN,
+        })),
+        frame.terrain.mesh,
+      );
+      expect(ends).toHaveLength(striding.length);
+      striding.forEach((animal, index) => {
+        expect(animal.rise).toBeTypeOf('number');
+        expect(animal.y + (animal.rise as number)).toBeCloseTo((ends[index] as { y: number }).y, 9);
+        strides += 1;
+        if (Math.abs(animal.rise as number) > 1e-3) sloped += 1;
+      });
+      // An animal with no stride has no rise to step up.
+      for (const animal of animals) {
+        if ((animal.stride ?? 0) === 0) expect(animal.rise).toBeUndefined();
+      }
+    }
+    // Non-vacuity: strides were granted, some of them on ground that is not level.
+    expect(strides).toBeGreaterThan(20);
+    expect(sloped).toBeGreaterThan(0);
+    // One hash an animal: no two of them share one.
+    expect(new Set(beats.values()).size).toBe(beats.size);
+    expect(beats.size).toBeGreaterThan(20);
+  });
+
+  it('grants no stride that would end where the frame draws no ground', () => {
+    const frame = frameAt(1_700);
+    const mesh = frame.terrain.mesh;
+    const drawn = (x: number, z: number): boolean =>
+      standingOnGround([{ x, y: 0, z }], mesh).length === 1;
+    const animal = (frame.fieldLife?.pieces ?? []).find((piece) => (piece.stride ?? 0) > 0);
+    if (animal === undefined) throw new Error('the fixture grants no stride at 1 700 m');
+    // Out along x from a real animal to the last half metre this frame draws.
+    let edge = animal.x;
+    while (drawn(edge + 0.5, animal.z)) {
+      edge += 0.5;
+      if (edge > animal.x + 5_000) throw new Error('the frame’s ground has no edge');
+    }
+    // Facing out over it: a metre on is past the edge.
+    const onTheEdge = { ...animal, x: edge, heading: Math.PI / 2, stride: 1 };
+    expect(drawn(onTheEdge.x, onTheEdge.z)).toBe(true);
+    expect(drawn(onTheEdge.x + 1, onTheEdge.z)).toBe(false);
+    const [refused, granted] = withStrideRise([onTheEdge, animal], mesh);
+    expect(refused?.stride).toBe(0);
+    // The control: the animal the frame itself placed keeps its stride and its rise.
+    expect(granted?.stride).toBe(animal.stride);
+    expect(granted?.rise).toBe(animal.rise);
   });
 });
 

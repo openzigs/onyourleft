@@ -162,7 +162,7 @@ import {
   supersedesHealthDataConsent,
 } from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
-import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
+import { clientKey, createRateLimiters, type RateLimit } from './rate-limit.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
 
 /** A challenge's life: #772's "+60 s". */
@@ -1193,6 +1193,11 @@ export function createIdentity(options: IdentityOptions): Identity {
   const registrationMode = async (): Promise<RegistrationMode> =>
     (await store.registrationSetting()) ?? environmentRegistration;
   const publicRooms = options.publicRooms ?? DEFAULT_PUBLIC_ROOM_THRESHOLDS;
+  // Every limiter this identity holds, and so every key — an internet
+  // address, a public key, an email address, an athlete — it can hold: each is
+  // registered with the sweep as it is made, so none outlives its window
+  // (#892's review), and none can be left off a list (#4300).
+  const rateLimiters = createRateLimiters(now);
   // ⚠️ In memory, like every limit below and unlike the report limit
   // (`moderation.ts`, counted from the store): a restart — or, under the
   // Durable Object adapter, an eviction — hands every address a fresh
@@ -1200,7 +1205,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   // mean storing each rider's address beside their account, which this
   // instance deliberately never does (`log.ts`); what bounds identities is
   // approval, which a restart does not reset. `docs/moderation.md` says so.
-  const registrations = createRateLimiter(limits.registrationPerAddress, now);
+  const registrations = rateLimiters.make(limits.registrationPerAddress);
   const mailer = options.emailRecovery;
   // #3743: every mail goes out after its request is answered, one at a time.
   const mailQueue = createMailQueue(options.log, undefined, options.onMailDropped);
@@ -1256,37 +1261,37 @@ export function createIdentity(options: IdentityOptions): Identity {
       await store.settleOwedRecoveryNotice(owed);
     }
   };
-  const perKey = createRateLimiter(limits.challengePerKey, now);
-  const perAddress = createRateLimiter(limits.challengePerAddress, now);
-  const emailPerAddress = createRateLimiter(limits.emailRecoveryPerAddress, now);
-  const confirmationRequests = createRateLimiter(limits.confirmationRequestsPerAthlete, now);
-  const confirmationRequestsToday = createRateLimiter(
-    { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
-    now,
-  );
-  const recoveryMailsToday = createRateLimiter(
-    { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
-    now,
-  );
-  const usernameNoticesToday = createRateLimiter(
-    { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
-    now,
-  );
-  const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
-  const confirmationsPerAddress = createRateLimiter(limits.confirmationsPerAddress, now);
-  const firstLinksPerAddress = createRateLimiter(limits.firstLinksPerAddress, now);
-  const historySearches = createRateLimiter(limits.historySearchesPerAthlete, now);
-  const sealedPerSession = createRateLimiter(limits.sealedPerSession, now);
-  const sessionlessSealed = createRateLimiter(limits.sessionlessSealedPerAddress, now);
-  const noticesPerAddress = createRateLimiter(limits.noticesPerAddress, now);
-  const usernameChecks = createRateLimiter(limits.usernameChecksPerAddress, now);
+  const perKey = rateLimiters.make(limits.challengePerKey);
+  const perAddress = rateLimiters.make(limits.challengePerAddress);
+  const emailPerAddress = rateLimiters.make(limits.emailRecoveryPerAddress);
+  const confirmationRequests = rateLimiters.make(limits.confirmationRequestsPerAthlete);
+  const confirmationRequestsToday = rateLimiters.make({
+    limit: limits.confirmationRequestsPerAthletePerDay,
+    windowMs: DAY_MS,
+  });
+  const recoveryMailsToday = rateLimiters.make({
+    limit: limits.recoveryMailsPerAthletePerDay,
+    windowMs: DAY_MS,
+  });
+  const usernameNoticesToday = rateLimiters.make({
+    limit: limits.usernameNoticesPerAthletePerDay,
+    windowMs: DAY_MS,
+  });
+  const confirmationsPerPair = rateLimiters.make(limits.confirmationsPerAthleteAddress);
+  const confirmationsPerAddress = rateLimiters.make(limits.confirmationsPerAddress);
+  const firstLinksPerAddress = rateLimiters.make(limits.firstLinksPerAddress);
+  const historySearches = rateLimiters.make(limits.historySearchesPerAthlete);
+  const sealedPerSession = rateLimiters.make(limits.sealedPerSession);
+  const sessionlessSealed = rateLimiters.make(limits.sessionlessSealedPerAddress);
+  const noticesPerAddress = rateLimiters.make(limits.noticesPerAddress);
+  const usernameChecks = rateLimiters.make(limits.usernameChecksPerAddress);
   // Every try at a billing code is counted per client address (#3509): the
   // route is plaintext and unauthenticated, and each try takes the store's
   // write lock. The same ceiling as an emailed confirmation's.
-  const billingRedemptions = createRateLimiter(limits.confirmationsPerAddress, now);
-  const signInMailsPerRequester = createRateLimiter(limits.signInMailsPerRequester, now);
-  const signInMailsPerUsername = createRateLimiter(limits.signInMailsPerUsername, now);
-  const ticketsPerAthlete = createRateLimiter(limits.ticketsPerAthlete, now);
+  const billingRedemptions = rateLimiters.make(limits.confirmationsPerAddress);
+  const signInMailsPerRequester = rateLimiters.make(limits.signInMailsPerRequester);
+  const signInMailsPerUsername = rateLimiters.make(limits.signInMailsPerUsername);
+  const ticketsPerAthlete = rateLimiters.make(limits.ticketsPerAthlete);
   const usernames = options.usernames ?? DEFAULT_USERNAMES;
   const linkBase = mailLinkBase(origin, options.tlsEndsOnBox === true);
   /** A mail's link to `path` for `token`, or `undefined` where D-2.3 allows none (#3509). */
@@ -1304,8 +1309,8 @@ export function createIdentity(options: IdentityOptions): Identity {
   });
   const ownerClaimLimits = options.ownerClaimLimits ?? DEFAULT_OWNER_CLAIM_LIMITS;
   const ownerClaimLimiters = {
-    perAddress: createRateLimiter(ownerClaimLimits.perAddress, now),
-    overall: createRateLimiter(ownerClaimLimits.overall, now),
+    perAddress: rateLimiters.make(ownerClaimLimits.perAddress),
+    overall: rateLimiters.make(ownerClaimLimits.overall),
   };
   const ownerClaim = createOwnerClaim({
     store,
@@ -1720,35 +1725,6 @@ export function createIdentity(options: IdentityOptions): Identity {
     };
   }
 
-  // Every limiter this identity holds, and so every key — an internet
-  // address, a public key, an email address, an athlete — it can hold: all of
-  // them are swept, so none outlives its window (#892's review).
-  const limiters = [
-    registrations,
-    perKey,
-    perAddress,
-    emailPerAddress,
-    confirmationRequests,
-    confirmationRequestsToday,
-    recoveryMailsToday,
-    confirmationsPerPair,
-    confirmationsPerAddress,
-    firstLinksPerAddress,
-    historySearches,
-    sealedPerSession,
-    sessionlessSealed,
-    noticesPerAddress,
-    usernameChecks,
-    usernameNoticesToday,
-    signInMailsPerRequester,
-    signInMailsPerUsername,
-    // #3918: a billing try's client address, swept as every other key is.
-    billingRedemptions,
-    ownerClaimLimiters.perAddress,
-    ownerClaimLimiters.overall,
-    ticketsPerAthlete,
-  ];
-
   return {
     origin,
     moderation,
@@ -1760,39 +1736,14 @@ export function createIdentity(options: IdentityOptions): Identity {
       mailQueue.enqueue(sendOwedNotices);
     },
     registrationMode,
-    rateLimitSweepPeriodMs: sweepPeriodMs([
-      limits.registrationPerAddress,
-      limits.challengePerKey,
-      limits.challengePerAddress,
-      limits.emailRecoveryPerAddress,
-      limits.confirmationRequestsPerAthlete,
-      { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
-      { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
-      { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
-      limits.confirmationsPerAthleteAddress,
-      limits.confirmationsPerAddress,
-      limits.firstLinksPerAddress,
-      limits.historySearchesPerAthlete,
-      limits.sealedPerSession,
-      limits.sessionlessSealedPerAddress,
-      limits.noticesPerAddress,
-      limits.usernameChecksPerAddress,
-      limits.signInMailsPerRequester,
-      limits.signInMailsPerUsername,
-      // billingRedemptions' (#3918): the confirmations' limit, listed again
-      // so this list stays one line per limiter.
-      limits.confirmationsPerAddress,
-      ownerClaimLimits.perAddress,
-      ownerClaimLimits.overall,
-      limits.ticketsPerAthlete,
-    ]),
+    rateLimitSweepPeriodMs: rateLimiters.periodMs(),
 
     sweepRateLimits() {
-      for (const limiter of limiters) limiter.sweep();
+      rateLimiters.sweep();
     },
 
     heldRateLimitKeys() {
-      return limiters.reduce((held, limiter) => held + limiter.size, 0);
+      return rateLimiters.size;
     },
 
     allowHistorySearch(caller) {

@@ -57,20 +57,31 @@ import type { InstanceSend } from './instance-transport';
 import {
   createLeaderboardPort,
   FROM_THE_INSTANCE_REFUSAL,
+  HELD_STORAGE_KEY,
   IN_A_ZONE_REFUSAL,
+  MAXIMUM_SWEEP_PAGES,
   NOT_PUBLIC_REFUSAL,
   parseBoard,
   parseSegmentList,
   pathEntersPrivacyZone,
+  type ZoneSweep,
 } from './leaderboard-port';
+import { shareSentence, shareTone } from '../segments/InstanceBoard';
+import { ACCOUNT_UNCONFIRMED_TEXT } from './account-unconfirmed';
 import { INSTANCE_ACCOUNT_STORAGE_KEY, readInstanceAccount } from './sign-in';
 import { createSyncPort } from './sync-port';
 import { LOADED_LOCALLY } from './testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
+  /** The instance's segments, which its routes call: spied on to count, or hold, what a sweep reads (#4470). */
+  readonly segments: Record<'get' | 'board' | 'list', (...args: never[]) => Promise<unknown>>;
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** A second connection to the instance's file: a read the instance's own store did not serve. */
   freshRead<T>(
     read: (store: {
@@ -84,6 +95,37 @@ interface IdentityInstance {
         visibility: 'private' | 'followers' | 'public',
       ): Promise<boolean>;
       withdrawSegment(athleteId: string, segmentId: string): Promise<boolean>;
+      putBlock(athleteId: string, blockedAthleteId: string, at: number): Promise<void>;
+      putActivityRecord(record: {
+        athleteId: string;
+        contentSha256: string;
+        signedRecord: Uint8Array;
+        receivedAt: number;
+      }): Promise<unknown>;
+      publishSegment(
+        athleteId: string,
+        segment: {
+          id: string;
+          name: string;
+          sport: 'ride' | 'run';
+          distanceMetres: number;
+          definition: string;
+          createdAt: number;
+        },
+      ): Promise<string>;
+      replaceSegmentEfforts(
+        athleteId: string,
+        segmentId: string,
+        contentSha256: string,
+        efforts: readonly {
+          id: string;
+          startedAt: number;
+          elapsedSeconds: number;
+          visibility: 'public' | 'private-match';
+          excludedReason: string | null;
+        }[],
+        now: number,
+      ): Promise<string>;
     }) => Promise<T>,
   ): Promise<T>;
   close(): Promise<void>;
@@ -166,6 +208,7 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     ...sealing,
     ensureLocalAthlete: () => ensureLocalAthlete(store(), NOW),
   });
+  const boards = createLeaderboardPort({ ...sealing, store, athleteId: LOCAL_ATHLETE });
   const sync = createSyncPort({
     ...sealing,
     store,
@@ -174,8 +217,9 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     rideSummary: (id) => rideSummaryOf(store(), LOCAL_ATHLETE)(id),
     newDocumentId: () => crypto.randomUUID(),
     raceRoute: (id) => raceRouteOf(store(), LOCAL_ATHLETE, webCryptoSha256)(id),
+    // #4283: as `late-ports.ts` binds it.
+    afterSync: () => boards.sweepZones(),
   });
-  const boards = createLeaderboardPort({ ...sealing, store, athleteId: LOCAL_ATHLETE });
   /** A fresh handle for the device's code after a `harness.read`, which closes the old one. */
   const reopen = (): Promise<void> =>
     harness.write((fresh) => {
@@ -220,10 +264,20 @@ async function importedRide(
   return report.outcomes[0]?.activityId as ActivityId;
 }
 
+/**
+ * A sync, and the zone sweep it started after reporting (#4470), both done:
+ * what the sweep came to.
+ */
+async function syncedAndSwept(on: Device): Promise<ZoneSweep | undefined> {
+  const outcome = await on.sync.sync();
+  expect(outcome).toMatchObject({ kind: 'synced', report: { failures: [] } });
+  return outcome.kind === 'synced' ? outcome.swept : undefined;
+}
+
 /** A ride from the corpus, imported, and synced to the instance. */
 async function syncedRide(on: Device): Promise<{ id: ActivityId; startedAt: number }> {
   const id = await importedRide(on);
-  expect(await on.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
+  await syncedAndSwept(on);
   const ride = await on.store().getActivity(LOCAL_ATHLETE, id);
   return { id, startedAt: ride!.startedAt };
 }
@@ -656,6 +710,297 @@ describe('withdrawing, and a share that fails (#68)', () => {
   }, 30_000);
 });
 
+describe('withdrawing by the rider’s own list of shared efforts (#4473)', () => {
+  /** Anna publishes; Bea adds it and shares an effort; Cy reads the board. */
+  async function sharedOnAnnas() {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const published = await withSegment(anna, ownSegment());
+    expect(await anna.boards.publish(published)).toBe('published');
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(published), webCryptoSha256);
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const segment = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    const cy = await connected(send, w, 'Cy');
+    const onCysBoard = async () =>
+      (await cy.boards.board(segmentId, 'instance', 'all-time'))?.rows.map((row) => row.rider);
+    expect(await onCysBoard()).toEqual(['Bea']);
+    const idOn = (on: Device) => readInstanceAccount(on.storage)!.instanceAthleteId;
+    return { w, anna, bea, segment, segmentId, onCysBoard, idOn };
+  }
+
+  it('takes off an effort on a segment the rider can no longer see, one this device holds no record of', async () => {
+    const { w, anna, bea, segment, segmentId, onCysBoard, idOn } = await sharedOnAnnas();
+    await w.freshRead((store) => store.putBlock(idOn(anna), idOn(bea), NOW));
+    // The segment is out of Bea's sight now, but her effort is still on Cy's board.
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeUndefined();
+    expect(await onCysBoard()).toEqual(['Bea']);
+
+    // None of her efforts here: only the instance's list names the ride.
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(await onCysBoard()).toEqual([]);
+  });
+
+  it('the control: the same withdrawal on a segment the rider still sees', async () => {
+    const { bea, segment, segmentId, onCysBoard } = await sharedOnAnnas();
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeDefined();
+
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(await onCysBoard()).toEqual([]);
+  });
+
+  /** Bea's port, its instance's answer to the list replaced by `answer`. */
+  function answeringList(
+    w: IdentityInstance,
+    bea: Device,
+    answer: () => Response,
+    sent?: string[],
+    sealed = false,
+  ) {
+    const replaced = w.answeringAs('/v1/segment-efforts', answer, { sealed });
+    return createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => {
+        sent?.push(new URL(url).pathname);
+        return replaced(new Request(url, init));
+      },
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+  }
+
+  /** Bea, with an effort shared on a segment of her own from one synced ride. */
+  async function beaShared() {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    return { w, bea, ride, segment, segmentId };
+  }
+
+  it('says a list it could not read apart from a ride refused, and still offers the segment to withdraw', async () => {
+    const { w, bea, ride, segment } = await beaShared();
+    const flaky = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'internal' } }, { status: 500 }),
+    );
+    // The ride this device knows is still taken off; no ride was refused.
+    const outcome = await flaky.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).not.toContain('did not take');
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 1 ride. Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+    expect(shareTone(outcome)).toBe('warning');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+  });
+
+  it('says only that the list could not be read when nothing was withdrawn', async () => {
+    const { w, bea, segment } = await beaShared();
+    const flaky = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'internal' } }, { status: 500 }),
+    );
+    const outcome = await flaky.withdraw(segment, []);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
+  });
+
+  it('says what happened, rides refused included, when the instance could not be reached at all', async () => {
+    const { bea, ride, segment } = await beaShared();
+    const offline = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: () => Promise.reject(new Error('offline')),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    const outcome = await offline.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 1, unlisted: true });
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 0 rides. Your instance did not take 1 ride; nothing about it changed there. Your instance’s list of the efforts you shared could not be read either, so any efforts there are still shared. Try again later.',
+    );
+    // A ride not synced, or one held for an unconfirmed address, is said too.
+    const unlisted = { rides: 0, failed: 0, unlisted: true } as const;
+    expect(shareSentence({ ...unlisted, notSynced: 1 }, 'Withdrew')).toContain(
+      '1 ride is not on your instance yet',
+    );
+    expect(shareSentence({ ...unlisted, notSynced: 0, unconfirmed: true }, 'Withdrew')).toContain(
+      ACCOUNT_UNCONFIRMED_TEXT,
+    );
+  });
+
+  it('takes a not-found answer that did not come from the instance as a list it could not read', async () => {
+    const { w, bea, ride, segment } = await beaShared();
+    const between = answeringList(w, bea, () =>
+      Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+    );
+    const outcome = await between.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
+    expect(shareTone(outcome)).toBe('warning');
+    // Still offered: efforts this device does not know of may still be shared.
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+  });
+
+  it('goes by this device’s own record, as before, on an instance that has no list (a sealed `404`)', async () => {
+    const { w, bea, ride, segment, segmentId } = await beaShared();
+    const older = answeringList(
+      w,
+      bea,
+      () => Response.json({ error: { code: 'not_found' } }, { status: 404 }),
+      undefined,
+      true,
+    );
+    const outcome = await older.withdraw(segment, [effortOn(segment, ride, 95)]);
+    expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect(shareTone(outcome)).toBe('success');
+    // Withdrawn, so no longer offered as shared; and off the board.
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: false } },
+    });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('asks the list for this segment only, so a rider with many efforts elsewhere can still withdraw', async () => {
+    const { w, bea, segment, segmentId } = await beaShared();
+    const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
+    const file = (await bea.store().listSyncBase(LOCAL_ATHLETE)).find(
+      (row) => row.kind === 'activity',
+    )!.key;
+    // A hundred other segments, twenty efforts each from the same ride: a list
+    // of every one is larger than the app reads of any answer.
+    await w.freshRead(async (store) => {
+      for (let other = 0; other < 100; other += 1) {
+        const id = other.toString(16).padStart(32, 'c');
+        await store.publishSegment(athlete, {
+          id,
+          name: `Elsewhere ${String(other)}`,
+          sport: 'ride',
+          distanceMetres: 555,
+          definition: '{}',
+          createdAt: NOW,
+        });
+        await store.replaceSegmentEfforts(
+          athlete,
+          id,
+          file,
+          Array.from({ length: 20 }, (_, index) => ({
+            id: `${id}${index.toString(16).padStart(2, '0')}`,
+            startedAt: NOW + index,
+            elapsedSeconds: 200,
+            visibility: 'public' as const,
+            excludedReason: null,
+          })),
+          NOW,
+        );
+      }
+      return Promise.resolve();
+    });
+
+    // None of her efforts here: only the list names the ride.
+    expect(await bea.boards.withdraw(segment, [])).toEqual({ rides: 1, notSynced: 0, failed: 0 });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('sends at most a hundred listed rides one by one, and reports the rest as still to withdraw', async () => {
+    const { w, bea, segment, segmentId } = await beaShared();
+    const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
+    // A hundred and five more of her rides on the instance, each with an effort
+    // shared on this segment, none of which this device knows.
+    await w.freshRead(async (store) => {
+      for (let index = 0; index < 105; index += 1) {
+        const content = index.toString(16).padStart(64, 'd');
+        await store.putActivityRecord({
+          athleteId: athlete,
+          contentSha256: content,
+          signedRecord: new TextEncoder().encode(`ride ${String(index)}`),
+          receivedAt: NOW,
+        });
+        await store.replaceSegmentEfforts(
+          athlete,
+          segmentId,
+          content,
+          [
+            {
+              id: index.toString(16).padStart(32, 'e'),
+              startedAt: NOW,
+              elapsedSeconds: 200,
+              visibility: 'public',
+              excludedReason: null,
+            },
+          ],
+          NOW,
+        );
+      }
+      return Promise.resolve();
+    });
+    const first = await bea.boards.withdraw(segment, []);
+    // A hundred taken off; the other six (her synced ride's among them) not asked.
+    expect(first).toEqual({ rides: 100, notSynced: 0, failed: 0, remaining: 6 });
+    expect(shareSentence(first, 'Withdrew')).toBe(
+      'Withdrew efforts from 100 rides. 6 more rides have efforts you shared on this segment, not withdrawn this time: withdraw again to take them off.',
+    );
+    expect(shareTone(first)).toBe('warning');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: true } },
+    });
+
+    // The next withdrawal lists, and takes off, the rest.
+    const second = await bea.boards.withdraw(segment, []);
+    expect(second).toEqual({ rides: 6, notSynced: 0, failed: 0 });
+    expect(shareTone(second)).toBe('success');
+    expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
+      segments: { [segment.id]: { shared: false } },
+    });
+    expect((await bea.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  it('sends nothing for a listed file that is not a SHA-256, nor for one on another segment', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    const forged = w.answeringAs('/v1/segment-efforts', () =>
+      Response.json({
+        items: [
+          { segmentId, content: '../../v1/account' },
+          { segmentId: 'f'.repeat(32), content: 'a'.repeat(64) },
+        ],
+      }),
+    );
+    const sent: string[] = [];
+    const listing = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => {
+        sent.push(new URL(url).pathname);
+        return forged(new Request(url, init));
+      },
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await listing.withdraw(segment, [])).toEqual({ rides: 0, notSynced: 0, failed: 0 });
+    // The one sealed call was the list itself.
+    expect(sent.filter((path) => path === '/v1/sealed')).toHaveLength(1);
+  });
+});
+
 describe('a segment whose path passes through a privacy zone (#68, ADR 0004 C)', () => {
   it('is refused when a line between two points crosses a zone that holds neither', () => {
     // Two points about 445 m apart, as across a gap in a recording.
@@ -757,6 +1102,682 @@ describe('a segment this rider published, withheld afterwards (#68)', () => {
     const anna = await connected(send, w, 'Anna');
     expect(await anna.boards.listSegments()).toEqual([]);
   }, 30_000);
+});
+
+describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004 C)', () => {
+  it('withdraws the rider’s own segment it covers, efforts and all — though this device kept no record of it', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    // A segment the zone leaves alone, published beside it.
+    const elsewhere = await withSegment(bea, {
+      ...ownSegment('public', 'Elsewhere'),
+      geometry: segment.geometry.map((at) =>
+        geographicPosition(at.latitude, (at.longitude + 1) as DegreesLongitude),
+      ),
+    });
+    expect(await bea.boards.publish(elsewhere)).toBe('published');
+    // As on an erased device, or a second one: nothing recorded here says it is Bea’s.
+    bea.storage.removeItem(HELD_STORAGE_KEY);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    await syncedAndSwept(bea);
+
+    // Gone for everybody, read back through another rider’s device.
+    const anna = await connected(send, w, 'Anna');
+    expect((await anna.boards.listSegments())?.map((each) => each.name)).toEqual(['Elsewhere']);
+    expect(await anna.boards.addSegment(segmentId)).toBe('unavailable');
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeUndefined();
+    // Swept again, there is nothing left to take off.
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+  });
+
+  it('takes the rider’s ranked efforts off another rider’s segment it covers, and leaves that segment', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([
+      expect.objectContaining({ rider: 'Bea', elapsedSeconds: 95 }),
+    ]);
+    bea.storage.removeItem(HELD_STORAGE_KEY);
+    await zoneAt(bea, added.geometry[3]!);
+
+    await syncedAndSwept(bea);
+
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
+    // Anna’s segment is Anna’s: it stays.
+    expect((await anna.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
+  });
+
+  it('forgets its record of the segment it withdrew, so standing offers nothing to withdraw', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    // The record is kept: it is what a stale device would still be offering from.
+    expect(bea.storage.getItem(HELD_STORAGE_KEY)).toContain(segmentId);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    await syncedAndSwept(bea);
+
+    expect(bea.storage.getItem(HELD_STORAGE_KEY) ?? '').not.toContain(segmentId);
+    // Withheld by the zone, with no record left to offer a withdrawal from.
+    expect(await bea.boards.standing(segment)).toEqual({
+      kind: 'withheld',
+      refusal: IN_A_ZONE_REFUSAL,
+    });
+  });
+
+  it('forgets the efforts it took off another rider’s segment as no longer shared', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    const sharedOf = (): boolean[] =>
+      Object.values(
+        (
+          JSON.parse(bea.storage.getItem(HELD_STORAGE_KEY) ?? '{}') as {
+            segments?: Record<string, { segmentId: string; shared: boolean }>;
+          }
+        ).segments ?? {},
+      )
+        .filter((held) => held.segmentId === segmentId)
+        .map((held) => held.shared);
+    expect(sharedOf()).toEqual([true]);
+    await zoneAt(bea, added.geometry[3]!);
+
+    await syncedAndSwept(bea);
+
+    // Not yours and no longer shared: nothing is left to record.
+    expect(sharedOf()).toEqual([]);
+  });
+
+  it('leaves an effort already kept to the rider’s own board, and asks nothing with no zone', async () => {
+    const { w, send, seen } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+
+    seen.length = 0;
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(seen).toEqual([]);
+
+    // Shared with the zone already there: `private-match`, ranked on nobody’s board.
+    await zoneAt(bea, added.geometry[3]!);
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([
+      expect.objectContaining({ rider: 'Bea', yours: true, elapsedSeconds: 95 }),
+    ]);
+  });
+
+  it('takes the rider’s private-match efforts off with the ranked ones, those shared after the zone existed included', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ranked = await syncedRide(bea);
+    const id = await importedRide(bea, 'paused-laps.fit');
+    await syncedAndSwept(bea);
+    const later = { id, startedAt: (await bea.store().getActivity(LOCAL_ATHLETE, id))!.startedAt };
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ranked, 95)])).rides).toBe(1);
+    await zoneAt(bea, added.geometry[3]!);
+    // Shared with the zone already there: `private-match`, on Bea’s own board alone.
+    expect((await bea.boards.share(added, [effortOn(added, later, 90)])).rides).toBe(1);
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toHaveLength(2);
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 2,
+      failed: 0,
+    });
+
+    // The instance names neither effort by its ride, so both go: as the sweep’s comment says.
+    expect((await bea.boards.board(segmentId, 'personal', 'all-time'))?.rows).toEqual([]);
+    expect((await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows).toEqual([]);
+  });
+
+  /** Whether this device records the rider's efforts as shared on `segmentId`, read off its storage. */
+  const sharedOn = (on: Device, segmentId: string): boolean[] =>
+    Object.values(
+      (
+        JSON.parse(on.storage.getItem(HELD_STORAGE_KEY) ?? '{}') as {
+          segments?: Record<string, { segmentId: string; shared: boolean }>;
+        }
+      ).segments ?? {},
+    )
+      .filter((held) => held.segmentId === segmentId)
+      .map((held) => held.shared);
+
+  /** A port on `on`'s storage and store whose calls to `path` get `answer` instead. */
+  const sweepingWith = (
+    w: IdentityInstance,
+    on: Device,
+    path: string,
+    answer: () => Response,
+  ): ReturnType<typeof createLeaderboardPort> => {
+    const answering = w.answeringAs(path, answer);
+    return createLeaderboardPort({
+      storage: on.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(on.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => answering(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: on.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+  };
+
+  /**
+   * Bea's effort ranked on Anna's segment, and a zone of Bea's on its path. With
+   * `secondRide`, a second ride is synced first: a sync with the zone there sweeps.
+   */
+  async function rankedOnAnnas(secondRide = false) {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const annas = await withSegment(anna, ownSegment('public', 'Anna’s climb'));
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(annas), webCryptoSha256);
+    expect(await anna.boards.publish(annas)).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    const ride = await syncedRide(bea);
+    const later = secondRide ? await importedRide(bea, 'paused-laps.fit') : undefined;
+    if (later !== undefined) {
+      await syncedAndSwept(bea);
+    }
+    expect(await bea.boards.addSegment(segmentId)).toBe('added');
+    const added = (await bea.store().getSegment(LOCAL_ATHLETE, toSegmentId(segmentId)))!;
+    expect((await bea.boards.share(added, [effortOn(added, ride, 95)])).rides).toBe(1);
+    await zoneAt(bea, added.geometry[3]!);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+    const ranked = async (): Promise<unknown> =>
+      (await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows;
+    return { w, bea, added, segmentId, ranked, later };
+  }
+
+  it('counts a board it cannot read as failed, and keeps the record', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      `/v1/segments/${segmentId}/leaderboard`,
+      () => new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+    expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
+  });
+
+  it('counts a refused withdrawal of the rider’s own segment as failed, and keeps the record', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    // The same path answers the read of the definition, then the `DELETE`.
+    let calls = 0;
+    const sweeping = sweepingWith(w, bea, `/v1/segments/${segmentId}`, () =>
+      (calls += 1) === 1
+        ? Response.json({ definition: publishedDefinitionOf(segment), yours: true })
+        : new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(calls).toBe(2);
+    expect(heldRecord(bea)).toContain(segmentId);
+    expect((await bea.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
+  });
+
+  it('keeps the record when one ride’s withdrawal is refused, though the board ranks none of the rider’s after', async () => {
+    const { w, bea, added, segmentId, ranked, later } = await rankedOnAnnas(true);
+    const id = later!;
+    // The second ride's effort, shared with the zone there: `private-match`, on no board.
+    const startedAt = (await bea.store().getActivity(LOCAL_ATHLETE, id))!.startedAt;
+    expect((await bea.boards.share(added, [effortOn(added, { id, startedAt }, 90)])).rides).toBe(1);
+    const file = (await bea.store().listSyncBase(LOCAL_ATHLETE)).find(
+      (row) => row.activityId === id,
+    )!.key;
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      `/v1/segments/${segmentId}/efforts/${file}`,
+      () => new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 1,
+    });
+    expect(await ranked()).toEqual([]);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
+  it('counts as failed, and keeps the record, when the board cannot be read back after the withdrawal', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    // The first read ranks Bea, as the instance's own board does; the read back fails.
+    let reads = 0;
+    const sweeping = sweepingWith(w, bea, `/v1/segments/${segmentId}/leaderboard`, () =>
+      (reads += 1) === 1
+        ? Response.json({
+            scope: 'instance',
+            period: 'all-time',
+            rankedBy: 'elapsed',
+            hazardous: false,
+            rows: [
+              {
+                rank: 1,
+                rider: 'Bea',
+                yours: true,
+                elapsedSeconds: 95,
+                effortId: '0'.repeat(32),
+                excluded: null,
+              },
+            ],
+          })
+        : new Response(null, { status: 500 }),
+    );
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 1,
+    });
+    expect(reads).toBe(2);
+    expect(await ranked()).toEqual([]);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
+  it('counts as failed, and keeps the record, when the board still ranks the rider after: a ride this device has not pulled', async () => {
+    const { bea, segmentId, ranked } = await rankedOnAnnas();
+    // As on a device that has not pulled the ride the ranked effort came from.
+    await bea.harness.write(async (store) => {
+      for (const row of await store.listSyncBase(LOCAL_ATHLETE)) {
+        if (row.kind === 'activity') await store.deleteSyncBase(LOCAL_ATHLETE, 'activity', row.key);
+      }
+    });
+    await bea.reopen();
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
+  /** The rider's published segment, a path the instance serves in its place, and a sweeping port. */
+  async function servedInstead(zoneOnServed: boolean) {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // Another path, never published: a valid definition, but not the one `segmentId` names.
+    const other = {
+      ...segment,
+      geometry: segment.geometry.map((at) =>
+        geographicPosition(at.latitude, (at.longitude + 1) as DegreesLongitude),
+      ),
+    };
+    await zoneAt(bea, (zoneOnServed ? other : segment).geometry[3]!);
+    let served = 0;
+    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () => {
+      served += 1;
+      return Response.json({ definition: publishedDefinitionOf(other), yours: true });
+    });
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => answering(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    return { bea, segmentId, sweeping, served: () => served };
+  }
+
+  it('sends no withdrawal on a served path that is not the one the segment’s id names, though it enters a zone', async () => {
+    const { bea, segmentId, sweeping, served } = await servedInstead(true);
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    // Asked once, for the path: a `DELETE` would have been a second call on the same one.
+    expect(served()).toBe(1);
+    expect((await bea.boards.listSegments())?.map((each) => each.segmentId)).toEqual([segmentId]);
+  });
+
+  it('counts as not checked, not as clear, a served path that is not the one the segment’s id names', async () => {
+    const { sweeping, served } = await servedInstead(false);
+
+    // The served path misses the zone, the real one enters it: nothing is said to be clear.
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(served()).toBe(1);
+  });
+
+  it('follows the list page by page, and no further than its bound', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    await zoneAt(bea, ownSegment().geometry[3]!);
+    let pages = 0;
+    const endless = w.answeringAs('/v1/segments', () => {
+      pages += 1;
+      return Response.json({ items: [], next: `page-${String(pages)}` });
+    });
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => endless(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(pages).toBe(MAXIMUM_SWEEP_PAGES);
+  });
+
+  it('answers `undefined`, and takes nothing off, when the list is not one', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    const garbled = w.answeringAs('/v1/segments', () => Response.json({ items: 'none' }));
+    const sweeping = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => garbled(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await sweeping.sweepZones()).toBeUndefined();
+    expect((await bea.boards.listSegments())?.length).toBe(1);
+  });
+});
+
+describe('what a sweep asks again, sync after sync (#4470)', () => {
+  /** `segment`'s path moved `east` degrees: another segment, with another id. */
+  const moved = (segment: SegmentRecord, east: number, name: string): SegmentRecord => ({
+    ...ownSegment('public', name),
+    geometry: segment.geometry.map((at) =>
+      geographicPosition(at.latitude, (at.longitude + east) as DegreesLongitude),
+    ),
+  });
+
+  it('reads no definition and no board again for a segment it checked, until the zones change', async () => {
+    const { w, send } = await world();
+    const anna = await connected(send, w, 'Anna');
+    const first = await withSegment(anna, ownSegment('public', 'Anna’s first'));
+    expect(await anna.boards.publish(first)).toBe('published');
+    expect(
+      await anna.boards.publish(await withSegment(anna, moved(first, 1, 'Anna’s second'))),
+    ).toBe('published');
+    const bea = await connected(send, w, 'Bea');
+    expect(await bea.boards.publish(await withSegment(bea, moved(first, 2, 'Bea’s')))).toBe(
+      'published',
+    );
+    // A zone of Bea's that none of the three passes through.
+    await zoneAt(bea, moved(first, 3, 'Nowhere').geometry[3]!);
+    const definitions = vi.spyOn(w.segments, 'get');
+    const boards = vi.spyOn(w.segments, 'board');
+    const clear = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+
+    // The first sweep checks each path once, and reads no board: none is in a zone.
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([3, 0]);
+
+    // The same zones and the same segments: nothing is read again.
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([0, 0]);
+
+    // A new segment is checked, and only it.
+    expect(
+      await anna.boards.publish(await withSegment(anna, moved(first, 4, 'Anna’s third'))),
+    ).toBe('published');
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([1, 0]);
+
+    // A zone added: every segment is checked again. The one it covers is
+    // Anna's, so its board is read; it ranks nothing of Bea's.
+    await zoneAt(bea, first.geometry[3]!);
+    definitions.mockClear();
+    expect(await syncedAndSwept(bea)).toEqual(clear);
+    expect([definitions.mock.calls.length, boards.mock.calls.length]).toEqual([4, 1]);
+  });
+
+  it('checks every segment again when a zone is enlarged', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, moved(segment, 3, 'Nowhere').geometry[3]!);
+    const definitions = vi.spyOn(w.segments, 'get');
+    await syncedAndSwept(bea);
+    await syncedAndSwept(bea);
+    expect(definitions).toHaveBeenCalledTimes(1);
+    const [zone] = await bea.store().listPrivacyZones(LOCAL_ATHLETE);
+    await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, radius: metres(300) }));
+    await syncedAndSwept(bea);
+    expect(definitions).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['north–south', (at: SegmentRecord['start']['position']) => ({ ...at, latitude: 11 })],
+    ['east–west', (at: SegmentRecord['start']['position']) => ({ ...at, longitude: 23 })],
+  ] as const)(
+    'checks every segment again when a zone is moved %s onto one it missed',
+    async (_, away) => {
+      const { w, send } = await world();
+      const bea = await connected(send, w, 'Bea');
+      const segment = await withSegment(bea, ownSegment());
+      expect(await bea.boards.publish(segment)).toBe('published');
+      const on = segment.geometry[3]!;
+      // The zone misses the segment by one coordinate alone, the other is the same.
+      await zoneAt(bea, away(on) as typeof on);
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 0,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+
+      // Moved onto the segment, the radius as it was: a new zone set.
+      const [zone] = await bea.store().listPrivacyZones(LOCAL_ATHLETE);
+      await bea.harness.write((store) => store.putPrivacyZone({ ...zone!, centre: on }));
+      expect(await syncedAndSwept(bea)).toEqual({
+        withdrawnSegments: 1,
+        withdrawnRides: 0,
+        failed: 0,
+      });
+      // Gone for everybody, read back through another rider's device.
+      const anna = await connected(send, w, 'Anna');
+      expect(await anna.boards.listSegments()).toEqual([]);
+    },
+  );
+
+  it('remembers nothing for a path it could not read, and sweeps it on the next sync', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    // The first sweep's read of the path is refused.
+    vi.spyOn(w.segments, 'get').mockResolvedValueOnce({ ok: false, code: 'not_found' });
+
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toHaveLength(1);
+
+    // The next sync reads it again, finds it in the zone, and takes it off.
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 1,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
+  it('never lets a sweep still running against older zones answer for the new ones', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // A zone the segment does not pass through.
+    await zoneAt(bea, moved(segment, 3, 'Nowhere').geometry[3]!);
+
+    /** A call to the instance's segments held until `release`, and `reached` once it is. */
+    const held = () => {
+      let release!: () => void;
+      let reached!: () => void;
+      return {
+        released: new Promise<void>((resolve) => (release = resolve)),
+        reached: new Promise<void>((resolve) => (reached = resolve)),
+        release: () => release(),
+        arrive: () => reached(),
+      };
+    };
+    const definition = held();
+    const list = held();
+    const get = w.segments.get.bind(w.segments);
+    const listed = w.segments.list.bind(w.segments);
+    vi.spyOn(w.segments, 'get').mockImplementationOnce(async (...args) => {
+      definition.arrive();
+      await definition.released;
+      return get(...args);
+    });
+    vi.spyOn(w.segments, 'list')
+      .mockImplementationOnce(listed)
+      .mockImplementationOnce(async (...args) => {
+        list.arrive();
+        await list.released;
+        return listed(...args);
+      });
+
+    // The first sweep reads the path against the zone that misses it, and is held there.
+    const older = bea.boards.sweepZones();
+    await definition.reached;
+    // The zones change under it: one now covers the segment.
+    await zoneAt(bea, segment.geometry[3]!);
+    // The second sweep has taken the new zone set's answers, and is held at the list.
+    const newer = bea.boards.sweepZones();
+    await list.reached;
+
+    // The first sweep finishes: its answer, "outside every zone", was for the old set.
+    definition.release();
+    expect(await older).toEqual({ withdrawnSegments: 0, withdrawnRides: 0, failed: 0 });
+    // So the second does not take it: it reads the path again and withdraws the segment.
+    list.release();
+    expect(await newer).toEqual({ withdrawnSegments: 1, withdrawnRides: 0, failed: 0 });
+    const anna = await connected(send, w, 'Anna');
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
+  it('keeps the withdrawal offered when the sweep after a sync could not take it off', async () => {
+    const { w } = await world();
+    const segment = ownSegment();
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    // Every call to the segment is answered with its definition: a read of
+    // the path is served, and a withdrawal (which wants a `204`) is refused.
+    let calls = 0;
+    const answering = w.answeringAs(`/v1/segments/${segmentId}`, () => {
+      calls += 1;
+      return Response.json({ definition: publishedDefinitionOf(segment), yours: true });
+    });
+    const bea = await connected(async (url, init) => answering(new Request(url, init)), w, 'Bea');
+    const ride = await syncedRide(bea);
+    await withSegment(bea, segment);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    expect((await bea.boards.share(segment, [effortOn(segment, ride, 95)])).rides).toBe(1);
+    await zoneAt(bea, segment.geometry[3]!);
+
+    const failed = { withdrawnSegments: 0, withdrawnRides: 0, failed: 1 };
+    expect(await syncedAndSwept(bea)).toEqual(failed);
+    // Where it shows today: the segment screen still offers to take it off.
+    expect(await bea.boards.standing(segment)).toEqual({
+      kind: 'withheld',
+      refusal: IN_A_ZONE_REFUSAL,
+      held: { segmentId, yours: true, shared: true },
+    });
+    // One read of the path and one withdrawal so far.
+    expect(calls).toBe(2);
+    // The next sync tries the withdrawal again, and does not read the path
+    // again: one call more, where a second read would make it two.
+    expect(await syncedAndSwept(bea)).toEqual(failed);
+    expect(calls).toBe(3);
+  });
 });
 
 describe('this device’s record of what it published and shared (#68)', () => {

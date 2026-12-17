@@ -3519,6 +3519,9 @@ export interface SqlStore {
    * synced rides with `efforts` — none withdraws them. Idempotent: an effort
    * already held keeps its id. `no-segment` or `no-ride`, and nothing
    * written, when either is not there; checked in the same transaction.
+   * #4473: a withdrawal (`efforts` empty) does not ask after the segment at
+   * all: a rider's own efforts are deleted whether or not it is still there,
+   * so `no-segment` is never its answer.
    */
   replaceSegmentEfforts(
     athleteId: string,
@@ -3576,8 +3579,12 @@ export interface SqlStore {
   ): Promise<readonly SegmentIntegrityLogEntry[]>;
   /** #68, for the account export: every segment THIS athlete published, oldest first. */
   listSegmentsPublishedBy(athleteId: string): Promise<readonly PublishedSegment[]>;
-  /** #68, for the account export: every effort THIS athlete shared, on any segment. */
-  listSharedEfforts(athleteId: string): Promise<readonly SegmentEffortRow[]>;
+  /**
+   * #68, for the account export: every effort THIS athlete shared, on any
+   * segment — or, with `segmentId` (#4473, `GET /v1/segment-efforts`), on that
+   * one only.
+   */
+  listSharedEfforts(athleteId: string, segmentId?: string): Promise<readonly SegmentEffortRow[]>;
 
   /**
    * Remove every row this athlete owns, the athlete included (#35). Answers
@@ -6511,12 +6518,16 @@ function storeOver(
     replaceSegmentEfforts: (athleteId, segmentId, contentSha256, efforts, now) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          const segment = await trx
-            .selectFrom('segment')
-            .select('id')
-            .where('id', '=', segmentId)
-            .executeTakeFirst();
-          if (segment === undefined) return 'no-segment' as const;
+          // #4473: only a share needs the segment; taking one's own efforts
+          // off never depends on it.
+          if (efforts.length > 0) {
+            const segment = await trx
+              .selectFrom('segment')
+              .select('id')
+              .where('id', '=', segmentId)
+              .executeTakeFirst();
+            if (segment === undefined) return 'no-segment' as const;
+          }
           const ride = await trx
             .selectFrom('activity_record')
             .select('content_sha256')
@@ -6624,7 +6635,7 @@ function storeOver(
         ).map(publishedSegmentFrom),
       ),
 
-    listSharedEfforts: (athleteId) =>
+    listSharedEfforts: (athleteId, segmentId) =>
       exclusive(async () =>
         (
           await db
@@ -6632,6 +6643,9 @@ function storeOver(
             .selectAll()
             .select(flaggedColumn)
             .where('athlete_id', '=', athleteId)
+            .$if(segmentId !== undefined, (query) =>
+              query.where('segment_id', '=', segmentId as string),
+            )
             .orderBy('segment_id')
             .orderBy('started_at')
             .orderBy('id')
