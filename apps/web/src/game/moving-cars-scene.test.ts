@@ -338,9 +338,19 @@ describe('moving cars on an ordinary ride — #3283', () => {
     // The whole road, a frame every 20 m: a ride that carries cars, and each
     // thing that must take every one of them away.
     const places = Array.from({ length: 190 }, (_, index) => 100 + index * 20);
-    const carsOn = (on: Ride, more: (at: number) => Partial<SceneInput>): number =>
-      places.reduce((sum, at) => sum + placedAt(freeRide(on, at, more(at))).cars.length, 0);
-    expect(carsOn(ROAD, () => ({}))).toBeGreaterThan(20);
+    // #4441: each thing is held where the ride carries cars, 70 of the 190
+    // places, so the case keeps inside a test's time under the nightly's
+    // coverage. The open-world ride is seeded by its own anchor, so its cars
+    // would stand elsewhere: it is held over every place.
+    const counted = places.map((at) => placedAt(freeRide(ROAD, at)).cars.length);
+    const carried = places.filter((_, index) => (counted[index] ?? 0) > 0);
+    expect(counted.reduce((sum, cars) => sum + cars, 0)).toBeGreaterThan(20);
+    const carsOn = (
+      on: Ride,
+      more: (at: number) => Partial<SceneInput>,
+      at: readonly number[],
+    ): number =>
+      at.reduce((sum, each) => sum + placedAt(freeRide(on, each, more(each))).cars.length, 0);
     const off: readonly [string, (at: number) => Partial<SceneInput>, Ride?][] = [
       ['unasked', () => ({ movingCars: false })],
       [
@@ -370,7 +380,9 @@ describe('moving cars on an ordinary ride — #3283', () => {
       ['with no map', () => ({ worldCorridor: undefined })],
       ['an open-world ride', () => ({}), ride(true)],
     ];
-    for (const [name, more, on] of off) expect(carsOn(on ?? ROAD, more), name).toBe(0);
+    for (const [name, more, on] of off) {
+      expect(carsOn(on ?? ROAD, more, on === undefined ? carried : places), name).toBe(0);
+    }
   });
 });
 
@@ -1041,7 +1053,10 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     // it in a frame; one first drawn is drawn at its path's start, or at the
     // draw distance, and never twice; one last drawn is drawn at its path's
     // end, or there.
-    const SWITCH = 60;
+    // #4441: 40 frames a phase, 80 m: each ride below still has a crossing
+    // under way at a switch or a car held as gone, and pops with nothing
+    // remembered, as at 60.
+    const SWITCH = 40;
     const ride = (
       from: number,
       ahead: number,
@@ -1104,6 +1119,11 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       });
       return found;
     };
+    // #4441: each ride here has a crossing the same ride with nothing
+    // remembered jumps, pops or draws again. 1 000 m with the pacer 70 m ahead
+    // and 2 500 m with it 40 m ahead had none, no crossing under way at a
+    // switch and none held as gone, so guarded nothing; their frames, and the
+    // control's over every ride, ran this case past the default under coverage.
     const RIDES = [
       [400, 120],
       [520, 120],
@@ -1111,8 +1131,6 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       [1_300, 200],
       [1_900, 90],
       [700, 50],
-      [1_000, 70],
-      [2_500, 40],
     ] as const;
     let switchedInView = 0;
     let goneHeld = 0;
@@ -1134,12 +1152,11 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       }
     }
     // Not vacuous: crossings under way at the switches, and the same rides
-    // with nothing remembered do jump — the control.
+    // with nothing remembered do jump — the control, which stops at the first
+    // ride that does (#4441).
     expect(switchedInView).toBeGreaterThan(0);
     expect(goneHeld).toBeGreaterThan(0);
-    expect(
-      RIDES.flatMap(([from, ahead]) => pops(ride(from, ahead, undefined))).length,
-    ).toBeGreaterThan(0);
+    expect(RIDES.some(([from, ahead]) => pops(ride(from, ahead, undefined)).length > 0)).toBe(true);
   });
 
   it('holds a crossed car as gone at least as far past its junction as any crossing car can still be placed', () => {

@@ -3296,8 +3296,20 @@ const RIDER_GREEN_OVER_RED = { floor: 30, ceiling: 100 } as const;
  * jersey under the orange had green leading red (the white mark and the skin
  * in the square are tinted too, which is why the gap is narrow); the ghost's
  * blue over its green 53.5, and 7.3 on that head.
+ *
+ * ⚠️ **Re-measured for #4356, since #4203 (#968) put the owner's mark on the
+ * jersey.** The red came mostly from the mark: two white chevrons, which the
+ * orange tint turned orange. The mark is now the owner's shield in its own
+ * colours, and the jersey under it is `PACER_KIT`'s blue times the orange,
+ * which is near black. So the bot's back reads 6.30 red over green in this
+ * Chromium on a Mac and 6.73 on the CI runner, identical on a re-run. The
+ * failure the floor is there for is #742's, the bot wearing the rider's teal
+ * kit under its orange (`three-renderer.ts` §`RIDER_KITS` with `bot:
+ * HOUSE_KIT`). On the new kit that reads 1.86. The floor is **4**, between the
+ * two. The bot untinted reads −31.0. The ceiling is unchanged. The ghost's
+ * blue over its green reads 38.1 on the new kit, inside its bounds.
  */
-const BACK_BOT_RED_OVER_GREEN = { floor: 21, ceiling: 45 } as const;
+const BACK_BOT_RED_OVER_GREEN = { floor: 4, ceiling: 45 } as const;
 const BACK_GHOST_BLUE_OVER_GREEN = { floor: 30, ceiling: 90 } as const;
 
 /**

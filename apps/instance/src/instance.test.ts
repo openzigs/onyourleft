@@ -2112,6 +2112,16 @@ describe('a rider’s race on the running instance — #784, #785', () => {
     expect([annSocket, bobSocket].some((s) => s.messages.some((m) => m.type === 'countdown'))).toBe(
       false,
     );
+    // #4354: each rider's power, said on the line BEFORE the start is asked
+    // for. A tick rides each rider at the latest report admitted since the
+    // tick before (`room.ts`, Rule 1), and nothing before the race's first
+    // tick spends one, so these are what that tick rides at. They used to come
+    // from a 250 ms interval started once the countdown was seen: on a loaded
+    // runner a rider's first report reached the room after its first tick, a
+    // second after the start, so that rider coasted it at 0 W, the finish came
+    // a whole tick later, and the wait for it below ran out.
+    annSocket.report(1, 900);
+    bobSocket.report(1, 700);
     expect((await call('POST', `/v1/rooms/${room.roomId}/start`, ann.sessionToken)).status).toBe(
       200,
     );
@@ -2125,21 +2135,14 @@ describe('a rider’s race on the running instance — #784, #785', () => {
       const told = socket.messages.find((m) => m.type === 'countdown');
       expect(told?.type === 'countdown' ? told.startsInMs : undefined).toBeLessThanOrEqual(1_000);
     }
-    let sequence = 0;
-    const pedal = setInterval(() => {
-      sequence += 1;
-      annSocket.report(sequence, 900);
-      bobSocket.report(sequence, 700);
-    }, 250);
-    try {
-      await until(
-        () => annSocket.messages.some((m) => m.type === 'finish'),
-        'the race finished',
-        RACE_PHASE_WAIT_MS,
-      );
-    } finally {
-      clearInterval(pedal);
-    }
+    // Due on the race's first tick, the countdown's second after the start.
+    await until(
+      () => annSocket.messages.some((m) => m.type === 'finish'),
+      'the race finished',
+      RACE_PHASE_WAIT_MS,
+    );
+    // Both finished on that one tick, on the reports said before the start.
+    expect(annSocket.messages.filter((m) => m.type === 'frame')).toHaveLength(1);
     // Both riders' results are the race's result, for its riders only.
     for (let i = 0; ; i += 1) {
       const got = await call('GET', `/v1/rooms/${room.roomId}/results`, ann.sessionToken);

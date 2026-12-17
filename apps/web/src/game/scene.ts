@@ -225,11 +225,14 @@ import {
   FIELD_LIFE_CELL_METRES,
   NO_FIELD_LIFE,
   fieldLifeAt,
+  type FieldLife,
   type FieldLifeInView,
 } from './field-life';
+import { fieldAnimalPlace } from './field-life-motion';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
+import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -1274,6 +1277,32 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     streets,
     scenery: items,
   });
+  // #3279: the road signs placed from the route along this frame's road,
+  // off its side roads, its driveways and its village pavements.
+  const signs = nearestSigns(
+    signsClearOf(
+      roadSignsAt(
+        input.profile,
+        input.origin,
+        seed,
+        (corridor.centre[0] as CorridorPoint).along,
+        (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+      sideRoads,
+      SCENERY_CLEARANCE,
+      streets,
+      input.mappedBuildings,
+    ),
+    riderDistance,
+  );
+  // #2099: and only where this frame's ground is drawn. The scenery is
+  // placed from the route and the ground's reach is the frame's, which a
+  // sharp bend tapers in before and after it. @see standingOnGround
+  // #2761: and no building whose ground falls away under it further than its walls reach.
+  // #3319's review: and a city's street tree left on its pavement's top.
+  // Worked out here for #4369's review: the lights stand clear of what is drawn.
+  const scatter = standingOnGround(items, ground, groundedFootprintOf, onItsPavement);
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1320,33 +1349,46 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
-    // #2099: and only where this frame's ground is drawn. The scenery is
-    // placed from the route and the ground's reach is the frame's, which a
-    // sharp bend tapers in before and after it. @see standingOnGround
-    // #2761: and no building whose ground falls away under it further than its walls reach.
-    // #3319's review: and a city's street tree left on its pavement's top.
-    scatter: standingOnGround(items, ground, groundedFootprintOf, onItsPavement),
+    // #2099, #2761, #3319's review: the scenery stood on this frame's ground, above.
+    scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
-    // #3279: the road signs placed from the route along this frame's road,
-    // off its side roads, its driveways and its village pavements.
-    signs: nearestSigns(
-      signsClearOf(
-        roadSignsAt(
-          input.profile,
-          input.origin,
-          seed,
-          (corridor.centre[0] as CorridorPoint).along,
-          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-          input.landClass ?? NO_LAND_CLASS,
-        ),
-        sideRoads,
-        SCENERY_CLEARANCE,
-        streets,
-        input.mappedBuildings,
-      ),
-      riderDistance,
-    ),
+    // #3279: the road signs, worked out above for the lights to stand clear of.
+    signs,
+    // #4365: the traffic lights where the map has signals near the route,
+    // along this frame's road, off its side roads, its driveways and what
+    // else stands beside it — scenery, which nothing but the drawing reads.
+    ...(input.worldCorridor === undefined
+      ? {}
+      : {
+          signalPosts: nearestTrafficLights(
+            trafficLightsClearOf(
+              trafficLightsAt(
+                input.profile,
+                input.origin,
+                seed,
+                input.worldCorridor,
+                (corridor.centre[0] as CorridorPoint).along,
+                (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+                input.landClass ?? NO_LAND_CLASS,
+              ),
+              sideRoads,
+              SCENERY_CLEARANCE,
+              input.mappedBuildings,
+              // #4369's review: and none inside anything else this frame stands beside the road.
+              {
+                signs,
+                streets,
+                markerPosts: roadside.posts,
+                guardRails: roadside.rails,
+                parkedCars: parked?.cars,
+                scatter,
+              },
+              riderDistance,
+            ),
+            riderDistance,
+          ),
+        }),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.
@@ -1762,10 +1804,46 @@ function fieldLife(
     rider.z,
   );
   const stood =
-    planned.pieces.length === 0 ? planned.pieces : standingOnGround(planned.pieces, ground);
+    planned.pieces.length === 0
+      ? planned.pieces
+      : withStrideRise(standingOnGround(planned.pieces, ground), ground);
   const view = stood.length === 0 ? NO_FIELD_LIFE : { pieces: stood };
   lastFieldLife = { profile, corridor, land, seed, cellX, cellZ, view };
   return view;
+}
+
+/**
+ * Each animal's stride stood on the frame's ground too — #4388: the drawn
+ * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
+ * {@link FieldLife.rise} above the ground under it, so an animal that steps
+ * on a slope keeps its hooves on it. An animal whose stride ends where this
+ * frame draws no ground steps nowhere. Exported for
+ * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ */
+export function withStrideRise(
+  pieces: readonly FieldLife[],
+  ground: TerrainMesh,
+): readonly FieldLife[] {
+  const ends = pieces.flatMap((piece) =>
+    (piece.stride ?? 0) > 0
+      ? [
+          {
+            of: piece,
+            ...fieldAnimalPlace(
+              { ...piece, y: 0 },
+              { ahead: piece.stride as number, rise: 0, turn: 0 },
+            ),
+          },
+        ]
+      : [],
+  );
+  if (ends.length === 0) return pieces;
+  const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
+  return pieces.map((piece) => {
+    if ((piece.stride ?? 0) <= 0) return piece;
+    const end = stoodEnds.get(piece);
+    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+  });
 }
 
 /** The golf courses and cemeteries in reach — #2685. @see SceneFrame.parkDressing */
