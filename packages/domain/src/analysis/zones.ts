@@ -277,3 +277,45 @@ export class TimeInZonesFold {
 /** The threshold defaults a new athlete starts from. @see AthleteRecord */
 export const DEFAULT_THRESHOLD_POWER: Watts = watts(200);
 export const DEFAULT_THRESHOLD_HEART_RATE: BeatsPerMinute = beatsPerMinute(160);
+
+/**
+ * The highest threshold power this program saves or rides against.
+ *
+ * ⚠️ **A plausibility bound on a number that sets trainer resistance**, in the
+ * manner of `workout/workout.ts` §`MAXIMUM_SHARE` and
+ * `workout/library/starting-point.ts` §`STARTING_POINT_TYPED_MAXIMUM`. Every
+ * ERG target of a workout is a share of this number, so it is held to what a
+ * rider can actually have.
+ *
+ * 600 W, for two reasons:
+ *
+ * - **It is above any rider's real threshold.** The strongest riders hold
+ *   between 450 W and a little over 500 W for an hour; 600 W leaves room for
+ *   the heaviest of them and refuses nobody who can ride to it.
+ * - **Its ERG ceiling stays under the device cap.** `ergCeiling` allows
+ *   `MAXIMUM_SHARE` (3) of a threshold, and 3 × 600 W is 1800 W, below the
+ *   2000 W the trainer client refuses to write at all
+ *   (`fitness-machine.ts` §`MAX_PLAUSIBLE_TARGET_POWER_WATTS`), so the per-ride
+ *   ceiling is always the tighter of the two. A test in `erg-writer.test.ts`
+ *   holds that.
+ *
+ * A number above it is refused rather than clamped, so the rider is told and
+ * types again; a workout is not started against one (`apps/web` §`session.ts`).
+ */
+export const THRESHOLD_POWER_MAXIMUM: Watts = watts(600);
+
+/**
+ * A stored threshold power as this program uses it: `undefined` when there is
+ * none, **and when it is above {@link THRESHOLD_POWER_MAXIMUM}**, not above
+ * zero, or not a number at all.
+ *
+ * A row saved before the maximum existed may hold such a number. The store
+ * keeps it as it is (`packages/store` reads faithfully, so nothing on disk is
+ * lost and an export still carries it), and every reader that sets zones or
+ * trainer targets reads it through this, so it counts as not set and the
+ * default is assumed in its place.
+ */
+export function usableThresholdPower(power: Watts | undefined): Watts | undefined {
+  // Written so that NaN fails it too: every comparison with NaN is false.
+  return power !== undefined && power > 0 && power <= THRESHOLD_POWER_MAXIMUM ? power : undefined;
+}
