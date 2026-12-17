@@ -625,6 +625,21 @@ describe('each call, as it is made', () => {
     },
   );
 
+  it('says it cannot tell what changed when the withdrawal after an older instance’s record fails (#4250)', async () => {
+    const { calls, port } = scripted([
+      { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+      OLDER_REFUSAL,
+      { status: 200, body: HELD_BODY },
+      { status: 500, body: null },
+    ]);
+    // Never the settings that still carry the consent, as though it were kept.
+    expect(await port.agreeToHostedService(SERVICE, 'shared')).toStrictEqual({
+      kind: 'failed',
+      text: HOSTED_CHANGE_UNKNOWN,
+    });
+    expect(calls.map((call) => call.method).at(-1)).toBe('DELETE');
+  });
+
   it.each([
     // The older instance recorded nothing, though the key changed: nothing to withdraw.
     [

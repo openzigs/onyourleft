@@ -333,8 +333,8 @@ export const HOSTED_AGREED = 'Your instance has recorded that you agree.';
  * not the kind this page showed (#4250): the rider's key removed or stored on
  * another device, say. A current instance records nothing; an older one
  * records it and this app withdraws it in the same press, so "not kept" is
- * true of both. The page now shows the key the instance holds. Pending the
- * owner's approval of the wording (#1104).
+ * true of both. The page now shows the key the instance holds. Wording
+ * approved by the owner on 2026-12-17 (#1104).
  */
 export const HOSTED_KEY_CHANGED =
   'The key on your instance changed since this page showed it, so your agreement was not ' +

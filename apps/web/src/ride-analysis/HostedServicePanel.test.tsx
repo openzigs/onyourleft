@@ -402,6 +402,20 @@ describe('agreeing', () => {
     expect(text()).not.toContain(HOSTED_AGREED);
   });
 
+  it('shows the failure, not the key-changed sentence, when the withdrawal after a changed key fails (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    // What the port answers when its withdrawal of an older instance's record fails.
+    scripted.failNext = HOSTED_CHANGE_UNKNOWN;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_CHANGE_UNKNOWN);
+    expect(text()).not.toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
   it('leaves the switch off, and says why, when the instance did not record it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);
