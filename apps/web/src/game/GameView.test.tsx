@@ -70,9 +70,12 @@ import {
   buildGhostTrack,
   degreesLatitude,
   degreesLongitude,
+  expandWorkout,
   geographicPosition,
   kilograms,
   routeProfile,
+  seconds,
+  thresholdShare,
   watts,
   type GhostTrack,
   type Kilograms,
@@ -317,6 +320,8 @@ async function startRiding(options: {
   readonly today?: () => CalendarDay;
   /** Which rider is drawn — #2839. @see GameViewProps.riderBody */
   readonly riderBody?: RiderBody;
+  /** The trainer's port — #2386's workout case. @see GameViewProps.trainer */
+  readonly trainer?: GameTrainerPort;
 }): Promise<SceneFrame[]> {
   const route = options.ghost === true ? { ...testRoute(), attempts: 1 } : testRoute();
   const frames: SceneFrame[] = [];
@@ -332,6 +337,7 @@ async function startRiding(options: {
       camera={options.camera}
       today={options.today}
       riderBody={options.riderBody}
+      {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
     />,
   );
   await settle();
@@ -514,6 +520,35 @@ describe('the riders near you on a free ride, with no instance — #2386', () =>
     const wattsPerKilogram = Number(/^(\d+\.\d) W\/kg$/.exec(figure ?? '')?.[1]);
     expect(wattsPerKilogram).toBeGreaterThan(0.2);
     expect(wattsPerKilogram).toBeLessThan(0.9);
+  });
+
+  it('draws no panel on a workout, which has its strip, even with the pacer on the road', async () => {
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideEnded: () => undefined,
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+      runningWorkout: () => ({
+        elapsedSeconds: 10,
+        timeline: expandWorkout({
+          name: 'Steady',
+          blocks: [{ kind: 'steady', seconds: seconds(1800), target: thresholdShare(0.5) }],
+        }),
+        holdingWatts: 125,
+        thresholdWatts: 250,
+        trace: [],
+      }),
+    };
+    await startRiding({ pacer: true, intensity: '0.5', trainer });
+    await pump(60);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer is on the road all the same: its gap is on the HUD.
+    expect(hudField('Pacer')).not.toBe('');
   });
 
   it('draws no panel on a ride with nobody else on the road', async () => {

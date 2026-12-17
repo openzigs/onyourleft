@@ -7569,13 +7569,15 @@ function GameScreen({
         };
   /**
    * #2386: the riders near this one, on a free ride only — no room, no lap
-   * race, no group ride and no Delivery round, each of which has a panel of
-   * its own or, in a room, no list at all (ADR 0051 D-3). The pacer is the
-   * one rider this device knows of there (`hud/nearby-riders.ts`).
+   * race, no group ride, no Delivery round and no workout, each of which has
+   * a panel or a strip of its own or, in a room, no list at all (ADR 0051
+   * D-3). The pacer is the one rider this device knows of there
+   * (`hud/nearby-riders.ts`).
    */
   const nearbyNow = (() => {
     if (
       roomRef.current !== undefined ||
+      (captureWorkoutGraph ?? props.trainer?.runningWorkout?.()) !== undefined ||
       lapRaceRef.current !== undefined ||
       groupRideRef.current !== undefined ||
       deliveryRef.current !== undefined
