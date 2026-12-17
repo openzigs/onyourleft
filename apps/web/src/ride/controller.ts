@@ -2332,7 +2332,8 @@ export function createRideController(options: RideControllerOptions): RideContro
    * of the ride when the trainer is there to answer, and otherwise when it
    * comes back to this app ({@link wire}: a reconnect, or a pairing). Dropped
    * when the next ride starts, whose trainer is asked for nothing (rule 2 at
-   * the top of the file).
+   * the top of the file) — but a payment whose Request Control is already on
+   * the wire then still sends its Stop (#4361, @see payOwedStop).
    */
   let stopOwedTo: DeviceId | undefined;
   /**
@@ -7003,6 +7004,11 @@ export function createRideController(options: RideControllerOptions): RideContro
    * or a trainer's forget holds control back (#721). A Request Control the
    * machine refuses — another app keeps it — is said the same way. The debt
    * stays either way, for the trainer's return.
+   *
+   * ⚠️ Once its Request Control is sent, the Stop follows a grant whatever
+   * happened to the debt meanwhile (#4361): a new ride that starts while the
+   * machine answers drops the debt, and the grant then lands in that ride.
+   * Only a Forget, another pairing or a dispose stops it.
    */
   async function payOwedStop(entry: SensorEntry): Promise<void> {
     const id = entry.device.identity.id;
@@ -7024,10 +7030,17 @@ export function createRideController(options: RideControllerOptions): RideContro
       changed();
       return;
     }
-    // A new ride, a Forget or another pairing while the machine answered.
-    if (stopOwedTo !== id || entry.trainer?.control !== client || disposed) {
+    // A Forget or another pairing while the machine answered: this client is
+    // not the trainer's any more, and a Forget sends its own release.
+    if (entry.trainer?.control !== client || disposed) {
       return;
     }
+    // ⚠️ #4361: NOT bailed out of when a new ride began while the machine
+    // answered, although that ride dropped the debt. The grant was asked for
+    // to send this Stop, and without it this app would hold control of a
+    // machine still on whatever another app had set until the ride wrote its
+    // own target, which a free ride never does. The client's one queue puts
+    // the Stop ahead of anything the new ride writes after it.
     stopOwedTo = undefined;
     // Asked for again and granted: "Control lost" would now be false.
     controlLost = undefined;
