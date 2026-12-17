@@ -652,3 +652,31 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   kept for now, and revisited once the tablet's moving-ride frame check has been read. The owner
   approved the two sentences the rider sees, *"Loading the realistic world…"* and *"Start in the
   simple world"*, the same day.
+
+- **2026-12-14** — **The loading screen waits for the route's map data too, and offers a second
+  way off.** *Recorded on the owner's rulings of 2026-12-14; the owner approved the sentence the
+  rider sees, "Start without scenery", the same day. This entry's own wording awaits the owner's
+  acceptance.* On [#4367](https://github.com/openzigs/onyourleft/issues/4367), a realistic ride
+  whose world has loaded also waits on the same screen for the route's corridor read, which the
+  chooser began, to answer: ADR 0054 D-2.4 fixes the corridor at the start, so a ride started
+  before the read answered had none for its whole length. A read that answers with no corridor
+  (offline, outside the archive, off) starts the ride at once; a world that fails to load starts
+  D-7's fallback at once, without waiting on the read. On the owner's ruling on pull request
+  [#4402](https://github.com/openzigs/onyourleft/pull/4402), where the world has loaded and only
+  that read is still running when *"Start in the simple world"* is offered, the screen also
+  offers *"Start without scenery"*, after it in the focus order. It starts the ride at once in the
+  realistic world without the corridor. ADR 0054 D-2.4 is unchanged: the ride's corridor is fixed
+  at its start, the read is abandoned as the ride starts, and a corridor that arrives later is not
+  drawn on that ride. *"Start in the simple world"* is unchanged. Nothing else in this ADR's
+  decisions changes.
+- **2026-12-15** — **Leaving the loading screen aborts the world's download.** *Accepted by the
+  owner on 2026-12-15.* This is the change the 2026-12-14 entry's sentence *"files of the world already
+  asked for still finish downloading … aborting them is #4375"* pointed to, made on
+  [#4375](https://github.com/openzigs/onyourleft/issues/4375). A rider who leaves the loading screen
+  after the world's files were asked for now aborts every request of that load still in flight,
+  unless another ride is waiting on the same load. An aborted load swaps nothing in and releases
+  what it had loaded, even if every file had arrived. The next realistic ride starts a fresh load and
+  is not shown D-7's notice. *"Start in the simple world"* still does not abort: that load runs on,
+  and its world is kept for the next ride of the visit. The download of the renderer itself (the
+  `three` chunk) still cannot be aborted. No sentence the rider sees changes, and nothing else in
+  this ADR's decisions changes.

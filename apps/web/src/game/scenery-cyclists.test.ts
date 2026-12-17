@@ -173,9 +173,9 @@ describe('scenery cyclists’ encounters — #2722', () => {
     expect(inCountry / cells).toBeGreaterThan(CYCLISTS_PER_CELL.country * 0.5);
     expect(inCountry / cells).toBeLessThan(CYCLISTS_PER_CELL.country * 1.5);
     expect(inTown).toBeGreaterThan(2 * inCountry);
-    // A few a ride: a 40 km ride in open country meets about a dozen.
+    // A few a ride: a 40 km ride in open country meets about two dozen (#4368: twice #2722's dozen).
     expect(inCountry).toBeGreaterThan(3);
-    expect(inCountry).toBeLessThan(30);
+    expect(inCountry).toBeLessThan(45);
     // Seeded from the ride: the same route, the same encounters.
     const again = (cell: number) => encounterOf(long, scatterSeed(long), () => false, cell);
     for (let cell = 0; cell < cells; cell += 1) {

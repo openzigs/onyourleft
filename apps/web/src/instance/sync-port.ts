@@ -56,6 +56,7 @@ import type { ActivityId, ActivityStore, AthleteId } from '@onyourleft/store';
 import { webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
 
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
+import type { ZoneSweep } from './leaderboard-port';
 import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
@@ -91,6 +92,17 @@ export interface SyncPortDependencies extends SealingDependencies {
    * `detail/race-consent.ts` §`raceRouteOf`, bound in `late-ports.ts`.
    */
   readonly raceRoute: (activityId: ActivityId) => Promise<string | null>;
+  /**
+   * Run after every sync that ran (#4283): the leaderboard port's
+   * `sweepZones`, bound in `late-ports.ts`, so what a zone added since now
+   * covers comes off the instance on the next sync. What it came to is not
+   * the sync's: a sweep that fails is tried again on the next one. Since
+   * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
+   * one sweep at a time, with at most one waiting behind it: the syncs while
+   * one waits share it. Since #4472 it also runs after a sync the instance
+   * refused, where that is safe ({@link SyncOutcome}).
+   */
+  readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
 
 /** Whether this device may sync now, read from this device alone. */
@@ -103,8 +115,45 @@ export type SyncAvailability =
   | { readonly kind: 'offered' };
 
 export type SyncOutcome =
-  | { readonly kind: 'synced'; readonly report: SyncReport }
-  | { readonly kind: 'refused'; readonly text: string };
+  | {
+      readonly kind: 'synced';
+      readonly report: SyncReport;
+      /**
+       * #4470: the zone sweep this sync started, which runs after the sync
+       * has reported, so a sync's time does not grow with the instance's size.
+       * `undefined` when it could not ask the instance, or failed; absent with
+       * no sweep to run.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    }
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      /**
+       * #4472: the zone sweep, run after a sync the instance answered and
+       * refused, where that is safe: the session is held and signed in, and
+       * the sweep's reads and withdrawals each stand alone. Absent when the
+       * instance did not answer, no longer accepts the sign-in, asked this
+       * device to slow down or is failing ({@link NO_SWEEP_AFTER}), or the
+       * sync failed on this device.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    };
+
+/**
+ * #4472: the refusals after which no zone sweep is sent. `rate_limited` (429)
+ * asked this device for fewer requests, and `internal`, `unavailable` and
+ * `unknown` (a 5xx, or an answer with no error body) say the instance is
+ * failing: a sweep would add requests to an instance that cannot take them,
+ * and would most likely fail with nothing new to tell the rider. The next sync
+ * sweeps again.
+ */
+const NO_SWEEP_AFTER: ReadonlySet<string> = new Set([
+  'rate_limited',
+  'internal',
+  'unavailable',
+  'unknown',
+]);
 
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
@@ -198,6 +247,34 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
   const session = heldSealedSession(dependencies);
   const now = (): number => (dependencies.now ?? (() => Date.now()))();
   let running: Promise<SyncOutcome> | undefined;
+  /**
+   * #4470: the last sweep started, so the next waits for it: one sweep at a
+   * time, each asking the instance one request at a time.
+   */
+  let sweeping: Promise<unknown> = Promise.resolve();
+  /**
+   * The sweep waiting behind the running one, until it starts. A sync while
+   * one waits shares it rather than queueing another: a sweep reads the zones
+   * and the list when it starts, so the waiting one already answers for that
+   * sync, and syncs during a long sweep queue one full list read, not one each.
+   */
+  let waiting: Promise<ZoneSweep | undefined> | undefined;
+
+  /** Start `afterSync` once the sweep before it is done; a failure of it is not the sync's. */
+  const sweepAfter = (
+    afterSync: () => Promise<ZoneSweep | undefined>,
+  ): Promise<ZoneSweep | undefined> => {
+    if (waiting !== undefined) return waiting;
+    const swept = sweeping
+      .then(() => {
+        waiting = undefined;
+        return afterSync();
+      })
+      .catch(() => undefined);
+    waiting = swept;
+    sweeping = swept;
+    return swept;
+  };
 
   const run = async (): Promise<SyncOutcome> => {
     const held = await session();
@@ -219,13 +296,23 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         newDocumentId: dependencies.newDocumentId,
         raceRoute: dependencies.raceRoute,
       });
-      return { kind: 'synced', report };
+      const { afterSync } = dependencies;
+      return afterSync === undefined
+        ? { kind: 'synced', report }
+        : { kind: 'synced', report, swept: sweepAfter(afterSync) };
     } catch (error) {
       if (error instanceof InstanceSyncError) {
         if (error.code === 'no-answer')
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] };
         if (error.code === 'unauthenticated') {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        }
+        // #4472: the instance answered, and this device is still signed in to
+        // it, so what a zone now covers is still taken off — unless it asked
+        // for fewer requests or is failing ({@link NO_SWEEP_AFTER}).
+        const { afterSync } = dependencies;
+        if (afterSync !== undefined && !NO_SWEEP_AFTER.has(error.code)) {
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other, swept: sweepAfter(afterSync) };
         }
       }
       return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other };

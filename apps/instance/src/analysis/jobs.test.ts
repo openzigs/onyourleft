@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Caller } from '../auth/identity.ts';
 import type { IdentityInstance } from '../auth/identity-testing.ts';
+import { createRateLimiters } from '../auth/rate-limit.ts';
 import { HttpCounters, renderMetrics } from '../metrics.ts';
 import { frames, openFrames, sealFor, sendEnvelope } from '../sealed/sealed-testing.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
@@ -573,6 +574,7 @@ describe('cancel racing the worker’s claim', () => {
       engine: engine.engine,
       available: () => true,
       now: () => 1_790_000_000_000,
+      limiters: createRateLimiters(() => 1_790_000_000_000),
       timers: fakeTimers().timers,
       ...(allowance === undefined ? {} : { allowance }),
     });
@@ -862,6 +864,7 @@ describe('restart', () => {
           engine: engine.engine,
           available: () => true,
           now: () => 1_000,
+          limiters: createRateLimiters(() => 1_000),
         });
         expect(await jobs.recover()).toBe(1);
         await jobs.idle();

@@ -191,11 +191,13 @@ import {
 } from './nearby-streets';
 import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
+import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
+import { lotGardensOf } from './lot-gardens';
 import {
   NO_PEOPLE,
   PEOPLE_FAR_METRES,
@@ -225,11 +227,14 @@ import {
   FIELD_LIFE_CELL_METRES,
   NO_FIELD_LIFE,
   fieldLifeAt,
+  type FieldLife,
   type FieldLifeInView,
 } from './field-life';
+import { fieldAnimalPlace } from './field-life-motion';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
+import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -258,7 +263,7 @@ import {
   type MappedBuildings,
   type MappedBuildingsInView,
 } from './mapped-buildings';
-import { MAPPED_RANKED_AHEAD_METRES } from './realistic-budget';
+import { MAPPED_RANKED_AHEAD_METRES, REALISTIC_NEAR_MESHES } from './realistic-budget';
 import {
   clearLateral,
   cyclistLook,
@@ -465,7 +470,9 @@ export interface SceneInput {
    * does not take. Each in view is drawn as the streets meeting there, each
    * arm to its own width, joined at a surface with rounded corners, and the
    * road's edge lines and centre line stop at its mouths
-   * (`junction-surface.ts`). Absent on every other ride.
+   * (`junction-surface.ts`). Absent on every other ride. A course ride with
+   * map data leaves it absent and has its own found from
+   * {@link worldCorridor}'s streets (`course-junctions.ts`, #4364).
    *
    * ⚠️ Optional the unsafe way round, like {@link waysOut}: with it gone a
    * junction turned through is one road bending again.
@@ -1274,6 +1281,32 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     streets,
     scenery: items,
   });
+  // #3279: the road signs placed from the route along this frame's road,
+  // off its side roads, its driveways and its village pavements.
+  const signs = nearestSigns(
+    signsClearOf(
+      roadSignsAt(
+        input.profile,
+        input.origin,
+        seed,
+        (corridor.centre[0] as CorridorPoint).along,
+        (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+      sideRoads,
+      SCENERY_CLEARANCE,
+      streets,
+      input.mappedBuildings,
+    ),
+    riderDistance,
+  );
+  // #2099: and only where this frame's ground is drawn. The scenery is
+  // placed from the route and the ground's reach is the frame's, which a
+  // sharp bend tapers in before and after it. @see standingOnGround
+  // #2761: and no building whose ground falls away under it further than its walls reach.
+  // #3319's review: and a city's street tree left on its pavement's top.
+  // Worked out here for #4369's review: the lights stand clear of what is drawn.
+  const scatter = standingOnGround(items, ground, groundedFootprintOf, onItsPavement);
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1320,33 +1353,46 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
-    // #2099: and only where this frame's ground is drawn. The scenery is
-    // placed from the route and the ground's reach is the frame's, which a
-    // sharp bend tapers in before and after it. @see standingOnGround
-    // #2761: and no building whose ground falls away under it further than its walls reach.
-    // #3319's review: and a city's street tree left on its pavement's top.
-    scatter: standingOnGround(items, ground, groundedFootprintOf, onItsPavement),
+    // #2099, #2761, #3319's review: the scenery stood on this frame's ground, above.
+    scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
-    // #3279: the road signs placed from the route along this frame's road,
-    // off its side roads, its driveways and its village pavements.
-    signs: nearestSigns(
-      signsClearOf(
-        roadSignsAt(
-          input.profile,
-          input.origin,
-          seed,
-          (corridor.centre[0] as CorridorPoint).along,
-          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-          input.landClass ?? NO_LAND_CLASS,
-        ),
-        sideRoads,
-        SCENERY_CLEARANCE,
-        streets,
-        input.mappedBuildings,
-      ),
-      riderDistance,
-    ),
+    // #3279: the road signs, worked out above for the lights to stand clear of.
+    signs,
+    // #4365: the traffic lights where the map has signals near the route,
+    // along this frame's road, off its side roads, its driveways and what
+    // else stands beside it — scenery, which nothing but the drawing reads.
+    ...(input.worldCorridor === undefined
+      ? {}
+      : {
+          signalPosts: nearestTrafficLights(
+            trafficLightsClearOf(
+              trafficLightsAt(
+                input.profile,
+                input.origin,
+                seed,
+                input.worldCorridor,
+                (corridor.centre[0] as CorridorPoint).along,
+                (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+                input.landClass ?? NO_LAND_CLASS,
+              ),
+              sideRoads,
+              SCENERY_CLEARANCE,
+              input.mappedBuildings,
+              // #4369's review: and none inside anything else this frame stands beside the road.
+              {
+                signs,
+                streets,
+                markerPosts: roadside.posts,
+                guardRails: roadside.rails,
+                parkedCars: parked?.cars,
+                scatter,
+              },
+              riderDistance,
+            ),
+            riderDistance,
+          ),
+        }),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.
@@ -1762,10 +1808,46 @@ function fieldLife(
     rider.z,
   );
   const stood =
-    planned.pieces.length === 0 ? planned.pieces : standingOnGround(planned.pieces, ground);
+    planned.pieces.length === 0
+      ? planned.pieces
+      : withStrideRise(standingOnGround(planned.pieces, ground), ground);
   const view = stood.length === 0 ? NO_FIELD_LIFE : { pieces: stood };
   lastFieldLife = { profile, corridor, land, seed, cellX, cellZ, view };
   return view;
+}
+
+/**
+ * Each animal's stride stood on the frame's ground too — #4388: the drawn
+ * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
+ * {@link FieldLife.rise} above the ground under it, so an animal that steps
+ * on a slope keeps its hooves on it. An animal whose stride ends where this
+ * frame draws no ground steps nowhere. Exported for
+ * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ */
+export function withStrideRise(
+  pieces: readonly FieldLife[],
+  ground: TerrainMesh,
+): readonly FieldLife[] {
+  const ends = pieces.flatMap((piece) =>
+    (piece.stride ?? 0) > 0
+      ? [
+          {
+            of: piece,
+            ...fieldAnimalPlace(
+              { ...piece, y: 0 },
+              { ahead: piece.stride as number, rise: 0, turn: 0 },
+            ),
+          },
+        ]
+      : [],
+  );
+  if (ends.length === 0) return pieces;
+  const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
+  return pieces.map((piece) => {
+    if ((piece.stride ?? 0) <= 0) return piece;
+    const end = stoodEnds.get(piece);
+    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+  });
 }
 
 /** The golf courses and cemeteries in reach — #2685. @see SceneFrame.parkDressing */
@@ -2464,6 +2546,8 @@ function water(
           input.landClass ?? NO_LAND_CLASS,
           camera.x,
           camera.z,
+          // #4357: on the ground this frame draws, not the nearest stretch's.
+          ground,
         );
   const bridges = crossings.parts.length === 0 ? streams : [...streams, ...crossings.parts];
   // #3105: and the parapets of the side streets' decks in view, in what room
@@ -2648,9 +2732,27 @@ function scenery(
   // The owner's ruling of 2026-12-02 on PR #3578: a mapped town's trees are
   // cleared off every side road the frame draws, the ways out among them —
   // they stand along the route's road and know nothing of a way's mouth.
-  const town = plantedClear(townTrees, sideRoads);
+  // #4385: and the gardens round a mapped town's procedural lots, which no
+  // mapped house's garden reaches, planted and cleared as its trees are.
+  const lotGardens = lotGardensOf(built, input.profile, input.origin, seed, land);
+  const town = plantedClear(
+    lotGardens.length === 0 ? townTrees : [...townTrees, ...lotGardens],
+    sideRoads,
+  );
   const street = plantedClear(streetTrees, streetTreeRoads);
-  const candidates = town.length === 0 ? street : street.length === 0 ? town : [...street, ...town];
+  // #4385: of the gardens' shrubs, only those the renderer can draw as meshes
+  // are carried, so the rest of their slots go to trees and natural scenery.
+  const riderPlace = placeOnCorridor(corridor, riderDistance);
+  // The road's direction at the rider; none on a corridor of one point, where nothing is behind.
+  const roadFrom = corridor.centre[riderPlace.index] ?? riderPlace;
+  const roadTo = corridor.centre[riderPlace.index + 1] ?? roadFrom;
+  const roadRun = Math.hypot(roadTo.x - roadFrom.x, roadTo.z - roadFrom.z) || 1;
+  const candidates = gardenShrubsCarried(
+    town.length === 0 ? street : street.length === 0 ? town : [...street, ...town],
+    riderPlace,
+    (roadTo.x - roadFrom.x) / roadRun,
+    (roadTo.z - roadFrom.z) / roadRun,
+  );
   const naturalAt = (most: number): readonly ScatterItem[] =>
     scatterAt(
       input.profile,
@@ -2720,6 +2822,127 @@ function scenery(
 export const NATURAL_SCATTER_SHARE = 0.5;
 
 /**
+ * How many of the gardens' shrubs a frame carries: **16**, twice
+ * `realistic-budget.ts` §`REALISTIC_NEAR_MESHES`' shrubs — #4385.
+ *
+ * The realistic world draws the nearest eight shrubs the camera can see as
+ * meshes and no other at all (`three-renderer.ts`
+ * §`RealisticVegetationBelt`). A street of lots plants about one shrub every
+ * 6 m of road, so a full frame carried 71 of them, 63 never drawn, each in a
+ * slot of the scatter budget: at the 60-item rung 32 slots went to shrubs
+ * and 26 to trees, and at a town's edge they came out of the countryside's.
+ * Twice the eight, because the camera's view is narrower than "not behind
+ * the rider" ({@link GARDEN_SHRUB_BEHIND_METRES}).
+ */
+export const GARDEN_SHRUBS_CARRIED = 2 * REALISTIC_NEAR_MESHES.shrub;
+
+/**
+ * How far behind the rider, along the road there, a garden shrub is still
+ * counted among the {@link GARDEN_SHRUBS_CARRIED}, metres: **15** — the
+ * camera's `CAMERA_BEHIND_METRES` (4.5), the widest bush and room for a road
+ * that bends under a camera that turns late. One further back is behind the
+ * camera, and is carried only while there is room for it.
+ */
+export const GARDEN_SHRUB_BEHIND_METRES = 15;
+
+/**
+ * `planted` less every garden shrub beyond the {@link GARDEN_SHRUBS_CARRIED}
+ * that come first — those not behind the rider
+ * ({@link GARDEN_SHRUB_BEHIND_METRES}), the nearest first, and then those
+ * behind — in its own order; `planted` itself where it has no more than
+ * that. So of two shrubs ahead the nearer is never the one dropped, and one
+ * is dropped or taken up far from the rider, or behind the camera.
+ *
+ * Only a shrub whose setting is `garden` is counted or dropped
+ * (`town-trees.ts`, `lot-gardens.ts`): any other is kept, whatever is ever
+ * planted beside them.
+ *
+ * ⚠️ **Allocates nothing once warm, and hands back ONE array, rewritten by
+ * the next call**: a frame asks every time it is built, on any street of
+ * gardens. Each shrub's rank is reckoned once into {@link CARRIED_RANKS} and
+ * the sixteenth lowest is found by insertion into {@link CARRIED_LOWEST},
+ * with no sort. `scenery` reads the result before it returns and keeps
+ * nothing of it: what it keeps is copied by `nearestWithin` or by the
+ * frame's own list.
+ *
+ * `rider` is where the rider is in plan and `headingX`, `headingZ` the road's
+ * direction there, a unit vector, or nothing where it has none.
+ *
+ * Exported for `garden-shrubs-carried.test.ts`, which holds it on placed
+ * shrubs; a frame reaches it through `scenery`, which `lot-gardens.test.ts`
+ * reads.
+ */
+export function gardenShrubsCarried(
+  planted: readonly ScatterItem[],
+  rider: { readonly x: number; readonly z: number },
+  headingX: number,
+  headingZ: number,
+): readonly ScatterItem[] {
+  let shrubs = 0;
+  for (const item of planted) if (isGardenShrub(item)) shrubs += 1;
+  if (shrubs <= GARDEN_SHRUBS_CARRIED) return planted;
+  if (CARRIED_RANKS.length < planted.length) CARRIED_RANKS = new Float64Array(planted.length * 2);
+  const ranks = CARRIED_RANKS;
+  const lowest = CARRIED_LOWEST;
+  let held = 0;
+  for (let index = 0; index < planted.length; index += 1) {
+    const item = planted[index] as ScatterItem;
+    if (!isGardenShrub(item)) continue;
+    const dx = item.x - rider.x;
+    const dz = item.z - rider.z;
+    const behind = dx * headingX + dz * headingZ < -GARDEN_SHRUB_BEHIND_METRES;
+    // A shrub behind the rider is ranked after every one that is not.
+    const rank = Math.hypot(dx, dz) + (behind ? CARRIED_BEHIND : 0);
+    ranks[index] = rank;
+    // Into the lowest sixteen so far, in order.
+    if (held === lowest.length && rank >= (lowest[held - 1] as number)) continue;
+    let at = held < lowest.length ? held : held - 1;
+    while (at > 0 && (lowest[at - 1] as number) > rank) {
+      lowest[at] = lowest[at - 1] as number;
+      at -= 1;
+    }
+    lowest[at] = rank;
+    if (held < lowest.length) held += 1;
+  }
+  // Every shrub under the sixteenth rank, and of those level with it the first to make up the count.
+  const last = lowest[held - 1] as number;
+  let level = 0;
+  for (let at = 0; at < held; at += 1) if (lowest[at] === last) level += 1;
+  const carried = CARRIED;
+  carried.length = 0;
+  for (let index = 0; index < planted.length; index += 1) {
+    const item = planted[index] as ScatterItem;
+    if (isGardenShrub(item)) {
+      const rank = ranks[index] as number;
+      if (rank > last) continue;
+      if (rank === last) {
+        if (level === 0) continue;
+        level -= 1;
+      }
+    }
+    carried.push(item);
+  }
+  return carried;
+}
+
+/** Whether `item` is a garden's shrub: the one thing {@link gardenShrubsCarried} counts. */
+function isGardenShrub(item: ScatterItem): boolean {
+  return item.kind === 'shrub' && item.setting === 'garden';
+}
+
+/** What a shrub behind the rider is ranked after: further than any frame reaches. */
+const CARRIED_BEHIND = 1e9;
+
+/** {@link gardenShrubsCarried}'s scratch: each planted item's rank by its index, grown and never shrunk. */
+let CARRIED_RANKS = new Float64Array(256);
+
+/** {@link gardenShrubsCarried}'s scratch: the lowest ranks so far, in order. */
+const CARRIED_LOWEST = new Float64Array(GARDEN_SHRUBS_CARRIED);
+
+/** {@link gardenShrubsCarried}'s result, rewritten by each call. */
+const CARRIED: ScatterItem[] = [];
+
+/**
  * Whether `item` is a street tree stood on a pavement's top, which the drawn
  * ground is under — #3319's review. @see standsOnPavement
  */
@@ -2784,7 +3007,9 @@ function waysReached(input: SceneInput, toMetres: number): readonly ReachedWay[]
 const NO_JUNCTION_SURFACES: readonly JunctionSurface[] = [];
 
 /**
- * The surfaces of the junctions of {@link SceneInput.junctionsTurned} that
+ * The surfaces of the junctions of {@link SceneInput.junctionsTurned} — or,
+ * on a course ride with map data, of those `course-junctions.ts` finds from
+ * its corridor's streets (#4364) — that
  * are near a rider at `riderDistance` — #3133: from `way-roads.ts`
  * §`TURNED_OFF_REACH_METRES` behind them, as far as the road turned off is
  * drawn back (#3123), to the view's reach ahead.
@@ -2795,16 +3020,30 @@ function junctionSurfacesInView(
   input: SceneInput,
   riderDistance: number,
 ): readonly JunctionSurface[] {
-  const junctions = input.junctionsTurned;
+  const fromMetres = riderDistance - TURNED_OFF_REACH_METRES;
+  const toMetres = riderDistance + VIEW_AHEAD_METRES;
+  const anchor = sceneryAnchor(input.profile);
+  // #4364: a course ride's, found from its corridor's mapped streets.
+  const junctions =
+    input.junctionsTurned ??
+    (input.worldCorridor === undefined || anchor !== undefined
+      ? undefined
+      : courseJunctionsTurned(
+          input.worldCorridor,
+          input.profile,
+          input.origin,
+          fromMetres,
+          toMetres,
+        ));
   if (junctions === undefined || junctions.length === 0) return NO_JUNCTION_SURFACES;
   return junctionSurfacesAt(
     input.profile,
     input.origin,
     junctions,
     // Both count ride distance from the view's first sample.
-    sceneryAnchor(input.profile)?.origin ?? 0,
-    riderDistance - TURNED_OFF_REACH_METRES,
-    riderDistance + VIEW_AHEAD_METRES,
+    anchor?.origin ?? 0,
+    fromMetres,
+    toMetres,
   );
 }
 

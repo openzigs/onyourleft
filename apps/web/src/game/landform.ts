@@ -1903,13 +1903,21 @@ export function groundEdgeHeightNear(mesh: TerrainMesh, x: number, z: number): n
       height = vertices[vertex * 3 + 1] as number;
     }
   };
-  if (rows === 0) return height;
-  for (const row of rows === 1 ? [0] : [0, rows - 1]) {
+  // #4357: a `SUNK` row (#1996) is collapsed to one point
+  // {@link RETRACE_SINK_METRES} under its road and draws nothing, so it is no
+  // edge: the drawn ground ends at the first and last rows that are not.
+  let firstDrawn = 0;
+  while (firstDrawn < rows && collapsedRow(vertices, firstDrawn)) firstDrawn += 1;
+  let lastDrawn = rows - 1;
+  while (lastDrawn > firstDrawn && collapsedRow(vertices, lastDrawn)) lastDrawn -= 1;
+  if (firstDrawn >= rows) return height;
+  for (const row of lastDrawn === firstDrawn ? [firstDrawn] : [firstDrawn, lastDrawn]) {
     for (let vertex = row * 2 * COLUMNS; vertex < (row + 1) * 2 * COLUMNS; vertex += 1) {
       consider(vertex);
     }
   }
-  for (let row = 1; row < rows - 1; row += 1) {
+  for (let row = firstDrawn + 1; row < lastDrawn; row += 1) {
+    if (collapsedRow(vertices, row)) continue;
     for (let side = 0; side < 2; side += 1) {
       const first = (row * 2 + side) * COLUMNS;
       consider(first);
@@ -1917,6 +1925,20 @@ export function groundEdgeHeightNear(mesh: TerrainMesh, x: number, z: number): n
     }
   }
   return height;
+}
+
+/**
+ * Whether `row` of a mesh's `vertices` is collapsed to one point — #4357: a
+ * `SUNK` row, which {@link retracedGround} writes as every vertex at its
+ * road's point, so its first vertex and its last are the same place. A drawn
+ * row reaches the ground's whole width.
+ */
+function collapsedRow(vertices: Float32Array, row: number): boolean {
+  const first = row * 2 * COLUMNS;
+  const last = first + 2 * COLUMNS - 1;
+  return (
+    vertices[first * 3] === vertices[last * 3] && vertices[first * 3 + 2] === vertices[last * 3 + 2]
+  );
 }
 
 /**

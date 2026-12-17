@@ -56,6 +56,7 @@ import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
+import type { SignalPost } from './traffic-lights';
 import type { VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
 import type { GuardRailPart } from './roadside-safety';
@@ -509,6 +510,16 @@ export interface SceneFrame {
    */
   readonly signs?: readonly RoadSign[] | undefined;
   /**
+   * The traffic lights in reach — #4365 (`traffic-lights.ts`): one at the
+   * roadside before each mapped signal the route passes, on the rider's right,
+   * kept off the road, the side roads and the driveways. **Scenery only**: a
+   * place and a heading, never something a rider stops for, and their lamps
+   * never change. Drawn by the realistic world alone, on a rung that draws
+   * the optional scenery (`three-renderer.ts` §`SignalPostBelt`). Absent,
+   * or empty, where none is in reach.
+   */
+  readonly signalPosts?: readonly SignalPost[] | undefined;
+  /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
    * view, drawn in both worlds by one mesh (`three-renderer.ts`
@@ -950,6 +961,11 @@ export interface GameRenderer {
    * reasoning: an optional member nobody supplies is green in every gate here,
    * and a renderer that could not load the world would then offer a rider a
    * choice that silently did nothing.
+   *
+   * @param signal #4375: aborted when this ride stops waiting — the rider left
+   *   the loading screen. Once no ride waits, the load's requests still in
+   *   flight are aborted and nothing of it is kept. A caller with no signal
+   *   waits for the load to end.
    */
-  loadRealisticWorld(): Promise<RealisticWorldOutcome>;
+  loadRealisticWorld(signal?: AbortSignal): Promise<RealisticWorldOutcome>;
 }

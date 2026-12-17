@@ -162,9 +162,11 @@ export function buildLatePorts(shared: LateShared, parts: LateParts): LatePorts 
   const roomContext = parts.stored === undefined ? undefined : { ...shared, storage: parts.stored };
   // #1106: built once, so every pairing asks the same sealed session.
   const sidePictures = context === undefined ? undefined : buildSidePictures(context);
+  // #4283: built before the sync port, which sweeps through it after every sync.
+  const boards = context === undefined ? undefined : buildLeaderboardPort(context);
   return {
     sealed:
-      context === undefined || sidePictures === undefined
+      context === undefined || sidePictures === undefined || boards === undefined
         ? undefined
         : {
             // Built once: a port per render would make the Connect screen re-read the instance on every draw.
@@ -178,13 +180,13 @@ export function buildLatePorts(shared: LateShared, parts: LateParts): LatePorts 
             // #1529: the riders this rider blocked, to undo a block by.
             blocks: buildBlocksPort(context),
             // #1195: built once, so a second press joins the sync already running.
-            sync: buildSyncPort(context),
+            sync: buildSyncPort(context, boards),
             // #1251: built once, for the Connect screen's reason above.
             hostedSettings: buildHostedSettings(context),
             // #1102: built once, after the ride controller it watches.
             instanceAnalysis: buildInstanceAnalysis(context),
             sidePictures: sidePictures.port,
-            boards: buildLeaderboardPort(context),
+            boards,
             ghosts: buildGhostPort(context),
             pacers: buildPacerPort(context),
             // #2710: AI bots, built once, for the same reason.
@@ -314,7 +316,7 @@ function buildInstancePort(c: LateContext): InstancePort {
  * The ride summary is bound ONCE here, so its cache outlives a sync (#928's
  * review).
  */
-function buildSyncPort(c: LateContext): SyncPort {
+function buildSyncPort(c: LateContext, boards: LeaderboardPort): SyncPort {
   return createSyncPort({
     storage: c.storage,
     loadedFrom: c.loadedFrom,
@@ -326,6 +328,8 @@ function buildSyncPort(c: LateContext): SyncPort {
     newDocumentId: () => globalThis.crypto.randomUUID(),
     // #331: the race offer is decided here, against this device's zones.
     raceRoute: raceRouteOf(c.store(), LOCAL_ATHLETE, webCryptoSha256),
+    // #4283: what a zone added since now covers comes off the instance.
+    afterSync: () => boards.sweepZones(),
   });
 }
 

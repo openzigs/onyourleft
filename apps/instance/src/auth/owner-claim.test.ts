@@ -43,7 +43,7 @@ import {
   DEFAULT_OWNER_CLAIM_LIMITS,
   OWNER_CLAIM_LIFETIME_SECONDS,
 } from './owner-claim.ts';
-import { createRateLimiter } from './rate-limit.ts';
+import { createRateLimiters } from './rate-limit.ts';
 
 const CLAIM = '/v1/auth/owner-claim';
 const MINUTE = 60_000;
@@ -492,13 +492,14 @@ describe('the owner’s decision on the loopback page (ADR 0080 D-5)', () => {
     // The instance restarted with the variable set: its claim is built over the same file.
     const store = await openSqlStore(w.path);
     try {
+      const limiters = createRateLimiters(() => w.clock.ms);
       const named = createOwnerClaim({
         store,
         now: () => w.clock.ms,
         moderators: { owner: 'ab'.repeat(32) },
         limiters: {
-          perAddress: createRateLimiter(DEFAULT_OWNER_CLAIM_LIMITS.perAddress, () => w.clock.ms),
-          overall: createRateLimiter(DEFAULT_OWNER_CLAIM_LIMITS.overall, () => w.clock.ms),
+          perAddress: limiters.make(DEFAULT_OWNER_CLAIM_LIMITS.perAddress),
+          overall: limiters.make(DEFAULT_OWNER_CLAIM_LIMITS.overall),
         },
       });
       expect(

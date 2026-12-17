@@ -21,7 +21,8 @@ import {
   type StreetGrade,
 } from '@onyourleft/map-features';
 
-import { parsePresetFile } from '../../src/game/presets/preset-file';
+import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
+import { distancesAlong, parsePresetFile } from '../../src/game/presets/preset-file';
 import {
   CIRCUIT_READING,
   geographic,
@@ -31,11 +32,13 @@ import {
   type StreetReading,
 } from '../circuits/author-circuit';
 import { bridgeHeights, type LocalPoint } from '../circuits/loop';
+import { ARTEFACT_EXCESS, removeArtefacts, steepestExcess } from './artefacts';
 import {
   drawPreset,
   main,
   PRESET_READING,
   WRITTEN_STEP_METRES,
+  writtenHeights,
   type AuthorIo,
   type DrawnPreset,
 } from './author-preset';
@@ -216,8 +219,61 @@ describe('drawPreset, the pure middle of main — #4335, D-10.1', () => {
   });
 });
 
+describe('writtenHeights, the heights as the file holds them — #4404', () => {
+  /** A 5 % climb sampled every 13 m, with noise and spikes from a fixed seed: arithmetic, no road. */
+  function noisyClimb(): { readonly along: number[]; readonly raw: number[] } {
+    let seed = 74;
+    const random = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const along = Array.from({ length: 200 }, (_, at) => at * 13);
+    const raw = along.map(
+      (metres) =>
+        100 + metres * 0.05 + (random() < 0.08 ? (random() - 0.5) * 16 : 0) + random() * 0.3,
+    );
+    return { along, raw };
+  }
+
+  it('rounds to 0.1 m and runs the pass again until it has nothing left to do', () => {
+    const { along, raw } = noisyClimb();
+    // One pass, rounded, tips a step back over the bound on this profile…
+    const once = removeArtefacts(raw, along).heights.map((height) => Math.round(height * 10) / 10);
+    expect(removeArtefacts(once, along).repaired).toBeGreaterThan(0);
+    // …and the heights as written are a profile the pass leaves alone.
+    const { heights, repaired } = writtenHeights(raw, along);
+    expect(repaired).toBeGreaterThan(0);
+    for (const height of heights) expect(Math.round(height * 10) / 10).toBe(height);
+    expect(removeArtefacts(heights, along).repaired).toBe(0);
+    expect(Math.abs(steepestExcess(heights, along).excess)).toBeLessThanOrEqual(ARTEFACT_EXCESS);
+  });
+
+  it('refuses, writing nothing, when the pass is still repairing after its last round', () => {
+    const { along, raw } = noisyClimb();
+    // The profile above needs a second round; one is all it is given here.
+    expect(() => writtenHeights(raw, along, removeArtefacts, 1)).toThrow(
+      /still repairing after 1 rounds/,
+    );
+  });
+
+  it('refuses, writing nothing, when an artefact step is left over the bound', () => {
+    const along = Array.from({ length: 100 }, (_, at) => at * 12);
+    const spiked = along.map((metres, at) => 100 + metres * 0.05 + (at === 50 ? 6 : 0));
+    // A pass that settles at once but repairs nothing: both steps of the spike at 600 m stay.
+    const idle: typeof removeArtefacts = (heights) => ({ heights, repaired: 0, afterJoin: 0 });
+    expect(() => writtenHeights(spiked, along, idle)).toThrow(
+      /2 artefact steps left, the worst ending 6(00|12) m along; nothing written/,
+    );
+    // The same profile through the real pass is written.
+    expect(writtenHeights(spiked, along).repaired).toBe(1);
+  });
+});
+
 describe('main, with the archive, 3DEP and the data directory stood in — #4335', () => {
-  async function author(extra: readonly string[] = []): Promise<{
+  async function author(
+    extra: readonly string[] = [],
+    model: (point: LocalPoint, at: number) => number = bareEarth,
+  ): Promise<{
     readonly readings: readonly (StreetReading | undefined)[];
     readonly written: readonly [string, string][];
     readonly printed: string;
@@ -236,9 +292,10 @@ describe('main, with the archive, 3DEP and the data directory stood in — #4335
       },
       sampleHeights: (places) =>
         Promise.resolve({
-          heights: places.map((place) => bareEarth(localOf(place))),
+          heights: places.map((place, at) => model(localOf(place), at)),
           resolution: 1,
         }),
+      readFile: () => Promise.reject(new Error('main read a file it was not asked to')),
       writeFile: (path, text) => {
         written.push([path, text]);
         return Promise.resolve();
@@ -304,5 +361,75 @@ describe('main, with the archive, 3DEP and the data directory stood in — #4335
     const [latitude, longitude] = argument(STOPS[2] as LocalPoint).split(',') as [string, string];
     expect(printed).not.toContain(latitude);
     expect(printed).not.toContain(longitude);
+  });
+
+  it('takes a spike the elevation model put on the road out of the file it writes — #4404', async () => {
+    // Point 20 is on the ground, well clear of the tunnel and its portals.
+    const spiked = (point: LocalPoint, at: number): number =>
+      bareEarth(point) + (at === 20 ? 8 : 0);
+    const { written, printed } = await author([], spiked);
+    const file = parsePresetFile(JSON.parse((written[0] as [string, string])[1]), 'test-loop');
+    expect(new Set(file.points.map((point) => point[2]))).toStrictEqual(new Set([100]));
+    expect(printed).toContain('artefacts interpolated across: 1;');
+  });
+});
+
+describe('main --artefacts-only, over a file already written — #4404', () => {
+  it('rewrites only the heights, reading no archive and no 3DEP, and prints no coordinate', async () => {
+    const raw = fixtureClimbFile();
+    const original = parsePresetFile(raw, 'fixture-climb');
+    // A 6 m spike a third of the way up.
+    const points = original.points.map(
+      (point, at) => [point[0], point[1], point[2] + (at === 33 ? 6 : 0)] as const,
+    );
+    const path = 'src/game/presets/data/fixture-climb.json';
+    const written: [string, string][] = [];
+    let printed = '';
+    const io: AuthorIo = {
+      readStreets: () => Promise.reject(new Error('read the archive')),
+      sampleHeights: () => Promise.reject(new Error('asked 3DEP')),
+      readFile: (at) => {
+        expect(at).toBe(path);
+        return Promise.resolve(JSON.stringify({ ...raw, points }));
+      },
+      writeFile: (at, text) => {
+        written.push([at, text]);
+        return Promise.resolve();
+      },
+      print: (text) => {
+        printed += text;
+      },
+    };
+    expect(await main(['--artefacts-only', path], io)).toBe(0);
+    expect(written.map(([at]) => at)).toStrictEqual([path]);
+    const file = parsePresetFile(JSON.parse((written[0] as [string, string])[1]), 'fixture-climb');
+    // The spike is gone, and everything else is the file as it was.
+    expect(file).toStrictEqual(original);
+    expect(distancesAlong(file.points)).toStrictEqual(distancesAlong(original.points));
+    expect(printed).toContain('artefacts interpolated across: 1;');
+    expect(printed).not.toMatch(/\d\.\d{4,}/);
+  });
+
+  it('refuses the flag with no file after it', async () => {
+    await expect(main(['--artefacts-only'])).rejects.toThrow(/--artefacts-only must name/);
+  });
+
+  it.each([
+    ['a second file', ['--artefacts-only', 'a.json', 'b.json']],
+    ['a drawing flag after the file', ['--artefacts-only', 'a.json', '--id', 'other']],
+    ['a drawing flag before it', ['--id', 'other', '--artefacts-only', 'a.json']],
+  ])('refuses any other argument beside it: %s', async (_, argv) => {
+    const io: AuthorIo = {
+      readStreets: () => Promise.reject(new Error('read the archive')),
+      sampleHeights: () => Promise.reject(new Error('asked 3DEP')),
+      readFile: () => Promise.reject(new Error('read a file')),
+      writeFile: () => Promise.reject(new Error('wrote a file')),
+      print: () => undefined,
+    };
+    await expect(main(argv, io)).rejects.toThrow(/takes one preset file and no other argument/);
+  });
+
+  it('refuses a flag where the file should be', async () => {
+    await expect(main(['--artefacts-only', '--id'])).rejects.toThrow(/--artefacts-only must name/);
   });
 });

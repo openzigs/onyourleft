@@ -861,13 +861,23 @@ describe('the realistic page’s `parked-cars` lever — #3278', () => {
 describe('the realistic page’s `pacer` lever — #3283', () => {
   const town = neighbourhoodFixture();
   const top = REALISTIC_LADDER[0] as QualitySettings;
-  // The lever changes no plan, so the town is planned once for every frame here.
-  let planned: ReturnType<typeof plannedTown> | undefined;
+  // The lever changes no plan, so the town is planned once for every frame
+  // here, and handed to each frame as the same objects, as `GameView` hands a
+  // ride's frames them — #4441: built anew each frame, they missed every cache
+  // kept on them, and the case ran past the default under the nightly's coverage.
+  let planned: Parameters<typeof rideFrame>[0]['town'];
   /** The moving cars and the pacer of the page's frame for `query` at `distance`, as `realistic-harness.ts` builds it. */
   const frameAt = (query: string, distance: number) => {
     const config = parseConfig(query);
-    planned ??= plannedTown(town, []);
-    const { land, plans, urban } = planned;
+    if (planned === undefined) {
+      const { land, plans, urban } = plannedTown(town, []);
+      planned = {
+        corridor: town.corridor,
+        land,
+        buildings: mappedBuildingsOf(plans),
+        lots: mappedTown(town.corridor, plans, urban),
+      };
+    }
     return rideFrame({
       profile: town.profile,
       origin: town.origin,
@@ -875,21 +885,18 @@ describe('the realistic page’s `pacer` lever — #3283', () => {
       elapsed: 1,
       rung: top,
       pacerOff: config.leversOff.includes('pacer'),
-      town: {
-        corridor: town.corridor,
-        land,
-        buildings: mappedBuildingsOf(plans),
-        lots: mappedTown(town.corridor, plans, urban),
-      },
+      town: planned,
     });
   };
   const places = Array.from({ length: 60 }, (_, index) => 900 + index * 20);
 
   it('draws no moving car beside the pacer, and with the lever off the free ride’s traffic in its place', () => {
     const withPacer = places.map((at) => frameAt('?town=streets', at));
-    const without = places.map((at) => frameAt('?town=streets&levers=-pacer', at));
     expect(withPacer.every((frame) => frame.movingCars === undefined)).toBe(true);
-    expect(without.some((frame) => (frame.movingCars?.length ?? 0) > 0)).toBe(true);
+    // The control stops at the first frame with traffic (#4441).
+    expect(
+      places.some((at) => (frameAt('?town=streets&levers=-pacer', at).movingCars?.length ?? 0) > 0),
+    ).toBe(true);
   });
 });
 

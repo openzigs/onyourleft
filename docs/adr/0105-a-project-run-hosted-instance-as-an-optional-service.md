@@ -809,3 +809,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      bots' one-call-at-a-time cadence and the decision quality on the shortlisted models; the owner
      then sets the figure. Point 8's *"starting at 30 minutes a month"* is the proposal it is
      measured against.
+- **2026-12-16** — **D-5.3's *"privacy-zone trims before upload (ADR 0004)"* is not what the code
+  does**, found by the privacy audit of 2026-12-11
+  ([#4283](https://github.com/openzigs/onyourleft/issues/4283)). A sync sends the ride's true file,
+  sealed for the instance alone, and trims nothing; the privacy policy says so, and ADR 0004's entry
+  of the same date records it for decision C. The zones are applied on the device to what the
+  instance lets reach another rider — a published segment's path and a shared effort — and, since
+  #4283, a zone added later takes those off on the next sync. Nothing about the hosted instance
+  changes: D-5.3's other two rules stand.

@@ -216,7 +216,25 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
 });
 
-afterEach(() => {
+/**
+ * #4257: the ride the running case is awaiting. A timeout ends a case in the
+ * middle of a ride, and the ride runs on to its next guard ({@link caseGuard});
+ * until it gets there it can be inside an `act`, and the next case's mount ran
+ * alongside it. Every case after a timed-out one then failed in a few
+ * milliseconds with "no such control": its view mounted, but never rendered
+ * the chooser. So the teardown waits for the ride in flight, and the next case
+ * starts once it has stopped.
+ */
+let inFlight: Promise<unknown> = Promise.resolve();
+
+/** Run one of a case's rides, so that the teardown can wait for it (#4257). */
+function step<T>(work: () => Promise<T>): Promise<T> {
+  const running = work();
+  inFlight = running.catch(() => undefined);
+  return running;
+}
+
+afterEach(async () => {
   caseNumber += 1;
   for (const key of unfinished) runs.delete(key);
   unfinished.clear();
@@ -226,6 +244,8 @@ afterEach(() => {
   controller = undefined;
   localStorage.clear();
   vi.unstubAllGlobals();
+  // Last, so the teardown is never left undone (#4257).
+  await inFlight;
 });
 
 async function endRun(live: () => void): Promise<void> {
@@ -400,11 +420,20 @@ interface Run {
 }
 
 /** `frameMs` is at most a second: the bench is advanced by one second a frame at most. */
-async function rideWith(
+function rideWith(
   directed: boolean,
   mode: 'simulation' | 'erg',
   length = FRAMES,
   frameMs = FRAME_MS,
+): Promise<Run> {
+  return step(() => rideOnce(directed, mode, length, frameMs));
+}
+
+async function rideOnce(
+  directed: boolean,
+  mode: 'simulation' | 'erg',
+  length: number,
+  frameMs: number,
 ): Promise<Run> {
   const live = caseGuard();
   localStorage.setItem(SOLO_DRAFT_STORAGE_KEY, 'on');
@@ -824,13 +853,23 @@ describe('the AI pacer through the shipped path — #2712, ADR 0072', () => {
     const RACE: LapRaceChoice = { laps: 2, bots: 1, tier: 'brisk', itemsOn: false };
 
     /** A loop ridden with the AI pacer consented to, raced or not; what the instance was asked. */
-    async function askedOnLoop(
+    function askedOnLoop(
       race: LapRaceChoice | undefined,
       thresholds?: { readonly power: number; readonly heartRate: number },
       riderBody?: RiderBody,
     ): Promise<Asked> {
+      return step(() => rideTheLoop(race, thresholds, riderBody));
+    }
+
+    async function rideTheLoop(
+      race: LapRaceChoice | undefined,
+      thresholds: { readonly power: number; readonly heartRate: number } | undefined,
+      riderBody: RiderBody | undefined,
+    ): Promise<Asked> {
+      // #4257: stops at its next step once its case has ended, as `rideWith` does.
+      const live = caseGuard();
       const asked: Asked = { inputs: [], warms: [], starts: 0, ends: 0 };
-      mounted = await mount(
+      const view = await mount(
         <GameView
           port={tracedPort(
             { id: 'route-loop', name: 'Loop', profile: circuitRoute(400), attempts: 0 },
@@ -843,11 +882,24 @@ describe('the AI pacer through the shipped path — #2712, ADR 0072', () => {
           {...(riderBody === undefined ? {} : { riderBody })}
         />,
       );
+      try {
+        live();
+      } catch (ended) {
+        // Not the next case's `mounted`: this view is the ended case's, and goes now.
+        view.unmount();
+        throw ended;
+      }
+      mounted = view;
       await settle();
+      live();
       await press(toggle('Ride against a pacer'));
+      live();
       await press(toggle('Let the AI on your server coach you through the pacer'));
+      live();
       await press(buttonStarting('Allow the AI pacer'));
+      live();
       await press(buttonStarting('Ride '));
+      live();
       // Half-second frames for 65 s (#2864): a line is asked at most once in
       // 30 s, so the second ask, with a trace behind it, comes up to a minute in.
       for (let frame = 0; frame < 130; frame += 1) {
@@ -858,7 +910,9 @@ describe('the AI pacer through the shipped path — #2712, ADR 0072', () => {
           next(nowMs);
           await Promise.resolve();
         });
+        live();
         await settle();
+        live();
       }
       return asked;
     }

@@ -40,7 +40,7 @@ import {
 import { OSM_ATTRIBUTION } from '../../map/basemap';
 import type { CourseLineEvent } from '../../recording/laps';
 import type { RoomsPort } from '../../net/rooms-port';
-import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
+import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { stripComments } from '../../units/no-inline-units';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer } from '../port';
@@ -485,12 +485,30 @@ describe('what a preset is not offered, and not asked for — #4335, ADR 0112 D-
         await Promise.resolve();
       });
       await settle();
+      // #4376: one bot, chosen as a rider chooses it. The default field of
+      // seven is what made a lap slow: every simulated step lays the pack out
+      // pair by pair (`lap-race/pack-layout.ts`), and a lap of the preset loop
+      // with seven ran past 5 s on a coverage shard. What is kept, or not, is
+      // the rider's lap, whoever else rides it.
+      const bots = queryAll<HTMLLabelElement>(mounted?.container ?? document.body, 'label').find(
+        (label) => label.textContent === LAP_RACE_CHOICE_TEXT.bots,
+      );
+      const field = document.getElementById(bots?.htmlFor ?? '');
+      if (!(field instanceof HTMLSelectElement)) throw new Error('no Bots choice');
+      await chooseOption(field, '1');
+      expect(field.value).toBe('1');
       await rideUntilRiding();
+      // #4376: and five seconds a frame, for the other half of the cost: each
+      // frame builds a scene and renders the HUD. The simulation integrates
+      // the same 0.05 s steps whatever a frame's length (`simulation.ts`
+      // §`SIMULATION_STEP_SECONDS`), and five seconds is inside the ten one
+      // frame may ride (§`MAXIMUM_STEPS_PER_ADVANCE`), so every second of the
+      // lap is still ridden, in a tenth of the frames.
       for (let frame = 0; frame < 4_000; frame += 1) {
         if (lines.includes('lap')) break;
         const due = pending;
         pending = [];
-        nowMs += 500;
+        nowMs += 5_000;
         await act(async () => {
           for (const callback of due) callback(nowMs);
           await Promise.resolve();

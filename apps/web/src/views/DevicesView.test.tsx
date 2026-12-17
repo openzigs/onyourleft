@@ -32,6 +32,7 @@ import { connectionWords, POWER_BUT_ANOTHER_APP_HAS_CONTROL } from '../ride/Sens
 import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testing';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 
 import { DevicesView } from './DevicesView';
 
@@ -401,13 +402,7 @@ describe('a sensor that advertised an empty name — #2133', () => {
     const { transport } = createSimulator({ devices: [hrsStrap({ id: 'strap', name })] });
     const controller = createRideController({
       transport,
-      store: {
-        putRecordingSession: (record) => Promise.resolve(record.id),
-        appendRecordingChunk: () => Promise.resolve(0),
-        readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: () => Promise.resolve(undefined),
-        deleteRecordingSession: () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('devices'),
       newSessionId: () => recordingSessionId('devices-ride'),
       now: () => unixSeconds(0),
@@ -453,13 +448,7 @@ describe('Forget when an unsubscribe throws — #706', () => {
     });
     const controller = createRideController({
       transport,
-      store: {
-        putRecordingSession: (record) => Promise.resolve(record.id),
-        appendRecordingChunk: () => Promise.resolve(0),
-        readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: () => Promise.resolve(undefined),
-        deleteRecordingSession: () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('devices'),
       newSessionId: () => recordingSessionId('devices-ride'),
       now: () => unixSeconds(0),

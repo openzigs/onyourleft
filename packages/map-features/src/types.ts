@@ -20,6 +20,7 @@ import type {
   ROOF_ORIENTATIONS,
   PITCH_SPORTS,
   ROOF_SHAPES,
+  SIGNAL_KINDS,
   WALL_MATERIALS,
   WATER_LINE_KINDS,
 } from './schema';
@@ -242,6 +243,19 @@ export interface PlaceFeature {
   readonly z: number;
 }
 
+/**
+ * A mapped traffic signal — #4365: a `pois` point whose `kind` is one of
+ * `schema.ts` §`SIGNAL_KINDS`, as that kind and its point, and nothing else.
+ * No name, no `kind_detail`, no id is ever decoded. Scenery only: what the
+ * realistic world stands a light at, never what a rider stops for.
+ */
+export interface SignalFeature {
+  readonly kind: (typeof SIGNAL_KINDS)[number];
+  /** The point, in local metres: `x` WEST and `z` north, as every other feature. */
+  readonly x: number;
+  readonly z: number;
+}
+
 export interface DecodedTile {
   readonly tile: TileId;
   readonly landUse: readonly LandUseFeature[];
@@ -267,6 +281,13 @@ export interface DecodedTile {
   readonly waterLines: readonly WaterLineFeature[];
   /** #2660: the railway lines, for the level crossings where they cross the route. */
   readonly rails: readonly RailFeature[];
+  /**
+   * #4365: the traffic signals whose point lies in the tile itself, at most
+   * `DecodeLimits.maxSignalsPerTile` of them. A point in the tile's buffer is
+   * the neighbouring tile's and is not kept here, so a corridor of many tiles
+   * holds each signal once.
+   */
+  readonly signals: readonly SignalFeature[];
 }
 
 /**
