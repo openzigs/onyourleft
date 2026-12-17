@@ -7,9 +7,10 @@
  * port, against a real instance, is `hosted-settings.test.ts`.
  */
 
-import type { HostedTestResult } from './hosted-consent';
+import { hostedConsentKeyOf, type HostedTestResult } from './hosted-consent';
 import { hostedKeyRequest } from './hosted-settings';
 import type {
+  HostedConsentKey,
   HostedKeyAnswers,
   HostedSettings,
   HostedSettingsOutcome,
@@ -29,6 +30,8 @@ export interface ScriptedHostedSettings {
   test: HostedTestOutcome;
   /** The answers the last stored key was typed as. */
   lastAnswers: HostedKeyAnswers | undefined;
+  /** The key the last agreement was given to (#4250). */
+  lastAgreedKey: HostedConsentKey | undefined;
 }
 
 export function scriptedHostedSettings(
@@ -54,6 +57,7 @@ export function scriptedHostedSettings(
     failNext: undefined,
     test: { kind: 'tested', ...test },
     lastAnswers: undefined,
+    lastAgreedKey: undefined,
     port: {
       readHostedSettings: () => answer('read', () => undefined),
       storeHostedKey: (answers) =>
@@ -79,8 +83,12 @@ export function scriptedHostedSettings(
         answer('remove', () => {
           scripted.held = { ...scripted.held, key: null };
         }),
-      agreeToHostedService: (endpoint) =>
+      agreeToHostedService: (endpoint, key) =>
         answer(`agree ${endpoint}`, () => {
+          scripted.lastAgreedKey = key;
+          // As the instance does (#4250): nothing recorded for another kind of key.
+          const holding = scripted.held.key;
+          if (holding !== null && hostedConsentKeyOf(holding) !== key) return;
           scripted.held = { ...scripted.held, consent: { origin: endpoint } };
         }),
       withdrawHostedAgreement: () =>

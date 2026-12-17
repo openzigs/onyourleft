@@ -33,6 +33,7 @@ import type {
   ActivityRecord,
   Athlete,
   DeviceKeyWrite,
+  HostedConsent,
   Registration,
   Result,
   Room,
@@ -44,6 +45,30 @@ import type {
   PublishedSegment,
 } from '../sql-store.ts';
 import { createSqlStore } from '../sql-store.ts';
+
+/**
+ * Write `consent` on the database at `path` exactly as given, `shared` and all
+ * (#4250): a row a raced write or an earlier build left behind, which
+ * `SqlStore.putHostedConsent` never writes on request, because it decides
+ * `shared` itself. For tests of what the instance does with such a row.
+ */
+export async function writeHostedConsentRow(path: string, consent: HostedConsent): Promise<void> {
+  const db = openKysely(path);
+  try {
+    const row = {
+      origin: consent.origin,
+      recorded_at: consent.recordedAt,
+      shared: consent.shared === true ? 1 : 0,
+    };
+    await db
+      .insertInto('athlete_hosted_consent')
+      .values({ athlete_id: consent.athleteId, ...row })
+      .onConflict((conflict) => conflict.column('athlete_id').doUpdateSet(row))
+      .execute();
+  } finally {
+    await db.destroy();
+  }
+}
 
 /** Opens a store over a database file. The real one is {@link openSqlStore}. */
 export type StoreFactory = (path: string) => Promise<SqlStore>;
@@ -522,11 +547,14 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       ciphertext: new TextEncoder().encode(`sealed-of-${athlete}`),
       setAt: 1_790_000_550,
     });
-    await store.putHostedConsent({
-      athleteId: athlete,
-      origin: `https://models-of-${athlete}.example`,
-      recordedAt: 1_790_000_560,
-    });
+    await store.putHostedConsent(
+      {
+        athleteId: athlete,
+        origin: `https://models-of-${athlete}.example`,
+        recordedAt: 1_790_000_560,
+      },
+      false,
+    );
     // Migration 0046's (#2709): a consent to model-chosen bot tactics each.
     await store.putTacticsConsent({
       athleteId: athlete,

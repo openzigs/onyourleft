@@ -399,11 +399,14 @@ describe('hosted turned off, and no Share mode (#2609, ADR 0046 D-9)', () => {
     );
     const write = openServingStore(path);
     try {
-      await write.putHostedConsent({
-        athleteId: owner.athleteId,
-        origin: HOSTED.origin,
-        recordedAt: 1,
-      });
+      await write.putHostedConsent(
+        {
+          athleteId: owner.athleteId,
+          origin: HOSTED.origin,
+          recordedAt: 1,
+        },
+        false,
+      );
       await write.putSyncItem({
         athleteId: owner.athleteId,
         kind: 'masking',

@@ -42,6 +42,7 @@ import {
   migrateAllBut,
   registrationFixture,
   seedWorld,
+  writeHostedConsentRow,
 } from './store/testing/index.ts';
 import { startSmtpFake } from './mail/testing/smtp-fake.ts';
 import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
@@ -2589,24 +2590,21 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       // as a rider agrees to a key on offer: a consent recorded before it
       // was on offer is withdrawn when it is set (#3512).
       if (options.consent) {
-        const agree = openServingStore(path);
-        try {
-          const keyless = options.key === undefined || options.key === 'operator';
-          const shared =
-            options.consentTo === 'shared' ||
-            (options.consentTo === undefined &&
-              options.share === true &&
-              athleteId !== OPERATOR &&
-              keyless);
-          await agree.putHostedConsent({
-            athleteId,
-            origin: HOSTED.origin,
-            recordedAt: 1,
-            ...(shared ? { shared: true } : {}),
-          });
-        } finally {
-          await agree.close();
-        }
+        const keyless = options.key === undefined || options.key === 'operator';
+        const shared =
+          options.consentTo === 'shared' ||
+          (options.consentTo === undefined &&
+            options.share === true &&
+            athleteId !== OPERATOR &&
+            keyless);
+        // As given (#4250): `consentTo: 'shared'` asks for a row the rows
+        // around it would not decide, as a raced write leaves one.
+        await writeHostedConsentRow(path, {
+          athleteId,
+          origin: HOSTED.origin,
+          recordedAt: 1,
+          ...(shared ? { shared: true } : {}),
+        });
       }
       if (options.ownKeyOnAdmission === true) {
         // Kept aside, and put back by the reservation's own insert: a key the
@@ -3174,7 +3172,10 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         digest: '1'.padStart(64, '0'),
         now: 1_790_000_000,
       });
-      await write.putHostedConsent({ athleteId: RIDER, origin: HOSTED.origin, recordedAt: 1 });
+      await write.putHostedConsent(
+        { athleteId: RIDER, origin: HOSTED.origin, recordedAt: 1 },
+        false,
+      );
       const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
       await write.putAthleteHostedKey(RIDER, {
         url: HOSTED.href,
@@ -3329,22 +3330,18 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       },
     );
     if (options.serviceConsent !== false) {
-      const agree = openServingStore(path);
-      try {
-        // #3991 (with #3999): in Share mode the rider's consent is given to
-        // the shared key, as the app records it there; a start in Share mode
-        // withdraws any that was not.
-        await agree.putHostedConsent({
-          athleteId: who,
-          origin: options.consentOrigin ?? HOSTED.origin,
-          recordedAt: 1,
-          ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
-            ? { shared: true }
-            : {}),
-        });
-      } finally {
-        await agree.close();
-      }
+      // #3991 (with #3999): in Share mode the rider's consent is given to
+      // the shared key, as the app records it there; a start in Share mode
+      // withdraws any that was not. As given (#4250): one at an old origin
+      // is a row a raced write leaves.
+      await writeHostedConsentRow(path, {
+        athleteId: who,
+        origin: options.consentOrigin ?? HOSTED.origin,
+        recordedAt: 1,
+        ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
+          ? { shared: true }
+          : {}),
+      });
     }
     if (options.sweepFails === true) {
       const database = openDatabase(path);

@@ -27,6 +27,7 @@ import {
 } from '../testing/mount';
 import {
   HOSTED_AGREED,
+  HOSTED_KEY_CHANGED,
   HOSTED_AGREED_TEXT,
   HOSTED_CHANGE_UNKNOWN,
   HOSTED_KEY_OPERATOR_CAN_READ,
@@ -338,6 +339,34 @@ describe('agreeing', () => {
     expect(scripted.presses.at(-1)).toBe('withdraw');
     expect(agreeBox()?.checked).toBe(false);
     expect(text()).toContain(HOSTED_WITHDRAWN);
+  });
+
+  it.each([
+    ['their own key', SCRIPTED_HOSTED_KEY, 'own'],
+    ['the instance’s own key', { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, 'shared'],
+  ] as const)('gives the consent to %s, as the page shows it (#4250)', async (_case, key, kind) => {
+    const scripted = scriptedHostedSettings({ key, consent: null });
+    await open(scripted);
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe(kind);
+    expect(agreeBox()?.checked).toBe(true);
+    expect(text()).toContain(HOSTED_AGREED);
+  });
+
+  it('says the agreement was not recorded, and shows the key the instance holds, when it changed on another device (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Removed on another device: the instance now offers its own key.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+    // The page now shows the instance's own key's words.
+    expect(text()).toContain('Your instance offers you its own key for');
   });
 
   it('leaves the switch off, and says why, when the instance did not record it', async () => {

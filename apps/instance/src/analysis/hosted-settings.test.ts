@@ -90,7 +90,7 @@ async function racedWith<T>(
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete(registrationFixture(ATHLETE_B));
     await store.putHostedModelKey(ATHLETE_A, sealed(1));
-    await store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 5 });
+    await store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 5 }, false);
     await store.putSyncItem({
       athleteId: ATHLETE_B,
       kind: 'masking',
@@ -143,7 +143,7 @@ describe('a status read withdraws only what it read (#4213)', () => {
 
   it('keeps a consent to the shared key the rider recorded after the read, and the list', async () => {
     const [first, second] = await raced((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 6, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 6 }, true),
     );
     // The first read decided on the consent it read, which was refused.
     expect(first.consent).toBeNull();
@@ -296,7 +296,7 @@ async function withdrawing(
   await harness.write(async (store) => {
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete(registrationFixture(ATHLETE_B));
-    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 });
+    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 }, false);
     await sendList(store, 10);
     await call(
       createHostedSettings({
@@ -319,7 +319,7 @@ describe('the rider’s own withdrawal takes the list in the same transaction (#
           if (sent) return;
           sent = true;
           // On another device: the rider agrees again and sends the list.
-          await store.putHostedConsent(recorded);
+          await store.putHostedConsent(recorded, false);
           await sendList(store, 21);
         }),
       (settings) => settings.withdrawConsent(WITHDRAWING),

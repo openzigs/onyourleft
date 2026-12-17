@@ -310,7 +310,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
     await device.port().storeHostedKey(ANSWERS);
     // A key alone offers nothing.
     expect(readHostedOffer(device.storage, testing.TEST_ORIGIN)).toBeUndefined();
-    const agreed = await device.port().agreeToHostedService(SERVICE);
+    const agreed = await device.port().agreeToHostedService(SERVICE, 'own');
     expect(agreed).toMatchObject({ kind: 'held', settings: { consent: { origin: SERVICE } } });
     expect(await device.port().readHostedSettings()).toStrictEqual(agreed);
     expect(readHostedOffer(device.storage, testing.TEST_ORIGIN)).toBe(SERVICE);
@@ -330,7 +330,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
       reasoned: false,
     });
     expect(device.toService).toStrictEqual([]);
-    await device.port().agreeToHostedService(SERVICE);
+    await device.port().agreeToHostedService(SERVICE, 'own');
     expect(await device.port().sendHostedTestQuestion()).toStrictEqual({
       kind: 'tested',
       result: 'answered',
@@ -345,7 +345,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
   it('records no consent when the list cannot be read on this device, and says so', async () => {
     const device = await signedIn([], { guard: async () => Promise.reject(new Error('no store')) });
     await device.port().storeHostedKey(ANSWERS);
-    expect(await device.port().agreeToHostedService(SERVICE)).toStrictEqual({
+    expect(await device.port().agreeToHostedService(SERVICE, 'own')).toStrictEqual({
       kind: 'failed',
       text: HOSTED_MASKING_NOT_SENT,
     });
@@ -358,7 +358,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
   it('withdraws it, and forgets the offer', async () => {
     const device = await signedIn();
     await device.port().storeHostedKey(ANSWERS);
-    await device.port().agreeToHostedService(SERVICE);
+    await device.port().agreeToHostedService(SERVICE, 'own');
     expect(await device.port().withdrawHostedAgreement()).toMatchObject({
       kind: 'held',
       settings: { consent: null },
@@ -377,7 +377,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
   ] as const)('forgets the offer after %s', async (_name, press) => {
     const device = await signedIn();
     await device.port().storeHostedKey(ANSWERS);
-    await device.port().agreeToHostedService(SERVICE);
+    await device.port().agreeToHostedService(SERVICE, 'own');
     expect(readHostedOffer(device.storage, testing.TEST_ORIGIN)).toBe(SERVICE);
     await press(device.port());
     expect(readHostedOffer(device.storage, testing.TEST_ORIGIN)).toBeUndefined();
@@ -386,7 +386,7 @@ describe('agreeing, and what may be offered (#1251)', () => {
   it('is forgotten with the sign-in', async () => {
     const device = await signedIn();
     await device.port().storeHostedKey(ANSWERS);
-    await device.port().agreeToHostedService(SERVICE);
+    await device.port().agreeToHostedService(SERVICE, 'own');
     expect(INSTANCE_AGREEMENT_STORAGE_KEYS).toContain(HOSTED_OFFER_STORAGE_KEY);
     instanceEraser(device.storage).forget();
     expect(device.storage.map.has(HOSTED_OFFER_STORAGE_KEY)).toBe(false);
@@ -411,6 +411,25 @@ describe('agreeing, and what may be offered (#1251)', () => {
   });
 });
 
+describe('a consent names the key the rider was shown (#4250)', () => {
+  it('is not recorded for the shared key while the instance holds the rider’s own, read back fresh', async () => {
+    const device = await signedIn();
+    await device.port().storeHostedKey(ANSWERS);
+    expect(await device.port().agreeToHostedService(SERVICE, 'shared')).toMatchObject({
+      kind: 'held',
+      settings: { key: { setBy: 'app' }, consent: null },
+    });
+    expect(await device.port().readHostedSettings()).toMatchObject({
+      settings: { consent: null },
+    });
+    expect(readHostedOffer(device.storage, testing.TEST_ORIGIN)).toBeUndefined();
+    // Shown their own key, it is recorded.
+    expect(await device.port().agreeToHostedService(SERVICE, 'own')).toMatchObject({
+      settings: { consent: { origin: SERVICE } },
+    });
+  });
+});
+
 describe('with no sealed session nothing is sent (#1192, ADR 0047 D-11)', () => {
   it('says the session’s own sentence for every press, from a copy a website served', async () => {
     const device = await signedIn();
@@ -420,7 +439,7 @@ describe('with no sealed session nothing is sent (#1192, ADR 0047 D-11)', () => 
       await website.readHostedSettings(),
       await website.storeHostedKey(ANSWERS),
       await website.removeHostedKey(),
-      await website.agreeToHostedService(SERVICE),
+      await website.agreeToHostedService(SERVICE, 'own'),
       await website.withdrawHostedAgreement(),
       await website.sendHostedTestQuestion(),
     ];
@@ -438,7 +457,7 @@ describe('an account the hosted sign-up still holds (#3983)', () => {
     const device = await signedIn([], { held: true });
     const held = { kind: 'failed', text: ACCOUNT_UNCONFIRMED_TEXT };
     expect(await device.port().storeHostedKey(ANSWERS)).toStrictEqual(held);
-    expect(await device.port().agreeToHostedService(SERVICE)).toStrictEqual(held);
+    expect(await device.port().agreeToHostedService(SERVICE, 'own')).toStrictEqual(held);
     expect(await device.port().sendHostedTestQuestion()).toStrictEqual(held);
     // Read back through the instance: no key, no consent.
     expect(await device.port().readHostedSettings()).toMatchObject({
@@ -453,7 +472,7 @@ describe('an account the hosted sign-up still holds (#3983)', () => {
     const { port } = scripted([
       { status: 403, body: { error: { code: 'account_unconfirmed', message: 'Confirm.' } } },
     ]);
-    expect(await port.agreeToHostedService(SERVICE)).toStrictEqual({
+    expect(await port.agreeToHostedService(SERVICE, 'own')).toStrictEqual({
       kind: 'failed',
       text: ACCOUNT_UNCONFIRMED_TEXT,
     });
@@ -539,7 +558,7 @@ describe('each call, as it is made', () => {
       { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
       { status: 200, body: HELD_BODY },
     ]);
-    await port.agreeToHostedService(SERVICE);
+    await port.agreeToHostedService(SERVICE, 'own');
     expect(calls.map((call) => `${call.method} ${call.path}`)).toStrictEqual([
       `POST ${MASKING_ITEM_PATH}`,
       `POST ${HOSTED_CONSENT_PATH}`,
@@ -548,7 +567,78 @@ describe('each call, as it is made', () => {
       words: ['Zennor'],
       zones: [{ label: 'Home', latitude: 50.1915, longitude: -5.5678, radius: 400 }],
     });
-    expect(calls[1]?.options.body).toStrictEqual({ endpoint: SERVICE });
+    expect(calls[1]?.options.body).toStrictEqual({ endpoint: SERVICE, key: 'own' });
+  });
+
+  /** The answer of an instance older than #4250 to a consent naming its key. */
+  const OLDER_REFUSAL = {
+    status: 400,
+    body: {
+      error: {
+        code: 'validation_failed',
+        message: 'The request is not valid.',
+        fields: [{ field: 'key', problem: 'is not a field of this request' }],
+      },
+    },
+  };
+
+  it('asks an instance older than #4250 again without the key it does not know, as before it (#4250)', async () => {
+    const { calls, port } = scripted([
+      { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+      OLDER_REFUSAL,
+      { status: 200, body: HELD_BODY },
+    ]);
+    expect(await port.agreeToHostedService(SERVICE, 'shared')).toMatchObject({
+      kind: 'held',
+      settings: { consent: { origin: SERVICE } },
+    });
+    expect(calls.map((call) => call.options.body)).toStrictEqual([
+      expect.anything(),
+      { endpoint: SERVICE, key: 'shared' },
+      { endpoint: SERVICE },
+    ]);
+  });
+
+  it.each([
+    [
+      'names another field too',
+      {
+        ...OLDER_REFUSAL,
+        body: {
+          error: {
+            ...OLDER_REFUSAL.body.error,
+            fields: [
+              ...OLDER_REFUSAL.body.error.fields,
+              { field: 'endpoint', problem: 'must be an https: URL with no user name' },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      'says something else of the key',
+      {
+        ...OLDER_REFUSAL,
+        body: {
+          error: {
+            ...OLDER_REFUSAL.body.error,
+            fields: [{ field: 'key', problem: 'must be "own" or "shared"' }],
+          },
+        },
+      },
+    ],
+    ['names no field', { status: 400, body: null }],
+  ])('asks no instance again whose refusal %s (#4250)', async (_case, refusal) => {
+    const { calls, port } = scripted([
+      { status: 200, body: { digest: 'd', receivedAt: 1, unchanged: false } },
+      refusal,
+      { status: 200, body: HELD_BODY },
+    ]);
+    expect(await port.agreeToHostedService(SERVICE, 'own')).toStrictEqual({
+      kind: 'failed',
+      text: HOSTED_NOT_ACCEPTED,
+    });
+    expect(calls).toHaveLength(2);
   });
 
   it('records no consent when the instance did not take the masking item', async () => {
@@ -557,7 +647,7 @@ describe('each call, as it is made', () => {
       new InstanceUnreachableError('no-answer'),
     ]) {
       const { calls, port } = scripted([refusal, { status: 200, body: HELD_BODY }]);
-      expect(await port.agreeToHostedService(SERVICE)).toStrictEqual({
+      expect(await port.agreeToHostedService(SERVICE, 'own')).toStrictEqual({
         kind: 'failed',
         text: HOSTED_MASKING_NOT_SENT,
       });
@@ -685,7 +775,7 @@ describe('an instance is untrusted input', () => {
       const changes: [string, (port: HostedSettingsPort) => Promise<unknown>][] = [
         ['store', (port) => port.storeHostedKey(ANSWERS)],
         ['remove', (port) => port.removeHostedKey()],
-        ['agree', (port) => port.agreeToHostedService(SERVICE)],
+        ['agree', (port) => port.agreeToHostedService(SERVICE, 'own')],
         ['withdraw', (port) => port.withdrawHostedAgreement()],
       ];
       for (const [change, press] of changes) {

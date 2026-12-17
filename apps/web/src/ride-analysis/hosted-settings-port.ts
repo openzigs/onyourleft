@@ -62,6 +62,12 @@ export type HostedTestOutcome =
   | { readonly kind: 'tested'; readonly result: HostedTestResult; readonly reasoned: boolean }
   | { readonly kind: 'failed'; readonly text: string };
 
+/**
+ * Which key a consent is given to, as the rider was shown it (#4250): the
+ * instance's own key offered to them (`instance-shared`), or any other.
+ */
+export type HostedConsentKey = 'own' | 'shared';
+
 export interface HostedSettingsPort {
   /** Read what the instance holds. One sealed request; sends nothing to any service. */
   readHostedSettings(): Promise<HostedSettingsOutcome>;
@@ -74,11 +80,14 @@ export interface HostedSettingsPort {
   /** Remove the key the rider stored from their instance. */
   removeHostedKey(): Promise<HostedSettingsOutcome>;
   /**
-   * Record the rider's consent naming `endpoint`. ⚠️ The rider's masking list
-   * and privacy zones go to the instance FIRST: without them the instance
-   * sends a service nothing, and with a stale copy it would mask with one.
+   * Record the rider's consent naming `endpoint`, given to the `key` they were
+   * shown (#4250, `hosted-consent.ts` §`hostedConsentKeyOf`): the instance records nothing
+   * where it now holds the other kind, and answers its settings as they stand.
+   * ⚠️ The rider's masking list and privacy zones go to the instance FIRST:
+   * without them the instance sends a service nothing, and with a stale copy
+   * it would mask with one.
    */
-  agreeToHostedService(endpoint: string): Promise<HostedSettingsOutcome>;
+  agreeToHostedService(endpoint: string, key: HostedConsentKey): Promise<HostedSettingsOutcome>;
   /** Withdraw the rider's consent. */
   withdrawHostedAgreement(): Promise<HostedSettingsOutcome>;
   /** Have the instance send the service one test question carrying none of the rider's data. */

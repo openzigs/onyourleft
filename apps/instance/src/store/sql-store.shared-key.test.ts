@@ -19,9 +19,16 @@ import {
   createStoreHarness,
   registrationFixture,
   type StoreHarness,
+  writeHostedConsentRow,
 } from './testing/index.ts';
+import { hostedOriginOf } from '../analysis/hosted-key.ts';
 import { MASKING_ITEM_KEY } from '../analysis/masking-item.ts';
-import { MASKING_SYNC_KEY, type SealedHostedModelKey, type SqlStore } from './sql-store.ts';
+import {
+  hostedKeyOriginOf,
+  MASKING_SYNC_KEY,
+  type SealedHostedModelKey,
+  type SqlStore,
+} from './sql-store.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -51,7 +58,7 @@ async function world(): Promise<StoreHarness> {
     await store.putHostedModelKey(ATHLETE_A, sealed(`${OLD}/v1`));
     await store.putAthleteHostedKey(ATHLETE_C, sealed(`${OLD}/v1`, 7));
     for (const [index, athleteId] of [ATHLETE_A, ATHLETE_B, ATHLETE_C].entries()) {
-      await store.putHostedConsent({ athleteId, origin: OLD, recordedAt: 5 });
+      await store.putHostedConsent({ athleteId, origin: OLD, recordedAt: 5 }, false);
       await store.putSyncItem({
         athleteId,
         kind: 'masking',
@@ -131,7 +138,7 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
     const h = harness;
     await h.write(async (store) => {
       await store.registerAthlete(registrationFixture(ATHLETE_B));
-      await store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 });
+      await store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 }, false);
     });
     expect(
       await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`))),
@@ -148,7 +155,7 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
       for (const athlete of ATHLETES) await store.registerAthlete(registrationFixture(athlete));
       await store.putAthleteHostedKey(ATHLETE_C, sealed(`${NEW}/v1`, 7));
       for (const [index, athleteId] of ATHLETES.entries()) {
-        await store.putHostedConsent({ athleteId, origin: NEW, recordedAt: 5 });
+        await store.putHostedConsent({ athleteId, origin: NEW, recordedAt: 5 }, false);
         await store.putSyncItem({
           athleteId,
           kind: 'masking',
@@ -176,7 +183,7 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 8 }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 8 }, false),
     );
     await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`, 2)));
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
@@ -203,9 +210,13 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
   it('withdraws the former holder’s consent though it was given to the shared key (#3991, the Fable review of #3999)', async () => {
     harness = await world();
     const h = harness;
-    await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_A, origin: OLD, recordedAt: 9, shared: true }),
-    );
+    // As given (#4250): a row a raced write leaves, the store's decision never.
+    await writeHostedConsentRow(h.path, {
+      athleteId: ATHLETE_A,
+      origin: OLD,
+      recordedAt: 9,
+      shared: true,
+    });
     await h.write((store) => store.putHostedModelKey(ATHLETE_B, sealed(`${OLD}/v1`, 4)));
     expect(await consentOf(h, ATHLETE_A)).toBeUndefined();
     expect(await listHeld(h, ATHLETE_A)).toBe(false);
@@ -243,7 +254,7 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9 }, true),
     );
     expect(await h.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
       athleteId: ATHLETE_B,
@@ -260,10 +271,10 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9 }, true),
     );
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 10 }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 10 }, false),
     );
     expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
@@ -273,7 +284,7 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9 }, true),
     );
     expect(
       await h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v2`, 8))),
@@ -313,8 +324,8 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     const h = harness;
     const sharedOf = async (athleteId: string, origin: string, shareMode: boolean) => {
       await h.write((store) =>
-        // `shared` asked for is never taken: the rows decide.
-        store.putHostedConsent({ athleteId, origin, recordedAt: 9, shared: true }, shareMode),
+        // The rows decide whether it is the shared key’s.
+        store.putHostedConsent({ athleteId, origin, recordedAt: 9 }, shareMode),
       );
       return (await h.read((store) => store.getHostedConsent(athleteId)))?.shared === true;
     };
@@ -336,7 +347,7 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 9 }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 9 }, false),
     );
     expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
     expect(await consentOf(h, ATHLETE_B)).toBe(NEW);
@@ -345,7 +356,7 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     const none = harness;
     await none.write(async (store) => {
       await store.registerAthlete(registrationFixture(ATHLETE_B));
-      await store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 });
+      await store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 }, false);
     });
     expect(await none.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
     expect(await consentOf(none, ATHLETE_B)).toBe(OLD);
@@ -477,17 +488,17 @@ describe('a consent the shared key refuses, withdrawn as a status read found it 
     [
       'the rider recorded a consent at another time',
       (store: SqlStore) =>
-        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 6 }),
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 6 }, false),
     ],
     [
       'the rider recorded a consent to the shared key',
       (store: SqlStore) =>
-        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5, shared: true }),
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 }, true),
     ],
     [
       'the rider recorded a consent at another origin',
       (store: SqlStore) =>
-        store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 5 }),
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 5 }, false),
     ],
   ] as const)('keeps the consent and the list where %s since the read', async (_since, since) => {
     harness = await world();
@@ -517,7 +528,7 @@ describe('a rider’s own key at another origin (Q10, #4213)', () => {
     harness = await world();
     const h = harness;
     await h.write((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9 }, true),
     );
     // The list delete refused: nothing at all is written, so it ran in the put's own transaction.
     refuseMaskingDeletes(h);
@@ -554,5 +565,86 @@ describe('a rider’s own key at another origin (Q10, #4213)', () => {
       store.getSyncItem(ATHLETE_C, 'masking', MASKING_SYNC_KEY),
     );
     expect(tombstone?.deletedAt).toBe(moved.setAt);
+  });
+});
+
+describe('a consent for the key the app showed (#4250)', () => {
+  const put = (
+    h: StoreHarness,
+    athleteId: string,
+    shareMode: boolean,
+    kind: 'own' | 'shared' | undefined,
+  ) =>
+    h.write((store) =>
+      store.putHostedConsent({ athleteId, origin: OLD, recordedAt: 40 }, shareMode, kind),
+    );
+
+  it.each([
+    // B holds no key of their own and reads A's key in Share mode: the shared key.
+    ['a rider on the shared key, shown their own key’s', ATHLETE_B, true, 'own'],
+    // C holds a key of their own.
+    ['a rider with a key of their own, shown the shared key’s', ATHLETE_C, true, 'shared'],
+    // Share mode off: no consent is the shared key's.
+    ['a rider outside Share mode, shown the shared key’s', ATHLETE_B, false, 'shared'],
+  ] as const)(
+    'records nothing for %s words, and keeps what was there',
+    async (_case, athleteId, shareMode, kind) => {
+      harness = await world();
+      const h = harness;
+      const before = await h.read((store) => store.getHostedConsent(athleteId));
+      expect(await put(h, athleteId, shareMode, kind)).toEqual({ outcome: 'key-changed' });
+      expect(await h.read((store) => store.getHostedConsent(athleteId))).toEqual(before);
+      expect(await listHeld(h, athleteId)).toBe(true);
+    },
+  );
+
+  it.each([
+    ['the shared key’s words on the shared key', ATHLETE_B, true, 'shared', true],
+    ['their own key’s words on their own key', ATHLETE_C, true, 'own', false],
+    ['their own key’s words outside Share mode', ATHLETE_B, false, 'own', false],
+    ['no kind, as an app older than #4250 sends it', ATHLETE_B, true, undefined, true],
+  ] as const)(
+    'records a consent given to %s',
+    async (_case, athleteId, shareMode, kind, shared) => {
+      harness = await world();
+      const h = harness;
+      expect(await put(h, athleteId, shareMode, kind)).toEqual({ outcome: 'stored' });
+      expect(await h.read((store) => store.getHostedConsent(athleteId))).toEqual({
+        athleteId,
+        origin: OLD,
+        recordedAt: 40,
+        ...(shared ? { shared: true } : {}),
+      });
+    },
+  );
+});
+
+describe('the operator’s key’s origin, read as its use reads it (#4250)', () => {
+  it.each([
+    ['a user name', 'https://someone@models.example/v1'],
+    ['a password', 'https://someone:secret@models.example/v1'],
+    ['a query', 'https://models.example/v1?account=1'],
+    ['a fragment', 'https://models.example/v1#part'],
+  ])('decides no consent the shared key’s at a key URL with %s', async (_case, url) => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(url, 6)));
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 41 }, true),
+    );
+    expect((await h.read((store) => store.getHostedConsent(ATHLETE_B)))?.shared).toBeUndefined();
+  });
+
+  it.each([
+    'https://models.example/v1',
+    ' https://models.example:8443/v1 ',
+    'https://someone@models.example/v1',
+    'https://models.example/v1?q=1',
+    'https://models.example/v1#f',
+    'http://models.example/v1',
+    'not a url',
+    '',
+  ])('names the origin hosted-key.ts names for %j', (url) => {
+    expect(hostedKeyOriginOf(url)).toBe(hostedOriginOf(url));
   });
 });

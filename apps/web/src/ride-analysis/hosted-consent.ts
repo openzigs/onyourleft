@@ -59,6 +59,8 @@
  * address the rider typed.
  */
 
+import type { HostedConsentKey, HostedSettings } from './hosted-settings-port';
+
 /**
  * What masking cannot promise, in one sentence — in the consent below and at
  * the start of Settings' masked-words caveat (`athlete/MaskedWordsPanel.tsx`
@@ -320,7 +322,20 @@ export function hostedWithdrawLabel(agreed: string): string {
   return `Withdraw what I agreed to for ${agreed}`;
 }
 
+/** The kind of key `key` is, as a consent to it names it (#4250). */
+export function hostedConsentKeyOf(key: NonNullable<HostedSettings['key']>): HostedConsentKey {
+  return key.setBy === 'instance-shared' ? 'shared' : 'own';
+}
+
 export const HOSTED_AGREED = 'Your instance has recorded that you agree.';
+/**
+ * Said when the instance recorded no agreement because the key it holds now is
+ * not the kind this page showed (#4250): the rider's key removed or stored on
+ * another device, say. The page now shows the key the instance holds.
+ */
+export const HOSTED_KEY_CHANGED =
+  'The key on your instance changed since this page showed it, so your agreement was not ' +
+  'recorded. Read the agreement again, as it now stands, before you agree.';
 export const HOSTED_WITHDRAWN =
   'Your instance has withdrawn your agreement. No ride is sent to the service.';
 
