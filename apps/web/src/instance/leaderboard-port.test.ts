@@ -743,6 +743,38 @@ describe('publishing a segment the instance holds already (#4448)', () => {
     expect(await bea.boards.publish(beas)).toBe('published');
     expect(await bea.boards.standing(beas)).toEqual({ kind: 'published', segmentId, yours: false });
   });
+
+  it('reads an instance from before #4448, which sends no `visible`, as before: published, and still recorded to withdraw', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+    expect(await bea.boards.publish(segment)).toBe('published');
+    // Published again: an instance from before #4448 answers "already here"
+    // with no `visible` at all.
+    const older = w.answeringAs(
+      '/v1/segments',
+      () => Response.json({ segmentId, createdAt: NOW, published: false }),
+      { sealed: true },
+    );
+    const port = createLeaderboardPort({
+      storage: bea.storage,
+      loadedFrom: LOADED_LOCALLY,
+      signingKey: () => ensureDeviceSigningKey(bea.store(), LOCAL_ATHLETE, { now: () => NOW }),
+      send: async (url, init) => older(new Request(url, init)),
+      now: () => NOW * 1000,
+      store: bea.store,
+      athleteId: LOCAL_ATHLETE,
+    });
+    expect(await port.publish(segment)).toBe('published');
+    // Read back as her app reads it: still hers, still on record to withdraw.
+    expect(await bea.boards.standing(segment)).toEqual({
+      kind: 'published',
+      segmentId,
+      yours: true,
+    });
+    expect(heldRecord(bea)).toContain(segmentId);
+  });
 });
 
 describe('withdrawing by the rider’s own list of shared efforts (#4473)', () => {

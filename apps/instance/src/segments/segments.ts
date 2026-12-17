@@ -364,7 +364,9 @@ export function createSegments(options: SegmentsOptions): Segments {
       // #4448: and whether they may — a segment from a rider the choke point
       // hides is `not_found` to them, so the answer says so rather than
       // leaving their app to say it was published. It names nobody: the read
-      // that follows would tell them as much.
+      // that follows would tell them as much. `visible` is false too when its
+      // publisher withdraws it between that insert and this read: gone, it is
+      // `not_found` to this caller as well, so the read that follows agrees.
       const held = await store.getPublishedSegment(caller.athleteId, segmentId);
       return {
         ok: true,
