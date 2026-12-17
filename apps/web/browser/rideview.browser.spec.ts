@@ -2567,7 +2567,7 @@ async function graphOnTheRideScreen(page: Page) {
         title: boxOf(caption.querySelector(':scope > span') ?? caption),
         readings: (() => {
           const readings = caption.querySelector('.oyl-workout-graph__readings');
-          const parts = [...caption.querySelectorAll('.oyl-workout-graph__reading--lead')];
+          const parts = [...caption.querySelectorAll('.oyl-workout-graph__reading')];
           const first = parts[0];
           return readings === null || first === undefined
             ? undefined

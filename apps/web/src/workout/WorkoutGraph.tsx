@@ -157,8 +157,11 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
       {label.parts === undefined ? (
         <span className="oyl-workout-graph__reading">{label.reading}</span>
       ) : (
-        // #3661: the live numbers apart, at the `lead` size. The separator is
-        // in the text and not drawn, so the caption reads as it always did.
+        // #3661: the live numbers apart, at the `lead` size and in the metric
+        // type (ADR 0063 D-5) — unless the caption says more than the two
+        // numbers (`qualified`), which keeps the caption's own size and face.
+        // The separator is in the text and not drawn, so the caption reads as
+        // it always did.
         <span
           className="oyl-workout-graph__readings"
           data-oyl-qualified={label.qualified === true ? '' : undefined}
@@ -166,7 +169,13 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
           {label.parts.map((part, index) => (
             <Fragment key={part}>
               {index === 0 ? null : <span className="oyl-workout-graph__separator"> · </span>}
-              <span className="oyl-workout-graph__reading oyl-workout-graph__reading--lead">
+              <span
+                className={
+                  label.qualified === true
+                    ? 'oyl-workout-graph__reading'
+                    : 'oyl-workout-graph__reading oyl-workout-graph__reading--lead'
+                }
+              >
                 {part}
               </span>
             </Fragment>

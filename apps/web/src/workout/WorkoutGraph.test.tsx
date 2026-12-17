@@ -257,7 +257,14 @@ describe('the running workout’s graph — #1307', () => {
         '[data-oyl-lane="trace"] .oyl-workout-graph__readings',
       );
     expect(readings(input())?.hasAttribute('data-oyl-qualified')).toBe(false);
-    expect(readings(input({ status: 'paused' }))?.getAttribute('data-oyl-qualified')).toBe('');
+    expect(readings(input())?.querySelectorAll('.oyl-workout-graph__reading--lead')).toHaveLength(
+      2,
+    );
+    const paused = readings(input({ status: 'paused' }));
+    expect(paused?.getAttribute('data-oyl-qualified')).toBe('');
+    // Its parts are readings, and not in the lead size or the metric type.
+    expect(paused?.querySelectorAll('.oyl-workout-graph__reading')).toHaveLength(2);
+    expect(paused?.querySelectorAll('.oyl-workout-graph__reading--lead')).toHaveLength(0);
   });
 
   it('draws the newest reading as a dot over its casing, the casing first — #3661', () => {
