@@ -381,7 +381,8 @@ The listener closes a connection from Caddy's addresses unread, and believes no 
 It also reads a connection only from the host's own end of the compose network (`172.30.90.1` and
 `fd6f:796c:7670::1`, `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), which is where the SSH forward arrives from,
 so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
-the subnet, change the gateways and that variable with it.
+the subnet, change the gateways and that variable with it, and deploy that change with the stack down
+(section 6.2, "A tag that changes the compose network").
 
 ### 5.4 Prove it: `smoke.sh`
 
@@ -845,6 +846,30 @@ again` only when every one of those passed, and a `FAIL` line otherwise. On a st
 with nothing in `.env` changed, none of them restarts anything. Running a deploy again after a dropped connection, or after a failed
 last step, is therefore safe.
 
+**A tag that changes the compose network is a one-time full restart**
+([#4278](https://github.com/openzigs/onyourleft/issues/4278)). Compose labels the network it made with
+a hash of the `networks:` block, and when a tag's `compose.yaml` changes that block (a subnet, a
+gateway, `enable_ipv6`) it must remove the network and make it again, which means every container on
+it, Caddy too. Step 4 starts only the instance, while Caddy, the backup service and Alloy are still on
+the old network. With a recent Compose the network then cannot be removed: the instance is stopped,
+step 4 fails with `FAIL ready`, and the deploy rolls back by itself. With another Compose version it
+may instead recreate every container on the network, so riders get no answer from Caddy through the
+migration and the ready wait, not only for a reload. A `--rollback` across the same change does the
+same. Deploy such a tag with the stack down, when the rooms list is empty and at a quiet hour, in
+`apps/instance/deploy/vps/`:
+
+```bash
+sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down   # never -v
+sudo -g docker bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
+```
+
+`down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
+rooms list yourself first. The deploy still takes its pre-deploy snapshot and brings everything up
+again in steps 4 and 5. The fixed gateways added on 2026-12-10
+([#4151](https://github.com/openzigs/onyourleft/pull/4151)) are such a change: a stack brought up by
+hand from a commit before them meets it on its first deploy. Changing the subnet (section 5.3) is
+another.
+
 Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.deployed.lock` beside
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
@@ -876,6 +901,10 @@ It checks the previous commit out with the same checks as a deploy (section 6.2,
 them fails, nothing has been stopped, but the clone is left on the previous commit, not on the one
 that is running. A `FAIL` from the tree proof means the clone cannot be trusted: clone the repository
 again before the next deploy.
+
+A rollback to a tag whose `networks:` block differs from the running one's meets the same network
+change as a deploy: bring the stack down first, as section 6.2 says for a tag that changes the compose
+network.
 
 The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
 no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
