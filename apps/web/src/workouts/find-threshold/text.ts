@@ -88,8 +88,8 @@ export const TWENTY_MINUTE_OTHER_NOTE =
 
 /** The note on the 20-minute test when it cannot be offered. */
 export const TWENTY_MINUTE_NOT_OFFERED_NOTE =
-  'The 20-minute test needs the trainer to hold no target during the effort. This app cannot ' +
-  'do that yet, so it is not offered.';
+  'The 20-minute test needs the trainer to hold no target during the effort, and the trainer ' +
+  'paired now cannot be asked to do that, so it is not offered.';
 
 /** The suggestion's one primary: to the *Before you start* step for the suggested test (#3684). */
 export const NEXT_BEFORE_YOU_START = 'Next: before you start';

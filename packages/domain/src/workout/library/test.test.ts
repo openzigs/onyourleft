@@ -18,7 +18,11 @@ import {
   RAMP_TEST,
   rampInWatts,
   THRESHOLD_TESTS,
+  TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT,
   TWENTY_MINUTE_TEST,
+  TWENTY_MINUTE_TEST_SELF_PACED,
+  twentyMinuteTest,
+  type ThresholdTest,
 } from './test';
 
 /** The `invalid-choice` refusal a tailoring throws, or a failure. */
@@ -134,6 +138,77 @@ describe('the 20-minute test', () => {
     expect(TWENTY_MINUTE_TEST.template.mainSet.blocks).toEqual([
       expect.objectContaining({ kind: 'free-ride', seconds: 1200 }),
     ]);
+  });
+});
+
+/** Every block of a test, in the order it is ridden, as `kind seconds label`. */
+const shape = (test: ThresholdTest): readonly string[] =>
+  tailorWorkout(test.template, {}).blocks.map(
+    (block) =>
+      `${block.kind} ${String(block.kind === 'intervals' ? block.repeats * (block.hardSeconds + block.easySeconds) : block.seconds)} ${block.label ?? ''}`,
+  );
+
+describe('the 20-minute test, self-paced on the trainer — #3686', () => {
+  it('puts five hard minutes and ten easy ones before the twenty, and cools down free', () => {
+    expect(shape(TWENTY_MINUTE_TEST)).toEqual([
+      'ramp 600 Warm-up',
+      'intervals 360 Openers',
+      'steady 300 Easy',
+      'free-ride 300 Five minutes hard',
+      'steady 600 Easy',
+      'free-ride 1200 Twenty minutes, as hard as you can',
+      'free-ride 600 Cool-down, at your own pace',
+    ]);
+    expect(TWENTY_MINUTE_TEST.template.warmUp[4]).toMatchObject({ kind: 'steady', target: 0.5 });
+  });
+
+  it('is 3 960 s, 66 minutes, in both variants', () => {
+    for (const test of [TWENTY_MINUTE_TEST, TWENTY_MINUTE_TEST_SELF_PACED]) {
+      expect(expandWorkout(tailorWorkout(test.template, {})).totalSeconds).toBe(3960);
+    }
+  });
+
+  it('rides the openers as one free ride from a starting point, and nothing else differs', () => {
+    expect(TWENTY_MINUTE_TEST_SELF_PACED.template.warmUp[1]).toEqual({
+      kind: 'free-ride',
+      seconds: 360,
+      label: 'Three fast spins, at your own effort',
+    });
+    const [erg, selfPaced] = [TWENTY_MINUTE_TEST, TWENTY_MINUTE_TEST_SELF_PACED].map(shape);
+    expect(selfPaced?.filter((_, index) => index !== 1)).toEqual(
+      erg?.filter((_, index) => index !== 1),
+    );
+  });
+
+  it('has the same number of warm-up, main-set and cool-down blocks in each variant', () => {
+    const counts = (test: ThresholdTest): readonly number[] => [
+      test.template.warmUp.length,
+      test.template.mainSet.blocks.length,
+      test.template.coolDown.length,
+    ];
+    expect(counts(TWENTY_MINUTE_TEST_SELF_PACED)).toEqual(counts(TWENTY_MINUTE_TEST));
+    expect(counts(TWENTY_MINUTE_TEST)).toEqual([5, 1, 1]);
+  });
+
+  it('writes no ERG target above 0.65 in the self-paced variant, anywhere', () => {
+    const timeline = expandWorkout(tailorWorkout(TWENTY_MINUTE_TEST_SELF_PACED.template, {}));
+    for (const segment of timeline.segments) {
+      expect(segment.from ?? 0).toBeLessThanOrEqual(TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT);
+      expect(segment.to ?? 0).toBeLessThanOrEqual(TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT);
+    }
+    // The control: the ERG openers do ask more.
+    const erg = expandWorkout(tailorWorkout(TWENTY_MINUTE_TEST.template, {}));
+    expect(Math.max(...erg.segments.map((segment) => segment.from ?? 0))).toBe(1.05);
+  });
+
+  it('keeps one id and one kind, and TWENTY_MINUTE_TEST is the ERG-openers variant', () => {
+    expect(TWENTY_MINUTE_TEST_SELF_PACED.template.id).toBe('twenty-minute-test');
+    expect(TWENTY_MINUTE_TEST_SELF_PACED.kind).toBe('twenty-minute');
+    expect(twentyMinuteTest({ openers: 'erg' })).toEqual(TWENTY_MINUTE_TEST);
+    expect(TWENTY_MINUTE_TEST.template.summary).toBe(
+      'A warm-up with five hard minutes in it, then twenty minutes as hard as you can hold them ' +
+        'at your own pace; your threshold estimate is 95 % of that average.',
+    );
   });
 });
 

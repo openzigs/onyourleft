@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Answers } from './answers';
-import { recommend } from './recommend';
+import { recommend, selfPacedRideable } from './recommend';
 import {
   PACED_CHOICES,
   RAMP_OTHER_NOTE,
@@ -85,5 +85,14 @@ describe('recommend — #3683', () => {
   it.each(missing)('is undefined with an answer missing: %o', (answers) => {
     expect(recommend(answers, { selfPacedRideable: true })).toBeUndefined();
     expect(recommend(answers, { selfPacedRideable: false })).toBeUndefined();
+  });
+});
+
+describe('whether the 20-minute test can be ridden on the trainer — #3686', () => {
+  it('is false only where a trainer this app can control cannot take a flat road', () => {
+    expect(selfPacedRideable({ controllable: true, canSimulate: false })).toBe(false);
+    expect(selfPacedRideable({ controllable: true, canSimulate: true })).toBe(true);
+    // None paired: not known yet, and the Ride screen asks again once one is.
+    expect(selfPacedRideable({ controllable: false, canSimulate: false })).toBe(true);
   });
 });

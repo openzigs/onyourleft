@@ -517,6 +517,9 @@ export function RideAnnouncer({
   const testStage = workout?.test?.stage;
   const effortEndsAt = workout?.test?.effort?.endsAt;
   const coolDownStartsAt = workout?.test?.coolDownStartsAt;
+  // #3686: what the trainer does through a free ride, said at each change of mode.
+  const flatRoad = trainer.canSimulate;
+  const ergOff = workout?.ergSwitch === 'off';
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
@@ -711,6 +714,7 @@ export function RideAnnouncer({
               effort: effortEndsAt === undefined ? undefined : { endsAt: effortEndsAt },
               coolDownStartsAt,
             },
+        { flatRoad, ergOff },
       );
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
@@ -741,6 +745,8 @@ export function RideAnnouncer({
     testStage,
     effortEndsAt,
     coolDownStartsAt,
+    flatRoad,
+    ergOff,
     status,
     holdText,
     waitingPlan,

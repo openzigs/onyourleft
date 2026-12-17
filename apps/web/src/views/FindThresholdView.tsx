@@ -33,7 +33,7 @@ import {
   type Answers,
 } from '../workouts/find-threshold/answers';
 import { aboutMinutes } from '../workouts/find-threshold/before-you-start';
-import { recommend, type Context } from '../workouts/find-threshold/recommend';
+import { recommend, selfPacedRideable, type Context } from '../workouts/find-threshold/recommend';
 import {
   CHOOSE_OTHER,
   HISTORY_HEADING,
@@ -117,18 +117,24 @@ export interface FindThresholdViewProps {
   /** Seconds since the epoch, for the six weeks of rides. `Date.now()` when absent. */
   readonly now?: (() => number) | undefined;
   /**
-   * Whether the 20-minute test can be ridden self-paced. {@link NOT_YET}
-   * when absent, which is every caller until #3686; a test hands in the
-   * answer #3686 will give, to draw the screen as it will be then.
+   * Whether the 20-minute test can be ridden self-paced. When absent, read
+   * from {@link trainer} (#3686); a test hands in the answer directly.
    */
   readonly context?: Context | undefined;
+  /**
+   * The ride controller's trainer, whose simulation support decides whether
+   * the 20-minute test is offered — #3686, `selfPacedRideable`. Absent where
+   * this platform has no ride controller: then {@link NOT_YET}.
+   */
+  readonly trainer?: Parameters<typeof selfPacedRideable>[0] | undefined;
   /** The tests' templates, for the step's times; the real ones when absent. A test hands in a double. */
   readonly templates?: BeforeYouStartProps['templates'];
 }
 
 /**
- * Whether the 20-minute test can be ridden with no target during its effort.
- * `false` until #3686 makes it so, and then the paired trainer's answer.
+ * Whether the 20-minute test can be ridden with no target during its effort,
+ * where there is no trainer to ask: a platform with no ride controller
+ * cannot ride it at all. With one, the paired trainer's answer (#3686).
  */
 const NOT_YET: Context = { selfPacedRideable: false };
 
@@ -154,9 +160,12 @@ export function FindThresholdView({
   analysis,
   query,
   now,
-  context = NOT_YET,
+  context: given,
+  trainer,
   templates,
 }: FindThresholdViewProps): JSX.Element {
+  const context: Context =
+    given ?? (trainer === undefined ? NOT_YET : { selfPacedRideable: selfPacedRideable(trainer) });
   const answers = useMemo(() => answersFromQuery(query), [query]);
   // #3771's review: whether the rider pressed the `riding` answer here, read
   // from the history entry this screen made — never from the address, which

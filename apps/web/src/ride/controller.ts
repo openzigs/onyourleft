@@ -225,6 +225,7 @@ import {
   estimateOfSavedTest,
   testFactOf,
   thresholdTestOf,
+  thresholdTestRidden,
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
 import type { HoldOff, WorkoutHold } from '../workout/hold-text';
@@ -4921,7 +4922,8 @@ export function createRideController(options: RideControllerOptions): RideContro
    * written or early.
    */
   const testOf = (current: WorkoutInProgress): RideTestSnapshot | undefined => {
-    const test = thresholdTestOf(current.record.id);
+    // #3686: the variant ridden, whose blocks the cool-down is counted in.
+    const test = thresholdTestRidden(current.record.id, current.against);
     const state = current.session.state();
     if (test === undefined || state.test === undefined) {
       return undefined;
@@ -6306,14 +6308,16 @@ export function createRideController(options: RideControllerOptions): RideContro
       }
       // #3677: a threshold test is ridden from its start, or not at all — a
       // test begun part way in is not the test its estimate assumes.
-      const test = thresholdTestOf(record.id);
+      // #3686: as it is ridden — the 20-minute test from a starting point is
+      // its self-paced variant, and the test player rides that one's blocks.
+      const against = choices?.against ?? 'own';
+      const test = thresholdTestRidden(record.id, against);
       if (test !== undefined && startAt !== 0) {
         return false;
       }
       // #3677: and with no heart-rate hold, and so no re-plan (which needs one).
       // #3682: nor any workout ridden from a starting point, which counts as
       // an assumed threshold (ADR 0048 H1, D-3).
-      const against = choices?.against ?? 'own';
       const holdContext = test === undefined && against === 'own' ? heartRateHold : undefined;
       endWorkoutSession('replace');
       // #2348: the last workout's "eased off and released" is about to stop being true.

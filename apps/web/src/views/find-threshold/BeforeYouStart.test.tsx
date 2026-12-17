@@ -375,7 +375,7 @@ describe('the 20-minute test’s step, once it can be ridden (#3686)', () => {
     await settle();
     expect(step()?.querySelector('h2')?.textContent).toBe('Before you start: 20-minute test');
     expect(document.querySelector('[data-oyl-time]')?.textContent).toBe(
-      'About 50 minutes: a warm-up with 3 hard minutes in it, 20 minutes at your own pace, then a cool-down.',
+      'About 65 minutes: a warm-up with 8 hard minutes in it, 20 minutes at your own pace, then a cool-down.',
     );
     expect(step()?.textContent).toContain('During the 20 minutes it holds no target');
     // No store, so no threshold: the answer's own starting point.
