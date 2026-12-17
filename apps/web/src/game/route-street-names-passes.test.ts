@@ -44,9 +44,12 @@ import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { NEARBY_STREET_LIFT_METRES } from './nearby-streets';
 import {
+  type DrawnRoad,
   NO_STREET_NAMES,
   routeNameLayout,
   STREET_NAME_LIFT_METRES,
+  STREET_NAME_PASS_SLACK_METRES,
+  STREET_NAME_REFRESH_METRES,
   STREET_NAME_VIEW_METRES,
   type RouteNameLayout,
   streetNamesInView,
@@ -140,13 +143,12 @@ const TURN = PROFILE.totalDistance / 2;
  * its own just after the route joins it (`route-street-names.ts`), on both
  * passes, so one is in view along the whole ride.
  *
- * ⚠️ **120, and not much less**: it keeps the way out's last label more than
- * a name's view (`STREET_NAME_VIEW_METRES`, 160 m) from the turnaround. At
- * 114 its last label is 118 m short of the turn, and from just past the turn
- * it is drawn 2.4 m under the way back's road: the pass check's slack does
- * not tell the two passes apart round a one-point turnaround (#3374).
+ * #3374: at 114 the way out's last label is 114 m short of the turn, and
+ * from just past the turn it was drawn under the way back's road, there in
+ * its stead. 120 m streets kept it out of view there and hid that; it is
+ * not drawn now (`street-names.ts` §`underAnotherPass`), so 114 is held.
  */
-const STREET_METRES = 120;
+const STREET_METRES = 114;
 
 function labelsOf(profile: RouteProfile): StreetNameLabel[] {
   const road = drawnRoadPoints(profile, ORIGIN);
@@ -171,19 +173,33 @@ function labelsOf(profile: RouteProfile): StreetNameLabel[] {
 const LABELS = labelsOf(PROFILE);
 
 /**
- * Where the way out runs in to the turnaround with no letter of its own pass
- * on the road drawn, route metres: from {@link VIEW_BEHIND_METRES} past the
- * far end of its last label to the turn. No label is laid within
- * `ROUTE_STREET_NAME_TURN_CLEAR_METRES` of a turn, and behind the rider the
- * road is drawn only so far. A piece wholly in it still sees a letter (the
- * last label, behind it), but none it can hold to the road.
+ * Whether a rider `distance` along the route has a label of its own pass in
+ * view with its middle on the road drawn — the frames that must hold a letter
+ * to the road (#3365). The rest are where no label is in view of that pass:
+ * a label is not laid within `ROUTE_STREET_NAME_TURN_CLEAR_METRES` of a turn
+ * nor on a bend, one round a bend is further along the route than its
+ * straight gap and `STREET_NAME_PASS_SLACK_METRES` allow, and behind the
+ * rider the road is drawn only {@link VIEW_BEHIND_METRES}. #3374: there the label behind the rider is
+ * under another pass's road, drawn in its stead, and is not drawn at all.
+ * Its view is read where the names were last chosen
+ * (`STREET_NAME_REFRESH_METRES`).
  */
-const RUN_IN_FROM =
-  Math.max(
-    ...LABELS.filter((label) => (label.along as number) < TURN).map(
-      (label) => (label.along as number) + layoutOf(label.text).extent / 2,
-    ),
-  ) + VIEW_BEHIND_METRES;
+function ownLabelOnRoad(distance: number): boolean {
+  const chosenAt = Math.floor(distance / STREET_NAME_REFRESH_METRES) * STREET_NAME_REFRESH_METRES;
+  const rider = drawnRoadFrame(PROFILE, ORIGIN, chosenAt);
+  if (rider === undefined) return false;
+  const outward = distance < TURN;
+  return LABELS.some((label) => {
+    const along = label.along as number;
+    const straight = Math.hypot(label.x - rider.x, label.z - rider.z);
+    return (
+      along < TURN === outward &&
+      along >= distance - VIEW_BEHIND_METRES &&
+      straight <= STREET_NAME_VIEW_METRES &&
+      Math.abs(along - chosenAt) <= straight + STREET_NAME_PASS_SLACK_METRES
+    );
+  });
+}
 
 /** 36 km/h at 60 frames a second: metres a frame. */
 const FRAME_METRES = 10 / 60;
@@ -234,15 +250,21 @@ describe('a real-shaped out-and-back: every letter drawn at its painted size, on
     expect(LABELS.some((label) => (label.along as number) > TURN)).toBe(true);
   });
 
-  it('leaves only a short run-in to the turnaround with no letter to hold to the road — #3365', () => {
-    // The pieces wholly in it are let off holding a letter to the road. It is
-    // shorter than the distance a name is seen from (121 m today), so a
-    // fixture that names less of the ride cannot widen it unnoticed.
-    expect(RUN_IN_FROM).toBeLessThan(TURN);
-    expect(TURN - RUN_IN_FROM).toBeLessThan(STREET_NAME_VIEW_METRES);
+  const pieces = Array.from({ length: PIECES }, (_, piece) => piece);
+
+  /** The pieces no frame of which has a label of its own pass on the road drawn, @see ownLabelOnRoad. */
+  const letOff = pieces.filter((piece) => {
+    const [first, end] = framesOf(piece);
+    for (let at = first; at < end; at += 1) if (ownLabelOnRoad(at * FRAME_METRES)) return false;
+    return true;
   });
 
-  const pieces = Array.from({ length: PIECES }, (_, piece) => piece);
+  it('lets only a few short stretches off holding a letter to the road — #3365', () => {
+    // Fewer pieces than a name's view, so a fixture that names less of the
+    // ride cannot let more of it off unnoticed: 6 at 114 m streets.
+    expect(letOff.length).toBeGreaterThan(0);
+    expect(letOff.length * (PROFILE.totalDistance / PIECES)).toBeLessThan(STREET_NAME_VIEW_METRES);
+  });
 
   it('cuts the ride so that every frame of it is drawn, once', () => {
     const drawn = pieces.flatMap((piece) => {
@@ -323,10 +345,9 @@ describe('a real-shaped out-and-back: every letter drawn at its painted size, on
       }
     }
     // #3365: a piece with no letter in view, or none held to the road, asserted nothing above.
+    if (letOff.includes(piece)) return;
     expect(seen, `piece ${String(piece)} was handed no letter`).toBeGreaterThan(0);
-    const inRunIn = first * FRAME_METRES >= RUN_IN_FROM && (end - 1) * FRAME_METRES < TURN;
-    if (!inRunIn)
-      expect(held, `piece ${String(piece)} held no letter to the road`).toBeGreaterThan(0);
+    expect(held, `piece ${String(piece)} held no letter to the road`).toBeGreaterThan(0);
   });
 });
 
@@ -426,5 +447,78 @@ describe('a loop’s label just past the line is on the rider’s pass coming up
       streetNames: [label],
     }).streetNames;
     expect(view?.labels.map((each) => each.key)).toStrictEqual(['route:0']);
+  });
+});
+
+describe('a route label under another pass’s road, drawn there in its stead, is not drawn — #3374', () => {
+  // A way out north along x = 0 to a turn at 200 m, and a way back beside it
+  // a lane over: the label is the way out's, 100 m along, and its place is
+  // the way back's at 300 m.
+  const label: StreetNameLabel = {
+    key: 'route:0',
+    text: 'Testo',
+    x: 0,
+    z: 100,
+    alongX: 0,
+    alongZ: 1,
+    along: 100,
+  };
+  const flat = (): number => 0;
+  const gap = (from: number, to: number): number => Math.abs(to - from);
+  /** The road drawn from 40 to 360 m along, every 10 m; `back` whether the way back's is drawn, else the way out's. */
+  function drawnRoad(back: boolean): DrawnRoad {
+    const centre: { x: number; z: number; along: number }[] = [];
+    for (let along = 40; along <= 360; along += 10) {
+      centre.push({
+        x: along <= 200 ? 0 : LANE_METRES,
+        z: along <= 200 ? along : 400 - along,
+        along,
+      });
+    }
+    // The pass not drawn is the one further from where the camera looks (`terrain.ts` §`retracedRows`).
+    const retraced = Uint8Array.from(centre, (point) => (point.along > 200 === back ? 0 : 1));
+    return { centre, retraced };
+  }
+
+  it('is drawn while its own pass is the road drawn there', () => {
+    const view = streetNamesInView([{ ...label, key: 'route:10' }], { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn: drawnRoad(false),
+    });
+    expect(view.labels.map((each) => each.key)).toStrictEqual(['route:10']);
+  });
+
+  it('is not drawn while the other pass is the road drawn there', () => {
+    const view = streetNamesInView([{ ...label, key: 'route:11' }], { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn: drawnRoad(true),
+    });
+    expect(view).toBe(NO_STREET_NAMES);
+  });
+
+  it('is dropped when the road drawn there changes pass between two choices', () => {
+    const labels = [{ ...label, key: 'route:12' }];
+    const before = streetNamesInView(labels, { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn: drawnRoad(false),
+    });
+    expect(before.labels).toHaveLength(1);
+    // A metre on, inside the same refresh, the camera's target has rounded the turn.
+    const after = streetNamesInView(labels, { x: 0, z: 61 }, 61, flat, {
+      heightAt: flat,
+      gap,
+      drawn: drawnRoad(true),
+    });
+    expect(after).toBe(NO_STREET_NAMES);
+    // …and while the same pass is drawn, the choice is the same object, so the mesh is not rebuilt.
+    const still = streetNamesInView(labels, { x: 0, z: 62 }, 62, flat, {
+      heightAt: flat,
+      gap,
+      drawn: drawnRoad(true),
+    });
+    expect(still).toBe(after);
   });
 });
