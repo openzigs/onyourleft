@@ -270,14 +270,16 @@ describe('what the rate limits hold, and for how long — #892 review', () => {
     expect((await w.identity.requestEmailRecovery('rider@example.org', '203.0.113.9')).ok).toBe(
       true,
     );
-    expect(w.identity.heldRateLimitKeys()).toBe(2);
+    // The internet address's minute, and two hour-long keys (#4201): the
+    // email address, and the internet address's ask of it.
+    expect(w.identity.heldRateLimitKeys()).toBe(3);
     w.clock.ms = (Math.floor(w.clock.ms / 60_000) + 1) * 60_000;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
     const hourEnd = (Math.floor(w.clock.ms / 3_600_000) + 1) * 3_600_000;
     w.clock.ms = hourEnd - 1;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
     w.clock.ms = hourEnd;
     w.identity.sweepRateLimits();
     expect(w.identity.heldRateLimitKeys()).toBe(0);

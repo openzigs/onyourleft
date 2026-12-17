@@ -213,7 +213,27 @@ export interface IdentityLimits {
   /** How many times a display name may change in {@link renameWindowSeconds}. */
   readonly renamesPerWindow: number;
   readonly renameWindowSeconds: number;
+  /**
+   * Mails asked for by one email address — a recovery code by
+   * `POST /v1/auth/recover/email`, or a billing code by `POST /v1/billing/mail`
+   * by address or by username, each kind counted apart — from every client
+   * address together (#4201). Larger than {@link emailRecoveryPerRequester},
+   * and counted only for a request under that one, so spending it takes more
+   * than one client address. ⚠️ It raises the cost of shutting the rider out
+   * for an hour and does not close it: enough client addresses still spend
+   * it. Over it the answer is `rate_limited`, the same whether or not the
+   * address or name is held.
+   */
   readonly emailRecoveryPerAddress: RateLimit;
+  /**
+   * The same mails asked for by one email address (or, for billing, one
+   * username) from one client address (#4201): what one requester may ask
+   * for one account. Over it the answer is `rate_limited`, the same whether
+   * or not the address or name is held, and nothing is counted against
+   * {@link emailRecoveryPerAddress}, so a stranger who knows the address
+   * spends this allowance and not the rider's.
+   */
+  readonly emailRecoveryPerRequester: RateLimit;
   /** New accounts per client address (#775). */
   readonly registrationPerAddress: RateLimit;
   /**
@@ -386,7 +406,10 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   challengePerAddress: { limit: 60, windowMs: 60_000 },
   renamesPerWindow: 3,
   renameWindowSeconds: 24 * 60 * 60,
-  emailRecoveryPerAddress: { limit: 3, windowMs: 60 * 60_000 },
+  // Chosen (#4201, maintainer decision 2026-12-17): two requesters' worth.
+  emailRecoveryPerAddress: { limit: 6, windowMs: 60 * 60_000 },
+  // Chosen: what one address allowed every requester before #4201.
+  emailRecoveryPerRequester: { limit: 3, windowMs: 60 * 60_000 },
   registrationPerAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationRequestsPerAthlete: { limit: 5, windowMs: 60 * 60_000 },
   // Chosen: a rider gives an address once, and again for a typo; three a day
@@ -1264,6 +1287,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   const perKey = rateLimiters.make(limits.challengePerKey);
   const perAddress = rateLimiters.make(limits.challengePerAddress);
   const emailPerAddress = rateLimiters.make(limits.emailRecoveryPerAddress);
+  const emailPerRequester = rateLimiters.make(limits.emailRecoveryPerRequester);
   const confirmationRequests = rateLimiters.make(limits.confirmationRequestsPerAthlete);
   const confirmationRequestsToday = rateLimiters.make({
     limit: limits.confirmationRequestsPerAthletePerDay,
@@ -2208,8 +2232,18 @@ export function createIdentity(options: IdentityOptions): Identity {
       const given = addressOf(address, 'address');
       if (!given.ok) return Promise.resolve(given);
       const normalised = given.value;
-      const clientAllowed = perAddress.allow(clientKey(client));
-      if (!emailPerAddress.allow(normalised) || !clientAllowed) {
+      const requester = clientKey(client);
+      const clientAllowed = perAddress.allow(requester);
+      // #4201, as #4190 for a name: the requester's own allowance for this
+      // address first, and the address's only for a request under it, so a
+      // refused request spends nothing of what the rider asking from
+      // elsewhere has left. A newline is in no address, so no key can meet
+      // another's.
+      if (
+        !clientAllowed ||
+        !emailPerRequester.allow(`${requester}\n${normalised}`) ||
+        !emailPerAddress.allow(normalised)
+      ) {
         return Promise.resolve(refuse('rate_limited'));
       }
       // The same answer, in the same time, whether or not the address is
@@ -2303,10 +2337,16 @@ export function createIdentity(options: IdentityOptions): Identity {
         ? addressOf(request.address, 'address')
         : usernameOf(request.username);
       if (!given.ok) return Promise.resolve(given);
-      const clientAllowed = perAddress.allow(clientKey(client));
-      // Its own share of the per-address limit: a newline is in no address
-      // and no username, so the keys cannot meet a recovery's.
-      if (!emailPerAddress.allow(`billing\n${given.value}`) || !clientAllowed) {
+      const requester = clientKey(client);
+      const clientAllowed = perAddress.allow(requester);
+      // Its own share of each limit: a newline is in no address and no
+      // username, so the keys cannot meet a recovery's. Per requester first
+      // and the account's only under it (#4201), as for a recovery.
+      if (
+        !clientAllowed ||
+        !emailPerRequester.allow(`billing\n${requester}\n${given.value}`) ||
+        !emailPerAddress.allow(`billing\n${given.value}`)
+      ) {
         return Promise.resolve(refuse('rate_limited'));
       }
       mailQueue.enqueue(async () => {

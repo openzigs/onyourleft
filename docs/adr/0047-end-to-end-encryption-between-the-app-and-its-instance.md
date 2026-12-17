@@ -1687,3 +1687,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   device can withdraw them without reading a board, joins the row #68 added. It is marked `only`
   from the first and listed in `apps/instance/src/sealed/phase-two.ts`. The body above is not
   edited. (#4473)
+- **2026-12-17** — **The per-address recovery-mail limit is now 6 an hour, counted only for requests
+  the per-requester limit (3 an hour) let through** (#4201, the maintainer's decision of 2026-12-17).
+  D-7's row for `POST /v1/auth/recover/email` says a requester "can use up the address's 3 an hour";
+  one client address now spends at most 3 for an address, and only requests from more than one
+  client address together reach the address's 6 (`identity.ts` §`DEFAULT_LIMITS`,
+  `emailRecoveryPerRequester` and `emailRecoveryPerAddress`). A billing mail by address or username
+  (`POST /v1/billing/mail`) has the same two limits, counted apart. The body above is not edited.
+  (#4201)
