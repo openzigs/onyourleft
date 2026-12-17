@@ -424,7 +424,7 @@ describe('the header', () => {
       ),
     ).toEqual([
       'lucide-house',
-      'lucide-bike',
+      'lucide-person-cycling',
       'lucide-gamepad-2',
       'lucide-rotate-ccw-clock',
       'lucide-route',

@@ -702,11 +702,15 @@ describe('which rides get scenery cyclists — #2722', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    // The pacer is on the frames that asked: the ask is beside it.
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {
@@ -733,11 +737,14 @@ describe('which rides get moving cars — #3283', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {
@@ -745,6 +752,29 @@ describe('which rides get moving cars — #3283', () => {
     await startRiding({ pacer: false, ghost: true });
     expect(asked().length).toBeGreaterThan(0);
     expect(new Set(asked())).toEqual(new Set([false]));
+  });
+
+  it('hands every frame of a ride one memory of its cars, and the next ride a new one — #4363', async () => {
+    // `scene.ts` §`SceneInput.movingCarMemory`: without it a car hidden from
+    // the pacer's way comes back into view; shared between rides, one ride's
+    // hidden cars stay hidden on the next.
+    const memories = (): ReadonlySet<unknown> =>
+      new Set(vi.mocked(sceneFrame).mock.calls.map(([input]) => input.movingCarMemory));
+    vi.mocked(sceneFrame).mockClear();
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(10);
+    const first = memories();
+    expect(first.size).toBe(1);
+    expect(first.has(undefined)).toBe(false);
+    await endTheRide();
+    pending = [];
+    vi.mocked(sceneFrame).mockClear();
+    await clickThrough(rideButton());
+    await pump(10);
+    const second = memories();
+    expect(second.size).toBe(1);
+    expect(second.has(undefined)).toBe(false);
+    expect([...second][0]).not.toBe([...first][0]);
   });
 });
 

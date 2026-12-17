@@ -386,6 +386,11 @@
  * faults in plain sentences (`import-batch.ts` §`FAULT_SENTENCE`) and keeps
  * the parser's own under a Details toggle, both recorded. No other record
  * changes.
+ *
+ * #4387: the Credits screen's two walks lose the field life's "Modified by
+ * this app" line and its path. The cows and sheep in `field_life.glb` are
+ * now modelled by this repository's pipeline, and the screen credits only
+ * files of somebody else's. Nothing is reworded or added.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

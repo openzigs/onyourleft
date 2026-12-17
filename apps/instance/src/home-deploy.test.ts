@@ -359,6 +359,8 @@ interface Deployed {
   readonly out: string;
   /** Every `docker` call, as `<the profiles compose saw>|<its arguments>`. */
   readonly calls: readonly string[];
+  /** #4285: every `sleep` the script asked for, in seconds: none of them is slept. */
+  readonly slept: readonly number[];
 }
 
 /**
@@ -395,6 +397,12 @@ function deployWith(options: {
   }
   writeFileSync(join(answers, 'status'), options.tailscaleStatus ?? '');
   writeFileSync(join(answers, 'origin'), options.runningOrigin ?? '');
+  // #4285: the script's waits are counted, not slept, so a wait for Tailscale
+  // to sign in costs no real time under a loaded run; the bundle's stand-in
+  // above does the same.
+  const slept = join(root, 'slept');
+  writeFileSync(slept, '');
+  executable(join(bin, 'sleep'), `printf "%s\\n" "$1" >> "${slept}"`);
   executable(
     join(bin, 'docker'),
     [
@@ -424,6 +432,7 @@ function deployWith(options: {
     status: ran.status,
     out: `${ran.stdout}${ran.stderr}`,
     calls: readFileSync(log, 'utf8').split('\n').filter(Boolean),
+    slept: readFileSync(slept, 'utf8').split('\n').filter(Boolean).map(Number),
   };
 }
 
@@ -554,5 +563,10 @@ describe('deploy/home/deploy.sh — the remote path (#2805, ADR 0079)', () => {
       'deploy: sign this machine in to your tailnet: open https://login.tailscale.com/a/example',
     ]);
     expect(deployed.out).toContain('Tailscale did not sign in');
+    // It gave up only after its whole window, OYL_DEPLOY_READY_SECONDS' 4 s,
+    // asking Tailscale on each 2 s turn: two asks, so the link was printed
+    // once over more than one (#4285: the turns counted, not slept).
+    expect(deployed.slept).toEqual([2, 2]);
+    expect(deployed.calls.filter((call) => call.includes(' exec -T tailscale '))).toHaveLength(2);
   });
 });

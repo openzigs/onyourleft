@@ -56,6 +56,7 @@ import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
+import type { SignalPost } from './traffic-lights';
 import type { VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
 import type { GuardRailPart } from './roadside-safety';
@@ -509,6 +510,16 @@ export interface SceneFrame {
    */
   readonly signs?: readonly RoadSign[] | undefined;
   /**
+   * The traffic lights in reach — #4365 (`traffic-lights.ts`): one at the
+   * roadside before each mapped signal the route passes, on the rider's right,
+   * kept off the road, the side roads and the driveways. **Scenery only**: a
+   * place and a heading, never something a rider stops for, and their lamps
+   * never change. Drawn by the realistic world alone, on a rung that draws
+   * the optional scenery (`three-renderer.ts` §`SignalPostBelt`). Absent,
+   * or empty, where none is in reach.
+   */
+  readonly signalPosts?: readonly SignalPost[] | undefined;
+  /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
    * view, drawn in both worlds by one mesh (`three-renderer.ts`
@@ -673,8 +684,10 @@ export interface SceneFrame {
    */
   readonly markerPosts?: readonly ScatterItem[] | undefined;
   /**
-   * The cows and sheep grazing on the mapped meadows and grassland in reach,
-   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * The cows and sheep grazing on the mapped meadows, grassland and farmland
+   * in reach, and since #4366 on the open rural ground its land mask reads
+   * where no land use is mapped, and the round bales on its mapped farmland —
+   * #3286 (`field-life.ts`),
    * each a place, a heading, a pose and a level of detail, drawn in ONE call
    * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
    * the late summer and autumn the view was told of ({@link GameView.setSeason}).

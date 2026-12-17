@@ -487,6 +487,55 @@ export function levelHairpinRoute(radius: number, leg: number): RouteProfile {
   return routeProfile(points);
 }
 
+/** How far apart {@link doubledBackDescentRoute}'s two legs run, in metres: **150**. */
+export const DOUBLED_BACK_LEGS_APART_METRES = 150;
+
+/** Where {@link doubledBackDescentRoute} turns back, in metres along it and north: **1 200**. */
+export const DOUBLED_BACK_TURN_METRES = 1_200;
+
+/**
+ * A long descent that doubles back past the same fields — #4333:
+ * {@link DOUBLED_BACK_TURN_METRES} due north, a right-hand turn through 180°
+ * and {@link DOUBLED_BACK_LEGS_APART_METRES} across, and 1 500 m back south,
+ * **descending 11 %** the whole way, as the owner's ride was where a path rose
+ * off the ground. So at any point of the way back the leg ridden before it
+ * runs 150 m off on the rider's right, about 800 m of route earlier and 90 m
+ * higher, and is a pass a frame of the way back does not draw. A point every
+ * 10 m, as a recorded ride is sampled.
+ */
+export function doubledBackDescentRoute(): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const radius = DOUBLED_BACK_LEGS_APART_METRES / 2;
+  const points: RoutePoint[] = [];
+  let along = 0;
+  const push = (east: number, north: number): void => {
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(FIXTURE_LATITUDE + north / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(-0.12 + east / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(340 - along * 0.11),
+    });
+  };
+  for (let north = 0; north < DOUBLED_BACK_TURN_METRES; north += 10) {
+    push(0, north);
+    along += 10;
+  }
+  const arc = Math.PI * radius;
+  const steps = Math.round(arc / 5);
+  for (let step = 0; step <= steps; step += 1) {
+    const angle = (step / steps) * Math.PI;
+    push(radius * (1 - Math.cos(angle)), DOUBLED_BACK_TURN_METRES + radius * Math.sin(angle));
+    along += arc / steps;
+  }
+  for (let north = DOUBLED_BACK_TURN_METRES - 10; north >= -300; north -= 10) {
+    push(DOUBLED_BACK_LEGS_APART_METRES, north);
+    along += 10;
+  }
+  return routeProfile(points);
+}
+
 /**
  * How far north {@link reversalRoute} turns back, in metres: **1 000**.
  */

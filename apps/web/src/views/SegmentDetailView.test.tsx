@@ -414,6 +414,7 @@ describe('what is not counted (#69)', () => {
       withdraw: () => Promise.resolve({ rides: 0, notSynced: 0, failed: 0 }),
       listSegments: () => Promise.resolve([]),
       addSegment: () => Promise.resolve('unavailable'),
+      sweepZones: () => Promise.resolve(undefined),
     };
 
     mounted = await mount(<SegmentDetailView port={port} segment="segment-1" boards={boards} />);

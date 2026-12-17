@@ -12,9 +12,9 @@
  *
  * ## What leaves this device, and when
  *
- * Only what the rider presses a button for, and every request SEALED through
- * `instance-transport.ts`, the one module this client sends instance traffic
- * through (ADR 0036 D-3 (a)):
+ * What the rider presses a button for, and, after a sync the rider started,
+ * the zone sweep below. Every request is SEALED through `instance-transport.ts`,
+ * the one module this client sends instance traffic through (ADR 0036 D-3 (a)):
  *
  * - **Publishing a segment** sends its definition — its name, sport, path,
  *   endpoint radius and bearing tolerance (`@onyourleft/domain`
@@ -38,6 +38,9 @@
  * - **Withdrawing efforts** takes this segment's efforts off and nothing
  *   else: the ride's visibility is the rider's, and its efforts on other
  *   segments stay where they are.
+ * - **Sweeping against the zones** (#4283), after every sync, sends no point
+ *   and no effort: it reads which segments are the rider's, and their paths,
+ *   and withdraws what a zone now covers ({@link ZoneSweep}).
  * - **Adding another rider's segment** fetches its definition, checks it is
  *   the one its identifier names, and stores it as this device's own segment,
  *   under that identifier, to match this device's rides against.
@@ -67,9 +70,14 @@ import {
   publishedSegmentId,
   segmentFromPublished,
   distanceBetween,
+  geographicPosition,
+  type DegreesLatitude,
+  type DegreesLongitude,
   type GeographicPosition,
   type PrivacyCircle,
   type Sha256,
+  toHex,
+  utf8Encode,
 } from '@onyourleft/domain';
 import {
   segmentId as asSegmentId,
@@ -97,6 +105,14 @@ import { readInstanceAccount } from './sign-in';
 
 /** The most rows a board may arrive with: the instance's own limit (`segments.ts`). */
 export const MAXIMUM_BOARD_ROWS = 50;
+
+/**
+ * #4473: the most rides one withdrawal takes off by the instance's list, one
+ * call each, so an answer naming very many cannot turn one press into a very
+ * long run of calls. The rest are reported as remaining, and the next
+ * withdrawal lists them again.
+ */
+const MAXIMUM_LISTED_RIDES = 100;
 
 /** Who a board ranks: everybody on this instance the rider may see, or the rider alone. */
 export type BoardScope = 'instance' | 'personal';
@@ -175,6 +191,17 @@ export interface ShareOutcome {
    * rider's address is not confirmed (`account_unconfirmed`).
    */
   readonly unconfirmed?: true;
+  /**
+   * #4473: a withdrawal could not read the instance's list of the rider's
+   * shared efforts, so only the rides this device knows were sent.
+   */
+  readonly unlisted?: true;
+  /**
+   * #4473: rides the instance listed beyond the most one withdrawal takes off
+   * ({@link MAXIMUM_LISTED_RIDES}): not asked about, so still offered to
+   * withdraw again.
+   */
+  readonly remaining?: number;
 }
 
 /** What the segment screens may ask of the instance. */
@@ -213,7 +240,41 @@ export interface LeaderboardPort {
   listSegments(): Promise<readonly InstanceSegment[] | undefined>;
   /** Add one to this device, to match its rides against. */
   addSegment(segmentId: string): Promise<'added' | 'already' | 'unavailable'>;
+  /**
+   * Take off the instance what the rider's privacy zones, as they are NOW,
+   * cover (#4283, ADR 0004 C): run after every sync ({@link ZoneSweep}).
+   * `undefined` when the instance could not be asked.
+   */
+  sweepZones(): Promise<ZoneSweep | undefined>;
 }
+
+/**
+ * What one sweep against the rider's privacy zones took off the instance
+ * (#4283). ADR 0004 C: a zone created or enlarged re-emits every item already
+ * synced that it now covers, so a segment published, or an effort shared,
+ * before the zone existed does not stay where every rider can see it.
+ *
+ * **Whose is asked of the instance, never of this device's record**: a
+ * segment is the rider's when the instance lists it `yours`, so the sweep
+ * reaches what another of the rider's devices published. It runs against the
+ * zones THIS device holds, which are never restored from the instance: a
+ * device the zone was not made on, or one erased since, sweeps nothing for it.
+ */
+export interface ZoneSweep {
+  /** The rider's own published segments with a path in a zone: withdrawn, with every effort on them. */
+  readonly withdrawnSegments: number;
+  /** Rides whose efforts on another rider's segment with a path in a zone were taken off it. */
+  readonly withdrawnRides: number;
+  /** Calls the instance did not take: the next sync sweeps again. */
+  readonly failed: number;
+}
+
+/**
+ * The most pages of the instance's segment list one sweep reads: 200 a page,
+ * so 10,000 segments. An instance that answers a cursor for ever is not
+ * followed for ever.
+ */
+export const MAXIMUM_SWEEP_PAGES = 50;
 
 /** The device's own store, as far as this port needs it. */
 export interface LeaderboardStore {
@@ -368,6 +429,20 @@ export function publishRefusal(
   return undefined;
 }
 
+/**
+ * A digest of the zone set as the sweep checks against it: each zone's centre
+ * and radius, in an order that does not depend on how the store listed them
+ * (#4470). It keys the sweep's remembered answers, so no coordinate is a key,
+ * and any change to a zone, one added or one removed, is a different key.
+ */
+async function zoneSetKey(zones: readonly PrivacyZoneRecord[], sha256: Sha256): Promise<string> {
+  const canonical = zones
+    .map((zone) => JSON.stringify([zone.centre.latitude, zone.centre.longitude, zone.radius]))
+    .sort()
+    .join('\n');
+  return toHex(await sha256(utf8Encode(canonical)));
+}
+
 const SCOPES: readonly BoardScope[] = ['instance', 'personal'];
 const VISIBILITIES: readonly Visibility[] = ['private', 'followers', 'public'];
 const PERIODS: readonly BoardPeriod[] = ['all-time', 'last-90-days', 'last-30-days'];
@@ -466,7 +541,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     path: string,
     body?: Readonly<Record<string, unknown>>,
     query?: Readonly<Record<string, string>>,
-  ): Promise<{ status: number; body: unknown } | undefined> {
+  ): Promise<{ status: number; body: unknown; sealed?: boolean } | undefined> {
     try {
       const held = await session();
       if (held.kind === 'closed') return undefined;
@@ -547,6 +622,15 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     );
   }
 
+  /** Forget every segment this device recorded under `segmentId`: nothing of it is left there. */
+  function forgetHeld(segmentId: string): void {
+    rewriteHeld((all) => {
+      for (const [key, held] of Object.entries(all)) {
+        if (held.segmentId === segmentId) delete all[key];
+      }
+    });
+  }
+
   /** Record what this device now holds of one of its segments on the instance. */
   function hold(
     local: string,
@@ -614,6 +698,31 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     return held ? 'unconfirmed' : false;
   }
 
+  /**
+   * #4473: the files of the rides the instance says this rider shared efforts
+   * from on `segmentId` — the rider's own list, which does not depend on
+   * whether the segment is one they may still see, nor on what this device
+   * remembers — or `undefined` when it could not be read. An instance older
+   * than the list answers `404`, sealed: it lists nothing, and this device's
+   * own record is all there is to go by, as before the list. A not-found answer
+   * that did not come sealed from the instance says nothing about the list.
+   */
+  async function sharedFrom(segmentId: string): Promise<Set<string> | undefined> {
+    const answer = await call('GET', '/v1/segment-efforts', undefined, { segmentId });
+    if (answer?.status === 404 && answer.sealed === true) return new Set();
+    if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.items)) {
+      return undefined;
+    }
+    const files = new Set<string>();
+    for (const item of answer.body.items as unknown[]) {
+      if (isRecord(item) && item.segmentId === segmentId && typeof item.content === 'string') {
+        // Only a SHA-256: it goes into a path.
+        if (/^[0-9a-f]{64}$/.test(item.content)) files.add(item.content);
+      }
+    }
+    return files;
+  }
+
   async function sendRides(
     segment: SegmentRecord,
     efforts: readonly SegmentEffortRecord[],
@@ -637,12 +746,17 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let notSynced = 0;
     let failed = 0;
     let unconfirmed = false;
+    // #4473: withdrawing also takes off every ride the instance lists for
+    // this segment, so it reaches the efforts this device holds no record of.
+    const listed = kind === 'withdraw' ? await sharedFrom(segmentId) : undefined;
+    const unlisted = kind === 'withdraw' && listed === undefined;
     for (const [activity, mine] of byRide(efforts, kind)) {
       const file = content.get(activity);
       if (file === undefined) {
         notSynced += 1;
         continue;
       }
+      listed?.delete(file);
       // #4020: the hosted sign-up holds every ride alike until the address is
       // confirmed, so after the first hold the rest are not tried: no ride's
       // visibility is flipped and put back for a refusal already known.
@@ -664,13 +778,229 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         unconfirmed ||= sent === 'unconfirmed';
       }
     }
+    let asked = 0;
+    let remaining = 0;
+    for (const file of listed ?? []) {
+      if (asked >= MAXIMUM_LISTED_RIDES) {
+        remaining += 1;
+        continue;
+      }
+      asked += 1;
+      const sent = unconfirmed
+        ? false
+        : await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] });
+      if (sent === true) {
+        rides += 1;
+      } else {
+        failed += 1;
+        unconfirmed ||= sent === 'unconfirmed';
+      }
+    }
     if (kind === 'share' && rides > 0) {
       hold(segment.id, (was) => ({ segmentId, yours: was?.yours ?? false, shared: true }));
     }
-    if (kind === 'withdraw' && failed === 0) {
+    if (kind === 'withdraw' && failed === 0 && !unlisted && remaining === 0) {
       hold(segment.id, (was) => (was === undefined ? undefined : { ...was, shared: false }));
     }
+    if (unlisted || remaining > 0) {
+      return {
+        rides,
+        notSynced,
+        failed,
+        ...(unconfirmed ? { unconfirmed: true as const } : {}),
+        ...(unlisted ? { unlisted: true as const } : {}),
+        ...(remaining > 0 ? { remaining } : {}),
+      };
+    }
     return unconfirmed ? { rides, notSynced, failed, unconfirmed } : { rides, notSynced, failed };
+  }
+
+  /** Every segment the instance lists, page by page, or `undefined` when it could not be asked. */
+  async function everyListed(): Promise<InstanceSegment[] | undefined> {
+    const all: InstanceSegment[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAXIMUM_SWEEP_PAGES; page += 1) {
+      const answer = await call('GET', '/v1/segments', undefined, {
+        limit: '200',
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      const items = answer?.status === 200 ? parseSegmentList(answer.body) : undefined;
+      if (items === undefined || !isRecord(answer?.body)) return undefined;
+      all.push(...items);
+      const { next } = answer.body;
+      if (typeof next !== 'string') return all;
+      cursor = next;
+    }
+    return all;
+  }
+
+  /**
+   * The path the instance serves for `segmentId`, or `undefined` when it served
+   * none, or one that is not the definition `segmentId` names. The sweep acts
+   * on the answer — a withdrawal, or none — so, as {@link addSegment} does, it
+   * takes no other path under this id.
+   */
+  async function servedPath(segmentId: string): Promise<GeographicPosition[] | undefined> {
+    const answer = await call('GET', `/v1/segments/${segmentId}`);
+    if (answer?.status !== 200 || !isRecord(answer.body)) return undefined;
+    const parsed = parsePublishedDefinition(answer.body.definition);
+    if (!parsed.ok || (await publishedSegmentId(parsed.definition, sha256)) !== segmentId) {
+      return undefined;
+    }
+    return parsed.definition.geometry.map(([latitude, longitude]) =>
+      geographicPosition(latitude as DegreesLatitude, longitude as DegreesLongitude),
+    );
+  }
+
+  /**
+   * #4470: each segment's zone answer — whether its served path enters one of
+   * the zones — by its id, for the one zone set it was answered against. A
+   * segment's id is the digest of its definition, path included, so the answer
+   * cannot go stale while the zones stay as they were; a change to the zones
+   * starts an empty map, and every segment is checked again. Kept for the
+   * port's life (`late-ports.ts` builds it once), never written anywhere: what
+   * a sync that changed nothing asks no longer grows with the instance.
+   * Keyed by {@link zoneSetKey}, a digest: no coordinate is in a key.
+   */
+  let zoneAnswers: { readonly zones: string; readonly answers: Map<string, boolean> } = {
+    zones: '',
+    answers: new Map(),
+  };
+
+  /**
+   * The answers for `zones`, the same map while the zone set is unchanged. A
+   * sweep holds the map it began with, so one still running against an older
+   * zone set never writes into the new one.
+   */
+  async function answersFor(zones: readonly PrivacyZoneRecord[]): Promise<Map<string, boolean>> {
+    const key = await zoneSetKey(zones, sha256);
+    if (zoneAnswers.zones !== key) zoneAnswers = { zones: key, answers: new Map() };
+    return zoneAnswers.answers;
+  }
+
+  /**
+   * Whether the path `segmentId` names enters one of `zones`: from `answers`
+   * when it was checked against them before, else read and remembered.
+   * `undefined`, and nothing remembered, when no path it names was served.
+   */
+  async function entersZones(
+    segmentId: string,
+    zones: readonly PrivacyZoneRecord[],
+    answers: Map<string, boolean>,
+  ): Promise<boolean | undefined> {
+    const known = answers.get(segmentId);
+    if (known !== undefined) return known;
+    const path = await servedPath(segmentId);
+    if (path === undefined) return undefined;
+    const enters = pathEntersPrivacyZone(path, zones);
+    answers.set(segmentId, enters);
+    return enters;
+  }
+
+  /**
+   * Whether the instance board of `segmentId` ranks an effort of this rider's,
+   * or `undefined` when it could not be read.
+   */
+  async function ranksYours(segmentId: string): Promise<boolean | undefined> {
+    const board = await call('GET', `/v1/segments/${segmentId}/leaderboard`, undefined, {
+      scope: 'instance',
+      period: 'all-time',
+    });
+    const rows = board?.status === 200 ? parseBoard(board.body)?.rows : undefined;
+    return rows?.some((row) => row.yours);
+  }
+
+  /**
+   * {@link LeaderboardPort.sweepZones}. Two kinds of item, each by what the
+   * instance answers:
+   *
+   * - **A segment the instance lists as the rider's** whose served path enters
+   *   a zone is withdrawn, with every effort on it — what
+   *   {@link LeaderboardPort.withdrawSegment} does from the button.
+   * - **Another rider's segment** whose path enters a zone, and that ranks an
+   *   effort of the rider's on its instance board, has every synced ride's
+   *   efforts on it taken off. Every ride, not the ones this device matched:
+   *   the instance names an effort by an opaque id, never by its ride, and a
+   *   device erased since, or a second one, matched none. So it takes the
+   *   rider's `private-match` efforts on that segment too, those shared after
+   *   the zone existed included: they were on nobody's board, and they go from
+   *   the rider's own as well. Asked only of a segment that ranks one of the
+   *   rider's: on one that ranks none, a `private-match` effort is ranked on
+   *   nobody's board, so it is the rider's own history and stays, and one
+   *   ranked below the board's {@link MAXIMUM_BOARD_ROWS} rows is shown to
+   *   nobody until it rises into them, when the next sync takes it.
+   *
+   * The path is asked first, and once for each zone set ({@link entersZones},
+   * #4470): a segment it clears is not asked about again — no definition and
+   * no board — until the zones change. A board is read only for a segment the
+   * zones cover, every sweep, since an effort can be shared on it at any time
+   * from a device that does not hold the zone.
+   *
+   * It sends no point and no effort: only withdrawals, and reads.
+   */
+  async function sweepZones(): Promise<ZoneSweep | undefined> {
+    const zones = await dependencies.store().listPrivacyZones(athleteId);
+    // No zone covers anything: nothing to take off, and nothing is asked.
+    if (zones.length === 0) return { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    const answers = await answersFor(zones);
+    const listed = await everyListed();
+    if (listed === undefined) return undefined;
+    let withdrawnSegments = 0;
+    let withdrawnRides = 0;
+    let failed = 0;
+    let files: readonly string[] | undefined;
+    for (const { segmentId, yours } of listed) {
+      const enters = await entersZones(segmentId, zones, answers);
+      if (enters === undefined) {
+        failed += 1;
+        continue;
+      }
+      if (!enters) continue;
+      if (!yours) {
+        const ranks = await ranksYours(segmentId);
+        if (ranks === undefined) {
+          failed += 1;
+          continue;
+        }
+        if (!ranks) continue;
+      }
+      if (yours) {
+        const status = (await call('DELETE', `/v1/segments/${segmentId}`))?.status;
+        // Gone already (`404`) is gone: nothing of it is left to take off.
+        if (status !== 204 && status !== 404) {
+          failed += 1;
+          continue;
+        }
+        withdrawnSegments += 1;
+        forgetHeld(segmentId);
+        continue;
+      }
+      files ??= [...(await contents()).values()];
+      let taken = true;
+      for (const file of files) {
+        if ((await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] })) === true) {
+          withdrawnRides += 1;
+        } else {
+          failed += 1;
+          taken = false;
+        }
+      }
+      // Read back: a ride this device holds no sync-base row for (one it has
+      // not pulled yet) was sent nothing above, so only the board says whether
+      // the rider's efforts are off it.
+      if (taken && (await ranksYours(segmentId)) !== false) {
+        failed += 1;
+        taken = false;
+      }
+      if (taken) {
+        rewriteHeld((all) => {
+          for (const [key, held] of Object.entries(all)) {
+            if (held.segmentId === segmentId) all[key] = { ...held, shared: false };
+          }
+        });
+      }
+    }
+    return { withdrawnSegments, withdrawnRides, failed };
   }
 
   return {
@@ -758,13 +1088,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       const withdrawn = status === 204;
       // Gone, with every effort on it — or gone already (`404`): nothing of it
       // is left to take off, so it is not offered again.
-      if (withdrawn || status === 404) {
-        rewriteHeld((all) => {
-          for (const [key, held] of Object.entries(all)) {
-            if (held.segmentId === segmentId) delete all[key];
-          }
-        });
-      }
+      if (withdrawn || status === 404) forgetHeld(segmentId);
       return withdrawn;
     },
 
@@ -831,5 +1155,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       await store.putSegment({ ...segment, id: asSegmentId(segmentId), createdBy: athleteId });
       return 'added';
     },
+
+    sweepZones,
   };
 }

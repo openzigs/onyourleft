@@ -16,9 +16,10 @@
  * file (`scenery-cyclists.test.ts` holds the importers to the drawing's own),
  * and they are not riders of the frame: they are not in `SceneFrame.markers`,
  * so nothing that reads the riders — the solo draft, the name tags, the
- * stylised belt — ever sees one. `scene.ts` places them only on a free ride or a
- * workout: never in a lap race, a room, a Delivery round, or beside the pacer
- * or a ghost, where another rider on the road means something.
+ * stylised belt — ever sees one. `scene.ts` places them only on a free ride, a
+ * workout or beside the pacer, and in a group ride only the oncoming ones
+ * (#4363): never in a lap race, a room, a Delivery round, or beside a ghost,
+ * where another rider on the road means something.
  *
  * ## Encounters, and where each one is
  *
@@ -50,8 +51,9 @@
  * ({@link LANES}): a slower one near the kerb, so the rider — who holds the
  * right-hand lane 1.75 m out on a straight (`racing-line.ts`) — passes it on
  * its left, and a faster one nearer the centre, passing the rider on theirs,
- * as a rider overtakes. Where the rider — or another
- * cyclist already placed — is within a bicycle's length of them along the road,
+ * as a rider overtakes. Where the rider — or the pacer or a group's bot
+ * (#4363), or another cyclist already placed — is within a bicycle's length
+ * of them along the road,
  * they move across ({@link clearLateral}) to the nearest place at least
  * {@link CLEAR_METRES} from everybody, eased in as #499's level riders are,
  * never past {@link ROAD_EDGE_METRES}, and never over the centre into the

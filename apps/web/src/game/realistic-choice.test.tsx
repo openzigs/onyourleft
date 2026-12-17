@@ -36,7 +36,6 @@ import { GameView, STANDING_NOTICE_SECONDS, type GamePort, type RidableRoute } f
 import type { GameRenderer, SceneFrame } from './port';
 import {
   FRAME_MS_REDUCE_ABOVE,
-  REALISTIC_ARRIVAL_LIMIT_MS,
   REALISTIC_LADDER,
   REALISTIC_SETTLING_SAMPLES,
   SUSTAINED_SAMPLES,
@@ -51,6 +50,7 @@ import {
 } from './realistic-assets';
 import { PEOPLE_NEAR_MAX } from './people';
 import { readRealisticReport, realisticReportText } from './realistic-report';
+import { REALISTIC_LOADING_TEXT } from './realistic-start';
 import { REALISTIC_STRUCTURE_ITEMS } from './realistic-budget';
 import { STRUCTURE_KINDS } from './scatter';
 import { sceneFrame } from './scene';
@@ -198,6 +198,25 @@ async function settleLoad(outcome: RealisticWorldOutcome): Promise<void> {
   await settle();
 }
 
+/**
+ * #4362: a realistic ride's held frames — its first, prepared on the loading
+ * screen — until the ride has started, and then the ride's own first frame,
+ * which no frame time is taken from. What a case pumps after this is the
+ * ride, as it was from the first frame before #4362.
+ */
+async function started(): Promise<void> {
+  for (
+    let held = 0;
+    held < 10 && (mounted?.container.textContent ?? '').includes(REALISTIC_LOADING_TEXT);
+    held += 1
+  ) {
+    await frames(1000 / 60, 1);
+  }
+  // The precondition every case after this reads: the ride has started.
+  expect(mounted?.container.textContent ?? '').not.toContain(REALISTIC_LOADING_TEXT);
+  await frames(1000 / 60, 1);
+}
+
 const OFFLINE: RealisticWorldOutcome = { loaded: false, offline: true, detail: 'Failed to fetch' };
 
 describe('a device that stored nothing rides the realistic world — #3523', () => {
@@ -285,15 +304,19 @@ describe('which world a ride draws — #475', () => {
     // draw it, though it is the stylised default since #547.
     await ride();
     expect(asked).toBe(1);
-    // The view is built at once and draws the stylised world until the
-    // realistic one is all here (`three-renderer.ts` §`#applyWorld`), so the
-    // rung has to be handed to it AGAIN once the load settles — otherwise it
-    // never switches.
-    const beforeLoad = told.length;
+    // #4362: nothing is built while it arrives — the ride waits on its
+    // loading screen — and the view built once it is here is handed the
+    // realistic rung before its first frame (`three-renderer.ts`
+    // §`#applyWorld` draws a loaded world only once a rung asks for it).
+    expect(told).toEqual([]);
+    expect(rendered).toEqual([]);
     await settleLoad({ loaded: true });
-    expect(told.length).toBe(beforeLoad + 1);
     expect(told.at(-1)).toEqual(REALISTIC_LADDER[0]);
+    expect(told.every((each) => each.world === 'realistic')).toBe(true);
     expect(told.every((each) => each.riderShadows !== 'map')).toBe(true);
+    await started();
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(asked).toBe(1);
     expect(mounted?.container.textContent).not.toContain('Standard world');
   });
 
@@ -474,29 +497,13 @@ describe('which world a ride draws — #475', () => {
     expect(told).toEqual([qualitySettings(1)]);
   });
 
-  it('feeds the ladder once a load that never settles has been arriving for the stated bound — #2289’s review', async () => {
-    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
-    // The load starts at clock 0 and is never answered.
-    await ride();
-    const before = told.length;
-    const second = 1000;
-    // Every one of these frames is slow, and none counts until the bound.
-    await frames(second, REALISTIC_ARRIVAL_LIMIT_MS / second - 1);
-    expect(told.length).toBe(before);
-    // The frame AT the bound is the first one fed, and a whole run of them
-    // steps down — the same 30 samples over the same 45 ms as ever.
-    await frames(second, SUSTAINED_SAMPLES - 1);
-    expect(told.length).toBe(before);
-    await frames(second, 1);
-    expect(told.at(-1)).toEqual(REALISTIC_LADDER[1]);
-  });
-
   it('leaves realism for the stylised top when the device runs hot, says so, and never returns', async () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     // The plain stylised top, though the map is the stylised default since
     // #547: the map's rung is heavier, and a hot device is leaving.
     await ride();
     await settleLoad({ loaded: true });
+    await started();
     told = [];
     const hot = FRAME_MS_REDUCE_ABOVE + 10;
     // #2289: the swap's frames are not counted, however slow…
@@ -526,6 +533,7 @@ describe('which world a ride draws — #475', () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     await ride();
     await settleLoad({ loaded: true });
+    await started();
     told = [];
     const hot = FRAME_MS_REDUCE_ABOVE + 10;
     // One frame short of a whole run after the window: no step yet.
@@ -536,21 +544,19 @@ describe('which world a ride draws — #475', () => {
     expect(told).toEqual([REALISTIC_LADDER[1]]);
   });
 
-  it('does not leave realism for slow frames drawn while the world arrives, or for the swap’s — #2289', async () => {
+  it('runs no frame while the world arrives, and does not count the ride’s first frames — #2289, #4362', async () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     await ride();
-    const before = told.length;
-    // Three whole runs of slow frames while the ~33 MB arrive. ⚠️ The Pixel 8's
-    // own reading on 2026-11-06 was that load pressure peaked at 3 of 30 and heat
-    // took it out of realism (since removed from the ladder), so this guards
-    // the gate, not that incident.
-    const slow = FRAME_MS_REDUCE_ABOVE + 10;
-    await frames(slow, 3 * (SUSTAINED_SAMPLES + 2));
-    expect(told.length).toBe(before);
-    expect(mounted?.container.textContent).not.toContain(REALISTIC_WORLD_LEFT_NOTICE);
-    // The world arrives and is drawn, and its upload frames are slower still.
+    // #4362: while the ~33 MB arrive there is no ride and no loop, so no
+    // frame of the stylised world is drawn or timed. (⚠️ The Pixel 8's own
+    // reading on 2026-11-06 was that load pressure peaked at 3 of 30 and heat
+    // took it out of realism, since removed from the ladder.)
+    expect(pending).toEqual([]);
+    expect(told).toEqual([]);
+    // The world arrives, the ride starts, and its first frames are slow.
     await settleLoad({ loaded: true });
     expect(told.at(-1)).toEqual(REALISTIC_LADDER[0]);
+    await started();
     await frames(300, REALISTIC_SETTLING_SAMPLES);
     // Then a world the device draws comfortably stays realistic.
     await frames(1000 / 60, 3 * (SUSTAINED_SAMPLES + 2));
@@ -574,6 +580,7 @@ describe('which world a ride draws — #475', () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     await ride();
     await settleLoad({ loaded: true });
+    await started();
     await frames(1000 / 60, REALISTIC_SETTLING_SAMPLES);
     const hot = FRAME_MS_REDUCE_ABOVE + 10;
     // #3282: one run a realistic rung, and the last leaves.
@@ -597,34 +604,54 @@ describe('which world a ride draws — #475', () => {
     expect(left?.rideSeconds).toBeGreaterThan(0);
   });
 
-  it('does not touch a ride that ended before the world arrived', async () => {
+  it('builds nothing for a ride whose screen was left before the world arrived — #4362', async () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     await ride();
-    const end = queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
-      (each) => each.textContent === 'End ride',
+    // On the loading screen: no ride to end, only a screen to leave.
+    expect(mounted?.container.textContent).toContain(REALISTIC_LOADING_TEXT);
+    mounted?.unmount();
+    mounted = undefined;
+    await settleLoad({ loaded: true });
+    await frames(1000 / 60, 3);
+    expect(told).toEqual([]);
+    expect(rendered).toEqual([]);
+  });
+
+  it('builds no view for a ride whose screen was left before the renderer arrived', async () => {
+    // The renderer module is `three`, about 600 kB, and a rider can leave
+    // before it is here. A view built after that would be on a canvas the
+    // stage no longer holds, and the next ride would draw into it. #4362: a
+    // realistic ride waits for it on the loading screen, so leaving is the
+    // way off; with the stylised world the ride is on the stage, and *End
+    // ride* is (the case below).
+    let arrive: (renderer: GameRenderer) => void = () => undefined;
+    const late = new Promise<GameRenderer>((resolve) => {
+      arrive = resolve;
+    });
+    mounted = await mount(<GameView port={PORT} renderer={() => late} now={() => clock} />);
+    await settle();
+    const ride = queryAll<HTMLButtonElement>(mounted.container, 'button').find((each) =>
+      (each.textContent ?? '').startsWith('Ride '),
     );
     await act(async () => {
-      end?.click();
+      ride?.click();
       await Promise.resolve();
     });
     await settle();
-    // #2349: End ride asks; a ride with nothing recorded ends on End ride, once (#2381).
-    for (const answer of ['End ride'] as const) {
-      await act(async () => {
-        endRideAnswer(document, answer).click();
-        await Promise.resolve();
-      });
-      await settle();
-    }
-    const before = told.length;
-    await settleLoad({ loaded: true });
-    expect(told.length).toBe(before);
+    expect(mounted.container.textContent).toContain(REALISTIC_LOADING_TEXT);
+    mounted.unmount();
+    mounted = undefined;
+    await act(async () => {
+      arrive(RENDERER);
+      await Promise.resolve();
+    });
+    await settle();
+    expect(asked).toBe(0);
+    expect(told).toEqual([]);
   });
 
-  it('builds no view for a ride that ended before the renderer arrived', async () => {
-    // The renderer module is `three`, about 600 kB, and a rider can press End
-    // ride before it is here. A view built after that would be on a canvas the
-    // stage no longer holds, and the next ride would draw into it.
+  it('builds no view for a stylised ride that ended before the renderer arrived', async () => {
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     let arrive: (renderer: GameRenderer) => void = () => undefined;
     const late = new Promise<GameRenderer>((resolve) => {
       arrive = resolve;
