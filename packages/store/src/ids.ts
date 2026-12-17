@@ -290,6 +290,23 @@ export function isPresetRouteId(value: string): boolean {
   return value.startsWith(PRESET_ROUTE_PREFIX);
 }
 
+/**
+ * Any id a ride may be linked to (`ActivityRecord.routeId`) — #4351: a saved
+ * route's, or a built-in circuit's, Delivery level's or preset's, each
+ * re-branded through the constructor that makes it, so the namespaces stay as
+ * apart on the way back out as they were on the way in. Not for a route
+ * record's own id: that is {@link routeId}, which refuses the reserved
+ * namespaces because no saved route may be filed under one.
+ *
+ * @throws {StoreValidationError} if no constructor would make it.
+ */
+export function ridableRouteId(value: string): RouteId {
+  if (isCircuitRouteId(value)) return circuitRouteId(value.slice(CIRCUIT_ROUTE_PREFIX.length));
+  if (isLevelRouteId(value)) return levelRouteId(value.slice(LEVEL_ROUTE_PREFIX.length));
+  if (isPresetRouteId(value)) return presetRouteId(value.slice(PRESET_ROUTE_PREFIX.length));
+  return routeId(value);
+}
+
 /** @throws {StoreValidationError} if empty or blank. */
 export function workoutId(value: string): WorkoutId {
   assertUsableId(value, 'workout id');

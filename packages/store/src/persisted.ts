@@ -79,6 +79,7 @@ import {
   cameraFrameId,
   lapId,
   privacyZoneId,
+  ridableRouteId,
   routeId,
   segmentId,
   workoutId,
@@ -1472,8 +1473,12 @@ export function fromPersistedActivity(row: PersistedActivity): ActivityRecord {
   // `fromPersistedWorkout` gives: a row is untyped until something checks it,
   // and an id that reached the database as the wrong kind of string is exactly
   // what a ghost lookup would then query with.
+  // #4351: a built-in course's id too — a circuit's, a level's or a
+  // preset's — which `routeId` refuses because no saved route may carry one.
   const linkedRoute =
-    row.routeId === undefined ? undefined : routeId(decodedString('activity.routeId', row.routeId));
+    row.routeId === undefined
+      ? undefined
+      : ridableRouteId(decodedString('activity.routeId', row.routeId));
   const record: ActivityRecord = {
     id: activityId(decodedString('activity.id', row.id)),
     athleteId: athleteId(decodedString('activity.athleteId', row.athleteId)),

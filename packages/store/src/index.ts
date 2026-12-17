@@ -137,6 +137,7 @@ export {
   presetRouteId,
   privacyZoneId,
   recordingSessionId,
+  ridableRouteId,
   routeId,
   segmentEffortId,
   segmentId,

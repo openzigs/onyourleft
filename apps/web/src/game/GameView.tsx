@@ -977,6 +977,16 @@ function roomRouteId(roomId: string): string {
 }
 
 /**
+ * The route id a ride's recording is linked to (#4351): the card's own id,
+ * unless the card is not a route — the open world, or a room's road, whose
+ * `room:` id is no route's (it would be saved as the rider's route link and
+ * count as a saved route ridden).
+ */
+export function linkedRouteId(routeId: string, onOpenWorld: boolean): string | undefined {
+  return onOpenWorld || routeId.startsWith('room:') ? undefined : routeId;
+}
+
+/**
  * How long a standing trainer notice stays open before it gets out of the
  * way, in seconds of RIDE — #437.
  *
@@ -2451,6 +2461,12 @@ function GameScreen({
    * to the recording. `begin` clears it once the recording has started.
    */
   const worldHeldRef = useRef<WorldWait | undefined>(undefined);
+  /**
+   * The id of the route the ride is on, while it rides one — #4351: a saved
+   * route's, or a built-in circuit's, level's or preset's; never the open
+   * world's card. Told to the recording on every frame (`rodeRoute`).
+   */
+  const gameRouteRef = useRef<string | undefined>(undefined);
   /** The timer that offers the simple world, while one is running — #4362. */
   const simpleOfferRef = useRef<number | undefined>(undefined);
   /**
@@ -3474,6 +3490,8 @@ function GameScreen({
     // waits on them (`three-renderer.ts` §`loadRealisticWorldOnce`).
     const neverStarted = worldHeldRef.current !== undefined;
     worldHeldRef.current = undefined;
+    // #4351: the ride is over, and links no recording to its route now.
+    gameRouteRef.current = undefined;
     // #4375: and the files of a load nobody else waits on stop arriving.
     worldLeaveRef.current?.abort();
     worldLeaveRef.current = undefined;
@@ -4779,6 +4797,9 @@ function GameScreen({
       }
       setState(simulation.state);
       setChosen(route);
+      // #4351: the route the recording is linked to, told on every frame of
+      // the ride. Not the open world's card, which is not a route.
+      gameRouteRef.current = linkedRouteId(route.id, onOpenWorld);
       // #4362: before the loop's first frame, so that frame is held.
       worldHeldRef.current = held;
       setPhase('riding');
@@ -5240,6 +5261,11 @@ function GameScreen({
       // against no segment. Before anything below can record a position.
       // #4362: nothing to the recording before the ride has started.
       if (following !== undefined && !held) trainerPortRef.current?.rodeOpenWorld?.();
+      // #4351, ADR 0112 D-8.2: and every frame of a ride on a route links the
+      // recording under it to that route, so the saved ride is one of its
+      // attempts — a recording started part-way through the ride too.
+      const ridingRoute = gameRouteRef.current;
+      if (ridingRoute !== undefined && !held) trainerPortRef.current?.rodeRoute?.(ridingRoute);
       if (following !== undefined && followed !== undefined) {
         rideRoadRef.current = { ...followed, follower: following };
         simulation.followRoad(followed.profile, followed.origin);
