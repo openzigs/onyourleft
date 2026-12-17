@@ -405,17 +405,25 @@ function joinSeams(
  * joined into one; and `repaired`, how many repairs changed a height — one
  * per artefact step repaired, counted before any join, so two stretches
  * joined into one still count two. A step whose repair changes nothing is
- * left as it is and the pass goes on past it.
+ * left as it is and the pass goes on past it. `afterJoin` is how many of
+ * `repaired` the pass made after a join had changed a height: the steps
+ * only its look-again takes out (#4418).
  */
 export function removeArtefacts(
   heights: readonly number[],
   along: readonly number[],
-): { readonly heights: readonly number[]; readonly repaired: number } {
+): {
+  readonly heights: readonly number[];
+  readonly repaired: number;
+  readonly afterJoin: number;
+} {
   if (heights.length !== along.length) {
     throw new Error('artefacts: heights and distances must be the same length');
   }
   const out = [...heights];
   let repaired = 0;
+  let afterJoin = 0;
+  let joined = false;
   const left = new Set<number>();
   const stretches: (readonly [number, number])[] = [];
   // Each round rewrites at least one height or leaves one more step alone, so
@@ -423,7 +431,10 @@ export function removeArtefacts(
   for (let guard = 0; guard < 4 * heights.length; guard += 1) {
     const step = artefactSteps(out, along).find((at) => !left.has(at));
     if (step === undefined) {
-      if (joinSeams(out, along, stretches)) continue;
+      if (joinSeams(out, along, stretches)) {
+        joined = true;
+        continue;
+      }
       break;
     }
     const excess = stepExcesses(out, along)[step] as number;
@@ -431,8 +442,9 @@ export function removeArtefacts(
     if (stretch === undefined) left.add(step);
     else {
       repaired += 1;
+      if (joined) afterJoin += 1;
       stretches.push(stretch);
     }
   }
-  return { heights: out, repaired };
+  return { heights: out, repaired, afterJoin };
 }

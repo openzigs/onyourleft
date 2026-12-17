@@ -260,7 +260,7 @@ describe('writtenHeights, the heights as the file holds them — #4404', () => {
     const along = Array.from({ length: 100 }, (_, at) => at * 12);
     const spiked = along.map((metres, at) => 100 + metres * 0.05 + (at === 50 ? 6 : 0));
     // A pass that settles at once but repairs nothing: both steps of the spike at 600 m stay.
-    const idle: typeof removeArtefacts = (heights) => ({ heights, repaired: 0 });
+    const idle: typeof removeArtefacts = (heights) => ({ heights, repaired: 0, afterJoin: 0 });
     expect(() => writtenHeights(spiked, along, idle)).toThrow(
       /2 artefact steps left, the worst ending 6(00|12) m along; nothing written/,
     );
