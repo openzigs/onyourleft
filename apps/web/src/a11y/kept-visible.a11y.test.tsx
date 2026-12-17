@@ -134,6 +134,7 @@ import { INSTANCE_SECTIONS } from '../views/instance-sections';
 import { POPULATED_INSTANCE_SECTIONS } from '../testing/hierarchy-walk';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
 import { SCRIPTED_HOSTED_KEY } from '../ride-analysis/hosted-settings-testing';
+import { WORKOUT_CONTROL_LABEL, WORKOUT_CONTROL_TEXT } from '../workout/workout-control-text';
 import { MODERATION_KEPT_VISIBLE } from '../views/ModerationView';
 import { SIDE_CAMERA_KEPT_VISIBLE } from '../views/SideCameraView';
 import { browserSecureWindow } from '../camera/secure-window-testing';
@@ -214,6 +215,9 @@ const RIDE_HOLD_KEPT_VISIBLE: readonly string[] = [
   holdReading(RIDE_HOLD),
   // A loaded workout owns the target (#605), which the ERG form says, kept.
   'End the workout to set a target by hand.',
+  // D4, #3837: the safety notice that stands while a workout runs.
+  WORKOUT_CONTROL_LABEL,
+  WORKOUT_CONTROL_TEXT,
 ];
 
 /** A controllable trainer this app does not hold, after the link dropped. */

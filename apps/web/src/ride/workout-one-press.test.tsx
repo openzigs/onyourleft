@@ -443,3 +443,67 @@ describe('the ready-to-ride card’s Start — D4, #3836', () => {
     expect(screen.controller.getSnapshot().workout).toBeUndefined();
   });
 });
+
+describe('the screen while a workout runs, on the real controller — D4, #3837', () => {
+  /** Whether each thing D4 puts away is on the screen, by role and name. */
+  const shown = (): Record<'ergForm' | 'lap' | 'sensors', boolean> => {
+    const names = queryAll<HTMLButtonElement>(document, 'button').map((each) => each.textContent);
+    return {
+      ergForm: names.includes('Set target') || names.includes('End ERG'),
+      lap: names.includes('Lap'),
+      sensors: queryAll(document, 'h2').some((each) => each.textContent === 'Sensors'),
+    };
+  };
+
+  it('puts the ERG form, Lap and Sensors away while the workout runs, and Keep riding without it brings them back', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    expect(shown()).toEqual({ ergForm: false, lap: false, sensors: false });
+    expect(document.querySelector('[data-oyl-workout-control]')).not.toBeNull();
+
+    const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+    if (more === null) throw new Error('no More');
+    more.open = true;
+    more.dispatchEvent(new Event('toggle'));
+    await settle();
+    await activateWithKeyboard(button('Keep riding without the workout'));
+    await until(() => screen.controller.getSnapshot().workout === undefined, 'the workout ended');
+    await screen.ride(1);
+    // The ride records on, with the trainer still this app's.
+    expect(screen.controller.getSnapshot().phase).toBe('recording');
+    expect(screen.controller.getSnapshot().trainer.hasControl).toBe(true);
+    expect(shown()).toEqual({ ergForm: true, lap: true, sensors: true });
+    expect(document.querySelector('[data-oyl-workout-control]')).toBeNull();
+  });
+
+  it('hiding and showing the ERG form writes nothing to the trainer', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    // The screen opened again mid-workout, the form hidden: no write.
+    const before = screen.written.length;
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    expect(shown().ergForm).toBe(false);
+    expect(screen.written.length).toBe(before);
+
+    // The workout ended — its own release is the end's write, not the form's.
+    screen.controller.endWorkout();
+    await settle();
+    await until(() => shown().ergForm, 'the ERG form back');
+    const released = screen.written.length;
+    // The screen opened again with the form shown: still no write.
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    expect(shown().ergForm).toBe(true);
+    await settle();
+    expect(screen.written.length).toBe(released);
+  });
+});

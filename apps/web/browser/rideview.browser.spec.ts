@@ -1013,8 +1013,15 @@ const EVERY_NOTICE = {
   ).flatMap((each) => each.labels),
 };
 
-/** Live-group notices that are not standing IN the column. @see the #692 case */
-const NOT_IN_THE_COLUMN: readonly string[] = ['Keep the screen on:', 'Side camera:'];
+/**
+ * Live-group notices that are not standing IN the column. @see the #692 case
+ * D4, #3837: the workout's safety notice is beside the heading, as #647's is.
+ */
+const NOT_IN_THE_COLUMN: readonly string[] = [
+  'Keep the screen on:',
+  'Side camera:',
+  'Workout in control:',
+];
 
 function lowestOf(among: readonly RideViewControl[]): RideViewControl {
   return among.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
@@ -1096,9 +1103,10 @@ for (const viewport of EASED_VIEWPORTS) {
         }
 
         // The rule itself, in the Live column: no standing notice starts above
-        // a ride control's end. Two are not standing in that column: #647's is
-        // BESIDE the heading, above everything by the owner's ruling, and the
-        // side camera's own line is the label of the control under it. ⚠️ This
+        // a ride control's end. Three are not standing in that column: #647's
+        // is BESIDE the heading, above everything by the owner's ruling; so
+        // is the workout's safety notice (D4, #3837), where it costs the
+        // running workout's graph no height; and the side camera's own line is the label of the control under it. ⚠️ This
         // is what the CI runner's first run of #692 found — *No notification*
         // still inside `RideControls`, over *Stop side camera* (66.3 px).
         const liveControls = during.filter((each) => each.group === 'live');
@@ -2613,7 +2621,7 @@ async function graphOnTheRideScreen(page: Page) {
       overText,
       keyLines,
       position: getComputedStyle(group).position,
-      // Document order: live, trainer, the graph, sensors.
+      // Document order: live, trainer, the graph (and no sensors while a workout runs, D4).
       order: [...document.querySelectorAll('.oyl-ride > .oyl-ride__group')].map((each) =>
         [...each.classList].find((name) => name.startsWith('oyl-ride__group--')),
       ),
@@ -2647,12 +2655,12 @@ const lanesSideBySide = (viewport: Viewport): boolean => viewport.width >= 960;
 /** What holds of the graph in EVERY state: where it is, and that each lane is legible. */
 function expectGraphLaidOut(seen: GraphSeen, viewport: Viewport): void {
   expect(seen.name).toContain('Workout graph.');
-  // After the trainer group in the document, wherever it is drawn.
+  // After the trainer group in the document, wherever it is drawn. D4,
+  // #3837: the Sensors group is put away while a workout runs.
   expect(seen.order).toEqual([
     'oyl-ride__group--live',
     'oyl-ride__group--trainer',
     'oyl-ride__group--graph',
-    'oyl-ride__group--sensors',
   ]);
   // No wider than the screen, and nothing in it wider than it.
   expect(seen.frame.width).toBeGreaterThan(200);

@@ -316,9 +316,11 @@ describe('priority is an ORDER, not a politeness', () => {
   });
 
   it('puts the safety events first, in the order #395 decided', () => {
-    expect(PRIORITY.slice(0, 4)).toEqual([
+    expect(PRIORITY.slice(0, 5)).toEqual([
       'trainer-lost',
       'workout-fault',
+      // #3837: a workout has the trainer — the Ride screen's safety notice.
+      'workout-control',
       'interval-now',
       'interval-ahead',
     ]);
@@ -329,7 +331,7 @@ describe('priority is an ORDER, not a politeness', () => {
     // #1812: and none of a Delivery round's four, by the owner's ruling of
     // 2026-10-28 (`delivery-announce.test.ts`). That ruling is not about `lap-ended`.
     expect(ALWAYS_SPOKEN).toEqual([
-      ...PRIORITY.slice(0, 3),
+      ...PRIORITY.slice(0, 4),
       'side-camera-lost',
       'room-lost',
       'room-race',

@@ -1830,7 +1830,7 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     expect(queryAll(document, '[data-oyl-workout-graph]')).toHaveLength(1);
   });
 
-  it('puts it after the trainer group and before Sensors: every control and sentence first', async () => {
+  it('puts it after the trainer group, with Sensors put away (D4): every control and sentence first', async () => {
     await show(riding(workout()));
     const group = document.querySelector('.oyl-ride__group--graph');
     const trainer = document.querySelector('.oyl-ride__group--trainer');
@@ -1839,7 +1839,8 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     expect(trainer?.contains(group ?? null)).toBe(false);
     expect(after(document.querySelector('.oyl-ride__group--live'), group)).toBe(true);
     expect(after(trainer, group)).toBe(true);
-    expect(after(group, document.querySelector('.oyl-ride__group--sensors'))).toBe(true);
+    // D4, #3837: Sensors is put away while the workout runs, so nothing follows it.
+    expect(document.querySelector('.oyl-ride__group--sensors')).toBeNull();
     // The workout's own control and sentences are before it, where they were.
     expect(after(buttonNamed('End workout and save'), group)).toBe(true);
     const sentences = queryAll(document, '.oyl-ride__group--trainer p').map(
