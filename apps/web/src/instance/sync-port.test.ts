@@ -432,6 +432,45 @@ describe('what runs after a sync (#4283)', () => {
     expect(await swept(next)).toEqual(done);
   });
 
+  it('lets a sync the instance refused share the sweep already waiting (#4470, #4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    let refusing = false;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+
+    // One sweep runs; a completed sync queues the one behind it.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const completed = await on.sync.sync();
+    // A refused sync while that one waits shares it rather than queueing another.
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(first.kind === 'synced' ? await first.swept : 'not synced').toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+    const after = { ...done, failed: 1 };
+    finish[1]!(after);
+    expect(completed.kind === 'synced' ? await completed.swept : 'not synced').toEqual(after);
+    expect(refused.kind === 'refused' ? await refused.swept : 'not refused').toEqual(after);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+  });
+
   it('has nothing to wait for with no sweep to run', async () => {
     const w = await world();
     const net = wire(w);
@@ -451,7 +490,8 @@ describe('a sync that fails part-way (#1195)', () => {
     await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
     const before = await rideRows(on);
     // Sealed request 1 reads the manifest, 2 pushes the first ride, 3 the second: lost.
-    // Rides go in key order, as strings: port-ride-10 before port-ride-9.
+    // The two fixtures start at the same second, so the key breaks the tie, as a
+    // string: port-ride-10 goes before port-ride-9.
     const second = [...ids].sort()[1];
     net.resetCount();
     net.drop.add(3);
