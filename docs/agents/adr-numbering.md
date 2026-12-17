@@ -12,12 +12,16 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0114 is [ADR 0114](../adr/0114-driving-traffic-in-a-delivery-round-is-scenery-the-rider-is-drawn-clear-of.md)**,
+  taken by [#2971](https://github.com/openzigs/onyourleft/issues/2971) on 2026-12-17 for driving
+  traffic in a Delivery round as scenery the rider is drawn clear of, never a hazard. **Proposed**,
+  for the owner. The next free number is **0115**.
   ⚠️ **0113 is [ADR 0113](../adr/0113-the-animals-in-the-fields-may-stand-on-open-rural-ground-no-land-use-maps.md)**,
   taken by [#4366](https://github.com/openzigs/onyourleft/issues/4366) on 2026-12-14 for the animals
   in the fields standing on open rural ground no land use maps, and on mapped farmland, superseding
   ADR 0107 D-1's *For* cell in part. **Accepted** by the owner on 2026-12-14 in its pull request
   #4372, as written; ADR 0107 gained its dated `## Amendments` pointer the same day. The next free
-  number is **0114**.
+  number was then **0114**.
   ⚠️ **0112 is [ADR 0112](../adr/0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**,
   taken by the epic [#4334](https://github.com/openzigs/onyourleft/issues/4334) on 2026-12-13 for
   preset routes on famous US roads, shipped in the app under ODbL 1.0 for any solo ride, with real
