@@ -44,6 +44,7 @@
  * | 5g | a standing obstacle ahead on a level (#2362), a Delivery round's end, a crash, a miss and a delivery, in that order | event (#1812) | ADR 0059, DL2; ADR 0065 D-10.9 | the obstacle ahead **yes** (#2362, the owner's ruling of 2026-11-08); the other four no (2026-10-28) |
  * | 5h | a lap race's finish, a hit, a lap, an item and a place, in that order | event (#1904) | ADR 0060 | no |
  * | 5i | the AI pacer's line of feedback, screened, as it arrives | event (#2712) | ADR 0072 D-4 | no |
+ * | 5j | a light ride notice — a riding streak — while it is on the HUD | event (#2388) | #2388's criterion | no — its notice is then a polite status message of its own |
  * | 6 | power off an acknowledged target | ≥ 10 % for ≥ 5 s | attested | no |
  * | 7 | distance to go | a distance tick | attested | no |
  * | 8 | power | a time cadence | attested | no |
@@ -81,6 +82,7 @@
  * | `group-ride-cue` | `GameView`, on a ride with a group (#3303) | `hud/group-ride-hud.ts` §`groupRideCueEvent`, from `group-ride/ride-group.ts`'s cue (#3305) |
  * | `lap-race-*` | nothing yet: #1906 runs a race inside a game ride | `hud/lap-race-announce.ts` §`lapRaceEvents` (#1904) |
  * | `pacer-say` | `GameView` | `game/model-pacer.ts` §`ModelPacer.frame`'s `arrived`: the AI pacer's screened line (#2712) |
+ * | `ride-notice` | `GameView` | `hud/ride-notice.ts` §`streakNotice`, over `GamePort.rideStreak` (#2388) |
  * | readings | `GameView` | `fields.ts` §`hudReadings` |
  *
  * ⚠️ **Rank 1 is broader than its name**, and the name was kept rather than
@@ -381,7 +383,8 @@ export type AnnouncementEvent =
   | { readonly kind: 'lap-race-lap'; readonly text: string }
   | { readonly kind: 'lap-race-item'; readonly text: string }
   | { readonly kind: 'lap-race-place'; readonly text: string }
-  | { readonly kind: 'pacer-say'; readonly text: string };
+  | { readonly kind: 'pacer-say'; readonly text: string }
+  | { readonly kind: 'ride-notice'; readonly text: string };
 
 /** Every kind of sentence, events and readings together. */
 export type AnnouncementKind =
@@ -465,6 +468,10 @@ export const PRIORITY: readonly AnnouncementKind[] = [
   // it is encouragement, and every other event says something about the
   // ride. Rank 5i. With announcements on only, as the issue asks.
   'pacer-say',
+  // #2388: a light ride notice — a riding streak. Below the pacer's line:
+  // nothing about the ride depends on it. Rank 5j. Announcements on only; with
+  // them off its notice is a polite status message (`hud/ride-notice.ts`).
+  'ride-notice',
   'power-off-target',
   'distance-tick',
   'power',

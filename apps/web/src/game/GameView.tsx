@@ -256,6 +256,14 @@ import {
 import { slopeEvent, slopesOf, type Slope, type SlopeAnnounced } from './hud/climb-ahead';
 import { LAP_NOTICE_SECONDS, lapSummary, type LapSummary } from './hud/lap-text';
 import {
+  RIDE_NOTICE_AFTER_SECONDS,
+  RIDE_NOTICE_SECONDS,
+  rideNoticeHeld,
+  rideNoticeOn,
+  streakNotice,
+  type RideNotice,
+} from './hud/ride-notice';
+import {
   courseEndEvent,
   courseLapsDone,
   courseLineEvent,
@@ -638,6 +646,13 @@ export interface GamePort {
    * as the game opens. Absent, there is no zone indicator.
    */
   ownThresholdPower?(): Promise<Watts | undefined>;
+  /**
+   * The rider's current riding streak, in weeks, from the rides on THIS device
+   * — #2388, for a light ride notice (`hud/ride-notice.ts`). Read once as the
+   * game opens; nothing here asks an instance. Absent, there is no streak
+   * notice. @see ride-streak.ts
+   */
+  rideStreak?(): Promise<number>;
   /**
    * The rider's OWN threshold heart rate, or `undefined` when they have set
    * none — #2760: the AI pacer is told the heart-rate zone only of a
@@ -1316,6 +1331,30 @@ function useGroupRideSoloPace(port: GamePort | undefined): number | undefined {
     };
   }, [port]);
   return pace;
+}
+
+/**
+ * The rider's riding streak, read once as the game opens — #2388. `undefined`
+ * while it is read, with no port to read it, and when the read fails: no
+ * streak notice is the answer to all three. @see GamePort.rideStreak
+ */
+function useRideStreak(port: GamePort | undefined): number | undefined {
+  const [weeks, setWeeks] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void port
+      ?.rideStreak?.()
+      .then((found) => {
+        if (live) setWeeks(found);
+      })
+      .catch(() => {
+        // A store that cannot be read gives no streak, and so no notice.
+      });
+    return () => {
+      live = false;
+    };
+  }, [port]);
+  return weeks;
 }
 
 /**
@@ -2559,6 +2598,23 @@ function GameScreen({
     { readonly summary: LapSummary; readonly from: number; readonly status: boolean } | undefined
   >(undefined);
   /**
+   * The ride's light notice, and the ride time it began at — #2388. On the
+   * HUD for `ride-notice.ts` §`RIDE_NOTICE_SECONDS` of ride, at most once a
+   * ride. `status` is {@link lapNotice}'s: the notice is its own polite status
+   * message only where the HUD's one region will not say it.
+   */
+  const [rideNotice, setRideNotice] = useState<
+    { readonly notice: RideNotice; readonly from: number; readonly status: boolean } | undefined
+  >(undefined);
+  /** #2388: whether this ride has had its notice; reset as each ride starts. */
+  const rideNoticeDoneRef = useRef(false);
+  /** #2388: the notice's sentence, owed to the HUD's one region while it is on (rank 5j). */
+  const rideNoticeOwedRef = useRef<{ readonly text: string; readonly until: number } | undefined>(
+    undefined,
+  );
+  /** #2388: whether *Lock* is on, as the HUD last said (`HudPanelProps.onTouchLock`). */
+  const touchLockedRef = useRef(false);
+  /**
    * Every lap the recording has stated on this ride — #2080, the last answer
    * of `courseLine` that had laps in it — for the HUD's lap splits panel.
    * Emptied as each ride starts, as the recording's own laps are.
@@ -2753,6 +2809,9 @@ function GameScreen({
   const rideTotals = useRideTotals(props.trainer);
   /** @see useOwnThresholdPower */
   const thresholdPower = useOwnThresholdPower(props.port);
+  /** #2388: the riding streak, read in the loop for a ride notice. @see useRideStreak */
+  const rideStreakRef = useRef<number | undefined>(undefined);
+  rideStreakRef.current = useRideStreak(props.port);
   const groupSoloPace = useGroupRideSoloPace(props.port);
   /** @see useOwnThresholdHeartRate */
   const thresholdHeartRate = useOwnThresholdHeartRate(props.port);
@@ -4408,6 +4467,9 @@ function GameScreen({
       lapProgressSecondRef.current = undefined;
       lapOwedRef.current = undefined;
       setLapNotice(undefined);
+      rideNoticeDoneRef.current = false;
+      rideNoticeOwedRef.current = undefined;
+      setRideNotice(undefined);
       setRideLaps([]);
       // #4362: a ride held for its first frame begins its lap when it starts.
       if (!onOpenWorld && held === undefined) props.trainer?.courseLine?.({ kind: 'started' });
@@ -5802,6 +5864,45 @@ function GameScreen({
             );
           }
         }
+        // #2388: a light ride notice — a riding streak from this device's own
+        // rides — once a ride, past the start's own notices, never in a race
+        // nor while *Lock* is on. Said once while it is on, as a lap is.
+        const racing =
+          lapRaceRef.current !== undefined ||
+          roomLapRaceRef.current !== undefined ||
+          (roomRef.current !== undefined && roomRef.current.race().kind !== 'not-a-race');
+        const noticeHeld = rideNoticeHeld({ racing, locked: touchLockedRef.current });
+        if (
+          !rideNoticeDoneRef.current &&
+          !noticeHeld &&
+          simulation.state.elapsed >= RIDE_NOTICE_AFTER_SECONDS
+        ) {
+          const notice = streakNotice(rideStreakRef.current);
+          if (notice !== undefined) {
+            rideNoticeDoneRef.current = true;
+            setRideNotice({
+              notice,
+              from: simulation.state.elapsed,
+              status: !announcementsRef.current.enabled,
+            });
+            rideNoticeOwedRef.current = {
+              text: `${notice.label}: ${notice.text}`,
+              until: simulation.state.elapsed + RIDE_NOTICE_SECONDS,
+            };
+          }
+        }
+        const noticeOwed = rideNoticeOwedRef.current;
+        if (noticeOwed !== undefined) {
+          if (simulation.state.elapsed < noticeOwed.until && !noticeHeld) {
+            events.push({ kind: 'ride-notice', text: noticeOwed.text });
+          } else {
+            rideNoticeOwedRef.current = undefined;
+            announcerRef.current = withdrawPending(
+              announcerRef.current,
+              (event) => event.kind === 'ride-notice',
+            );
+          }
+        }
         // #1812: the round's sentences, owed until said (`hud/delivery-announce.ts`);
         // and #1818's one sentence on a ride that asked for a round and has none.
         events.push(...deliveryEvents(deliveryOwedRef.current));
@@ -5904,6 +6005,9 @@ function GameScreen({
         }
         if (heard.kind === 'lap-ended') {
           lapOwedRef.current = undefined;
+        }
+        if (heard.kind === 'ride-notice') {
+          rideNoticeOwedRef.current = undefined;
         }
         deliveryOwedRef.current = deliverySpoken(deliveryOwedRef.current, heard.kind);
         junctionSaidRef.current = junctionSpoken(junctionSaidRef.current, heard.kind);
@@ -8352,6 +8456,20 @@ function GameScreen({
         // one region says it, once (`announce.ts` rank 5e). A prop of its own
         // rather than one more of `notices`, because the HUD shows it only
         // when the cell is otherwise empty. @see HudPanelProps.lapNotice
+        // #2388: a light ride notice, for RIDE_NOTICE_SECONDS of ride; the HUD
+        // shows it only in an otherwise empty notice cell and never under
+        // *Lock*, which it tells this view of. @see HudPanelProps.rideNotice
+        rideNotice={
+          rideNotice === undefined ||
+          !rideNoticeOn(rideNotice.from, state?.elapsed ?? 0) ? undefined : (
+            <StatusMessage tone="info" label={rideNotice.notice.label} live={rideNotice.status}>
+              {rideNotice.notice.text}
+            </StatusMessage>
+          )
+        }
+        onTouchLock={(locked) => {
+          touchLockedRef.current = locked;
+        }}
         lapNotice={
           lapNotice === undefined ||
           (state?.elapsed ?? 0) - lapNotice.from >= LAP_NOTICE_SECONDS ? undefined : (

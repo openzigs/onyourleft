@@ -378,11 +378,20 @@ export function HudCore(props: HudCoreProps): JSX.Element {
   // #1312: a lap gives way to every other notice. @see HudPanelProps.lapNotice
   const noticeShown = hasContent(props.notices) || props.standingNotice?.expanded === true;
   const lap = noticeShown ? undefined : props.lapNotice;
+  // #1482: the touch lock — declared here so the ride notice can read it.
+  const [touchLocked, setTouchLocked] = useState(false);
+  // #2388: a ride notice gives way to every notice and to a lap, and is held
+  // back while *Lock* is on. @see HudPanelProps.rideNotice
+  const ride = noticeShown || hasContent(lap) || touchLocked ? undefined : props.rideNotice;
   // #2593: the climb callout, in the notice cell only when nothing else is in
   // it — it gives way to every notice and to the lap — and never on a
   // Delivery round, whose roadsides are the throws'. @see ClimbCallout.tsx
   const climb =
-    noticeShown || hasContent(lap) || props.delivery !== undefined || !climbCalloutChosen(layout)
+    noticeShown ||
+    hasContent(lap) ||
+    hasContent(ride) ||
+    props.delivery !== undefined ||
+    !climbCalloutChosen(layout)
       ? undefined
       : calloutClimb(props.profile, props.state.ride.distance);
   // #1482: the touch lock, over the whole HUD. The HUD's own state rather than
@@ -390,7 +399,6 @@ export function HudCore(props: HudCoreProps): JSX.Element {
   // controller refuses the lock with no recording in progress. This component
   // is mounted for exactly one game ride, so a lock never outlives the ride.
   const hud = useRef<HTMLElement>(null);
-  const [touchLocked, setTouchLocked] = useState(false);
   // #2514: whether a gamepad is in use, which the throw buttons give way to.
   const [padInUse, setPadInUse] = useState(false);
   // #2514: a controller is handed in whether or not one is paired, so the
@@ -675,9 +683,11 @@ export function HudCore(props: HudCoreProps): JSX.Element {
                 locked={touchLocked}
                 onLock={() => {
                   setTouchLocked(true);
+                  props.onTouchLock?.(true);
                 }}
                 onUnlock={() => {
                   setTouchLocked(false);
+                  props.onTouchLock?.(false);
                 }}
                 className="oyl-hud__lock"
               />
@@ -901,10 +911,11 @@ export function HudCore(props: HudCoreProps): JSX.Element {
       {hasContent(props.notices) ||
       props.standingNotice !== undefined ||
       hasContent(lap) ||
+      hasContent(ride) ||
       climb !== undefined ? (
         <div
           className={
-            noticeShown || hasContent(lap)
+            noticeShown || hasContent(lap) || hasContent(ride)
               ? 'oyl-hud__notices'
               : // The callout alone: `theme.css` draws it only where the cell
                 // is not the route panel's, so a phone keeps its strip (#2593).
@@ -923,6 +934,7 @@ export function HudCore(props: HudCoreProps): JSX.Element {
           )}
           {props.notices}
           {lap}
+          {ride}
           {climb === undefined ? null : (
             <ClimbCallout
               climb={climb}

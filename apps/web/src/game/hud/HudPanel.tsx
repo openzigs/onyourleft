@@ -340,6 +340,19 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly lapNotice?: ReactNode;
   /**
+   * A light ride notice — #2388, `ride-notice.ts`: a riding streak, for a few
+   * seconds of ride. ⚠️ **Shown only when the notice cell is otherwise EMPTY
+   * and no lap is in it, and never while *Lock* is on** — it is the notice
+   * with least to say, so it gives way to every other, and `HudCore` decides
+   * from what is rendered, as for {@link lapNotice}.
+   */
+  readonly rideNotice?: ReactNode;
+  /**
+   * Told each time the rider turns *Lock* on or off — #2388: `GameView` holds
+   * a ride notice back while it is on. The lock itself stays the HUD's own.
+   */
+  readonly onTouchLock?: ((locked: boolean) => void) | undefined;
+  /**
    * Whether the climb callout's sentence is a live region — #2593: `true`
    * only where the HUD's one region does NOT say climbs, so the climb is
    * never announced twice (`ClimbCallout.tsx`, `announce-preference.ts`
