@@ -24,7 +24,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { supersedesHealthDataConsent } from '../../auth/health-data-consent.ts';
 import { migrateToLatest } from '../migrate.ts';
 import { MIGRATIONS, type InstanceMigration } from '../migrations/index.ts';
@@ -43,9 +43,29 @@ import type {
   ModerationLogEntry,
   PublishedSegment,
 } from '../sql-store.ts';
+import { createSqlStore } from '../sql-store.ts';
 
 /** Opens a store over a database file. The real one is {@link openSqlStore}. */
 export type StoreFactory = (path: string) => Promise<SqlStore>;
+
+/**
+ * {@link openSqlStore}, on a connection whose commits are not synced to the
+ * disk (`synchronous = off`, #4485): every commit and every read the same, so
+ * only a power cut could tell the two apart. For a test of hundreds of
+ * writes, each its own transaction, where a loaded runner spent seconds on the
+ * syncs alone — never for a test of what survives a crash.
+ */
+export const openUnsyncedSqlStore: StoreFactory = async (path) => {
+  const db = openKysely(path);
+  try {
+    await sql`pragma synchronous = off`.execute(db);
+    await migrateToLatest(db as Kysely<unknown>);
+  } catch (error) {
+    await db.destroy();
+    throw error;
+  }
+  return createSqlStore(db);
+};
 
 export interface StoreHarness {
   /** The database file. */

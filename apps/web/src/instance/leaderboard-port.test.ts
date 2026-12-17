@@ -139,6 +139,8 @@ interface IdentityTesting {
     usernames?: 'required';
     emailRecovery?: boolean;
     config?: { usernames?: 'required' };
+    /** #4485: its store's commits not synced to the disk, for a case of hundreds of writes. */
+    unsynced?: boolean;
   }): Promise<IdentityInstance>;
 }
 
@@ -164,9 +166,11 @@ afterEach(async () => {
 
 async function world(
   hosted = false,
+  unsynced = false,
 ): Promise<{ w: IdentityInstance; send: InstanceSend; seen: string[] }> {
   const w = await testing.startIdentityInstance({
     bodyLimitBytes: 1024 * 1024,
+    unsynced,
     // #3983: one setting, read by the identity and by `GET /instance`, as one Config is.
     ...(hosted
       ? { usernames: 'required', emailRecovery: true, config: { usernames: 'required' } }
@@ -774,9 +778,12 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     });
   }
 
-  /** Bea, with an effort shared on a segment of her own from one synced ride. */
-  async function beaShared() {
-    const { w, send } = await world();
+  /**
+   * Bea, with an effort shared on a segment of her own from one synced ride —
+   * on an `unsynced` world for a case of hundreds of writes (#4485).
+   */
+  async function beaShared(unsynced = false) {
+    const { w, send } = await world(false, unsynced);
     const bea = await connected(send, w, 'Bea');
     const ride = await syncedRide(bea);
     const segment = await withSegment(bea, ownSegment());
@@ -876,7 +883,7 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
   });
 
   it('asks the list for this segment only, so a rider with many efforts elsewhere can still withdraw', async () => {
-    const { w, bea, segment, segmentId } = await beaShared();
+    const { w, bea, segment, segmentId } = await beaShared(true);
     const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
     const file = (await bea.store().listSyncBase(LOCAL_ATHLETE)).find(
       (row) => row.kind === 'activity',
@@ -917,7 +924,7 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
   });
 
   it('sends at most a hundred listed rides one by one, and reports the rest as still to withdraw', async () => {
-    const { w, bea, segment, segmentId } = await beaShared();
+    const { w, bea, segment, segmentId } = await beaShared(true);
     const athlete = readInstanceAccount(bea.storage)!.instanceAthleteId;
     // A hundred and five more of her rides on the instance, each with an effort
     // shared on this segment, none of which this device knows.
