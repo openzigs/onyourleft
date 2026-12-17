@@ -73,7 +73,7 @@ import { MetricGrid } from '../ride/MetricGrid';
 import { isReadable } from '../ride/metrics';
 import { readRideReadings, shownReadings, writeRideReadings } from '../ride/reading-choice';
 import { TrainerPanel } from '../ride/TrainerPanel';
-import { WorkoutPanel } from '../ride/WorkoutPanel';
+import { readyToRide, WorkoutPanel } from '../ride/WorkoutPanel';
 import type { WorkoutPort } from '../workouts/store-port';
 import type { AnalysisPort } from '../analysis/store-port';
 import { useOwnThresholds } from '../analysis/own-thresholds';
@@ -217,6 +217,12 @@ const riddenForWorkout = new WeakMap<RideController, string>();
 
 /** #1433: the Ride screen's zoom. ⚠️ Draft wording for the owner. */
 export const RIDE_ZOOM_LABEL = 'Zoom';
+
+/**
+ * D4, #3836: the disclosure *Start recording* is under while a workout is
+ * loaded. ⚠️ Draft wording for the owner.
+ */
+export const MORE_OPTIONS = 'More options';
 
 function LiveRide({
   controller,
@@ -409,6 +415,13 @@ function LiveRide({
       </Button>
     );
 
+  // D4, #3836: a workout loaded on the idle screen — its card's *Start* is the
+  // screen's one primary, and *Start recording* goes under *More options*.
+  // The one answer `WorkoutPanel` draws the card from (`readyToRide`).
+  const workoutReady =
+    snapshot.phase === 'idle' &&
+    readyToRide(snapshot.trainer, snapshot.workout, offered, thresholdPower) !== undefined;
+
   // ⚠️ On mount, because #212's whole point is that a rider who lost a tab is
   // *told* — the recording was always on the device and nothing looked for it.
   useEffect(() => {
@@ -502,6 +515,7 @@ function LiveRide({
           snapshot={snapshot}
           zoom={zoom}
           touchLockHelp={touchLocked ? touchLockHelp : undefined}
+          workoutReady={workoutReady}
         />
         <SideCameraOnRide state={sideCamera.state} onStop={sideCamera.stop} />
         {touchLocked ? (
@@ -653,6 +667,8 @@ function LiveRide({
             controller.setWorkoutErg(on);
           }}
           rideInProgress={rideInProgress(snapshot.phase)}
+          // D4, #3836: the idle screen draws a loaded workout as its card.
+          idle={snapshot.phase === 'idle'}
           onStart={async (record, choices) => {
             // #3682: a threshold test the address offers with a starting point
             // is ridden against it — the one number the rider was shown and
@@ -994,9 +1010,16 @@ function RideControls({
   touchLockHelp,
   thresholdOffer,
   offerLeads = false,
+  workoutReady = false,
 }: {
   readonly controller: RideController;
   readonly snapshot: RideSnapshot;
+  /**
+   * D4, #3836: a workout is loaded and ready to ride, so its card's *Start*
+   * is the screen's one primary and *Start recording* is under
+   * {@link MORE_OPTIONS}.
+   */
+  readonly workoutReady?: boolean | undefined;
   /**
    * #2307: a threshold test's estimate and its two answers, drawn under the
    * result card, which it belongs to and goes with.
@@ -1087,18 +1110,27 @@ function RideControls({
   });
 
   if (snapshot.phase === 'idle') {
+    const startRecordingButton = (
+      <Button
+        ref={startRecording}
+        // D4, #3836: under *More options* it is not the screen's primary.
+        variant={workoutReady ? 'secondary' : 'primary'}
+        size="ride"
+        onClick={() => {
+          void controller.start();
+        }}
+      >
+        Start recording
+      </Button>
+    );
     return (
       <>
         <div className="oyl-ride__action-row">
-          <Button
-            ref={startRecording}
-            size="ride"
-            onClick={() => {
-              void controller.start();
-            }}
-          >
-            Start recording
-          </Button>
+          {workoutReady ? (
+            <StartRecordingUnderMore>{startRecordingButton}</StartRecordingUnderMore>
+          ) : (
+            startRecordingButton
+          )}
           {zoom}
         </div>
         {/* #1012: with nothing paired, the "No sensors" sentence that stood
@@ -1303,6 +1335,37 @@ function RideControls({
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * *More options*, with *Start recording* under it — Owner decision D4
+ * (#3836): while a workout is loaded, a ride with no workout is the less
+ * likely press, so it is one press further away and the workout's *Start* is
+ * the screen's one primary.
+ *
+ * ⚠️ **A plain `<details>`, not `design/AdvancedOptions.tsx`**, though #3836
+ * names that one. AdvancedOptions keeps its children mounted while closed and
+ * remembers on the device that it was left open: closed, *Start recording*
+ * would still be in the document, and `rideview.browser.spec.ts` counts every
+ * control in the Live group as a ride control that must be on screen; and a
+ * rider who opened it once would find *Start recording* drawn beside *Start*
+ * on every workout after. So it is rendered only while open, and starts
+ * closed each time, as `WorkoutPanel.tsx` §`KeepRidingWithout` is.
+ */
+function StartRecordingUnderMore({ children }: { readonly children: JSX.Element }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="oyl-details"
+      data-oyl-ride-more-options=""
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>{MORE_OPTIONS}</summary>
+      {open ? children : null}
+    </details>
   );
 }
 
