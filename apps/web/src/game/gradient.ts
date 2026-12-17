@@ -144,7 +144,6 @@ import {
 } from '@onyourleft/sensors/protocol';
 import { isSensorError } from '@onyourleft/sensors';
 
-import { isSensorError } from '@onyourleft/sensors';
 import type { GradientTrainer } from './trainer-port';
 import { TargetHeldBack } from '../ride/held-back';
 import { CORRECTION_GRADE_STEP_PERCENT_PER_SECOND } from '../net/correction';
