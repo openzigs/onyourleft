@@ -35,10 +35,10 @@
 
 import type { JSX } from 'react';
 import {
-  Bike,
   Ellipsis,
   Gamepad2,
   House,
+  PersonCycling,
   RotateCcwClock,
   Route,
   type LucideIcon,
@@ -50,7 +50,9 @@ import type { NavIconName } from './routes';
 const NAV_ICON_STROKE_WIDTH = 1.8;
 
 const SHAPES: Record<NavIconName, LucideIcon> = {
-  ride: Bike,
+  // ⚠️ `Bike` is an ALIAS of `PersonCycling` in lucide-react 1.90.0 (its class is
+  // `lucide-person-cycling`); the canonical name is imported (ADR 0034 D-2).
+  ride: PersonCycling,
   // #2292: the Games tab — the glyph Devices already draws beside a game
   // controller (`ride/ControllerPairing.tsx`), so the build gains no icon.
   games: Gamepad2,

@@ -33,7 +33,7 @@ import type {
   SurfaceTolerance,
 } from '@onyourleft/domain';
 
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import type { Caller } from '../auth/identity.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
@@ -121,6 +121,11 @@ export interface RoutingOptions {
   readonly now: () => number;
   readonly routeLimit?: RateLimit;
   readonly heightLimit?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
 }
 
 /**
@@ -167,8 +172,8 @@ const FAILURE_CODE: Readonly<Record<EngineFailure, ErrorCode>> = {
 
 /** The routing the instance offers its riders. @see the file comment. */
 export function createRouting(options: RoutingOptions): InstanceRouting {
-  const routes = createRateLimiter(options.routeLimit ?? ROUTE_LIMIT, options.now);
-  const heights = createRateLimiter(options.heightLimit ?? HEIGHT_LIMIT, options.now);
+  const routes = options.limiters.make(options.routeLimit ?? ROUTE_LIMIT);
+  const heights = options.limiters.make(options.heightLimit ?? HEIGHT_LIMIT);
 
   /** The one line a call writes: closed words, a count and a time. */
   function logged(ask: 'route' | 'heights', began: number, state: string, legs?: number): void {

@@ -394,6 +394,44 @@ describe('what runs after a sync (#4283)', () => {
     expect(swept).toBe(0);
   });
 
+  it('queues at most one sweep behind the running one, shared by the syncs while it waits (#4470)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    const on = await device(
+      net.send,
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const swept = async (outcome: Awaited<ReturnType<typeof on.sync.sync>>) =>
+      outcome.kind === 'synced' ? await outcome.swept : 'not synced';
+
+    // The first sync's sweep runs; three more syncs while it does.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const later = [await on.sync.sync(), await on.sync.sync(), await on.sync.sync()];
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(await swept(first)).toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // One sweep waited behind it, not three, and it is running now.
+    expect(finish).toHaveLength(2);
+    // Started, it read the zones before this sync: the sync queues its own.
+    const next = await on.sync.sync();
+    const after = { ...done, withdrawnSegments: 2 };
+    finish[1]!(after);
+    // The one sweep answers for all three syncs that shared it.
+    expect(await Promise.all(later.map(swept))).toEqual([after, after, after]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(3);
+    finish[2]!(done);
+    expect(await swept(next)).toEqual(done);
+  });
+
   it('has nothing to wait for with no sweep to run', async () => {
     const w = await world();
     const net = wire(w);
@@ -413,17 +451,19 @@ describe('a sync that fails part-way (#1195)', () => {
     await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
     const before = await rideRows(on);
     // Sealed request 1 reads the manifest, 2 pushes the first ride, 3 the second: lost.
+    // Rides go in key order, as strings: port-ride-10 before port-ride-9.
+    const second = [...ids].sort()[1];
     net.resetCount();
     net.drop.add(3);
     const first = await on.sync.sync();
     expect(first).toMatchObject({
       kind: 'synced',
-      report: { pushed: 1, failures: [{ kind: 'activity', key: ids[1], reason: 'no-answer' }] },
+      report: { pushed: 1, failures: [{ kind: 'activity', key: second, reason: 'no-answer' }] },
     });
     expect(await rideRows(on)).toBe(before);
     net.drop.clear();
-    const second = await on.sync.sync();
-    expect(second).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
+    const again = await on.sync.sync();
+    expect(again).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
     expect(await rideRows(on)).toBe(before);
   });
 

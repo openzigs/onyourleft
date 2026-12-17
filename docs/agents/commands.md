@@ -563,8 +563,8 @@ pnpm run test:browser:shard-5
 # on 2026-09-16 are in `docs/spikes/0004-cold-load-first-painted-tile.md`.
 OYL_HOSTED_BASEMAP_URL=https://…/basemap.pmtiles pnpm run test:browser
 
-# Fetch the browser the lockfile pins. @playwright/test 1.63.0 ships Chromium
-# revision 1243 and this fetches exactly that, so the browser is as
+# Fetch the browser the lockfile pins. @playwright/test 1.66.0 ships Chromium
+# revision 1259 and this fetches exactly that, so the browser is as
 # reproducible as the toolchain. `--only-shell` because the gate runs headless
 # with no `channel`, which launches the headless shell and never the full
 # Chromium. No `--with-deps` since #2207: CI's runner image already has every
