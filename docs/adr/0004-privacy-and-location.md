@@ -600,4 +600,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   instance (`GET /v1/segment-efforts`, #4473), and takes off every ride with an effort ranked on a
   segment whose path enters a zone. A ride whose efforts there are all kept for the rider's own board
   stays; a ride with any other effort there is taken off whole, with those kept efforts too. A segment
-  list cut off at its bound counts as not checked, never as clear.
+  list cut off at its bound counts as not checked, never as clear. When the instance serves no path
+  for a segment, the sweep uses the device's own copy of it, if that copy's definition is the one the
+  segment's id names; with no such copy the segment counts as not checked.

@@ -1346,8 +1346,15 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOn(bea, segmentId)).toEqual([true]);
     const ranked = async (): Promise<unknown> =>
       (await anna.boards.board(segmentId, 'instance', 'all-time'))?.rows;
-    return { w, bea, added, segmentId, ranked, later };
+    return { w, send, anna, bea, added, segmentId, ranked, later };
   }
+
+  /** Drop `on`'s own copy of the segment `id`: the device then holds no path for it. */
+  const withoutCopy = async (on: Device, id: string): Promise<void> => {
+    expect(
+      await on.harness.write((store) => store.deleteSegment(LOCAL_ATHLETE, toSegmentId(id))),
+    ).toBe(true);
+  };
 
   it('counts an efforts list it cannot read as not checked, and keeps the record (#4471)', async () => {
     const { w, bea, segmentId, ranked } = await rankedOnAnnas();
@@ -1478,8 +1485,9 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     });
   }
 
-  it('counts as not checked the path of a segment the rider shared on that cannot be read, and keeps the record (#4471)', async () => {
+  it('counts as not checked the path of a segment the rider shared on that cannot be read, nor held on this device, and keeps the record (#4471)', async () => {
     const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    await withoutCopy(bea, segmentId);
     const sweeping = sweepingWith(
       w,
       bea,
@@ -1494,6 +1502,103 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     });
     expect(sharedOn(bea, segmentId)).toEqual([true]);
     expect(await ranked()).toEqual([expect.objectContaining({ rider: 'Bea' })]);
+  });
+
+  /**
+   * Bea's effort ranked on Anna's segment and a zone of Bea's on its path, and
+   * the segment out of Bea's sight: the instance serves her no path for it.
+   * Cy, a third rider, reads the board.
+   */
+  async function rankedOutOfSight() {
+    const ranked = await rankedOnAnnas();
+    const { w, send, anna, bea, segmentId } = ranked;
+    const idOn = (on: Device) => readInstanceAccount(on.storage)!.instanceAthleteId;
+    await w.freshRead((store) => store.putBlock(idOn(anna), idOn(bea), NOW));
+    expect(await bea.boards.board(segmentId, 'personal', 'all-time')).toBeUndefined();
+    const cy = await connected(send, w, 'Cy');
+    const onCysBoard = async () =>
+      (await cy.boards.board(segmentId, 'instance', 'all-time'))?.rows.map((row) => row.rider);
+    expect(await onCysBoard()).toEqual(['Bea']);
+    return { ...ranked, onCysBoard };
+  }
+
+  it('reads the path from this device’s own copy when the instance serves none, and takes the ranked ride off (#4471)', async () => {
+    const { w, bea, segmentId, onCysBoard } = await rankedOutOfSight();
+    const paths = vi.spyOn(w.segments, 'get');
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 0,
+    });
+    // The instance was asked, and served nothing: the path came from the device.
+    expect(paths.mock.calls.map(([, id]) => id)).toEqual([segmentId]);
+    expect(await onCysBoard()).toEqual([]);
+    // Nothing of Bea's is left on it: no longer offered to take off.
+    expect(sharedOn(bea, segmentId)).toEqual([]);
+  });
+
+  it('does not use a copy on this device that is not the definition the segment’s id names (#4471)', async () => {
+    const { w, bea, added, segmentId, onCysBoard } = await rankedOutOfSight();
+    // Another path under the same id: a zone covers it, but it is not the segment's.
+    const other = {
+      ...added,
+      geometry: added.geometry.map((at) =>
+        geographicPosition(at.latitude, (at.longitude + 1) as DegreesLongitude),
+      ),
+    };
+    await bea.harness.write((store) => store.putSegment(other));
+    expect(await bea.store().getSegment(LOCAL_ATHLETE, added.id)).toMatchObject({
+      geometry: other.geometry,
+    });
+    await zoneAt(bea, other.geometry[3]!);
+    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(withdrawals).not.toHaveBeenCalled();
+    expect(await onCysBoard()).toEqual(['Bea']);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
+  it('counts as not checked a segment the instance serves no path for and this device holds no copy of (#4471)', async () => {
+    const { w, bea, segmentId, onCysBoard } = await rankedOutOfSight();
+    await withoutCopy(bea, segmentId);
+    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+
+    expect(await bea.boards.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 0,
+      failed: 1,
+    });
+    expect(withdrawals).not.toHaveBeenCalled();
+    expect(await onCysBoard()).toEqual(['Bea']);
+    expect(sharedOn(bea, segmentId)).toEqual([true]);
+  });
+
+  it('takes off a ride listed with a visibility this device does not know, as one that may rank (#4471)', async () => {
+    const { w, bea, segmentId, ranked } = await rankedOnAnnas();
+    const file = await fileOf(bea);
+    const sweeping = sweepingWith(
+      w,
+      bea,
+      '/v1/segment-efforts',
+      listing([
+        { segmentId, content: file, startedAt: 1, elapsedSeconds: 95, visibility: 'shown-later' },
+      ]),
+    );
+    const withdrawals = vi.spyOn(w.segments, 'shareEfforts');
+
+    expect(await sweeping.sweepZones()).toEqual({
+      withdrawnSegments: 0,
+      withdrawnRides: 1,
+      failed: 0,
+    });
+    expect(askedOf(withdrawals)).toEqual([{ segmentId, content: file, body: { efforts: [] } }]);
+    expect(await ranked()).toEqual([]);
   });
 
   it('counts a refused withdrawal of the rider’s own segment as failed, and keeps the record', async () => {
@@ -1655,6 +1760,10 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     const segment = await withSegment(bea, ownSegment());
     const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
     expect(await bea.boards.publish(segment)).toBe('published');
+    // No copy on this device either: what is checked is the served path alone.
+    expect(await bea.harness.write((store) => store.deleteSegment(LOCAL_ATHLETE, segment.id))).toBe(
+      true,
+    );
     // Another path, never published: a valid definition, but not the one `segmentId` names.
     const other = {
       ...segment,
@@ -1866,6 +1975,10 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
     const segment = await withSegment(bea, ownSegment());
     expect(await bea.boards.publish(segment)).toBe('published');
     await zoneAt(bea, segment.geometry[3]!);
+    // No copy on this device: the instance is the only place the path is read from.
+    expect(await bea.harness.write((store) => store.deleteSegment(LOCAL_ATHLETE, segment.id))).toBe(
+      true,
+    );
     // The first sweep's read of the path is refused.
     vi.spyOn(w.segments, 'get').mockResolvedValueOnce({ ok: false, code: 'not_found' });
 
@@ -1883,6 +1996,24 @@ describe('what a sweep asks again, sync after sync (#4470)', () => {
       withdrawnRides: 0,
       failed: 0,
     });
+    expect(await anna.boards.listSegments()).toEqual([]);
+  });
+
+  it('reads the path of a segment this device published from its own copy when the instance serves none', async () => {
+    const { w, send } = await world();
+    const bea = await connected(send, w, 'Bea');
+    const segment = await withSegment(bea, ownSegment());
+    expect(await bea.boards.publish(segment)).toBe('published');
+    await zoneAt(bea, segment.geometry[3]!);
+    // The instance serves no path; the copy is kept under this device's own id.
+    vi.spyOn(w.segments, 'get').mockResolvedValueOnce({ ok: false, code: 'not_found' });
+
+    expect(await syncedAndSwept(bea)).toEqual({
+      withdrawnSegments: 1,
+      withdrawnRides: 0,
+      failed: 0,
+    });
+    const anna = await connected(send, w, 'Anna');
     expect(await anna.boards.listSegments()).toEqual([]);
   });
 

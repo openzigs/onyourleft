@@ -69,6 +69,7 @@ import {
   parsePublishedDefinition,
   publishedDefinitionOf,
   publishedSegmentId,
+  type PublishedSegmentDefinition,
   segmentFromPublished,
   distanceBetween,
   geographicPosition,
@@ -863,7 +864,8 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
    * the instance lists them (`GET /v1/segment-efforts`, the caller's own and
    * nobody else's, #4473) — whatever board each ranks on, and however far
    * down: no board is read. `ranked` holds the rides with at least one
-   * `public` effort on the segment; `kept` says whether something of the
+   * effort on the segment that is not `private-match` — `public`, or a
+   * visibility this device does not know, which may be shown on some board; `kept` says whether something of the
    * rider's may stay on it: a ride whose every effort there is
    * `private-match`, on the rider's own board alone, or a malformed item that
    * named the segment.
@@ -902,22 +904,20 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         malformed += 1;
         continue;
       }
-      if (
-        typeof content !== 'string' ||
-        // Only a SHA-256: it goes into a path.
-        !/^[0-9a-f]{64}$/.test(content) ||
-        (visibility !== 'public' && visibility !== 'private-match')
-      ) {
+      // Only a SHA-256: it goes into a path.
+      if (typeof content !== 'string' || !/^[0-9a-f]{64}$/.test(content)) {
         malformed += 1;
         unsure.add(segmentId);
         continue;
       }
       const onSegment = rides.get(segmentId) ?? new Map<string, boolean>();
       rides.set(segmentId, onSegment);
-      // Ranked when ANY of the ride's efforts there is `public`, in whatever
-      // order they are listed: the ride is then taken off whole, its
-      // `private-match` efforts there with it.
-      onSegment.set(content, onSegment.get(content) === true || visibility === 'public');
+      // Ranked when ANY of the ride's efforts there is not `private-match`, in
+      // whatever order they are listed: the ride is then taken off whole, its
+      // `private-match` efforts there with it. A visibility this device does
+      // not know may be shown on some board, so it counts as ranked: a
+      // withdrawal only takes the rider's own efforts off.
+      onSegment.set(content, onSegment.get(content) === true || visibility !== 'private-match');
     }
     const shared = new Map<string, { readonly ranked: Set<string>; kept: boolean }>();
     for (const [segmentId, onSegment] of rides) {
@@ -942,12 +942,44 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     const answer = await call('GET', `/v1/segments/${segmentId}`);
     if (answer?.status !== 200 || !isRecord(answer.body)) return undefined;
     const parsed = parsePublishedDefinition(answer.body.definition);
-    if (!parsed.ok || (await publishedSegmentId(parsed.definition, sha256)) !== segmentId) {
-      return undefined;
-    }
-    return parsed.definition.geometry.map(([latitude, longitude]) =>
+    if (!parsed.ok) return undefined;
+    return pathNamedBy(parsed.definition, segmentId);
+  }
+
+  /** The path of `definition`, or `undefined` when it is not the definition `segmentId` names. */
+  async function pathNamedBy(
+    definition: PublishedSegmentDefinition,
+    segmentId: string,
+  ): Promise<GeographicPosition[] | undefined> {
+    if ((await publishedSegmentId(definition, sha256)) !== segmentId) return undefined;
+    return definition.geometry.map(([latitude, longitude]) =>
       geographicPosition(latitude as DegreesLatitude, longitude as DegreesLongitude),
     );
+  }
+
+  /**
+   * #4471: the path of this device's own copy of `segmentId`, for when the
+   * instance serves none to this rider — one it added from the instance (kept
+   * under that id) or one it published (kept under its own id, which its
+   * record names). Held to the id as a served path is: a copy whose definition
+   * is not the one `segmentId` names is not used. `undefined` when it holds none.
+   */
+  async function devicePath(segmentId: string): Promise<GeographicPosition[] | undefined> {
+    const who = owner();
+    const published =
+      who === undefined
+        ? []
+        : Object.entries(readHeld(dependencies.storage, who))
+            .filter(([, held]) => held.segmentId === segmentId)
+            .map(([local]) => local);
+    const store = dependencies.store();
+    for (const local of [segmentId, ...published]) {
+      const copy = await store.getSegment(athleteId, asSegmentId(local));
+      if (copy === undefined) continue;
+      const path = await pathNamedBy(publishedDefinitionOf(copy), segmentId);
+      if (path !== undefined) return path;
+    }
+    return undefined;
   }
 
   /**
@@ -978,8 +1010,10 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
 
   /**
    * Whether the path `segmentId` names enters one of `zones`: from `answers`
-   * when it was checked against them before, else read and remembered.
-   * `undefined`, and nothing remembered, when no path it names was served.
+   * when it was checked against them before, else read and remembered — from
+   * the instance, or from this device's own copy when the instance serves
+   * none ({@link devicePath}). `undefined`, and nothing remembered, when
+   * neither holds a path it names.
    */
   async function entersZones(
     segmentId: string,
@@ -988,7 +1022,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
   ): Promise<boolean | undefined> {
     const known = answers.get(segmentId);
     if (known !== undefined) return known;
-    const path = await servedPath(segmentId);
+    const path = (await servedPath(segmentId)) ?? (await devicePath(segmentId));
     if (path === undefined) return undefined;
     const enters = pathEntersPrivacyZone(path, zones);
     answers.set(segmentId, enters);
