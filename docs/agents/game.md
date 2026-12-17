@@ -2242,7 +2242,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         banks, surface, deck, abutments and approaches lie
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
-                        its water lines' alone, as before
+                        its water lines' alone, as before.
+                        Since PR #4428 a parapet and its coping run on to
+                        meet the next piece's round the OUTSIDE of a bend
+                        (`deckPieces`, `joinReach`): square-ended boxes
+                        left the outer wall open in a wedge at each join.
+                        No box more; a deck's two ends stay square
     src/game/mapped-spans.ts
                         the mapped bridges and tunnels an open-world ride is
                         on (#3105): the stretches of the view along a street

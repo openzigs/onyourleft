@@ -286,6 +286,45 @@ describe('densify and bridgeHeights', () => {
     expect(dense.bridge.slice(7).some(Boolean)).toBe(false);
   });
 
+  it('keeps the deck of a two-edge bridge over a valley off the valley floor (#4359)', () => {
+    // A square loop whose first two edges are one bridge over a valley: the
+    // vertex at (100, 0) is mid-deck, and the valley floor under it is at 0 m.
+    const points = [
+      { x: 0, z: 0 },
+      { x: 100, z: 0 },
+      { x: 200, z: 0 },
+      { x: 200, z: 100 },
+      { x: 0, z: 100 },
+    ];
+    const dense = densify(points, [true, true, false, false, false], 25);
+    const mid = dense.points.findIndex((point) => point.x === 100 && point.z === 0);
+    expect(dense.bridge[mid]).toBe(true);
+    expect(dense.bridge[0]).toBe(false);
+    const end = dense.points.findIndex((point) => point.x === 200 && point.z === 0);
+    expect(dense.bridge[end]).toBe(false);
+    expect(dense.bridge.filter(Boolean)).toHaveLength(end - 1);
+    // Ground at 20 m both ends of the bridge and the valley floor at 0 m under it.
+    const terrain = dense.points.map((point) =>
+      point.z === 0 && point.x > 0 && point.x < 200 ? 0 : 20,
+    );
+    const heights = bridgeHeights(terrain, dense.bridge);
+    for (let at = 1; at < end; at += 1) expect(heights[at]).toBe(20);
+  });
+
+  it('carries a bridge across the start of a loop whose first and closing edges are both deck', () => {
+    const points = [
+      { x: 0, z: 0 },
+      { x: 100, z: 0 },
+      { x: 100, z: 100 },
+      { x: 0, z: 100 },
+    ];
+    const dense = densify(points, [true, false, false, true], 50);
+    expect(dense.bridge[0]).toBe(true);
+    expect(dense.bridge[1]).toBe(true);
+    expect(dense.bridge[2]).toBe(false);
+    expect(dense.bridge.at(-1)).toBe(true);
+  });
+
   it('ramps a bridge between the ground either side, so the valley under it is not ridden', () => {
     const heights = [10, 2, 1, 2, 20, 20];
     const bridge = [false, true, true, true, false, false];

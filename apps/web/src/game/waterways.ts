@@ -2722,6 +2722,19 @@ function roadUnder(
  * {@link BRIDGE_MAX_PIECES} pieces, each {@link BRIDGE_PIECE_METRES} or longer
  * (`options.pieceMetres` where a caller cuts its own), and no slab where
  * `options.slab` is `false`: a deck with the ground under it.
+ *
+ * ⚠️ **A parapet runs on to meet the next round the outside of a bend.** Each
+ * piece is a box along a straight chord of the road, cut square at both ends,
+ * so where two pieces meet on a bend the outer wall stood open in a wedge:
+ * 0.63 m at its outer face where a 45° corner's valley floor is bridged, and
+ * 1.5 m at a 90° one. On the outside of each join a parapet and its coping
+ * are now longer by {@link joinReach}, so their outer faces meet on one
+ * line. No box more, and nothing nearer the carriageway: the longer end lies
+ * along the piece's own chord, which the road has turned away from. The
+ * inside of a bend is as it was, where the square ends already overlap.
+ * `options.neighbours` says how long the piece before `from` and after `to`
+ * is, where a caller lays a deck a piece a call (`mapped-spans.ts`); a
+ * deck's own two ends are square.
  */
 export function deckPieces(
   profile: RouteProfile,
@@ -2730,7 +2743,11 @@ export function deckPieces(
   from: number,
   to: number,
   parts: BridgePart[],
-  options: { readonly pieceMetres?: number; readonly slab?: boolean } = {},
+  options: {
+    readonly pieceMetres?: number;
+    readonly slab?: boolean;
+    readonly neighbours?: { readonly before?: number; readonly after?: number };
+  } = {},
 ): void {
   const { roadAt, under } = roadUnder(profile, origin, corridor);
   const span = to - from;
@@ -2738,15 +2755,28 @@ export function deckPieces(
   const pieceMetres = Math.max(BRIDGE_PIECE_METRES, options.pieceMetres ?? BRIDGE_PIECE_METRES);
   const pieces = Math.min(BRIDGE_MAX_PIECES, Math.ceil(span / pieceMetres));
   const step = span / pieces;
+  const before = options.neighbours?.before;
+  const after = options.neighbours?.after;
+  /** The road where the piece before the deck begins and the piece after it ends. */
+  const lead = before === undefined ? undefined : roadAt(from - before);
+  const trail = after === undefined ? undefined : roadAt(to + after);
+  /** The road at each join, the deck's two ends included: one reading a join. */
+  const joins: RoadPoint[] = [];
+  for (let join = 0; join <= pieces; join += 1) joins.push(roadAt(from + join * step));
   for (let piece = 0; piece < pieces; piece += 1) {
-    const start = roadAt(from + piece * step);
-    const end = roadAt(from + (piece + 1) * step);
+    const start = joins[piece] as RoadPoint;
+    const end = joins[piece + 1] as RoadPoint;
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dz = end.z - start.z;
     const length = Math.hypot(dx, dy, dz);
     if (!(length > 0)) continue;
     const flat = Math.hypot(dx, dz);
+    // How the road turns where this piece meets the one before and the one after.
+    const previous = joins[piece - 1] ?? lead;
+    const next = joins[piece + 2] ?? trail;
+    const turnIn = previous === undefined ? 0 : turnBetween(previous, start, end);
+    const turnOut = next === undefined ? 0 : turnBetween(start, end, next);
     const ax = dx / length;
     const ay = dy / length;
     const az = dz / length;
@@ -2757,27 +2787,37 @@ export function deckPieces(
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2, z: (start.z + end.z) / 2 };
     for (const side of [1, -1]) {
       const out = ROAD_HALF_WIDTH_METRES + PARAPET_THICKNESS_METRES / 2;
+      /** A wall `width` across, its middle `lateral` out, run on round the outside of each join. */
+      const wall = (lateral: number, width: number): { along: number; length: number } => {
+        const outer = lateral + width / 2;
+        // In plan; along the piece's own slope it is `length / flat` longer.
+        const back = (joinReach(turnIn, side, outer, flat) * length) / flat;
+        const on = (joinReach(turnOut, side, outer, flat) * length) / flat;
+        return { along: (on - back) / 2, length: length + back + on };
+      };
+      const parapet = wall(out, PARAPET_THICKNESS_METRES);
       parts.push({
-        x: mid.x + nx * out * side,
-        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05,
-        z: mid.z + nz * out * side,
+        x: mid.x + nx * out * side + ax * parapet.along,
+        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 + ay * parapet.along,
+        z: mid.z + nz * out * side + az * parapet.along,
         axisX: ax,
         axisY: ay,
         axisZ: az,
-        length,
+        length: parapet.length,
         width: PARAPET_THICKNESS_METRES,
         height: PARAPET_HEIGHT_METRES + 0.1,
       });
       // #501: the coping along its top, a little proud of its outer face.
       const coping = out + COPING_OVERHANG_METRES / 2;
+      const stone = wall(coping, PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES);
       parts.push({
-        x: mid.x + nx * coping * side,
-        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2,
-        z: mid.z + nz * coping * side,
+        x: mid.x + nx * coping * side + ax * stone.along,
+        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2 + ay * stone.along,
+        z: mid.z + nz * coping * side + az * stone.along,
         axisX: ax,
         axisY: ay,
         axisZ: az,
-        length,
+        length: stone.length,
         width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
         height: COPING_DEPTH_METRES,
       });
@@ -2795,6 +2835,45 @@ export function deckPieces(
     );
     if (slab !== undefined) parts.push(slab);
   }
+}
+
+/** A point of the road, as {@link roadUnder}'s `roadAt` gives it. */
+interface RoadPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/**
+ * How the road turns in plan from the chord `a`→`b` to the chord `b`→`c`, as
+ * the tangent of half the angle: positive towards the road's right
+ * (`terrain.ts`'s normal), negative towards its left. Not a number where a
+ * chord has no length in plan, which {@link joinReach} reads as no turn.
+ */
+function turnBetween(a: RoadPoint, b: RoadPoint, c: RoadPoint): number {
+  const ux = b.x - a.x;
+  const uz = b.z - a.z;
+  const vx = c.x - b.x;
+  const vz = c.z - b.z;
+  const lengths = Math.hypot(ux, uz) * Math.hypot(vx, vz);
+  const cos = (ux * vx + uz * vz) / lengths;
+  // The right-hand normal of `u` is (−uz, ux): `v` leans to it by this sine.
+  const sin = (ux * vz - uz * vx) / lengths;
+  // Past any real bend where the road doubles back: `joinReach` bounds it.
+  return sin / Math.max(1 + cos, 1e-6);
+}
+
+/**
+ * How much longer, in plan, a wall on `side` of the road (1 its right, −1 its
+ * left) is at a join the road turns through by `turn` ({@link turnBetween}),
+ * so that its `outer` face, that far from the road's middle, meets the next
+ * wall's: `outer` × tan(half the angle) on the outside of the bend, and
+ * nought on the inside, where square ends already overlap. Never more than
+ * half the piece's own length in plan, `flat`.
+ */
+function joinReach(turn: number, side: number, outer: number, flat: number): number {
+  const outside = -side * turn;
+  return outside > 0 ? Math.min(outside * outer, flat / 2) : 0;
 }
 
 /** How long an abutment is along the road, either side of its middle: 1.5 m. */
