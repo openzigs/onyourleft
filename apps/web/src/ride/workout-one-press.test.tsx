@@ -29,13 +29,14 @@ import {
 } from '@onyourleft/store/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import { workoutStub } from '../workouts/testing';
 import { createRideController, type RideController, type RideSavePort } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
-import { WORKOUT_TRAINER_PROMISE } from './WorkoutPanel';
+import { START, WORKOUT_TRAINER_PROMISE } from './WorkoutPanel';
 
 const REQUEST_CONTROL = 0x00;
 const SET_TARGET_POWER = 0x05;
@@ -169,6 +170,19 @@ async function onTheScreen(
   return { controller, written, ride, targets, open };
 }
 
+/**
+ * The ready-to-ride card's *Start* — D4, #3836: on the idle screen, the
+ * workout the address loaded is started from there. Matched whole, so
+ * *Start a new ride* and *Start recording* are never taken for it.
+ */
+function start(): HTMLButtonElement {
+  const found = queryAll<HTMLButtonElement>(document, 'button').find(
+    (each) => each.textContent === START,
+  );
+  if (found === undefined) throw new Error('no Start');
+  return found;
+}
+
 function button(starting: string): HTMLButtonElement {
   const found = queryAll<HTMLButtonElement>(document, 'button').find((each) =>
     (each.textContent ?? '').startsWith(starting),
@@ -274,7 +288,7 @@ describe('one Ride press on a workout — #3616', () => {
     expect(text).not.toContain(SAVED_BANNER);
     expect(text).not.toContain(RESULT_CARD);
     // What the screen shows instead: the workout and where it may start.
-    expect(button('Ride Endurance with gentle surges')).toBeDefined();
+    expect(start()).toBeDefined();
     expect(button('Skip warm-up')).toBeDefined();
     expect(text).toContain('Start later in it');
   });
@@ -283,7 +297,7 @@ describe('one Ride press on a workout — #3616', () => {
     // Putting the last ride away is done once, on opening — never to the
     // ride the rider has just finished on this same screen.
     const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
-    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await activateWithKeyboard(start());
     await until(
       () => screen.controller.getSnapshot().workout?.status === 'running',
       'the workout running',
@@ -300,7 +314,7 @@ describe('one Ride press on a workout — #3616', () => {
 
   it('Open this ride and Back to the same workout address keeps the card of the workout ridden there — #3626’s review', async () => {
     const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
-    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await activateWithKeyboard(start());
     await until(
       () => screen.controller.getSnapshot().workout?.status === 'running',
       'the workout running',
@@ -319,7 +333,7 @@ describe('one Ride press on a workout — #3616', () => {
 
   it('a ride recorded since on the plain Ride screen is the previous ride again, and the workout address puts it away', async () => {
     const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
-    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await activateWithKeyboard(start());
     await until(
       () => screen.controller.getSnapshot().workout?.status === 'running',
       'the workout running',
@@ -346,7 +360,7 @@ describe('one Ride press on a workout — #3616', () => {
 
   it('a workout ride carried on and stopped on the plain Ride screen was not stopped on the workout’s, and the workout address puts it away', async () => {
     const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
-    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await activateWithKeyboard(start());
     await until(
       () => screen.controller.getSnapshot().workout?.status === 'running',
       'the workout running',
@@ -365,7 +379,7 @@ describe('one Ride press on a workout — #3616', () => {
 
   it('a workout ride discarded leaves no mark: the next ride, saved on the game screen, is put away by the workout address — #3626’s re-review', async () => {
     const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
-    await activateWithKeyboard(button('Ride Endurance with gentle surges'));
+    await activateWithKeyboard(start());
     await until(
       () => screen.controller.getSnapshot().workout?.status === 'running',
       'the workout running',
@@ -390,5 +404,106 @@ describe('one Ride press on a workout — #3616', () => {
     await screen.open('workout=built-in%3Aendurance-gentle-surges');
     await until(() => screen.controller.getSnapshot().phase === 'idle', 'the game ride put away');
     expect(document.body.textContent).not.toContain(RESULT_CARD);
+  });
+});
+
+describe('the ready-to-ride card’s Start — D4, #3836', () => {
+  it('one press starts the recording AND the workout, read back from the controller', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    expect(screen.controller.getSnapshot().phase).toBe('idle');
+    // The one primary is Start; a plain recording is not offered beside it.
+    expect(
+      queryAll<HTMLButtonElement>(document, 'button').filter(
+        (each) => each.textContent === 'Start recording',
+      ),
+    ).toEqual([]);
+
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    const snapshot = screen.controller.getSnapshot();
+    // Both halves of the one press: the recording, and the workout on it.
+    expect(snapshot.phase).toBe('recording');
+    expect(snapshot.workout?.status).toBe('running');
+    expect(snapshot.workout?.name).toBe('Endurance with gentle surges');
+    expect(snapshot.trainer.hasControl).toBe(true);
+    await screen.ride(2);
+    expect(screen.targets().length).toBeGreaterThan(0);
+  });
+
+  it('with no workout in the address, Start recording is the primary and starts a ride with no workout', async () => {
+    const screen = await onTheScreen();
+    expect(document.querySelector('[data-oyl-ready-to-ride]')).toBeNull();
+    const plain = button('Start recording');
+    expect(plain.matches(PRIMARY_BUTTON_SELECTOR)).toBe(true);
+    await activateWithKeyboard(plain);
+    await until(() => screen.controller.getSnapshot().phase === 'recording', 'recording');
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+  });
+});
+
+describe('the screen while a workout runs, on the real controller — D4, #3837', () => {
+  /** Whether each thing D4 puts away is on the screen, by role and name. */
+  const shown = (): Record<'ergForm' | 'lap' | 'sensors', boolean> => {
+    const names = queryAll<HTMLButtonElement>(document, 'button').map((each) => each.textContent);
+    return {
+      ergForm: names.includes('Set target') || names.includes('End ERG'),
+      lap: names.includes('Lap'),
+      sensors: queryAll(document, 'h2').some((each) => each.textContent === 'Sensors'),
+    };
+  };
+
+  it('puts the ERG form, Lap and Sensors away while the workout runs, and Keep riding without it brings them back', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    expect(shown()).toEqual({ ergForm: false, lap: false, sensors: false });
+    expect(document.querySelector('[data-oyl-workout-control]')).not.toBeNull();
+
+    const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+    if (more === null) throw new Error('no More');
+    more.open = true;
+    more.dispatchEvent(new Event('toggle'));
+    await settle();
+    await activateWithKeyboard(button('Keep riding without the workout'));
+    await until(() => screen.controller.getSnapshot().workout === undefined, 'the workout ended');
+    await screen.ride(1);
+    // The ride records on, with the trainer still this app's.
+    expect(screen.controller.getSnapshot().phase).toBe('recording');
+    expect(screen.controller.getSnapshot().trainer.hasControl).toBe(true);
+    expect(shown()).toEqual({ ergForm: true, lap: true, sensors: true });
+    expect(document.querySelector('[data-oyl-workout-control]')).toBeNull();
+  });
+
+  it('hiding and showing the ERG form writes nothing to the trainer', async () => {
+    const screen = await onTheScreen({ query: 'workout=built-in%3Aendurance-gentle-surges' });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    // The screen opened again mid-workout, the form hidden: no write.
+    const before = screen.written.length;
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    expect(shown().ergForm).toBe(false);
+    expect(screen.written.length).toBe(before);
+
+    // The workout ended — its own release is the end's write, not the form's.
+    screen.controller.endWorkout();
+    await settle();
+    await until(() => shown().ergForm, 'the ERG form back');
+    const released = screen.written.length;
+    // The screen opened again with the form shown: still no write.
+    await screen.open('workout=built-in%3Aendurance-gentle-surges');
+    expect(shown().ergForm).toBe(true);
+    await settle();
+    expect(screen.written.length).toBe(released);
   });
 });

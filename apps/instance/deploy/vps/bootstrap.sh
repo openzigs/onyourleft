@@ -377,8 +377,18 @@ cap() {
   # of each distinct rule, the highest, so it never removes the only rule of
   # its kind (a working /48 rule while a new one cannot go in), and the rules
   # do not grow past the distinct ones plus 2n on repeated failures. The chain
-  # is read back after the trim, and a copy still there stops the run before
-  # it inserts anything: a delete that reports success is not taken on trust.
+  # is read back after the trim: a delete that reports success is not taken
+  # on trust. The insert is skipped only when the first n rules are the wanted
+  # ones, in order (#4298): under any other head, a RETURN not ours above some
+  # rule of ours included, the cap goes in at the head, so the chain is capped
+  # while the fault lasts, and the run still fails. A copy still there after
+  # the trim with more than 3n rules of ours stops the run before it inserts
+  # anything, and says so on stderr: so with deletes lost, inserts that never
+  # read back, or another program putting its rule back at the head each run,
+  # repeated runs stop adding rules of ours at 4n. The cost of that ceiling:
+  # a chain already past 3n rules of ours, with copies, all below a rule not
+  # ours, gets no cap at its head while deletes stay lost; the run fails each
+  # time, and the first run whose deletes work trims and inserts in one go.
   if ! head_ok "\${have}"; then
     if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ] && [ -n "\$(copies "\${have}")" ]; then
       echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; removing their copies" >&2
@@ -386,16 +396,21 @@ cap() {
         "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
       done || return 1
       have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-      [ -z "\$(copies "\${have}")" ] || return 1
+      if [ -n "\$(copies "\${have}")" ] && [ "\$(ours "\${have}")" -gt "\$((3 * n))" ]; then
+        echo "\${ipt}: DOCKER-USER still holds \$(ours "\${have}") rules of the cap after removing their copies; not inserting more" >&2
+        return 1
+      fi
     fi
-    i=1
-    printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
-      # shellcheck disable=SC2086 # the rule's words, as iptables prints them
-      "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
-      i=\$((i + 1))
-    done || return 1
-    have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-    head_ok "\${have}" || return 1
+    if ! head_ok "\${have}"; then
+      i=1
+      printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
+        # shellcheck disable=SC2086 # the rule's words, as iptables prints them
+        "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
+        i=\$((i + 1))
+      done || return 1
+      have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+      head_ok "\${have}" || return 1
+    fi
   fi
   # Already the head of the chain, word for word, with no other copy: done.
   [ "\$(ours "\${have}")" -eq "\${n}" ] && return 0

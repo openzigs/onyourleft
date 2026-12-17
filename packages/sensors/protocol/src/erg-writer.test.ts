@@ -4,10 +4,11 @@
  * #14's control loop: coalescing, acknowledgement, and the Reset trap.
  */
 
-import { watts, type Watts } from '@onyourleft/domain';
+import { ergCeiling, THRESHOLD_POWER_MAXIMUM, watts, type Watts } from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
 import { createErgWriter, type ErgSink } from './erg-writer';
+import { MAX_PLAUSIBLE_TARGET_POWER_WATTS } from './fitness-machine';
 
 /** A machine that answers when told to, so a test controls the timing. */
 function scriptedSink(): {
@@ -211,5 +212,67 @@ describe('the Reset trap is closed by the type', () => {
     // rescue eases a stalled rider with a lower target, which is the one
     // method this type does carry.
     expect(sink.letGo).toBeUndefined();
+  });
+});
+
+describe('a per-ride ceiling bounds every target put on the wire', () => {
+  it('writes a target above the ceiling AT the ceiling, and says what the machine holds', async () => {
+    // A number past the ceiling, however it was made.
+    const machine = scriptedSink();
+    const writer = createErgWriter(machine.sink, { ceiling: watts(600) });
+
+    const landed = writer.offer(watts(1200));
+    await settle();
+    expect(machine.asked).toEqual([600]);
+
+    machine.answer();
+    expect(await landed).toEqual({ kind: 'written', target: 1200, quantised: 600 });
+    expect(writer.lastWritten()).toBe(600);
+  });
+
+  it('bounds a target that waited behind another, not only the first', async () => {
+    const machine = scriptedSink();
+    const writer = createErgWriter(machine.sink, { ceiling: watts(600) });
+
+    void writer.offer(watts(250));
+    void writer.offer(watts(900));
+    await settle();
+    machine.answer();
+    await settle();
+
+    expect(machine.asked).toEqual([250, 600]);
+  });
+
+  it('writes a target at or under the ceiling as asked', async () => {
+    const machine = scriptedSink();
+    const writer = createErgWriter(machine.sink, { ceiling: watts(600) });
+
+    void writer.offer(watts(600));
+    await settle();
+    machine.answer();
+    await settle();
+    void writer.offer(watts(599));
+    await settle();
+
+    expect(machine.asked).toEqual([600, 599]);
+  });
+
+  it('with no ceiling, leaves the target to the device range (manual ERG)', async () => {
+    const machine = scriptedSink();
+    const writer = createErgWriter(machine.sink);
+
+    void writer.offer(watts(1200));
+    await settle();
+
+    expect(machine.asked).toEqual([1200]);
+  });
+
+  it('is always tighter than the device cap, whatever threshold reaches the ride', () => {
+    // `THRESHOLD_POWER_MAXIMUM` is chosen so that this holds; raising it, or
+    // `ERG_CEILING_SHARE`, past the cap would make the per-ride ceiling moot.
+    expect(ergCeiling(THRESHOLD_POWER_MAXIMUM, watts(0))).toBeLessThan(
+      MAX_PLAUSIBLE_TARGET_POWER_WATTS,
+    );
+    expect(ergCeiling(watts(10_000), watts(0))).toBeLessThan(MAX_PLAUSIBLE_TARGET_POWER_WATTS);
   });
 });

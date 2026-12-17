@@ -144,9 +144,8 @@ export function drawLine(
  *
  * Only a structure's two ends are ground: a point between two bridge or
  * tunnel edges is on the deck, so `loop.ts` §`bridgeHeights` ramps the whole
- * structure from one end to the other. The circuits' `densify` marks every
- * edge's first point ground, which is why a loop preset does not use it: the
- * circuits already drawn keep their heights.
+ * structure from one end to the other. The circuits' `densify` applies the
+ * same rule to a loop since #4359.
  *
  * Two structures that meet at one node, a bridge straight into a tunnel's
  * portal or two bridges either side of an island the road crosses in one

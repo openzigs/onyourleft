@@ -3,7 +3,12 @@
 import { beatsPerMinute, watts } from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
-import { THRESHOLD_REFUSAL, thresholdsFor, thresholdsToSave } from './thresholds';
+import {
+  THRESHOLD_POWER_TOO_HIGH,
+  THRESHOLD_REFUSAL,
+  thresholdsFor,
+  thresholdsToSave,
+} from './thresholds';
 import { stubActivity } from '../detail/testing';
 import { athleteId } from '@onyourleft/store';
 
@@ -98,5 +103,55 @@ describe('thresholdsToSave — the refusal, where a test can hold it', () => {
       thresholdPower: 288,
       thresholdHeartRate: 174,
     });
+  });
+});
+
+describe('the threshold power maximum, on the form and in the one substitution', () => {
+  it('refuses a typed threshold power one watt over the maximum, naming it', () => {
+    const decision = thresholdsToSave('601', '174');
+
+    expect(decision).toEqual({ kind: 'refused', reason: THRESHOLD_POWER_TOO_HIGH });
+    expect(THRESHOLD_POWER_TOO_HIGH).toContain('at most 600 W');
+  });
+
+  it('refuses a number far above it', () => {
+    expect(thresholdsToSave('2000', '').kind).toBe('refused');
+  });
+
+  it('saves the maximum itself', () => {
+    expect(thresholdsToSave('600', '')).toEqual({
+      kind: 'save',
+      thresholdPower: 600,
+      thresholdHeartRate: undefined,
+    });
+  });
+
+  it('assumes the default over a stored threshold above the maximum, and says which it ignored', () => {
+    // A row saved before the maximum existed. Zones and workouts ride
+    // against the default, marked assumed; the stored number is still there
+    // for the form to show.
+    const result = thresholdsFor({
+      id: OWNER,
+      displayName: 'A',
+      createdAt: stubActivity().createdAt,
+      thresholdPower: watts(2000),
+      thresholdHeartRate: beatsPerMinute(174),
+    });
+
+    expect(result.thresholdPower).toBe(200);
+    expect(result.assumed).toEqual({ power: true, heartRate: false });
+    expect(result.ignoredPower).toBe(2000);
+  });
+
+  it('ignores nothing when the stored threshold is within the maximum', () => {
+    const result = thresholdsFor({
+      id: OWNER,
+      displayName: 'A',
+      createdAt: stubActivity().createdAt,
+      thresholdPower: watts(600),
+    });
+
+    expect(result.thresholdPower).toBe(600);
+    expect(result.ignoredPower).toBeUndefined();
   });
 });

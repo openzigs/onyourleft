@@ -302,6 +302,98 @@ describe('what runs after a sync (#4283)', () => {
     });
   });
 
+  it('sweeps after a sync the instance answered and refused, and not after one it did not answer (#4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 2 };
+    let swept = 0;
+    let refusing = true;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(done);
+      },
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    refusing = false;
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    expect(refused.swept === undefined ? 'no sweep' : await refused.swept).toEqual(done);
+    expect(swept).toBe(1);
+
+    // Not answered at all: there is no instance to sweep against, and no sweep.
+    refusing = false;
+    net.resetCount();
+    net.drop.add(1);
+    const unanswered = await on.sync.sync();
+    expect(unanswered).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] });
+    expect(swept).toBe(1);
+  });
+
+  it('does not sweep after a sync the instance refused to slow this device down, or while failing (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    let answer = (): Response =>
+      Response.json({ error: { code: 'rate_limited' } }, { status: 429 });
+    const answered = w.answeringAs('/v1/sync/manifest', () => answer());
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const failing: readonly (() => Response)[] = [
+      () => Response.json({ error: { code: 'rate_limited' } }, { status: 429 }),
+      () => Response.json({ error: { code: 'internal' } }, { status: 500 }),
+      () => Response.json({ error: { code: 'unavailable' } }, { status: 503 }),
+      () => new Response('Bad gateway', { status: 502 }),
+    ];
+    for (const next of failing) {
+      answer = next;
+      const refused = await on.sync.sync();
+      expect(refused).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    }
+    expect(swept).toBe(0);
+  });
+
+  it('does not sweep after a sync the instance refused for the sign-in (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'unauthenticated' } }, { status: 401 }),
+    );
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    expect(await on.sync.sync()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['signed-out'],
+    });
+    expect(swept).toBe(0);
+  });
+
   it('queues at most one sweep behind the running one, shared by the syncs while it waits (#4470)', async () => {
     const w = await world();
     const net = wire(w);
@@ -340,6 +432,45 @@ describe('what runs after a sync (#4283)', () => {
     expect(await swept(next)).toEqual(done);
   });
 
+  it('lets a sync the instance refused share the sweep already waiting (#4470, #4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    let refusing = false;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+
+    // One sweep runs; a completed sync queues the one behind it.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const completed = await on.sync.sync();
+    // A refused sync while that one waits shares it rather than queueing another.
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(first.kind === 'synced' ? await first.swept : 'not synced').toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+    const after = { ...done, failed: 1 };
+    finish[1]!(after);
+    expect(completed.kind === 'synced' ? await completed.swept : 'not synced').toEqual(after);
+    expect(refused.kind === 'refused' ? await refused.swept : 'not refused').toEqual(after);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+  });
+
   it('has nothing to wait for with no sweep to run', async () => {
     const w = await world();
     const net = wire(w);
@@ -359,17 +490,20 @@ describe('a sync that fails part-way (#1195)', () => {
     await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
     const before = await rideRows(on);
     // Sealed request 1 reads the manifest, 2 pushes the first ride, 3 the second: lost.
+    // The two fixtures start at the same second, so the key breaks the tie, as a
+    // string: port-ride-10 goes before port-ride-9.
+    const second = [...ids].sort()[1];
     net.resetCount();
     net.drop.add(3);
     const first = await on.sync.sync();
     expect(first).toMatchObject({
       kind: 'synced',
-      report: { pushed: 1, failures: [{ kind: 'activity', key: ids[1], reason: 'no-answer' }] },
+      report: { pushed: 1, failures: [{ kind: 'activity', key: second, reason: 'no-answer' }] },
     });
     expect(await rideRows(on)).toBe(before);
     net.drop.clear();
-    const second = await on.sync.sync();
-    expect(second).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
+    const again = await on.sync.sync();
+    expect(again).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
     expect(await rideRows(on)).toBe(before);
   });
 

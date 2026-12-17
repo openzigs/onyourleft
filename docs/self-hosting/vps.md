@@ -127,8 +127,8 @@ What it does, in short (the script's header says why for each):
   answering anyone else. No packet is logged. A unit, `onyourleft-connection-cap.service`, puts the
   rules back each time Docker starts, and tries again until it works, after 30 seconds at first and
   every 5 minutes in the end. It adds the new rules before it removes an old one; only a chain that
-  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so a rule
-  of the cap is never removed while it is the only one of its kind. The cap needs `iptables` and
+  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so the
+  trim never removes a rule of the cap that is the only one of its kind. The cap needs `iptables` and
   `ip6tables` on the nft backend, as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a
   container can reset its counts): if `iptables --version` says `legacy`, run
   `sudo update-alternatives --set iptables /usr/sbin/iptables-nft` and the same for `ip6tables`

@@ -73,6 +73,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   distanceOnRoute,
   gradeAt,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   gradePercent,
   metres,
   seconds,
@@ -467,9 +470,19 @@ function expectGradesAtTheOdometer(name: 'alone' | 'drafted', run: Run): void {
   // One wire write for every grade offered: none coalesced, none refused,
   // so the n-th write is the n-th offer.
   expect(grades.length, name).toBe(run.offeredAt.length);
+  // Since 2026-12-15 each write is the road's grade walked from the last by
+  // the domain's `limitGradeChange` — writes are a second or more apart, so
+  // a whole step each — and the first is walked from flat. Chained on the
+  // unrounded grades, as the session chains them.
+  let walked: number = GRADE_BEFORE_ANY_WRITE_PERCENT;
   grades.forEach((write, index) => {
     const odometer = run.offeredAt[index] ?? Number.NaN;
-    const road = gradeAt(run.profile, distanceOnRoute(run.profile, metres(odometer)));
+    const road = limitGradeChange(
+      walked,
+      gradeAt(run.profile, distanceOnRoute(run.profile, metres(odometer))),
+      SIMULATION_SETPOINT_INTERVAL_SECONDS,
+    );
+    walked = road;
     expect(write.bytes, `${name} write ${String(index)}`).toHaveLength(7);
     expect(
       Math.abs(gradeOf(write.bytes) - road),

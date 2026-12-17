@@ -805,7 +805,9 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     expect(await read()).toMatchObject({ origin: 'https://operator.example' });
     // Removed as Share mode off removes it, which withdraws nothing: the rider
     // reads the shared key again, under a consent its use refuses.
-    await w.freshRead((store) => store.clearAthleteHostedKey(rider.athleteId));
+    await w.freshRead((store) =>
+      store.clearAthleteHostedKey(rider.athleteId, { at: 1, shareMode: false }),
+    );
     expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
       origin: 'https://operator.example',
     });

@@ -49,6 +49,7 @@ import { Button } from '../design/Button';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { LAP_RACE_MOST_LAPS } from '../game/lap-race/choice';
+import { routeFacts } from '../game/StageChooser';
 import type {
   CreateRoomAnswer,
   EnteredRoom,
@@ -60,6 +61,7 @@ import type {
 } from '../net/rooms-port';
 import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { hrefForSettingsGroup } from '../shell/routes';
+import { useUnits } from '../units/context';
 import { NoticePageLink } from '../views/InstancePages';
 import { PUBLIC_ROOMS_TEXT, PublicRooms, publicRoomStartText } from './PublicRooms';
 import { ROOM_ROUTE_REFUSAL_TEXT, type RoomRouteRefusal } from './share';
@@ -243,6 +245,7 @@ function refusalText(
 
 export function RoomPanel(props: RoomPanelProps): JSX.Element {
   const [routeId, setRouteId] = useState<string | undefined>(undefined);
+  const units = useUnits();
   const [kind, setKind] = useState<'group' | 'race' | 'lap-race'>('group');
   // #1912: a lap race's laps and items, the solo race's defaults (`lap-race/choice.ts`).
   const [laps, setLaps] = useState(3);
@@ -319,6 +322,12 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
             : ' Ride whenever you like; there is no leader and no result.'}{' '}
           {entered.drafting ? ROOM_DRAFTING_TEXT.on : ROOM_DRAFTING_TEXT.off}
         </StatusMessage>
+        {/* 2026-12-15: the room's route in the words a route tile uses — its
+            length, climb and steepest grade, and whether the trainer holds
+            at its ceiling somewhere on it — before a joiner rides it. */}
+        <p className="oyl-muted" data-oyl-room-route-facts="">
+          {routeFacts(entered.profile, units)}
+        </p>
         {entered.kind === 'race' ? (
           <p data-oyl-kept-visible="">{RACE_WEIGHT_DISCLOSURE}</p>
         ) : undefined}

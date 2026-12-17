@@ -29,6 +29,9 @@ import {
   routeProfile,
   distanceBetween,
   gradeAt,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   metres,
   positionAt,
   watts,
@@ -333,13 +336,22 @@ describe('an open-world ride past its first view — #2982', () => {
     // same distance, past the first view as before it.
     const pastFirst = written.filter((write) => inputs[write.frame - 1]?.profile !== firstView());
     expect(pastFirst.length).toBeGreaterThan(5);
-    for (const write of written) {
+    // Since 2026-12-15 walked from the last write by the domain's
+    // `limitGradeChange`, a whole step a write, and the first from flat.
+    for (const [index, write] of written.entries()) {
       const near = [inputs[write.frame - 1], inputs[write.frame]].filter(
         (input): input is SceneInput => input !== undefined,
       );
+      const from = written[index - 1]?.grade ?? GRADE_BEFORE_ANY_WRITE_PERCENT;
       const off = Math.min(
         ...near.map((input) =>
-          Math.abs((gradeAt(input.profile, input.state.ride.distance) as number) - write.grade),
+          Math.abs(
+            limitGradeChange(
+              from,
+              gradeAt(input.profile, input.state.ride.distance),
+              SIMULATION_SETPOINT_INTERVAL_SECONDS,
+            ) - write.grade,
+          ),
         ),
       );
       expect(off, `the write on frame ${write.frame}`).toBeLessThan(1e-6);

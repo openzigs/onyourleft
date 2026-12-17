@@ -67,6 +67,7 @@ import {
   CUE_FADE_CLEAN_ROTATIONS,
   CUE_LEVELS,
   MAXIMUM_INTENSITY_WATTS_PER_KILOGRAM,
+  MAX_SIMULATED_GRADE_PERCENT,
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   type BotPacerPlan,
   type BotTier,
@@ -989,11 +990,30 @@ export function steepestClimbPercent(profile: RouteProfile): number {
 }
 
 /**
+ * Whether a route is anywhere steeper, up or down, than a trainer is ever
+ * sent — 2026-12-15. The rider still sees and rides the route's own grade;
+ * the trainer holds at `MAX_SIMULATED_GRADE_PERCENT`, so the tile says so
+ * before the ride rather than leaving the rider to find it on the hill.
+ */
+function steeperThanTheTrainerHolds(profile: RouteProfile): boolean {
+  return profile.grades.some((grade) => Math.abs(grade) > MAX_SIMULATED_GRADE_PERCENT);
+}
+
+/**
+ * What the tile adds for a route steeper than a trainer is sent — 2026-12-15.
+ * ⚠️ **Draft wording for the owner.**
+ */
+export const TRAINER_HOLDS_AT_THE_CEILING = `the trainer holds at ${String(MAX_SIMULATED_GRADE_PERCENT)}%`;
+
+/**
  * What a tile says about its route, in words: the drawing above it says
- * nothing more. Distance, climb and — since #1011 — the steepest gradient.
+ * nothing more. Distance, climb and — since #1011 — the steepest gradient;
+ * and since 2026-12-15, for a route steeper anywhere than a trainer is sent,
+ * that the trainer holds at that ceiling.
  */
 export function routeFacts(profile: RouteProfile, units: UnitSystem): string {
-  return `${routeLength(profile.totalDistance, units)} · climb ${routeClimb(profile.totalAscent, units)} · steepest ${String(steepestClimbPercent(profile))}%`;
+  const facts = `${routeLength(profile.totalDistance, units)} · climb ${routeClimb(profile.totalAscent, units)} · steepest ${String(steepestClimbPercent(profile))}%`;
+  return steeperThanTheTrainerHolds(profile) ? `${facts} · ${TRAINER_HOLDS_AT_THE_CEILING}` : facts;
 }
 
 /** Choosing a route, whether to race yourself on it, and whether to be paced. */

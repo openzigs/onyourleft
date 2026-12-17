@@ -43,6 +43,21 @@ describe('ownThresholdPowerFrom — #2077', () => {
     expect(read).toBe(watts(247));
   });
 
+  it('is undefined for a stored threshold above the maximum, which is not used', async () => {
+    harness = createStoreHarness();
+    const read = await harness.roundTrip(
+      async (store) => {
+        const local = await ensureLocalAthlete(store, NOW);
+        // As a row saved before the maximum existed: `setAthleteThresholds`
+        // now refuses it.
+        await store.putAthlete({ ...local, thresholdPower: watts(2000) });
+      },
+      async (store) => ownThresholdPowerFrom(store)(),
+    );
+
+    expect(read).toBeUndefined();
+  });
+
   it('is undefined with no threshold set, so the HUD draws no indicator', async () => {
     harness = createStoreHarness();
     const read = await harness.roundTrip(

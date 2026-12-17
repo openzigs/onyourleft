@@ -310,8 +310,13 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
       recordedAt: 5,
     });
     expect(await listHeld(h, ATHLETE_B)).toBe(true);
-    // Removed while Share mode is off: nothing withdrawn then, by design.
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B))).toBe(true);
+    // Removed while Share mode is off: the consent is kept then, by design
+    // (the list goes: nothing is left to use, #4301).
+    expect(
+      await h.write((store) =>
+        store.clearAthleteHostedKey(ATHLETE_B, { at: AT, shareMode: false }),
+      ),
+    ).toBe(true);
     expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
     // The next start in Share mode withdraws it: it was never given to the shared key.
     expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
@@ -365,11 +370,13 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
 
 describe('a rider removing their own key in Share mode (#3512, the reviews of #3979)', () => {
   const AT = 1_790_000_200;
+  const SHARE = { at: AT, shareMode: true } as const;
+  const OFF = { at: AT, shareMode: false } as const;
 
   it('withdraws their consent and their list with the key, read back on a fresh connection', async () => {
     harness = await world();
     const h = harness;
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT }))).toBe(true);
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, SHARE))).toBe(true);
     expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeUndefined();
     expect(await consentOf(h, ATHLETE_C)).toBeUndefined();
     expect(await listHeld(h, ATHLETE_C)).toBe(false);
@@ -381,56 +388,87 @@ describe('a rider removing their own key in Share mode (#3512, the reviews of #3
   it('withdraws nothing when no key was removed', async () => {
     harness = await world();
     const h = harness;
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B, { at: AT }))).toBe(
-      false,
-    );
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B, SHARE))).toBe(false);
     expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
     expect(await listHeld(h, ATHLETE_B)).toBe(true);
   });
 
-  it('keeps the consent of the key’s holder removing a key they stored themselves: the key they fall back to is theirs (#3991)', async () => {
-    harness = await world();
-    const h = harness;
-    await h.write((store) => store.putAthleteHostedKey(ATHLETE_A, sealed(`${OLD}/v1`, 5)));
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_A, { at: AT }))).toBe(true);
-    expect(await consentOf(h, ATHLETE_A)).toBe(OLD);
-    expect(await listHeld(h, ATHLETE_A)).toBe(true);
-  });
-
-  it('keeps the consent of a rider whose removed key leaves no operator’s key to fall back to (#3991)', async () => {
-    harness = await world();
-    const h = harness;
-    await h.write((store) => store.clearHostedModelKey(AT));
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT }))).toBe(true);
-    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
-    expect(await listHeld(h, ATHLETE_C)).toBe(true);
-  });
-
-  it('withdraws nothing outside Share mode', async () => {
-    harness = await world();
-    const h = harness;
-    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C))).toBe(true);
-    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
-    expect(await listHeld(h, ATHLETE_C)).toBe(true);
-  });
+  it.each([
+    ['in Share mode', SHARE],
+    ['outside it', OFF],
+  ] as const)(
+    'keeps the consent and list of the key’s holder removing a key they stored themselves %s: the key they fall back to is theirs (#3991)',
+    async (_mode, removal) => {
+      harness = await world();
+      const h = harness;
+      await h.write((store) => store.putAthleteHostedKey(ATHLETE_A, sealed(`${OLD}/v1`, 5)));
+      expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_A, removal))).toBe(true);
+      expect(await consentOf(h, ATHLETE_A)).toBe(OLD);
+      expect(await listHeld(h, ATHLETE_A)).toBe(true);
+    },
+  );
 
   it('removes the key, the consent and the list in one transaction: a list delete that fails keeps all three', async () => {
     harness = await world();
     const h = harness;
-    const raw = new DatabaseSync(h.path);
-    try {
-      raw.exec(
-        `CREATE TRIGGER refuse_masking_delete BEFORE DELETE ON sync_item
-         WHEN old.kind = 'masking' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
-      );
-    } finally {
-      raw.close();
-    }
+    refuseMaskingDeletes(h);
     await expect(
-      h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT })),
+      h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, SHARE)),
     ).rejects.toThrow();
     expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeDefined();
     expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+});
+
+describe('a rider removing their own key with nothing left to use (#4301)', () => {
+  const AT = 1_790_000_300;
+
+  it.each([
+    ['outside Share mode', false],
+    // Clearing the operator's key withdraws B's consent and list itself (#3512).
+    ['with no operator’s key to fall back to (#3991)', true],
+  ] as const)(
+    'tombstones their list with the key %s, and keeps their consent',
+    async (_case, noOperatorKey) => {
+      harness = await world();
+      const h = harness;
+      if (noOperatorKey) await h.write((store) => store.clearHostedModelKey(AT));
+      const removal = { at: AT, shareMode: noOperatorKey };
+      expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, removal))).toBe(true);
+      expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeUndefined();
+      // A key stored again at the consent's origin keeps it.
+      expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+      expect(await listHeld(h, ATHLETE_C)).toBe(false);
+      const tombstone = await h.read((store) =>
+        store.getSyncItem(ATHLETE_C, 'masking', MASKING_SYNC_KEY),
+      );
+      expect(tombstone?.deletedAt).toBe(AT);
+      // Nobody else's.
+      if (!noOperatorKey) expect(await listHeld(h, ATHLETE_B)).toBe(true);
+    },
+  );
+
+  it('tombstones the list of a rider with no key to remove, as the status they read has none', async () => {
+    harness = await world();
+    const h = harness;
+    expect(
+      await h.write((store) =>
+        store.clearAthleteHostedKey(ATHLETE_B, { at: AT, shareMode: false }),
+      ),
+    ).toBe(false);
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+  });
+
+  it('removes the key and the list in one transaction: a list delete that fails keeps both', async () => {
+    harness = await world();
+    const h = harness;
+    refuseMaskingDeletes(h);
+    await expect(
+      h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT, shareMode: false })),
+    ).rejects.toThrow();
+    expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeDefined();
     expect(await listHeld(h, ATHLETE_C)).toBe(true);
   });
 });

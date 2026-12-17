@@ -51,6 +51,8 @@ import {
   type Seconds,
   type Watts,
 } from '../quantities';
+import { THRESHOLD_POWER_MAXIMUM } from '../analysis/zones';
+import { MAXIMUM_SHARE } from './workout';
 
 /**
  * Below this, a rider is about to stall whatever the trend says.
@@ -499,4 +501,32 @@ function heard(history: readonly CadenceReading[] | undefined, now: Seconds): bo
     (reading) => reading.at <= now && now - reading.at <= TREND_WINDOW,
   );
   return inWindow.length >= 2;
+}
+
+/**
+ * The most an ERG target may be in one ride, as a share of the threshold the
+ * ride is ridden against: the workout format's own {@link MAXIMUM_SHARE}, so
+ * a five-second sprint a workout may express is never cut short.
+ *
+ * A parsed workout cannot ask for more than this, but not every target comes
+ * from a parsed share: a heart-rate hold, a re-plan and an ease each make
+ * their own number. The ceiling is applied where every target of a workout is
+ * written (`packages/sensors/protocol` §`createErgWriter`), so none of them
+ * can reach the trainer above it.
+ */
+export const ERG_CEILING_SHARE = MAXIMUM_SHARE;
+
+/**
+ * The per-ride ERG ceiling for a rider riding against `thresholdPower`.
+ *
+ * - The threshold is taken at most at {@link THRESHOLD_POWER_MAXIMUM}, so a
+ *   threshold that should never have been saved still gives a ceiling under
+ *   the device cap (3 × 600 W = 1800 W against 2000 W).
+ * - **Never under `powerFloor`**, the least the machine itself accepts: an
+ *   ease writes the floor, and a ceiling under it would turn the ease into a
+ *   write the machine refuses, which rescues nobody (#441).
+ */
+export function ergCeiling(thresholdPower: Watts, powerFloor: Watts): Watts {
+  const threshold = Math.min(thresholdPower, THRESHOLD_POWER_MAXIMUM);
+  return watts(Math.max(powerFloor, Math.round(threshold * ERG_CEILING_SHARE)));
 }

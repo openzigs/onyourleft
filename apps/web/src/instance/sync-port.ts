@@ -99,7 +99,8 @@ export interface SyncPortDependencies extends SealingDependencies {
    * the sync's: a sweep that fails is tried again on the next one. Since
    * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
    * one sweep at a time, with at most one waiting behind it: the syncs while
-   * one waits share it.
+   * one waits share it. Since #4472 it also runs after a sync the instance
+   * refused, where that is safe ({@link SyncOutcome}).
    */
   readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
@@ -125,7 +126,34 @@ export type SyncOutcome =
        */
       readonly swept?: Promise<ZoneSweep | undefined>;
     }
-  | { readonly kind: 'refused'; readonly text: string };
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      /**
+       * #4472: the zone sweep, run after a sync the instance answered and
+       * refused, where that is safe: the session is held and signed in, and
+       * the sweep's reads and withdrawals each stand alone. Absent when the
+       * instance did not answer, no longer accepts the sign-in, asked this
+       * device to slow down or is failing ({@link NO_SWEEP_AFTER}), or the
+       * sync failed on this device.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    };
+
+/**
+ * #4472: the refusals after which no zone sweep is sent. `rate_limited` (429)
+ * asked this device for fewer requests, and `internal`, `unavailable` and
+ * `unknown` (a 5xx, or an answer with no error body) say the instance is
+ * failing: a sweep would add requests to an instance that cannot take them,
+ * and would most likely fail with nothing new to tell the rider. The next sync
+ * sweeps again.
+ */
+const NO_SWEEP_AFTER: ReadonlySet<string> = new Set([
+  'rate_limited',
+  'internal',
+  'unavailable',
+  'unknown',
+]);
 
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
@@ -278,6 +306,13 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] };
         if (error.code === 'unauthenticated') {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        }
+        // #4472: the instance answered, and this device is still signed in to
+        // it, so what a zone now covers is still taken off — unless it asked
+        // for fewer requests or is failing ({@link NO_SWEEP_AFTER}).
+        const { afterSync } = dependencies;
+        if (afterSync !== undefined && !NO_SWEEP_AFTER.has(error.code)) {
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other, swept: sweepAfter(afterSync) };
         }
       }
       return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other };
