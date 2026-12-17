@@ -8407,6 +8407,14 @@ export interface RealisticLoaders {
    */
   readonly dispose?: () => void;
   /**
+   * Aborts every request these loaders have in flight — #4375: the rider left
+   * the loading screen and no ride waits on the load any longer, so the rest
+   * of the ~33 MiB is not downloaded on a metered connection for nothing. A
+   * request it aborts rejects, and the load settles as failed and releases
+   * what it had. Optional, for a test's loaders that answer from memory.
+   */
+  readonly abort?: () => void;
+  /**
    * Reads a glyph range file's bytes — #679: the gantries' banners are
    * lettered from the map's own glyphs (`banner-atlas.ts`). Optional, for a
    * test's loaders that build a world with no banners; the product's supply
@@ -8515,19 +8523,27 @@ function probedCompressionExtensions(): CompressionExtensions {
 export function compressedRealisticLoaders(
   extensions: CompressionExtensions,
   transcoderPath: string = `${import.meta.env.BASE_URL}${REALISTIC_TRANSCODER_DIRECTORY}`,
-): RealisticLoaders & { readonly dispose: () => void } {
+): RealisticLoaders & { readonly dispose: () => void; readonly abort: () => void } {
   // #1683: a transcoder that cannot start fails the load instead of hanging it.
   // `KTX2Loader` reads its worker's source off this static, which three's
   // types do not declare. @see basis-worker.ts
   const withWorker = KTX2Loader as unknown as { BasisWorker: () => void };
   withWorker.BasisWorker = settlingBasisWorker(withWorker.BasisWorker);
-  const ktx2 = new KTX2Loader()
+  // #4375: every request is signalled from a manager this set holds, so
+  // `abort` reaches them all — the textures and the transcoder's own files
+  // (through the `KTX2Loader`), the sky, and each model. three's loaders
+  // otherwise share its default manager, which nothing here may abort.
+  const shared = new LoadingManager();
+  const managers = new Set<LoadingManager>([shared]);
+  const ktx2 = new KTX2Loader(shared)
     .setTranscoderPath(transcoderPath)
     // `detectSupport` reads `renderer.extensions` and nothing else of it.
     .detectSupport({ extensions } as unknown as WebGLRenderer);
   return {
     model: async (url) => {
+      // A manager a model, for its own URL rule; held so `abort` reaches it.
       const manager = new LoadingManager();
+      managers.add(manager);
       manager.setURLModifier(realisticResourceUrl(url));
       const gltf = await new GLTFLoader(manager).setKTX2Loader(ktx2).loadAsync(url);
       // #2493: a model's clips travel on its scene, where three keeps them:
@@ -8536,9 +8552,12 @@ export function compressedRealisticLoaders(
       return gltf.scene;
     },
     texture: (url) => ktx2.loadAsync(url),
-    sky: (url) => new HDRLoader().loadAsync(url),
+    sky: (url) => new HDRLoader(shared).loadAsync(url),
     dispose: () => {
       ktx2.dispose();
+    },
+    abort: () => {
+      for (const manager of managers) manager.abort();
     },
   };
 }
@@ -8559,6 +8578,8 @@ function productRealisticLoaders(): RealisticLoaders {
   let built: ReturnType<typeof compressedRealisticLoaders> | undefined;
   const loaders = (): ReturnType<typeof compressedRealisticLoaders> =>
     (built ??= compressedRealisticLoaders(probedCompressionExtensions()));
+  // #4375: the glyphs' own manager, so `abort` reaches their request too.
+  const glyphManager = new LoadingManager();
   return {
     model: (url) => loaders().model(url),
     texture: (url) => loaders().texture(url),
@@ -8567,11 +8588,17 @@ function productRealisticLoaders(): RealisticLoaders {
     // network rule this client keeps names no `fetch` here (`no-network.test.ts`).
     glyphs: async (url) =>
       new Uint8Array(
-        (await new FileLoader().setResponseType('arraybuffer').loadAsync(url)) as ArrayBuffer,
+        (await new FileLoader(glyphManager)
+          .setResponseType('arraybuffer')
+          .loadAsync(url)) as ArrayBuffer,
       ),
     dispose: () => {
       built?.dispose();
       built = undefined;
+    },
+    abort: () => {
+      built?.abort();
+      glyphManager.abort();
     },
   };
 }
@@ -8791,17 +8818,38 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
  */
 export async function loadRealisticWorld(
   loaders: RealisticLoaders = productRealisticLoaders(),
+  signal?: AbortSignal,
 ): Promise<RealisticWorldOutcome> {
+  // #4375: nobody waits on it any longer, so it asks for nothing.
+  if (signal?.aborted === true) {
+    loaders.dispose?.();
+    return ABORTED_LOAD;
+  }
+  const abort = (): void => {
+    loaders.abort?.();
+  };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
-    return await loadEveryRealisticFile(loaders);
+    return await loadEveryRealisticFile(loaders, signal);
   } finally {
+    signal?.removeEventListener('abort', abort);
     // #618: the transcoder's workers, whether the world loaded or not.
     loaders.dispose?.();
   }
 }
 
+/** What a load that was aborted (#4375) settles as: not loaded, and not offline. */
+const ABORTED_LOAD: RealisticWorldOutcome = {
+  loaded: false,
+  offline: false,
+  detail: 'aborted: no ride was waiting on the realistic world',
+};
+
 /** {@link loadRealisticWorld}, before its loaders are released. */
-async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<RealisticWorldOutcome> {
+async function loadEveryRealisticFile(
+  loaders: RealisticLoaders,
+  signal: AbortSignal | undefined,
+): Promise<RealisticWorldOutcome> {
   // Everything that has been loaded or built so far, so that a failure can
   // release all of it. @see the ⚠️ on settling below
   const loaded: { textures: Texture[]; objects: Object3D[]; shapes: RealisticShape[] } = {
@@ -9220,6 +9268,10 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
       : undefined;
     // #3286: the field life's shapes, copied once, or none.
     const fieldLife = fieldLifeShapesOf(await fieldLifeScene);
+    // #4375: aborted after every file had arrived, it is still nobody's
+    // world. It swaps in nothing, and the release below lets all of it go —
+    // a world swapped in now could replace one a fresh load is building.
+    if (signal?.aborted === true) throw new RealisticLoadAborted();
     const previous = realisticWorld;
     realisticWorld = {
       sky: skyRead,
@@ -9264,6 +9316,7 @@ async function loadEveryRealisticFile(loaders: RealisticLoaders): Promise<Realis
     for (const shape of loaded.shapes) attempt(() => releaseRealisticShape(shape));
     for (const each of loaded.textures) attempt(() => each.dispose());
     for (const scene of loaded.objects) attempt(() => releaseLoadedScene(scene));
+    if (signal?.aborted === true) return ABORTED_LOAD;
     return {
       loaded: false,
       offline: typeof navigator !== 'undefined' && navigator.onLine === false,
@@ -9367,8 +9420,28 @@ export function setRealisticChainLink(on: boolean): void {
   realisticChainLink = on;
 }
 
+/** Thrown inside a load that was aborted after its files arrived — #4375. */
+class RealisticLoadAborted extends Error {
+  constructor() {
+    super('aborted');
+  }
+}
+
+/** A realistic load rides wait on, and how many of them still do — #4375. */
+interface RealisticLoad {
+  readonly settled: Promise<RealisticWorldOutcome>;
+  readonly abort: AbortController;
+  waiting: number;
+}
+
 /** The load a ride is waiting on, if one is in flight. @see loadRealisticWorldOnce */
-let realisticLoading: Promise<RealisticWorldOutcome> | undefined;
+let realisticLoading: RealisticLoad | undefined;
+
+/**
+ * An aborted load that has not settled yet, which the next load waits for —
+ * #4375. @see loadRealisticWorldOnce
+ */
+let realisticAborting: Promise<unknown> | undefined;
 
 /**
  * The realistic world for a RIDE: the one already loaded, or the load already
@@ -9390,17 +9463,79 @@ let realisticLoading: Promise<RealisticWorldOutcome> | undefined;
  * A load that FAILED leaves nothing loaded and nothing in flight, so the next
  * ride tries again — which is D-7's fallback being per ride, not per visit.
  *
+ * ⚠️ **A load nobody waits on any longer is ABORTED — #4375.** Each ride that
+ * hands a `signal` is counted while it waits, and aborts the signal when it
+ * leaves the loading screen; when the last one has left, every request still
+ * in flight is aborted (`RealisticLoaders.abort`), so a rider on a metered
+ * connection does not pay for ~33 MiB they walked away from. A caller with no
+ * signal never leaves, so a load it waits on is never aborted. Then:
+ *
+ * - **It is forgotten at once**, so the next ride starts a fresh load rather
+ *   than joining one that will fail — which would be D-7's notice for a world
+ *   that is not missing.
+ * - **The fresh load waits for the aborted one to settle** before it asks for
+ *   a file: three joins a request for a URL already in flight
+ *   (`FileLoader`'s `loading`), and an aborted one fails everything joined to
+ *   it. The wait is short — what is left is requests failing and any texture
+ *   mid-transcode — and it means two loads never run at once.
+ * - **It swaps nothing in and releases what it had**, even if every file had
+ *   arrived (`loadRealisticWorld`).
+ *
  * @param loaders the same seam `loadRealisticWorld` takes; only the call that
  *   starts a load uses it, and a call that joins or finds a world ignores it.
+ * @param signal aborted when this ride no longer waits on the world; with
+ *   none, the caller waits for as long as the load takes.
  */
-export function loadRealisticWorldOnce(loaders?: RealisticLoaders): Promise<RealisticWorldOutcome> {
+export function loadRealisticWorldOnce(
+  loaders?: RealisticLoaders,
+  signal?: AbortSignal,
+): Promise<RealisticWorldOutcome> {
   if (realisticWorld !== undefined) {
     return Promise.resolve({ loaded: true });
   }
-  realisticLoading ??= loadRealisticWorld(loaders).finally(() => {
+  if (signal?.aborted === true) return Promise.resolve(ABORTED_LOAD);
+  let load = realisticLoading;
+  if (load === undefined) {
+    const abort = new AbortController();
+    const settled =
+      realisticAborting === undefined
+        ? loadRealisticWorld(loaders, abort.signal)
+        : realisticAborting.then(() => loadRealisticWorld(loaders, abort.signal));
+    const started: RealisticLoad = {
+      settled: settled.finally(() => {
+        if (realisticLoading === started) realisticLoading = undefined;
+      }),
+      abort,
+      waiting: 0,
+    };
+    load = started;
+    realisticLoading = load;
+  }
+  const joined = load;
+  joined.waiting += 1;
+  if (signal === undefined) return joined.settled;
+  const leave = (): void => {
+    joined.waiting -= 1;
+    if (joined.waiting > 0 || realisticLoading !== joined) return;
     realisticLoading = undefined;
-  });
-  return realisticLoading;
+    const aborting = joined.settled.then(
+      () => undefined,
+      () => undefined,
+    );
+    realisticAborting = aborting;
+    void aborting.then(() => {
+      if (realisticAborting === aborting) realisticAborting = undefined;
+    });
+    joined.abort.abort();
+  };
+  signal.addEventListener('abort', leave, { once: true });
+  // Once the load has settled there is nothing left to abort, so the ride's
+  // signal stops holding the load — PR #4433's review.
+  const forget = (): void => {
+    signal.removeEventListener('abort', leave);
+  };
+  void joined.settled.then(forget, forget);
+  return joined.settled;
 }
 
 /** A load started, with a loader that throws rather than rejecting turned into a rejection. */
@@ -34279,5 +34414,5 @@ export const threeGameRenderer: GameRenderer = {
   // ⚠️ Through `loadRealisticWorldOnce`, never the raw loader: a second
   // realistic ride in one visit must reuse the world, not replace it under a
   // view that is drawing it — #475's review.
-  loadRealisticWorld: () => loadRealisticWorldOnce(),
+  loadRealisticWorld: (signal) => loadRealisticWorldOnce(undefined, signal),
 };

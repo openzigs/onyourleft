@@ -2436,6 +2436,15 @@ function GameScreen({
   const sceneryButtonRef = useRef<HTMLButtonElement | null>(null);
   const loadingStatusRef = useRef<HTMLParagraphElement | null>(null);
   /**
+   * Aborted when the rider leaves the loading screen while the world's files
+   * arrive (stage 1), and only then — #4375. Once no ride waits on the load,
+   * its requests still in flight are aborted (`three-renderer.ts`
+   * §`loadRealisticWorldOnce`). Cleared as soon as stage 1 ends any other way:
+   * *Start in the simple world* keeps the load going, and the world it brings
+   * is kept for the next ride of the visit.
+   */
+  const worldLeaveRef = useRef<AbortController | undefined>(undefined);
+  /**
    * Stage 2 of the wait: the ride is built and the loop runs, and the ride
    * has NOT started — #4362. While this is set the loop builds and prepares
    * the first frame and nothing else: no step, no grade, no countdown, nothing
@@ -3461,10 +3470,13 @@ function GameScreen({
     gradientRef.current = undefined;
     // #4362: a ride still on its loading screen ends having started nothing.
     // Its wait is ended, so `begin` returns from it rather than starting the
-    // ride; the files still arriving are kept for the visit, as any loaded
-    // realistic world is (`three-renderer.ts` §`loadRealisticWorldOnce`).
+    // ride. #4375: the files still arriving are aborted unless another ride
+    // waits on them (`three-renderer.ts` §`loadRealisticWorldOnce`).
     const neverStarted = worldHeldRef.current !== undefined;
     worldHeldRef.current = undefined;
+    // #4375: and the files of a load nobody else waits on stop arriving.
+    worldLeaveRef.current?.abort();
+    worldLeaveRef.current = undefined;
     worldWaitRef.current?.end({ kind: 'left' });
     worldWaitRef.current = undefined;
     sceneryWaitRef.current = undefined;
@@ -4023,6 +4035,8 @@ function GameScreen({
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
         worldWaitRef.current = files;
+        const leave = new AbortController();
+        worldLeaveRef.current = leave;
         setWorldLoading({ simpleOffered: false, onlyScenery: false });
         window.clearTimeout(simpleOfferRef.current);
         simpleOfferRef.current = window.setTimeout(() => {
@@ -4039,16 +4053,13 @@ function GameScreen({
             const renderer = await loadRenderer();
             arrivedRenderer = renderer;
             // Left, or started in the simple world, while `three` arrived:
-            // the world's files are never asked for. That is the part of
-            // "leaving cancels the load" this ride can do. ⚠️ What it cannot,
-            // yet: the `three` chunk's `import()` has no abort, and once the
-            // files are asked for they download to their end and the world is
-            // kept for the visit (`three-renderer.ts` §`loadRealisticWorldOnce`),
-            // so it is nothing this ride waits on or starts. That load is
-            // joined by any later ride, so aborting it needs a count of who
-            // waits on it and its loaders under one `LoadingManager`: #4375.
+            // the world's files are never asked for. ⚠️ The `three` chunk's
+            // `import()` itself has no abort. Once the files are asked for,
+            // leaving aborts `leave`, and the load's requests are aborted
+            // when no other ride waits on them (#4375); *Start in the simple
+            // world* does not, and that world is kept for the visit.
             if (worldWaitRef.current !== files) return;
-            const outcome = await renderer.loadRealisticWorld();
+            const outcome = await renderer.loadRealisticWorld(leave.signal);
             // PR #4402's review: left, or started in the simple world, while
             // the world arrived — this run's screen is gone, and the offer
             // below must not land on a later ride's.
@@ -4080,6 +4091,8 @@ function GameScreen({
         })();
         const ended = await files.ended;
         if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
+        // #4375: stage 1 is over, so leaving from here on aborts nothing.
+        if (worldLeaveRef.current === leave) worldLeaveRef.current = undefined;
         // #509: the rider may have left while the world arrived. `teardown`
         // ended the wait, and nothing below has started.
         if (unmountedRef.current || ended.kind === 'left' || worldWaitRef.current !== files) {
@@ -7041,6 +7054,8 @@ function GameScreen({
         simpleOffered={worldLoading.simpleOffered}
         sceneryOffered={worldLoading.onlyScenery}
         onSimple={() => {
+          // #4375: the simple world keeps the load going, for the next ride.
+          worldLeaveRef.current = undefined;
           worldWaitRef.current?.end({ kind: 'simple' });
         }}
         onWithoutScenery={() => {
