@@ -2307,14 +2307,25 @@ export interface SqlStore {
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
   getAthleteHostedKey(athleteId: string): Promise<HeldHostedModelKey | undefined>;
   /**
-   * Clear `athleteId`'s own key, scrubbed: `true` if there was one. With
-   * `shared` (#3512, Share mode on): when a key WAS removed and the
-   * operator's key is held for another athlete, the rider now falls back to
-   * that shared key, so in the same transaction their consent, given to
-   * their own key, is withdrawn and their masking list tombstoned at
-   * `shared.at`, Unix seconds. Nothing removed, nothing withdrawn.
+   * Clear `athleteId`'s own key, scrubbed: `true` if there was one. In the
+   * same transaction, with `removal.at` in Unix seconds:
+   *
+   * - **Nothing left to use** (#4301): the athlete holds no key of their own
+   *   now, and the operator's one key is neither held for them nor, with
+   *   `removal.shareMode` off, offered to them. Their masking list is
+   *   tombstoned (#1251, the owner's ruling of 2026-10-26); their consent is
+   *   kept, as a key stored again at its origin keeps it.
+   * - **Share mode** (#3512, `removal.shareMode`): when a key WAS removed and
+   *   the operator's key is held for another athlete, the rider now falls back
+   *   to that shared key, so their consent, given to their own key, is
+   *   withdrawn and their masking list tombstoned.
+   *
+   * The operator's key held for the athlete themselves keeps both.
    */
-  clearAthleteHostedKey(athleteId: string, shared?: { readonly at: number }): Promise<boolean>;
+  clearAthleteHostedKey(
+    athleteId: string,
+    removal: { readonly at: number; readonly shareMode: boolean },
+  ): Promise<boolean>;
   /**
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
@@ -2341,12 +2352,13 @@ export interface SqlStore {
   /**
    * Withdraw `athleteId`'s hosted consent: `true` if there was one.
    *
-   * With `masking` (#4277), the athlete's masking list is tombstoned at
-   * `masking.at`, Unix seconds, SCRUBBED as {@link deleteSyncItem} is, in the
-   * withdrawal's own transaction, so no consent and list the rider sends
-   * between the two can lose the list while the consent stands.
+   * The athlete's masking list is tombstoned at `masking.at`, Unix seconds,
+   * SCRUBBED as {@link deleteSyncItem} is, in the withdrawal's own
+   * transaction (#4277), so no consent and list the rider sends between the
+   * two can lose the list while the consent stands. Required (#4301): no
+   * consent is withdrawn and its list left.
    */
-  clearHostedConsent(athleteId: string, masking?: { readonly at: number }): Promise<boolean>;
+  clearHostedConsent(athleteId: string, masking: { readonly at: number }): Promise<boolean>;
   /**
    * Withdraw the consent a status read found the shared key refuses (#4156),
    * and tombstone `athleteId`'s masking list at `at`, Unix seconds, in ONE
@@ -10350,7 +10362,7 @@ function storeOver(
             };
       }),
 
-    clearAthleteHostedKey: (athleteId, shared) =>
+    clearAthleteHostedKey: (athleteId, removal) =>
       exclusive(() =>
         scrubbing(() =>
           db.transaction().execute(async (trx) => {
@@ -10359,24 +10371,32 @@ function storeOver(
               .where('athlete_id', '=', athleteId)
               .executeTakeFirst();
             const removed = Number(result.numDeletedRows) > 0;
-            if (!removed || shared === undefined) return removed;
-            // #3512 (the reviews of #3979): the rider falls back to the
-            // operator's key, held for another athlete and offered in Share
-            // mode. Their consent was to their OWN key, and is never carried
-            // over: withdrawn with their list, in the key's own transaction,
-            // so no job is admitted between the two under the old consent.
             const operators = await trx
               .selectFrom('hosted_model_key')
               .select('athlete_id')
               .where('slot', '=', 1)
               .executeTakeFirst();
-            if (operators === undefined || operators.athlete_id === athleteId) return removed;
+            const theirs = operators !== undefined && operators.athlete_id === athleteId;
+            const shared = operators !== undefined && !theirs && removal.shareMode;
+            if (!theirs && !shared) {
+              // #4301: no key left to use, so the list goes (#1251), here and
+              // not after a status read, so a key and list the rider sends
+              // meanwhile are never split.
+              await tombstoneMaskingList(trx, athleteId, removal.at);
+              return removed;
+            }
+            if (!removed || !shared) return removed;
+            // #3512 (the reviews of #3979): the rider falls back to the
+            // operator's key, held for another athlete and offered in Share
+            // mode. Their consent was to their OWN key, and is never carried
+            // over: withdrawn with their list, in the key's own transaction,
+            // so no job is admitted between the two under the old consent.
             const withdrawn = await trx
               .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
               .executeTakeFirst();
             if (Number(withdrawn.numDeletedRows) > 0) {
-              await tombstoneMaskingList(trx, athleteId, shared.at);
+              await tombstoneMaskingList(trx, athleteId, removal.at);
             }
             return removed;
           }),
@@ -10452,21 +10472,22 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId, masking) => {
-      const withdraw = () =>
-        db.transaction().execute(async (trx) => {
-          const result = await trx
-            .deleteFrom('athlete_hosted_consent')
-            .where('athlete_id', '=', athleteId)
-            .executeTakeFirst();
-          // #4277: the list goes in the consent's own transaction, so a
-          // consent and list sent since cannot fall between the two.
-          if (masking !== undefined) await tombstoneMaskingList(trx, athleteId, masking.at);
-          return Number(result.numDeletedRows) > 0;
-        });
+    clearHostedConsent: (athleteId, masking) =>
       // A list holds privacy zones: its body is scrubbed as a sync delete's is (#1796).
-      return exclusive(() => (masking === undefined ? withdraw() : scrubbing(withdraw)));
-    },
+      exclusive(() =>
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            const result = await trx
+              .deleteFrom('athlete_hosted_consent')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            // #4277: the list goes in the consent's own transaction, so a
+            // consent and list sent since cannot fall between the two.
+            await tombstoneMaskingList(trx, athleteId, masking.at);
+            return Number(result.numDeletedRows) > 0;
+          }),
+        ),
+      ),
 
     withdrawRefusedConsent: (athleteId, read, at) =>
       exclusive(() =>
