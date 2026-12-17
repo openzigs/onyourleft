@@ -626,8 +626,12 @@ describe('each call, as it is made', () => {
   );
 
   it.each([
-    // The older instance recorded nothing: nothing to withdraw.
-    ['an older instance that recorded nothing', [OLDER_REFUSAL], { ...HELD_BODY, consent: null }],
+    // The older instance recorded nothing, though the key changed: nothing to withdraw.
+    [
+      'an older instance that recorded nothing',
+      [OLDER_REFUSAL],
+      { key: { ...HELD_BODY.key, setBy: 'instance-shared' }, consent: null },
+    ],
     // A current instance's answer is its own: never withdrawn by this app.
     [
       'a current instance',
