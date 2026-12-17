@@ -1197,6 +1197,15 @@ address. At most 100 mails wait; one more is dropped, logged as `refused` `queue
 (#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
 still waiting after that is lost with the process.
 
+**A mail asked for by an address is limited per requester and per address (#4201).** A recovery mail
+by address (`POST /v1/auth/recover/email` with `address`), and a billing mail by address or username
+(`POST /v1/billing/mail`), are limited to three an hour from one client address for one address or
+name, and ten an hour for it from every client address together, each kind counted apart. A request
+the client address's own limits refuse counts against neither, and one the three refuse is not counted
+against the ten; one the ten refuse still spends one of the three. A stranger who knows a rider's
+address spends their own three and not the rider's, though enough client addresses still spend the
+ten. The answer is the same whether or not the address or name is held.
+
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
 account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
 (the full reset, or a recovery that chose it), or its username is set or changed (#4149: a sign-in

@@ -583,6 +583,256 @@ describe('a sign-in mail asked for by a username, counted per requester (#4190)'
   });
 });
 
+describe('a recovery or billing mail asked for by an address or a name, counted per requester (#4201)', () => {
+  /** `POST /v1/auth/recover/email` for `address`, sealed, through the real handler from `client`. */
+  async function recoveryFrom(
+    w: IdentityInstance,
+    address: string,
+    client: string,
+  ): Promise<Answer> {
+    const answer = await sealedHandlerCall(
+      w,
+      { method: 'POST', path: '/v1/auth/recover/email', body: { address }, signer: null },
+      client,
+    );
+    return { status: answer.reply?.status ?? answer.status, body: answer.body };
+  }
+
+  /** `POST /v1/billing/mail` with `body`, in plaintext, through the real handler from `client`. */
+  async function billingFrom(
+    w: IdentityInstance,
+    body: { address: string } | { username: string },
+    client: string,
+  ): Promise<Answer> {
+    const response = await w.instance.handler(
+      new Request('http://instance.invalid/v1/billing/mail', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      { address: client },
+    );
+    const text = await response.text();
+    return { status: response.status, body: text === '' ? null : (JSON.parse(text) as unknown) };
+  }
+
+  const STRANGER = '203.0.113.7';
+  const RIDER = '198.51.100.1';
+  const ADDRESS = 'anna@example.org';
+  const { emailRecoveryPerRequester, emailRecoveryPerAddress } = DEFAULT_LIMITS;
+  const nextHour = (ms: number) =>
+    (Math.floor(ms / emailRecoveryPerAddress.windowMs) + 1) * emailRecoveryPerAddress.windowMs;
+
+  /** Anna, with `ADDRESS` established, at the start of an hour. */
+  async function anna(w: IdentityInstance): Promise<Key> {
+    const key = await register(w, { username: 'anna' });
+    await establish(w, key, ADDRESS);
+    // The start of an hour, so every count below is taken in one hour.
+    w.clock.ms = nextHour(w.clock.ms);
+    return key;
+  }
+
+  it('the allowance is larger for the account than for one requester', () => {
+    expect(emailRecoveryPerAddress.limit).toBeGreaterThan(emailRecoveryPerRequester.limit);
+    expect(emailRecoveryPerAddress.windowMs).toBe(emailRecoveryPerRequester.windowMs);
+  });
+
+  it('still mails the rider a recovery code when a stranger has spent their own allowance on the address, and the code adds the rider’s key', async () => {
+    const w = await start();
+    const key = await anna(w);
+    // More tries than the account's own allowance, from one address: past
+    // the requester's limit each is refused, and none of those is counted
+    // against the address.
+    const tries = emailRecoveryPerAddress.limit + 2;
+    const answers: unknown[] = [];
+    for (let i = 0; i < tries; i += 1)
+      answers.push(codeIn(await recoveryFrom(w, ADDRESS, STRANGER)));
+    expect(answers.filter((code) => code === 'rate_limited')).toHaveLength(
+      tries - emailRecoveryPerRequester.limit,
+    );
+    await w.identity.mailSettled();
+    const strangers = w.mail.length;
+    expect(strangers).toBe(emailRecoveryPerRequester.limit);
+
+    const asked = await recoveryFrom(w, 'Anna@Example.org', RIDER);
+    expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(strangers + 1);
+    const mailed = w.mail.at(-1)!;
+    expect(mailed.address).toBe(ADDRESS);
+    // Read back through the route a new device uses: the code adds a key.
+    const recovered = await recoverWith(w, mailed.token);
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+    expect(await w.freshRead((store) => store.listDeviceKeys(key.athleteId))).toHaveLength(2);
+  });
+
+  it('bounds the recovery mails one address is sent across every requester, until the hour moves on', async () => {
+    const w = await start();
+    await anna(w);
+    for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+      expect((await recoveryFrom(w, ADDRESS, `192.0.2.${i + 1}`)).status).toBe(204);
+    }
+    // A requester that has asked nothing yet is refused: the address's is spent.
+    expect(codeIn(await recoveryFrom(w, ADDRESS, RIDER))).toBe('rate_limited');
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(emailRecoveryPerAddress.limit);
+
+    w.clock.ms = nextHour(w.clock.ms);
+    expect((await recoveryFrom(w, ADDRESS, RIDER)).status).toBe(204);
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(emailRecoveryPerAddress.limit + 1);
+  });
+
+  it('answers an address nobody holds exactly as a held one, under each limit, and mails nobody for it', async () => {
+    const w = await start();
+    await anna(w);
+    const known: Answer[] = [];
+    const unknown: Answer[] = [];
+    for (let i = 0; i < emailRecoveryPerRequester.limit + 1; i += 1) {
+      known.push(await recoveryFrom(w, ADDRESS, STRANGER));
+      unknown.push(await recoveryFrom(w, 'nobody@example.org', STRANGER));
+    }
+    expect(codeIn(known.at(-1)!)).toBe('rate_limited');
+    expect(unknown).toEqual(known);
+    // Across requesters too: the address's own limit refuses both alike.
+    for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+      known.push(await recoveryFrom(w, ADDRESS, `192.0.2.${i + 1}`));
+      unknown.push(await recoveryFrom(w, 'nobody@example.org', `192.0.2.${i + 1}`));
+    }
+    expect(codeIn(known.at(-1)!)).toBe('rate_limited');
+    expect(unknown).toEqual(known);
+    await w.identity.mailSettled();
+    expect(new Set(w.mail.map((each) => each.address))).toEqual(new Set([ADDRESS]));
+  });
+
+  it('spends none of an address’s allowances on an ask refused for the client address’s own limit', async () => {
+    // Room in one minute for the requester's whole allowance of each kind.
+    const perClient = 2 * emailRecoveryPerRequester.limit;
+    const w = await start({
+      tlsEndsOnBox: true,
+      limits: { ...DEFAULT_LIMITS, challengePerAddress: { limit: perClient, windowMs: 60_000 } },
+    });
+    await anna(w);
+    const mailedBefore = w.mail.length;
+    // The stranger's address spends its minute on addresses nobody holds.
+    for (let i = 0; i < perClient; i += 1) {
+      expect((await recoveryFrom(w, `nobody-${i}@example.org`, STRANGER)).status).toBe(204);
+    }
+    for (let i = 0; i < emailRecoveryPerRequester.limit; i += 1) {
+      expect(codeIn(await recoveryFrom(w, ADDRESS, STRANGER))).toBe('rate_limited');
+      expect(codeIn(await billingFrom(w, { address: ADDRESS }, STRANGER))).toBe('rate_limited');
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore);
+
+    // The next minute, the same hour: the requester's allowances for the
+    // address are whole, because nothing refused above was counted against them.
+    w.clock.ms += 60_000;
+    for (let i = 0; i < emailRecoveryPerRequester.limit; i += 1) {
+      const recovery = await recoveryFrom(w, ADDRESS, STRANGER);
+      expect(recovery.status, JSON.stringify(recovery.body)).toBe(204);
+      const billing = await billingFrom(w, { address: ADDRESS }, STRANGER);
+      expect(billing.status, JSON.stringify(billing.body)).toBe(204);
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore + 2 * emailRecoveryPerRequester.limit);
+  });
+
+  it('forgets the requester and the address it counted once the hour ends, with no further request', async () => {
+    const w = await start();
+    w.clock.ms = nextHour(w.clock.ms);
+    expect((await recoveryFrom(w, ADDRESS, STRANGER)).status).toBe(204);
+    const hourEnd = nextHour(w.clock.ms);
+    w.clock.ms = hourEnd - 1;
+    w.identity.sweepRateLimits();
+    // Exactly the two hour-long keys the ask counted, the requester's ask of
+    // the address and the address; the client address's minute has gone.
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
+    w.clock.ms = hourEnd;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
+  });
+
+  describe.each([
+    ['an address', { address: ADDRESS }, { address: 'nobody@example.org' }],
+    ['a username', { username: 'anna' }, { username: 'nobody-here' }],
+  ] as const)('a billing mail by %s', (_, held, unheld) => {
+    it('still mails the rider when a stranger has spent their own allowance, and the code opens a billing session', async () => {
+      const w = await start({ tlsEndsOnBox: true });
+      await anna(w);
+      const tries = emailRecoveryPerAddress.limit + 2;
+      const answers: unknown[] = [];
+      for (let i = 0; i < tries; i += 1) answers.push(codeIn(await billingFrom(w, held, STRANGER)));
+      expect(answers.filter((code) => code === 'rate_limited')).toHaveLength(
+        tries - emailRecoveryPerRequester.limit,
+      );
+      await w.identity.mailSettled();
+      const strangers = w.mail.length;
+      expect(strangers).toBe(emailRecoveryPerRequester.limit);
+
+      const asked = await billingFrom(w, held, RIDER);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+      await w.identity.mailSettled();
+      expect(w.mail).toHaveLength(strangers + 1);
+      const mailed = w.mail.at(-1)!;
+      expect(mailed.address).toBe(ADDRESS);
+      expect(mailed.subject).toBe(billingMailText(mailed.token).subject);
+      // Read back through the route the account page uses: the code is spent for a session.
+      const spent = await w.call('POST', '/v1/billing/session', {
+        body: { token: mailed.token },
+        plain: true,
+      });
+      expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    });
+
+    it('bounds the mails across every requester, until the hour moves on', async () => {
+      const w = await start({ tlsEndsOnBox: true });
+      await anna(w);
+      for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+        expect((await billingFrom(w, held, `192.0.2.${i + 1}`)).status).toBe(204);
+      }
+      expect(codeIn(await billingFrom(w, held, RIDER))).toBe('rate_limited');
+      await w.identity.mailSettled();
+      expect(w.mail).toHaveLength(emailRecoveryPerAddress.limit);
+
+      w.clock.ms = nextHour(w.clock.ms);
+      expect((await billingFrom(w, held, RIDER)).status).toBe(204);
+      await w.identity.mailSettled();
+      expect(w.mail).toHaveLength(emailRecoveryPerAddress.limit + 1);
+    });
+
+    it('answers what nobody holds exactly as what Anna holds, under each limit, and mails nobody for it', async () => {
+      const w = await start({ tlsEndsOnBox: true });
+      await anna(w);
+      const known: Answer[] = [];
+      const unknown: Answer[] = [];
+      for (let i = 0; i < emailRecoveryPerRequester.limit + 1; i += 1) {
+        known.push(await billingFrom(w, held, STRANGER));
+        unknown.push(await billingFrom(w, unheld, STRANGER));
+      }
+      for (let i = 0; i < emailRecoveryPerAddress.limit; i += 1) {
+        known.push(await billingFrom(w, held, `192.0.2.${i + 1}`));
+        unknown.push(await billingFrom(w, unheld, `192.0.2.${i + 1}`));
+      }
+      expect(codeIn(known.at(-1)!)).toBe('rate_limited');
+      expect(unknown).toEqual(known);
+      await w.identity.mailSettled();
+      expect(new Set(w.mail.map((each) => each.address))).toEqual(new Set([ADDRESS]));
+    });
+  });
+
+  it('counts a billing mail apart from a recovery mail for the same address and requester', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    await anna(w);
+    for (let i = 0; i < emailRecoveryPerRequester.limit; i += 1) {
+      expect((await recoveryFrom(w, ADDRESS, STRANGER)).status).toBe(204);
+    }
+    expect(codeIn(await recoveryFrom(w, ADDRESS, STRANGER))).toBe('rate_limited');
+    const billed = await billingFrom(w, { address: ADDRESS }, STRANGER);
+    expect(billed.status, JSON.stringify(billed.body)).toBe(204);
+  });
+});
+
 describe('a mail’s link (#3509, ADR 0105 D-2.3)', () => {
   it('is an https: link on the instance’s own origin with the code in the fragment, only where TLS ends on the box', async () => {
     const w = await start({ tlsEndsOnBox: true });
