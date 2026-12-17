@@ -45,7 +45,12 @@
 # Last, the workflow check: no file under .github/workflows/ calls the VPS
 # deploy or the owner's release (oyl-release, #3849) or names an SSH key, a
 # tailnet auth key or a provider token, with a fixture that proves the check
-# can find each kind.
+# can find each kind. It is a NAME LIST (#3867): a workflow that reached the
+# box some other way, under a name it does not know, would pass it. It is a
+# tripwire, not the control. The control is that the box holds no credential
+# a workflow could use and no workflow holds one for the box
+# (docs/agents/instance.md, "Hosted deploy rules"; docs/self-hosting/vps.md,
+# section 6). That limit is an accepted risk.
 #
 # Run: bash apps/instance/deploy/vps/deploy.test.sh
 
@@ -1097,6 +1102,36 @@ deployed_pair
 git -C "${BOX}" tag -d hosted-v1.0.0 > /dev/null 2>&1
 # #3869: a rollback fetches nothing, so the line does not say "after the fetch".
 expect_rollback_refused '--rollback whose previous tag is gone from the clone is refused' 'tag -- not found in the clone'
+
+# --- a deploy never goes backwards (#3867) ----------------------------------
+
+# A superseded tag object put back under its old name passes every check of
+# step 2: the pinned key signed it, it carries the name, and its commit is on
+# main. Its commit is older than the one running, which is refused before
+# anything is checked out, built or stopped. --rollback is the way back.
+deployed_pair
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'PASS tag -- its commit is reachable from main' <<< "${out}" &&
+  grep -qF 'FAIL tag -- its commit is older than the one running: a deploy never goes backwards' <<< "${out}" &&
+  ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up ' && ! log_has ' stop ' &&
+  ! log_has 'cli.ts backup' && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ] &&
+  [ "$(box_state commit)" = "${GOOD2}" ] && [ "$(box_state previous_tag)" = hosted-v1.0.0 ]; then
+  ok 'a verified tag whose commit is older than the one running is refused, and nothing changes'
+else
+  bad 'a verified tag whose commit is older than the one running is refused, and nothing changes'
+fi
+# Forward is let through and says so; a first deploy has nothing to compare.
+new_box
+run_deploy hosted-v1.0.0
+first="${out}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && grep -qF 'PASS tag -- its commit is not older than the one running' <<< "${out}" &&
+  ! grep -qF 'older than the one running' <<< "${first}"; then
+  ok 'a newer tag is let through as not older; a first deploy compares nothing'
+else
+  bad 'a newer tag is let through as not older; a first deploy compares nothing'
+fi
 
 # The re-verification needs nothing from origin: a rollback cannot wait for it.
 deployed_pair

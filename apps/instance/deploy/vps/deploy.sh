@@ -57,6 +57,10 @@
 #        * a tag that does not point at a commit, or whose commit is not
 #          reachable from `main`.
 #      There is NO flag, variable or fallback that skips this step.
+#      A deploy never goes backwards (#3867): a verified tag whose commit is
+#      an ancestor of the one .deployed records is refused. A superseded tag
+#      object put back under its old name passes every check above, and this
+#      is what refuses it. --rollback is the way back.
 #      A verified tag whose commit `.deployed` already records as deployed is
 #      not built again, and `.deployed` is left as it is, so a second run of
 #      the same tag (a retry after a dropped connection) cannot make the deploy
@@ -675,6 +679,22 @@ verify_local() {
   VERIFIED_COMMIT="${commit}"
 }
 
+# not_backwards <commit> <running>: a deploy never goes backwards (#3867).
+# Refuses a verified commit that is an ancestor of the one running, which is
+# what a superseded tag object put back under its old name looks like: it
+# carries the right name, the pinned key signed it and its commit is on main.
+# Nothing is running from a tag (no <running>): nothing to compare. A
+# --rollback never comes here. Both commits are readable by now: way_back and
+# verify_local each asked merge-base about them.
+not_backwards() {
+  local commit="$1" running="$2"
+  [ -n "${running}" ] || return 0
+  if git -C "${ROOT}" merge-base --is-ancestor "${commit}" "${running}" 2> /dev/null; then
+    stop 'tag -- its commit is older than the one running: a deploy never goes backwards. deploy.sh --rollback goes back to the version before; to run older code, revert it on main and sign a new tag'
+  fi
+  pass 'tag -- its commit is not older than the one running'
+}
+
 # --- 3. the checkout ----------------------------------------------------------
 
 check_out() {
@@ -1285,6 +1305,7 @@ main() {
     finish "${commit}" "${interrupt}"
     exit 0
   fi
+  not_backwards "${commit}" "$(state commit)"
 
   RESTORE="$(state commit)"
   RESTORE_SAYS='the clone is back on the commit that is running'
