@@ -874,6 +874,24 @@
       "get": {
         "operationId": "listActivities",
         "summary": "Your activities, newest first: `?limit=` (1–200, default 50) and `?cursor=` from the page before. One query a page, and stable while activities are added.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -1134,6 +1152,14 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "points",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
             }
           }
         ],
@@ -4229,6 +4255,19 @@
       "get": {
         "operationId": "listAccountChanges",
         "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.",
+        "parameters": [
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -8124,6 +8163,24 @@
       "get": {
         "operationId": "getModerationLog",
         "summary": "Every moderator action, NEWEST first, a page at a time (#961): `?limit=` (1–200, default 50) and `?cursor=` from the page before, which reaches further back. Append-only.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -9429,6 +9486,24 @@
       "get": {
         "operationId": "listSegmentIntegrityLog",
         "summary": "The leaderboard integrity log (#69), oldest first, `?limit=` and `?cursor=`: every effort the instance’s rule excluded and every flag a rider raised — who, whose, which segment and effort, why, and when. Append-only; the moderators’ only.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -9550,6 +9625,24 @@
       "get": {
         "operationId": "listSuspendedAthletes",
         "summary": "Every suspended account, most recently suspended first (#961): `?limit=` (1–200, default 50) and `?cursor=` from the page before.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -10977,6 +11070,24 @@
       "get": {
         "operationId": "getOperatorLog",
         "summary": "The operator log (#2602): every action taken as the instance’s operator, from the app or the CLI on the host, NEWEST first, a page at a time — `?limit=` (1–200, default 50) and `?cursor=` from the page before. Append-only. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -13368,6 +13479,16 @@
       "get": {
         "operationId": "listSharedSegmentEfforts",
         "summary": "Every effort you shared, on any segment — or, with `?segmentId=`, on that one only — and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.",
+        "parameters": [
+          {
+            "name": "segmentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -13591,6 +13712,24 @@
       "get": {
         "operationId": "listSegments",
         "summary": "The segments published on this instance, newest first: `?limit=` (1–200, default 50) and `?cursor=` from the page before. A name, sport, distance and when it was published — never its path or who published it.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []
@@ -14229,6 +14368,31 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "instance",
+                "personal"
+              ]
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all-time",
+                "last-90-days",
+                "last-30-days"
+              ]
             }
           }
         ],
@@ -15013,6 +15177,24 @@
       "get": {
         "operationId": "getSyncManifest",
         "summary": "Everything you have synced, tombstones included, in the order it arrived: `?limit=` (1–200) and `?cursor=`, a (receivedAt, id) position — so paging while other devices sync repeats nothing and skips nothing that was there.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "session": []

@@ -16,7 +16,14 @@
  */
 
 import { errorResponse } from '../errors.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  queryOf,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { Identity, Outcome } from './identity.ts';
 
 function identityOf(context: RouteContext): Identity {
@@ -430,6 +437,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/auth/account-changes',
     operationId: 'listAccountChanges',
+    query: queryOf({ include: { type: 'array', items: { type: 'string' } } }),
     reaches: 'own',
     admitsPending: true,
     summary:
