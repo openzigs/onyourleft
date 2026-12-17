@@ -163,6 +163,22 @@ test.describe('the realistic page’s instruments — #616', { tag: NIGHTLY }, (
       expect(census?.objects[layer], `the ${layer} layer holds nothing`).toBeGreaterThan(0);
     }
 
+    // #4417, on the same load: the field life's belt is built on every
+    // realistic frame, one with no field life too — this road has no mapped
+    // field — so its stats are there, all noughts (`three-renderer.ts`
+    // §`fieldLifeBeltFor`). Built only on a frame that carries field life,
+    // as it was before PR #4406's review, there would be none to read. Its
+    // one rebuild is the first frame's, to an empty mesh: the frames after
+    // it hand the belt the same nothing, and rebuild nothing.
+    expect(all.page.fieldLife).toEqual({
+      animals: 0,
+      near: 0,
+      bales: 0,
+      triangles: 0,
+      rebuilds: 1,
+      rigged: 0,
+    });
+
     // #3282, on the same load: the held frame at every realistic rung. A wood
     // has no village, so nothing rungs 1 and 2 shed — litter, park dressing,
     // decorations, people, parked cars — stands in it, and they draw what the
