@@ -101,13 +101,18 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
-      'Publish one of your segments to every rider on this instance: its name, sport, path, endpoint radius and bearing tolerance (#68). Its id is a digest of that definition, so the same one sent again is the same segment. The instance measures the distance itself. Your device publishes only a segment none of your privacy zones touches at either end.',
+      'Publish one of your segments to every rider on this instance: its name, sport, path, endpoint radius and bearing tolerance (#68). Its id is a digest of that definition, so the same one sent again is the same segment: `published` is `false` when it was here already. `visible` is `false` only when it was here already from a rider you may not see, so it is not shown to you (#4448). The instance measures the distance itself. Your device publishes only a segment none of your privacy zones touches at either end.',
     ...SESSION,
     request: object({ segment: definitionSchema }),
     errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed'],
     response: {
       contentType: 'application/json',
-      schema: object({ segmentId: string, createdAt: integer, published: boolean }),
+      schema: object({
+        segmentId: string,
+        createdAt: integer,
+        published: boolean,
+        visible: boolean,
+      }),
     },
     handle: async (context) =>
       answer(await segmentsOf(context).publish(callerOf(context), context.json)),

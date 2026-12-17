@@ -215,12 +215,22 @@ export interface IntegrityLogView {
 }
 
 export interface Segments {
-  /** Publish a segment: its id, and whether this call published it. */
+  /**
+   * Publish a segment: its id, whether this call published it, and whether
+   * the caller may see it (#4448) — `false` only when the same definition is
+   * already here from a rider the choke point hides from them, which their
+   * own read of it answers `not_found` all the same.
+   */
   publish(
     caller: Caller,
     body: Readonly<Record<string, unknown>>,
   ): Promise<
-    Outcome<{ readonly segmentId: string; readonly createdAt: number; readonly published: boolean }>
+    Outcome<{
+      readonly segmentId: string;
+      readonly createdAt: number;
+      readonly published: boolean;
+      readonly visible: boolean;
+    }>
   >;
   /** Published segments the caller may see, newest first, a page at a time. */
   list(caller: Caller, query: URLSearchParams): Promise<Outcome<Page<SegmentSummary>>>;
@@ -347,14 +357,25 @@ export function createSegments(options: SegmentsOptions): Segments {
       });
       if (outcome === 'no-athlete') return refuse('unauthenticated');
       if (outcome === 'published') {
-        return { ok: true, value: { segmentId, createdAt, published: true } };
+        return { ok: true, value: { segmentId, createdAt, published: true, visible: true } };
       }
       // Already here: the same definition, by this rider or another. Answered
       // with its id, and its publication time when the caller may see it.
+      // #4448: and whether they may — a segment from a rider the choke point
+      // hides is `not_found` to them, so the answer says so rather than
+      // leaving their app to say it was published. It names nobody: the read
+      // that follows would tell them as much. `visible` is false too when its
+      // publisher withdraws it between that insert and this read: gone, it is
+      // `not_found` to this caller as well, so the read that follows agrees.
       const held = await store.getPublishedSegment(caller.athleteId, segmentId);
       return {
         ok: true,
-        value: { segmentId, createdAt: held?.createdAt ?? createdAt, published: false },
+        value: {
+          segmentId,
+          createdAt: held?.createdAt ?? createdAt,
+          published: false,
+          visible: held !== undefined,
+        },
       };
     },
 

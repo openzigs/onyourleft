@@ -234,7 +234,14 @@ export interface LeaderboardPort {
    */
   standing(segment: SegmentRecord): Promise<SegmentStanding>;
   /** `unconfirmed`: held by the hosted sign-up until the rider's address is confirmed (#3983). */
-  publish(segment: SegmentRecord): Promise<'published' | 'refused' | 'unconfirmed' | 'unavailable'>;
+  /**
+   * `hidden` (#4448): the instance holds this exact segment already, from a
+   * rider it hides from this one, so it was not published and is not shown
+   * to them — said, rather than reported as published.
+   */
+  publish(
+    segment: SegmentRecord,
+  ): Promise<'published' | 'hidden' | 'refused' | 'unconfirmed' | 'unavailable'>;
   /** Withdraw a segment the rider published, with every effort anybody shared on it. */
   withdrawSegment(segmentId: string): Promise<boolean>;
   board(
@@ -1196,6 +1203,16 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
       if (answer === undefined) return 'unavailable';
       if (isAccountUnconfirmed(answer)) return 'unconfirmed';
       if (answer.status !== 200) return 'refused';
+      // #4448: already there from a rider this one may not see. Not recorded:
+      // it is not theirs to withdraw, and asking about it answers `not_found`.
+      // An instance from before #4448 sends no `visible`, and is read as before.
+      if (
+        isRecord(answer.body) &&
+        answer.body.published === false &&
+        answer.body.visible === false
+      ) {
+        return 'hidden';
+      }
       // Recorded, so it can still be withdrawn once it is withheld. Yours only
       // when this call published it, or an earlier one of this device's did.
       const fresh = isRecord(answer.body) && answer.body.published === true;
