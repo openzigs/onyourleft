@@ -681,8 +681,13 @@ check.
 provider token. That check is a list of names, so a workflow that reached the box some other way would
 pass it ([#3867](https://github.com/openzigs/onyourleft/issues/3867)). What keeps workflows off the
 box is that **the box holds no credential a workflow could use, and no workflow holds one for the
-box**: no deploy key, no SSH or tailnet key in a secret, no self-hosted runner, no webhook, no image
-the box pulls. Keep it that way; the name list only catches the obvious mistake.
+box**: no deploy key, no SSH or tailnet key in a secret, no self-hosted runner, no webhook, and no
+image or artefact a workflow builds that the box then pulls. The box does pull images a workflow
+writes: Caddy, Alloy and the build's base images come from the project's registry mirror, which
+`mirror-base-image.yml` fills. The control for those is that every one of them is pinned by digest
+in the signed tree (`compose.yaml` and the `Dockerfile`), and the base image is verified before the
+build, so a mirror that served anything else would not match. Keep it that way; the name list only
+catches the obvious mistake.
 
 **Hosted deploys have their own tag series: `hosted-v<major>.<minor>.<patch>`**, for example
 `hosted-v0.10.0`, with an optional `-suffix`, no leading zeros and at most 128 characters. `v*` tags
@@ -713,7 +718,11 @@ the tag, or let `oyl-release` do both and the deploy (section 6.4).
 **Before the first deploy, check the clone against a commit you name**
 ([#3867](https://github.com/openzigs/onyourleft/issues/3867)). Until a verified tag has been checked
 out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
-brought: a clone that had been tampered with could pin another key and accept a tag signed by it. So,
+brought: a clone whose origin served something other than the project's `main` could pin another key
+and accept a tag signed by it. The steps below check the clone against a commit you name, for that
+case. They run with the clone's own git configuration, so they do not cover a clone changed on the
+box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
+nothing in its configuration that runs a program, only `.sample` hooks), and stop if any fails. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
@@ -797,13 +806,21 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
 1. It refuses a `v*` tag and any other name that is not a hosted deploy tag. It fetches the tag and
    `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
-   and a tag whose commit is not on `main`. **A deploy never goes backwards**
-   ([#3867](https://github.com/openzigs/onyourleft/issues/3867)): it refuses a tag whose commit is
-   older than the one running (an ancestor of it), with
-   `FAIL tag -- its commit is older than the one running`. If you delete a tag and sign a new one under
-   the same name, anyone who can push to origin could put the old tag object back under that name, and
-   it would pass every other check. `--rollback` (section 6.3) is the way back to the version before.
-   To run older code than that, revert it on `main` and sign a new tag.
+   and a tag whose commit is not on `main`. **A deploy only goes forward**
+   ([#3867](https://github.com/openzigs/onyourleft/issues/3867)). Once a tag is running, the next
+   tag's commit must be ahead of the one running (a descendant of it). It refuses, with
+   `FAIL tag -- its commit is not ahead of the one running`, a commit that is older (an ancestor of
+   the one running), a commit on another branch that is neither behind nor ahead of it (a commit of a
+   pull request branch merged into `main` is one), and a comparison git cannot make. The tag already
+   running is not refused: deploying it again finishes that deploy (below). The first deploy has
+   nothing to compare. `--rollback` (section 6.3) is the way back to the version before; to run older
+   code than that, revert it on `main` and sign a new tag.
+
+   This check does not tell a tag object from another one under the same name. If you delete a tag
+   and sign a new one under the same name, anyone who can push to origin could put the old tag object
+   back, and it passes every other check. This check refuses it only when its commit is behind the
+   one running or beside it; at the running commit or ahead of it, nothing on the box tells it from
+   the tag that replaced it. So: **never sign a pushed hosted tag name again; sign the next version.**
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
    have no changes to tracked files. git does not hash-check the objects it checks out, so an object
    altered in `.git/objects` would check out without an error. So `deploy.sh` then hashes every tracked
