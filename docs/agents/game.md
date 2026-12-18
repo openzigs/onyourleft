@@ -2268,9 +2268,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`sideDeckParts`). ⚠️ All in `BridgeBelt`'s 128
                         boxes, no mesh or draw call of its own; the deck is
                         the road at the road's level (flat until #2899), so a
-                        trainer's grade there is the route's. Open-world
-                        views only (`scene.ts` asks where the profile is
-                        anchored)
+                        trainer's grade there is the route's. Portals, side
+                        decks and the widened crossing are open-world only
+                        (`scene.ts` asks where the profile is anchored).
+                        Since #4451 a ROUTE ride draws its mapped bridges'
+                        parapets too, on the route's own heights
+                        (`routeBridgeSpans`: found a 1.28 km block at a time
+                        on the odometer, so a route of any length and a
+                        loop's every lap; bridges only, no portal). On every
+                        view a piece is cut in two or three where the road
+                        bows off its chord by over 0.1 m in plan or height
+                        (`SPAN_BOW_METRES`), its wall is carried 0.3 m into
+                        the ground (`SPAN_FOOT_METRES`), and the spans are
+                        handed to `roadside-safety.ts` (`withSpanParapets`,
+                        `ParapetSpan.level`): no guard rail or marker post
+                        along one, and no approach rail to one
+                        (`mapped-spans.route.test.ts`)
     src/game/open-world/water-mask.ts
                         an open-world ride's real water as the land mask the
                         scene reads water from (#3105), from the planned
@@ -3135,7 +3148,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         24 m of the edge (`terrainHeightAt`), on the outside of
                         a bend under 60 m radius over a 1 m fall, and 20 m along
                         each approach to a stream bridge from its parapet's end
-                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        (`waterways.ts` §`bridgeSpans`; since #4451 none on the
+                        approach to a mapped span, and none along one); a marker post every
                         50 m each side (25 m on a bend under 200 m) where no
                         rail runs. Neither across a side road's mouth or a
                         driveway (the frame's side roads, on their own side of

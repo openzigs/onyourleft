@@ -178,7 +178,14 @@ import {
 } from './cross-streets';
 import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
-import { riddenSpanParts, riddenSpans, sideDeckParts } from './mapped-spans';
+import {
+  NO_RIDDEN_SPANS,
+  riddenSpanParts,
+  riddenSpans,
+  routeBridgeSpans,
+  sideDeckParts,
+  withSpanParapets,
+} from './mapped-spans';
 import {
   drawnStreetGround,
   layOnDrawnGround,
@@ -1077,18 +1084,29 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3105: and, on an open-world view, the mapped bridges and tunnels the
   // ridden road itself is on (`mapped-spans.ts`): parapets along the whole
   // mapped span, a portal at each tunnel mouth, in the same belt's boxes.
-  const spanParts =
-    input.worldCorridor === undefined || sceneryAnchor(input.profile) === undefined
-      ? NO_BRIDGE_PARTS
-      : riddenSpanParts(
-          input.profile,
-          input.origin,
-          corridor,
-          riddenSpans(input.worldCorridor, input.profile, input.origin),
-          ways,
-          riderDistance,
-          MAXIMUM_BRIDGE_PARTS - waterBridges.length,
-        );
+  // #4451: and on a route ride its mapped bridges' parapets, on the route's
+  // own heights. No portal there: a route's tunnel has no hill drawn over it.
+  const mappedSpans =
+    input.worldCorridor === undefined
+      ? NO_RIDDEN_SPANS
+      : sceneryAnchor(input.profile) === undefined
+        ? routeBridgeSpans(
+            input.worldCorridor,
+            input.profile,
+            input.origin,
+            (corridor.centre[0] as CorridorPoint).along,
+            reachesTo,
+          )
+        : riddenSpans(input.worldCorridor, input.profile, input.origin);
+  const spanParts = riddenSpanParts(
+    input.profile,
+    input.origin,
+    corridor,
+    mappedSpans,
+    ways,
+    riderDistance,
+    MAXIMUM_BRIDGE_PARTS - waterBridges.length,
+  );
   const streamBridges = spanParts.length === 0 ? waterBridges : [...waterBridges, ...spanParts];
   const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
@@ -1298,7 +1316,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     land: input.landClass ?? NO_LAND_CLASS,
     corridor,
     riderDistance,
-    bridges: bridgeSpans(input.profile, corridor, ways),
+    // #4451: and the mapped spans' parapets: a guard rail ran through them.
+    bridges: withSpanParapets(bridgeSpans(input.profile, corridor, ways), mappedSpans),
     sideRoads,
     footways,
     streets,
@@ -1487,9 +1506,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     lines,
   };
 }
-
-/** No boxes: a frame on no mapped bridge. */
-const NO_BRIDGE_PARTS: readonly BridgePart[] = [];
 
 /** No side roads: a frame with no nearby street. */
 const NO_SIDE_ROADS: readonly SideRoad[] = [];

@@ -2747,6 +2747,8 @@ export function deckPieces(
     readonly pieceMetres?: number;
     readonly slab?: boolean;
     readonly neighbours?: { readonly before?: number; readonly after?: number };
+    /** #4451: how much further below the road each parapet wall is carried, in metres. */
+    readonly foot?: number;
   } = {},
 ): void {
   const { roadAt, under } = roadUnder(profile, origin, corridor);
@@ -2757,6 +2759,7 @@ export function deckPieces(
   const step = span / pieces;
   const before = options.neighbours?.before;
   const after = options.neighbours?.after;
+  const foot = Math.max(0, options.foot ?? 0);
   /** The road where the piece before the deck begins and the piece after it ends. */
   const lead = before === undefined ? undefined : roadAt(from - before);
   const trail = after === undefined ? undefined : roadAt(to + after);
@@ -2798,14 +2801,14 @@ export function deckPieces(
       const parapet = wall(out, PARAPET_THICKNESS_METRES);
       parts.push({
         x: mid.x + nx * out * side + ax * parapet.along,
-        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 + ay * parapet.along,
+        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 - foot / 2 + ay * parapet.along,
         z: mid.z + nz * out * side + az * parapet.along,
         axisX: ax,
         axisY: ay,
         axisZ: az,
         length: parapet.length,
         width: PARAPET_THICKNESS_METRES,
-        height: PARAPET_HEIGHT_METRES + 0.1,
+        height: PARAPET_HEIGHT_METRES + 0.1 + foot,
       });
       // #501: the coping along its top, a little proud of its outer face.
       const coping = out + COPING_OVERHANG_METRES / 2;
