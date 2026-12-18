@@ -746,8 +746,13 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
  * 201 356 triangles (the level frame, `town=level`, 181 615). Round 5's three
  * whole cars made it 261 436, within 2 % of the frame #1523 measured on the
  * tablet with its GPU at the ceiling (266 739); #1815 recorded 171 874 before
- * any car. The 2 % margin is for nothing but run-to-run noise: a change past it
- * goes to the owner and the tablet list (#733). #2576: a level frame's corridor
+ * any car. ⚠️ **The 2 % between that measurement and this ceiling is not
+ * noise** (#2395): the frozen frame draws the same triangles on every run. It
+ * is headroom for scenery growth, and only the nightly browser run checks it
+ * (`browser/nightly.ts` lists `realistic-delivery.browser.spec.ts`), so a
+ * scenery change that adds triangles to this frame re-measures it and says
+ * the new count here. A change past the ceiling goes to the owner and the
+ * tablet list (#733). #2576: a level frame's corridor
  * holds at most five obstacles at any density a level may ask for, a quarter of
  * that frame's twenty (`delivery/levels/level-frame-obstacles.test.ts`).
  *

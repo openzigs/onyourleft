@@ -18383,6 +18383,58 @@ export function deliveryKindProbe(
 }
 
 /**
+ * A parked car at each place on the round in `indices`, seen as
+ * {@link deliveryKindProbe} sees one, and the colour read back at `point` on
+ * its body — #2395: the browser gate's proof that each car is drawn in its
+ * own paint ({@link PARKED_CAR_PAINTS}, the per-instance paint
+ * `DeliveryBelt.update` uploads), which `delivery-belt.test.ts` reads off the
+ * buffer and not off the screen.
+ *
+ * @test-facing read by `browser/delivery-harness.ts`; the product draws
+ * obstacles through {@link DeliveryBelt} only
+ */
+export function deliveryPaintProbe(
+  canvas: HTMLCanvasElement,
+  world: 'stylised' | 'realistic',
+  indices: readonly number[],
+  point: readonly [number, number],
+): readonly (readonly [number, number, number])[] {
+  const size = 256;
+  const renderer = new WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(size, size, false);
+  renderer.setClearColor(0xff00ff, 1);
+  const belt = new DeliveryBelt(world);
+  const scene = new Scene();
+  belt.addTo(scene);
+  const sun = new DirectionalLight(0xffffff, 1);
+  sun.position.set(0, 1, 1);
+  scene.add(sun);
+  const eye = new PerspectiveCamera(2, 1, 1, 200);
+  eye.position.set(0, 0.6, 50);
+  eye.lookAt(0, 0.6, 0);
+  eye.updateMatrixWorld();
+  const at = new Vector3(point[0], point[1], 0).project(eye);
+  const column = Math.round(((at.x + 1) / 2) * size);
+  const row = Math.round(((at.y + 1) / 2) * size);
+  const gl = renderer.getContext();
+  const pixel = new Uint8Array(4);
+  const colours = indices.map((index) => {
+    belt.update({
+      parcels: [],
+      markers: [],
+      obstacles: [{ x: 0, y: 0, z: 0, yaw: 0, kind: 'parked-car', index }],
+    });
+    renderer.render(scene, eye);
+    gl.readPixels(column, row, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return [pixel[0] as number, pixel[1] as number, pixel[2] as number] as const;
+  });
+  belt.dispose();
+  renderer.dispose();
+  return colours;
+}
+
+/**
  * How many of each lap-race piece one frame can draw — #1902. Pick-up points
  * stand three a lap (`items.ts` §`PICK_UP_FRACTIONS`), so the 460 m of a
  * corridor (`terrain.ts` §`VIEW_AHEAD_METRES` and §`VIEW_BEHIND_METRES`)
