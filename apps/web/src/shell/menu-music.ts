@@ -123,6 +123,23 @@
  * playback list that could tell the two apart is anonymised for an app like
  * this one. That is #2060's question, whether the WebView takes audio focus.
  *
+ * ## Paused by another app — #4526
+ *
+ * It does (spike 0049 §3, case 2): when another app takes audio focus,
+ * Chromium pauses the loop's element itself and fires its `pause` event. A
+ * pause the app did not ask for, on a visible page, counts as the loop
+ * falling silent: the bus goes to 0, a reading since is waited for, and on a
+ * quiet menu route our context is suspended as above, so the header believes
+ * its readings of the rider's player again. (Behind a hidden page the pause is
+ * the hide's own, and the return's rules below decide.)
+ *
+ * Decided on purpose (#2062's criterion, spike 0049 §5): a loop paused by
+ * another app never comes back by itself — not when that app stops, not on a
+ * reading, not on a return to Home. Only a press on Home brings it back, by
+ * the same start check as any press: once a reading that cannot be our own
+ * says the rider's player is not in use. So it stays paused for as long as the
+ * other app plays, and no longer than the rider's next press after that.
+ *
  * ## The file
  *
  * An `<audio>` element made at the first press that starts the loop, with
@@ -347,6 +364,11 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
   let launchWaitOver = deps.riderPlayer === undefined;
   /** Whether the page was hidden at the last {@link MenuMusic.update}. */
   let wasHidden = false;
+  /**
+   * Whether another app paused the loop, and no press has brought it back
+   * since (#4526): no update brings it back by itself.
+   */
+  let yielded = false;
 
   /** A reading from before now is not enough: wait for a believed one (#2253). */
   const stale = (): void => {
@@ -446,6 +468,7 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
     cancelPause?.();
     cancelPause = undefined;
     playing = true;
+    yielded = false;
     deps.output.setMusicOn(true);
     // Refused by the platform or a file that will not load: there is nothing a
     // rider could be told that the visible mute does not already give them.
@@ -485,6 +508,26 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
     deps.output.suspend();
   };
 
+  /**
+   * The element paused: another app's doing, unless it is ours — #4526. Ours
+   * are `stop`'s, which clears `playing` first, and a fade's end, which clears
+   * `cancelPause` first. The event lands a task after the pause, so an element
+   * playing again by then was played since; and behind a hidden page `update`
+   * pauses it anyway, by the hide's rules.
+   */
+  const pausedByAnother = (into: HTMLMediaElement): void => {
+    if (!into.paused || deps.hidden() || (!playing && cancelPause === undefined)) return;
+    yielded = true;
+    if (playing) {
+      playing = false;
+      deps.output.setMusicOn(false);
+    }
+    // The rider's player may be what took the focus.
+    stale();
+    // The loop sounded until now: our stream was open a moment ago.
+    hushLater(true);
+  };
+
   /** Make the element if need be and play it: a press's start, and #2357's. */
   const start = (track: string): void => {
     deps.output.resume();
@@ -493,6 +536,9 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
       made.loop = true;
       made.preload = 'none';
       made.src = track;
+      made.addEventListener('pause', () => {
+        pausedByAnother(made);
+      });
       deps.output.attachMusic(made);
       element = made;
     }
@@ -589,9 +635,11 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
         // page was hidden, so a reading asked for now is not it (#2357).
         if (returned && !fading) backInTheApp();
         else if (cameBack && !fading) stale();
-        // Never back by itself over a running or paused workout (#2357):
-        // only a press brings the loop over one.
-        if (wanted(deps.mix()) && !workout && (fading || (!held && mayStart()))) play(element);
+        // Never back by itself over a running or paused workout (#2357), nor
+        // once another app has paused it (#4526): only a press brings it back.
+        if (wanted(deps.mix()) && !workout && !yielded && (fading || (!held && mayStart()))) {
+          play(element);
+        }
       }
       hushLater(false);
     },

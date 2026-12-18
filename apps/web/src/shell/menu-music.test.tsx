@@ -11,7 +11,9 @@
  * left for a ride would pass any test that read the flag back.
  *
  * jsdom has no media playback: the element is a double that records `play`
- * and `pause` as a real one changes `paused`. That it SOUNDS is
+ * and `pause` as a real one changes `paused`, and fires `pause` as a real one
+ * does (a task later, and only when it was playing), so `menu-music.ts` hears
+ * its own pauses as well as another app's (#4526). That it SOUNDS is
  * `browser/shell.browser.spec.ts` §"#2058", in Chromium.
  */
 
@@ -72,8 +74,8 @@ function disk(): PreferenceStorage {
   };
 }
 
-/** An `<audio>` element as far as the player uses one. */
-interface FakeElement {
+/** An `<audio>` element as far as the player uses one: its `pause` event too (#4526). */
+interface FakeElement extends EventTarget {
   loop: boolean;
   preload: string;
   src: string;
@@ -185,7 +187,7 @@ function rig(
         const element: FakeElement & {
           play: () => Promise<void>;
           pause: () => void;
-        } = {
+        } = Object.assign(new EventTarget(), {
           loop: false,
           preload: 'auto',
           src: '',
@@ -199,9 +201,13 @@ function rig(
             return Promise.resolve();
           },
           pause: () => {
+            if (element.paused) return;
             element.paused = true;
+            // A real element queues its `pause` event: it lands after the
+            // caller's turn, as here.
+            queueMicrotask(() => element.dispatchEvent(new Event('pause')));
           },
-        };
+        });
         made.push(element);
         return element as unknown as HTMLMediaElement;
       },
@@ -2020,5 +2026,181 @@ describe('which shell answers the autoplay question — #1755', () => {
     await shell(music);
     expect(shellModule.made()).toBe(1);
     expect(music.made[0]?.paused).toBe(false);
+  });
+});
+
+/**
+ * Another app takes audio focus while the loop plays — #4526, from spike 0049
+ * §3's case 2: Chromium pauses the loop's element itself and fires its `pause`
+ * event. The app did not ask for that pause, and must stop counting the loop
+ * as playing: its bus to 0, its context shut on Home, the header's readings
+ * believed again.
+ *
+ * Decided on purpose (#2062's criterion, spike 0049 §5): a loop paused by
+ * another app never comes back by itself — not when that app stops, not on a
+ * reading, not on a return to Home. It comes back on the rider's next press on
+ * Home, by the same start check as any press: once a reading that cannot be
+ * our own says the other app is not playing.
+ */
+describe('after another app takes audio focus, the loop counts as stopped — #4526', () => {
+  /** Chromium pauses the element on a focus loss, and fires `pause` a task later. */
+  async function anotherAppTakesFocus(element: FakeElement | undefined): Promise<void> {
+    if (element === undefined || element.paused) throw new Error('no loop playing to pause');
+    element.paused = true;
+    queueMicrotask(() => element.dispatchEvent(new Event('pause')));
+    await landed();
+  }
+
+  function controls(): Element | null {
+    return document.querySelector(`[role="group"][aria-label="${OTHER_PLAYER_GROUP_NAME}"]`);
+  }
+
+  /** The shell as `main.tsx` composes it in the Android app: one `OtherPlayer`, the header's and the music's. */
+  async function shellWithHeader(device: Phone, music: Rig): Promise<void> {
+    mounted = await mount(
+      <AppShell
+        capabilities={NO_BLUETOOTH}
+        menuMusic={music.music}
+        soundOutput={music.output}
+        otherPlayer={device.header}
+      />,
+    );
+    await settle();
+  }
+
+  /** What `AppShell` tells the music on `routeId`, with no ride anywhere. */
+  function on(routeId: RouteId): PressContext {
+    return { immersive: false, routeId, ridePhase: undefined, workoutRunning: false };
+  }
+
+  it('the bus goes to 0, our context is shut, and the header shows the rider’s player', async () => {
+    const device = phone();
+    const music = rigWith(device);
+    await shellWithHeader(device, music);
+    await device.read();
+    await pressWithoutLeaving(homeControl());
+    const [element] = music.made;
+    expect(element?.paused, 'non-vacuity: a press on Home starts the loop').toBe(false);
+
+    // The rider starts another app's music from the notification shade: the
+    // page stays on Home, visible.
+    device.riderPlaying = true;
+    await anotherAppTakesFocus(element);
+    expect(musicBus(music), 'the loop still counted as playing').toBe(0);
+
+    await music.elapse(OWN_STREAM_QUIET_MS);
+    expect(music.streamOpen(), 'our context ran on behind a loop another app paused').toBe(false);
+    await music.elapse(OWN_STREAM_CLOSE_MS);
+    expect(device.header.riderPlayerInUse(), 'the header’s readings were not believed').toBe(true);
+    await device.read();
+    await settle();
+    expect(controls(), 'the header did not show the rider’s own player').not.toBeNull();
+    expect(element?.paused).toBe(true);
+  });
+
+  it('stays paused while the other app plays, never comes back by itself, and the next press on Home brings it back', async () => {
+    const device = phone();
+    const music = rigWith(device);
+    await shellWithHeader(device, music);
+    await device.read();
+    await pressWithoutLeaving(homeControl());
+    const [element] = music.made;
+    device.riderPlaying = true;
+    await anotherAppTakesFocus(element);
+    await music.elapse(OWN_STREAM_QUIET_MS + OWN_STREAM_CLOSE_MS);
+
+    // A press while the other app plays goes through the start check, and fails it.
+    await pressWithoutLeaving(homeControl());
+    expect(element?.paused, 'played over the other app').toBe(true);
+
+    // The other app stops, and the header reads it so.
+    device.riderPlaying = false;
+    await music.elapse(OWN_STREAM_QUIET_MS);
+    await device.read();
+    expect(device.header.riderPlayerInUse(), 'non-vacuity: the reading was believed').toBe(false);
+    await music.elapse(LONG_MS);
+    expect(element?.paused, 'came back by itself once the other app stopped').toBe(true);
+    // Nor on a return to Home from another menu route.
+    await go('#/settings');
+    await go('#/');
+    await music.elapse(LONG_MS);
+    expect(element?.paused, 'came back by itself on a return to Home').toBe(true);
+
+    await pressWithoutLeaving(homeControl());
+    expect(element?.paused, 'the next press on Home did not bring it back').toBe(false);
+    expect(musicBus(music)).toBe(0.5);
+    expect(music.made, 'one element throughout').toHaveLength(1);
+  });
+
+  it('in a browser, with no rider’s player to read, the next press on Home brings it back, and the old rules hold after', async () => {
+    const music = rig(disk());
+    music.music.update(on(MUSIC_ROUTE));
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    const [element] = music.made;
+    await anotherAppTakesFocus(element);
+    expect(musicBus(music)).toBe(0);
+    music.music.update(on(MUSIC_ROUTE));
+    expect(element?.paused, 'an update brought it back without a press').toBe(true);
+
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    expect(element?.paused).toBe(false);
+    expect(musicBus(music)).toBe(0.5);
+    // Back to the ordinary rules: Settings fades it out, and Home brings it back.
+    music.music.update(on('settings'));
+    await music.endFades();
+    expect(element?.paused).toBe(true);
+    music.music.update(on(MUSIC_ROUTE));
+    expect(element?.paused, 'a press after the focus loss left it stuck').toBe(false);
+  });
+
+  it('paused by another app inside the fade, it does not carry on when the rider is back on Home', async () => {
+    const music = rig(disk());
+    music.music.update(on(MUSIC_ROUTE));
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    const [element] = music.made;
+    music.music.update(on('settings'));
+    await anotherAppTakesFocus(element);
+    music.music.update(on(MUSIC_ROUTE));
+    expect(element?.paused, 'the fade’s return played over the other app').toBe(true);
+  });
+
+  it('our own pause, then a play in the same turn: its late `pause` event is not another app’s', async () => {
+    const store = disk();
+    const music = rig(store);
+    music.music.update(on(MUSIC_ROUTE));
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    const [element] = music.made;
+    writeMasterMuted(store, true);
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    writeMasterMuted(store, false);
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    // The mute's `pause` event lands now, after the unmute's play.
+    await landed();
+    expect(element?.paused).toBe(false);
+    expect(musicBus(music), 'the loop plays with its bus left at 0').toBe(0.5);
+  });
+
+  it('a pause that comes with the page hidden is the hide’s own: the return’s rules bring it back', async () => {
+    const device = phone();
+    const music = rig(disk(), {
+      track: TRACK,
+      riderPlayer: device.player,
+      autoplay: Promise.resolve(true),
+    });
+    device.hear(music);
+    await shell(music);
+    await device.read();
+    await music.elapse(AUTOPLAY_WAIT_MS);
+    const [element] = music.made;
+    expect(element?.paused).toBe(false);
+
+    // The platform pauses the element as the page goes, before the shell is told.
+    music.hidden = true;
+    await anotherAppTakesFocus(element);
+    await setHidden(music, true);
+    await music.elapse(10_000);
+    await setHidden(music, false);
+    await music.elapse(AUTOPLAY_WAIT_MS);
+    expect(element?.paused, 'it did not come back 3 s after the return').toBe(false);
   });
 });
