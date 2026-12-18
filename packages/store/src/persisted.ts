@@ -79,6 +79,7 @@ import {
   cameraFrameId,
   lapId,
   privacyZoneId,
+  ridableRouteId,
   routeId,
   segmentId,
   workoutId,
@@ -605,6 +606,14 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
   // Present is still validated, on the same terms as every other field: a
   // negative threshold on disk is a `StoreDecodeError` rather than a zone
   // table with a negative boundary.
+  //
+  // ⚠️ One above `THRESHOLD_POWER_MAXIMUM` is NOT refused here, though
+  // `setAthleteThresholds` will not write one. A row saved before the maximum
+  // existed may hold it, and every other athlete setting's write (units, mass
+  // and the rest) rebuilds the row from this decode: dropping it here would
+  // erase it from disk on the next such save, and refusing it would make the
+  // whole row unreadable. It is read as it is, kept, exported, and ignored by
+  // every reader that sets zones or a trainer target (`@onyourleft/domain` §`usableThresholdPower`).
   if (row.thresholdPower !== undefined) {
     record.thresholdPower = decoded(
       'athlete.thresholdPower',
@@ -1464,8 +1473,12 @@ export function fromPersistedActivity(row: PersistedActivity): ActivityRecord {
   // `fromPersistedWorkout` gives: a row is untyped until something checks it,
   // and an id that reached the database as the wrong kind of string is exactly
   // what a ghost lookup would then query with.
+  // #4351: a built-in course's id too — a circuit's, a level's or a
+  // preset's — which `routeId` refuses because no saved route may carry one.
   const linkedRoute =
-    row.routeId === undefined ? undefined : routeId(decodedString('activity.routeId', row.routeId));
+    row.routeId === undefined
+      ? undefined
+      : ridableRouteId(decodedString('activity.routeId', row.routeId));
   const record: ActivityRecord = {
     id: activityId(decodedString('activity.id', row.id)),
     athleteId: athleteId(decodedString('activity.athleteId', row.athleteId)),

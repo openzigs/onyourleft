@@ -623,13 +623,14 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
   it('under pressure, one athlete is mailed at most three more recovery codes that UTC day, whichever address, each drop a problem line and counted, and another rider still gets hers (#3781)', async () => {
     const server = await fake({ tls: 'implicit' });
     // A budget of 10: recovery codes may take 9 of it, and the share is
-    // under pressure from a count of 5. The per-address limit is lifted, so
+    // under pressure from a count of 5. The per-address limits are lifted, so
     // the per-athlete cap is the only thing that could stop Mallory spending
     // all nine on her own two addresses.
     expect(recoveryPressureFrom(10)).toBe(5);
     const limits: IdentityLimits = {
       ...DEFAULT_LIMITS,
       emailRecoveryPerAddress: { limit: 100, windowMs: 60 * 60_000 },
+      emailRecoveryPerRequester: { limit: 100, windowMs: 60 * 60_000 },
       registrationPerAddress: { limit: 100, windowMs: 60 * 60_000 },
       sessionlessSealedPerAddress: { limit: 1000, windowMs: 60_000 },
       sealedPerSession: { limit: 1000, windowMs: 60_000 },
@@ -688,7 +689,7 @@ describe('POST /v1/auth/recover/email over the SMTP mailer (#3734)', () => {
     // The instance's own limits and an ordinary day's budget.
     const { w, athleteId, lines, counters } = await annaWithAddress(server, 80, DEFAULT_LIMITS);
     // The first minute of a UTC day: a stranger asks for Anna's address three
-    // times, as many as the per-address limit lets anybody in an hour.
+    // times, as many as one requester may ask for it in an hour (#4201).
     w.clock.ms = (Math.floor(w.clock.ms / 86_400_000) + 1) * 86_400_000 + 1_000;
     const mailed = server.messages.length;
     for (let n = 0; n < 3; n += 1) expect((await ask(w, ADDRESS)).status).toBe(204);

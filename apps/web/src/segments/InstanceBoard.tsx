@@ -100,6 +100,15 @@ const HAZARD_REASON_LABELS: Readonly<Record<HazardReason, string>> = {
   other: 'Something else',
 };
 
+/**
+ * What publishing a segment the instance already holds from a rider hidden
+ * from this one came to (#4448). It names nobody, and says only that this name
+ * and path could not be published, not why (maintainer decision 2026-12-17).
+ */
+export function publishedByAnotherSentence(instance: string): string {
+  return `${instance} could not publish this segment under this exact name and path. Changing either makes it a segment of your own.`;
+}
+
 /** What a flag came to, in a sentence. */
 export function flagSentence(outcome: FlagOutcome, instance: string): string {
   switch (outcome) {
@@ -132,8 +141,39 @@ const PERIOD_LABELS: Readonly<Record<BoardPeriod, string>> = {
   'last-30-days': 'The last 30 days',
 };
 
+/**
+ * #4473: a withdrawal that could not read the instance's list of the rider's
+ * shared efforts. No ride was refused: only the rides this device knows were asked.
+ */
+const UNLISTED_SENTENCE =
+  'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.';
+
+/**
+ * #4473: the same, after the sentences of a withdrawal that took nothing off
+ * for another reason (refused, not synced, held): nothing was withdrawn from
+ * any ride, so it does not say so.
+ */
+const UNLISTED_EITHER_SENTENCE =
+  'Your instance’s list of the efforts you shared could not be read either, so any efforts there are still shared. Try again later.';
+
+/** #4473: rides listed beyond what one withdrawal takes off, in a sentence. */
+function remainingSentence(remaining: number): string {
+  return `${String(remaining)} more ${remaining === 1 ? 'ride has' : 'rides have'} efforts you shared on this segment, not withdrawn this time: withdraw again to take ${remaining === 1 ? 'it' : 'them'} off.`;
+}
+
 /** What a share or a withdrawal came to, in a sentence. */
 export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'): string {
+  // #4473: a withdrawal that took nothing off, had nothing else go wrong, and
+  // could not read the list says that alone, not that it withdrew from no ride.
+  if (
+    outcome.unlisted === true &&
+    outcome.rides === 0 &&
+    outcome.failed === 0 &&
+    outcome.notSynced === 0 &&
+    outcome.unconfirmed !== true
+  ) {
+    return UNLISTED_SENTENCE;
+  }
   const parts = [
     `${verb} efforts from ${String(outcome.rides)} ${outcome.rides === 1 ? 'ride' : 'rides'}.`,
   ];
@@ -147,9 +187,25 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
       `Your instance did not take ${String(outcome.failed)} ${outcome.failed === 1 ? 'ride' : 'rides'}; nothing about ${outcome.failed === 1 ? 'it' : 'them'} changed there.`,
     );
   }
+  if (outcome.remaining !== undefined && outcome.remaining > 0) {
+    parts.push(remainingSentence(outcome.remaining));
+  }
+  if (outcome.unlisted === true) {
+    parts.push(outcome.rides === 0 ? UNLISTED_EITHER_SENTENCE : UNLISTED_SENTENCE);
+  }
   // #3983: what to do about a ride the hosted sign-up held, after what happened.
   if (outcome.unconfirmed === true) parts.push(ACCOUNT_UNCONFIRMED_TEXT);
   return parts.join(' ');
+}
+
+/** Whether a share or a withdrawal came to all it was asked: anything left over is a warning. */
+export function shareTone(outcome: ShareOutcome): 'success' | 'warning' {
+  return outcome.failed === 0 &&
+    outcome.notSynced === 0 &&
+    outcome.unlisted !== true &&
+    (outcome.remaining ?? 0) === 0
+    ? 'success'
+    : 'warning';
 }
 
 export interface InstanceBoardProps {
@@ -255,11 +311,13 @@ export function InstanceBoard({
         setSaid({
           tone: 'warning',
           text:
-            outcome === 'refused'
-              ? `${instance} did not take this segment, so nothing was published.`
-              : outcome === 'unconfirmed'
-                ? `Nothing was published. ${ACCOUNT_UNCONFIRMED_TEXT}`
-                : `${instance} could not be reached, so nothing was published.`,
+            outcome === 'hidden'
+              ? publishedByAnotherSentence(instance)
+              : outcome === 'refused'
+                ? `${instance} did not take this segment, so nothing was published.`
+                : outcome === 'unconfirmed'
+                  ? `Nothing was published. ${ACCOUNT_UNCONFIRMED_TEXT}`
+                  : `${instance} could not be reached, so nothing was published.`,
         });
       }
     } finally {
@@ -276,7 +334,7 @@ export function InstanceBoard({
           ? await port.share(segment, efforts)
           : await port.withdraw(segment, efforts);
       setSaid({
-        tone: outcome.failed === 0 && outcome.notSynced === 0 ? 'success' : 'warning',
+        tone: shareTone(outcome),
         text: shareSentence(outcome, kind === 'share' ? 'Shared' : 'Withdrew'),
       });
       if (published === undefined) setStanding(await port.standing(segment));

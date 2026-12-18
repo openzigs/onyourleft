@@ -104,7 +104,15 @@ the simulator) through the Stop, under a spent rider. So a workout's release han
 machine's own minimum, written as a `0x05` immediately before the `0x08` on the client's one queue,
 unless the session knows the trainer is already at the floor with nothing on the wire. A step-down
 the trainer does not confirm is told as `workout/session.ts` §`STEP_DOWN_UNCONFIRMED` on _Not
-released_. _End ERG_ and a game ride's release are unchanged.
+released_. ⚠️ **Since 2026-12-15 every release does, not only a workout's: the owner reversed the end-of-ride
+retention above.** `beginRelease` writes the ease itself on every path — _End ERG_, a game ride ending
+by button, by navigating away or by a fault, stopping a ride, Forget, `dispose`, a workout's end —
+chosen by what this app last wrote to that device so it never raises resistance: a `0x11` flat road
+after a gradient, the floor after an ERG target (never above it, never above
+`workout/session.ts` §`FLOOR_EASE_CEILING`), nothing after nothing. The ease waits about a second
+for its answer, and a refused floor is followed by a flat road and a second Stop. One place, so no
+way out of a ride can skip it; `controller.test.ts` §"every way a ride or a trainer mode ends leaves
+the trainer easy to pedal" reads each from the simulated machine.
 ⚠️ **Easing a rider DURING a workout is a different command**
 ([#441](https://github.com/openzigs/onyourleft/issues/441)): this trainer honours `0x05` Set Target
 Power to within ±2 W, so a free-ride block, a stalled rider and a paused ride write the machine's own
@@ -2242,7 +2250,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         banks, surface, deck, abutments and approaches lie
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
-                        its water lines' alone, as before
+                        its water lines' alone, as before.
+                        Since PR #4428 a parapet and its coping run on to
+                        meet the next piece's round the OUTSIDE of a bend
+                        (`deckPieces`, `joinReach`): square-ended boxes
+                        left the outer wall open in a wedge at each join.
+                        No box more; a deck's two ends stay square
     src/game/mapped-spans.ts
                         the mapped bridges and tunnels an open-world ride is
                         on (#3105): the stretches of the view along a street
@@ -2277,6 +2290,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the map's swimming pools and fountains (#2974), round
                         the camera, as lighter water and a stone coping in the
                         water's one mesh, marked by shore weight; no draw call
+                        added. Since #4357 each is laid on the ground the frame
+                        draws under its WHOLE footprint (`poolProbes`: its
+                        outline, its coping's outer edge and across its water),
+                        the outline read every frame and the rest when that
+                        moves or on the pool's turn of eight; none is drawn
+                        standing more than 3 m over that ground
+                        (`mapped-pools-footprint.test.ts`)
     src/game/settlements.ts
                         places, not houses (#460) — villages and farmsteads on
                         level, low, dry stretches of the route, each building
@@ -2579,8 +2599,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         at ANY speed; the cost is that a car's speed is a share
                         of the rider's. Rates by the ridden road's setting
                         (`trafficSettingAt`, off the mapped way it runs along):
-                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
-                        a town, 5 on a major road. ⚠️ **One rule for the
+                        none on a path or cycleway, 1 a km on a lane (#4368,
+                        twice #3283's 0.5), 2.5 in a town, 5 on a major road.
+                        ⚠️ **One rule for the
                         oncoming half**: a car is dropped where an oncoming
                         cyclist or an earlier cell's car would come within the
                         gap along the road, or where the rider's own line comes

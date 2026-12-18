@@ -32,7 +32,9 @@
  *    send its Stop (#4297, §`payOwedStop`), and a grant then clears it.
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
- *    which sends an FTMS Stop. A release is not a loss and is not reported as
+ *    which eases the machine by what this app last wrote to it (a flat road
+ *    after a gradient, its floor after an ERG target) and then sends an FTMS
+ *    Stop. A release is not a loss and is not reported as
  *    one (no warning, and a workout ends rather than pausing), and nothing
  *    takes control back after one. ⚠️ PR #442 first made that release a Reset,
  *    which revoked control; a reviewer who remembers the screen returning to
@@ -95,6 +97,7 @@ import {
   type WorkoutRescue,
   type WorkoutSegment,
   STOPPED_CADENCE,
+  usableThresholdPower,
 } from '@onyourleft/domain';
 import {
   deviceProvides,
@@ -111,6 +114,8 @@ import {
 } from '@onyourleft/sensors';
 import type {
   ControlLossReason,
+  ProcedureOptions,
+  SimulationParameters,
   SupportedPowerRange,
   TargetPower,
   TrainerControl,
@@ -127,6 +132,7 @@ import type {
   RecordingSessionId,
   RideFacts,
   RoomRaceFact,
+  RouteId,
   WorkoutRecord,
 } from '@onyourleft/store';
 
@@ -197,8 +203,11 @@ import { NO_TRAINER_CONTROL, type OpenTrainer, type TrainerConnection } from './
 import {
   createWorkoutSession,
   FLAT_ROAD,
+  FLOOR_EASE_CEILING,
+  RELEASE_FLAT_ROAD,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
+  THRESHOLD_NOT_RIDDEN,
   type WorkoutRelease,
   type WorkoutSession,
   type WorkoutSessionState,
@@ -1258,6 +1267,14 @@ const WORKOUT_OWNS_THE_TRAINER = 'a workout is driving the trainer';
 const MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE = 2;
 
 /**
+ * How long a release's ease waits for the machine's answer before its Stop
+ * goes anyway — @see beginRelease. The procedure timeout is five seconds, and
+ * a Stop queued behind an ease the machine does not answer would otherwise
+ * wait all of it with the last setpoint still applied.
+ */
+export const RELEASE_EASE_ANSWER_SECONDS: Seconds = seconds(1);
+
+/**
  * What a finished ride needs to become an activity — #14's fourth criterion,
  * and the "store it" in `CLAUDE.md` §1's description of the milestone.
  *
@@ -1648,6 +1665,15 @@ export interface RideController {
    */
   noteGroupRide(fact: GroupRideFact): void;
   /**
+   * The game is riding this route — #4351, ADR 0112 D-8.2: a saved route's
+   * id, or a built-in circuit's, level's or preset's. Told on every frame of
+   * a game ride on one, so a recording started part-way through the ride is
+   * linked too; the newest replaces the last, and the saved ride carries it as
+   * `ActivityRecord.routeId`, where `listRouteAttempts` finds it. Ignored
+   * unless a ride is recording or paused. Decides no write to the trainer.
+   */
+  noteRoute(route: RouteId): void;
+  /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
    * marked here on the recorder's own clock, kept by the recorder (and so in
@@ -1863,9 +1889,11 @@ export interface RideController {
    */
   setTargetPower(target: Watts): Promise<void>;
   /**
-   * End ERG — release the trainer (#372) through the one release, an FTMS
-   * Stop. Control is kept. ⚠️ On the trainer measured the target stays applied
-   * after it, which the owner has accepted; setting a new one works.
+   * End ERG — release the trainer (#372) through the one release: the
+   * machine's floor, then an FTMS Stop. Control is kept. ⚠️ On the trainer
+   * measured whatever it holds stays applied after the Stop, so since
+   * 2026-12-15 that is the floor rather than the rider's target; setting a new
+   * one works.
    *
    * ⚠️ **While a workout is running this ends the workout** (#542's review),
    * whose session releases the trainer through the same one release. A Stop
@@ -1981,6 +2009,32 @@ interface SensorEntry {
   retry: ReconnectTry | undefined;
 }
 
+/**
+ * What a release writes immediately before its Stop — @see beginRelease in
+ * `createRideController`. `floor` is the machine's floor as an ERG target,
+ * with a flat road to try when the machine refuses it (`fallbackFlat`);
+ * `flat` is a flat road; `over-ceiling` is an ERG ease that was wanted and
+ * not written, because the floor the machine reported is above
+ * {@link FLOOR_EASE_CEILING}, it takes no flat road, and no higher target is
+ * confirmed on it.
+ */
+type ReleaseEase =
+  | {
+      readonly kind: 'floor';
+      readonly to: Watts;
+      readonly floor: Watts;
+      readonly fallbackFlat: boolean;
+    }
+  | { readonly kind: 'flat' }
+  | { readonly kind: 'over-ceiling' };
+
+/**
+ * What this app last asked a trainer to hold, by device — @see lastSetpoint
+ * in `createRideController`: an ERG target at or above the machine's floor, or
+ * a gradient.
+ */
+type LastSetpoint = { readonly kind: 'erg' } | { readonly kind: 'gradient' };
+
 /** One sensor's next try at its link — #2669. @see SensorEntry.retry */
 interface ReconnectTry {
   /** How many tries have failed, counting from zero. */
@@ -2034,6 +2088,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let soloDraft = NO_SOLO_DRAFT;
   /** The group ride of the ride being recorded — #3303. @see RideController.noteGroupRide */
   let groupRide: GroupRideFact | undefined;
+  /** The route the game rode in the ride being recorded — #4351. @see RideController.noteRoute */
+  let gameRoute: RouteId | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -2428,19 +2484,162 @@ export function createRideController(options: RideControllerOptions): RideContro
     client: TrainerControl,
     floor: Watts,
   ): Pick<TrainerControl, 'setTargetPower'> => ({
-    setTargetPower: (target) =>
-      mustWaitForForget(client, { target, floor })
-        ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-        : client.setTargetPower(target).then((acknowledged) => {
-            const id = [...sensors.values()].find((entry) => entry.trainer?.control === client)
-              ?.device.identity.id;
-            if (id !== undefined) {
-              lastAcknowledgedTarget.set(id, acknowledged);
-              options.trainerTargets?.remember(id, acknowledged, options.now());
-            }
-            return acknowledged;
-          }),
+    setTargetPower: (target, procedure) => {
+      if (mustWaitForForget(client, { target, floor })) {
+        return Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET));
+      }
+      // ⚠️ The device is found NOW, not when the answer lands: a `dispose`
+      // empties the sensor map before its release's ease is answered, and
+      // the floor it wrote must still be what the device memory holds.
+      const id = deviceOf(client);
+      return remembering(id, { kind: 'erg' }, () => client.setTargetPower(target, procedure)).then(
+        (acknowledged) => {
+          if (id !== undefined) {
+            lastAcknowledgedTarget.set(id, acknowledged);
+            options.trainerTargets?.remember(id, acknowledged, options.now());
+          }
+          return acknowledged;
+        },
+      );
+    },
   });
+  /** The device a control client drives, while it is paired. */
+  const deviceOf = (client: TrainerControl): DeviceId | undefined =>
+    [...sensors.values()].find((entry) => entry.trainer?.control === client)?.device.identity.id;
+  /**
+   * A gradient this app is about to write, recorded by device before it goes —
+   * every `0x11` in the client: a game's gradient, a workout's flat road, and
+   * a release's. @see lastSetpoint
+   */
+  const simulate = (
+    client: TrainerControl,
+    parameters: SimulationParameters,
+    procedure?: ProcedureOptions,
+  ): Promise<void> => {
+    return remembering(deviceOf(client), { kind: 'gradient' }, () =>
+      client.setSimulationParameters(parameters, procedure),
+    );
+  };
+  /**
+   * Record `setpoint` as what `id`'s trainer was last asked to hold, then
+   * write it. ⚠️ Recorded on the ATTEMPT, because a write that timed out may
+   * be on the machine; and put back as it was when the write FAILS any other
+   * way — refused before the wire (no control, out of range, a feature the
+   * machine did not claim), by the attribute protocol, or by the machine —
+   * because none of those changed what the machine holds. A failed write's
+   * record is taken out of the device's list, so what is left on top is the
+   * last write that did NOT fail — however many writes, of whichever kinds,
+   * were queued and failed after it — or nothing. A record a loss has
+   * already forgotten is not in the list, and stays forgotten.
+   */
+  const remembering = <T>(
+    id: DeviceId | undefined,
+    setpoint: LastSetpoint,
+    write: () => Promise<T>,
+  ): Promise<T> => {
+    if (id === undefined) {
+      return write();
+    }
+    const record = { setpoint };
+    const records = lastSetpoint.get(id) ?? [];
+    records.push(record);
+    lastSetpoint.set(id, records);
+    // Asked to hold something else now: the machine is no longer known to be
+    // left as a confirmed release left it, whatever this write comes to.
+    easedAndReleased.delete(id);
+    /**
+     * The write may now be on the machine — it landed, or timed out and is
+     * kept as {@link lastSetpointOf} keeps it — so it, and not what was there
+     * before, is what the machine is known by. Only while this record is
+     * still in the device's current list: a loss after the attempt forgot it.
+     */
+    const mayBeOnTheMachine = (): void => {
+      if (lastSetpoint.get(id) === records && records.includes(record)) {
+        unknownSinceLoss.delete(id);
+      }
+    };
+    return write().then(
+      (written) => {
+        mayBeOnTheMachine();
+        // Landed: every record before it is history.
+        const at = records.indexOf(record);
+        if (at > 0) {
+          records.splice(0, at);
+        }
+        return written;
+      },
+      (error: unknown) => {
+        if (isSensorError(error, 'control-timed-out')) {
+          mayBeOnTheMachine();
+        } else {
+          const at = records.indexOf(record);
+          if (at !== -1) {
+            records.splice(at, 1);
+          }
+        }
+        throw error;
+      },
+    );
+  };
+  /** What {@link lastSetpoint} says `id`'s trainer was last asked to hold. */
+  const lastSetpointOf = (id: DeviceId): LastSetpoint | undefined =>
+    lastSetpoint.get(id)?.at(-1)?.setpoint;
+  /**
+   * Forget what `id`'s trainer was asked to hold, because control or the link
+   * went (`afterLoss`) or the trainer was let go. After a loss, a release that
+   * then has nothing to ease by says the machine may still be holding
+   * resistance ({@link unknownSinceLoss}).
+   */
+  const forgetSetpoint = (id: DeviceId, afterLoss: boolean): void => {
+    // Nothing is in doubt where the last thing this app did was an ease and a
+    // Stop the machine confirmed: it was left easy and released.
+    const had = lastSetpointOf(id) !== undefined && !easedAndReleased.has(id);
+    lastSetpoint.delete(id);
+    easedAndReleased.delete(id);
+    // Not cleared by a let-go: a trainer let go while its link was down was
+    // sent no Stop, and is no better known paired again.
+    if (afterLoss && had) {
+      unknownSinceLoss.add(id);
+    }
+  };
+  /**
+   * Trainers whose last release's ease and Stop were both confirmed, and that
+   * have been asked to hold nothing since — dropped on the ATTEMPT
+   * ({@link remembering}), because a write in flight when control goes may
+   * land on the machine. Forgetting their
+   * memory after a loss raises no notice.
+   */
+  const easedAndReleased = new Set<DeviceId>();
+  /**
+   * Trainers whose {@link lastSetpoint} was forgotten when control or the link
+   * went, and that have been written nothing since: what they hold is not
+   * known, and may be what this app wrote before the loss. A release that
+   * sends its Stop alone to one says so, in the existing
+   * `STEP_DOWN_UNCONFIRMED` words — no new write, no new wording.
+   */
+  const unknownSinceLoss = new Set<DeviceId>();
+  /**
+   * What this app last asked each trainer to hold — an ERG target or a
+   * gradient — by device, recorded when the write is attempted. The release
+   * eases by it ({@link releaseEaseFor}): a flat road after a gradient, the
+   * floor after an ERG target, and nothing where this app wrote nothing.
+   * Recorded on the attempt and put back if the write failed
+   * ({@link remembering}).
+   *
+   * ⚠️ **Forgotten whenever control or the link goes** — another app took the
+   * machine, the link dropped (a trainer that slept or was power-cycled comes
+   * back holding who knows what), or the trainer was let go to be forgotten
+   * or paired again. The owner's ruling of 2026-12-15, after the 2026-12-12
+   * decision for #4316: a Stop owed to a trainer that comes back is a Request
+   * Control and a Stop, never a target. So the release then sends its Stop
+   * alone until this app writes again. Forgotten too when the rider is granted
+   * control again: a `0xFF` the client did not report as a loss (one after a
+   * release) may sit between the old record and the grant.
+   *
+   * A list per device, oldest first, of the writes not known to have failed;
+   * the last is what counts ({@link lastSetpointOf}, {@link remembering}).
+   */
+  const lastSetpoint = new Map<DeviceId, { readonly setpoint: LastSetpoint }[]>();
   /**
    * The last ERG target each trainer acknowledged to this app, by device —
    * #1305's review. Every ERG target in the client is written through
@@ -2831,6 +3030,16 @@ export function createRideController(options: RideControllerOptions): RideContro
     held = undefined;
   };
 
+  /** Refuse, and say so, a threshold no workout is ridden against. */
+  const refusesThreshold = (thresholdPower: Watts): boolean => {
+    if (usableThresholdPower(thresholdPower) !== undefined) {
+      return false;
+    }
+    refusal = THRESHOLD_NOT_RIDDEN;
+    changed();
+    return true;
+  };
+
   /** The hand-set target's writer over this control, built on first use. */
   const manualErgFor = (client: TrainerControl, connection: TrainerConnection): ManualErg => {
     if (manual?.client !== client) {
@@ -2873,20 +3082,35 @@ export function createRideController(options: RideControllerOptions): RideContro
    * never reached from a path that meant to let go. Nothing re-requests
    * control after this either: rule 2 at the top of the file.
    *
-   * ⚠️ **`stepDown` is the end of a workout's, and it is written FIRST**
-   * (#2348). A Stop leaves the last ERG target applied on the trainer
-   * measured, and a ramp test's last target is the hardest of the ride. So a
-   * workout hands in its trainer's floor, and it is written as a `0x05`
-   * immediately before the Stop: both are put on the control client's one
-   * queue in this call, in that order, behind whatever target is already on
-   * it, so nothing can land between them. It goes through
-   * {@link gatedTargets} like every ERG target (an ease to the floor always
-   * passes the forget rule), so the device's memory of what the trainer
-   * holds is the floor afterwards. A release already on the wire is joined
-   * and NOT stepped down: a `0x05` after its Stop would take the machine
-   * back into ERG. A step-down the trainer did not confirm is
-   * {@link STEP_DOWN_UNCONFIRMED} on {@link TrainerSnapshot.releaseFault},
-   * ahead of anything the Stop said.
+   * ⚠️ **Every release eases the trainer FIRST, and it is written here so
+   * no way out of a ride can skip it.** A Stop leaves the last setpoint
+   * applied on the trainer measured (#372, #2348): a ramp test's top target,
+   * a hand-set target after *End ERG*, a game ride's last climb. So before
+   * the Stop this writes {@link releaseEaseFor}'s ease, chosen by what this
+   * app last asked the machine to hold so that it never RAISES resistance:
+   * a flat road after a gradient, the machine's floor after an ERG target
+   * (never above that target, never above {@link FLOOR_EASE_CEILING}), and
+   * nothing where this app wrote nothing. `stepDown` is a workout's floor,
+   * which its session hands in when it knows the machine holds more (#2348).
+   *
+   * The ease and the Stop are put on the control client's one queue in this
+   * call, in that order, behind whatever is already on it, so nothing can
+   * land between them. The ease waits {@link RELEASE_EASE_ANSWER_SECONDS} for
+   * its answer, not the procedure timeout, so a machine that does not answer
+   * holds the Stop back for about a second, not five. A floor the machine
+   * REFUSES, on a machine that takes a flat road, is followed by a flat road
+   * and a second Stop, queued together: the machine is left on the flat road
+   * rather than on the target the refused floor was to replace.
+   *
+   * The floor goes through {@link gatedTargets} like every ERG target (an
+   * ease to the floor always passes the forget rule), so the device's memory
+   * of what the trainer holds is the floor afterwards. A flat road waits for a
+   * forget like every gradient (#721), and the release then sends the Stop
+   * alone. A release already on the wire is joined and NOT eased: a `0x05`
+   * after its Stop would take the machine back into ERG. An ease the trainer
+   * did not confirm, or one not written because the floor was over the
+   * ceiling, is {@link STEP_DOWN_UNCONFIRMED} on
+   * {@link TrainerSnapshot.releaseFault}, ahead of anything the Stop said.
    */
   /** Drop the Stop an ended ride owes, when `client` is the owing trainer's. */
   const clearOwedStop = (client: TrainerControl): void => {
@@ -2901,7 +3125,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     stepDown?: { readonly to: Watts; readonly floor: Watts },
   ): {
     readonly stop: Promise<TrainerRelease>;
-    /** Whether the trainer confirmed the step-down; `undefined` when none was written. */
+    /** Whether the trainer confirmed the step-down; `undefined` when none was wanted. */
     readonly steppedDown: Promise<boolean | undefined>;
   } => {
     // A release ends a hand-set target too, and its rescue with it (#567): a
@@ -2911,32 +3135,85 @@ export function createRideController(options: RideControllerOptions): RideContro
     if (releasing !== undefined) {
       return { stop: releasing, steppedDown: Promise.resolve(undefined) };
     }
+    const procedure: ProcedureOptions = { answerWithinSeconds: RELEASE_EASE_ANSWER_SECONDS };
+    const flatRoad = (): Promise<boolean> =>
+      simulate(client, RELEASE_FLAT_ROAD, procedure).then(
+        () => true,
+        () => false,
+      );
     // ⚠️ Called before `letGo` below, in the same synchronous run: the order
     // of the two calls is the order on the wire.
-    const steppedDown: Promise<boolean | undefined> =
-      stepDown === undefined
+    const ease = releaseEaseFor(client, stepDown);
+    /** `true` written and confirmed, `'refused'` answered no, `false` otherwise. */
+    const firstEase: Promise<boolean | 'refused' | undefined> =
+      ease === undefined
         ? Promise.resolve(undefined)
-        : gatedTargets(client, stepDown.floor)
-            .setTargetPower(stepDown.to)
-            .then(
-              () => true,
-              () => false,
-            );
+        : ease.kind === 'over-ceiling'
+          ? Promise.resolve(false)
+          : ease.kind === 'flat'
+            ? flatRoad()
+            : gatedTargets(client, ease.floor)
+                .setTargetPower(ease.to, procedure)
+                .then(
+                  () => true,
+                  (error: unknown) =>
+                    isSensorError(error, 'control-timed-out') ? false : 'refused',
+                );
+    /** What the step-down came to: the floor confirmed, not confirmed, or a flat road instead. */
+    let floorEased: boolean | undefined;
+    // The Stop goes alone because what the machine held was forgotten when
+    // control or the link went: it may still hold this app's last setpoint.
+    const releasedId = deviceOf(client);
+    const unknownHeld =
+      ease === undefined && releasedId !== undefined && unknownSinceLoss.has(releasedId);
     const attempt = client.letGo().then(
-      async (outcome) => {
+      async (stopped) => {
         // Settled already: it was ahead of the Stop on the one queue.
-        const eased = await steppedDown;
+        let eased = await firstEase;
+        let outcome = stopped;
+        let easedBy = ease?.kind;
+        if (
+          eased === 'refused' &&
+          ease?.kind === 'floor' &&
+          ease.fallbackFlat &&
+          stopped.kind === 'stopped'
+        ) {
+          // Queued together, in this order, so nothing lands between them.
+          const fallback = flatRoad();
+          try {
+            outcome = await client.letGo();
+          } catch (error: unknown) {
+            // Control went on the flat road: said as a release that did not
+            // land, as the first Stop's would be.
+            await fallback;
+            releaseFault = `${RELEASE_INCOMPLETE} (${describe(error)})`;
+            easedOffTo = undefined;
+            requested = undefined;
+            throw error;
+          }
+          eased = await fallback;
+          easedBy = 'flat';
+        }
+        const confirmed = eased === true;
+        floorEased = easedBy === 'floor' ? confirmed : confirmed ? undefined : false;
+        // A Stop refused is said first, as it was: the notice for a Stop sent
+        // alone after a loss is for one the machine took.
         releaseFault =
-          eased === false
+          ease !== undefined && !confirmed
             ? STEP_DOWN_UNCONFIRMED
-            : outcome.kind === 'stopped'
-              ? undefined
-              : RELEASE_INCOMPLETE;
+            : outcome.kind !== 'stopped'
+              ? RELEASE_INCOMPLETE
+              : unknownHeld
+                ? STEP_DOWN_UNCONFIRMED
+                : undefined;
+        if (releasedId !== undefined && confirmed && outcome.kind === 'stopped') {
+          easedAndReleased.add(releasedId);
+        }
         // #2348, the owner's ruling of 2026-11-07: only when both the
         // step-down and the Stop were confirmed may the panel say so.
         easedOffTo =
-          eased === true && outcome.kind === 'stopped' && stepDown !== undefined
-            ? stepDown.to
+          confirmed && outcome.kind === 'stopped' && easedBy === 'floor' && ease?.kind === 'floor'
+            ? ease.to
             : undefined;
         // A setpoint the rider asked for can no longer be answered.
         requested = undefined;
@@ -2954,6 +3231,13 @@ export function createRideController(options: RideControllerOptions): RideContro
         throw error;
       },
     );
+    const steppedDown: Promise<boolean | undefined> =
+      ease === undefined
+        ? Promise.resolve(undefined)
+        : attempt.then(
+            () => floorEased,
+            () => false,
+          );
     releasing = attempt;
     void attempt
       .finally(() => {
@@ -2963,7 +3247,71 @@ export function createRideController(options: RideControllerOptions): RideContro
       .catch(() => undefined);
     return { stop: attempt, steppedDown };
   };
-  /** {@link beginRelease} with no step-down: every release but a workout's. */
+  /**
+   * What a release writes before its Stop — @see beginRelease. Chosen so the
+   * ease never raises resistance, by what this app last asked the machine to
+   * hold ({@link lastSetpoint}):
+   *
+   * - **a gradient** (a game ride, a workout's free stretch, ERG switched off):
+   *   a flat road. Nothing where the machine takes no gradient: none can
+   *   have landed there.
+   * - **an ERG target** (hand-set, a workout's): the machine's floor, as #2348
+   *   does — at or below that target, so never a raise — with a flat road to
+   *   fall back on if the machine refuses it. A floor above
+   *   {@link FLOOR_EASE_CEILING} is not trusted as an ease: a flat road
+   *   where the machine takes one; otherwise the floor only under a CONFIRMED
+   *   higher target, where it is provably a step down (owner, 2026-12-15),
+   *   and else nothing and a notice.
+   * - **nothing known**: nothing written by this app, a write that failed, or
+   *   control or the link gone since. The Stop goes alone.
+   *
+   * ⚠️ Where a forget holds control back (#721) a flat road waits like every
+   * gradient, and the release must not, so it sends the Stop alone.
+   */
+  const releaseEaseFor = (
+    client: TrainerControl,
+    stepDown: { readonly to: Watts; readonly floor: Watts } | undefined,
+  ): ReleaseEase | undefined => {
+    const entry = [...sensors.values()].find((each) => each.trainer?.control === client);
+    const connection = entry?.trainer;
+    if (entry === undefined || connection === undefined) {
+      return undefined;
+    }
+    const last: LastSetpoint | undefined =
+      stepDown === undefined ? lastSetpointOf(entry.device.identity.id) : { kind: 'erg' };
+    if (last === undefined) {
+      return undefined;
+    }
+    const floor = stepDown?.to ?? connection.powerRange.minimum;
+    const flatAllowed = connection.canSimulate && !mustWaitForForget(client, 'gradient');
+    const floorEase = (fallbackFlat: boolean): ReleaseEase => ({
+      kind: 'floor',
+      to: floor,
+      floor: stepDown?.floor ?? floor,
+      fallbackFlat,
+    });
+    if (last.kind === 'gradient') {
+      // A gradient cannot have landed on a machine that takes none, so a
+      // flat road or nothing.
+      return flatAllowed ? { kind: 'flat' } : undefined;
+    }
+    // At or below every ERG target the machine can have taken: it refuses one
+    // under its own floor, and a refused write is not remembered.
+    if (floor <= FLOOR_EASE_CEILING) {
+      return floorEase(flatAllowed);
+    }
+    if (flatAllowed) {
+      return { kind: 'flat' };
+    }
+    // The owner's ruling of 2026-12-15: a floor over the ceiling is still
+    // written where the machine has CONFIRMED a target above it, because it
+    // is then provably a step down. Otherwise the Stop goes alone, and says so.
+    const holding = client.targetPower();
+    return holding.kind === 'confirmed' && holding.target > floor
+      ? floorEase(false)
+      : { kind: 'over-ceiling' };
+  };
+  /** {@link beginRelease} with the ease it chooses itself: every release but a workout's. */
   const releaseTrainer = (client: TrainerControl): Promise<TrainerRelease> =>
     beginRelease(client).stop;
 
@@ -3645,6 +3993,10 @@ export function createRideController(options: RideControllerOptions): RideContro
             if (askedForByTheRider.has(connection.control)) {
               controlTakenDuringRide = id;
             }
+            // Control or the link went: whatever the machine holds from here
+            // is not known to be what this app last wrote, so a release eases
+            // by nothing until this app writes again (@see lastSetpoint).
+            forgetSetpoint(id, true);
             // ⚠️ The workout pauses and keeps everything, which is #14's
             // "a disconnect preserves rather than loses the session". It is
             // NOT ended: control lost is a thing a rider takes back, and a
@@ -3963,6 +4315,9 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
     if (entry.trainer !== undefined) {
       detached.add(entry.trainer.control);
+      // Let go to be forgotten, or closed: a pairing that follows is a new
+      // link, and is eased by nothing it has not been written (@see lastSetpoint).
+      forgetSetpoint(entry.device.identity.id, false);
     }
     entry.trainer?.control.close();
     entry.trainer = undefined;
@@ -3988,6 +4343,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     draft?: Pick<RideFacts, 'drafted' | 'draftSpans'>,
     pacerModel?: PacerModelFact,
     group?: GroupRideFact,
+    route?: RouteId,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -4029,6 +4385,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(pacerModel === undefined ? {} : { pacerModel }),
       // #3303: and of its group ride. A recovered ride passes none.
       ...(group === undefined ? {} : { groupRide: group }),
+      // #4351: and the route the game rode. A recovered ride passes none.
+      ...(route === undefined ? {} : { routeId: route }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -4122,6 +4480,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraftFacts(soloDraft, current.session.timeline),
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
+      gameRoute,
     );
     // #2307: a test's estimate, from the blocks and power this save writes —
     // since #3834 by the read the ride's page makes, from the fact the ride
@@ -5456,6 +5815,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       groupRide = fact;
     },
 
+    noteRoute(route: RouteId): void {
+      // #4351. A phase check, as `noteGroupRide` has.
+      if (phase !== 'recording' && phase !== 'paused') return;
+      gameRoute = route;
+    },
+
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
       // #1318: whether a course is under the ride, followed with or without a
       // recording: the game ride has left the line and not yet ended or
@@ -5745,6 +6110,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraft = NO_SOLO_DRAFT;
       // #3303: and the group ride of that ride.
       groupRide = undefined;
+      // #4351: and the route it rode.
+      gameRoute = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;
@@ -5899,6 +6266,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       heartRateHold?: HeartRateHoldContext,
       choices?: WorkoutChoices,
     ): boolean {
+      // A threshold this app does not ride against starts nothing and writes
+      // nothing: every target would be a share of it, and the per-ride
+      // ceiling follows it (`usableThresholdPower`, `session.ts`).
+      if (refusesThreshold(thresholdPower)) {
+        return false;
+      }
       const paired = trainerEntry();
       const connection = paired?.trainer;
       const client = connection?.control;
@@ -6007,7 +6380,7 @@ export function createRideController(options: RideControllerOptions): RideContro
             }
             return mustWaitForForget(to.control, 'workout')
               ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-              : to.control.setSimulationParameters(FLAT_ROAD);
+              : simulate(to.control, FLAT_ROAD);
           },
         },
         // #441: what an ease writes — the machine's own reported minimum.
@@ -6047,6 +6420,10 @@ export function createRideController(options: RideControllerOptions): RideContro
         lastTickAt: undefined,
       };
       workout = started;
+      // An earlier refused start's sentence no longer describes the ride.
+      if (refusal === THRESHOLD_NOT_RIDDEN) {
+        refusal = undefined;
+      }
       // #2307: a threshold test, to estimate from once the ride is saved.
       if (test !== undefined) {
         testInRide = { test, workout: started };
@@ -6091,6 +6468,10 @@ export function createRideController(options: RideControllerOptions): RideContro
     ): Promise<boolean> {
       // A second press while the first is still being answered asks nothing.
       if (workoutPressAnswering) {
+        return false;
+      }
+      // Before control is asked for or a recording begun: nothing at all.
+      if (refusesThreshold(thresholdPower)) {
         return false;
       }
       const client = control();
@@ -6195,6 +6576,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       refusal = undefined;
       changed();
       const begun = trainerForgetsBegun;
+      const heldAlready = client.hasControl();
       try {
         await client.requestControl();
         // ⚠️ #721: only AFTER the grant, and only when no trainer's forget
@@ -6209,6 +6591,13 @@ export function createRideController(options: RideControllerOptions): RideContro
         // #4297: nothing is owed to a trainer the rider has taken back — a
         // reconnect must not ask it for control and a Stop they did not press.
         clearOwedStop(client);
+        // What the machine holds now is not known to be this app's last write:
+        // a `0xFF` after a release is not reported as a loss, and another app
+        // may have written in between (@see lastSetpoint).
+        const granted = deviceOf(client);
+        if (granted !== undefined && !heldAlready) {
+          forgetSetpoint(granted, true);
+        }
         // Control is the rider's again; a notice about the last release would
         // now be describing a machine this client is driving.
         releaseFault = undefined;
@@ -6326,7 +6715,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           endManualErg();
           // #2348: a gradient replaces "eased off and released".
           easedOffTo = undefined;
-          return client.setSimulationParameters(parameters);
+          return simulate(client, parameters);
         },
         letGo: () => releaseTrainer(client),
       };
@@ -6546,8 +6935,9 @@ export function createRideController(options: RideControllerOptions): RideContro
 
   /**
    * Let the trainer go, best effort, through {@link releaseTrainer} (#372) — an
-   * FTMS Stop. ⚠️ On the trainer #372 was measured on, the ERG target stays
-   * applied after it; the owner has accepted that.
+   * ease, then an FTMS Stop. ⚠️ On the trainer #372 was measured on, what it
+   * holds stays applied after the Stop, which is why the ease goes first
+   * (@see beginRelease).
    *
    * Failures are swallowed on purpose: this runs while the ride is being
    * stopped, and a rejection here must not leave the recording unstopped.

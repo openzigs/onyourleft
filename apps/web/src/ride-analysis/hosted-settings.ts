@@ -54,10 +54,13 @@ import {
   HOSTED_NOT_OFFERED,
   HOSTED_TEST_UNREADABLE,
   HOSTED_UNREADABLE,
+  hostedConsentKeyOf,
   type HostedAnswerRefusal,
   type HostedTestResult,
 } from './hosted-consent';
 import type {
+  HostedAllowance,
+  HostedAllowanceCount,
   HostedKeyAnswers,
   HostedSettings,
   HostedSettingsOutcome,
@@ -160,8 +163,16 @@ function noteHostedOffer(
  */
 export function hostedSettingsFrom(body: unknown): HostedSettings | undefined {
   if (body === null || typeof body !== 'object') return undefined;
-  const { key, consent } = body as { key?: unknown; consent?: unknown };
+  const { key, consent, allowance } = body as {
+    key?: unknown;
+    consent?: unknown;
+    allowance?: unknown;
+  };
   if (key === undefined || consent === undefined) return undefined;
+  // #4319: `null` or absent is nothing to show; anything else must be the whole shape.
+  const left =
+    allowance === undefined || allowance === null ? null : hostedAllowanceFrom(allowance);
+  if (left === undefined) return undefined;
   let heldKey: HostedSettings['key'] = null;
   if (key !== null) {
     if (typeof key !== 'object') return undefined;
@@ -188,7 +199,39 @@ export function hostedSettingsFrom(body: unknown): HostedSettings | undefined {
     if (typeof origin !== 'string' || httpsOrigin(origin)?.origin !== origin) return undefined;
     heldConsent = { origin };
   }
-  return { key: heldKey, consent: heldConsent };
+  return { key: heldKey, consent: heldConsent, ...(left === null ? {} : { allowance: left }) };
+}
+
+/** A counter the instance sent, or `undefined` unless both are whole numbers of zero or more. */
+function allowanceCountFrom(value: unknown): HostedAllowanceCount | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const { limit, used } = value as { limit?: unknown; used?: unknown };
+  const count = (each: unknown): each is number =>
+    typeof each === 'number' && Number.isSafeInteger(each) && each >= 0;
+  return count(limit) && count(used) ? { limit, used } : undefined;
+}
+
+/**
+ * The instance's `allowance` (#4319), or `undefined` when any part of it is
+ * not what `GET /v1/analysis/hosted` says (`apps/instance` §`AllowanceStatus`).
+ */
+function hostedAllowanceFrom(body: unknown): HostedAllowance | undefined {
+  if (body === null || typeof body !== 'object') return undefined;
+  const row = body as Record<string, unknown>;
+  const freeWriteUps = allowanceCountFrom(row.freeWriteUps);
+  const writeUps = row.writeUps === null ? null : allowanceCountFrom(row.writeUps);
+  const rePlans = allowanceCountFrom(row.rePlans);
+  const rideMinutes = allowanceCountFrom(row.rideMinutes);
+  if (
+    freeWriteUps === undefined ||
+    writeUps === undefined ||
+    rePlans === undefined ||
+    rideMinutes === undefined ||
+    typeof row.ceilingReached !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return { freeWriteUps, writeUps, rePlans, rideMinutes, ceilingReached: row.ceilingReached };
 }
 
 /** Visible ASCII and nothing else: a key is sent in a header, and a space is a paste gone wrong. */
@@ -279,6 +322,28 @@ export async function sendMaskingGuard(
   }
 }
 
+/**
+ * Whether `answer` is a `400` whose every problem is `field` named as no field
+ * of the request (`apps/instance` §`hosted-settings.ts` `shapeProblems`): what
+ * an instance older than `field` answers, and nothing else does (#4250).
+ */
+export function refusedOnlyAsUnknown(
+  answer: { readonly status: number; readonly body?: unknown },
+  field: string,
+): boolean {
+  if (answer.status !== 400) return false;
+  const fields = (answer.body as { error?: { fields?: unknown } } | null)?.error?.fields;
+  return (
+    Array.isArray(fields) &&
+    fields.length > 0 &&
+    fields.every(
+      (each) =>
+        (each as { field?: unknown }).field === field &&
+        (each as { problem?: unknown }).problem === 'is not a field of this request',
+    )
+  );
+}
+
 export interface HostedSettingsPortOptions {
   /** The sealed session this device holds, or why there is none (`heldSealedSession`). */
   readonly session: () => Promise<HeldSealedSession>;
@@ -319,20 +384,37 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     return held.kind === 'open' ? held : failed(held.text);
   }
 
-  /** One sealed call whose answer is the settings; the offer is noted from it. */
+  /**
+   * One sealed call whose answer is the settings; the offer is noted from it.
+   * `older`: what to send again where the instance refused `extra`'s
+   * `omits` field as not a field of the request at all, as an instance older
+   * than that field does (#4250); and, where that was sent, `undo`: whether
+   * the settings it answered must be put back by `undo`'s own call, whose
+   * answer is then this one's.
+   */
   async function settingsCall(
     held: OpenSession,
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     extra: Omit<SealedCallOptions, 'token'> = {},
+    older?: {
+      readonly omits: string;
+      readonly extra: Omit<SealedCallOptions, 'token'>;
+      readonly undo: (settings: HostedSettings) => (() => Promise<HostedSettingsOutcome>) | null;
+    },
   ): Promise<HostedSettingsOutcome> {
     // #1796: a change whose answer was lost may have been made — a call that
     // timed out after it left, an answer that cannot be read — so it is never
     // said to have changed nothing. A read changed nothing whatever happened.
     const unreadable = method === 'GET' ? HOSTED_UNREADABLE : HOSTED_CHANGE_UNKNOWN;
     let answer: { readonly status: number; readonly body: unknown };
+    let asOlder = false;
     try {
       answer = await held.sealed.call(method, path, { token: held.token, ...extra });
+      if (older !== undefined && refusedOnlyAsUnknown(answer, older.omits)) {
+        asOlder = true;
+        answer = await held.sealed.call(method, path, { token: held.token, ...older.extra });
+      }
     } catch (error) {
       if (!(error instanceof InstanceUnreachableError)) throw error;
       return failed(unreadable);
@@ -344,6 +426,8 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     const settings = answer.status === 200 ? hostedSettingsFrom(answer.body) : undefined;
     if (settings === undefined) return failed(unreadable);
     noteHostedOffer(options.storage, held.account.origin, settings);
+    const undo = asOlder ? older?.undo(settings) : null;
+    if (undo) return undo();
     return { kind: 'held', settings };
   }
 
@@ -368,14 +452,35 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
       return settingsCall(held, 'DELETE', HOSTED_KEY_PATH);
     },
 
-    async agreeToHostedService(endpoint) {
+    async agreeToHostedService(endpoint, key) {
       const held = await open();
       if (held.kind === 'failed') return held;
       // The masking list first: no agreement is recorded that the instance could not mask for.
       const guarded = await sendMaskingGuard(held.sealed, held.token, options.guard);
       if (guarded === 'account-unconfirmed') return failed(ACCOUNT_UNCONFIRMED_TEXT);
       if (!guarded) return failed(HOSTED_MASKING_NOT_SENT);
-      return settingsCall(held, 'POST', HOSTED_CONSENT_PATH, { body: { endpoint } });
+      // #4250: which key the rider was shown, so the instance records nothing
+      // for another. An instance older than that refuses the field, and is
+      // asked as it was before it: its own decision, as then. Where that
+      // decision stands for a key of another kind than the rider was shown,
+      // it is withdrawn at once: on an instance that old, the consent standing
+      // after this request is the one this press recorded, so nothing given
+      // elsewhere is undone.
+      return settingsCall(
+        held,
+        'POST',
+        HOSTED_CONSENT_PATH,
+        { body: { endpoint, key } },
+        {
+          omits: 'key',
+          extra: { body: { endpoint } },
+          undo: (settings) =>
+            settings.consent !== null &&
+            (settings.key === null || hostedConsentKeyOf(settings.key) !== key)
+              ? () => settingsCall(held, 'DELETE', HOSTED_CONSENT_PATH)
+              : null,
+        },
+      );
     },
 
     async withdrawHostedAgreement() {

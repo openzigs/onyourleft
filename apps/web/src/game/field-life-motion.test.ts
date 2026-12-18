@@ -583,6 +583,46 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     }
   });
 
+  it('refuses the stride of an animal heading at its field’s edge from less than a whole stride further in than a stride may end — #4417', () => {
+    // The edge rule is asked once of the animal's own place with the WHOLE
+    // stride added to its clearance. Half of it, or three quarters, would let
+    // an animal standing that much further in than a stride may end, heading
+    // at the edge, step to nearer it than any stride's end may be. A meadow
+    // 20 m across, well back from the road and with no track: its two edges
+    // are near every animal, and they are the only rule near most of them.
+    const NEAR = 30;
+    const FAR = 50;
+    const narrow = (seed: number): FieldLifeSite => ({
+      ...siteOf(seed),
+      landUse: [rectangle('meadow', NEAR, FAR, 0, LENGTH)],
+      streets: [],
+    });
+    const heading: FieldLife[] = [];
+    let pastThreeQuarters = 0;
+    for (let seed = 1; seed <= 40; seed += 1) {
+      for (const each of animalsOf(narrow(seed))) {
+        const length = FIELD_LIFE_STRIDE_METRES[each.kind as 'cow' | 'sheep'];
+        // How near the edge a stride's end may be: its rule, with half a gap between samples to spare.
+        const edge = FIELD_LIFE_EDGE_METRES + length / FIELD_LIFE_STRIDE_SAMPLES / 2;
+        const end = strideEnd(each).x;
+        for (const [from, ends] of [
+          [FAR - each.x, FAR - end],
+          [each.x - NEAR, end - NEAR],
+        ] as const) {
+          if (from > edge + length / 2 && from < edge + length && ends < edge) {
+            heading.push(each);
+            if (from > edge + (3 / 4) * length) pastThreeQuarters += 1;
+          }
+        }
+      }
+    }
+    for (const each of heading) expect(each.stride).toBe(0);
+    // Not vacuous: animals in that band heading at an edge, some of them
+    // further in than three quarters of a stride would let step.
+    expect(heading.length).toBeGreaterThan(5);
+    expect(pastThreeQuarters).toBeGreaterThan(0);
+  });
+
   it('refuses no stride for where the animal stands: one beside the road, the edge or a track may step along it or away', () => {
     // A stride is asked first of the animal's own place, a whole stride
     // further clear than a sample need be. Where that fails the samples are

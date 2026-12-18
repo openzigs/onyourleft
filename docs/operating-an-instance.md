@@ -692,7 +692,8 @@ wall), counting the minute it falls in once (migration 0062), and settled as soo
 Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
 instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
-anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+anybody else), which the app shows in the Instance screen's hosted section
+([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
@@ -1197,6 +1198,18 @@ address. At most 100 mails wait; one more is dropped, logged as `refused` `queue
 (#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
 still waiting after that is lost with the process.
 
+**A mail asked for by an address is limited per requester and per address (#4201).** A recovery mail
+by address (`POST /v1/auth/recover/email` with `address`), and a billing mail by address or username
+(`POST /v1/billing/mail`), are limited to three an hour from one client address for one address or
+name, and six an hour for it from every client address together, each kind counted apart. A request
+the client address's own limits refuse counts against neither, and one the three refuse is not counted
+against the six; one the six refuse still spends one of the three. A stranger who knows a rider's
+address spends their own three and not the rider's, though enough client addresses still spend the
+six. The answer is the same whether or not the address or name is held.
+It tells requesters apart only where the instance can tell client addresses apart: behind a proxy
+with no client-address header configured, every request shares one requester's three (see
+[Behind a proxy or a tunnel](moderation.md#behind-a-proxy-or-a-tunnel)).
+
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
 account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
 (the full reset, or a recovery that chose it), or its username is set or changed (#4149: a sign-in
@@ -1276,9 +1289,10 @@ a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared cas
 reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
 which mails a recovery code to each established address of that account and answers the same whether
 or not the name exists. Those requests are limited to three an hour from one client address for one
-name, and ten an hour for the name from every address together, a refused request counting against
-neither (#4190): a stranger who knows the name spends their own three and not the rider's, though
-enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
+name, and ten an hour for the name from every address together (#4190). A request the client address's
+own limits refuse counts against neither, and one the three refuse is not counted against the ten; one
+the ten refuse still spends one of the three (#4288). A stranger who knows the name spends their own
+three and not the rider's, though enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).

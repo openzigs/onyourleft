@@ -20,7 +20,7 @@
  * that wrote and then reported nothing.
  */
 
-import { seconds, thresholdShare, unixSeconds, watts } from '@onyourleft/domain';
+import { gradePercent, seconds, thresholdShare, unixSeconds, watts } from '@onyourleft/domain';
 import {
   createCapacitorFitnessMachineChannel,
   createCapacitorTransport,
@@ -44,7 +44,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { RideController } from './controller';
 import { CARRY_ON_NOTICE_SECONDS, RECONNECT_BACKOFF_SECONDS } from './controller';
-import { CARRY_ON_RAMP_SECONDS, RELEASE_INCOMPLETE } from '../workout/session';
+import {
+  CARRY_ON_RAMP_SECONDS,
+  RELEASE_INCOMPLETE,
+  STEP_DOWN_UNCONFIRMED,
+} from '../workout/session';
+import { noRecordingStore } from '../testing/no-recording-store';
 import {
   createRememberedSensors,
   transportSeed,
@@ -167,13 +172,7 @@ function openApp(
     },
     {
       transport,
-      store: {
-        putRecordingSession: async (record) => Promise.resolve(record.id),
-        appendRecordingChunk: async () => Promise.resolve(0),
-        readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
-        recoverRecording: async () => Promise.resolve(undefined),
-        deleteRecordingSession: async () => Promise.resolve(false),
-      },
+      store: noRecordingStore(),
       athleteId: athleteId('shell'),
       newSessionId: () => recordingSessionId('shell-ride'),
       now: () => clock,
@@ -724,6 +723,38 @@ describe('#4297 — a ride ended while its trainer is away sends its Stop when i
     expect(app.controller.getSnapshot().sensors[0]?.state).toBe('connected');
   }
 
+  it('a game ride ended while away, with a gradient tried in between: the Stop alone, and the notice', async () => {
+    const app = openApp(deviceStorage(), { chooses: KICKR });
+    await pairTrainer(app);
+    await app.controller.requestTrainerControl();
+    await app.controller.start();
+    const game = app.controller.simulationControl();
+    if (game === undefined) throw new Error('no gradient handle');
+    await game.setSimulationParameters({ grade: gradePercent(6) });
+    await settle();
+    await app.advance(1);
+    const before = app.plugin.writes.length;
+    const connect = app.plugin.connect.bind(app.plugin);
+    app.plugin.connect = async () => Promise.reject(new Error('Connection timeout.'));
+    app.plugin.dropLink();
+    await settle();
+    // The game tries a gradient while the link is down: refused.
+    await game.setSimulationParameters({ grade: gradePercent(4) }).catch(() => undefined);
+    await settle();
+    app.controller.armStop();
+    await app.controller.confirmStop();
+    await settle();
+    app.plugin.connect = connect;
+
+    await waitForTheNextTry(app);
+
+    // A Request Control and a Stop, never a target or a gradient; and the
+    // rider is told the climb may still be on.
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x00, 0x08]);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    app.controller.dispose();
+  });
+
   it('asks for control once and sends the Stop as the trainer reconnects', async () => {
     const app = openApp(deviceStorage(), { chooses: KICKR });
     const { before, comeBack } = await rideEndedWhileAway(app);
@@ -732,10 +763,12 @@ describe('#4297 — a ride ended while its trainer is away sends its Stop when i
     await waitForTheNextTry(app);
 
     expect(controlPointOpcodes(app.plugin, before)).toEqual([0x00, 0x08]);
+    // The Stop went alone: the link drop forgot the 250 W this app wrote, so
+    // no ease was chosen from it, and the machine may still be holding it.
     expect(app.controller.getSnapshot().trainer).toMatchObject({
       hasControl: true,
       lost: undefined,
-      releaseFault: undefined,
+      releaseFault: STEP_DOWN_UNCONFIRMED,
     });
     // Paid once: the ticks after ask nothing more.
     for (let tick = 0; tick < 3; tick += 1) {

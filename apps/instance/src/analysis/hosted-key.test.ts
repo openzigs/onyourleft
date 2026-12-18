@@ -666,11 +666,14 @@ describe('a job admitted on the project’s key that runs on the rider’s own (
         at: Date.UTC(2026, 11, 8),
       });
       // Read as not the shared key's, and written after the key's own withdrawal ran.
-      await store.putHostedConsent({
-        athleteId: ATHLETE_A,
-        origin: 'https://project-models.example',
-        recordedAt: 2,
-      });
+      await store.putHostedConsent(
+        {
+          athleteId: ATHLETE_A,
+          origin: 'https://project-models.example',
+          recordedAt: 2,
+        },
+        false,
+      );
     });
     const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
     try {
@@ -682,12 +685,14 @@ describe('a job admitted on the project’s key that runs on the rider’s own (
       expect(decrypt).not.toHaveBeenCalled();
       // Agreed again under the shared key's words: it opens.
       await h.write((store) =>
-        store.putHostedConsent({
-          athleteId: ATHLETE_A,
-          origin: 'https://project-models.example',
-          recordedAt: 3,
-          shared: true,
-        }),
+        store.putHostedConsent(
+          {
+            athleteId: ATHLETE_A,
+            origin: 'https://project-models.example',
+            recordedAt: 3,
+          },
+          true,
+        ),
       );
       expect(
         await h.write((store) =>

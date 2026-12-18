@@ -105,6 +105,44 @@ async function press(text: string): Promise<void> {
 }
 
 describe('the threshold-estimate offer — #2307', () => {
+  it('shows an estimate above the threshold maximum without offering to set it, and says why', async () => {
+    const high: TestRideEstimate = {
+      ...ESTIMATE,
+      estimate: {
+        ...ESTIMATE.estimate,
+        thresholdPower: watts(650),
+      } as TestRideEstimate['estimate'],
+    };
+    const analysis = await offer(high);
+    const section = document.querySelector('[data-oyl-threshold-offer]');
+    expect(queryAll(section as HTMLElement, 'button').map((each) => each.textContent)).toEqual([
+      THRESHOLD_OFFER_TEXT.keep(watts(230)),
+    ]);
+    expect(section?.querySelector('[data-oyl-threshold-too-high]')?.textContent).toBe(
+      THRESHOLD_OFFER_TEXT.tooHigh(watts(650)),
+    );
+    // Still one primary on the offer, and the page still passes the audit.
+    expect(queryAll(section as HTMLElement, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
+    expect(audit()).toBe('');
+    await press(THRESHOLD_OFFER_TEXT.keep(watts(230)));
+    expect(analysis.thresholdWrites).toHaveLength(0);
+  });
+
+  it('offers to set an estimate at the maximum itself', async () => {
+    await offer({
+      ...ESTIMATE,
+      estimate: {
+        ...ESTIMATE.estimate,
+        thresholdPower: watts(600),
+      } as TestRideEstimate['estimate'],
+    });
+    expect(
+      queryAll(document, 'button').some(
+        (each) => each.textContent === THRESHOLD_OFFER_TEXT.accept(watts(600)),
+      ),
+    ).toBe(true);
+  });
+
   it('offers an estimate with two answers named by what they do, under its own heading', async () => {
     await offer(ESTIMATE);
     const section = document.querySelector('[data-oyl-threshold-offer]');

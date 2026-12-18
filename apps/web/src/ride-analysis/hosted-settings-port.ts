@@ -41,6 +41,34 @@ export interface HostedSettings {
   } | null;
   /** The origin the rider's recorded consent names, or `null` for none. */
   readonly consent: { readonly origin: string } | null;
+  /**
+   * What the rider has left of the hosted allowance on the instance's own key
+   * (#4319, `apps/instance` §`allowance.ts` §`AllowanceStatus`). Absent where
+   * the instance said `null` — it meters nothing, as a self-hosted instance
+   * with every limit unset does, or the rider's jobs are not on its key — and
+   * where an instance older than #3513 said nothing.
+   */
+  readonly allowance?: HostedAllowance;
+}
+
+/** One counter of {@link HostedAllowance}: how many it holds, and how many are used. */
+export interface HostedAllowanceCount {
+  readonly limit: number;
+  readonly used: number;
+}
+
+/** What the instance says is left of its hosted allowance for this rider (#3513, #4319). */
+export interface HostedAllowance {
+  /** A new account's free write-ups, given once. */
+  readonly freeWriteUps: HostedAllowanceCount;
+  /** This month's write-ups, for a rider holding the paid entitlement; `null` for anybody else. */
+  readonly writeUps: HostedAllowanceCount | null;
+  /** This month's re-plans. */
+  readonly rePlans: HostedAllowanceCount;
+  /** This month's minutes of the AI pacer and AI bots. */
+  readonly rideMinutes: HostedAllowanceCount;
+  /** Whether the instance's ceiling refuses everything until next month. */
+  readonly ceilingReached: boolean;
 }
 
 /** What the rider typed. The key is in it, and is in nothing that comes back. */
@@ -62,6 +90,12 @@ export type HostedTestOutcome =
   | { readonly kind: 'tested'; readonly result: HostedTestResult; readonly reasoned: boolean }
   | { readonly kind: 'failed'; readonly text: string };
 
+/**
+ * Which key a consent is given to, as the rider was shown it (#4250): the
+ * instance's own key offered to them (`instance-shared`), or any other.
+ */
+export type HostedConsentKey = 'own' | 'shared';
+
 export interface HostedSettingsPort {
   /** Read what the instance holds. One sealed request; sends nothing to any service. */
   readHostedSettings(): Promise<HostedSettingsOutcome>;
@@ -74,11 +108,14 @@ export interface HostedSettingsPort {
   /** Remove the key the rider stored from their instance. */
   removeHostedKey(): Promise<HostedSettingsOutcome>;
   /**
-   * Record the rider's consent naming `endpoint`. ⚠️ The rider's masking list
-   * and privacy zones go to the instance FIRST: without them the instance
-   * sends a service nothing, and with a stale copy it would mask with one.
+   * Record the rider's consent naming `endpoint`, given to the `key` they were
+   * shown (#4250, `hosted-consent.ts` §`hostedConsentKeyOf`): the instance records nothing
+   * where it now holds the other kind, and answers its settings as they stand.
+   * ⚠️ The rider's masking list and privacy zones go to the instance FIRST:
+   * without them the instance sends a service nothing, and with a stale copy
+   * it would mask with one.
    */
-  agreeToHostedService(endpoint: string): Promise<HostedSettingsOutcome>;
+  agreeToHostedService(endpoint: string, key: HostedConsentKey): Promise<HostedSettingsOutcome>;
   /** Withdraw the rider's consent. */
   withdrawHostedAgreement(): Promise<HostedSettingsOutcome>;
   /** Have the instance send the service one test question carrying none of the rider's data. */

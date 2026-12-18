@@ -126,9 +126,12 @@ describe('where the source has no height — ADR 0087 D-7', () => {
 });
 
 describe('the step between two samples — ADR 0087 D-3’s last row', () => {
-  it('is 4 m: the ±40 % a trainer is ever sent, over one 10 m sample', () => {
+  it('is 4 m: 40 % over one 10 m sample, no less than the ceiling a trainer is sent', () => {
     expect(ROLLING_MOST_STEP_METRES).toBe(4);
-    expect(ROLLING_MOST_STEP_METRES).toBe(
+    expect(ROLLING_MOST_STEP_METRES).toBe((40 / 100) * ROLLING_RESOLUTION_METRES);
+    // ADR 0087's amendment of 2026-12-15: the ceiling fell to 25 % and this row
+    // did not move with it. A step it keeps is still clamped and walked.
+    expect(ROLLING_MOST_STEP_METRES).toBeGreaterThanOrEqual(
       (MAX_SIMULATED_GRADE_PERCENT / 100) * ROLLING_RESOLUTION_METRES,
     );
   });

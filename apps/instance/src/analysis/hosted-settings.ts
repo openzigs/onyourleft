@@ -28,14 +28,13 @@
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
  *   key, **deletes** it, and so does a key at another origin, because that
  *   withdraws the consent, and so does a consent its use refuses, withdrawn
- *   where it is read (#4156). It is tombstoned as a sync delete is: in the
- *   same store transaction where the consent is withdrawn (a key at another
- *   origin, a consent refused where it is read: #4213; the rider's own
- *   withdrawal: #4277), so a consent and list the rider sends meanwhile are
- *   never split; else AFTER the key is gone, and a request that failed in
- *   between tombstones it when it is sent again. Either way no hosted job can
- *   run without the consent, so nothing is sent unmasked. The app sends it
- *   again when the rider next agrees.
+ *   where it is read (#4156). It is tombstoned as a sync delete is, always in
+ *   the same store transaction as the write that removes the consent or the
+ *   key (a key at another origin, a consent refused where it is read: #4213;
+ *   the rider's own withdrawal: #4277; the rider's key removed: #4301), so a
+ *   consent, key and list the rider sends meanwhile are never split. No
+ *   hosted job can run without the consent, so nothing is sent unmasked. The
+ *   app sends it again when the rider next agrees.
  *
  * ⚠️ **Every route that reaches this is sealed-only** (ADR 0047 D-7, D-13;
  * `sealed/phase-one.ts`): a pasted key is accepted from anywhere, but only
@@ -50,9 +49,9 @@
 
 import type { Caller } from '../auth/identity.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
-import type { SqlStore } from '../store/sql-store.ts';
+import type { HostedConsentKind, SqlStore } from '../store/sql-store.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import { askHostedTestQuestion, type HostedTestOutcome } from './hosted-test.ts';
 import type { SourceOptions } from './source.ts';
 import type { AllowanceStatus, HostedAllowance } from './allowance.ts';
@@ -65,7 +64,6 @@ import {
   sealHostedKey,
   type SecretKey,
 } from './hosted-key.ts';
-import { MASKING_ITEM_KEY } from './masking-item.ts';
 
 /**
  * What the instance says when it has no `OYL_INSTANCE_SECRET_KEY` to seal a
@@ -130,7 +128,12 @@ export interface HostedSettings {
   setKey(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<HostedOutcome>;
   /** Clear the key the caller stored, scrubbed. Never the operator's one key. */
   clearKey(caller: Caller): Promise<HostedStatus>;
-  /** Record the caller's consent naming an endpoint: `{ endpoint }`. */
+  /**
+   * Record the caller's consent naming an endpoint: `{ endpoint }`, and
+   * optionally `key`, the kind of key the app showed (#4250). A consent for
+   * a kind of key the rider does not now read is not recorded: the answer is
+   * the settings as they stand, for the app to show the rider again.
+   */
   recordConsent(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<HostedOutcome>;
   /** Withdraw the caller's consent. */
   withdrawConsent(caller: Caller): Promise<HostedStatus>;
@@ -180,6 +183,11 @@ export const DEFAULT_HOSTED_TESTS: RateLimit = { limit: 6, windowMs: 10 * 60 * 1
 export interface HostedSettingsOptions {
   /** The test question's per-rider limit; {@link DEFAULT_HOSTED_TESTS} when absent. */
   readonly tests?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
   readonly store: Pick<
     SqlStore,
     | 'putAthleteHostedKey'
@@ -190,7 +198,6 @@ export interface HostedSettingsOptions {
     | 'getHostedConsent'
     | 'clearHostedConsent'
     | 'withdrawRefusedConsent'
-    | 'deleteSyncItem'
   >;
   /** The instance's secret, or `undefined` when it has none. */
   readonly secret: () => Promise<SecretKey | undefined>;
@@ -223,6 +230,13 @@ const KEY_FIELDS = ['url', 'model', 'key'] as const;
 /** The key request's one optional field: a whole number of tokens, or null for none (#1268). */
 const REASONING_FIELD = 'reasoningTokens';
 const CONSENT_FIELDS = ['endpoint'] as const;
+/**
+ * The consent request's one optional field (#4250): which key the app showed
+ * the rider, `own` or `shared`. Optional, because an app older than #4250
+ * sends only `endpoint`.
+ */
+const CONSENT_KEY_FIELD = 'key';
+const CONSENT_KINDS: readonly HostedConsentKind[] = ['own', 'shared'];
 
 /** A problem for every field not in `allowed`, or not a string among `allowed`. */
 function shapeProblems(
@@ -243,21 +257,11 @@ function shapeProblems(
 
 export function createHostedSettings(options: HostedSettingsOptions): HostedSettings {
   const { store } = options;
-  const testLimit = createRateLimiter(options.tests ?? DEFAULT_HOSTED_TESTS, options.now);
+  const testLimit = options.limiters.make(options.tests ?? DEFAULT_HOSTED_TESTS);
   /** Riders whose test question is out now: one at a time. */
   const testing = new Set<string>();
   /** Aborted by {@link HostedSettings.stop}: every test question out now, and none after (#1796). */
   const stopping = new AbortController();
-
-  /** Tombstone the athlete's masking list (#1251, owner ruling 2026-10-26). */
-  async function forgetMasking(athleteId: string): Promise<void> {
-    await store.deleteSyncItem(
-      athleteId,
-      'masking',
-      MASKING_ITEM_KEY,
-      Math.floor(options.now() / 1000),
-    );
-  }
 
   /** What the operator's settings offer `athleteId` now (#2609). */
   async function offered(athleteId: string): Promise<HostedStatus['offered']> {
@@ -424,25 +428,27 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async clearKey(caller) {
-      // #3512 (the reviews of #3979): in Share mode, a rider whose removed key
-      // leaves them on the operator's key has their consent, given to their
-      // OWN key's service under the own-key consent's words, withdrawn with
-      // their list, in the key delete's own transaction: never carried over
-      // to the shared key, whose consent says whose key it is and what the
-      // allowance is. Only when a key was removed (the store's answer).
-      await store.clearAthleteHostedKey(
-        caller.athleteId,
-        options.sharedKey === true ? { at: Math.floor(options.now() / 1000) } : undefined,
-      );
-      const now = await status(caller.athleteId);
-      // Nothing left to use: the list goes (#1251). The operator's own key,
-      // still held, is removed only by its command.
-      if (now.key === null) await forgetMasking(caller.athleteId);
-      return now;
+      // In the key delete's own transaction (#4301): with nothing left to use,
+      // the list goes (#1251), so a key and list the rider sends meanwhile
+      // are never split. #3512 (the reviews of #3979): in Share mode, a rider
+      // whose removed key leaves them on the operator's key has their
+      // consent, given to their OWN key's service under the own-key consent's
+      // words, withdrawn with their list: never carried over to the shared
+      // key, whose consent says whose key it is and what the allowance is.
+      // The operator's own key, still held, is removed only by its command.
+      await store.clearAthleteHostedKey(caller.athleteId, {
+        at: Math.floor(options.now() / 1000),
+        shareMode: options.sharedKey === true,
+      });
+      return status(caller.athleteId);
     },
 
     async recordConsent(caller, body) {
-      const problems = shapeProblems(body, CONSENT_FIELDS);
+      const problems = shapeProblems(body, CONSENT_FIELDS, [CONSENT_KEY_FIELD]);
+      const kind = body[CONSENT_KEY_FIELD];
+      if (kind !== undefined && !CONSENT_KINDS.includes(kind as HostedConsentKind)) {
+        problems.push({ field: CONSENT_KEY_FIELD, problem: 'must be "own" or "shared"' });
+      }
       if (problems.length > 0) return { ok: false, code: 'validation_failed', fields: problems };
       const origin = hostedOriginOf(body.endpoint as string);
       if (origin === undefined) {
@@ -458,9 +464,14 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       // §`withdrawUnsharedConsents`). #4106: decided in the write's own
       // transaction, so no key stored or set between a check and the write
       // can leave a consent the shared key's that its use then refuses.
+      // #4250: and refused there, with nothing written, where the rider does
+      // not now read a key of the kind the app showed: their own key removed
+      // on another device, say. The settings as they
+      // stand are the answer, so the app shows the rider the key's words.
       const put = await store.putHostedConsent(
         { athleteId: caller.athleteId, origin, recordedAt: Math.floor(options.now() / 1000) },
         options.sharedKey === true,
+        kind as HostedConsentKind | undefined,
       );
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       return { ok: true, value: await status(caller.athleteId) };

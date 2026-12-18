@@ -59,6 +59,8 @@
  * address the rider typed.
  */
 
+import type { HostedConsentKey, HostedSettings } from './hosted-settings-port';
+
 /**
  * What masking cannot promise, in one sentence — in the consent below and at
  * the start of Settings' masked-words caveat (`athlete/MaskedWordsPanel.tsx`
@@ -288,6 +290,55 @@ export function hostedKeyHeldText(key: {
         'Only that command removes it.';
 }
 
+// --- What is left on the instance's own key (#4319) ------------------------------------
+
+/**
+ * The heading over what the rider has left of the hosted allowance — the
+ * "Your instance tells you how much you have left" that
+ * {@link hostedSharedConsent} promises. DRAFT until the owner approves it.
+ */
+export const HOSTED_ALLOWANCE_HEADING = 'What you have left on your instance’s key';
+
+/**
+ * Said when the month's ceiling refuses everything: `apps/instance`
+ * §`errors.ts`'s approved `hosted_ceiling_reached` sentence, less its "Nothing
+ * was read or sent", which is about a refused request and not true of a
+ * screen. DRAFT until the owner approves it here.
+ */
+export const HOSTED_ALLOWANCE_CEILING_REACHED =
+  'This instance’s hosted model has reached its spending limit for this month. It is ' +
+  'offered again next month, and a key of your own still works.';
+
+interface AllowanceCountWords {
+  readonly limit: number;
+  readonly used: number;
+}
+
+/**
+ * One short line (#1013) for each counter the instance gives this rider, in
+ * the order the consent names them. A counter whose limit is 0 is one the
+ * instance does not give, so it has no line. DRAFT until the owner approves it.
+ */
+export function hostedAllowanceLines(allowance: {
+  readonly freeWriteUps: AllowanceCountWords;
+  readonly writeUps: AllowanceCountWords | null;
+  readonly rePlans: AllowanceCountWords;
+  readonly rideMinutes: AllowanceCountWords;
+}): readonly string[] {
+  const line = (what: string, count: AllowanceCountWords | null): readonly string[] =>
+    count === null || count.limit === 0
+      ? []
+      : [
+          `${what}: ${String(Math.max(0, count.limit - count.used))} of ${String(count.limit)} left.`,
+        ];
+  return [
+    ...line('Free write-ups, given once', allowance.freeWriteUps),
+    ...line('Write-ups this month', allowance.writeUps),
+    ...line('Re-plans this month', allowance.rePlans),
+    ...line('Minutes of the AI pacer and AI bots this month', allowance.rideMinutes),
+  ];
+}
+
 export const HOSTED_KEY_STORED =
   'Your key is stored on your instance. This device has not kept it.';
 export const HOSTED_KEY_REMOVED = 'Your key has been removed from your instance.';
@@ -320,7 +371,23 @@ export function hostedWithdrawLabel(agreed: string): string {
   return `Withdraw what I agreed to for ${agreed}`;
 }
 
+/** The kind of key `key` is, as a consent to it names it (#4250). */
+export function hostedConsentKeyOf(key: NonNullable<HostedSettings['key']>): HostedConsentKey {
+  return key.setBy === 'instance-shared' ? 'shared' : 'own';
+}
+
 export const HOSTED_AGREED = 'Your instance has recorded that you agree.';
+/**
+ * Said when the instance kept no agreement because the key it holds now is
+ * not the kind this page showed (#4250): the rider's key removed or stored on
+ * another device, say. A current instance records nothing; an older one
+ * records it and this app withdraws it in the same press, so "not kept" is
+ * true of both. The page now shows the key the instance holds. Wording
+ * approved by the owner on 2026-12-17 (#1104).
+ */
+export const HOSTED_KEY_CHANGED =
+  'The key on your instance changed since this page showed it, so your agreement was not ' +
+  'kept. Read the agreement again, as it now stands, before you agree.';
 export const HOSTED_WITHDRAWN =
   'Your instance has withdrawn your agreement. No ride is sent to the service.';
 
