@@ -1435,7 +1435,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             // #3261's tablet checks: a route ride's labels drawn on the
             // rider's own pass only, on the road's own height at their route
             // distance, as a nearby street stands.
-            routeLabelRoad(input, seed),
+            // #3374: and none under another pass's road this frame draws.
+            routeLabelRoad(input, seed, corridor),
           ),
         }),
     // #2972: the corridor's mapped footways drawn as surfaces round the camera,
@@ -4165,10 +4166,11 @@ function streetSurfaceAt(
 }
 
 /** A route ride's road as its street names are laid on it — #3261. @see RouteLabelRoad */
-function routeLabelRoad(input: SceneInput, seed: number): RouteLabelRoad {
+function routeLabelRoad(input: SceneInput, seed: number, drawn: RoadCorridor): RouteLabelRoad {
   const profile = input.profile;
   const land = input.landClass ?? NO_LAND_CLASS;
   return {
+    drawn,
     heightAt: (metres) =>
       terrainHeightAt(profile, input.origin, seed, metres, 0, land) + NEARBY_STREET_LIFT_METRES,
     // The rider's distance is an odometer, so on a loop it is read round the lap.
