@@ -130,6 +130,7 @@ import {
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
+  parseThresholdPowerSetBy,
   RIDE_WRITE_UP_SOURCES,
   RIDERLESS_SYNC_BASE_KINDS,
   SYNC_BASE_KINDS,
@@ -150,6 +151,8 @@ export interface PersistedAthlete {
   displayName: string;
   createdAt: number;
   thresholdPower?: number;
+  /** @see AthleteRecord.thresholdPowerSetBy — #3689, its source as its bare word. */
+  thresholdPowerSetBy?: { how: string; at: number };
   thresholdHeartRate?: number;
   mass?: number;
   /** @see AthleteRecord.calorieSex — #2432, stored as its bare word. */
@@ -557,6 +560,12 @@ export function toPersistedAthlete(record: AthleteRecord): PersistedAthlete {
   if (record.thresholdPower !== undefined) {
     row.thresholdPower = record.thresholdPower;
   }
+  if (record.thresholdPowerSetBy !== undefined) {
+    row.thresholdPowerSetBy = {
+      how: record.thresholdPowerSetBy.how,
+      at: record.thresholdPowerSetBy.at,
+    };
+  }
   if (record.thresholdHeartRate !== undefined) {
     row.thresholdHeartRate = record.thresholdHeartRate;
   }
@@ -620,6 +629,13 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
       decodedNumber('athlete.thresholdPower', row.thresholdPower),
       watts,
     );
+  }
+  // #3689. Absent stays absent for the reason above; present but not a
+  // source and an instant reads as unset, for `calorieSex`' reason below —
+  // `records.ts` §`parseThresholdPowerSetBy`.
+  const setBy = parseThresholdPowerSetBy(row.thresholdPowerSetBy);
+  if (setBy !== undefined) {
+    record.thresholdPowerSetBy = setBy;
   }
   if (row.thresholdHeartRate !== undefined) {
     record.thresholdHeartRate = decoded(

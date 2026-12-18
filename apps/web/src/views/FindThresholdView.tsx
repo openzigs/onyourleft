@@ -247,7 +247,11 @@ export function FindThresholdView({
     if (analysis === undefined || busy.current) return;
     busy.current = true;
     try {
-      await setThresholdPower(analysis, power);
+      // #3689: dated by this screen's own clock where one is injected, the
+      // one its six weeks of rides are read against.
+      const clocked =
+        now === undefined ? analysis : { ...analysis, now: () => unixSeconds(Math.floor(now())) };
+      await setThresholdPower(clocked, power, 'from-rides');
       setThreshold(power);
       setAnswer('accepted');
     } catch {
