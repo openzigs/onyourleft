@@ -127,7 +127,7 @@
 
 import { useEffect, useRef, useState, type JSX } from 'react';
 
-import { lowerStartingPoint, watts, type Seconds, type Watts } from '@onyourleft/domain';
+import { lowerStartingPoint, RAMP_TEST, watts, type Seconds, type Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
 
 import type { SideControlState } from '../camera/side-pairing-port';
@@ -151,7 +151,12 @@ import {
 import { countdown, COUNTDOWN_NOTES } from '../workout/countdown';
 import { ERG_IS_OFF, ERG_OFF_BUTTON, ERG_ON_BUTTON } from '../workout/erg-switch-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
-import { startingPointSentence, testControl } from '../workout/test-protocol-text';
+import {
+  RIDE_THE_RAMP_INSTEAD,
+  startingPointSentence,
+  testControl,
+  TWENTY_MINUTE_NEEDS_FREE_RIDE,
+} from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import { shownCue, TEST_CUES, testGuidance } from '../workout/test-guidance';
 import { WorkoutNow } from '../workout/WorkoutNow';
@@ -171,10 +176,12 @@ import {
   RIDE_WITH_REPLANS,
 } from '../workout/replan-text';
 import { hrefForWorkouts } from '../workouts/built-in';
-import type { OfferedWorkout } from '../workouts/built-in-ride';
+import { hrefForRidingBuiltIn, type OfferedWorkout } from '../workouts/built-in-ride';
+import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
+import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
@@ -1091,6 +1098,32 @@ export function WorkoutPanel({
       // it is offered no other start: a control that would fail is
       // not offered (#48).
       const isTest = test !== undefined;
+      // #3686: the 20-minute test's efforts are free rides, and a trainer that
+      // cannot be released into one would hold a target through them. No
+      // *Ride*, then: why, where it would be, and the ramp after it.
+      if (test?.kind === 'twenty-minute' && !selfPacedRideable(trainer)) {
+        const line = `${row.name} — ${row.duration}`;
+        const notOffered = (
+          <>
+            <p data-oyl-kept-visible="" data-oyl-not-offered="">
+              {TWENTY_MINUTE_NEEDS_FREE_RIDE}
+            </p>
+            <a href={hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, point?.watts)}>
+              {RIDE_THE_RAMP_INSTEAD}
+            </a>
+          </>
+        );
+        return asCard ? (
+          <div key={record.id} className="oyl-ready">
+            <p className="oyl-ready__workout">{line}</p>
+            {notOffered}
+          </div>
+        ) : (
+          <li key={record.id}>
+            {line} {notOffered}
+          </li>
+        );
+      }
       const skip = isTest ? undefined : skipWarmUpAt(record.workout);
       if (asCard) {
         return (

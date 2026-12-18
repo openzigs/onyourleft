@@ -8,6 +8,7 @@ import {
   THRESHOLD_TEST_RULES,
   thresholdShare,
   TWENTY_MINUTE_TEST,
+  TWENTY_MINUTE_TEST_SELF_PACED,
   unixSeconds,
   watts,
   type RefusalWhy,
@@ -44,6 +45,7 @@ import {
   staysText,
   suggestionText,
   thresholdTestOf,
+  thresholdTestRidden,
   waysOn,
   workedOutText,
   type AppPause,
@@ -94,6 +96,17 @@ describe('which workouts are threshold tests — #2307', () => {
     expect(thresholdTestOf('built-in:twenty-minute-test')).toBe(TWENTY_MINUTE_TEST);
     expect(thresholdTestOf('built-in:sweet-spot-3x12')).toBeUndefined();
     expect(thresholdTestOf('workout-4f1c')).toBeUndefined();
+  });
+});
+
+describe('the test as it is ridden — #3686', () => {
+  it('is the 20-minute test’s self-paced variant from a starting point, and the test otherwise', () => {
+    expect(thresholdTestRidden('built-in:twenty-minute-test', 'starting-point')).toBe(
+      TWENTY_MINUTE_TEST_SELF_PACED,
+    );
+    expect(thresholdTestRidden('built-in:twenty-minute-test', 'own')).toBe(TWENTY_MINUTE_TEST);
+    expect(thresholdTestRidden('built-in:ramp-test', 'starting-point')).toBe(RAMP_TEST);
+    expect(thresholdTestRidden('built-in:sweet-spot-3x12', 'starting-point')).toBeUndefined();
   });
 });
 

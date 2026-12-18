@@ -168,7 +168,7 @@ describe('Find your threshold — #3683', () => {
     // The 20-minute test cannot be ridden self-paced yet (#3686), so the ramp, and no other.
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
       'Ramp test · about 30 minutes',
-      'Or: 20-minute test · about 50 minutes',
+      'Or: 20-minute test · about 65 minutes',
     ]);
     expect(shown?.textContent).toContain(TWENTY_MINUTE_NOT_OFFERED_NOTE);
     const links = queryAll<HTMLAnchorElement>(shown ?? document, 'a');
@@ -196,7 +196,7 @@ describe('Find your threshold — #3683', () => {
     await settle();
     const shown = suggestion();
     expect(queryAll(shown ?? document, 'h3').map((each) => each.textContent)).toEqual([
-      '20-minute test · about 50 minutes',
+      '20-minute test · about 65 minutes',
       'Or: Ramp test · about 30 minutes',
     ]);
     const choose = queryAll<HTMLAnchorElement>(shown ?? document, 'a').find(
@@ -211,6 +211,28 @@ describe('Find your threshold — #3683', () => {
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
     expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)[0]?.textContent).toBe(NEXT_BEFORE_YOU_START);
   });
+
+  it.each([
+    [true, '20-minute test · about 65 minutes'],
+    [false, 'Ramp test · about 30 minutes'],
+  ] as const)(
+    'reads the paired trainer: a flat road %s suggests %s — #3686',
+    async (canSimulate, first) => {
+      globalThis.location.hash =
+        '#/workouts/find-threshold?riding=trains-or-races&paced=well&time=hour';
+      mounted = await mount(
+        <FindThresholdView
+          analysis={undefined}
+          query="riding=trains-or-races&paced=well&time=hour"
+          trainer={{ controllable: true, canSimulate }}
+        />,
+      );
+      await settle();
+      const shown = suggestion();
+      expect(queryAll(shown ?? document, 'h3')[0]?.textContent).toBe(first);
+      expect(shown?.textContent?.includes(TWENTY_MINUTE_NOT_OFFERED_NOTE)).toBe(!canSimulate);
+    },
+  );
 
   it('says each test’s length from its template, as the step’s Time does — owner’s ruling on #3797', async () => {
     // A ramp whose warm-up is two minutes longer and a 20-minute test whose
@@ -239,7 +261,7 @@ describe('Find your threshold — #3683', () => {
     await settle();
     expect(queryAll(suggestion() ?? document, 'h3').map((each) => each.textContent)).toEqual([
       'Ramp test · about 35 minutes',
-      'Or: 20-minute test · about 60 minutes',
+      'Or: 20-minute test · about 75 minutes',
     ]);
   });
 

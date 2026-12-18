@@ -640,7 +640,7 @@ describe('nothing is written except by Set — #3687', () => {
   it.each([
     ['ramp-test', 120, 'effort-not-reached'],
     ['ramp-test', 480 + 100, 'effort-too-short'],
-    ['twenty-minute-test', 1260 + 300, 'effort-too-short'],
+    ['twenty-minute-test', 2160 + 300, 'effort-too-short'],
   ] as const)(
     'a stopped %s (%i s, %s): no Set, the athlete row as before, no estimate on the ride',
     async (id, forSeconds, why) => {
