@@ -3331,6 +3331,36 @@ test.describe('#3671 — the workout builder on a grid', () => {
     expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
   });
 
+  // #4542: beside *Remove* the words of an intervals block wrap on every
+  // font, and on the CI runner's even a steady block's did, so a row sized
+  // for *Remove* alone grew under the first block and moved the form 5.6 px.
+  test('at 1280×800 a first block whose words wrap moves nothing either', async ({ page }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefFor(workouts));
+    const form = page.locator('form[aria-label="Add a block"]');
+    await form.locator('#block-kind').selectOption('intervals');
+    await form.locator('#block-repeats').fill('5');
+    await form.locator('#block-minutes').fill('3');
+    await form.locator('#block-percent').fill('110');
+    await form.locator('#block-easy-minutes').fill('2');
+    await form.locator('#block-easy-percent').fill('50');
+    const before = await builderForm(page);
+    await form.getByRole('button', { name: 'Add block', exact: true }).click();
+    const words = page.locator('.oyl-builder-blocks__text').first();
+    await words.waitFor();
+    // The case this guards: the words take more than one line.
+    const wrapped = await words.evaluate(
+      (element) => element.scrollHeight > parseFloat(getComputedStyle(element).lineHeight) * 1.5,
+    );
+    expect(wrapped).toBe(true);
+    const after = await builderForm(page);
+    console.log(
+      `[#4542] 1280×800: Add block at y ${before.addBlockY.toFixed(1)} before an intervals block, ` +
+        `${after.addBlockY.toFixed(1)} after`,
+    );
+    expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+  });
+
   for (const [name, large] of [
     ['390×844', false],
     ['390×844, text 200 %', true],

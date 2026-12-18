@@ -8139,9 +8139,15 @@ select.oyl-input {
  * The blocks as rows: number, kind, the block in words, and *Remove* at the
  * row's end. The space keeps one row's height while the list is empty, so the
  * first *Add block* moves nothing under the finger that pressed it.
+ *
+ * A row is two lines of words tall, or *Remove*'s 44 px if that is more, and
+ * the words stop at two lines (#4542): beside *Remove* in a 376 px column the
+ * words of an intervals or ramp block wrap on any font, and on a wider one
+ * even "10 min at 60%" does, so a row sized for *Remove* alone grew under the
+ * first block and moved the form below it.
  */
 .oyl-builder-blocks {
-  --oyl-builder-row: calc(2.75rem + 2 * var(--oyl-space-xs) + 1px);
+  --oyl-builder-row: calc(max(2.75rem, 2lh) + 2 * var(--oyl-space-xs) + 1px);
 
   margin-block: var(--oyl-space-sm) var(--oyl-space-md);
   min-block-size: var(--oyl-builder-row);
@@ -8181,6 +8187,15 @@ select.oyl-input {
 
 .oyl-builder-blocks__kind {
   font-weight: 600;
+}
+
+/* At most two lines, the row's height; the whole sentence is still the
+   element's text for a screen reader. */
+.oyl-builder-blocks__text {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 /* On a phone the words take the row under the number and kind, and *Remove*
