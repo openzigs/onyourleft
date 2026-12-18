@@ -151,10 +151,14 @@
  * stands more than {@link PAVEMENT_OFF_GROUND_METRES} off the ground drawn
  * under it: a whole street, so the pavements' one mesh is built again only
  * when the set of streets changes, as it is when one comes into view
- * (`three-renderer.ts` §`PavementBelt`), never a frame at a time. At the near
- * end, behind the rider, a piece over another pass's ground was measured only
- * ever under it, where the ground hides it, and is kept: taking it off would
- * take the pavement beside the rider with it.
+ * (`three-renderer.ts` §`PavementBelt`), never a frame at a time — and once
+ * off it stays off until the far end has passed it, because read afresh each
+ * frame a piece came and went on alternate frames. At the near end, behind
+ * the rider, a piece is kept: taking it off would take the pavement beside
+ * the rider with it. ⚠️ On a climb it is under the other pass's ground, which
+ * hides it; DESCENDING stacked hairpins it is 5.5 to 14.2 m over it, in view
+ * (`close-passes-ground.test.ts` pins that). Not fixed: its tail wants
+ * cutting, without building the pavements' mesh again every frame.
  *
  * Pure, and names no rendering library.
  */
@@ -729,6 +733,9 @@ export const PAVEMENT_END_MARGIN_METRES = 10;
  */
 export const PAVEMENT_OFF_GROUND_METRES = 1;
 
+/** The streets {@link onTheDrawnRoad} has taken off and not yet let back. */
+const takenOff = new WeakSet<VillageStreet>();
+
 /**
  * `streets` without any that reaches past the far end of the road a frame
  * draws, `toMetres` on the odometer, onto ground drawn for another pass —
@@ -737,7 +744,15 @@ export const PAVEMENT_OFF_GROUND_METRES = 1;
  * {@link PAVEMENT_OFF_GROUND_METRES} off `ground`, the frame's ground mesh.
  * Where no ground is drawn under a point, nothing is read. `streets` itself
  * where none is taken off, so a frame whose streets are the last frame's
- * hands the same list. @see the header
+ * hands the same list.
+ *
+ * ⚠️ **Once off, off until the far end has passed it** — #4357's review. The
+ * ground's last rows move as the far end advances, and read afresh each frame
+ * a piece was shown and taken off on alternate frames: one piece 11 times in
+ * 20 m of riding on `switchbacks()`, 37 m from the camera, the pavements' one
+ * mesh built again at every turn. So a street taken off is not read again
+ * until `toMetres` is {@link PAVEMENT_END_MARGIN_METRES} past its end: taken
+ * off at most once a pass. @see the header
  */
 export function onTheDrawnRoad(
   streets: readonly VillageStreet[],
@@ -753,8 +768,12 @@ export function onTheDrawnRoad(
     // The copy of it this frame holds: the last lap's that starts before the end.
     const lap =
       profile.loop && total > 0 ? Math.floor((toMetres - street.from) / total) * total : 0;
-    const off =
-      street.to + lap >= near && reachesOffTheGround(street, profile, origin, lap, near, ground);
+    let off = false;
+    if (street.to + lap < near) takenOff.delete(street);
+    else {
+      off = takenOff.has(street) || reachesOffTheGround(street, profile, origin, lap, near, ground);
+      if (off) takenOff.add(street);
+    }
     if (off) kept ??= streets.slice(0, index);
     else kept?.push(street);
   });

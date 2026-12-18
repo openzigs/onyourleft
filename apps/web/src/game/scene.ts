@@ -163,6 +163,7 @@ import {
   type SettlementFootprint,
 } from './settlements';
 import {
+  armsOnTheDrawnRoad,
   boardsClearOfSideRoads,
   clearOfSideRoads,
   mappedJunctions,
@@ -1007,33 +1008,56 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // placed or not: a way the junction prompt offers is never a turn into a
   // hedge, and the way roads keep to their own bound a frame.
   const reachedRoads = input === handed ? reached : waysReached(handed, reachesTo);
-  const roadSideRoads = sideRoadsAt(
+  // #458. Built from the corridor just built, so the ground's innermost
+  // column is the road's outermost one — `landform.ts` says why that is the
+  // whole of the no-crack guarantee. Every band, whatever the rung: the
+  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
+  // the rung moves no vertex and the scenery stands on the same ground.
+  // #3319: built ahead of the scenery, which stands the street trees on it;
+  // #4357: and ahead of the junctions' arms and the streets, which are kept
+  // on it.
+  const ground = terrainCorridor(
     input.profile,
     input.origin,
+    corridor,
     seed,
+    input.landClass ?? NO_LAND_CLASS,
+  );
+  // #4357: no junction whose mouth is off the road this frame draws and over
+  // another pass's ground — behind the near end on a descending hairpin.
+  const roadSideRoads = armsOnTheDrawnRoad(
+    sideRoadsAt(
+      input.profile,
+      input.origin,
+      seed,
+      (corridor.centre[0] as CorridorPoint).along,
+      (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+      riderDistance,
+      input.worldCorridor === undefined
+        ? []
+        : joinedJunctions(
+            // #3253: a level crossing is no longer an arm of these. The railway
+            // is drawn along its whole line, the crossing with it (`railway` below).
+            junctions ?? [],
+            // #2695: and a mapped track or bridleway, drawn unpaved.
+            mappedTracks(
+              input.worldCorridor,
+              input.profile,
+              input.origin,
+              seed,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+          ),
+      input.landClass ?? NO_LAND_CLASS,
+      // #4357: none past the far end of the road this frame draws: the ground
+      // there may be another pass's, and an arm's mouth would stand on nothing
+      // at its own road's height.
+      0,
+    ),
+    input.profile,
     (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-    riderDistance,
-    input.worldCorridor === undefined
-      ? []
-      : joinedJunctions(
-          // #3253: a level crossing is no longer an arm of these. The railway
-          // is drawn along its whole line, the crossing with it (`railway` below).
-          junctions ?? [],
-          // #2695: and a mapped track or bridleway, drawn unpaved.
-          mappedTracks(
-            input.worldCorridor,
-            input.profile,
-            input.origin,
-            seed,
-            input.landClass ?? NO_LAND_CLASS,
-          ),
-        ),
-    input.landClass ?? NO_LAND_CLASS,
-    // #4357: none past the far end of the road this frame draws: the ground
-    // there may be another pass's, and an arm's mouth would stand on nothing
-    // at its own road's height.
-    0,
+    ground,
   );
   // #3095: and each village's crossroads along every way out, as the way's own
   // view lays it, so a choice moves none of them from one street to another.
@@ -1138,20 +1162,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           streetRoads,
         );
   const sideRoads = onWays.length === 0 ? streetRoads : [...streetRoads, ...onWays];
-  // #458. Built from the corridor just built, so the ground's innermost
-  // column is the road's outermost one — `landform.ts` says why that is the
-  // whole of the no-crack guarantee. Every band, whatever the rung: the
-  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
-  // the rung moves no vertex and the scenery stands on the same ground.
-  // #3319: built ahead of the scenery, which stands the street trees on it;
-  // #4357: and ahead of the streets, which are kept on it.
-  const ground = terrainCorridor(
-    input.profile,
-    input.origin,
-    corridor,
-    seed,
-    input.landClass ?? NO_LAND_CLASS,
-  );
   // #1535: the village streets along exactly the stretch of road this frame
   // drew, for `scenery`'s reason — and outside the structures' budget,
   // because a street is one mesh rather than items a rung could thin.

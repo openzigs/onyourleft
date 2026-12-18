@@ -20,6 +20,8 @@ import { distanceOnRoute, elevationAt, metres, type RouteProfile } from '@onyour
 import type { BuildingFeature, LandUseFeature, StreetFeature } from '@onyourleft/map-features';
 
 import {
+  ARM_OFF_GROUND_METRES,
+  armsOnTheDrawnRoad,
   SIDE_ROAD_LIFT_METRES,
   SIDE_ROAD_SINK_METRES,
   sideRoadsAt,
@@ -42,7 +44,7 @@ import {
   poolProbes,
   poolsInView,
 } from './mapped-pools';
-import { switchbacks } from './road-signs-fixtures-testing';
+import { climbLoop, switchbacks } from './road-signs-fixtures-testing';
 import { doubledBackDescentRoute, hairpinRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
@@ -70,6 +72,8 @@ interface Fixture {
   readonly seed: number;
   /** How far apart the frames are ridden, metres. */
   readonly step: number;
+  /** How far it is ridden, metres: to its end unless told — a loop past its lap's seam. */
+  readonly until: number;
 }
 
 function fixtureOf(
@@ -78,6 +82,7 @@ function fixtureOf(
   step: number,
   /** A residential street across the route every 70 m, and a city centre's pavements throughout. */
   streets = false,
+  until = profile.totalDistance - 20,
 ): Fixture {
   const origin = corridorOrigin(profile);
   const total = profile.totalDistance;
@@ -144,6 +149,7 @@ function fixtureOf(
     town: streets ? { ...town, urban: { classAt: () => 'city-centre' as const } } : town,
     seed: scatterSeed(profile),
     step,
+    until,
   };
 }
 
@@ -168,7 +174,7 @@ function frameOf(fixture: Fixture, at: number): ReturnType<typeof sceneFrame> {
 
 /** Every frame of `fixture`, a step apart. */
 function* framesOf(fixture: Fixture): Generator<ReturnType<typeof sceneFrame>> {
-  for (let at = 20; at < fixture.profile.totalDistance - 20; at += fixture.step) {
+  for (let at = 20; at < fixture.until; at += fixture.step) {
     yield frameOf(fixture, at);
   }
 }
@@ -353,10 +359,36 @@ interface Measured {
   readonly anywhere: number[];
   /** Every street tree in view: over the drawn ground. */
   readonly streetTrees: number[];
+  /** Every arm vertex in view, mouth and ramp too: over the drawn ground. */
+  readonly armOver: number[];
+  /** Pavement vertices in view beside a stretch past the far end of the drawn road: over the drawn ground. */
+  readonly pastFarEnd: number[];
+  /** Pavement vertices in view beside a stretch behind the drawn road's near end: over the drawn ground. */
+  readonly behindNearEnd: number[];
+  /** Street trees in view beside a stretch behind the drawn road's near end: over the drawn ground. */
+  readonly treesBehind: number[];
+  /** How many times each street came into the frames' lists, a lap at a time on a loop. */
+  readonly shown: Map<VillageStreet, number>;
 }
+
+/**
+ * `switchbacks()` descending — the review of #4357: the same plan, and each
+ * leg just ridden is above the rider, so what stands at an undrawn leg's
+ * height is in the air over the drawn ground, not under it.
+ */
+const DESCENDING = fixtureOf(
+  'switchbacks() descending',
+  switchbacks({ descending: true }),
+  20,
+  true,
+);
+
+/** `climbLoop()` for a lap and a half, so every frame near its seam holds two laps. */
+const LOOP = fixtureOf('climbLoop()', climbLoop(), 20, true, climbLoop().totalDistance * 1.5);
 
 const STREET_FIXTURES: readonly Fixture[] = [
   fixtureOf('switchbacks()', switchbacks(), 20, true),
+  DESCENDING,
   fixtureOf('hairpinRoute(20)', hairpinRoute(20), 20, true),
   fixtureOf('the doubled-back descent', doubledBackDescentRoute(), 50, true),
 ];
@@ -394,11 +426,40 @@ function measured(fixture: Fixture): Measured {
     besideDrawnRoad: [],
     anywhere: [],
     streetTrees: [],
+    armOver: [],
+    pastFarEnd: [],
+    behindNearEnd: [],
+    treesBehind: [],
+    shown: new Map(),
   };
+  let last: ReadonlySet<VillageStreet> = new Set();
   for (const frame of framesOf(fixture)) {
+    const held = new Set(frame.streets);
+    for (const street of held) {
+      if (!last.has(street)) out.shown.set(street, (out.shown.get(street) ?? 0) + 1);
+    }
+    last = held;
     const ground = groundHeightReader(frame.terrain.mesh);
     const from = (frame.corridor.centre[0] as { along: number }).along;
     const to = (frame.corridor.centre[frame.corridor.centre.length - 1] as { along: number }).along;
+    // Where the stretch of the route at `along` is in this frame: on the road
+    // it draws, past its far end or behind its near end — round the lap on a loop.
+    const total: number = fixture.profile.totalDistance;
+    const round = (gap: number): number =>
+      fixture.profile.loop ? ((gap % total) + total) % total : gap;
+    const stretchOf = (along: number): 'drawn' | 'past' | 'behind' => {
+      const ahead = round(along - from);
+      if (ahead >= 0 && ahead <= to - from) return 'drawn';
+      if (!fixture.profile.loop) return along > to ? 'past' : 'behind';
+      return round(along - to) <= round(from - along) ? 'past' : 'behind';
+    };
+    const { camera } = frame;
+    const inView = (x: number, z: number): boolean => {
+      const dx = x - camera.x;
+      const dz = z - camera.z;
+      const gap = Math.hypot(dx, dz);
+      return gap < 1 || (dx * camera.headingX + dz * camera.headingZ) / gap >= IN_VIEW_COSINE;
+    };
     for (const road of frame.sideRoads) {
       const shares = road.laid?.shares;
       if (shares === undefined) continue;
@@ -410,6 +471,9 @@ function measured(fixture: Fixture): Measured {
         const z = p[vertex * 3 + 2] as number;
         const under = ground(x, z);
         if (Number.isNaN(under)) continue;
+        // Against the drawn ground alone, whatever road is nearest: the
+        // ramp's oracle below reads the nearest stretch as the builder does.
+        if (inView(x, z)) out.armOver.push(y - under);
         if ((shares[vertex] as number) > 0.999) {
           out.onGround.push(y - under);
           continue;
@@ -421,13 +485,6 @@ function measured(fixture: Fixture): Measured {
         out.rampOutside.push(Math.max(0, low - y, y - high));
       }
     }
-    const { camera } = frame;
-    const inView = (x: number, z: number): boolean => {
-      const dx = x - camera.x;
-      const dz = z - camera.z;
-      const gap = Math.hypot(dx, dz);
-      return gap < 1 || (dx * camera.headingX + dz * camera.headingZ) / gap >= IN_VIEW_COSINE;
-    };
     for (const street of frame.streets) {
       const p = street.pavement.positions;
       for (let vertex = 0; vertex < p.length / 3; vertex += 1) {
@@ -446,13 +503,19 @@ function measured(fixture: Fixture): Measured {
           continue;
         }
         out.anywhere.push(y - under);
-        if (beside.along >= from && beside.along <= to) out.besideDrawnRoad.push(y - under);
+        const where = stretchOf(beside.along);
+        if (where === 'drawn') out.besideDrawnRoad.push(y - under);
+        else if (where === 'past') out.pastFarEnd.push(y - under);
+        else out.behindNearEnd.push(y - under);
       }
     }
     for (const item of frame.scatter) {
       if (item.setting !== 'street' || !inView(item.x, item.z)) continue;
       const under = ground(item.x, item.z);
-      if (!Number.isNaN(under)) out.streetTrees.push(item.y - under);
+      if (Number.isNaN(under)) continue;
+      const beside = roadBeside(fixture, item.x, item.z);
+      const behind = beside !== undefined && stretchOf(beside.along) === 'behind';
+      (behind ? out.treesBehind : out.streetTrees).push(item.y - under);
     }
   }
   measuredOf.set(fixture, out);
@@ -572,11 +635,21 @@ describe('the pavements on the drawn ground where the route passes close twice �
       // 14.5 m at 37 m on hairpinRoute(20). Under it, behind the rider, the
       // ground hides it (−13.7 m on switchbacks()), and that piece is kept:
       // taking it off would take the pavement beside the rider.
-      const { anywhere, streetTrees } = measured(fixture);
+      const { anywhere, pastFarEnd, behindNearEnd, streetTrees } = measured(fixture);
       expect(anywhere.length).toBeGreaterThan(40_000);
-      expect(highest(anywhere)).toBeLessThan(3.1);
+      // The review of #4357: beside a stretch past the far end, held to the
+      // rule's own bound and not to the 3.05 m left beside the drawn road.
+      // (None is left in view at all on these fixtures; 26.6 m before.)
+      expect(highest(pastFarEnd)).toBeLessThan(PAVEMENT_OFF_GROUND_METRES);
+      if (fixture !== DESCENDING) {
+        // Behind the near end a piece is kept, and on a climb it is under the ground.
+        expect(highest(behindNearEnd)).toBeLessThanOrEqual(0);
+        expect(highest(anywhere)).toBeLessThan(3.1);
+      }
       // And no street tree on such a piece: 18.4 m over on switchbacks() before.
-      expect(streetTrees.every((over) => over < 1)).toBe(true);
+      // Descending, a tree on its pavement stands 1.98 m over the ground that
+      // falls away beside the drawn road, as the pavement's edge does (2.87 m).
+      expect(highest(streetTrees)).toBeLessThan(fixture === DESCENDING ? 3.1 : 1);
     });
   }
 
@@ -599,5 +672,139 @@ describe('the pavements on the drawn ground where the route passes close twice �
     expect(kept.length).toBeLessThan(streets.length);
     for (const street of kept) expect(street.to).toBeLessThan(to - 10);
     expect(PAVEMENT_OFF_GROUND_METRES).toBeLessThan(5);
+  });
+});
+
+describe('the review of #4357: descending, a loop, and a metre at a time', () => {
+  for (const fixture of [...STREET_FIXTURES, LOOP]) {
+    it(`holds no arm in view off the drawn ground by a road the frame does not draw, on ${fixture.name}`, () => {
+      // Every arm vertex in view, mouth and ramp too, against the drawn
+      // ground alone. Before: a junction behind the near end stood with its
+      // mouth 9.95 m over it on switchbacks() descending, 59 m from the
+      // camera, and 9.39 m under it climbing. Up to 1.14 m over is a ramp
+      // beside its own drawn road, where the ground falls away from the edge.
+      const { armOver } = measured(fixture);
+      expect(armOver.length).toBeGreaterThan(40_000);
+      expect(highest(armOver)).toBeLessThan(ARM_OFF_GROUND_METRES + 0.5);
+      expect(lowest(armOver)).toBeGreaterThan(
+        -SIDE_ROAD_SINK_METRES - NEARBY_STREET_GROUND_HOLD_METRES - 1e-3,
+      );
+    });
+  }
+
+  it('measured, not changed: descending, a pavement piece reaching behind the near end is over the drawn ground', () => {
+    // #4357 measured this under the ground, on climbs. On the same plan
+    // descending it is 5.5 to 14.2 m OVER it, in view. The piece also holds
+    // the pavement beside the rider, so it cannot be taken off whole; it
+    // needs its tail cut, which is a follow-up. Pinned so the follow-up
+    // finds it: this fails the day the tail is gone.
+    const { behindNearEnd } = measured(DESCENDING);
+    expect(behindNearEnd.length).toBeGreaterThan(500);
+    expect(lowest(behindNearEnd)).toBeGreaterThan(PAVEMENT_OFF_GROUND_METRES);
+  });
+
+  /** Every frame's streets, a metre apart, from `from` to `to`. */
+  const ridden = (fixture: Fixture, from: number, to: number): ReadonlySet<VillageStreet>[] => {
+    const frames: ReadonlySet<VillageStreet>[] = [];
+    for (let at = from; at <= to; at += 1) frames.push(new Set(frameOf(fixture, at).streets));
+    return frames;
+  };
+  /** How many times each street came into `frames`' lists after the first frame. */
+  const arrivals = (frames: readonly ReadonlySet<VillageStreet>[]): Map<VillageStreet, number> => {
+    const count = new Map<VillageStreet, number>();
+    frames.forEach((held, at) => {
+      if (at === 0) return;
+      const last = frames[at - 1] as ReadonlySet<VillageStreet>;
+      for (const street of held) {
+        if (!last.has(street)) count.set(street, (count.get(street) ?? 0) + 1);
+      }
+    });
+    return count;
+  };
+
+  it('takes a pavement piece off at most once as the far end passes it', () => {
+    // Before: the piece from 768 to 864 m was shown, off, shown, off, shown,
+    // off, shown between 446 and 483 m, and the last piece 11 times between
+    // 1 279 and 1 299 m — the pavements' mesh built again at every turn.
+    const fixture = STREET_FIXTURES[0] as Fixture;
+    for (const [from, to] of [
+      [370, 500],
+      [1_270, 1_310],
+    ] as const) {
+      const frames = ridden(fixture, from, to);
+      const count = arrivals(frames);
+      expect(count.size).toBeGreaterThan(0);
+      for (const times of count.values()) expect(times).toBe(1);
+      // CONTROL: and a piece the far end is in was held back in some frame.
+      const end = (at: number): number =>
+        (frameOf(fixture, at).corridor.centre.at(-1) as { along: number }).along;
+      const [arrived] = [...count.keys()] as [VillageStreet];
+      const first = frames.findIndex((held) => held.has(arrived));
+      expect(end(from + first)).toBeGreaterThan(arrived.from + 30);
+    }
+  });
+
+  it('takes the same pieces off on a loop’s second lap as on its first', () => {
+    // `onTheDrawnRoad` reads the lap's copy of a street the frame holds.
+    const total: number = LOOP.profile.totalDistance;
+    const lap1 = ridden(LOOP, 240, 400);
+    const lap2 = ridden(LOOP, 240 + total, 400 + total);
+    lap2.forEach((held, at) => expect([...held]).toEqual([...(lap1[at] as Set<VillageStreet>)]));
+    // CONTROL: a piece was shown, taken off and shown again within the stretch.
+    expect(Math.max(...arrivals(lap2).values())).toBe(2);
+  });
+
+  it('draws every junction whose mouth is on the drawn road, on a loop’s second lap too', () => {
+    // A junction taken off near an end comes back once the lap's copy of it
+    // the frame holds is inside the drawn road. The fixture's are 70 m apart.
+    const total: number = LOOP.profile.totalDistance;
+    let inside = 0;
+    for (let at = 20; at < LOOP.until; at += 10) {
+      const frame = frameOf(LOOP, at);
+      const from = (frame.corridor.centre[0] as { along: number }).along + 10;
+      const to = (frame.corridor.centre.at(-1) as { along: number }).along - 10;
+      const drawn = new Set(
+        frame.sideRoads
+          .filter((road) => road.laid?.shares !== undefined)
+          .map((road) => Math.round(road.junction.along)),
+      );
+      for (let along = 35; along < total - 35; along += 70) {
+        const ahead = (((along - from) % total) + total) % total;
+        if (ahead >= to - from) continue;
+        expect(drawn.has(along)).toBe(true);
+        inside += 1;
+      }
+    }
+    expect(inside).toBeGreaterThan(1_000);
+  });
+
+  it('keeps every junction whose mouth is on the ground the frame draws, and hands the same list', () => {
+    const fixture = STREET_FIXTURES[3] as Fixture;
+    const frame = frameOf(fixture, 600);
+    const arms = frame.sideRoads.filter((road) => road.laid?.shares !== undefined);
+    expect(arms.length).toBeGreaterThan(4);
+    const from = (frame.corridor.centre[0] as { along: number }).along;
+    const to = (frame.corridor.centre.at(-1) as { along: number }).along;
+    const { mesh } = frame.terrain;
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, from, to, mesh)).toBe(arms);
+    // A span that holds none of them reads every mouth: each is beside its
+    // own road here, within the verge's drop of the ground, and is kept —
+    // as the arms of a junction just turned through are (#3133).
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, to, to, mesh)).toBe(arms);
+    // CONTROL: the ground 5 m higher takes off every one read, and none that
+    // is inside the span, whose mouth is on the road the frame draws.
+    const raised: TerrainMesh = {
+      ...mesh,
+      vertices: mesh.vertices.map((value, at) => (at % 3 === 1 ? value + 5 : value)),
+    };
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, from, to, raised)).toBe(arms);
+    const kept = armsOnTheDrawnRoad(arms, fixture.profile, to, to, raised);
+    // (One with no ground drawn under its mouth or its ramp reads nothing.)
+    expect(kept.length).toBeLessThan(arms.length - 3);
+    // Once off, off until its mouth is back on the drawn road, whatever the ground.
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, to, to, mesh)).toEqual(kept);
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, from, to, mesh)).toBe(arms);
+    expect(armsOnTheDrawnRoad(arms, fixture.profile, to, to, mesh)).toBe(arms);
+    expect(ARM_OFF_GROUND_METRES).toBeLessThan(5);
   });
 });

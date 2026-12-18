@@ -3121,7 +3121,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         of the drawn road onto another pass's ground**
                         (§`onTheDrawnRoad`, a whole street, so `PavementBelt`
                         still rebuilds only when the set changes): on stacked
-                        hairpin legs a piece stood 27 m over it in view
+                        hairpin legs a piece stood 27 m over it in view.
+                        Once taken off, off until the far end has passed it:
+                        read afresh each frame a piece was shown and taken
+                        off 11 times in 20 m. ⚠️ Behind the NEAR end a piece
+                        is kept (it holds the pavement beside the rider): under
+                        the ground on a climb, up to 14 m over it descending
+                        stacked hairpins — not fixed, its tail needs cutting
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard
@@ -3304,7 +3310,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the road; and no junction past the far end of the road
                         the frame draws (`sideRoadsAt`'s `ahead` 0): on a tight
                         hairpin's stacked legs an arm stood up to 81 m off the
-                        ground, its mouth 34 m over another pass's.
+                        ground, its mouth 34 m over another pass's. Behind the
+                        near end, and within 10 m of either end, a junction is
+                        taken off when its road holds it more than 1 m off the
+                        ground drawn under it (§`armsOnTheDrawnRoad`, off until
+                        its mouth is back on the drawn road): descending a
+                        hairpin the leg just ridden is above, and a mouth
+                        stood 10 m in the air, in view. ⚠️ The laying reads
+                        the ground under every arm vertex every frame: 0.8 ms
+                        of a 2.6 ms `sceneFrame` in a dense town on the
+                        development machine, not measured on a tablet.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253

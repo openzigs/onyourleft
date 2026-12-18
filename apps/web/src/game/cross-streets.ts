@@ -66,7 +66,7 @@
  * of that ground ({@link SideRoadLaying.shares}), not on the ground beside the
  * nearest stretch of the whole route, which on a tight hairpin's stacked legs
  * is another pass's; and the frame draws only the junctions on the road it
- * draws ({@link sideRoadsAt}). ⚠️ **It fades by narrowing and going under the
+ * draws ({@link sideRoadsAt}, {@link armsOnTheDrawnRoad}). ⚠️ **It fades by narrowing and going under the
  * ground**: over its last {@link SIDE_ROAD_FADE_METRES} it narrows to
  * {@link SIDE_ROAD_END_WIDTH_SHARE} of its width and sinks to
  * {@link SIDE_ROAD_SINK_METRES} below it, and the ground covers it —
@@ -121,7 +121,7 @@ import type { StreetFeature } from '@onyourleft/map-features';
 
 import { footprintGridOf } from './footprint-grid';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
-import { terrainHeightAt } from './landform';
+import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import {
   nearestOnDrawnRoad,
   roadNeighbourhood,
@@ -1790,8 +1790,10 @@ const villages = new WeakMap<RouteProfile, Map<number, Junction>>();
  * ground drawn there is another pass's: its arm, laid on it, stood 34 m over
  * it 55 m from the camera on `switchbacks()`, its mouth at its own road's
  * height. Behind, the span is still widened: the arms of a junction the
- * rider has just turned through stay drawn (#3133), and there, laid on the
- * frame's ground, none was measured off it by more than its ramp.
+ * rider has just turned through stay drawn (#3133). ⚠️ Not every one behind
+ * is on the frame's ground: {@link armsOnTheDrawnRoad} takes off those whose
+ * road, not drawn there, holds them off it — 9.95 m over it descending
+ * `switchbacks()`, where the first measurement, on climbs, found them under.
  */
 export function sideRoadsAt(
   profile: RouteProfile,
@@ -1854,6 +1856,108 @@ export function sideRoadsAt(
   // In route order, so a frame's list is stable while the same junctions are in view.
   roads.sort((a, b) => a.junction.along - b.junction.along);
   return roads;
+}
+
+/**
+ * How near either end of the road a frame draws a junction's mouth is read
+ * against the ground, in metres: **10** — #4357's review. A mouth is as wide
+ * as its street, so one this near an end can be half past it.
+ * @see armsOnTheDrawnRoad
+ */
+export const ARM_END_MARGIN_METRES = 10;
+
+/**
+ * How far off the drawn ground a junction's mouth may be held by its road
+ * where the frame does not draw that road, in metres: **1** — #4357's review.
+ * Beside its own road the ground is within the verge's 0.25 m of it; another
+ * pass's was 2.8 to 10 m off. @see armsOnTheDrawnRoad
+ */
+export const ARM_OFF_GROUND_METRES = 1;
+
+/** The junctions {@link armsOnTheDrawnRoad} has taken off and not yet let back. */
+const armsTakenOff = new WeakSet<SideRoad>();
+
+/**
+ * `roads` without any junction whose arms stand off the ground a frame draws
+ * because its own road is not drawn under its mouth — #4357's review. `roads`
+ * are {@link sideRoadsAt}'s for the stretch `[fromMetres, toMetres)` the
+ * frame draws, which it widens {@link SIDE_ROAD_METRES} behind; `ground` is
+ * the frame's ground mesh.
+ *
+ * An arm takes only a share of the drawn ground's height
+ * ({@link SideRoadLaying.shares}): its mouth stands at its ROAD's. Where the
+ * frame draws that road, that is where it belongs. Behind the near end it
+ * does not, and where the route passes close by again the ground drawn there
+ * is another pass's: coming out of a descending hairpin the leg just ridden
+ * is ahead and above, and a junction on it stood with its mouth 9.95 m in the
+ * air over this leg's ground, 59 m from the camera, its arm ramping down from
+ * it. (Climbing, the same mouth is under the ground, which hides it: all of
+ * #4357's first fixtures climb.) So a junction behind the near end, or
+ * within {@link ARM_END_MARGIN_METRES} of either end, is taken off when any
+ * vertex is held more than {@link ARM_OFF_GROUND_METRES} from standing on the
+ * ground drawn under it. A vertex with no ground drawn under it reads
+ * nothing, so on a route with no close pass every junction is kept, and the
+ * arms of one just turned through stay drawn (#3133).
+ *
+ * ⚠️ **Once off, off until its mouth is back on the drawn road**: the ground's
+ * end rows move from frame to frame, and a junction shown and taken off on
+ * alternate frames would merge the side roads' mesh again each time
+ * (`three-renderer.ts` §`SideRoadBelt`). `roads` itself where none is taken
+ * off.
+ */
+export function armsOnTheDrawnRoad(
+  roads: readonly SideRoad[],
+  profile: RouteProfile,
+  fromMetres: number,
+  toMetres: number,
+  ground: TerrainMesh,
+): readonly SideRoad[] {
+  const total: number = profile.totalDistance;
+  const first = fromMetres + ARM_END_MARGIN_METRES;
+  const last = toMetres - ARM_END_MARGIN_METRES;
+  let kept: SideRoad[] | undefined;
+  roads.forEach((road, index) => {
+    let off = false;
+    if (road.laid?.shares !== undefined) {
+      const along = road.junction.along;
+      // On a loop, the lap's copy of it first at or past the near margin.
+      const at =
+        profile.loop && total > 0 ? along + Math.ceil((first - along) / total) * total : along;
+      if (at >= first && at < last) armsTakenOff.delete(road);
+      else {
+        off = armsTakenOff.has(road) || heldOffTheGround(road.mesh.positions, road.laid, ground);
+        if (off) armsTakenOff.add(road);
+      }
+    }
+    if (off) kept ??= roads.slice(0, index);
+    else kept?.push(road);
+  });
+  return kept ?? roads;
+}
+
+/**
+ * Whether any vertex of an arm is held off `ground` by its road's part: how
+ * far `lifts + shares × ground` is from the lift over that ground.
+ * @see armsOnTheDrawnRoad
+ */
+function heldOffTheGround(
+  positions: Float32Array,
+  laid: SideRoadLaying,
+  ground: TerrainMesh,
+): boolean {
+  const shares = laid.shares;
+  if (shares === undefined) return false;
+  const under = groundHeightReader(ground);
+  for (let vertex = 0; vertex < shares.length; vertex += 1) {
+    const share = shares[vertex] as number;
+    // All of the ground's height: on it whatever it is.
+    if (share >= 1) continue;
+    const drawn = under(positions[vertex * 3] as number, positions[vertex * 3 + 2] as number);
+    if (Number.isNaN(drawn)) continue;
+    const held = (laid.lifts[vertex] as number) - SIDE_ROAD_LIFT_METRES - (1 - share) * drawn;
+    if (Math.abs(held) > ARM_OFF_GROUND_METRES) return true;
+  }
+  return false;
 }
 
 // --- Clearance -----------------------------------------------------------
