@@ -3850,6 +3850,19 @@ async function raiseFreeWriteUpAddresses(
  * row still reads `to`; once a later admission has raised it past `to`, that
  * admission's count was built on this one's, and the release lowers it by 1,
  * so the inherited part stays (the Fable review of `b8bfa4059`, finding 2).
+ *
+ * ⚠️ **Accepted gap (#4299).** A count an erase carried onto the address
+ * (`raiseFreeWriteUpAddresses`) also reads past `to`, and a release by
+ * another account that held the same mailbox earlier takes it for a later
+ * admission and lowers it by 1. So a mailbox can win back one free write-up
+ * for each of that account's that was open at the erase: at most one fewer
+ * than the limit, 2 of the hosted 3. It needs one mailbox confirmed by two
+ * accounts in turn, the first's job released after the second's erase.
+ * Closing it would mean recording which account raised each address row,
+ * which puts an account beside the address's fingerprint, and the policy
+ * says that row holds "not your account"; a carried floor without the
+ * account errs the other way, keeping a count the released job inflated.
+ * `sql-store.hosted-ai.test.ts` pins the gap at its bound.
  */
 interface FreeWriteUpRaise {
   readonly to: number;
