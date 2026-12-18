@@ -254,6 +254,7 @@ import {
 } from './streets';
 import {
   bridgeParts,
+  bridgePiers,
   bridgeSpans,
   MAXIMUM_BRIDGE_PARTS,
   onOpenWater,
@@ -2593,9 +2594,21 @@ function water(
   // #3105: and the parapets of the side streets' decks in view, in what room
   // the belt has left. None but on an open-world ride (`nearby-streets.ts`).
   const decks = sideDeckParts(nearby, MAXIMUM_BRIDGE_PARTS - bridges.length);
+  const decked = decks.length === 0 ? bridges : [...bridges, ...decks];
+  // #4452: and a long deck's piers, LAST: under the ridden deck, they are
+  // what a rider sees least of. A pier takes only the boxes the decks, their
+  // ends, the mapped spans' parapets, the roads crossing over and under and
+  // the side streets' decks have left.
+  const piers = bridgePiers(
+    input.profile,
+    input.origin,
+    corridor,
+    ways,
+    MAXIMUM_BRIDGE_PARTS - decked.length,
+  );
   return {
     surface: waterSurface(input.profile, input.origin, corridor, ways, ground, pools),
-    bridges: decks.length === 0 ? bridges : [...bridges, ...decks],
+    bridges: piers.length === 0 ? decked : [...decked, ...piers],
     seconds: input.state.elapsed,
   };
 }

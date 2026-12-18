@@ -2628,6 +2628,145 @@ export function bridgeParts(
 }
 
 /**
+ * The longest deck that stands on its two abutments alone, in metres: **40**
+ * — #4452. A stream's bridge is 24 m, and a mapped river's is its water's
+ * width longer (`crossingWiden`): until then a deck 270 m long over a wide
+ * river was one slab with nothing under it, and read as a floating plank.
+ */
+export const PIER_FREE_DECK_METRES = 40;
+
+/**
+ * How far apart a long deck's piers stand, in metres, as near as divides the
+ * deck into equal bays: **24**, a stream bridge's own span.
+ */
+export const PIER_SPACING_METRES = 24;
+
+/**
+ * The most piers under one deck: **12**. The longest deck is 60 boxes and its
+ * ends 12 ({@link BRIDGE_MAX_PIECES}), so the longest bridge is 84 of the
+ * belt's {@link MAXIMUM_BRIDGE_PARTS} where the belt has the room
+ * ({@link bridgePiers}); a deck too long for twelve at
+ * {@link PIER_SPACING_METRES} has its bays longer instead.
+ */
+export const PIER_MAX = 12;
+
+/** How long a pier is along the road, in metres: **1.4**. */
+export const PIER_LENGTH_METRES = 1.4;
+
+/**
+ * How wide a pier is across the road, in metres: **6**. Half a metre inside
+ * the carriageway's edge each side, and 0.85 m inside the slab's, so the slab
+ * oversails it as a deck does its piers.
+ */
+export const PIER_WIDTH_METRES = ROAD_WIDTH_METRES - 1;
+
+/** No piers: a view with no long deck. */
+const NO_PIERS: readonly BridgePart[] = [];
+
+/**
+ * The piers under the long decks among `ways`' crossings in `corridor`'s
+ * view — #4452, in at most `room` boxes: {@link deckPiers}, a crossing at a
+ * time in {@link bridgeParts}' order.
+ *
+ * ⚠️ **Apart from {@link bridgeParts}, and the LAST boxes added to the belt**
+ * (`scene.ts` §`water`): after every deck and its ends, the mapped spans'
+ * parapets, the mapped roads crossing over and under, and the side streets'
+ * decks. On the first head each bridge's piers followed its own deck, so in
+ * a full belt the first bridge's piers, which a rider on the deck never sees,
+ * took boxes from all of those. A pier takes only what they leave.
+ */
+export function bridgePiers(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  ways: Waterways,
+  room: number,
+): readonly BridgePart[] {
+  if (!(room > 0)) return NO_PIERS;
+  let parts: BridgePart[] | undefined;
+  const first = corridor.centre[0] as CorridorPoint;
+  const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
+  for (const crossing of ways.crossings) {
+    const widen = crossingWiden(crossing);
+    const halfSpan = BRIDGE_HALF_SPAN_METRES + widen;
+    if (!(halfSpan * 2 > PIER_FREE_DECK_METRES)) continue;
+    for (const centre of occurrences(
+      profile,
+      crossing.distance,
+      first.along,
+      last.along,
+      widen,
+    ).slice(0, 1)) {
+      const bottom = crossing.waterElevation - STREAM_DEPTH_METRES - origin.elevation - 1;
+      parts ??= [];
+      deckPiers(profile, origin, corridor, centre - halfSpan, centre + halfSpan, bottom, parts);
+      if (parts.length >= room) return parts.slice(0, room);
+    }
+  }
+  return parts ?? NO_PIERS;
+}
+
+/**
+ * A long deck's piers from odometer `from` to `to`, pushed onto `parts` —
+ * #4452: none under a deck of {@link PIER_FREE_DECK_METRES} or less, else one
+ * at the end of each equal bay but the last, a box a pier, in the bridge's
+ * own stone ({@link BridgePart.finish} absent), so the belt's one draw call.
+ * {@link bridgePiers} is what calls it.
+ *
+ * - **Under the slab, not under the road.** A slab is straight between its
+ *   piece's two ends (`deckPieces`), and on a bend the road bows off it; a
+ *   pier stands at its place along that straight line, square to it, so the
+ *   slab is over the whole of it.
+ * - **Plumb, and its top inside the slab**: level, half the slab's depth
+ *   under the slab's top there, so it meets the slab with no gap on any grade
+ *   a road has, and is nowhere near the road's surface.
+ * - **Down to `bottom`**, a metre under the bed, as the abutments are: its
+ *   foot is in the bed under the water and in the bank beside it.
+ */
+function deckPiers(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  from: number,
+  to: number,
+  bottom: number,
+  parts: BridgePart[],
+): void {
+  const span = to - from;
+  if (!(span > PIER_FREE_DECK_METRES)) return;
+  // More than 40 m is two bays of 24 m or more, so one pier at the least.
+  const bays = Math.min(PIER_MAX + 1, Math.round(span / PIER_SPACING_METRES));
+  const { under } = roadUnder(profile, origin, corridor);
+  // The deck's own pieces, as `deckPieces` cuts it.
+  const pieces = Math.min(BRIDGE_MAX_PIECES, Math.ceil(span / BRIDGE_PIECE_METRES));
+  const step = span / pieces;
+  for (let bay = 1; bay < bays; bay += 1) {
+    const along = (span * bay) / bays;
+    const piece = Math.min(pieces - 1, Math.floor(along / step));
+    const top = under(from + piece * step, from + (piece + 1) * step);
+    const dx = top.far.x - top.near.x;
+    const dz = top.far.z - top.near.z;
+    const flat = Math.hypot(dx, dz);
+    if (!(flat > 0)) continue;
+    const share = (along - piece * step) / step;
+    const crown = top.near.y + (top.far.y - top.near.y) * share - DECK_DEPTH_METRES / 2;
+    const height = crown - bottom;
+    if (!(height > 0)) continue;
+    parts.push({
+      x: top.near.x + dx * share,
+      y: bottom + height / 2,
+      z: top.near.z + dz * share,
+      axisX: dx / flat,
+      axisY: 0,
+      axisZ: dz / flat,
+      length: PIER_LENGTH_METRES,
+      width: PIER_WIDTH_METRES,
+      height,
+    });
+  }
+}
+
+/**
  * Where along the road the bridges in view of this frame's corridor carry
  * their parapets, as odometer readings — #3284: {@link bridgeParts}' decks,
  * each crossing's middle less and plus its half-span, once a crossing for
@@ -2662,8 +2801,9 @@ export function bridgeSpans(
  * six pieces of {@link BRIDGE_PIECE_METRES}; a mapped river's is longer, and
  * past twelve pieces each piece is longer instead, so the longest bridge is
  * 60 boxes of the belt's {@link MAXIMUM_BRIDGE_PARTS}, and its abutments and
- * approaches (12 more), the rest of a mapped span's parapets and a side
- * street's deck beside it still fit. A piece is then a straight chord of up
+ * approaches (12 more), the rest of a mapped span's parapets, a side street's
+ * deck beside it and then its piers (up to {@link PIER_MAX}, #4452,
+ * {@link bridgePiers}) still fit. A piece is then a straight chord of up
  * to 25 m of a 300 m river's bridge: on a bridge that bends, its parapet
  * stands a few decimetres off the carriageway's edge at the chord's middle.
  */
