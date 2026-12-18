@@ -140,7 +140,7 @@ import { parseKitColour } from './kit-colour';
 import { parseRiderBody } from './rider-body';
 import { parseUnitSystem } from './unit-system';
 import { DEFAULT_VISIBILITY, parseVisibility } from './visibility';
-import { workoutBlockFactsOf } from './workout-block-persisted';
+import { workoutBlockFactsOf, workoutThresholdOf } from './workout-block-persisted';
 
 // --- On-disk shapes ---------------------------------------------------------
 
@@ -215,6 +215,8 @@ export interface PersistedRideFacts {
    * shape, re-read whole on the way in and out: @see workoutBlockFactsOf
    */
   workoutBlocks?: unknown[];
+  /** @see RideFacts.workoutThreshold — #3670. Re-read on the way in and out: @see workoutThresholdOf */
+  workoutThreshold?: unknown;
   /** @see RideFacts.drafted — #2451. */
   drafted?: boolean;
   /** @see RideFacts.draftSpans — #2451. Re-read whole on the way in and out: @see draftSpansOf */
@@ -768,6 +770,9 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   // back is written — and one that does not is left out, never the ride.
   const blocks = workoutBlockFactsOf(facts.workoutBlocks);
   if (blocks !== undefined) row.workoutBlocks = [...blocks];
+  // #3670: the same reader both ways; a value that does not read is left out.
+  const threshold = workoutThresholdOf(facts.workoutThreshold);
+  if (threshold !== undefined) row.workoutThreshold = threshold;
   // #2451: and the draft, the spans through their reader as the blocks are.
   if (facts.drafted !== undefined) row.drafted = facts.drafted;
   const spans = draftSpansOf(facts.draftSpans);
@@ -1376,6 +1381,8 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
   const races = racesOf(facts.races);
   // #1319: never a throw either. @see workoutBlockFactsOf
   const workoutBlocks = workoutBlockFactsOf(facts.workoutBlocks);
+  // #3670: never a throw either, and never the blocks. @see workoutThresholdOf
+  const workoutThreshold = workoutThresholdOf(facts.workoutThreshold);
   // #2451: never a throw either. @see draftSpansOf
   const draftSpans = draftSpansOf(facts.draftSpans);
   // #2710: never a throw either. @see lapRacesOf
@@ -1432,6 +1439,7 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
     ...replans,
     ...(races === undefined ? {} : { races }),
     ...(workoutBlocks === undefined ? {} : { workoutBlocks }),
+    ...(workoutThreshold === undefined ? {} : { workoutThreshold }),
     ...(facts.drafted === undefined
       ? {}
       : { drafted: decodedBoolean('activity.rideFacts.drafted', facts.drafted) }),

@@ -51,6 +51,8 @@ import { BAND_TOKENS, THEMES, paletteColours, type BandToken } from '../design/t
 import { ZoneKey, zoneSwatchClass } from '../design/ZoneKey';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { BlockChart } from '../workouts/BlockChart';
+import WorkoutBlocksChart from '../detail/WorkoutBlocksChart';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 
 /** ADR 0063 D-4's floor, written here and not read from the module it checks. */
 const ADJACENT_ZONE_FLOOR = 1.2;
@@ -204,6 +206,10 @@ const FIXTURES: Readonly<Record<string, () => JSX.Element>> = {
       />
     );
   },
+  // #3670: a ride's blocks as planned against ridden, bars in three zones.
+  'detail/WorkoutBlocksChart.tsx': () => (
+    <WorkoutBlocksChart blocks={SEVEN_BLOCKS} threshold={FIXTURE_WORKOUT_THRESHOLD} />
+  ),
   'workouts/BlockChart.tsx': () => (
     <BlockChart segments={expandWorkout({ name: 'fixture', blocks: BLOCKS }).segments} />
   ),

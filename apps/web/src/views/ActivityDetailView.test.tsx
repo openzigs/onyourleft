@@ -61,6 +61,7 @@ import {
   type StubDetail,
 } from '../detail/testing';
 import { CHART_POINTS } from '../detail/series';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 import {
   OSM_ATTRIBUTION,
   styleOrigins,
@@ -90,6 +91,7 @@ import {
   ActivityDetailView,
   DISTANCE_AXIS_TITLE,
   HOVER_SETTLE_MS,
+  NO_WORKOUT_THRESHOLD,
   READING_RIDE_TEXT,
 } from './ActivityDetailView';
 import { AnalysisView } from './AnalysisView';
@@ -1050,6 +1052,56 @@ describe('the workout-block table — #1319', () => {
   it('shows nothing of it for a ride with no workout', async () => {
     mounted = await open(indoorRide());
     expect(headings()).not.toContain('Workout blocks');
+    // #3670: neither the chart nor the sentence said in its place.
+    expect(document.querySelector('[data-oyl-workout-blocks-chart]')).toBeNull();
+    expect(document.body.textContent).not.toContain(NO_WORKOUT_THRESHOLD);
+  });
+
+  /** The ride's blocks table, by its caption. */
+  const blocksTable = (): HTMLElement | undefined =>
+    queryAll<HTMLElement>(document, 'table').find((each) =>
+      each.querySelector('caption')?.textContent?.startsWith('Workout blocks'),
+    );
+
+  it('#3670: a ride with blocks and its threshold draws the chart, then the unchanged table', async () => {
+    await import('../detail/WorkoutBlocksChart');
+    const port = stubDetail(ATHLETE, {
+      activity: stubActivity({
+        rideFacts: { workoutBlocks: SEVEN_BLOCKS, workoutThreshold: FIXTURE_WORKOUT_THRESHOLD },
+      }),
+      channels: { power: powerSeries(60) },
+      laps: [stubLap(0)],
+    });
+    mounted = await open(port);
+    for (let turn = 0; turn < 20; turn += 1) {
+      if (document.querySelector('[data-oyl-workout-blocks-chart]') !== null) break;
+      await settle();
+    }
+    const chart = document.querySelector('[data-oyl-workout-blocks-chart]');
+    const table = blocksTable();
+    expect(chart).not.toBeNull();
+    expect(table).toBeDefined();
+    expect(
+      (chart as Element).compareDocumentPosition(table as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(queryAll<HTMLElement>(table!, 'tbody th')).toHaveLength(SEVEN_BLOCKS.length);
+    expect(document.body.textContent).not.toContain(NO_WORKOUT_THRESHOLD);
+  });
+
+  it('#3670: a ride with blocks and no threshold says why there is no chart, and keeps the table', async () => {
+    await import('../detail/WorkoutBlocksChart');
+    const port = stubDetail(ATHLETE, {
+      activity: stubActivity({ rideFacts: { workoutBlocks: SEVEN_BLOCKS } }),
+      channels: { power: powerSeries(60) },
+      laps: [stubLap(0)],
+    });
+    // Nothing stands in for the threshold the ride did not record.
+    mounted = await open(port);
+    await settle();
+    expect(document.querySelector('[data-oyl-workout-blocks-chart]')).toBeNull();
+    expect(document.body.textContent).toContain(NO_WORKOUT_THRESHOLD);
+    expect(blocksTable()).toBeDefined();
   });
 });
 
