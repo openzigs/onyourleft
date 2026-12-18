@@ -75,6 +75,7 @@ import {
 } from '../game/world-data/corridor';
 import { circuitRoute, northRoute } from '../game/route-fixtures-testing';
 import { insideZone, type CoordinateAt } from '../privacy/boundaries';
+import { testTrimKey } from '../detail/trim-key-testing';
 import {
   buildArchive,
   countingSource,
@@ -911,11 +912,13 @@ describe('privacy zones (ADR 0054 D-6.3) — a departing boundary', () => {
     expect(requested.length).toBeGreaterThan(0);
     // The walk is not blind: the cover DID have tiles touching the zone.
     const cover = corridorTileCover(route.profile.positions, CORRIDOR_HALF_WIDTH_METRES, 600);
-    expect(cover.some((tile) => insideZone(edgePoints(tile), zone, route.id).length > 0)).toBe(
-      true,
+    const key = await testTrimKey();
+    const inside = await Promise.all(
+      cover.map(async (tile) => (await insideZone(edgePoints(tile), zone, route.id, key)).length),
     );
+    expect(inside.some((count) => count > 0)).toBe(true);
     for (const tile of requested) {
-      expect(insideZone(edgePoints(tile), zone, route.id)).toStrictEqual([]);
+      expect(await insideZone(edgePoints(tile), zone, route.id, key)).toStrictEqual([]);
     }
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.tiles.some((tile) => tile.state === 'privacy-zone')).toBe(true);

@@ -13,6 +13,7 @@ import {
 import { NO_CARD_DEVICE } from '../instance/testing';
 import { routeDigest } from '../rooms/share';
 import { createRoomsPort } from './rooms-port';
+import { testTrimKey } from '../detail/trim-key-testing';
 
 function port(
   instance: ScriptedInstance,
@@ -23,6 +24,7 @@ function port(
     ...NO_CARD_DEVICE,
     storage,
     zones: () => Promise.resolve(zones),
+    trimKey: testTrimKey,
     send: instance.send,
   });
 }
@@ -139,6 +141,7 @@ describe('making a room — #784', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
       send: instance.send,
     });
     expect(
@@ -295,6 +298,7 @@ describe('blocking a rider from a race’s result — #1516', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
       send: instance.send,
     });
     expect(await empty.blockRider('room-xyz', 1)).toEqual({
@@ -318,6 +322,7 @@ describe('the notice page the references link to — #1381', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
       send: new ScriptedInstance().send,
     });
     expect(empty.noticePage()).toBeUndefined();

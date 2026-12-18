@@ -49,6 +49,7 @@ import { LIST_ROOM_TEXT, ROOMS_REFUSAL_TEXT } from './RoomPanel';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { mount, settle, submitForm, typeInto, type Mounted } from '../testing/mount';
+import { testTrimKey } from '../detail/trim-key-testing';
 import {
   northProfile,
   roomRoute,
@@ -207,6 +208,7 @@ async function shell(
         ...NO_CARD_DEVICE,
         storage: localStorage,
         zones: () => Promise.resolve(zones),
+        trimKey: testTrimKey,
         send: instance.send,
       })}
       room={createRoomPort({

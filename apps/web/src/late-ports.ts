@@ -43,7 +43,12 @@
 
 import { readMaskingGuard } from '@onyourleft/analysis';
 import { unixSeconds } from '@onyourleft/domain';
-import { ensureDeviceSigningKey, webCryptoSha256, type openActivityStore } from '@onyourleft/store';
+import {
+  ensureDeviceSigningKey,
+  ensureTrimKey,
+  webCryptoSha256,
+  type openActivityStore,
+} from '@onyourleft/store';
 
 import type { riderAnalysisPort } from './camera/analysis-transport';
 import {
@@ -480,6 +485,7 @@ function buildRoomsPort(c: LateContext): RoomsPort {
     loadedFrom: c.loadedFrom,
     signingKey: () => ensureDeviceSigningKey(c.store(), LOCAL_ATHLETE),
     zones: () => c.store().listPrivacyZones(LOCAL_ATHLETE),
+    trimKey: () => ensureTrimKey(c.store(), LOCAL_ATHLETE),
   });
 }
 

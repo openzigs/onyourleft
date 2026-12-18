@@ -68,6 +68,7 @@ import {
 } from '../testing/mount';
 import { RouteBuilderView, SAVED_LOOP_TEXT } from '../views/RouteBuilderView';
 import { IS_A_LOOP_TEXT } from './loop';
+import { testTrimKey } from '../detail/trim-key-testing';
 
 const BASEMAP = { archiveUrl: 'https://tiles.example.org/b.pmtiles', attribution: OSM_ATTRIBUTION };
 
@@ -118,6 +119,8 @@ function realPort(open: StoreHarness): RoutePort {
       putRoute: (record) => open.write((store) => store.putRoute(record)),
       deleteRoute: (owner, id) => open.write((store) => store.deleteRoute(owner, id)),
       listPrivacyZones: (owner) => open.write((store) => store.listPrivacyZones(owner)),
+      getTrimKey: (owner) => open.write((store) => store.getTrimKey(owner)),
+      putTrimKey: (record) => open.write((store) => store.putTrimKey(record)),
     },
   };
 }
@@ -288,6 +291,7 @@ describe('a short loop drawn on the planner — #2102', () => {
           ...NO_CARD_DEVICE,
           storage: localStorage,
           zones: () => Promise.resolve([]),
+          trimKey: testTrimKey,
           send: instance.send,
         })}
         room={createRoomPort({
