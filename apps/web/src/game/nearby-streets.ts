@@ -1177,7 +1177,11 @@ let layingHeights = new Float64Array(0);
  * pass's step (90 m and more on the doubled-back descent) in its shape. Past
  * the ground's ends a street is level, where nothing is drawn under it.
  *
- * Decks, a junction's stubs and the track carry no `laid`, and are not touched.
+ * Decks and the track carry no `laid`, and are not touched. Since #4357 a
+ * junction's stubs are laid too, each vertex at its own share of the drawn
+ * ground (`SideRoadLaying.shares`), so a mouth stays on its road; a stub with
+ * no ground under any vertex keeps the heights it has, past the ground's ends
+ * where nothing is drawn beside it.
  */
 export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh): void {
   let count = 0;
@@ -1206,7 +1210,14 @@ export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh
     const vertices = laid.lifts.length;
     const heights = layingHeights.subarray(at, at + vertices);
     at += vertices;
-    if (!carryAlong(heights)) offTheGround(heights, positions, ground);
+    if (!carryAlong(heights)) {
+      // #4357: a junction's arm with no drawn ground under any vertex is past
+      // the ground's ends, where nothing is drawn beside it: it keeps the
+      // heights it has. A street is carried on from the ground's edge.
+      if (laid.shares !== undefined) continue;
+      offTheGround(heights, positions, ground);
+    }
+    const shares = laid.shares;
     let moved = false;
     for (let vertex = 0; vertex < vertices; vertex += 1) {
       const under = heights[vertex] as number;
@@ -1216,7 +1227,9 @@ export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh
       if (Math.abs(under - (laid.ground[vertex] as number)) <= NEARBY_STREET_GROUND_HOLD_METRES) {
         continue;
       }
-      positions[vertex * 3 + 1] = under + (laid.lifts[vertex] as number);
+      positions[vertex * 3 + 1] =
+        (shares === undefined ? under : under * (shares[vertex] as number)) +
+        (laid.lifts[vertex] as number);
       laid.ground[vertex] = under;
       moved = true;
     }
