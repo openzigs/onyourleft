@@ -196,21 +196,8 @@ export const DEFAULT_COEFFICIENTS = MARTIN_1998_COEFFICIENTS;
 export function withDefaultCoefficients(
   overrides?: Partial<PhysicsCoefficients>,
 ): PhysicsCoefficients {
-  if (overrides === undefined) return DEFAULT_COEFFICIENTS;
-  // #1688: a set this function filled is handed back as it is. `advance` fills
-  // its conditions' set once and hands the whole set to every force term, which
-  // filled it again: four new objects for each of the two force evaluations of
-  // every sub-step, and most of the time a multi-rider race took (the
-  // instance's `report-age.test.ts`, past its 5 s under coverage on CI). Filling
-  // a whole set changes none of its values, so the set itself is the answer.
-  if (FILLED.has(overrides)) return overrides as PhysicsCoefficients;
-  const whole = { ...DEFAULT_COEFFICIENTS, ...overrides };
-  FILLED.add(whole);
-  return whole;
+  return overrides === undefined ? DEFAULT_COEFFICIENTS : { ...DEFAULT_COEFFICIENTS, ...overrides };
 }
-
-/** Every set {@link withDefaultCoefficients} returned: each already has every field. */
-const FILLED = new WeakSet<Partial<PhysicsCoefficients>>([DEFAULT_COEFFICIENTS]);
 
 /**
  * The drag area `c_d · A`, in square metres — the only combination of those two
