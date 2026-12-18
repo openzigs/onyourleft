@@ -102,7 +102,8 @@ At your DNS provider, for the hostname riders reach (`<host>`):
    back (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), unless `<host>` has one SPF
    record, `v=spf1 -all`, and unless the domain's own record says `sp=reject` in so many words: that
    line stays red while its `sp=` is still `quarantine` or left to `p=`. Name the other names that send no mail
-   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1) and it checks each of them for `v=spf1 -all` too.
+   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1), or `none` if there are none, and it checks each of them for
+   `v=spf1 -all` too; left unset, that line fails.
 
 ## 3. Bootstrap the box
 
@@ -212,8 +213,10 @@ OYL_VPS_EXPECT_IPV4=<box address> OYL_VPS_EXPECT_IPV6=<box IPv6 address> \
 
 `OYL_VPS_MAIL_DOMAIN` is the sending subdomain of section 5.5, or `none` while the instance sends no
 mail; left unset, its line fails. `OYL_VPS_NO_MAIL_NAMES` lists, comma-separated, the names besides
-`<host>` that send no mail (section 2.1); leave it out if there are none, and leave `<your domain>` out
-of it if a mailbox sends from it.
+`<host>` that send no mail (section 2.1), or `none` if there are none; left unset, its line fails too
+([#3981](https://github.com/openzigs/onyourleft/issues/3981)). Leave `<your domain>` out of it if a
+mailbox sends from it. Each name in either must be letters, digits, dots and hyphens, not starting
+with `-`, `.`, `+` or `@`, or its line fails before `dig` is asked.
 
 It checks that:
 
@@ -227,8 +230,16 @@ It checks that:
 - DMARC holds back mail forged from the host and from the names under its domain, and the host's SPF
   record is `v=spf1 -all` (section 2.1). A FAIL never prints a record, which may name an address;
 - the domain's own DMARC record says `sp=reject`, the sending subdomain's DMARC record holds mail back
-  with `adkim=s` and `aspf=r` (section 5.5), and each name in `OYL_VPS_NO_MAIL_NAMES` has the SPF
-  record `v=spf1 -all`. No line names a name: a FAIL gives its place in the list;
+  with `adkim=s` and `aspf=r` (section 5.5), no `sp=` that lets the names below it through and no tag
+  written twice, and each name in `OYL_VPS_NO_MAIL_NAMES` has the SPF record `v=spf1 -all`. No line
+  names a name: a FAIL gives its place in the list. Under relaxed SPF alignment (`aspf=r`), **any name
+  under your domain that sends mail is trusted with the instance's mail**: a mail whose bounce address
+  is that name, and that passes its SPF, passes DMARC's SPF half for the mail subdomain. `check.sh`
+  takes your domain to be `<host>`'s last two labels, as it reads no public suffix list. Under a
+  two-label suffix (`box.example.co.uk`) that is the suffix, so the `sp=reject` line reads the suffix's
+  DMARC record in place of your domain's: it fails if the suffix publishes none, and if the suffix
+  publishes one of its own (some do), it passes or fails on that record whatever your domain's says.
+  Under such a suffix, read your domain's record by hand, whether the line is red or green;
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
@@ -431,7 +442,14 @@ never in the repository, an issue or a pull request.
    ```
 
    `adkim=s`: the DKIM signature must be the mail subdomain's own. `aspf=r`: a provider's bounce domain
-   is usually a name below the mail subdomain, which aligns only relaxed. Once the reports have shown
+   is usually a name below the mail subdomain, which aligns only relaxed. Relaxed alignment trusts
+   every name under your domain that sends mail with the instance's mail, so keep the names that may
+   send few, and give every other one `v=spf1 -all` (section 2.1). Leave `sp=` out or set it to
+   `reject` or `quarantine`; `check.sh` fails any other `sp=`, one with no readable value among them,
+   and a tag written twice. Under RFC 7489 a name below the mail subdomain with no DMARC record of its
+   own takes your domain's record, whose `sp=reject` (section 2.1) covers it; a receiver that walks up
+   the tree of names (the DMARC revision, DMARCbis) reads this record's `sp=` for it instead, or its
+   `p=` when `sp=` is left out. Once the reports have shown
    every mail passing for a few weeks, change `p=quarantine` to `p=reject`. This record covers the mail
    subdomain only; `<host>` and the rest of your domain are section 2.1's DMARC record.
 
@@ -512,15 +530,36 @@ never in the repository, an issue or a pull request.
    as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
    DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Then open its raw source (the mail
    client's "show original" or "view source") and check that **the provider changed nothing**
-   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)):
+   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)).
+
+   **Decode the body first** ([#3981](https://github.com/openzigs/onyourleft/issues/3981)). The instance
+   sends it base64-encoded, so the text, the code and any link are not readable in the raw source, and
+   searching it for `http` proves nothing. Save the raw source as a file outside the clone
+   (`mail.eml`), and print every part decoded, with its type:
+
+   ```bash
+   python3 -I -c '
+   import email, sys
+   with open(sys.argv[1], "rb") as handle:
+       message = email.message_from_binary_file(handle)
+   for part in message.walk():
+       if not part.is_multipart():
+           print("---", part.get_content_type(), part.get("Content-Transfer-Encoding"))
+           print(part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace"))
+   ' mail.eml
+   ```
+
+   Read the checks below against what it prints, then delete the file: it holds your address and the
+   code. Check that:
+
    - it is one `text/plain` part, as the instance sends it, with no `text/html` part the provider
      added;
    - the subject and the text read as `apps/instance/src/auth/recovery-mail.ts` writes them, word for
      word, and the code in it is whole, unwrapped and unchanged. A confirmation mail proves the last
      at no cost: confirm a recovery address of your own in the app, type the mailed code in, and see
      the address confirmed;
-   - nothing in the source is a rewritten link or a tracking picture: no `http`, no `href`, no `<img`,
-     and no name of the provider's own link domain.
+   - nothing in the decoded parts is a rewritten link or a tracking picture: no `http`, no `href`, no
+     `<img`, and no name of the provider's own link domain.
 
    Record `PASS` or `FAIL` for each. A `FAIL` on the last means tracking is on whatever step 3 read:
    turn it off and send again before any rider's mail.
@@ -585,16 +624,18 @@ comes. Then:
 2. Either way it stops at 00:00 UTC on its own, and the shares mean recovery codes and notices are
    the last to be refused. Notices refused now go out within the first hour of the next UTC day.
 3. If it is use, tell the owner: a higher budget is their call, and only while it stays under the
-   provider's cap. If it is abuse, record it for #3514, and tell any rider who is locked out today to
+   provider's cap. If it is abuse, record it for #3514 as counts and times only, never an address or a
+   username, and tell any rider who is locked out today to
    use their recovery codes on paper.
 4. The rule also fires on no data, when the metric stops arriving: read that as the instance or Alloy
    being down (the other alerts say which), not as a spent budget.
 
 **Before the beta grows past its first invites**, [#3514](https://github.com/openzigs/onyourleft/issues/3514)'s
 per-address and per-account limits that survive a restart must land. The budget is one count for the
-whole instance. What stands between a stranger and it today is the per-client-address hourly limit,
-which is kept in memory and resets with every restart, and the per-account caps: three new addresses
-a day, and three recovery codes a day once the day's count is past half the recovery share (36 of 80).
+whole instance. What stands between a stranger and it today is the per-client-address hourly limit
+and the per-account caps: three new addresses a day, and three recovery codes a day once the day's
+count is past half the recovery share (36 of 80). **Both are kept in memory and reset with every
+restart**, the per-account caps as well as the hourly limit: only the budget itself survives one.
 The recovery route needs no sign-in, so a stranger who knows riders' addresses or usernames can spend
 36 recovery codes three per rider: with fewer than about a dozen riders that never reaches the
 recovery share's 72, and past a dozen it does, every day, and then no rider can be mailed a code. The
