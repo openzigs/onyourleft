@@ -8092,7 +8092,9 @@ select.oyl-input {
 }
 
 .oyl-builder-save__name {
-  flex: 1 1 13rem;
+  /* 10rem: room for *Save workout* beside it in the 315 px builder column
+     of an 800 px tablet held upright. */
+  flex: 1 1 10rem;
   min-inline-size: 0;
 }
 
