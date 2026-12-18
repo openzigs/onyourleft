@@ -92,6 +92,12 @@ interface IdentityTesting {
     usernames?: 'required';
     emailRecovery?: boolean;
     config?: { usernames?: 'required' };
+    /** #4319: the hosted allowance, metered as `instance.ts` meters it. */
+    allowance?: {
+      settings: Readonly<Record<string, unknown>>;
+      onProjectKey: (athleteId: string) => Promise<boolean>;
+      entitled?: (athleteId: string) => Promise<boolean>;
+    };
   }): Promise<IdentityInstance>;
 }
 
@@ -118,6 +124,17 @@ const GUARD: MaskingGuard = {
       radius: 400,
     },
   ],
+};
+
+/** A hosted instance's allowance (`apps/instance` §`AllowanceSettings`), in micro-dollars. */
+const METERED = {
+  ceiling: 20_000_000,
+  hostingBill: 5_000_000,
+  price: { input: 1_000_000, output: 4_000_000 },
+  freeWriteUps: 3,
+  writeUpsPerMonth: 20,
+  replansPerMonth: 10,
+  rideMinutesPerMonth: 120,
 };
 
 let testing: IdentityTesting;
@@ -161,6 +178,8 @@ async function signedIn(
     readonly guard?: () => Promise<MaskingGuard>;
     /** #3983: signed up to the hosted sign-up, the address not confirmed yet. */
     readonly held?: true;
+    /** #4319: an instance that meters its own key, and this rider's jobs on it. */
+    readonly metered?: { readonly entitled: boolean };
   } = {},
 ) {
   const model = await startFakeModelServer(script);
@@ -177,6 +196,15 @@ async function signedIn(
     ...(options.held === true
       ? { usernames: 'required', emailRecovery: true, config: { usernames: 'required' } }
       : {}),
+    ...(options.metered === undefined
+      ? {}
+      : {
+          allowance: {
+            settings: METERED,
+            onProjectKey: async () => Promise.resolve(true),
+            entitled: async () => Promise.resolve(options.metered?.entitled === true),
+          },
+        }),
   });
   closing.push(world);
   const send: InstanceSend & ReturnType<typeof vi.fn> = vi.fn((url: string, init: RequestInit) =>
@@ -430,6 +458,38 @@ describe('a consent names the key the rider was shown (#4250)', () => {
   });
 });
 
+describe('what is left of the allowance on the instance’s own key (#4319)', () => {
+  it('reads what the instance meters for this rider, through a fresh port', async () => {
+    const device = await signedIn([], { metered: { entitled: true } });
+    expect(await device.port().readHostedSettings()).toStrictEqual({
+      kind: 'held',
+      settings: {
+        key: null,
+        consent: null,
+        allowance: {
+          freeWriteUps: { limit: 3, used: 0 },
+          writeUps: { limit: 20, used: 0 },
+          rePlans: { limit: 10, used: 0 },
+          rideMinutes: { limit: 120, used: 0 },
+          ceilingReached: false,
+        },
+      },
+    });
+  });
+
+  it('reads no monthly write-ups for a rider who does not hold the entitlement', async () => {
+    const device = await signedIn([], { metered: { entitled: false } });
+    const read = await device.port().readHostedSettings();
+    expect(read.kind === 'held' ? read.settings.allowance?.writeUps : 'failed').toBeNull();
+  });
+
+  it('carries no allowance at all from a self-hosted instance that meters nothing', async () => {
+    const device = await signedIn();
+    const read = await device.port().readHostedSettings();
+    expect(read).toStrictEqual({ kind: 'held', settings: { key: null, consent: null } });
+  });
+});
+
 describe('with no sealed session nothing is sent (#1192, ADR 0047 D-11)', () => {
   it('says the session’s own sentence for every press, from a copy a website served', async () => {
     const device = await signedIn();
@@ -523,6 +583,15 @@ function scripted(answers: Answer[]) {
 const HELD_BODY = {
   key: { url: `${SERVICE}/v1`, model: 'm', setAt: 1, reasoningTokens: null, setBy: 'app' },
   consent: { origin: SERVICE, recordedAt: 2 },
+};
+
+/** `GET /v1/analysis/hosted`'s `allowance` (#3513), as a hosted instance sends it. */
+const ALLOWANCE_BODY = {
+  freeWriteUps: { limit: 3, used: 1 },
+  writeUps: null,
+  rePlans: { limit: 10, used: 4 },
+  rideMinutes: { limit: 120, used: 130 },
+  ceilingReached: true,
 };
 
 describe('each call, as it is made', () => {
@@ -775,6 +844,16 @@ describe('an instance is untrusted input', () => {
     expect(storage.map.size).toBe(0);
   });
 
+  // #4319: `null` is an instance that meters nothing for this rider; an older one sends nothing.
+  it('reads a hosted allowance as the instance sent it, and null or none as no allowance', () => {
+    expect(
+      hostedSettingsFrom({ ...HELD_BODY, allowance: ALLOWANCE_BODY })?.allowance,
+    ).toStrictEqual(ALLOWANCE_BODY);
+    expect(hostedSettingsFrom({ ...HELD_BODY, allowance: null })).not.toHaveProperty('allowance');
+    expect(hostedSettingsFrom(HELD_BODY)).not.toHaveProperty('allowance');
+    expect(hostedSettingsFrom({ ...HELD_BODY, allowance: null })?.key).not.toBeNull();
+  });
+
   // #3512: the instance's own key, offered to a rider on the project's hosted instance.
   it('reads the instance’s own key, offered to this rider, as a key the consent can name', () => {
     expect(
@@ -803,6 +882,28 @@ describe('an instance is untrusted input', () => {
     ],
     ['an http: consent', { ...HELD_BODY, consent: { origin: 'http://models.example' } }],
     ['a consent that is text', { ...HELD_BODY, consent: 'yes' }],
+    // #4319: an allowance the instance sends is whole, or the answer is not read.
+    ['a hosted allowance that is text', { ...HELD_BODY, allowance: 'plenty' }],
+    [
+      'a hosted allowance with a negative count',
+      { ...HELD_BODY, allowance: { ...ALLOWANCE_BODY, rePlans: { limit: 10, used: -1 } } },
+    ],
+    [
+      'a hosted allowance with a fractional limit',
+      { ...HELD_BODY, allowance: { ...ALLOWANCE_BODY, rideMinutes: { limit: 1.5, used: 0 } } },
+    ],
+    [
+      'a hosted allowance missing its free write-ups',
+      { ...HELD_BODY, allowance: { ...ALLOWANCE_BODY, freeWriteUps: undefined } },
+    ],
+    [
+      'a hosted allowance whose monthly write-ups are text',
+      { ...HELD_BODY, allowance: { ...ALLOWANCE_BODY, writeUps: '20' } },
+    ],
+    [
+      'a hosted allowance whose ceiling is not a yes or no',
+      { ...HELD_BODY, allowance: { ...ALLOWANCE_BODY, ceilingReached: 'no' } },
+    ],
   ])('reads %s as no settings at all', async (_name, body) => {
     expect(hostedSettingsFrom(body)).toBeUndefined();
     const { port, storage } = scripted([{ status: 200, body }]);
