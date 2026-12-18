@@ -233,23 +233,32 @@ export const GROWN_SPECIES: readonly GrownSpecies[] = [
     // As the committed fir's: the stem's wood and none of its boughs'.
     middle: { sides: [6, 3, 3, 3], deepestWood: 0, ringEvery: 1, leafEvery: 3, leafGrowth: 1.4 },
   },
+  // #4457: the two bushes are FOLIAGE, not a stem with twigs. Each keeps its
+  // 60 twigs and 180 crossed cards (1 410 triangles) and fills out by its
+  // card's side: 0.28 m to 0.46 m for the thorn, 0.24 m to 0.54 m for the
+  // laurel. A bush is fitted to one size by its largest extent
+  // (`three-renderer.ts` §`grownShapeOf`), so what a rider sees is the card's
+  // side as a share of that extent: 0.10 for both before, 0.16 and 0.21 now.
+  // The stems are shorter, so the lowest cards stand over them, and the
+  // laurel's twigs lift and its cards splay less, so that none hangs further
+  // below the bush's foot than `near-field.ts` §`sceneryReach` allows.
   {
     id: 'grown_thorn',
     kind: 'shrub',
     host: 'generated_oak_c',
     seed: 3256,
     levels: 2,
-    length: [0.35, 0.95, 0.42, 0],
+    length: [0.3, 0.8, 0.4, 0],
     radius: [0.05, 0.6, 0.6, 0],
     sections: [1, 4, 1, 1],
     children: [9, 6, 0, 0],
     start: [0, 0.1, 0.15, 0],
-    angle: [0, 48, 50, 0],
+    angle: [0, 46, 50, 0],
     gnarl: [0, 0.2, 0.15, 0],
-    lift: [0, 0.08, 0, 0],
+    lift: [0, 0.18, 0, 0],
     taper: [0.3, 0.7, 0.8, 0],
-    crown: [1, 1],
-    leaves: { perTwig: 2, start: 0.2, size: 0.28, variance: 0.3, crossed: true, splay: 50 },
+    crown: [0.7, 1.3],
+    leaves: { perTwig: 2, start: 0.2, size: 0.46, variance: 0.3, crossed: true, splay: 50 },
     barkRepeat: [1, 1],
     full: { sides: [5, 4, 3, 3], deepestWood: 2, ringEvery: 1, leafEvery: 1, leafGrowth: 1 },
   },
@@ -259,17 +268,17 @@ export const GROWN_SPECIES: readonly GrownSpecies[] = [
     host: 'generated_hornbeam_c',
     seed: 3257,
     levels: 2,
-    length: [0.4, 0.7, 0.34, 0],
+    length: [0.25, 0.62, 0.3, 0],
     radius: [0.05, 0.6, 0.6, 0],
     sections: [1, 4, 1, 1],
     children: [9, 6, 0, 0],
     start: [0, 0.1, 0.1, 0],
-    angle: [0, 58, 45, 0],
+    angle: [0, 52, 45, 0],
     gnarl: [0, 0.12, 0.1, 0],
-    lift: [0, 0.14, 0.05, 0],
+    lift: [0, 0.2, 0.35, 0],
     taper: [0.3, 0.7, 0.8, 0],
     crown: [1, 1],
-    leaves: { perTwig: 2, start: 0.15, size: 0.24, variance: 0.2, crossed: true, splay: 55 },
+    leaves: { perTwig: 2, start: 0.15, size: 0.54, variance: 0.2, crossed: true, splay: 32 },
     barkRepeat: [1, 1],
     full: { sides: [5, 4, 3, 3], deepestWood: 2, ringEvery: 1, leafEvery: 1, leafGrowth: 1 },
   },
