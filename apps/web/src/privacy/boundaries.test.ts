@@ -97,6 +97,10 @@ import { tileBounds } from '@onyourleft/map-features';
 import { flatHeightTile } from '@onyourleft/map-features/testing';
 
 import { coordinatesIn, insideZone } from './boundaries';
+import { testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 /** Small enough to be quick, long enough to enter a zone and leave it again. */
 const SAMPLE_COUNT = 400;
@@ -451,7 +455,7 @@ describe('coordinatesIn finds a position wherever it sits', () => {
 });
 
 describe('a departing payload carries no coordinate inside a privacy zone', () => {
-  it('a shared ride does not, in any field', () => {
+  it('a shared ride does not, in any field', async () => {
     const ride = rideFor(ATHLETE_A, { hasPosition: true });
     const streams = streamSetFor(ride, { sampleCount: SAMPLE_COUNT });
     const latitude = streams.channels.latitude;
@@ -463,7 +467,13 @@ describe('a departing payload carries no coordinate inside a privacy zone', () =
     }));
     const zone = zoneOver(positions);
 
-    const shared = sharedTrack({ activityId: ride.id, latitude, longitude, zones: [zone] });
+    const shared = await sharedTrack({
+      trimKey: KEY,
+      activityId: ride.id,
+      latitude,
+      longitude,
+      zones: [zone],
+    });
 
     // The fixture has to be one where trimming actually happened, or "nothing
     // inside the zone" is true because the zone was nowhere near the ride.
@@ -473,22 +483,26 @@ describe('a departing payload carries no coordinate inside a privacy zone', () =
 
     const found = coordinatesIn(shared);
     expect(found.length).toBeGreaterThan(0);
-    expect(insideZone(found, zone, ride.id).map((each) => each.path)).toStrictEqual([]);
+    expect((await insideZone(found, zone, ride.id, KEY)).map((each) => each.path)).toStrictEqual(
+      [],
+    );
   });
 
-  it('a shared route does not, in any field', () => {
+  it('a shared route does not, in any field', async () => {
     const route = routeFor(ATHLETE_A, { loop: false, spacingMetres: 10, sideMetres: 400 });
     const zone = zoneOver(route.profile.positions);
 
-    const share = routeShare(route, [zone]);
+    const share = await routeShare(route, [zone], KEY);
 
     expect(share.track.trimmedPoints).toBeGreaterThan(0);
     const found = coordinatesIn(share);
     expect(found.length).toBeGreaterThan(0);
-    expect(insideZone(found, zone, route.id).map((each) => each.path)).toStrictEqual([]);
+    expect((await insideZone(found, zone, route.id, KEY)).map((each) => each.path)).toStrictEqual(
+      [],
+    );
   });
 
-  it('a shared ride withholds the whole of a zone it never leaves', () => {
+  it('a shared ride withholds the whole of a zone it never leaves', async () => {
     // The other end of the range: when everything is inside, the payload is
     // empty rather than partially trimmed, and `zonesApplied` is what tells a
     // rider "you have no zones" apart from "this ride never went near one".
@@ -502,7 +516,13 @@ describe('a departing payload carries no coordinate inside a privacy zone', () =
     }));
     const wide: PrivacyZoneRecord = { ...zoneOver(positions), radius: metres(5_000) };
 
-    const shared = sharedTrack({ activityId: ride.id, latitude, longitude, zones: [wide] });
+    const shared = await sharedTrack({
+      trimKey: KEY,
+      activityId: ride.id,
+      latitude,
+      longitude,
+      zones: [wide],
+    });
 
     expect(shared.segments).toStrictEqual([]);
     expect(shared.startsAtIndex).toBeUndefined();
@@ -530,7 +550,7 @@ describe('a corridor read asks for no tile touching a zone — #1539', () => {
     return coordinatesIn(points);
   };
 
-  it('plans no request whose tile has a point in the zone, over a route that starts in one', () => {
+  it('plans no request whose tile has a point in the zone, over a route that starts in one', async () => {
     const route = routeFor(ATHLETE_A, { sideMetres: 1_200, spacingMetres: 10 });
     const start = route.profile.positions[0];
     if (start === undefined) throw new Error('no start');
@@ -538,7 +558,7 @@ describe('a corridor read asks for no tile touching a zone — #1539', () => {
     const plan = planCorridor(route.profile.positions, [zone]);
     expect(plan?.requestable.length).toBeGreaterThan(0);
     for (const tile of plan?.requestable ?? []) {
-      expect(insideZone(edgePoints(tile), zone, route.id)).toStrictEqual([]);
+      expect(await insideZone(edgePoints(tile), zone, route.id, KEY)).toStrictEqual([]);
     }
     // Not vacuous: the tile the zone sits in was in the cover, and was held back.
     const zoned = plan?.tiles.filter((tile) => tile.state === 'privacy-zone') ?? [];
@@ -556,20 +576,20 @@ describe('a corridor read asks for no tile touching a zone — #1539', () => {
 });
 
 describe('a room’s route leaves only when none of it is in a zone — #784', () => {
-  it('refuses a route that crosses a zone, and what does depart has no point in any', () => {
+  it('refuses a route that crosses a zone, and what does depart has no point in any', async () => {
     const route = routeFor(ATHLETE_A, { loop: false, spacingMetres: 10, sideMetres: 400 });
     const zone = zoneOver(route.profile.positions);
-    expect(sharedRoomRoute(route, [zone]).kind).toBe('refused');
+    expect((await sharedRoomRoute(route, [zone], KEY)).kind).toBe('refused');
     // The same route with the zone elsewhere departs — the fixture is one
     // where something really leaves, so "nothing inside" is not vacuous.
     const far = { ...zone, centre: geographicPosition(degreesLatitude(0), degreesLongitude(0)) };
-    const shared = sharedRoomRoute(route, [far]);
+    const shared = await sharedRoomRoute(route, [far], KEY);
     if (shared.kind !== 'shared') throw new Error(`refused: ${shared.reason}`);
     const found = coordinatesIn(decodeGpxRoute(shared.gpx).profile.positions);
     expect(found.length).toBeGreaterThan(0);
-    expect(insideZone(found, far, route.id)).toStrictEqual([]);
+    expect(await insideZone(found, far, route.id, KEY)).toStrictEqual([]);
     // And the zone the route crosses WOULD have been found in it.
-    expect(insideZone(found, zone, route.id).length).toBeGreaterThan(0);
+    expect((await insideZone(found, zone, route.id, KEY)).length).toBeGreaterThan(0);
   });
 });
 
@@ -664,13 +684,16 @@ describe('the route planner sends its instance no point inside a zone — #2008'
       const found = coordinatesIn(positionsAsked(valhalla.requests));
       // Something really left, so "nothing inside" is not vacuous…
       expect(found.length).toBeGreaterThan(0);
-      expect(insideZone(found, zone, route.id)).toStrictEqual([]);
+      expect(await insideZone(found, zone, route.id, KEY)).toStrictEqual([]);
       // …and the walk would have seen a point in the zone had one been sent.
       expect(
-        insideZone(
-          coordinatesIn(positions.map(({ latitude, longitude }) => ({ latitude, longitude }))),
-          zone,
-          route.id,
+        (
+          await insideZone(
+            coordinatesIn(positions.map(({ latitude, longitude }) => ({ latitude, longitude }))),
+            zone,
+            route.id,
+            KEY,
+          )
         ).length,
       ).toBeGreaterThan(0);
     } finally {
@@ -892,7 +915,9 @@ describe('a write-up job is sent no coordinate at all — #1102', () => {
     }));
     const zone = zoneOver(positions);
     // The fixture is one the zone matters to: the ride's own track enters it.
-    expect(insideZone(coordinatesIn(positions), zone, ride.id).length).toBeGreaterThan(0);
+    expect((await insideZone(coordinatesIn(positions), zone, ride.id, KEY)).length).toBeGreaterThan(
+      0,
+    );
     await harness.write(async (store) => {
       await store.putActivity(ride);
       await store.putStreamSet(streams);
@@ -912,7 +937,7 @@ describe('a write-up job is sent no coordinate at all — #1102', () => {
     // Something was sent, or "no coordinate" is true of nothing.
     expect(body?.input.sections.length).toBeGreaterThan(0);
     expect(coordinatesIn(body)).toStrictEqual([]);
-    expect(insideZone(coordinatesIn(body), zone, ride.id)).toStrictEqual([]);
+    expect(await insideZone(coordinatesIn(body), zone, ride.id, KEY)).toStrictEqual([]);
     reader.close();
     await harness.destroy();
   });
@@ -1005,7 +1030,7 @@ describe("a retained payload keeps the athlete's own coordinates", () => {
 
     // The point of the test: the samples that a *shared* copy would withhold
     // are present here. Not "some coordinates survived" — these ones did.
-    const withheld = insideZone(written, zone, ride.id);
+    const withheld = await insideZone(written, zone, ride.id, KEY);
     expect(withheld.length).toBeGreaterThan(0);
 
     // And the athlete's own centre is in there at full precision, which is the

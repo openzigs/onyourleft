@@ -88,12 +88,16 @@ import { isCircuitRouteId, isLevelRouteId, isPresetRouteId } from './ids';
 import {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
+  fromPersistedTrimKey,
   toPersistedActivityRecord,
   toPersistedDeviceKey,
+  toPersistedTrimKey,
   type DeviceKeyRecord,
   type PersistedActivityRecord,
   type PersistedDeviceKey,
+  type PersistedTrimKey,
   type StoredActivityRecord,
+  type TrimKeyRecord,
 } from './identity';
 import {
   fromPersistedActivity,
@@ -603,6 +607,10 @@ export class ActivityStore {
 
   get #deviceKeys(): Table<PersistedDeviceKey, string> {
     return this.#db.table<PersistedDeviceKey, string>(TABLE.deviceKeys);
+  }
+
+  get #trimKeys(): Table<PersistedTrimKey, string> {
+    return this.#db.table<PersistedTrimKey, string>(TABLE.trimKeys);
   }
 
   get #activityRecords(): Table<PersistedActivityRecord, string> {
@@ -1165,6 +1173,7 @@ export class ActivityStore {
         this.#recentlyDeleted,
         this.#worldCorridors,
         this.#riddenBlocks,
+        this.#trimKeys,
       ],
       async () => {
         // The signed records and the device key go with the athlete. The key is
@@ -1174,6 +1183,9 @@ export class ActivityStore {
         // that can still *act* on their behalf.
         await this.#activityRecords.where(INDEX.activityRecordByAthlete).equals(id).delete();
         await this.#deviceKeys.delete(id);
+        // #4449. The trim key goes with them: it is what keeps a shared copy's
+        // edges unknowable, and a fresh athlete under the same id draws anew.
+        await this.#trimKeys.delete(id);
         await this.#streamBlobs.where(INDEX.streamBlobByAthlete).equals(id).delete();
         const streamSets = await this.#streamSets
           .where(INDEX.streamSetByAthlete)
@@ -4084,6 +4096,42 @@ export class ActivityStore {
   async getDeviceKey(owner: AthleteId): Promise<DeviceKeyRecord | undefined> {
     const row = await this.#deviceKeys.get(owner);
     return row === undefined ? undefined : fromPersistedDeviceKey(row);
+  }
+
+  /**
+   * Stores this device's privacy-zone trim key for an athlete (#4449).
+   * **Write-once**, for `putDeviceKey`'s reason: a second key would draw a
+   * second trim radius for every ride already shared, and two draws for one
+   * ride hand an observer two constraints (ADR 0004 B). A `CryptoKey` cannot
+   * be compared, so any second key is refused; `ensureTrimKey` in
+   * `web-crypto.ts` is written against this refusal and, on losing the
+   * two-tab race, re-reads and adopts the winner.
+   *
+   * @throws {StoreReferentialError} if `record.athleteId` names no athlete.
+   * @throws {StoreValidationError} if a key is already stored.
+   */
+  async putTrimKey(record: TrimKeyRecord): Promise<void> {
+    const row = toPersistedTrimKey(record);
+    await this.#db.transaction('rw', [this.#athletes, this.#trimKeys], async () => {
+      await this.#requireAthlete(record.athleteId);
+      if ((await this.#trimKeys.get(record.athleteId)) !== undefined) {
+        throw new StoreValidationError(
+          `athlete ${record.athleteId} already has a trim key; it is write-once, ` +
+            `because a second one would move the edges of every shared copy`,
+        );
+      }
+      await this.#trimKeys.put(row);
+    });
+  }
+
+  /**
+   * This device's privacy-zone trim key for an athlete (#4449), or
+   * `undefined` before the first is made. Scoped by construction: the
+   * athlete is the primary key.
+   */
+  async getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined> {
+    const row = await this.#trimKeys.get(owner);
+    return row === undefined ? undefined : fromPersistedTrimKey(row);
   }
 
   /**

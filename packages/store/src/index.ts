@@ -315,19 +315,22 @@ export {
 // persistence and the WebCrypto primitive — see `web-crypto.ts` for the seam,
 // and `docs/architecture.md` for the record format a stranger's verifier reads.
 
-export type { DeviceKeyRecord, StoredActivityRecord } from './identity';
-export type { PersistedActivityRecord, PersistedDeviceKey } from './identity';
+export type { DeviceKeyRecord, StoredActivityRecord, TrimKeyRecord } from './identity';
+export type { PersistedActivityRecord, PersistedDeviceKey, PersistedTrimKey } from './identity';
 export {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
+  fromPersistedTrimKey,
   toPersistedActivityRecord,
   toPersistedDeviceKey,
+  toPersistedTrimKey,
 } from './identity';
 
-export type { DeviceKeyStorage, WebCryptoKeystoreOptions } from './web-crypto';
+export type { DeviceKeyStorage, TrimKeyStorage, WebCryptoKeystoreOptions } from './web-crypto';
 export {
   createWebCryptoKeystore,
   ensureDeviceSigningKey,
+  ensureTrimKey,
   generateDeviceKey,
   signingKeyFor,
   webCryptoHpkePrimitives,

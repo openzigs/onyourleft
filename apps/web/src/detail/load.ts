@@ -39,6 +39,7 @@ import type { PowerDurationCurve, Watts } from '@onyourleft/domain';
 import { distanceProfile, DISTANCE_STEPS, type DistanceProfile } from './axis';
 import { ridePowerCurve } from './curve';
 import { sharedTrack, type SharedTrack } from './privacy';
+import { trimKeyFor } from './trim-key';
 import { CHART_POINTS, downsample, gapSamples, seriesFor, type TraceChannel } from './series';
 import type { DetailPort } from './store-port';
 
@@ -299,5 +300,12 @@ async function loadTrack(
     return undefined;
   }
   const zones = applyZones ? await port.store.listPrivacyZones(port.athleteId) : [];
-  return sharedTrack({ activityId: id, latitude, longitude, zones });
+  const trimKey = await trimKeyFor(port.store, port.athleteId, zones);
+  return sharedTrack({
+    activityId: id,
+    latitude,
+    longitude,
+    zones,
+    ...(trimKey === undefined ? {} : { trimKey }),
+  });
 }

@@ -45,6 +45,7 @@ import {
 } from '@onyourleft/store';
 
 import type { DetailPort, DetailStore } from './store-port';
+import { memoryTrimKeys } from './trim-key-testing';
 
 /** The channels a stub ride carries, as a partial map of full-resolution series. */
 export type StubChannels = {
@@ -197,6 +198,8 @@ export function stubDetail(
       zoneReads.push(zoneReads.length);
       return Promise.resolve([...zones]);
     },
+    // #4449: the trim key the shared view draws each zone's edge under.
+    ...memoryTrimKeys(),
     getSideCameraReport: (_owner: AthleteId, id: ActivityId) => {
       if (id !== ride.activity.id || ride.sideCamera === undefined) {
         return Promise.resolve(undefined);

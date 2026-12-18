@@ -27,6 +27,10 @@ import {
   MAXIMUM_ROUTE_NAME_LENGTH,
   routeFromGpx,
 } from './save';
+import { testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 const ATHLETE = athleteId('athlete-a');
 const NOW = unixSeconds(1_700_000_000);
@@ -189,9 +193,9 @@ describe('naming', () => {
 });
 
 describe('editing — #73 criterion 2', () => {
-  it('updates in place rather than versioning, keeping the id and the geometry', () => {
+  it('updates in place rather than versioning, keeping the id and the geometry', async () => {
     const stored = imported(gpx(2000, 2000));
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: 'Renamed', visibility: 'private', readAt: stored.updatedAt },
       unixSeconds(NOW + 60),
@@ -205,11 +209,11 @@ describe('editing — #73 criterion 2', () => {
     expect(outcome.record.updatedAt).toBe(unixSeconds(NOW + 60));
   });
 
-  it('refuses when the stored route moved under the editor', () => {
+  it('refuses when the stored route moved under the editor', async () => {
     // The whole of the concurrency story with no server: the editor hands back
     // the updatedAt it READ, and a mismatch means a second tab got there first.
     const stored = { ...imported(gpx(2000, 2000)), updatedAt: unixSeconds(NOW + 500) };
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: 'Renamed', visibility: 'private', readAt: NOW },
       unixSeconds(NOW + 600),
@@ -220,12 +224,12 @@ describe('editing — #73 criterion 2', () => {
     expect(outcome.refusal.message).toContain('nothing here has been saved');
   });
 
-  it('compares the value read, not which timestamp is newer', () => {
+  it('compares the value read, not which timestamp is newer', async () => {
     // Two saves inside the same second is exactly the case a second tab
     // produces, and a "is the stored one newer" test would let them overwrite
     // each other silently.
     const stored = { ...imported(gpx(2000, 2000)), updatedAt: unixSeconds(NOW + 5) };
-    const sameSecond = editRoute(
+    const sameSecond = await editRoute(
       stored,
       { name: 'Renamed', visibility: 'private', readAt: NOW },
       unixSeconds(NOW + 5),
@@ -233,9 +237,9 @@ describe('editing — #73 criterion 2', () => {
     expect(sameSecond.status).toBe('refused');
   });
 
-  it('always advances updatedAt, so two saves in one second do not look identical', () => {
+  it('always advances updatedAt, so two saves in one second do not look identical', async () => {
     const stored = imported(gpx(2000, 2000));
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: 'Renamed', visibility: 'private', readAt: stored.updatedAt },
       stored.updatedAt,
@@ -246,9 +250,9 @@ describe('editing — #73 criterion 2', () => {
     expect(outcome.record.updatedAt).toBeGreaterThan(stored.updatedAt);
   });
 
-  it('still refuses a blank name', () => {
+  it('still refuses a blank name', async () => {
     const stored = imported(gpx(2000, 2000));
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: '  ', visibility: 'private', readAt: stored.updatedAt },
       unixSeconds(NOW + 60),
@@ -260,15 +264,16 @@ describe('editing — #73 criterion 2', () => {
 });
 
 describe('publishing — #73 criteria 5 and 6', () => {
-  it('refuses to widen a route whose start is inside a privacy zone', () => {
+  it('refuses to widen a route whose start is inside a privacy zone', async () => {
     // The route begins at home. Trimming would move its start, and a route with
     // a different start is not the route.
     const stored = imported(gpx(3000, 0));
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: stored.name, visibility: 'public', readAt: stored.updatedAt },
       unixSeconds(NOW + 60),
       [zone()],
+      KEY,
     );
     expect(outcome.status).toBe('refused');
     if (outcome.status !== 'refused') return;
@@ -276,39 +281,42 @@ describe('publishing — #73 criteria 5 and 6', () => {
     expect(outcome.refusal.message).toContain('would not be this route');
   });
 
-  it('allows widening a route that never goes near a zone', () => {
+  it('allows widening a route that never goes near a zone', async () => {
     const stored = imported(gpx(2000, 2000));
-    const outcome = editRoute(
+    const outcome = await editRoute(
       stored,
       { name: stored.name, visibility: 'public', readAt: stored.updatedAt },
       unixSeconds(NOW + 60),
       [zone()],
+      KEY,
     );
     expect(outcome.status).toBe('saved');
     if (outcome.status !== 'saved') return;
     expect(outcome.record.visibility).toBe('public');
   });
 
-  it('does not re-ask the question when an already-shared route is renamed', () => {
+  it('does not re-ask the question when an already-shared route is renamed', async () => {
     // Asking on every save would train a rider to click past it. The check is
     // at the moment of WIDENING, which is the moment the risk is taken.
     const shared: RouteRecord = { ...imported(gpx(3000, 0)), visibility: 'public' };
-    const outcome = editRoute(
+    const outcome = await editRoute(
       shared,
       { name: 'Renamed', visibility: 'public', readAt: shared.updatedAt },
       unixSeconds(NOW + 60),
       [zone()],
+      KEY,
     );
     expect(outcome.status).toBe('saved');
   });
 
-  it('narrowing back to private is never refused', () => {
+  it('narrowing back to private is never refused', async () => {
     const shared: RouteRecord = { ...imported(gpx(3000, 0)), visibility: 'public' };
-    const outcome = editRoute(
+    const outcome = await editRoute(
       shared,
       { name: shared.name, visibility: 'private', readAt: shared.updatedAt },
       unixSeconds(NOW + 60),
       [zone()],
+      KEY,
     );
     expect(outcome.status).toBe('saved');
   });

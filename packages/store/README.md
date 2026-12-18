@@ -1016,6 +1016,26 @@ dropped**, which is also the rollback: export → downgrade → re-import keeps 
 `worldCorridors` included and read back, and leaves version 23 with an empty `riddenBlocks`. That is
 run by `migrations.test.ts` §"version 23 rolls back".
 
+## The privacy-zone trim key — #4449, ADR 0004 B
+
+Schema version 24, additive: a new store, `trimKeys`, and no existing record changes shape. ADR 0004 B
+draws a shared copy's trim radius deterministically from (activity id, zone id) and asks for a
+**keyed** derivation. Until #4449 the app drew it from an unkeyed FNV-1a hash, so anybody who knew the
+two ids could compute the radius. The key is HMAC-SHA-256, one per athlete on this device, made with
+`extractable: false`, so it signs and cannot be read out, like `deviceKeys`' private half.
+
+`ensureTrimKey(storage, owner)` (`web-crypto.ts`) returns the stored key, or makes one on first use.
+`putTrimKey` is **write-once**: a second key would draw a second radius for a ride already shared,
+which hands an observer two constraints. Two tabs that both make the first key race as the device
+keystore does, and the loser adopts the winner's. `getTrimKey(owner)` is a point lookup on the
+athlete, and `activity-store.scoping.test.ts` probes it. `deleteAthlete` removes the row with the
+device key. `trim-key-store.test.ts` covers all of this through a fresh connection.
+
+⚠️ **The key does not survive a rollback or a second device.** It cannot be exported, so export →
+downgrade → re-import (`migrations.test.ts` §"version 24 rolls back") comes back without it. A second
+device makes its own key too. Either way, a copy shared after that is trimmed at new edges. No trimmed
+copy is shared anywhere today (#4449's own note), so nothing published moves.
+
 ## Not in this package
 
 - **Devices and gear.** Additive object stores in a later schema version.

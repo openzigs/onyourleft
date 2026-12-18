@@ -833,7 +833,10 @@ describe('#63 — the map on the detail screen', () => {
     const drawn = coordinatesNowOn(map.created[0] as never);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.length).toBeLessThan(300);
-    const radius = trimRadius(metres(500), RIDE, 'home');
+    // The key the shared view made on first use (#4449), read back from the port.
+    const key = (await port.store.getTrimKey(ATHLETE))?.key;
+    if (key === undefined) throw new Error('the shared view made no trim key');
+    const radius = await trimRadius(metres(500), RIDE, 'home', key);
     for (const [longitude, latitude] of drawn) {
       expect(
         distanceBetween(
@@ -1108,6 +1111,8 @@ describe('a ride’s snapshots do not carry over to the next ride — #1063’s 
         getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
         listLaps: (owner, id) => pick(id).listLaps(owner, id),
         listPrivacyZones: (owner) => first.store.listPrivacyZones(owner),
+        getTrimKey: (owner) => first.store.getTrimKey(owner),
+        putTrimKey: (record) => first.store.putTrimKey(record),
         getSideCameraReport: (owner, id) => pick(id).getSideCameraReport(owner, id),
         getRideWriteUp: (owner, id) => pick(id).getRideWriteUp(owner, id),
       },
