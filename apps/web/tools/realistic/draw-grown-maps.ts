@@ -969,8 +969,22 @@ function drawBark(bark: GrownBark, map: GrownMapKind): GrownPicture {
 
 /** Draws one of the grown species' maps. Pure: the same names, the same pixels. */
 export function drawGrownMap(subject: GrownSubject, map: GrownMapKind): GrownPicture {
-  return subject === 'leaves' ? drawLeaves(map) : drawBark(subject, map);
+  const key = `${subject} ${map}`;
+  const kept = DRAWN.get(key);
+  if (kept !== undefined) return kept;
+  const picture = subject === 'leaves' ? drawLeaves(map) : drawBark(subject, map);
+  DRAWN.set(key, picture);
+  return picture;
 }
+
+/**
+ * Each map, once it has been drawn. The leaf atlas is 33 million samples, a
+ * second or two, and the pipeline's table, its records and three test files
+ * each ask for it: drawn once a process, the suite under coverage stays
+ * inside a test's own five seconds. A caller reads a picture and never writes
+ * to it.
+ */
+const DRAWN = new Map<string, GrownPicture>();
 
 /**
  * The digest of a drawn map's pixels: SHA-256 over `<width>x<height>x4\n` and

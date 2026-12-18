@@ -105,6 +105,19 @@ function callsTheImporter(source: string): boolean {
     .some((line) => /import_scene\.gltf\b/.test(line));
 }
 
+/**
+ * #3322: the grown species' maps' digests, drawn as this file loads — as
+ * `draw-sign-atlas.test.ts` draws its atlas — so that no one case below pays
+ * for drawing the leaf atlas. `drawGrownMap` keeps each picture, so the
+ * records the cases build afterwards read these.
+ */
+const GROWN_DIGESTS = new Map(
+  GROWN_MAP_OUTPUTS.map(({ subject, map }) => [
+    grownMapFile(subject, map),
+    grownDigest(subject, map),
+  ]),
+);
+
 describe('the realistic files and the pipeline that makes them', () => {
   it('commits exactly the files the pipeline makes, in both directions', () => {
     // A file dropped in by hand has no recipe; a recipe whose file is missing
@@ -702,7 +715,8 @@ describe('the grown species’ maps — #3322', () => {
       // The bicycle maps' check, for these: a drawing changed without the map
       // being made again is red here; its KTX2 bytes are `--check`'s.
       const row = rowOf(grownMapFile(subject, map));
-      expect(row['inputsha256']).toBe(grownDigest(subject, map));
+      expect(row['inputsha256']).toBe(GROWN_DIGESTS.get(grownMapFile(subject, map)));
+      expect(row['inputsha256']).toMatch(/^[0-9a-f]{64}$/);
       expect(row['input']).toBe(`${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}#${subject}-${map}`);
       expect(row['script']).toBe(`${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}`);
       expect(row['tool']).toBe(DRAWN_TOOL);

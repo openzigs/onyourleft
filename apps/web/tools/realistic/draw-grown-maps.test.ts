@@ -71,13 +71,14 @@ const kept = (alpha: readonly number[]): number =>
 const SPRIGS = GROWN_LEAF_NAMES.map((leaf) => ({ leaf, ...GROWN_LEAF_CELLS[leaf] }));
 
 describe('the grown species’ leaf atlas — #3322', () => {
-  it('is 1024 by 512 in colour and half that in its normals, the same pixels every time', () => {
+  it('is 1024 by 512 in colour and half that in its normals', () => {
     expect([colour.width, colour.height]).toEqual([columns * cellPixels, rows * cellPixels]);
     expect([colour.width, colour.height]).toEqual([1024, 512]);
     expect([normal.width, normal.height]).toEqual([512, 256]);
     expect(colour.pixels.length).toBe(1024 * 512 * 4);
-    expect(grownMapDigest(drawGrownMap('leaves', 'colour'))).toBe(grownMapDigest(colour));
-    expect(grownMapDigest(drawGrownMap('leaves', 'normal'))).toBe(grownMapDigest(normal));
+    expect(normal.pixels.length).toBe(512 * 256 * 4);
+    // That the pixels are the same on every machine is `provenance.test.ts`':
+    // it compares their digest with the one `ASSETS.toml` recorded.
     expect(grownMapDigest(colour)).not.toBe(grownMapDigest(normal));
   });
 
@@ -171,14 +172,25 @@ describe('the grown species’ leaf atlas — #3322', () => {
   });
 });
 
-/** Every texel of a normal map as a vector, and its length. */
-function vectorsOf(picture: GrownPicture): { z: number; length: number }[] {
-  const out: { z: number; length: number }[] = [];
+/** A normal map's texels as vectors: the shortest, the longest, the least outward, and how many lean. */
+function normalsOf(picture: GrownPicture): {
+  shortest: number;
+  longest: number;
+  leastOut: number;
+  leaning: number;
+  texels: number;
+} {
+  const out = { shortest: Infinity, longest: 0, leastOut: Infinity, leaning: 0, texels: 0 };
   for (let at = 0; at < picture.pixels.length; at += 4) {
-    const [x, y, z] = [0, 1, 2].map(
-      (channel) => ((picture.pixels[at + channel] as number) / 255) * 2 - 1,
-    ) as [number, number, number];
-    out.push({ z, length: Math.sqrt(x * x + y * y + z * z) });
+    const x = ((picture.pixels[at] as number) / 255) * 2 - 1;
+    const y = ((picture.pixels[at + 1] as number) / 255) * 2 - 1;
+    const z = ((picture.pixels[at + 2] as number) / 255) * 2 - 1;
+    const length = Math.sqrt(x * x + y * y + z * z);
+    out.shortest = Math.min(out.shortest, length);
+    out.longest = Math.max(out.longest, length);
+    out.leastOut = Math.min(out.leastOut, z);
+    if (z < 0.98) out.leaning += 1;
+    out.texels += 1;
   }
   return out;
 }
@@ -187,13 +199,12 @@ describe('the grown species’ normal maps — #3322', () => {
   it.each(['leaves', ...GROWN_BARK_NAMES] as const)(
     '%s: every texel is a unit normal that faces out',
     (subject) => {
-      const vectors = vectorsOf(drawGrownMap(subject, 'normal'));
-      for (const each of vectors) {
-        expect(Math.abs(each.length - 1)).toBeLessThan(0.02);
-        expect(each.z).toBeGreaterThan(0.3);
-      }
+      const normals = normalsOf(drawGrownMap(subject, 'normal'));
+      expect(normals.shortest).toBeGreaterThan(0.98);
+      expect(normals.longest).toBeLessThan(1.02);
+      expect(normals.leastOut).toBeGreaterThan(0.3);
       // …and it is not flat: something is modelled.
-      expect(vectors.filter((each) => each.z < 0.98).length).toBeGreaterThan(vectors.length / 50);
+      expect(normals.leaning).toBeGreaterThan(normals.texels / 50);
     },
   );
 
