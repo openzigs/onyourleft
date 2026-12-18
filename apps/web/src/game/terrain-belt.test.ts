@@ -194,7 +194,10 @@ describe('the ground a view draws — #458', () => {
 describe('the distant hills a view draws — #458', () => {
   const profile = hillRoute();
   const origin = corridorOrigin(profile);
-  const relief = horizonRelief(profile, origin, scatterSeed(profile));
+  const relief = horizonRelief(profile, origin, scatterSeed(profile), NO_LAND_CLASS, {
+    x: 0,
+    z: 0,
+  });
   const world = worldStyle(profile);
   const pose = {
     x: 40,
@@ -368,7 +371,16 @@ describe('the distant hills a view draws — #458', () => {
     // the middle of its elevation, so on the level the lowest crest is under
     // the floor and the whole ridge is lifted — and then moves with the eye.
     const level = northRoute(2_000, () => 0);
-    const levelRelief = horizonRelief(level, corridorOrigin(level), scatterSeed(level));
+    const levelRelief = horizonRelief(
+      level,
+      corridorOrigin(level),
+      scatterSeed(level),
+      NO_LAND_CLASS,
+      {
+        x: 0,
+        z: 0,
+      },
+    );
     const eyeAt = (roadY: number): number =>
       cameraRig({ ...pose, y: roadY, eyeRoadY: roadY, targetRoadY: roadY }).eye.y;
     const floorAt = (roadY: number): number =>

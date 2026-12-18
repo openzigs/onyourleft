@@ -2184,6 +2184,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         on one point (`closeFans`): within the clear band
                         only, and in the band just past each row's end, which
                         every quality rung draws
+                        ⚠️ Since #4065 a horizon segment is lowered to the
+                        sea's level, and its ridge hazed to the horizon's
+                        colour, by the share of its line past the ground that
+                        the mask calls open water (`horizonSea`), so the
+                        map's sea runs to the horizon, not to a hill. Past
+                        its tiles' end open water runs on by the stretch of
+                        it held before them, whole at 160 m; an open-world
+                        mask's `unknown` inside its `covered` buffer is land
+                        (its far banks ran every river on); and the lines are
+                        walked once a 5 m place of the camera, not a frame. `horizonRelief` takes the
+                        mask and the camera, and `horizonTop` is the one crest
+                        the ring draws and the browser probe aims at. The
+                        realistic crest floor (#544) still holds it at 5°
     src/game/waterways.ts
                         water and bridges (#459) — a stream at every valley
                         floor of the route's own elevation, a lake beside a
