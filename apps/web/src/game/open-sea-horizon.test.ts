@@ -24,7 +24,10 @@ import { landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
 import {
   HORIZON_RADIUS_METRES,
   HORIZON_SEGMENTS,
+  HORIZON_SEA_RUN_ON_METRES,
+  HORIZON_SEA_STEP_METRES,
   horizonRelief,
+  horizonSea,
   horizonTop,
   type HorizonRelief,
 } from './landform';
@@ -256,5 +259,117 @@ describe('#4065 the map’s open sea on the horizon', () => {
     for (let segment = 0; segment < HORIZON_SEGMENTS; segment += 1) {
       expect(horizonTop(relief, segment, 0, Number.NEGATIVE_INFINITY)).toBe(relief.tops[segment]);
     }
+  });
+});
+
+/** The mask read to 500 m either side of the road at the rider, and nothing past it. */
+function readTo500(landUse: readonly LandUseFeature[]): LandClassMask {
+  const frame = drawnRoadFrame(LEVEL, ORIGIN, RIDER);
+  if (frame === undefined) throw new Error('the test road has no direction there');
+  return maskOf(landUse, {
+    minX: frame.x - 500,
+    maxX: frame.x + 500,
+    minZ: -2_000,
+    maxZ: 5_000,
+  });
+}
+
+/** A strip of open water 30 m wide, the last 30 m of what {@link readTo500} reads on the road's right. */
+function strip(): LandUseFeature {
+  return landBeside(LEVEL, ORIGIN, 'water', 'river', 10, 2_990, 470, 500);
+}
+
+describe('#4065 the sea runs on past the tiles only where the map held it for a stretch', () => {
+  it('keeps the hill where a strip of water is the last thing the tiles hold', () => {
+    const relief = frameAt(LEVEL, RIDER, readTo500([strip()])).terrain.horizon;
+    // 30 m of water across the line is two points of it at most on the
+    // steepest of these lines, and three on the shallowest.
+    for (const segment of SEAWARD) {
+      expect(relief.sea[segment], `segment ${String(segment)}`).toBeLessThan(0.5);
+    }
+    // The control: the same tiles with the sea held from 60 m out run it on.
+    const open = frameAt(LEVEL, RIDER, readTo500([sea()])).terrain.horizon;
+    for (const segment of SEAWARD) {
+      expect(open.sea[segment], `segment ${String(segment)}`).toBeGreaterThan(0.99);
+    }
+  });
+
+  it('runs on by the stretch of open water held before the tiles end, whole at the run-on length', () => {
+    const frame = drawnRoadFrame(LEVEL, ORIGIN, RIDER);
+    if (frame === undefined) throw new Error('the test road has no direction there');
+    // Straight out across the road: the tiles end 500 m out, so every point
+    // counted from the ground's edge on is past them.
+    const straight = SEAWARD.reduce((best, each) => (across(each) > across(best) ? each : best));
+    expect(across(straight)).toBeGreaterThan(0.999);
+    const shareHeldFor = (metresOfWater: number): number => {
+      const water = landBeside(
+        LEVEL,
+        ORIGIN,
+        'water',
+        'ocean',
+        10,
+        2_990,
+        500 - metresOfWater,
+        500,
+      );
+      return horizonSea(readTo500([water]), frame.x, frame.z)[straight] as number;
+    };
+    const half = shareHeldFor(HORIZON_SEA_RUN_ON_METRES / 2);
+    expect(half).toBeGreaterThan(0.3);
+    expect(half).toBeLessThan(0.7);
+    expect(shareHeldFor(HORIZON_SEA_RUN_ON_METRES + HORIZON_SEA_STEP_METRES)).toBeGreaterThan(0.99);
+    expect(shareHeldFor(0)).toBe(0);
+  });
+
+  it('never stands a hill up or sinks it whole between two places a metre apart', () => {
+    const frame = drawnRoadFrame(LEVEL, ORIGIN, RIDER);
+    if (frame === undefined) throw new Error('the test road has no direction there');
+    // A strip narrower than a step of the line, which holds a point of some
+    // lines only now and then; the 30 m strip; and the sea.
+    const narrow = landBeside(LEVEL, ORIGIN, 'water', 'river', 10, 2_990, 490, 500);
+    for (const land of [readTo500([narrow]), readTo500([strip()]), readTo500([sea()])]) {
+      // From 60 m on the land's side of the road to 40 m on the sea's, short
+      // of the shore 60 m out: a line along a straight shore is all land on
+      // one side of it and all sea on the other, which no share can smooth.
+      const at = (out: number): Float32Array =>
+        horizonSea(land, frame.x + frame.normalX * out, frame.z + frame.normalZ * out);
+      let most = 0;
+      let before = at(-60);
+      for (let out = -59; out <= 40; out += 1) {
+        const here = at(out);
+        for (let segment = 0; segment < HORIZON_SEGMENTS; segment += 1) {
+          most = Math.max(most, Math.abs((here[segment] as number) - (before[segment] as number)));
+        }
+        before = here;
+      }
+      // One point of the line changing hands is 1/35 of it; one more point of
+      // the run moves the tail by a step of the run-on length.
+      expect(most).toBeLessThan(0.2);
+    }
+  });
+
+  it('reads the mask again only when the camera has moved to another cell', () => {
+    const mask = readTo500([sea()]);
+    let reads = 0;
+    const counted: LandClassMask = {
+      ...mask,
+      classAt: (x, z) => {
+        reads += 1;
+        return mask.classAt(x, z);
+      },
+    };
+    const first = horizonSea(counted, 100.2, 1_500.4);
+    const once = reads;
+    expect(once).toBeGreaterThan(0);
+    // 1.1 m on, in the same cell: the same shares, and the mask not read.
+    expect(horizonSea(counted, 101.3, 1_501.1)).toBe(first);
+    expect(reads).toBe(once);
+    // A cell on, it is read again, and the kept answer is the newer place's.
+    const moved = horizonSea(counted, 104, 1_500.4);
+    expect(reads).toBe(2 * once);
+    expect(moved).not.toBe(first);
+    expect(horizonSea(counted, 100.2, 1_500.4)).toEqual(first);
+    // Another mask at the same place is not answered from this one's.
+    expect(horizonSea(readTo500([strip()]), 100.2, 1_500.4)).not.toEqual(first);
   });
 });

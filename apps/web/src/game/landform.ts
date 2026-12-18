@@ -512,10 +512,33 @@ const HORIZON_SAMPLE_LIMIT = 256;
 /**
  * #4065: the step {@link horizonSea} takes along each segment's line from the
  * camera, in metres: **20**, four mask cells (`land-class.ts`
- * §`LAND_CLASS_CELL_METRES`). 55 steps to the ring, so 2 640 mask lookups a
- * frame.
+ * §`LAND_CLASS_CELL_METRES`). 55 steps to the ring, so 2 640 points each
+ * time the lines are walked, which is once a place the camera is in
+ * ({@link HORIZON_SEA_PLACE_METRES}), not once a frame.
  */
 export const HORIZON_SEA_STEP_METRES = 20;
+
+/**
+ * #4065: how long a stretch of open water a line must have held, up to the
+ * last point the map read, for that water to run on whole past the end of the
+ * tiles, in metres: **160**, eight steps; a shorter stretch runs on in
+ * proportion ({@link horizonSea}).
+ *
+ * *This repository's choice*, between two pulls. The owner's coast has the sea
+ * begin 60 to 180 m from the road and the tiles end 300 to 600 m out, so its
+ * shortest stretch is about 120 m and a longer length leaves a low swell over
+ * the sea there. A river at the tiles' edge is rarely 60 m across, and a
+ * shorter length sinks more of the hill behind it, in bigger steps.
+ */
+export const HORIZON_SEA_RUN_ON_METRES = 160;
+
+/**
+ * #4065: the grid the camera's place is rounded to before {@link horizonSea}
+ * walks its lines, in metres: **5**, one mask cell (`land-class.ts`
+ * §`LAND_CLASS_CELL_METRES`). At most 3.6 m from the camera, which at the
+ * ring is under a fifth of a degree.
+ */
+export const HORIZON_SEA_PLACE_METRES = 5;
 
 /**
  * The ground's height at a point, in local metres — what a thing standing
@@ -2340,12 +2363,9 @@ export function horizonRelief(
  * open water — the share of the points from the ground's last column (420 m)
  * out to the ring ({@link HORIZON_RADIUS_METRES}), every
  * {@link HORIZON_SEA_STEP_METRES} along the segment's line from the camera,
- * where the mask says `water` and not wetland.
- *
- * Where the mask holds nothing (the corridor's tiles end, often 300 to 600 m
- * out), a point takes the last point nearer the camera that it does hold: the
- * sea the map has runs on, and so does land. A line with nothing held on it is
- * land, so a ride with no mask has the hills it always had.
+ * where the mask says `water` and not wetland. The 420 m is measured from the
+ * camera, where the ground's is from the road: along the road the ground
+ * reaches further, and hides the ring there whatever this answers.
  *
  * ⚠️ **Until #4065 every segment was a hill**, 30 to 150 m over the middle of
  * the route, and the map's sea ended at the ground's last column against a
@@ -2354,12 +2374,49 @@ export function horizonRelief(
  * out to the edge of what was read in about 20 of the 48 directions, where
  * the minimap draws open sea; the world drew a ridge there.
  *
+ * ## Past the end of what the map read
+ *
+ * A route's tiles end, often 300 to 600 m out, and past them the mask holds
+ * nothing. A point there takes what the line held just before it: land is
+ * land, and open water runs on **by how long a stretch of it the line held**,
+ * whole at {@link HORIZON_SEA_RUN_ON_METRES} and in proportion under it. A
+ * line with nothing held on it is land, so a ride with no mask has the hills
+ * it always had.
+ *
+ * ⚠️ **Until PR #4206's review the whole tail took the ONE point before it.**
+ * A river or a pond that was the last thing the tiles held on a line sank its
+ * hill whole, and stood it up whole again as one 20 m point slid off the
+ * bank: the pop the share is there to prevent.
+ *
+ * ⚠️ **`unknown` is not always "nothing read"**: an open-world ride's mask
+ * (`open-world/water-mask.ts`) answers `unknown` for all LAND, and `covered`
+ * only within its buffer of the water. So a point is held, and land, where
+ * the class is known and not open water **or** the mask says `covered`. Read
+ * as "nothing read", the far bank of every river and pond an open-world ride
+ * passed ran that water on to the ring, and the hills over the land beyond it
+ * went. That buffer reaches 200 m past the tiles too, so an open-world ride's
+ * sea is the water its tiles hold and does not run on past them.
+ *
+ * ## Read once a cell
+ *
+ * The lines are walked from the camera's place rounded to
+ * {@link HORIZON_SEA_PLACE_METRES}, and the answer is kept against the mask
+ * for as long as the camera stays there: 2 640 points and up to three reads
+ * of the mask each, about once in thirty frames at 30 km/h rather than on
+ * every one. A fresh array each time it is worked out, never written again,
+ * so a frame that holds one keeps what it was handed.
+ *
  * A share, not a yes or no, so a hill sinks by steps of 1/35 as the camera
- * moves rather than standing up whole between two frames.
+ * moves rather than standing up whole between two frames; the run-on adds
+ * steps of {@link HORIZON_SEA_STEP_METRES} in {@link HORIZON_SEA_RUN_ON_METRES}.
  */
 export function horizonSea(land: LandClassMask, x: number, z: number): Float32Array {
+  if (land.bytes === 0) return NO_HORIZON_SEA;
+  const placeX = Math.round(x / HORIZON_SEA_PLACE_METRES) * HORIZON_SEA_PLACE_METRES;
+  const placeZ = Math.round(z / HORIZON_SEA_PLACE_METRES) * HORIZON_SEA_PLACE_METRES;
+  const kept = horizonSeas.get(land);
+  if (kept?.x === placeX && kept.z === placeZ) return kept.sea;
   const sea = new Float32Array(HORIZON_SEGMENTS);
-  if (land.bytes === 0) return sea;
   const edge = TERRAIN_COLUMN_OFFSETS[COLUMNS - 1] as number;
   for (let segment = 0; segment < HORIZON_SEGMENTS; segment += 1) {
     // The renderer's own bearing for this segment (`three-renderer.ts` §`HorizonRing`).
@@ -2368,24 +2425,44 @@ export function horizonSea(land: LandClassMask, x: number, z: number): Float32Ar
     const dz = Math.sin(angle);
     let open = 0;
     let counted = 0;
-    let last = 0;
+    /** The unbroken open water the line held up to its last held point, in metres. */
+    let run = 0;
     for (
       let reach = HORIZON_SEA_STEP_METRES;
       reach <= HORIZON_RADIUS_METRES;
       reach += HORIZON_SEA_STEP_METRES
     ) {
-      const px = x + dx * reach;
-      const pz = z + dz * reach;
+      const px = placeX + dx * reach;
+      const pz = placeZ + dz * reach;
       const kind = land.classAt(px, pz);
-      if (kind !== 'unknown') last = kind === 'water' && !land.wetlandAt(px, pz) ? 1 : 0;
+      let share: number;
+      if (kind === 'water' && !land.wetlandAt(px, pz)) {
+        run += HORIZON_SEA_STEP_METRES;
+        share = 1;
+      } else if (kind !== 'unknown' || land.covered(px, pz)) {
+        run = 0;
+        share = 0;
+      } else {
+        share = Math.min(1, run / HORIZON_SEA_RUN_ON_METRES);
+      }
       if (reach < edge) continue;
       counted += 1;
-      open += last;
+      open += share;
     }
     sea[segment] = counted === 0 ? 0 : open / counted;
   }
+  horizonSeas.set(land, { x: placeX, z: placeZ, sea });
   return sea;
 }
+
+/** {@link horizonSea} with no mask: every segment land. Never written. */
+const NO_HORIZON_SEA = new Float32Array(HORIZON_SEGMENTS);
+
+/** {@link horizonSea}'s last answer for each mask, and the place it was worked out at. */
+const horizonSeas = new WeakMap<
+  LandClassMask,
+  { readonly x: number; readonly z: number; readonly sea: Float32Array }
+>();
 
 /**
  * #4065: the height a segment's crest is drawn at, in local metres — its hill
