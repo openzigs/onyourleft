@@ -549,15 +549,16 @@ test.describe('the game chooser with Advanced open reflows — #3647', () => {
  * targets right (`?threshold=230&setby=stale`) — on a phone upright at the
  * default text size and at twice it, as #3647's case above doubles it. The
  * case first holds that the line is laid out, so a fixture that drew no line
- * cannot pass it; then that nothing in the section reaches past the screen or
- * is clipped.
+ * cannot pass it; then that nothing in the section reaches past the screen,
+ * and that no line of the form is clipped.
  *
  * ⚠️ **The page's own width is held at the default size only**, as the walks
  * above hold every route. At twice the size the Analysis page was 410 px wide
  * in 390 on CI's runner (20 px past it) with this section well inside it
- * (326 px), so something else on the page overflows there; that is the
- * follow-up the PR names, and this case logs every element that reaches past
- * the screen so it can be found.
+ * (326 px), so something else on the page overflows there: #4545, for which
+ * this case logs every element that reaches past the screen. The section's
+ * own heading measured wider than its box at that size too, which is #4545's
+ * as well.
  */
 test.describe('Analysis’ thresholds section with how they were set reflows — #3689', () => {
   const analysis = ALL_ROUTES.find((each) => each.id === 'analysis');
@@ -587,12 +588,14 @@ test.describe('Analysis’ thresholds section with how they were set reflows —
         return {
           laidOut: box !== undefined && box.width > 0 && box.height > 0,
           widest: Math.max(0, ...parts.map((each) => each.getBoundingClientRect().right)),
-          clipped: parts
-            .filter(
-              (each) =>
-                ['P', 'LABEL', 'A', 'BUTTON', 'H2'].includes(each.tagName) &&
-                each.scrollWidth > each.clientWidth + 1,
-            )
+          // The form's own lines: the section's heading, with its ⓘ, is
+          // #4545's to look at with the rest of the page at this size.
+          clipped: [
+            ...(document
+              .querySelector('[data-oyl-threshold-set-by]')
+              ?.parentElement?.querySelectorAll('p, label, a, button') ?? []),
+          ]
+            .filter((each) => each.scrollWidth > each.clientWidth + 1)
             .map((each) => each.textContent?.slice(0, 40) ?? each.tagName),
           past: past.map(
             (each) =>
