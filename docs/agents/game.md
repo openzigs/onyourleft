@@ -2603,7 +2603,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         among those a frame draws is asked at all (`Herd`).
                         `field-life-motion.test.ts` counts the asks.
                         `scene.ts` §`withStrideRise` stands the stride's end
-                        on the frame's ground. **Drawn by bones, still ONE
+                        on the frame's ground, and since #4413 draws no
+                        animal whose stride ends where the frame draws none
+                        (it was kept with its stride dropped, which a re-plan
+                        could grant back: a jump of a whole stride). **Drawn
+                        by bones, still ONE
                         merged mesh and one call**: `FieldLifeBelt` is a
                         skinned mesh of 91 bones where the shapes carry a rig;
                         a corner is baked where the still animal has it and
