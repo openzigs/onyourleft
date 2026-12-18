@@ -31,6 +31,7 @@ import {
   FIELD_LIFE_NEAR_METRES,
   FIELD_LIFE_ROAD_CLEAR_METRES,
   FIELD_LIFE_STREET_CLEAR_METRES,
+  fieldLifeAt,
   type FieldLife,
 } from './field-life';
 import { fieldAnimalPlace } from './field-life-motion';
@@ -54,6 +55,7 @@ import { standingOnGround } from './landform';
 import type { SceneFrame } from './port';
 import { distanceToDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
+import { scatterSeed } from './scatter';
 import { sceneFrame, withStrideRise, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadPosition } from './terrain';
@@ -474,11 +476,13 @@ describe('#4388 what a frame hands the view to move its animals by', () => {
 const REPLAN_MOVES_AT_MOST_METRES = 0.15;
 
 describe('#4413 a re-plan does not move a stepped-out animal', () => {
+  /** The cell `scene.ts` §`fieldLife` plans about, a ride `distance` in: a new one is a re-plan. */
+  const cellOf = (distance: number): string => {
+    const about = drawnRoadPosition(PROFILE, ORIGIN, distance + FIELD_LIFE_AHEAD_METRES);
+    return `${String(Math.floor(about.x / FIELD_LIFE_CELL_METRES))},${String(Math.floor(about.z / FIELD_LIFE_CELL_METRES))}`;
+  };
+
   it('keeps each animal’s stride across every re-plan, its far end where the ground under it moved', () => {
-    const cellOf = (distance: number): string => {
-      const about = drawnRoadPosition(PROFILE, ORIGIN, distance + FIELD_LIFE_AHEAD_METRES);
-      return `${String(Math.floor(about.x / FIELD_LIFE_CELL_METRES))},${String(Math.floor(about.z / FIELD_LIFE_CELL_METRES))}`;
-    };
     /** Where an animal stands at the far end of its step, as `field-life-motion.ts` moves it. */
     const farEnd = (animal: FieldLife): { x: number; y: number; z: number } =>
       fieldAnimalPlace(animal, { ahead: animal.stride ?? 0, rise: animal.rise ?? 0, turn: 0 });
@@ -508,9 +512,58 @@ describe('#4413 a re-plan does not move a stepped-out animal', () => {
       }
     }
     expect(worst).toBeLessThan(REPLAN_MOVES_AT_MOST_METRES);
-    // Non-vacuity: every cell along the fields re-planned, under many animals mid-stride.
+    // Non-vacuity: every cell along the fields re-planned, under many animals granted a stride.
     expect(replans).toBeGreaterThan(100);
     expect(stepped).toBeGreaterThan(1_000);
+  });
+
+  it('takes an animal off for its stride’s end only behind the rider, never in front', () => {
+    // The review of #4413: what the rule costs, held. Each plan is made again
+    // here as `scene.ts` §`fieldLife` makes it, and stood on the frame's
+    // ground; what `withStrideRise` then leaves out is what the rule took off.
+    // On this road every one is where the drawn ground is let go behind the
+    // rider — 60 m back, the road north — and none where the camera looks.
+    const seed = scatterSeed(PROFILE);
+    let replans = 0;
+    let taken = 0;
+    for (let distance = 901; distance <= 2_700; distance += 1) {
+      if (cellOf(distance) === cellOf(distance - 1)) continue;
+      // The first frame of a plan: it is made on this frame's ground.
+      const frame = frameAt(distance);
+      replans += 1;
+      const about = drawnRoadPosition(PROFILE, ORIGIN, distance + FIELD_LIFE_AHEAD_METRES);
+      const rider = drawnRoadPosition(PROFILE, ORIGIN, distance);
+      const planned = fieldLifeAt(
+        {
+          seed,
+          landUse: FIELDS.landUse,
+          land: FIELDS_LAND,
+          buildings: FIELDS.buildings,
+          streets: FIELDS.streets,
+          paths: FIELDS.paths,
+          road: (x, z, reach) => distanceToDrawnRoad(PROFILE, ORIGIN, x, z, reach),
+        },
+        about.x,
+        about.z,
+        rider.x,
+        rider.z,
+      );
+      const stood = standingOnGround(planned.pieces, frame.terrain.mesh);
+      const kept = withStrideRise(stood, frame.terrain.mesh);
+      // This is the frame's own plan: the same animals, in the same order.
+      expect(kept.map((piece) => piece.beat)).toStrictEqual(
+        (frame.fieldLife?.pieces ?? []).map((piece) => piece.beat),
+      );
+      const drawn = new Set(kept.map((piece) => piece.beat));
+      for (const piece of stood) {
+        if (drawn.has(piece.beat)) continue;
+        expect(piece.z - rider.z).toBeLessThan(-40);
+        taken += 1;
+      }
+    }
+    // Non-vacuity: every cell re-planned, and the rule took some animals off.
+    expect(replans).toBeGreaterThan(100);
+    expect(taken).toBeGreaterThan(0);
   });
 });
 
