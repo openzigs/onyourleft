@@ -82,6 +82,13 @@
  * the end of the workout all silence the tone. `game/audio-cues.ts` holds every
  * one of those rules; this panel only feeds it.
  *
+ * #3664: and one short note at 3, 2 and 1 seconds before a block changes
+ * (`workout/countdown.ts`), once each per boundary. ⚠️ **Played on the tick,
+ * never scheduled ahead**: a note decided from the snapshot cannot outlive a
+ * pause, an ended workout or a lost trainer, where three notes scheduled at
+ * 3 s could not be taken back. A tick missed (a hidden page) is skipped, never
+ * caught up on top of the next.
+ *
  * ## Re-plans during the ride — #1244, ADR 0048 D-7
  *
  * Two things, and both are the rider's own decision:
@@ -141,6 +148,7 @@ import {
   workoutRescueDetail,
   workoutRescueHeadline,
 } from '../workout/rescue-text';
+import { countdown, COUNTDOWN_NOTES } from '../workout/countdown';
 import { ERG_IS_OFF, ERG_OFF_BUTTON, ERG_ON_BUTTON } from '../workout/erg-switch-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
 import { startingPointSentence, testControl } from '../workout/test-protocol-text';
@@ -508,6 +516,31 @@ export function WorkoutPanel({
   useEffect(() => {
     cues.tone({ watts: power, target: running ? holding : undefined });
   }, [cues, power, running, holding]);
+  // #3664: the countdown's note at 3, 2 and 1 s left, once each per
+  // boundary — snapshots arrive several times a second. Only while the
+  // workout runs AND this app holds the trainer: a pause, the end or a lost
+  // trainer plays nothing more. A later second already played for this
+  // boundary (resumed at "2" after "2" was heard) is not played again, and a
+  // second skipped over is not played late.
+  const counting = workout === undefined ? undefined : countdown(workout);
+  const noteAt =
+    counting !== undefined &&
+    trainer.hasControl &&
+    (COUNTDOWN_NOTES as readonly number[]).includes(counting.secondsLeft)
+      ? counting
+      : undefined;
+  const noteBoundary = noteAt?.boundary;
+  const noteSeconds = noteAt?.secondsLeft;
+  const noteHeard = useRef<{ boundary: number; secondsLeft: number } | undefined>(undefined);
+  useEffect(() => {
+    if (noteBoundary === undefined || noteSeconds === undefined) return;
+    const last = noteHeard.current;
+    if (last !== undefined && last.boundary === noteBoundary && last.secondsLeft <= noteSeconds) {
+      return;
+    }
+    noteHeard.current = { boundary: noteBoundary, secondsLeft: noteSeconds };
+    cues.cue('countdown');
+  }, [cues, noteBoundary, noteSeconds]);
   // ⚠️ Leaving the screen ends the sounds: a tone left playing after the panel
   // has gone is #372's shape — a trainer holding the last gradient — in a new
   // place. (The END of a workout needs no line of its own: the effect above
@@ -524,6 +557,9 @@ export function WorkoutPanel({
   useEffect(() => {
     if (wasActive.current && !active) cues.release();
     wasActive.current = active;
+    // A later workout in this mount hears its own countdown, even at a
+    // boundary the last one also had. A pause keeps `active` true.
+    if (!active) noteHeard.current = undefined;
   }, [cues, active]);
 
   /**

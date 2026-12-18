@@ -9407,6 +9407,15 @@ html:has(.oyl-open-world__go) {
   display: inline;
 }
 
+/* #3664: the seconds of "Next in 0:07" at the `lead` step. Its line-height is
+   none of the line's: the paragraph's own sets the line box in both states,
+   so the card is the same height when the countdown starts and ends
+   (`rideview.browser.spec.ts` §"#3664" measures it). */
+.oyl-workout-now__countdown .oyl-reading__value {
+  font-size: var(--oyl-font-size-lg);
+  line-height: 0;
+}
+
 .oyl-workout-now__status {
   color: var(--oyl-color-ink-muted);
 }

@@ -4016,6 +4016,8 @@ const NOW_WORKOUT_STATES = [
   'refused',
   'lost',
   'stepped',
+  // #3664: the countdown's line, in the card's last ten seconds of a block.
+  'countdown',
   'widest',
   'replan',
   'replan-applied',
@@ -4192,6 +4194,61 @@ test(`#3658 — the control — with the readings side by side at any width, one
   );
   expect(past.length + Math.max(0, now.spill)).toBeGreaterThan(0);
 });
+
+/**
+ * #3664 — the countdown's line does not move anything. `?workout=countdown`
+ * is `?workout=stepped` 7 s before its block ends: the same card, the same
+ * next step, and its Next line reading "Next in 0:07" with the seconds at the
+ * `lead` size. Loaded one after the other, the card is the same height within
+ * a pixel and *End workout* has not moved — at the owner's tablet in the
+ * shell, at a phone, and at a phone with twice the text size.
+ */
+for (const [viewport, scale] of [
+  [TABLET_IN_THE_SHELL, 1],
+  [PHONE_390, 1],
+  [PHONE_390, 2],
+] as const) {
+  test(`#3664 — the countdown keeps the Now card’s height, and End workout where it was — ${String(scale * 100)} % text — ${viewport.name}`, async ({
+    page,
+  }) => {
+    const seen = async (state: 'stepped' | 'countdown') => {
+      await open(page, viewport, `?workout=${state}`);
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      const measured = await measure(page);
+      const line = await page.evaluate(() => {
+        const next = document.querySelector('[data-oyl-workout-now] .oyl-workout-now__next');
+        if (next === null) return undefined;
+        const box = next.getBoundingClientRect();
+        return {
+          text: (next.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          height: box.height,
+          countdown: next.hasAttribute('data-oyl-countdown'),
+        };
+      });
+      return {
+        card: measured.workoutNow?.box,
+        end: measured.controls.find((each) => each.name === 'End workout and save')?.box,
+        line,
+      };
+    };
+    const before = await seen('stepped');
+    const during = await seen('countdown');
+    console.log(
+      `#3664 — ${viewport.name} at ${String(scale * 100)} %: card ${before.card?.height.toFixed(1) ?? '?'} px, counting down ${during.card?.height.toFixed(1) ?? '?'} px; Next line ${before.line?.height.toFixed(1) ?? '?'} and ${during.line?.height.toFixed(1) ?? '?'} px: “${during.line?.text ?? ''}”`,
+    );
+    expect(before.line?.countdown).toBe(false);
+    expect(during.line?.countdown).toBe(true);
+    expect(during.line?.text).toBe('Next in 0:07: 2 min at 55% · 138 W');
+    expect(before.card).toBeDefined();
+    expect(
+      Math.abs((during.card?.height ?? 0) - (before.card?.height ?? Infinity)),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((during.line?.height ?? 0) - (before.line?.height ?? Infinity)),
+    ).toBeLessThanOrEqual(1);
+    expect(during.end?.bottom).toBeCloseTo(before.end?.bottom ?? -1, 1);
+  });
+}
 
 /**
  * #3681 — a threshold test's protocol sentence, above *"Now: …"* in the

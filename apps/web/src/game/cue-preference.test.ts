@@ -35,7 +35,14 @@ describe('the sound preference — #400', () => {
 
   it('survives a reload: written through one handle, read through a fresh one', () => {
     const values = disk();
-    const chosen = { enabled: true, volume: 0.3, muted: true, tone: false, blockNotes: true };
+    const chosen = {
+      enabled: true,
+      volume: 0.3,
+      muted: true,
+      tone: false,
+      blockNotes: true,
+      countdown: true,
+    };
     expect(writeCuePreference(handleOver(values), chosen)).toBe(true);
     expect(readCuePreference(handleOver(values))).toEqual(chosen);
     expect(values.has(CUES_STORAGE_KEY)).toBe(true);
@@ -89,8 +96,22 @@ describe('the sound preference — #400', () => {
 
     it('returns all five fields from a fresh read of the same storage', () => {
       for (const chosen of [
-        { enabled: true, volume: 0.7, muted: false, tone: true, blockNotes: false },
-        { enabled: false, volume: 0.2, muted: true, tone: false, blockNotes: true },
+        {
+          enabled: true,
+          volume: 0.7,
+          muted: false,
+          tone: true,
+          blockNotes: false,
+          countdown: true,
+        },
+        {
+          enabled: false,
+          volume: 0.2,
+          muted: true,
+          tone: false,
+          blockNotes: true,
+          countdown: true,
+        },
       ]) {
         const values = disk();
         expect(writeCuePreference(handleOver(values), chosen)).toBe(true);
@@ -108,6 +129,40 @@ describe('the sound preference — #400', () => {
         tone: false,
         blockNotes: true,
       });
+    });
+  });
+
+  describe('the countdown notes — #3664', () => {
+    it('reads a value an older build stored as countdown notes on, under the same key', () => {
+      const values = disk();
+      values.set(
+        CUES_STORAGE_KEY,
+        JSON.stringify({ enabled: true, volume: 0.5, muted: false, tone: false, blockNotes: true }),
+      );
+      expect(DEFAULT_CUES.countdown).toBe(true);
+      expect(readCuePreference(handleOver(values)).countdown).toBe(true);
+    });
+
+    it('keeps the switch off through a fresh read of storage, and only that switch', () => {
+      const values = disk();
+      const chosen = { ...DEFAULT_CUES, enabled: true, countdown: false };
+      expect(writeCuePreference(handleOver(values), chosen)).toBe(true);
+      const read = readCuePreference(handleOver(values));
+      expect(read).toEqual(chosen);
+      expect(read.blockNotes).toBe(true);
+      // And the reverse: the block notes off leave the countdown on.
+      const other = disk();
+      writeCuePreference(handleOver(other), { ...DEFAULT_CUES, blockNotes: false });
+      expect(readCuePreference(handleOver(other))).toMatchObject({
+        blockNotes: false,
+        countdown: true,
+      });
+    });
+
+    it('reads junk as on', () => {
+      const values = disk();
+      values.set(CUES_STORAGE_KEY, JSON.stringify({ enabled: true, countdown: 0 }));
+      expect(readCuePreference(handleOver(values)).countdown).toBe(true);
     });
   });
 });
