@@ -557,6 +557,9 @@ export function WorkoutPanel({
   useEffect(() => {
     if (wasActive.current && !active) cues.release();
     wasActive.current = active;
+    // A later workout in this mount hears its own countdown, even at a
+    // boundary the last one also had. A pause keeps `active` true.
+    if (!active) noteHeard.current = undefined;
   }, [cues, active]);
 
   /**

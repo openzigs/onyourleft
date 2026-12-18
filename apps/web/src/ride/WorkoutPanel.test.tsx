@@ -450,7 +450,7 @@ describe('the countdown’s notes before a block changes — #3664', () => {
     };
     const played = (): readonly string[] =>
       output.calls.flatMap((call) => (call.kind === 'playCue' ? [call.cue] : []));
-    return { at, played };
+    return { at, played, view, output, store };
   }
 
   /** Every quarter second from `from` to `to`, elapsed. */
@@ -505,6 +505,36 @@ describe('the countdown’s notes before a block changes — #3664', () => {
     await at(596.8);
     await at(599.2);
     expect(played()).toEqual(['countdown']);
+  });
+
+  it('plays three notes again when a later workout reaches the same boundary in one mount', async () => {
+    const { at, played, view, output, store } = await riding();
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    // The rider ends the workout after the change, then rides the plan again.
+    await view.rerender(
+      <WorkoutPanel
+        trainer={trainer({ hasControl: true })}
+        workout={undefined}
+        port={workoutStub(ATHLETE, [record()])}
+        thresholdPower={watts(250)}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+        power={150}
+        sounds={output}
+        announcements={store}
+      />,
+    );
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played().filter((cue) => cue === 'countdown')).toHaveLength(6);
   });
 
   it('plays no countdown with its switch off, and the block notes still', async () => {
