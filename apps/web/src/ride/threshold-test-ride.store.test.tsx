@@ -656,6 +656,54 @@ describe('after the effort, the trainer is described one way only — #3832', ()
   });
 });
 
+describe('after the effort, the workout graph is in the cool-down — #3845', () => {
+  /** The Ride screen's graph: its plan lane's numbers, its now line and what is said under it. */
+  const graph = () => {
+    const panel = document.querySelector('[data-oyl-workout-graph="panel"]');
+    if (panel === null) throw new Error('no workout graph on the Ride screen');
+    return {
+      reading:
+        panel.querySelector('[data-oyl-lane="plan"] .oyl-workout-graph__reading')?.textContent ??
+        '<no reading>',
+      now: Number(panel.querySelector('.oyl-workout-graph__now')?.getAttribute('data-fraction')),
+      key: panel.querySelector('.oyl-workout-graph__key')?.textContent ?? '',
+      name: panel.querySelector('[role="img"]')?.getAttribute('aria-label') ?? '',
+    };
+  };
+
+  it('a stall on step 9: the caption names the cool-down block, and the line stands in it', async () => {
+    const on = await rig();
+    on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD));
+    await stallOnStepNine(on);
+    await on.ride(5);
+    mounted = await mount(rideView(on));
+    await settle();
+
+    const workout = on.controller.getSnapshot().workout;
+    const coolDownStartsAt = workout?.test?.coolDownStartsAt;
+    const endsAt = workout?.test?.effort?.endsAt;
+    if (workout === undefined || coolDownStartsAt === undefined || endsAt === undefined) {
+      throw new Error('no test stage on the snapshot');
+    }
+    const { segments, totalSeconds } = workout.timeline;
+    // The effort ended well before its written end, so there is something to skip.
+    expect(coolDownStartsAt - endsAt).toBeGreaterThan(60);
+    const shown = graph();
+    // The cool-down is the last block of the ramp.
+    expect(shown.reading).toMatch(
+      new RegExp(`block ${String(segments.length)} of ${String(segments.length)}$`),
+    );
+    expect(shown.name).toContain(
+      `Riding block ${String(segments.length)} of ${String(segments.length)}.`,
+    );
+    // The line is past the cool-down's written start, not on a ramp step.
+    expect(shown.now).toBeGreaterThanOrEqual(coolDownStartsAt / totalSeconds - 1e-4);
+    // And the graph says why it jumped.
+    expect(shown.key).toContain('The steps written after it are not ridden');
+    on.controller.dispose();
+  });
+});
+
 describe('what reaches the trainer is unchanged — #3832', () => {
   /** The warm-up's ramp from 0.45 to 0.6 of 250 W, then steps 1 to 9. */
   const warmUpAndSteps = (): number[] => {
