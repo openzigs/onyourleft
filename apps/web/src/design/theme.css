@@ -11872,8 +11872,15 @@ html:has(.oyl-open-world__go) {
  * - **in a room's lap race while the sound row is in the actions panel**:
  *   with *Use item*, the room's row and the sound row the summary ran 16 to
  *   20 px into the actions panel at 1366×657. The tier's *Place* still says
- *   where the rider is. (That state runs off the stage on `main` with or
- *   without standings, #3295.)
+ *   where the rider is. **What gave way for the standings still gives way
+ *   there — #3295**: with the pacer, the ghost, the wind and the ride so far
+ *   drawn, the tier ran to 384 px down and the actions panel from 400 to 772,
+ *   off a 720 px stage by 52 px and a 657 px one by 115, taking *Mute
+ *   sounds*, the volume and *Report*'s reasons with it. With them given way
+ *   the tier ends at 244 and the actions panel ends at the HUD's padding at
+ *   both windows (from 340 at 1280×720 and 277 at 1366×657, on a Mac). No
+ *   control moves out of its panel. `ride-conditions.browser.spec.ts`
+ *   §"#2034" holds it.
  * - **and the swap to a loop's lap splits**, which is drawn on a tablet only,
  *   as before.
  * No ride-time control moves: the panel sits in the room's own `beside` area,
@@ -11920,9 +11927,7 @@ html:has(.oyl-open-world__go) {
   }
 
   .oyl-game--riding
-    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings):not(
-      :has(.oyl-hud__field--lap-race):has(> .oyl-hud__actions > .oyl-sound)
-    )
+    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings)
     .oyl-hud__fields--secondary
     > :is(.oyl-hud__field--gives-way, .oyl-hud__field--total) {
     position: absolute;
