@@ -430,10 +430,51 @@ const keyOf = (x: number, z: number): string => `${x.toFixed(3)},${z.toFixed(3)}
 const MOST_KEEP_A_FRAME = 0.1;
 const FRAMES_A_METRE = 60 / 8;
 
+/** The frames' aspects the near-plane cull is asked about (#545): every one the stylesheet allows, then 8 : 1. */
+const CULL_ASPECTS = [9 / 19.5, 10 / 16, 4 / 3, 16 / 10, 16 / 9, 19.5 / 9, 6, 8];
+
+/** Trees the cull drops at an aspect: how many, and the most of any of them still drawn. */
+interface Dropped {
+  readonly count: number;
+  readonly mostKept: number;
+}
+
+/** What the near-plane cull drops of `frames`' trees, at each of {@link CULL_ASPECTS}. */
+function culledOn(frames: readonly RideFrame[]): ReadonlyMap<number, Dropped> {
+  const dropped = new Map<number, Dropped>();
+  for (const { pose, scatter } of frames) {
+    const trees = scatter.filter(isTree);
+    const rig = cameraRig(pose);
+    for (const aspect of CULL_ASPECTS) {
+      const kept = new Set(clearOfTheCamera(trees, rig, aspect, 'realistic', treeShapes));
+      for (const item of trees) {
+        if (kept.has(item)) continue;
+        const seen = dropped.get(aspect) ?? { count: 0, mostKept: 0 };
+        dropped.set(aspect, {
+          count: seen.count + 1,
+          mostKept: Math.max(seen.mostKept, nearTreeKeep(item.x, item.z, pose, 'fade')),
+        });
+      }
+    }
+  }
+  return dropped;
+}
+
+/**
+ * #3397: what the cull drops on each route's ordinary ride, kept by the case
+ * that rides it so the cull's case below need not ride it again. That case
+ * rode every route twice, the ordinary ride and the one beside the road, and
+ * took 236 to 441 s of its 300 s under coverage on CI (nightly runs
+ * 50025072690 and 50027648927); the rides were nearly all of it. A route
+ * whose case did not run (`-t`) is ridden there as before.
+ */
+const culledOnOrdinaryRide = new Map<string, ReadonlyMap<number, Dropped>>();
+
 describe('a ride — no tree near the camera pops (#545)', () => {
   for (const [name, route] of Object.entries(RIDES)) {
     it(`${name}: draws no tree within ${String(gone)} m of the eye, each at its keep, fading over frames`, () => {
       const frames = ride(route());
+      culledOnOrdinaryRide.set(name, culledOn(frames));
       const fadeOver = (fade: NearTreeFade): { most: number; fading: number; least: number } => {
         let previous = new Map<string, number>();
         let most = 0;
@@ -507,24 +548,22 @@ const treeShapes: ShapesOf = (kind) => TREE_SHAPES.get(kind);
 describe('the fade ends before the near plane’s cull begins (#545)', () => {
   it('leaves the cull no drawn tree to drop at any frame the stylesheet allows, where 8 : 1 would', () => {
     /** Trees the cull drops, at an aspect: how many, and the most of any of them still drawn. */
-    const dropped = new Map<number, { count: number; mostKept: number }>();
-    const aspects = [9 / 19.5, 10 / 16, 4 / 3, 16 / 10, 16 / 9, 19.5 / 9, 6, 8];
+    const dropped = new Map<number, Dropped>();
+    const aspects = CULL_ASPECTS;
     // Both cameras a ride draws since #2422: an ordinary ride's, on the drawn
     // path, and the one beside the road a Delivery round and a lap race keep
     // (`uneased: true` draws it).
-    for (const route of Object.values(RIDES)) {
-      for (const { pose, scatter } of [...ride(route()), ...ride(route(), { uneased: true })]) {
-        const trees = scatter.filter(isTree);
-        const rig = cameraRig(pose);
-        for (const aspect of aspects) {
-          const kept = new Set(clearOfTheCamera(trees, rig, aspect, 'realistic', treeShapes));
-          for (const item of trees) {
-            if (kept.has(item)) continue;
-            const seen = dropped.get(aspect) ?? { count: 0, mostKept: 0 };
-            seen.count += 1;
-            seen.mostKept = Math.max(seen.mostKept, nearTreeKeep(item.x, item.z, pose, 'fade'));
-            dropped.set(aspect, seen);
-          }
+    for (const [name, route] of Object.entries(RIDES)) {
+      for (const culled of [
+        culledOnOrdinaryRide.get(name) ?? culledOn(ride(route())),
+        culledOn(ride(route(), { uneased: true })),
+      ]) {
+        for (const [aspect, seen] of culled) {
+          const before = dropped.get(aspect) ?? { count: 0, mostKept: 0 };
+          dropped.set(aspect, {
+            count: before.count + seen.count,
+            mostKept: Math.max(before.mostKept, seen.mostKept),
+          });
         }
       }
     }
