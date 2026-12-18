@@ -28,6 +28,7 @@ import {
 
 import { tap } from '../design/touch-lock-testing';
 import { TOUCH_LOCK_NAME } from '../design/TouchLockButton';
+import { endRideAnswer } from './end-ride-testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
@@ -162,6 +163,11 @@ async function ride(options: {
     />,
   );
   await settle();
+  await pressRide();
+}
+
+/** Press *Ride* on the picker. */
+async function pressRide(): Promise<void> {
   const press = queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
     (button.textContent ?? '').startsWith('Ride '),
   );
@@ -229,9 +235,8 @@ describe('a light ride notice, with no instance — #2388', () => {
   it('shows nothing with no streak to tell and with no port to read one', async () => {
     await ride({ streak: 1 });
     await rideTo(RIDE_NOTICE_AFTER_SECONDS + 4);
-    expect(queryAll(root(), '.oyl-hud__notices').map((each) => each.textContent)).not.toContain(
-      SENTENCE,
-    );
+    // Any streak sentence at all, not only the three-week one.
+    expect(root().querySelector('.oyl-hud__notices')?.textContent ?? '').not.toContain('in a row');
     mounted?.unmount();
     pending = [];
     nowMs = 0;
@@ -278,5 +283,31 @@ describe('a light ride notice, with no instance — #2388', () => {
     await rideTo(RIDE_NOTICE_AFTER_SECONDS + 10);
     expect(root().querySelector('section[aria-label="Race standings"]')).not.toBeNull();
     expect(notice()).toBeUndefined();
+  });
+
+  it('forgets Lock when a ride ends with it on, so the next ride shows its notice', async () => {
+    await ride({ streak: 3 });
+    await rideTo(4);
+    await lock();
+    // End ride is exempt from Lock: end it, and discard.
+    await act(async () => {
+      queryAll<HTMLButtonElement>(root(), 'button')
+        .find((button) => button.textContent === 'End ride')
+        ?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    await act(async () => {
+      endRideAnswer(root(), 'End ride').click();
+      await Promise.resolve();
+    });
+    await settle();
+
+    // The next ride on the same screen starts with Lock off, as the HUD shows.
+    const start = nowMs;
+    await pressRide();
+    expect(lockButton().getAttribute('aria-pressed')).toBe('false');
+    await rideTo(start / 1000 + RIDE_NOTICE_AFTER_SECONDS + 4);
+    expect(notice()).toBeDefined();
   });
 });

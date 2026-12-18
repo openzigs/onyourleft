@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest';
 
 import { ALWAYS_SPOKEN, PRIORITY } from './announce';
 import {
-  RIDE_NOTICE_LEAST_STREAK_WEEKS,
   RIDE_NOTICE_SECONDS,
   RIDE_NOTICE_TEXT,
   rideNoticeHeld,
@@ -21,7 +20,8 @@ describe('a riding streak’s notice — #2388', () => {
   it('says the weeks in a row from two on, and nothing under that or with nothing read', () => {
     expect(streakNotice(undefined)).toBeUndefined();
     expect(streakNotice(0)).toBeUndefined();
-    expect(streakNotice(RIDE_NOTICE_LEAST_STREAK_WEEKS - 1)).toBeUndefined();
+    expect(streakNotice(1)).toBeUndefined();
+    expect(streakNotice(2)?.text).toBe('2 weeks in a row with a ride. Keep it going.');
     expect(streakNotice(Number.NaN)).toBeUndefined();
     expect(streakNotice(3)).toEqual({
       label: RIDE_NOTICE_TEXT.streakLabel,

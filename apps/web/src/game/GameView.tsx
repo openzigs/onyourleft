@@ -4469,6 +4469,8 @@ function GameScreen({
       setLapNotice(undefined);
       rideNoticeDoneRef.current = false;
       rideNoticeOwedRef.current = undefined;
+      // A ride ended under *Lock* unmounts the HUD, which starts the next one off.
+      touchLockedRef.current = false;
       setRideNotice(undefined);
       setRideLaps([]);
       // #4362: a ride held for its first frame begins its lap when it starts.
