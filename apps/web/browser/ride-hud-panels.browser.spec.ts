@@ -736,3 +736,31 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     expect(found?.background).toBe(HUD_SURFACE);
   });
 }
+
+/**
+ * #2386 — THE RIDERS NEAR YOU, on a free ride with the pacer, at each tablet
+ * viewport, both ways (#1120): drawn whole, over no other panel and clear of
+ * the leaning rider (`layoutFaults`), in the standings' place. The fixture
+ * hides it unless `?nearby=on` (`ride-harness.tsx` §`NEARBY_SHOWN`); the
+ * default ride is the control, so the panel found is the one asked for.
+ */
+for (const viewport of TABLET_VIEWPORTS) {
+  test(`#2386 the riders near you, whole and over nothing — ${viewport.name}`, async ({
+    browser,
+  }) => {
+    const page = await sharedRide(browser, viewport, '?nearby=on');
+    for (const [how, seen] of await bothWays(page)) {
+      const panel = seen.panels.find((each) => each.name.includes('oyl-hud__nearby'));
+      expect(panel?.box.height ?? 0, how).toBeGreaterThan(40);
+      expect(layoutFaults(seen, viewport), how).toEqual([]);
+    }
+  });
+}
+
+test('#2386 the control — without `?nearby=on` the fixture draws no riders-near-you panel', async ({
+  browser,
+}) => {
+  const page = await sharedRide(browser, TABLET_VIEWPORTS[0] as Viewport);
+  const seen = await measure(page);
+  expect(seen.panels.some((each) => each.name.includes('oyl-hud__nearby'))).toBe(false);
+});

@@ -70,9 +70,12 @@ import {
   buildGhostTrack,
   degreesLatitude,
   degreesLongitude,
+  expandWorkout,
   geographicPosition,
   kilograms,
   routeProfile,
+  seconds,
+  thresholdShare,
   watts,
   type GhostTrack,
   type Kilograms,
@@ -317,6 +320,8 @@ async function startRiding(options: {
   readonly today?: () => CalendarDay;
   /** Which rider is drawn — #2839. @see GameViewProps.riderBody */
   readonly riderBody?: RiderBody;
+  /** The trainer's port — #2386's workout case. @see GameViewProps.trainer */
+  readonly trainer?: GameTrainerPort;
 }): Promise<SceneFrame[]> {
   const route = options.ghost === true ? { ...testRoute(), attempts: 1 } : testRoute();
   const frames: SceneFrame[] = [];
@@ -332,6 +337,7 @@ async function startRiding(options: {
       camera={options.camera}
       today={options.today}
       riderBody={options.riderBody}
+      {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
     />,
   );
   await settle();
@@ -477,6 +483,91 @@ describe('riding against a pacer', () => {
     // rider under a label naming the bot.
     expect(hudField('Pacer')).toContain('behind you');
     expect(hudField('Pacer')).not.toContain('ahead');
+  });
+});
+
+describe('the riders near you on a free ride, with no instance — #2386', () => {
+  afterEach(() => {
+    localStorage.removeItem(HUD_LAYOUT_STORAGE_KEY);
+  });
+
+  /** The panel's lines as a rider reads them: who, the gap, the distance and the W/kg. */
+  function nearbyLines(): string[][] {
+    const panel = (mounted?.container ?? document).querySelector(
+      'section[aria-label="Riders near you"]',
+    );
+    return queryAll(panel ?? document.createElement('div'), 'li').map((line) =>
+      queryAll(line, 'span').map((part) => part.textContent ?? ''),
+    );
+  }
+
+  it('lists the pacer with its gap, its distance and its W/kg, and the rider’s own line', async () => {
+    // The pacer at 0.5 W/kg against a rider on 220 W: the rider goes ahead.
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(60);
+
+    const lines = nearbyLines();
+    expect(lines.map((line) => line[0])).toEqual(['You', 'Pacer']);
+    const [who, gap, distance, figure] = lines[1] ?? [];
+    expect(who).toBe('Pacer');
+    // Behind, so a plus, and not nought: a gap measured against the rider
+    // themselves would read "0 s".
+    expect(gap).toMatch(/^\+\d+ s$/);
+    expect(gap).not.toBe('+0 s');
+    expect(distance).toMatch(/^\d+ m$/);
+    expect(distance).not.toBe('0 m');
+    // The bot's power at the bot's own mass.
+    const wattsPerKilogram = Number(/^(\d+\.\d) W\/kg$/.exec(figure ?? '')?.[1]);
+    expect(wattsPerKilogram).toBeGreaterThan(0.2);
+    expect(wattsPerKilogram).toBeLessThan(0.9);
+  });
+
+  it('draws no panel on a workout, which has its strip, even with the pacer on the road', async () => {
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideEnded: () => undefined,
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+      runningWorkout: () => ({
+        elapsedSeconds: 10,
+        timeline: expandWorkout({
+          name: 'Steady',
+          blocks: [{ kind: 'steady', seconds: seconds(1800), target: thresholdShare(0.5) }],
+        }),
+        holdingWatts: 125,
+        thresholdWatts: 250,
+        trace: [],
+      }),
+    };
+    await startRiding({ pacer: true, intensity: '0.5', trainer });
+    await pump(60);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer is on the road all the same: its gap is on the HUD.
+    expect(hudField('Pacer')).not.toBe('');
+  });
+
+  it('draws no panel on a ride with nobody else on the road', async () => {
+    await startRiding({ pacer: false });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+  });
+
+  it('is hidden like the other panels, when the rider turned it off in Settings', async () => {
+    writeHudLayout(localStorage, { hidden: ['nearby'], textSize: 'normal' });
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer's own gap is still on the HUD: only the panel went.
+    expect(hudField('Pacer')).not.toBe('');
   });
 });
 
