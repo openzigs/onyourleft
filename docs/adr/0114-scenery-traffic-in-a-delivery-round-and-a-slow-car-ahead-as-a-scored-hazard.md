@@ -2,10 +2,15 @@
 
 - **Status**: **Accepted, 2026-12-17**, by the owner, who answered every D-9 question on
   2026-12-17: Q1, Q3, Q4, Q5, Q6 and Q7 as recommended, and Q2 **a scored slow car ahead** in place
-  of the recommended "leave it out". D-10 records the slow car, written after that answer. It was
+  of the recommended "leave it out". D-10 records the slow car, written after that answer, and the
+  owner ruled on it the same day: **only touching it scores and staying behind it costs nothing**,
+  **it has an equal share with the other three moving kinds**, and **it is on built-in levels only
+  for now, never on a rider's own route**. D-10's numbers stay *the author's proposal*, to be tuned
+  after a tablet ride. The answers are recorded on [#2971](https://github.com/openzigs/onyourleft/issues/2971#issuecomment-7826311362). It was
   **Proposed, 2026-12-17**, earlier the same day
 - **Date**: 2026-12-17
-- **Deciders**: **the owner**, who answered D-9. **The author** wrote the wording, the rules and
+- **Deciders**: **the owner**, who answered D-9 and ruled on D-10's scoring, share and scope.
+  **The author** wrote the wording, the rules and
   every number no ruling states, and marks each one as *the author's proposal*
 - **Issue**: [#2971](https://github.com/openzigs/onyourleft/issues/2971), under the Delivery levels
   epic [#2359](https://github.com/openzigs/onyourleft/issues/2359). Refs
@@ -292,7 +297,9 @@ ceiling raised.
       is on the stretch D-2.2 names while the rider is within that obstacle's sight distance.
       Control: shrink an obstacle's reach and it goes red.
 - [ ] D-2.3 holds for every house on the oncoming side, and for every junction near any house.
+      Control: drop the house rule, or the junction rule, and it goes red.
 - [ ] The eased rider never meets an obstacle's footprint (`obstacles.ts` §`footprintMeets`).
+      Control: let D-2.2 keep cars off only the obstacle itself, not its reach, and it goes red.
 - [ ] The same route, seed and presses give the same cars and the same eased lateral, forward,
       backward and shuffled.
 - [ ] The surviving rate on each built-in level and on the synthetic town is reported in the pull
@@ -332,8 +339,9 @@ phase 4 merges second carries D-10.7's test.
 - [ ] At every speed from 3 to 12 m/s, a rider who moves to the middle or left lane when it is
       announced never meets it, and one who stays in the right lane always does (ADR 0065 D-10.8).
 - [ ] It is announced in words and sounds `hazard-car` as it is set going, at least
-      `MOVING_HAZARD_WARNING_SECONDS` before it can touch the rider at 12 m/s. Control: set it going
-      30 m ahead in place of 90 m and the warning-time sweep goes red.
+      `MOVING_HAZARD_WARNING_SECONDS` before it can touch the rider at 12 m/s. The sweep forces `k`
+      to both ends of its range, 0.3 and 0.45, as well as the seeded values. Control: set it going
+      30 m ahead in place of 90 m and the warning-time sweep goes red at `k` = 0.3.
 - [ ] A contact costs `CRASH_SCORE_DELTA` once and stops the drawn rider (ADR 0094). After it the
       rider is drawn at the car's road side while beside it, and a second contact never counts.
       Staying behind it costs nothing.
@@ -342,8 +350,13 @@ phase 4 merges second carries D-10.7's test.
       rule and the sweep goes red.
 - [ ] No scenery car is on its stretch from its sight distance until it is passed (D-10.7).
       Control: drop the rule and the sweep goes red.
-- [ ] The eye is held 1 m inside it while alongside (D-10.8).
-- [ ] The assist's `'fewer'` and `'none'` settings cover it.
+- [ ] The eye is held 1 m inside it while alongside (D-10.8). Control: leave the slow car out of
+      `camera-clear.ts`' list and it goes red.
+- [ ] The assist's `'fewer'` and `'none'` settings cover it. Control: exempt the slow car from the
+      assist's filter and it goes red.
+- [ ] `port.ts` §`DeliveryCarMotion.indicator`, today `'left' | 'right'`, widens to a hazard-lights
+      state (both sides), and its reduced-motion rule (no `indicatorSeconds` means steady) covers it.
+      Control: draw the slow car with one side's indicator and the pose test goes red.
 - [ ] Every shipped level's real rounds pass the fairness sweeps with it in the mix, each level's
       hazard count is unchanged, and the pull request reports how many slow cars each level draws.
       The level-frame browser case still reads 49 calls and at most twenty obstacle instances.
@@ -367,8 +380,12 @@ phase 4 merges second carries D-10.7's test.
 
 A new obstacle kind, `slow-car`, the fourth moving hazard beside the dog, the car pulling out and
 the oncoming rider. It is a car driving the rider's way, slower than the rider, in the rider's own
-lane, which the rider steers round. Each number here is *the author's proposal*, to be tuned after
-a tablet ride, as the scenery rates are.
+lane, which the rider steers round. **The owner ruled on 2026-12-17** that only touching it scores
+and staying behind it costs nothing (D-10.3), that it has an equal share with the other three moving
+kinds, and that it is on built-in levels only for now (D-10.10). **Every number in D-10 is the
+author's proposal, to be tuned after a tablet ride**: the pace share, the pull-out, the minimum
+stretch and the distances derived from them. The owner ruled that they are tuned, not what they
+are.
 
 1. **Placed from the round's seed, like every moving hazard.** `placeObstacles` gives it one of a
    level's moving slots and a seeded *waiting place* `w` at least `MOVING_HAZARD_SIGHT_METRES`
@@ -393,8 +410,9 @@ a tablet ride, as the scenery rates are.
    so the stopped car and the stopped rider are never drawn one inside the other. Passing it scores
    nothing. A rider in the middle lane is 1.05 m from its box, and one in the left lane further, so
    either passes clean. Cutting back in before the rider's back has cleared its front is a contact,
-   and counts. **Staying behind it costs nothing** (recommended): it is slower at every speed, so a
-   rider who keeps pedalling always closes on it, and a round has no clock for waiting to spend.
+   and counts. **Staying behind it costs nothing** (the owner's ruling, 2026-12-17): its place moves
+   at `k` < 1 of the rider's drawn travel, so any rider who pedals closes on it, "staying behind"
+   can only mean stopping, and a round has no clock for waiting to spend.
 4. **Fair warning (ADR 0065 D-10.8 and D-10.9).** It is said in words as it is set going
    (`hud/delivery-announce.ts`, *"Slow car ahead"*), 90 m ahead, as the other moving hazards are. The
    rider closes the gap at `(1 − k)` of their own speed, so the earliest contact comes after at least
@@ -426,23 +444,21 @@ a tablet ride, as the scenery rates are.
    `DeliveryCarMotion` (rolling wheels, hazard lights) from the committed car bodies, with no new
    model. It counts toward a level frame's five obstacles and D-4.2's twenty instances.
    `DELIVERY_VILLAGE_DRAW_CALLS` stays **49**.
-10. **Where it appears: on, on built-in levels.** It joins `MOVING_HAZARD_KINDS`, so every level
-    whose moving density is above nought may draw it, in an equal share with the other three kinds
-    among the slots whose stretch can hold it (D-10.6). A level's hazard count is unchanged; its
+10. **Where it appears: on built-in levels only, for now** (the owner's ruling, 2026-12-17). It
+    joins `MOVING_HAZARD_KINDS`, so every level whose moving density is above nought may draw it.
+    When a round draws a moving hazard, the slow car has **an equal share with the other three
+    kinds** (the owner's ruling, 2026-12-17), among the slots whose stretch can hold it (D-10.6). A level's hazard count is unchanged; its
     seeded mix of kinds changes, so every shipped level's real rounds are swept again for fairness
     (ADR 0065 D-10.8 and D-10.9) by `moving-hazards.test.ts` and `levels/level-obstacles.test.ts`.
     The assist's `'fewer'` and `'none'` settings cover it (ADR 0065 D-10.10). On a rider's own route
-    it is not placed, as the other moving hazards are not.
+    it is not placed (the owner's ruling, 2026-12-17), as the other moving hazards are not.
 11. **The trainer.** It is an obstacle like the others, and D-6 holds for it.
     `delivery-cannot-reach-trainer.test.ts` stays green unmodified.
 
 ### Open for the owner (not blocking acceptance)
 
-- The pace share (0.3 to 0.45), the 20 m pull-out and the 180 m stretch: the author's numbers, to
-  tune after a tablet ride.
-- Its share of a level's moving slots. The author proposes an equal draw among the four kinds.
-- Whether the first level should keep its current mix and get no slow car.
-- Whether it should also appear on a rider's own route, where today no moving hazard does.
+- The numbers only: the pace share (0.3 to 0.45), the 20 m pull-out and the 180 m stretch, *the
+  author's proposal*, to be tuned after a tablet ride (the owner's ruling, 2026-12-17).
 
 ## Consequences
 

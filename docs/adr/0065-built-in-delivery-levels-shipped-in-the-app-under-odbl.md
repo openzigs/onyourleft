@@ -547,5 +547,5 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   fourth kind, the slow car ahead, by
   [ADR 0114](0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**
   ([#2971](https://github.com/openzigs/onyourleft/issues/2971)) D-10, **Accepted** by the owner on
-  that date. It keeps every rule of D-10.5 to D-10.10. Nothing else in this ADR changes. This entry is
+  that date. It keeps D-10.1 and every rule of D-10.5 to D-10.10. Nothing else in this ADR changes. This entry is
   a pointer.
