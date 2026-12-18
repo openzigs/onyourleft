@@ -101,14 +101,24 @@ async function signedIn() {
   worlds.push(w);
   /** Every request the device sent, and the status the instance answered on the wire. */
   const seen: string[] = [];
-  /** What stands between: when set, it answers the challenge in the instance's place. */
-  const edge: { challenge?: (() => Response) | undefined } = {};
+  /**
+   * What stands between: when set, it answers the challenge, or one sealed
+   * request, in the instance's place. A sealed answer it gives is used once.
+   */
+  const edge: {
+    challenge?: (() => Response) | undefined;
+    sealed?: (() => Response) | undefined;
+  } = {};
   const send: InstanceSend = async (url, init) => {
     const path = new URL(url).pathname;
+    const forged = path === '/v1/sealed' ? edge.sealed : undefined;
+    edge.sealed = path === '/v1/sealed' ? undefined : edge.sealed;
     const answer =
       path === '/v1/auth/challenge' && edge.challenge !== undefined
         ? edge.challenge()
-        : await w.instance.handler(new Request(url, init));
+        : forged !== undefined
+          ? forged()
+          : await w.instance.handler(new Request(url, init));
     seen.push(`${init.method ?? 'GET'} ${new URL(url).pathname} ${answer.status}`);
     return answer;
   };
@@ -211,12 +221,28 @@ describe('a sign-in past its 30 days is renewed with the device key (#4514)', ()
     await later(PAST_THE_LIFETIME_MS);
     const from = seen.length;
     expect(await ask(heldSealedSession(sealing))).toBe(200);
-    // Refused once, signed in again once, and the call sent once more.
-    expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toHaveLength(1);
+    // Refused once, signed in again once, the ended session signed out — it
+    // has ended, so that is refused too — and the call sent once more.
+    expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toHaveLength(2);
     expect(challenges(from)).toHaveLength(1);
     expect(held()?.token).not.toBe(before?.token);
     expect(held()?.expiresAt).toEqual(expect.any(Number));
     expect(await instance.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+  });
+
+  it('sends the renewed token on every later call through the same held session', async () => {
+    const { later, seen, challenges, sealing } = await signedIn();
+    await later(PAST_THE_LIFETIME_MS);
+    const from = seen.length;
+    // One session opened and held across calls, as a sync holds it.
+    const session = await heldSealedSession(sealing)();
+    if (session.kind === 'closed') throw new Error(session.text);
+    const read = async () =>
+      (await session.sealed.call('GET', '/v1/auth/session', { token: session.token })).status;
+    expect([await read(), await read(), await read()]).toEqual([200, 200, 200]);
+    expect(challenges(from)).toHaveLength(1);
+    // The dead token is never sent: nothing is refused on the wire.
+    expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toEqual([]);
   });
 
   it('shares one renewal between calls that find the sign-in lapsed at once', async () => {
@@ -284,6 +310,33 @@ describe('a lapsed sign-in renewed for a file and a stream too (#4514)', () => {
   });
 });
 
+describe('a session refused `unauthenticated` though it had not ended (#4514)', () => {
+  it('is renewed, and the session it replaced is signed out: one session open, not two', async () => {
+    const { w, edge, held, sealing, challenges } = await signedIn();
+    const before = held()?.token ?? '';
+    expect(await w.identity.authenticate(`Bearer ${before}`)).toBeDefined();
+    // Sealed step 1 answers this in plaintext, so it need not come from the instance.
+    edge.sealed = () => Response.json({ error: { code: 'unauthenticated' } }, { status: 401 });
+    expect(await ask(heldSealedSession(sealing))).toBe(200);
+    expect(challenges()).toHaveLength(2);
+    expect(held()?.token).not.toBe(before);
+    expect(await w.identity.authenticate(`Bearer ${before}`)).toBeUndefined();
+    expect(await w.identity.authenticate(`Bearer ${held()?.token ?? ''}`)).toBeDefined();
+  });
+
+  it('a file refused with another code than `unauthenticated` renews nothing', async () => {
+    const { edge, sealing, challenges } = await signedIn();
+    const session = await heldSealedSession(sealing)();
+    if (session.kind === 'closed') throw new Error(session.text);
+    edge.sealed = () => Response.json({ error: { code: 'forbidden' } }, { status: 401 });
+    const answer = await session.sealed.bytes(`/v1/sync/files/${'a'.repeat(64)}`, {
+      token: session.token,
+    });
+    expect(answer.status).toBe(401);
+    expect(challenges()).toHaveLength(1);
+  });
+});
+
 describe('a renewal that meets no answer (#4514)', () => {
   it('is not remembered as refused: the screen says unreachable, and the next read renews', async () => {
     const { instance, later, edge, challenges } = await signedIn();
@@ -294,6 +347,21 @@ describe('a renewal that meets no answer (#4514)', () => {
     expect(await instance.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
     expect(challenges()).toHaveLength(3);
   });
+});
+
+describe('a renewal refused with a code that does not end the sign-in (#4514)', () => {
+  it.each(['challenge_expired', 'stale_request'])(
+    '`%s` is not remembered: the screen says unreachable, and the next read renews',
+    async (code) => {
+      const { instance, later, edge, challenges } = await signedIn();
+      await later(PAST_THE_LIFETIME_MS);
+      edge.challenge = () => Response.json({ error: { code } }, { status: 400 });
+      expect(await instance.current()).toMatchObject({ kind: 'unreachable' });
+      edge.challenge = undefined;
+      expect(await instance.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+      expect(challenges()).toHaveLength(3);
+    },
+  );
 });
 
 describe('disconnecting a lapsed sign-in (#4514)', () => {

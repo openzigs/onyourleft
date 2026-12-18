@@ -1506,15 +1506,35 @@ function hybridSealingFor(
 /**
  * Each renewal of a lapsed sign-in (#4514), by the origin and the token it
  * replaces — module-wide, so every port's calls that find the same token
- * lapsed at once share ONE sign-in. A renewal the instance REFUSED stays here,
+ * lapsed at once share ONE sign-in. A renewal the instance REFUSED with a
+ * code that ends this device's sign-in ({@link FINAL_REFUSALS}) stays here,
  * answering `undefined`: that token is never renewed again in this tab, so a
  * revoked key, a deleted account or a suspended one costs one sign-in, not one
  * per call. One that worked, or that met no answer, is dropped.
  */
 const renewals = new Map<string, Promise<string | undefined>>();
 
-/** Refusals that may pass (#4514): not remembered, so the next call renews again. */
-const PASSING_REFUSALS: ReadonlySet<string> = new Set(['rate_limited', 'unavailable', 'unknown']);
+/**
+ * Each token a renewal replaced, by origin and token, and the token it was
+ * replaced with (#4514's review): a session object a port holds across calls
+ * still names the token it was opened with, and sends the renewed one instead
+ * of the one the device knows is dead.
+ */
+const replaced = new Map<string, string>();
+
+/**
+ * The refusals that say THIS device's sign-in is over (#4514's review): its
+ * key revoked, its account deleted, suspended or refused. Only these are
+ * remembered. Any other code — a challenge that expired while the app was in
+ * the background, a stale request — says nothing about the device's standing:
+ * the call reads unreachable, and the next one renews again.
+ */
+const FINAL_REFUSALS: ReadonlySet<string> = new Set([
+  'key_revoked',
+  'account_suspended',
+  'unauthenticated',
+  'registration_refused',
+]);
 
 /**
  * The token to use in place of `lapsed`, this device's sign-in at `origin`
@@ -1523,12 +1543,19 @@ const PASSING_REFUSALS: ReadonlySet<string> = new Set(['rate_limited', 'unavaila
  * sends it, and the sign-in sealed through `sealed`, sessionless — and kept.
  * A token another call already renewed is answered with nothing sent. Throws
  * when the instance did not answer, as a call does.
+ *
+ * `refused` is when the instance answered `lapsed` `unauthenticated` rather
+ * than its kept expiry passing: that answer can come in plaintext, so the
+ * session `lapsed` names is signed out, sealed, once the new one is kept. A
+ * session that had really ended answers that with a refusal and nothing else;
+ * one that had not is ended, so a renewal leaves one session open, not two.
  */
 async function renewedToken(
   dependencies: SealingDependencies,
   origin: string,
   lapsed: string,
   sealed: SealedInstance,
+  refused: boolean,
 ): Promise<string | undefined> {
   const { storage } = dependencies;
   const holds = () =>
@@ -1557,9 +1584,13 @@ async function renewedToken(
       // sign-in, while it was under way wins, and its token is not used.
       if (holds() !== lapsed) return undefined;
       keepSession(storage, origin, renewed);
+      replaced.set(key, renewed.sessionToken);
+      if (refused) {
+        await sealed.call('DELETE', '/v1/auth/session', { token: lapsed }).catch(() => undefined);
+      }
       return renewed.sessionToken;
     } catch (error) {
-      if (error instanceof InstanceSignInError && !PASSING_REFUSALS.has(error.code)) {
+      if (error instanceof InstanceSignInError && FINAL_REFUSALS.has(error.code)) {
         return undefined;
       }
       renewals.delete(key);
@@ -1568,6 +1599,15 @@ async function renewedToken(
   })();
   renewals.set(key, renewal);
   return renewal;
+}
+
+/** `bytes` read as JSON, or `null` when they are not JSON. */
+function jsonOf(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether an answer is the instance refusing the session: `unauthenticated` (#4514). */
@@ -1584,8 +1624,8 @@ function refusesSession(answer: { readonly status: number; readonly body: unknow
  * with its own key — the same challenge and statement as Connect, with no
  * rider action — when a call made with `token`:
  *
- * - **is refused `unauthenticated`**: renewed, and the call sent ONCE more
- *   with the new token. This is the one rule that needs no clock: it renews a
+ * - **is refused `unauthenticated`**: renewed, the session `token` named
+ *   signed out, and the call sent ONCE more with the new token. This is the one rule that needs no clock: it renews a
  *   sign-in kept by a build that kept no expiry, and one the instance ended
  *   early, and costs nothing while the session is good.
  * - **would go with a token whose kept expiry has passed**, by the instance's
@@ -1610,14 +1650,22 @@ function renewing(
     send: (token: string) => Promise<T>,
     lapsed: (answer: T) => boolean,
   ): Promise<T> {
-    const expiry = sessionExpiryFor(dependencies.storage, origin, token);
+    // A token already renewed is not sent again: the one that replaced it is.
+    let latest = token;
+    for (let next = replaced.get(`${origin} ${latest}`); next !== undefined;) {
+      latest = next;
+      next = replaced.get(`${origin} ${latest}`);
+    }
+    const expiry = sessionExpiryFor(dependencies.storage, origin, latest);
     const ended =
       expiry !== undefined &&
       Math.floor(kit.crypto.now() / 1000) + kit.clock.offsetSeconds(origin) >= expiry;
-    const first = ended ? await renewedToken(dependencies, origin, token, sealed) : undefined;
-    const answer = await send(first ?? token);
+    const first = ended
+      ? await renewedToken(dependencies, origin, latest, sealed, false)
+      : undefined;
+    const answer = await send(first ?? latest);
     if (ended || !lapsed(answer)) return answer;
-    const renewed = await renewedToken(dependencies, origin, token, sealed);
+    const renewed = await renewedToken(dependencies, origin, latest, sealed, true);
     return renewed === undefined ? answer : send(renewed);
   }
   return {
@@ -1634,7 +1682,9 @@ function renewing(
         ? sealed.bytes(path, options)
         : withSession(
             (each) => sealed.bytes(path, { ...options, token: each }),
-            (answer) => answer.status === 401,
+            // A file's refusal is the instance's JSON error, as a call's is.
+            (answer) =>
+              answer.status === 401 && refusesSession({ status: 401, body: jsonOf(answer.bytes) }),
           ),
     stream: (path, options) =>
       options.token !== token
