@@ -859,13 +859,33 @@ same. Deploy such a tag with the stack down, when the rooms list is empty and at
 `apps/instance/deploy/vps/`:
 
 ```bash
-sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down   # never -v
+sudo bash apps/instance/deploy/vps/restic.sh backup   # only on a box with no .deployed (see below)
+sudo docker compose down   # never -v
 sudo -g docker bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
 ```
 
 `down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
-rooms list yourself first. The deploy still takes its pre-deploy snapshot and brings everything up
-again in steps 4 and 5. The fixed gateways added on 2026-12-10
+rooms list yourself first. On a box where `.deployed` records an image, `down` needs that image named,
+because the compose file refuses an empty `OYL_INSTANCE_IMAGE`: run
+`sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down`. On a box with no
+`.deployed`, use the plain `down` above, which takes the image from `.env` (section 5.1); do not pass an
+empty `env` override, which beats `.env` and makes `down` refuse.
+
+**With the stack down, the deploy takes no pre-deploy snapshot on a box with no `.deployed`.** The
+deploy finds the image to snapshot for from `.deployed`, or from a running instance, and a stack taken
+down has neither. Take the backup above before `down`, because the migration then runs on the only copy
+of the data, and a `FAIL ready` has no way back to restore: it only stops the new image, and `--rollback`
+has nothing to go back to. Going back is then a restore by hand
+([Restore](../operating-an-instance.md#restore)). Where `.deployed` records an image, the deploy takes
+its snapshot and rolls back as usual, and brings everything up again in steps 4 and 5.
+
+**Taking the stack down gives up the deploy's guarantee that nothing stops before the new image
+starts.** A `FAIL` in the signature check, the preflight, the build or the CVE scan happens before the
+deploy touches anything, so it leaves the site down. The clone is back on the running commit after those,
+so bring the old stack up again with `sudo docker compose up -d` (with `OYL_INSTANCE_IMAGE` set as for
+`down` where `.deployed` records an image), then fix the cause and deploy again.
+
+The fixed gateways added on 2026-12-10
 ([#4151](https://github.com/openzigs/onyourleft/pull/4151)) are such a change: a stack brought up by
 hand from a commit before them meets it on its first deploy. Changing the subnet (section 5.3) is
 another.
@@ -904,7 +924,8 @@ again before the next deploy.
 
 A rollback to a tag whose `networks:` block differs from the running one's meets the same network
 change as a deploy: bring the stack down first, as section 6.2 says for a tag that changes the compose
-network.
+network. That brings the same two costs: the site is down if the rollback stops before it
+starts the previous image, and `docker compose up -d` brings the stack back up.
 
 The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
 no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
