@@ -197,6 +197,7 @@ const SENDS = new RegExp(
 const PASS_THROUGH = [
   'detail/RideWriteUpSection.tsx', // hands the write-up port to the write-up control
   'game/StageChooser.tsx', // reads the pacer's status
+  'late-ports.ts', // builds the sender ports a lazily loaded view reads (#4147)
   'ride/controller.ts', // hands the re-plan port to `workout/replan-session.ts`
   'segments/InstanceBoard.tsx', // reads leaderboard answers
   'segments/InstanceSegments.tsx', // reads leaderboard answers

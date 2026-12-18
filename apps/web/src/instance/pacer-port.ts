@@ -6,7 +6,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method
  * of {@link PacerPort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createPacerPort}.
+ * `late-ports.ts` is the only production code that names {@link createPacerPort}.
  *
  * ## What leaves, and what comes back
  *
@@ -91,8 +91,8 @@ export type PacerReply =
   /** The instance or this device read the model's answer as no line. */
   | { readonly kind: 'invalid' }
   /**
-   * Refused before a model was called: no consent, not offered, busy, rate
-   * limited. `hosted` (#4004): refused on the project's hosted instance for
+   * Refused before a model was called: no consent, not offered, busy, an
+   * account the hosted sign-up holds (#4020). `hosted` (#4004): refused on the project's hosted instance for
    * the rest of the ride, because the rider's monthly AI minutes are used
    * (`minutes-used`) or the month's AI budget is, or there is no service to
    * send to (`unavailable`) — which the rider is told. Absent on any other.
@@ -177,10 +177,13 @@ export function parsePacerReply(status: number, body: unknown): PacerReply {
   if (code === 'hosted_ceiling_reached' || code === 'hosted_unavailable') {
     return { kind: 'refused', hosted: 'unavailable' };
   }
+  // #4020: the hosted sign-up holds every decision until the rider's address
+  // is confirmed, which no ride does: the pacer stops asking, as on a refusal.
+  if (isAccountUnconfirmed({ status, body })) return { kind: 'refused' };
   return REFUSALS.has(code) ? { kind: 'refused' } : { kind: 'failed' };
 }
 
-/** The production {@link PacerPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link PacerPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createPacerPort(dependencies: PacerPortDependencies): PacerPort {
   const session = heldSealedSession(dependencies);
 

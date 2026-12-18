@@ -280,7 +280,7 @@ const surfaces = new WeakMap<RouteProfile, WeakMap<TurnedJunction, JunctionSurfa
 /**
  * The surface of `junction`, `metres` along the road's view `profile` — the
  * module note. None where it is too near either end of the view to read the
- * road's arms there, where the ground is not drawn about it, or where its
+ * road's arms there (a loop has no end: #4364), where the ground is not drawn about it, or where its
  * arms make no outline. The same object for the same view and junction.
  */
 export function junctionSurface(
@@ -308,7 +308,12 @@ function surfaceOf(
   at: number,
 ): JunctionSurface | undefined {
   const total: number = profile.totalDistance;
-  if (!(at - JUNCTION_HEADING_METRES >= 0 && at + JUNCTION_HEADING_METRES <= total)) {
+  // #4364: a loop's road runs on round its ends, and a course lapping it
+  // reads each lap's junctions at that lap's odometer.
+  if (
+    !profile.loop &&
+    !(at - JUNCTION_HEADING_METRES >= 0 && at + JUNCTION_HEADING_METRES <= total)
+  ) {
     return undefined;
   }
   const node = localGroundPosition(origin, junction.position);

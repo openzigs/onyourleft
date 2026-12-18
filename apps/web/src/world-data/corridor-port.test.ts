@@ -41,12 +41,15 @@ import {
   POI_SENTINEL,
   poisTile,
   residentialBlockTile,
+  SIGNAL_SENTINEL,
+  signalsTile,
   sidewalkTile,
   woodWithHoleTile,
 } from '@onyourleft/map-features/testing';
 import {
   circuitRouteId,
   openActivityStore,
+  presetRouteId,
   privacyZoneId,
   SCHEMA_VERSION,
   SCHEMA_VERSIONS,
@@ -70,7 +73,7 @@ import {
   packCorridorFeatures,
   type CorridorState,
 } from '../game/world-data/corridor';
-import { circuitRoute } from '../game/route-fixtures-testing';
+import { circuitRoute, northRoute } from '../game/route-fixtures-testing';
 import { insideZone, type CoordinateAt } from '../privacy/boundaries';
 import {
   buildArchive,
@@ -239,6 +242,38 @@ describe('a built-in circuit’s corridor — #2293, ADR 0064 D-2.2', () => {
   });
 });
 
+describe('a built-in preset’s corridor — #4335, ADR 0112 D-2.2', () => {
+  it('is read once, kept under the preset’s key with no route saved, and then asks nothing', async () => {
+    // A preset is never a RouteRecord: nothing is saved for it here. The
+    // fixture's line is synthetic (D-6.4).
+    const preset = { id: presetRouteId('fixture-climb'), profile: northRoute(600, () => 0) };
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(preset.profile) }));
+    const ask = (port: WorldCorridorPort): Promise<CorridorState> =>
+      port.load(preset, new AbortController().signal, () => undefined);
+
+    const first = await ask(portOver(freshStore(), source, on()));
+    expect(first.kind).toBe('ready');
+    const calls = source.calls.length;
+    expect(calls).toBeGreaterThan(0);
+
+    const [kept, routes] = await harness.read((store) =>
+      Promise.all([
+        store.getWorldCorridor(ATHLETE_A, presetRouteId('fixture-climb')),
+        store.listRoutes(ATHLETE_A),
+      ]),
+    );
+    expect(kept?.owner).toBe(ATHLETE_A);
+    expect(kept?.routeId).toBe('preset:fixture-climb');
+    expect(kept?.licence).toBe('ODbL-1.0');
+    expect(routes).toStrictEqual([]);
+
+    for (const store of stores) store.close();
+    const second = await ask(portOver(freshStore(), source, on()));
+    expect(source.calls.length - calls).toBe(0);
+    expect(featuresOf(second)).toStrictEqual(featuresOf(first));
+  });
+});
+
 /** Keeps a row for `route` as another reader would have: its version, and its packed blob. */
 async function keepRow(route: RouteRecord, readerVersion: number, features: Blob): Promise<void> {
   const covered = corridorTileCover(route.profile.positions, CORRIDOR_HALF_WIDTH_METRES, 600);
@@ -305,7 +340,7 @@ describe('#1632 place points: kept, read back, and a row of another reader versi
     expect(placesOf(second)).toStrictEqual(first);
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.readerVersion).toBe(CORRIDOR_READER_VERSION);
-    expect(CORRIDOR_READER_VERSION).toBe(10);
+    expect(CORRIDOR_READER_VERSION).toBe(11);
     // No name, `wikidata` or population reached the store (ADR 0055 D-3).
     const text = await keptText(route);
     expect(text).toContain('"places"');
@@ -420,7 +455,7 @@ describe('#2975 POI classes: through the real store and back, with no name or po
     expect(state.corridor.buildings.map((building) => building.poi)).toContain('fuel');
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.readerVersion).toBe(CORRIDOR_READER_VERSION);
-    expect(kept?.readerVersion).toBe(10);
+    expect(kept?.readerVersion).toBe(11);
   });
 });
 
@@ -458,7 +493,79 @@ describe('#2688 pitches’ sports: a row kept before them read again', () => {
     );
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.readerVersion).toBe(CORRIDOR_READER_VERSION);
-    expect(kept?.readerVersion).toBe(10);
+    expect(kept?.readerVersion).toBe(11);
+  });
+});
+
+describe('#4365 traffic signals: through the real store and back, and a row from before them read again', () => {
+  const signalsOf = (state: CorridorState): readonly { kind: string; x: number; z: number }[] => {
+    if (state.kind !== 'ready') throw new Error(`not ready: ${state.kind}`);
+    return state.corridor.signals ?? [];
+  };
+
+  it('reads the signals, keeps them, and a fresh connection hands the ride the same points', async () => {
+    const route = await savedRoute();
+    const source = countingSource(
+      await buildArchive({
+        tiles: corridorTiles(route.profile).map((tile) => ({ ...tile, bytes: signalsTile() })),
+      }),
+    );
+    const first = signalsOf(await load(portOver(freshStore(), source, on()), route));
+    // Every covered tile's three signals: none from its buffer, none a stop sign.
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.length % 3).toBe(0);
+    expect(new Set(first.map((signal) => signal.kind))).toStrictEqual(new Set(['traffic_signals']));
+    const calls = source.calls.length;
+
+    for (const store of stores) store.close();
+    const second = signalsOf(await load(portOver(freshStore(), source, on()), route));
+    // From the store, not the archive: the signals were kept, to the centimetre.
+    expect(source.calls.length).toBe(calls);
+    expect(second).toHaveLength(first.length);
+    second.forEach((signal, index) => {
+      expect(Math.abs(signal.x - (first[index]?.x ?? Number.NaN))).toBeLessThanOrEqual(0.006);
+      expect(Math.abs(signal.z - (first[index]?.z ?? Number.NaN))).toBeLessThanOrEqual(0.006);
+    });
+
+    const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
+    if (kept === undefined) throw new Error('nothing kept');
+    const text = await new Response(
+      kept.features.stream().pipeThrough(new DecompressionStream('gzip')),
+    ).text();
+    expect(text).toContain('"signals"');
+    // No name, `kind_detail` or `wikidata` of a signal reached the store.
+    expect(text).not.toContain(SIGNAL_SENTINEL);
+  });
+
+  it('reads again a row kept at reader version 10, before the signals were kept, rather than trusting it', async () => {
+    // #4365 lands at reader 11 on top of #3245's 10: a row the version-10
+    // build kept holds no signal, so this build must not trust it. The blob is
+    // this build's own packed version, so only the reader version stands
+    // between that row and the ride.
+    const route = await savedRoute();
+    const source = countingSource(
+      await buildArchive({
+        tiles: corridorTiles(route.profile).map((tile) => ({ ...tile, bytes: signalsTile() })),
+      }),
+    );
+    await keepRow(
+      route,
+      10,
+      await packCorridorFeatures({
+        landUse: [],
+        buildings: [],
+        paths: [],
+        streets: [],
+        places: [],
+      }),
+    );
+
+    const state = await load(portOver(freshStore(), source, on()), route);
+    expect(source.calls.length).toBeGreaterThan(0);
+    expect(signalsOf(state).length).toBeGreaterThan(0);
+    const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
+    expect(kept?.readerVersion).toBe(CORRIDOR_READER_VERSION);
+    expect(kept?.readerVersion).toBe(11);
   });
 });
 
@@ -551,7 +658,7 @@ describe('#3245 street names: kept on this device with the corridor, and a row f
     expect(namesOf(state)).toContain(STREET_NAME);
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.readerVersion).toBe(CORRIDOR_READER_VERSION);
-    expect(kept?.readerVersion).toBe(10);
+    expect(kept?.readerVersion).toBe(11);
   });
 });
 
@@ -638,8 +745,8 @@ describe('#1789 building fields: through the real store and back, and a row with
       CORRIDOR_READER_VERSION,
       // #2659: 6, since 5 was this reader's own; #2660: 7, since 6 then was;
       // #2975: 8, since 7 then was; #2688: 9, since 8 then was; #3245: 10,
-      // since 9 now is.
-      await gzipJson({ v: 10, landUse: [], buildings: [], paths: [], streets: [], places: [] }),
+      // since 9 then was; #4365: 11, since 10 now is.
+      await gzipJson({ v: 11, landUse: [], buildings: [], paths: [], streets: [], places: [] }),
     );
     const state = await load(portOver(freshStore(), source, on()), route);
     expect(state.kind).toBe('ready');

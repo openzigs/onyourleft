@@ -199,17 +199,19 @@ apps/                 AGPL-3.0-or-later, without exception
                         inline palette script into every page Vite builds —
                         product and harness — straight after the charset, so
                         the first frame is in the right palette (#672)
-    tools/bundle/       two rules the product build checks about itself and
-                        fails on (#673, #674): the Lucide icon modules in the
-                        bundle are exactly the icons the source imports
-                        (ADR 0034 D-2), and no view `shell/lazy/` names is in
-                        the entry chunk's static graph
+    tools/bundle/       three rules the product build checks about itself and
+                        fails on (#673, #674, #4147): the Lucide icon modules
+                        in the bundle are exactly the icons the source imports
+                        (ADR 0034 D-2), no view `shell/lazy/` names is in
+                        the entry chunk's static graph, and the entry chunk
+                        is at most 140 kB gzip (`entry-size.ts`)
     tools/precache/     what the worker precaches, as a pure function over the
                         build's output (#406) — build-time code, so it lives
                         under `tools/` rather than in `src/`
-    tools/icons/        two chevrons from arithmetic (#405) — since #965 NOT the
-                        app's icons, only the mark the realistic rider's jersey
-                        wears (#623), whose kit bytes depend on it.
+    tools/icons/        the PNG writer the realistic pipeline's drawn maps use
+                        (#405, #624) — since #965 NOT the app's icons, and since
+                        #968 not the jersey's mark either: the rider wears the
+                        owner's shield, cut by `tools/brand/jersey-mark.ts`.
                         Authoring-time code, the shape `packages/fit/tools`
                         has: in the typecheck, in the test run, and out of the
                         coverage report
@@ -376,6 +378,17 @@ apps/                 AGPL-3.0-or-later, without exception
                         swallowed, a key or screen reader is not, and a
                         `touchLockExempt` control (the trainer's releases)
                         never is
+    src/design/AdvancedOptions.tsx
+                        a page's rarely changed options behind one native
+                        `<details>` row, closed by default (#3641): its summary
+                        names what is inside and says "· N changed" when
+                        something inside is not at its default. One per page,
+                        never nested, never inside an ⓘ, and never holding a
+                        `*_KEPT_VISIBLE` sentence
+    src/design/advanced-preference.ts
+                        which Advanced disclosures this device left open, in
+                        `localStorage` only (`AdvancedId` is the whole list of
+                        them); nothing is counted or sent
     src/design/illustration/
                         the menus' illustration kit (#938): `Sky`, `Hills`,
                         `RoadRibbon`, `RiderSilhouette` (`game/bicycle.ts`'s own
@@ -524,8 +537,9 @@ apps/                 AGPL-3.0-or-later, without exception
                         socket, `instanceRoomSocket` — through it, never
                         beside it: ADR 0036 D-3), signing in with the device key
                         (#772's `sign-in.ts`), and `instance-port.ts`, whose
-                        `createInstancePort` only `main.tsx` names, so
-                        deleting that wiring is a red `check:wiring`. The
+                        `createInstancePort` only `late-ports.ts` names
+                        (#4147), so deleting that wiring is a red
+                        `check:wiring`. The
                         session token and the address are kept on the DEVICE,
                         not the athlete row (ADR 0020 D-2's question, answered
                         the other way in the port's header). The screen is
@@ -540,7 +554,7 @@ apps/                 AGPL-3.0-or-later, without exception
                         invitation is `cardFromPin`, never an instance answer
     src/net/            a race room, from the client's side (#782) —
                         `room-port.ts` (the port and `createRoomPort`, which
-                        only `main.tsx` names), `room-session.ts` (the hello
+                        only `late-ports.ts` names), `room-session.ts` (the hello
                         and its single-use ticket, a power report every
                         500 ms that is also the keepalive — never a position
                         — and reconnecting by itself with a fresh ticket on a
@@ -756,6 +770,12 @@ apps/                 AGPL-3.0-or-later, without exception
                         imported by name from the entry's graph fails
                         `pnpm run build` (`tools/bundle/entry-graph.ts`), and
                         the jsdom `mount`/`settle` wait for the loads.
+                        Since #4147 the ports only such a view reads are
+                        built in `src/late-ports.ts`, a chunk of its own:
+                        `AppShell` gets `late-slot.ts` stand-ins that throw
+                        if read before they are filled, and every group's
+                        load waits for that chunk (`viewsAlsoWaitFor`), so a
+                        port a view reads must be one Home never reads.
                         Since #946 `menu-sounds.ts` is the menus' sounds: every
                         press in the shell goes to it and it alone decides —
                         off by default (`oyl.menuSounds.v1`), never on a ride
@@ -905,6 +925,16 @@ apps/                 AGPL-3.0-or-later, without exception
                         means adding its labels AND its factors to the scan, and
                         #325 is the first time that has actually been done
     src/views/          one component per route (#48)
+    src/views/settings/ Settings' groups (#3642, epic #3640): `groups.ts` is
+                        the list — id, label (the row's name AND the group's
+                        `h2`), its one line, whether the platform offers it, and
+                        its kept-visible sentences — and each group is its own
+                        file (`YouGroup.tsx`, `RideScreenGroup.tsx`, …), drawn
+                        at `#/settings/selected/<id>` beside the list by
+                        `SettingsView.tsx` on `shell/ListDetail.tsx`. A new
+                        setting goes in the group whose line already names it;
+                        every "Settings → <place>" in the source must name a
+                        group label (`settings-places.test.ts`)
     src/workout/        the workout control loop (#14) — the one place the
                         player's decisions meet a trainer's control point,
                         driven end to end against the #44 simulator; and
@@ -939,3 +969,24 @@ apps/                 AGPL-3.0-or-later, without exception
                         link to the Ride screen; its times and starting point
                         are `before-you-start.ts`'s, from the templates
 ```
+
+## How a screen with many jobs is organised
+
+Epic #3640 (the owner's rulings of 2026-12-02) settled three rules for a screen outside a ride
+that has grown too many controls. Follow them before adding to Settings, Files or the pre-ride
+screen:
+
+1. **A list beside the chosen job.** A screen with several unrelated jobs becomes a `list-detail`
+   route on `shell/ListDetail.tsx` (#670): each job is a selection of the same route
+   (`#/settings/selected/<group>`, `#/transfer/selected/<job>`), so every sentence still renders on
+   its route (#666) and links, reload and Back work. Settings' groups are `views/settings/groups.ts`.
+2. **One remembered Advanced per page.** Options that have a sensible default and that most riders
+   never change go under `design/AdvancedOptions.tsx`: one per page, never nested, remembered on
+   this device, and never holding a kept-visible sentence (safety, privacy, consent). Assists and
+   accessibility options are not "advanced".
+3. **The control budget.** `a11y/control-budget.a11y.test.tsx` counts, on every route in
+   `ALL_ROUTES` and every part its walk opens, the `input`, `select`, `textarea` and `button`
+   elements a rider meets without opening anything, and holds each to the number measured. No
+   Settings group, Files job or Instance section may exceed 16. A route that gains controls fails:
+   group them, move rarely changed ones under Advanced, or raise the number on purpose and say why
+   in the pull request.

@@ -563,8 +563,8 @@ pnpm run test:browser:shard-5
 # on 2026-09-16 are in `docs/spikes/0004-cold-load-first-painted-tile.md`.
 OYL_HOSTED_BASEMAP_URL=https://…/basemap.pmtiles pnpm run test:browser
 
-# Fetch the browser the lockfile pins. @playwright/test 1.63.0 ships Chromium
-# revision 1243 and this fetches exactly that, so the browser is as
+# Fetch the browser the lockfile pins. @playwright/test 1.66.0 ships Chromium
+# revision 1259 and this fetches exactly that, so the browser is as
 # reproducible as the toolchain. `--only-shell` because the gate runs headless
 # with no `channel`, which launches the headless shell and never the full
 # Chromium. No `--with-deps` since #2207: CI's runner image already has every
@@ -764,8 +764,8 @@ OYL_INSTANCE_COMMIT="$(git rev-parse HEAD)" pnpm --filter @onyourleft/instance s
 # against the snapshot's manifest), `verify`, and `room-open <id> --kind
 # ride|race --length <m>` (until #784/#785), `load-accounts add|erase`
 # (#1383, below), and `account-erase [--confirm]` (#1802: one rider's account,
-# found by the recovery code they emailed, read from standard input and never
-# printed; erased only with --confirm, as their own erasure does it; its test is
+# found by a recovery code read from standard input and never printed; erased
+# only with --confirm, as their own erasure does it; its test is
 # src/operator/account-erase.test.ts). They act on OYL_INSTANCE_DATABASE
 # and OYL_INSTANCE_BLOBS. docs/operating-an-instance.md says what each does.
 pnpm --filter @onyourleft/instance run operator migrate
@@ -794,6 +794,22 @@ pnpm --filter @onyourleft/instance run tunnel-soak --url https://… --room … 
 pnpm --filter @onyourleft/instance run race-load ride --url https://… --room … --keys <file>
 docker exec -i <container> node src/operator/cli.ts load-accounts add < public-keys.txt
 docker exec <container> node src/operator/cli.ts load-accounts erase
+
+# #792's many-rooms load run: rooms of mixed size and kind (`--mix
+# 20x5:ride,2x50:race`, or `--rooms N --riders M --kind race|ride`) ridden at
+# once from OFF the box through the public address, each room by #464's riders,
+# with the instance's /metrics read (operator token, from a file) at 5, 20 and
+# 60 minutes and at the end: per-worker tick lateness p50/p99 and memory.
+# `plan` prints the `room-open` lines to run ON the box, with a race line no
+# rider reaches inside `--minutes`. NOT a gate and not in CI (#771). The box's
+# CPU per process, the proxy's CPU and its interface bytes are read on the box
+# beside it (#3516). NOT yet run against a deployment: as of 2026-12-10 only its
+# local test (`tools/load.test.ts`: a race and a group ride at once, ~4 s).
+pnpm --filter @onyourleft/instance run load -- plan --mix 20x5:ride,2x50:race --minutes 60
+pnpm --filter @onyourleft/instance run load -- keys --riders <total> --out <file>
+pnpm --filter @onyourleft/instance run load -- --mix 20x5:ride,2x50:race --minutes 60 \
+  --url https://… --keys <file> --metrics-token-file <file> --metrics-url http://127.0.0.1:<port> --out <file>
+# `--metrics-url`: a hosted instance answers /metrics 404 publicly, so forward its port over SSH.
 
 # #3751's report-age model (spike 0047): races of identical riders through the
 # shipped room core on a VIRTUAL clock, with a network delay added per rider
@@ -947,7 +963,7 @@ bash scripts/check-instance-image.test.sh
 # (LAYER001-003), and since #4112 for a setuid or setgid bit or a file
 # capability (LAYER004). The image check above runs it on its own build as IMG009;
 # instance-image.yml runs it with --archive on each platform it pushes. Both
-# suites are plain bash (LAYER004 adds python3, and zstd for a zstd layer),
+# suites are plain bash (the checker adds python3, and gzip or zstd for a compressed layer),
 # need no Docker and run in the required `checks` shard.
 bash scripts/check-image-layers.sh onyourleft-instance
 bash scripts/check-image-layers.test.sh
@@ -978,7 +994,9 @@ bash scripts/make-instance-bundle.test.sh
 # on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
 # VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
 # GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
-# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES, each checked: DHM006), and verifies the copy
+# (DHM001-005); a copy already on GHCR is copied again when its lists differ
+# from dhi.io's (#3861); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
@@ -1072,6 +1090,7 @@ bash deploy.sh --image ghcr.io/openzigs/onyourleft-instance@sha256:<digest>
 | `AGENT002` | the root `CLAUDE.md` is larger than **48 KiB** (49 152 bytes, about 12 000 tokens). Every agent session, and every subagent it dispatches, loads that file whole on every turn, which is why it was split; new text goes in the topic file whose area it is, with a pointer in the index if every task needs to know it exists |
 | `AGENT002` since [#1170](https://github.com/openzigs/onyourleft/issues/1170) | the root `CLAUDE.md` is larger than **15 KiB** (15 360 bytes, about 3 800 tokens). ⚠️ The row above is #1156's 48 KiB, kept verbatim because #1170 moved text and deleted none: the root now holds only the always-on rules, the essential commands and the map |
 | `AGENT003` | an **area** `CLAUDE.md` — any `CLAUDE.md` under `apps/` or `packages/`, `node_modules`, `dist` and `coverage` pruned — is larger than **8 KiB** (8 192 bytes). Claude Code loads one whenever a session works beneath it, so it is the root's cost one directory down; the detail goes in the topic file it points at. [#1170](https://github.com/openzigs/onyourleft/issues/1170) |
+| `PRESET001` | a built-in preset route file (a `.json` directly in `apps/web/src/game/presets/data/`, the files the app's loader reads) is larger than **512 KiB** (524 288 bytes), or the files together are larger than **2 MiB** (2 097 152 bytes). [#4335](https://github.com/openzigs/onyourleft/issues/4335), [ADR 0112](../adr/0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md) D-2.3, the owner's ruling of 2026-12-13. The size is the raw bytes on disk as committed (`wc -c`), not what a browser is sent compressed. A dotfile is not counted, because Vite's glob skips it, and a `data/` that is itself a link is followed, because the glob follows it. A link among them is counted by what it points at; anything that is not a regular file or a link to one is a finding and is never read, and one that cannot be read is a finding rather than a file of no size. `presets-rule.test.ts` holds the loader's glob to the rule's directory and extension; a tree with no such directory is not checked |
 
 `scripts/check-licence-hashes.sh` enforces one more, separately because it hashes files rather than
 reading paths:

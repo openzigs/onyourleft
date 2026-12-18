@@ -1584,3 +1584,59 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   2986 s against 2342, 3208 and 3054 s. Nothing here sets, moves or
   reads a trainer target (D-6.1). Built in `packages/domain/src/group-ride/step.ts`;
   `GROUP_RIDE_CODE_VERSION` stays 25, the entry of 2026-12-09's. (#4114)
+- **2026-12-10** — **D-5.6's *"nothing is said during a hard effort beyond the cue that started
+  it"* is no longer the whole rule: `regroup` is said on a climb.** The owner ruled on
+  [#3445](https://github.com/openzigs/onyourleft/issues/3445) on 2026-11-30: **yes**, `regroup`
+  is said on a climb, as a time-critical event beside `pull-off` and `last-wheel` (the
+  recommended answer). Until now a climb, from its `climb` cue to its crest, dropped every event
+  but those two and a drop ride's `drop-warning` and `dropped`. So a wait that began on a climb,
+  where a rider is most likely to be dropped, was never said, and when the line went on from
+  `waiting` to `regrouping` over the top the hold was the same one, so it was not said there
+  either. The rider heard no sentence and no sound for the whole wait.
+  **What is changed:**
+  1. `regroup` is one of the time-critical events (`cues.ts` §`CUE_TIME_CRITICAL`): said in
+     the window a wait the rider is told of begins, on a climb as on the level, at every
+     coaching level, with its sentence and its sound. It is still said once a hold, and never
+     for a soft wait or a set-off (the entries of 2026-12-01).
+  2. **Every other event a climb holds back is dropped, not deferred**, and the module now
+     states it as a rule: it is not queued for the crest, where it would be said late, about a
+     moment already past (#3501's rule). This applies to `ease`, `back-in-line`, `next-up`,
+     `your-pull` and the rest. No correction is said on a climb, as before.
+  Nothing a bot rides is changed, and nothing here sets, moves or reads a trainer target
+  (D-6.1). Built in `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 26
+  (25 is #3633's). (#3445)
+- **2026-12-10** — **The walkthrough's entry of 2026-11-28, Q6 and the hand-off to Learn, are
+  built; and each walkthrough line has a sound.** That entry left three things for later, because
+  each needed work that was not on `main` yet ([#3486](https://github.com/openzigs/onyourleft/issues/3486)):
+  #3424's re-plan for the road left, #3422's levels and #3306's sounds. All three are on `main`
+  now, and the owner accepted the Phase 2 recommendations (#3296), Q6's among them.
+  **What is changed:**
+  1. **The speed after it (Q6).** A walkthrough ridden to its end hands the ride to the speed the
+     rider chose in the setup. It is asked in the window the walkthrough ends, for the road left
+     from the rider's odometer, and solved and taken exactly as a *Faster* press is (the entry of
+     2026-12-09). The ride keeps it as a press of its own, `chosen-speed`, with the target it set
+     and when it was taken. The debrief lists it among the targets set. If the setup holds no
+     speed the group can ride, or the group cannot make that speed on the road left, the ride
+     keeps the walkthrough's speed and says nothing, and *Faster* is still offered. **A rider who
+     sat in keeps the walkthrough's speed.** #3425's requirement 5 is about "one complete
+     rotation", and a rider who sat in has not ridden one.
+  2. **The hand-off to Learn.** The walkthrough's ride is coached at `learn` and its choice names
+     it, with the rider's own *Fade the coaching*. This replaces leaving `learn` to a default with
+     the fade off, so after it the ride carries on at Learn whatever level the setup holds. That
+     is #3425's "used for one rotation and then handed to Learn" and its third acceptance
+     criterion. Q5's 15 s pull stays for the ride, as recommended.
+  3. **A sound per walkthrough line.** Each step plays the sound of the cue that names the same
+     change once the walkthrough is over: *your turn is coming* is `next-up`'s, *on the front*
+     `your-pull`'s, *pull off now* `pull-off`'s, *ease* `ease`'s, *the last wheel is coming*
+     `last-wheel`'s and *you did it* `back-in-line`'s. *Hold the wheel* is `hold-place`'s, and
+     the sentence that ends it when the rider sits in is the coaching fade's. So the walkthrough
+     teaches the sounds the ride goes on to use, and adds no new note sequence (D-5.2 gives sounds
+     to cue kinds). Each sound plays once, on the frame its line is offered to the announcer, as a
+     cue's does.
+  **For the owner to rule on:**
+  1. **The pairing of the eight lines with those sounds.** *Recommended:* as built. It is a
+     draft for the owner's ear, like every sound in the table.
+  Nothing here sets, moves or reads a trainer target (D-6.1): the speed is the group's, re-planned
+  as a press's is. `GROUP_RIDE_CODE_VERSION` is 27 (25 is #3633's and 26 is #3445's). Built in
+  `apps/web/src/game/group-ride/choice.ts` and `ride-group.ts`, `apps/web/src/game/audio-cues.ts`
+  and `GameView.tsx`, and `packages/store` (`GroupRidePress` `chosen-speed`). (#3486)

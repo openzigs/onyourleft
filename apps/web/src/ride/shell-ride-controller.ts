@@ -123,9 +123,10 @@ export type ShellKeepAlive = Pick<RideControllerOptions, 'keepAlive' | 'notifica
   /**
    * #1763, the owner's ruling of 2026-12-01: the recording whose hold iOS
    * relaunched the app to bring back. On that launch, and only on it, that
-   * recovered ride, and no other, carries on recording with no press.
-   * `undefined` on any other launch, for a hold that named no recording, and
-   * on a refusal.
+   * recovered ride, and no other, carries on recording with no press: on each
+   * load of the web view in that process while the hold still names it
+   * (#3630). `undefined` on any other launch, for a hold that named no
+   * recording, once the hold is let go of or names another, and on a refusal.
    */
   readonly relaunchedSession?: () => Promise<string | undefined>;
 };
@@ -160,9 +161,11 @@ export function createShellRideController(
     relaunchedSession,
     ...ports
   } = keepAlive ?? {};
-  // #1763's review: asked once, first, whatever the opening goes on to find.
-  // The central answers its relaunch once per process, so a question left
-  // unasked here would be answered to a later load of the web view instead.
+  // #1763's review: asked first, whatever the opening goes on to find.
+  // #3630: the central tells every load of the web view in the relaunched
+  // process, while its hold still names the recording, so a page loaded again
+  // after its content process ended in the background carries the ride on
+  // too, rather than offering it back (`RideRestoration.relaunch(_:after:)`).
   const relaunch: Promise<string | undefined> =
     relaunchedSession === undefined ? Promise.resolve(undefined) : relaunchedSession();
   const controller = createRideController({ ...options, ...ports });

@@ -20,7 +20,11 @@
 # stack's Prometheus data source (its settings page shows it), then
 # Alerting > Alert rules > Import in the stack. docs/self-hosting/vps.md says
 # more. The AI spend alarms (#3513) read oyl_hosted_ai_*, which the instance
-# writes only where its operator set a spend ceiling.
+# writes only where its operator set a spend ceiling. The two mail rules
+# (oyl-mail-failed, oyl-mail-budget-refused) read oyl_mail_*, which the
+# instance writes only with a mailer configured (#3508, vps.md section 5.5),
+# from 0 at its start: import them once the box sends mail, or they alert on
+# no data from the moment they are imported (#3856).
 {
   "apiVersion": 1,
   "groups": [
@@ -208,7 +212,7 @@
         },
         {
           "uid": "oyl-new-listener",
-          "title": "A new listening socket",
+          "title": "A new public listening socket",
           "condition": "B",
           "data": [
             {
@@ -232,7 +236,7 @@
           "execErrState": "Alerting",
           "for": "2m",
           "annotations": {
-            "summary": "Something listens publicly that is not 80 or 443, or sshd listens off the tailnet (check.sh's listener lines)."
+            "summary": "Something listens publicly that is not 80 or 443, or sshd listens off the tailnet (check.sh's listener lines). Public sockets only, by design (#3856): a socket on loopback, the tailnet or a Docker bridge is not counted."
           },
           "labels": { "area": "intrusion" }
         },

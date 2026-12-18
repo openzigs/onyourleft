@@ -725,6 +725,98 @@ describe('save to your routes — #2006', () => {
     expect(planner.view.container.textContent).not.toContain('Saved “Foothills”');
   });
 
+  it('keeps the save’s message when a leg’s routing answer lands after the save — #4029', async () => {
+    // The scripted provider, with each answer held until the test lets it land.
+    const scripted = scriptedProvider();
+    const held: (() => void)[] = [];
+    const provider = {
+      ...scripted,
+      route: (request: Parameters<typeof scripted.route>[0]) =>
+        new Promise<Awaited<ReturnType<typeof scripted.route>>>((resolve, reject) => {
+          held.push(() => {
+            scripted.route(request).then(resolve, reject);
+          });
+        }),
+    };
+    const engine = stubMapPort();
+    const storage = isolatedStorage();
+    const routes = routeStub(ATHLETE);
+    mounted = await mount(
+      <main>
+        <RouteBuilderView
+          provider={provider}
+          storage={storage}
+          map={() => Promise.resolve(engine)}
+          basemap={BASEMAP}
+          preferences={undefined}
+          routes={routes}
+        />
+      </main>,
+    );
+    await settle();
+    await settle();
+    const planner: Planner = {
+      view: mounted,
+      engine,
+      storage,
+      routes,
+      map: () => engine.created.at(-1)!,
+    };
+    for (const point of [A, B]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    // The leg is still being routed when the rider presses Save, so the save
+    // is refused and says why (`routes/save.ts` §`routeFromDraft`). That is the
+    // only save message a routing answer can land after: a draft that saves has
+    // every leg routed, and `adoptAnswers` adopts an answer only into a leg that
+    // is still waiting.
+    expect(storage.held()?.legs.map((leg) => leg.state)).toEqual(['pending']);
+    await typeInto(
+      planner.view.container.querySelector<HTMLInputElement>('input[name="name"]')!,
+      'Foothills',
+    );
+    await submitForm(
+      planner.view.container.querySelector<HTMLFormElement>('form[aria-label="Save this route"]')!,
+    );
+    await settle();
+    const refusal = 'Leg 1 has no line yet, so the route was not saved.';
+    expect(planner.view.container.textContent).toContain(refusal);
+    expect(await routes.store.listRoutes(ATHLETE)).toEqual([]);
+
+    // The answer lands, through the scripted provider, after the save.
+    expect(held).toHaveLength(1);
+    await act(async () => {
+      for (const land of held.splice(0)) land();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(storage.held()?.legs.map((leg) => leg.state)).toEqual(['routed']);
+    // The message still says what the save did: the route was not saved.
+    expect(planner.view.container.textContent).toContain(refusal);
+
+    // Saved again, now that the leg is routed; then an edit clears the message.
+    await submitForm(
+      planner.view.container.querySelector<HTMLFormElement>('form[aria-label="Save this route"]')!,
+    );
+    await settle();
+    expect(planner.view.container.textContent).toContain('Saved “Foothills” to your routes.');
+    expect(planner.view.container.textContent).not.toContain(refusal);
+    await gesture(planner, (map) => {
+      map.tap(C);
+    });
+    expect(planner.view.container.textContent).not.toContain('Saved “Foothills”');
+  });
+
+  it('stops saying it saved once the rider undoes an edit — #4029', async () => {
+    const planner = await drawnAndNamed('Foothills');
+    expect(planner.view.container.textContent).toContain('Saved “Foothills”');
+    await activateWithKeyboard(buttonNamed(planner.view, 'Undo'));
+    await settle();
+    expect(planner.view.container.textContent).not.toContain('Saved “Foothills”');
+  });
+
   it('says the device could not store it, when the store refuses the write', async () => {
     const planner = await open();
     for (const point of [A, B]) {
@@ -788,5 +880,83 @@ describe('a closed loop’s start and finish on the map — #2102', () => {
         .waypoints.at(-1)
         ?.map(({ label }) => label),
     ).toEqual(['1', '2', '3', '4']);
+  });
+});
+
+describe('a tap on a marker selects it, and Delete is beside the map — #3183', () => {
+  it('rings the tapped waypoint on the map and presses its row in the list', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    await gesture(planner, (map) => {
+      map.selectWaypoint?.('w2');
+    });
+    expect(
+      planner
+        .map()
+        .waypoints.at(-1)
+        ?.map(({ label, selected }) => [label, selected === true]),
+    ).toEqual([
+      ['1', false],
+      ['2', true],
+      ['3', false],
+    ]);
+    expect(buttonNamed(planner.view, 'Waypoint 2').getAttribute('aria-pressed')).toBe('true');
+    // Selecting is not an edit: the route is as it was.
+    expect(waypoints(planner)).toEqual([A, B, C]);
+  });
+
+  it('offers Delete for the selected waypoint under the map, and deletes that one', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    const actions = (): Element | null =>
+      planner.view.container.querySelector('.oyl-planner__actions');
+    expect(actions()?.textContent).not.toContain('Delete waypoint');
+    await gesture(planner, (map) => {
+      map.selectWaypoint?.('w2');
+    });
+    const offered = queryAll<HTMLButtonElement>(actions()!, 'button').find(
+      (button) => button.textContent === 'Delete waypoint 2',
+    );
+    expect(offered).toBeDefined();
+    await activateWithKeyboard(offered!);
+    await settle();
+    expect(waypoints(planner)).toEqual([A, C]);
+    // Nothing is selected once it has gone, so no Delete is left on the row.
+    expect(actions()?.textContent).not.toContain('Delete waypoint');
+  });
+
+  it('puts the buttons that appear as a route grows under the map, so the map does not move', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    const map = planner.view.container.querySelector('.oyl-map');
+    const row = buttonNamed(planner.view, 'Close the loop').parentElement;
+    expect(map).not.toBeNull();
+    expect(row?.classList.contains('oyl-planner__actions')).toBe(true);
+    for (const label of ['Add a waypoint', 'Undo', 'Reverse', 'Close the loop', 'Clear']) {
+      const button = buttonNamed(planner.view, label);
+      expect(
+        map!.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+        `${label} comes after the map`,
+      ).toBeTruthy();
+    }
+    await activateWithKeyboard(buttonNamed(planner.view, 'Clear'));
+    await settle();
+    const warning = [...planner.view.container.querySelectorAll('.oyl-status__label')].find(
+      (element) => element.textContent?.includes('Clear the whole route?'),
+    );
+    expect(warning).toBeDefined();
+    expect(map!.compareDocumentPosition(warning!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

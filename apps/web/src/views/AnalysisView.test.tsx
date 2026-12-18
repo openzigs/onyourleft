@@ -610,6 +610,39 @@ describe('AnalysisView — the threshold editor (#76 criterion 6, and #78\u2019s
     // The rider does not lose what they typed while being told it is wrong.
     expect(fieldNamed('Threshold power').value).toBe('-40');
   });
+
+  it('refuses a threshold power above the maximum, saying so, and writes nothing', async () => {
+    const port = stubAnalysis(OWNER, [ride('ride-1', { power: steadyPower(200, 600) })], athlete);
+
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+
+    await typeInto(fieldNamed('Threshold power'), '2000');
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+
+    expect(port.thresholdWrites).toHaveLength(0);
+    expect(mounted.container.textContent).toContain('must be at most 600 W');
+    expect(fieldNamed('Threshold power').value).toBe('2000');
+  });
+
+  it('shows a stored threshold above the maximum, unused, so a save cannot clear it unseen', async () => {
+    // Saved before the maximum existed. The zones are the assumed default's;
+    // the box holds the stored number, so the rider sees it and corrects it.
+    const port = stubAnalysis(OWNER, [ride('ride-1', { power: steadyPower(200, 600) })], {
+      ...athlete,
+      thresholdPower: watts(2000),
+    });
+
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+
+    expect(fieldNamed('Threshold power').value).toBe('2000');
+    expect(mounted.container.textContent).toContain('assumed threshold power');
+
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+    expect(port.thresholdWrites).toHaveLength(0);
+    expect(mounted.container.textContent).toContain('must be at most 600 W');
+  });
 });
 
 /** A button by its visible label. */

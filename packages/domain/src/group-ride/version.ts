@@ -196,5 +196,19 @@
  *   (`step.ts` §`GROUP_LEAST_ROLLING_MPS`), and the line comes to it. Every
  *   ride is ridden
  *   differently from 23.
+ * - **26** (#3445, the owner's ruling of 2026-11-30; 25 is #3633's, PR
+ *   #4116): the cue selector says `regroup` on a climb, as a time-critical
+ *   event beside `pull-off` and `last-wheel` (`cues.ts` §`CUE_TIME_CRITICAL`),
+ *   so a rider dropped on a climb is told the group is waiting. Raised as 14,
+ *   17 and 21 were, so a replay says the cues it was ridden with. Nothing a
+ *   bot rides is changed: the line decides what it decided under 25.
+ * - **27** (#3486; 25 is #3633's, PR #4116, and 26 is #3445's, PR #4167):
+ *   a first-ride walkthrough ridden to its end hands the ride to the speed
+ *   the rider chose in the setup, re-planned for the road left from the
+ *   rider's odometer at its end as a *Faster* press is (22), and the kept
+ *   ride lists it (`GroupRideFact.presses`, `chosen-speed`, with the target
+ *   it set and when it was taken), so a replay hands the line the same plan
+ *   on the same tick. A ride that is not a walkthrough, or one the rider sat
+ *   in on, is ridden as under 26.
  */
-export const GROUP_RIDE_CODE_VERSION = 25;
+export const GROUP_RIDE_CODE_VERSION = 27;

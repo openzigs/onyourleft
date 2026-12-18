@@ -102,7 +102,8 @@ At your DNS provider, for the hostname riders reach (`<host>`):
    back (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), unless `<host>` has one SPF
    record, `v=spf1 -all`, and unless the domain's own record says `sp=reject` in so many words: that
    line stays red while its `sp=` is still `quarantine` or left to `p=`. Name the other names that send no mail
-   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1) and it checks each of them for `v=spf1 -all` too.
+   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1), or `none` if there are none, and it checks each of them for
+   `v=spf1 -all` too; left unset, that line fails.
 
 ## 3. Bootstrap the box
 
@@ -124,12 +125,16 @@ What it does, in short (the script's header says why for each):
   or one IPv6 /64, and 1 024 from one IPv6 /48 (one client may be routed a /56 or a /48), refused with
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
-  answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
-  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
-  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
-  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
-  Caddy also closes a connection that sends no request header within 10 seconds;
+  answering anyone else. No packet is logged. A unit, `onyourleft-connection-cap.service`, puts the
+  rules back each time Docker starts, and tries again until it works, after 30 seconds at first and
+  every 5 minutes in the end. It adds the new rules before it removes an old one; only a chain that
+  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so the
+  trim never removes a rule of the cap that is the only one of its kind. The cap needs `iptables` and
+  `ip6tables` on the nft backend, as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a
+  container can reset its counts): if `iptables --version` says `legacy`, run
+  `sudo update-alternatives --set iptables /usr/sbin/iptables-nft` and the same for `ip6tables`
+  (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
+  header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -208,8 +213,10 @@ OYL_VPS_EXPECT_IPV4=<box address> OYL_VPS_EXPECT_IPV6=<box IPv6 address> \
 
 `OYL_VPS_MAIL_DOMAIN` is the sending subdomain of section 5.5, or `none` while the instance sends no
 mail; left unset, its line fails. `OYL_VPS_NO_MAIL_NAMES` lists, comma-separated, the names besides
-`<host>` that send no mail (section 2.1); leave it out if there are none, and leave `<your domain>` out
-of it if a mailbox sends from it.
+`<host>` that send no mail (section 2.1), or `none` if there are none; left unset, its line fails too
+([#3981](https://github.com/openzigs/onyourleft/issues/3981)). Leave `<your domain>` out of it if a
+mailbox sends from it. Each name in either must be letters, digits, dots and hyphens, not starting
+with `-`, `.`, `+` or `@`, or its line fails before `dig` is asked.
 
 It checks that:
 
@@ -223,8 +230,16 @@ It checks that:
 - DMARC holds back mail forged from the host and from the names under its domain, and the host's SPF
   record is `v=spf1 -all` (section 2.1). A FAIL never prints a record, which may name an address;
 - the domain's own DMARC record says `sp=reject`, the sending subdomain's DMARC record holds mail back
-  with `adkim=s` and `aspf=r` (section 5.5), and each name in `OYL_VPS_NO_MAIL_NAMES` has the SPF
-  record `v=spf1 -all`. No line names a name: a FAIL gives its place in the list;
+  with `adkim=s` and `aspf=r` (section 5.5), no `sp=` that lets the names below it through and no tag
+  written twice, and each name in `OYL_VPS_NO_MAIL_NAMES` has the SPF record `v=spf1 -all`. No line
+  names a name: a FAIL gives its place in the list. Under relaxed SPF alignment (`aspf=r`), **any name
+  under your domain that sends mail is trusted with the instance's mail**: a mail whose bounce address
+  is that name, and that passes its SPF, passes DMARC's SPF half for the mail subdomain. `check.sh`
+  takes your domain to be `<host>`'s last two labels, as it reads no public suffix list. Under a
+  two-label suffix (`box.example.co.uk`) that is the suffix, so the `sp=reject` line reads the suffix's
+  DMARC record in place of your domain's: it fails if the suffix publishes none, and if the suffix
+  publishes one of its own (some do), it passes or fails on that record whatever your domain's says.
+  Under such a suffix, read your domain's record by hand, whether the line is red or green;
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
@@ -342,6 +357,12 @@ default capacity is 50 riders.
   including the client's address and headers, even with no access log configured. `smoke.sh` stops the
   instance, gets 5xx answers, and checks that Caddy's output holds neither the client's address nor a
   marker header.
+- **No address in the lines it keeps** (#3815). When Caddy answers a certificate challenge it logs the
+  peer, which is one of the certificate authority's validators, never a rider. The `remote`,
+  `remote_addr`, `remote_ip` and `remote_port` fields are deleted from every line, so those lines keep
+  their message and lose the address. `smoke.sh` issues no real certificate, so it never makes those
+  lines: after the first issuance on the box, check that `sudo docker compose logs caddy` holds no
+  address.
 - **HSTS without `includeSubDomains` or `preload`**, so it binds this hostname only and can be taken back.
 - **Let's Encrypt only**: no ZeroSSL fallback, which the CAA record would refuse anyway.
 - **`/metrics`, `/admin` and `/setup` answer 404** on the public origin.
@@ -368,6 +389,11 @@ ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>
 ```
 
 The listener closes a connection from Caddy's addresses unread, and believes no client-address header.
+It also reads a connection only from the host's own end of the compose network (`172.30.90.1` and
+`fd6f:796c:7670::1`, `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), which is where the SSH forward arrives from,
+so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
+the subnet, change the gateways and that variable with it, and deploy that change with the stack down
+(section 6.2, "A tag that changes the compose network").
 
 ### 5.4 Prove it: `smoke.sh`
 
@@ -417,7 +443,14 @@ never in the repository, an issue or a pull request.
    ```
 
    `adkim=s`: the DKIM signature must be the mail subdomain's own. `aspf=r`: a provider's bounce domain
-   is usually a name below the mail subdomain, which aligns only relaxed. Once the reports have shown
+   is usually a name below the mail subdomain, which aligns only relaxed. Relaxed alignment trusts
+   every name under your domain that sends mail with the instance's mail, so keep the names that may
+   send few, and give every other one `v=spf1 -all` (section 2.1). Leave `sp=` out or set it to
+   `reject` or `quarantine`; `check.sh` fails any other `sp=`, one with no readable value among them,
+   and a tag written twice. Under RFC 7489 a name below the mail subdomain with no DMARC record of its
+   own takes your domain's record, whose `sp=reject` (section 2.1) covers it; a receiver that walks up
+   the tree of names (the DMARC revision, DMARCbis) reads this record's `sp=` for it instead, or its
+   `p=` when `sp=` is left out. Once the reports have shown
    every mail passing for a few weeks, change `p=quarantine` to `p=reject`. This record covers the mail
    subdomain only; `<host>` and the rest of your domain are section 2.1's DMARC record.
 
@@ -498,15 +531,36 @@ never in the repository, an issue or a pull request.
    as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
    DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Then open its raw source (the mail
    client's "show original" or "view source") and check that **the provider changed nothing**
-   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)):
+   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)).
+
+   **Decode the body first** ([#3981](https://github.com/openzigs/onyourleft/issues/3981)). The instance
+   sends it base64-encoded, so the text, the code and any link are not readable in the raw source, and
+   searching it for `http` proves nothing. Save the raw source as a file outside the clone
+   (`mail.eml`), and print every part decoded, with its type:
+
+   ```bash
+   python3 -I -c '
+   import email, sys
+   with open(sys.argv[1], "rb") as handle:
+       message = email.message_from_binary_file(handle)
+   for part in message.walk():
+       if not part.is_multipart():
+           print("---", part.get_content_type(), part.get("Content-Transfer-Encoding"))
+           print(part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace"))
+   ' mail.eml
+   ```
+
+   Read the checks below against what it prints, then delete the file: it holds your address and the
+   code. Check that:
+
    - it is one `text/plain` part, as the instance sends it, with no `text/html` part the provider
      added;
    - the subject and the text read as `apps/instance/src/auth/recovery-mail.ts` writes them, word for
      word, and the code in it is whole, unwrapped and unchanged. A confirmation mail proves the last
      at no cost: confirm a recovery address of your own in the app, type the mailed code in, and see
      the address confirmed;
-   - nothing in the source is a rewritten link or a tracking picture: no `http`, no `href`, no `<img`,
-     and no name of the provider's own link domain.
+   - nothing in the decoded parts is a rewritten link or a tracking picture: no `http`, no `href`, no
+     `<img`, and no name of the provider's own link domain.
 
    Record `PASS` or `FAIL` for each. A `FAIL` on the last means tracking is on whatever step 3 read:
    turn it off and send again before any rider's mail.
@@ -571,16 +625,18 @@ comes. Then:
 2. Either way it stops at 00:00 UTC on its own, and the shares mean recovery codes and notices are
    the last to be refused. Notices refused now go out within the first hour of the next UTC day.
 3. If it is use, tell the owner: a higher budget is their call, and only while it stays under the
-   provider's cap. If it is abuse, record it for #3514, and tell any rider who is locked out today to
+   provider's cap. If it is abuse, record it for #3514 as counts and times only, never an address or a
+   username, and tell any rider who is locked out today to
    use their recovery codes on paper.
 4. The rule also fires on no data, when the metric stops arriving: read that as the instance or Alloy
    being down (the other alerts say which), not as a spent budget.
 
 **Before the beta grows past its first invites**, [#3514](https://github.com/openzigs/onyourleft/issues/3514)'s
 per-address and per-account limits that survive a restart must land. The budget is one count for the
-whole instance. What stands between a stranger and it today is the per-client-address hourly limit,
-which is kept in memory and resets with every restart, and the per-account caps: three new addresses
-a day, and three recovery codes a day once the day's count is past half the recovery share (36 of 80).
+whole instance. What stands between a stranger and it today is the per-client-address hourly limit
+and the per-account caps: three new addresses a day, and three recovery codes a day once the day's
+count is past half the recovery share (36 of 80). **Both are kept in memory and reset with every
+restart**, the per-account caps as well as the hourly limit: only the budget itself survives one.
 The recovery route needs no sign-in, so a stranger who knows riders' addresses or usernames can spend
 36 recovery codes three per rider: with fewer than about a dozen riders that never reaches the
 recovery share's 72, and past a dozen it does, every day, and then no rider can be mailed a code. The
@@ -628,9 +684,17 @@ the former holder's consent unless they hold a key of their own. Each start with
 withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
 that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
 over a key that is already set: no consent recorded while Share mode was off is used for the shared
-key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
-hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
-pacer and the AI bots.
+key, and you need not clear and set the key again. A rider who agreed to the shared key and then
+stores a key of their own loses that consent, and is asked again under the words for a key of their
+own (#4032).
+
+No re-plan goes on the shared key, or to any hosted service: `compose.yaml` sets
+`OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` as a literal (#3992), which refuses every re-plan that
+names a hosted service, on any key, before a setting, consent or key is read, as the privacy pages
+say. That is the hold; an unset `OYL_INSTANCE_AI_REPLANS_PER_MONTH` (zero re-plans on the operator's
+key) is a second one. Keep both until the shared key's consent covers re-plans, which today names
+write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
+step.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
@@ -640,6 +704,13 @@ once their consent to the shared key's service is recorded, and asked again for 
 own switch; when the minutes are used, or the ceiling is reached, the ride carries on with the app's
 own pacer and bots.
 
+`compose.yaml` holds each rider to **2 GB of storage**, `OYL_INSTANCE_STORAGE_PER_RIDER_MB: '2000'`
+as a literal ([#4318](https://github.com/openzigs/onyourleft/issues/4318), ADR 0105 D-3.3): an
+upload that would pass it is refused `storage_limit_reached` and nothing the rider holds, here or on
+their device, is touched. `OYL_INSTANCE_RIDES_PER_MONTH` and `OYL_INSTANCE_ROOMS_PER_DAY` are built
+and not set, so neither limits anybody until ADR 0105 Q5 gives their figures; each is then one line
+in `compose.yaml` (`docs/operating-an-instance.md` says what each counts).
+
 ## 6. Deploy a signed tag: `deploy.sh`
 
 `apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,
@@ -647,6 +718,18 @@ over the tailnet. No workflow runs it and no workflow holds anything it needs. I
 signed by the release key** whose fingerprint is committed in
 `apps/instance/deploy/vps/release-key-fingerprint.txt`, and no flag, variable or fallback skips that
 check.
+
+`deploy.test.sh` checks that no workflow names the deploy scripts, an SSH key, a tailnet key or a
+provider token. That check is a list of names, so a workflow that reached the box some other way would
+pass it ([#3867](https://github.com/openzigs/onyourleft/issues/3867)). What keeps workflows off the
+box is that **the box holds no credential a workflow could use, and no workflow holds one for the
+box**: no deploy key, no SSH or tailnet key in a secret, no self-hosted runner, no webhook, and no
+image or artefact a workflow builds that the box then pulls. The box does pull images a workflow
+writes: Caddy, Alloy and the build's base images come from the project's registry mirror, which
+`mirror-base-image.yml` fills. The control for those is that every one of them is pinned by digest
+in the signed tree (`compose.yaml` and the `Dockerfile`), and the base image is verified before the
+build, so a mirror that served anything else would not match. Keep it that way; the name list only
+catches the obvious mistake.
 
 **Hosted deploys have their own tag series: `hosted-v<major>.<minor>.<patch>`**, for example
 `hosted-v0.10.0`, with an optional `-suffix`, no leading zeros and at most 128 characters. `v*` tags
@@ -665,11 +748,39 @@ by mistake, and a server fix that cannot wait needs no app version.
    (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
-   `/usr/local/bin` or another directory on sudo's `secure_path`. `deploy.sh` runs under `sudo`
-   (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
+   `/usr/local/bin` or another directory on sudo's `secure_path`, and `python3` and `zstd`, which
+   Ubuntu's packages put on that path. `bootstrap.sh` installs none of them: install `python3` and
+   `zstd` yourself (`sudo apt-get install python3 zstd`), as the deploy stops at its preflight
+   without them. `deploy.sh` runs under `sudo` (section 6.2), which replaces your `PATH` with that
+   one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).
+
+**Before the first deploy, check the clone against a commit you name**
+([#3867](https://github.com/openzigs/onyourleft/issues/3867)). Until a verified tag has been checked
+out, the trust anchor (`release-key-fingerprint.txt`) and `deploy.sh` itself are whatever the clone
+brought: a clone whose origin served something other than the project's `main` could pin another key
+and accept a tag signed by it. The steps below check the clone against a commit you name, for that
+case. They run with the clone's own git configuration, so they do not cover a clone changed on the
+box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
+nothing in its configuration that runs a program, only `.sample` hooks), and stop if any fails. Then,
+once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
+of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
+in it:
+
+```bash
+git fetch origin main
+git fsck --no-dangling                           # names no bad object
+git checkout --detach <that commit id>
+git status --porcelain --untracked-files=no      # prints nothing
+cat apps/instance/deploy/vps/release-key-fingerprint.txt
+```
+
+`git fsck` must exit 0 (git does not hash-check an object it checks out, so an altered one would
+otherwise check out without an error), the checkout must succeed, the status must print nothing, and
+the fingerprint must be your release key's, as `gpg --fingerprint` shows it on your own computer. Then deploy the tag on that commit, or a
+later one. From then on `deploy.sh` reads the anchor from the copy the last verified tag brought.
 
 `deploy.sh` reads the fingerprint from the copy that is running, which is the copy the last verified tag
 checked out. So a new fingerprint takes effect only after a tag signed by the **old** key has brought it
@@ -737,7 +848,21 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
 1. It refuses a `v*` tag and any other name that is not a hosted deploy tag. It fetches the tag and
    `main`, and refuses a lightweight tag, an unsigned tag, a tag signed by any key but the pinned one,
-   and a tag whose commit is not on `main`.
+   and a tag whose commit is not on `main`. **A deploy only goes forward**
+   ([#3867](https://github.com/openzigs/onyourleft/issues/3867)). Once a tag is running, the next
+   tag's commit must be ahead of the one running (a descendant of it). It refuses, with
+   `FAIL tag -- its commit is not ahead of the one running`, a commit that is older (an ancestor of
+   the one running), a commit on another branch that is neither behind nor ahead of it (a commit of a
+   pull request branch merged into `main` is one), and a comparison git cannot make. The tag already
+   running is not refused: deploying it again finishes that deploy (below). The first deploy has
+   nothing to compare. `--rollback` (section 6.3) is the way back to the version before; to run older
+   code than that, revert it on `main` and sign a new tag.
+
+   This check does not tell a tag object from another one under the same name. If you delete a tag
+   and sign a new one under the same name, anyone who can push to origin could put the old tag object
+   back, and it passes every other check. This check refuses it only when its commit is behind the
+   one running or beside it; at the running commit or ahead of it, nothing on the box tells it from
+   the tag that replaced it. So: **never sign a pushed hosted tag name again; sign the next version.**
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
    have no changes to tracked files. git does not hash-check the objects it checks out, so an object
    altered in `.git/objects` would check out without an error. So `deploy.sh` then hashes every tracked
@@ -777,7 +902,10 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    BuildKit, whatever `DOCKER_BUILDKIT` says, because the legacy builder ignores
    `apps/instance/Dockerfile.dockerignore`. It
    verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
-   start an image whose CVE scan fails**.
+   start an image with an env file, a secret, or a setuid, setgid or capability file in any layer**
+   ([#4159](https://github.com/openzigs/onyourleft/issues/4159)): the project's VEX statement for
+   libc6 rests on the last of those, and CI checks only the image it builds. It **does not start an
+   image whose CVE scan fails** either.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
    The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
    nothing recorded in `.deployed` but an instance running, that instance came from no tag, and it is the
@@ -810,6 +938,62 @@ again` only when every one of those passed, and a `FAIL` line otherwise. On a st
 with nothing in `.env` changed, none of them restarts anything. Running a deploy again after a dropped connection, or after a failed
 last step, is therefore safe.
 
+**A tag that changes the compose network is a one-time full restart**
+([#4278](https://github.com/openzigs/onyourleft/issues/4278)). Compose labels the network it made with
+a hash of the `networks:` block, and when a tag's `compose.yaml` changes that block (a subnet, a
+gateway, `enable_ipv6`) it must remove the network and make it again, which means every container on
+it, Caddy too. Step 4 starts only the instance, while Caddy, the backup service and Alloy are still on
+the old network. With a recent Compose the network then cannot be removed: the instance is stopped,
+step 4 fails with `FAIL ready`, and the deploy rolls back. Where `.deployed` records a previous commit,
+the rollback checks that commit out first and reads its `compose.yaml`, so it goes back as usual. On a
+box with no `.deployed` (a stack brought up by hand), the rollback has no commit to check out, reads the
+same new `compose.yaml` and meets the same network, so it can end in `FAIL rollback` with the instance
+and the backup service stopped; bring the old stack up by hand as below. With another Compose version
+it may instead recreate every container on the network, so riders get no answer from Caddy through the
+migration and the ready wait, not only for a reload. A `--rollback` across the same change does the
+same. Deploy such a tag with the stack down, when the rooms list is empty and at a quiet hour. Run
+every line below from `apps/instance/deploy/vps/` in the clone (both scripts find their own folder, and
+`docker compose` needs to be in it), **one line at a time**, and stop if a line fails:
+
+```bash
+cd apps/instance/deploy/vps            # from the clone's root
+sudo bash restic.sh backup             # only on a box with no .deployed (see below)
+sudo docker compose down               # never -v
+sudo -g docker bash deploy.sh hosted-v<major>.<minor>.<patch>
+```
+
+`restic.sh backup` sends the newest local snapshot off the box, so take a fresh one first if the
+newest is hours old ([Backup](../operating-an-instance.md#backup)), and it stops with `FAIL credentials` where the off-box backup is not set up: then
+keep a copy of the newest local snapshot somewhere else before going on.
+
+`down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
+rooms list yourself first. On a box where `.deployed` records an image, `down` needs that image named,
+because the compose file refuses an empty `OYL_INSTANCE_IMAGE`: run
+`sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down`. On a box with no
+`.deployed`, use the plain `down` above, which takes the image from `.env` (section 5.1); do not pass an
+empty `env` override, which beats `.env` and makes `down` refuse.
+
+**With the stack down, the deploy takes no pre-deploy snapshot on a box with no `.deployed`.** The
+deploy finds the image to snapshot for from `.deployed`, or from a running instance, and a stack taken
+down has neither. Take the backup above before `down`, because the migration then runs with no
+pre-deploy snapshot (the local scheduled snapshots remain, but may be hours old), and a `FAIL ready`
+has no way back to restore: it only stops the new image, and `--rollback` has nothing to go back to. Going back is then a restore by hand
+([Restore](../operating-an-instance.md#restore)). Where `.deployed` records an image, the deploy takes
+its snapshot and rolls back as usual, and brings everything up again in steps 4 and 5.
+
+**Taking the stack down gives up the deploy's guarantee that nothing stops before the new image
+starts.** A `FAIL` in the lock, the signature check, the way-back check, the preflight, the build,
+the image-layer check, the CVE scan or the snapshot happens before the deploy starts anything, so it
+leaves the site down. The clone is back on the running commit after those,
+so bring the old stack up again from `apps/instance/deploy/vps/` with `sudo docker compose up -d`
+(with `OYL_INSTANCE_IMAGE` set as for `down` where `.deployed` records an image), then fix the cause and
+deploy again.
+
+The fixed gateways added on 2026-12-10
+([#4151](https://github.com/openzigs/onyourleft/pull/4151)) are such a change: a stack brought up by
+hand from a commit before them meets it on its first deploy. Changing the subnet (section 5.3) is
+another.
+
 Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.deployed.lock` beside
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
@@ -841,6 +1025,13 @@ It checks the previous commit out with the same checks as a deploy (section 6.2,
 them fails, nothing has been stopped, but the clone is left on the previous commit, not on the one
 that is running. A `FAIL` from the tree proof means the clone cannot be trusted: clone the repository
 again before the next deploy.
+
+A rollback to a tag whose `networks:` block differs from the running one's meets the same network
+change as a deploy: bring the stack down first, as section 6.2 says for a tag that changes the compose
+network. That brings the same two costs: the site is down if the rollback stops before it
+starts the previous image, and `docker compose up -d`, run from `apps/instance/deploy/vps/` with
+`OYL_INSTANCE_IMAGE` set as for `down`, brings the stack back up. If the rollback fails in its checkout,
+the clone is left on the previous commit (above): check the running commit out again first.
 
 The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
 no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
@@ -1056,11 +1247,13 @@ addresses. `check.sh --inside` fails if one is installed or running.
   Grafana is off, and its HTTP server (it has no switch that turns it off) listens only on its own
   container's loopback.
 - **`host-metrics.sh`**, every minute on a timer: what only the host can see (the fullest disk, the bytes
-  sent, container restarts, an image that is not the one `compose.yaml` pins, a listening socket out of
-  place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
+  sent, container restarts, an image that is not the one `compose.yaml` pins, a public listening socket
+  out of place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
   listener and upgrade numbers come from `check.sh`'s own checks.
 - **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
-  `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
+  `sudo`. Not `su`, cron or the console (#3856): SSH over the tailnet is the only way onto the box and
+  `sudo` the only way up from the ops user, and both push. `su` to root needs root's password, which
+  Ubuntu's image locks and this guide never sets. The message is one of two fixed sentences: **no username, address, host name or command**. It is
   `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
   It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
   user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
@@ -1077,7 +1270,7 @@ addresses. `check.sh --inside` fails if one is installed or running.
 
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
-listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
+public listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
 stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
 room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
@@ -1088,6 +1281,16 @@ the stack.
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
 notification policy at an email contact point and an ntfy one.
+
+- **The two mail rules need a mailer** (#3856). `oyl-mail-failed` and `oyl-mail-budget-refused` read
+  series that the instance writes only once email is set up (section 5.5). Until then they alert on no
+  data, so import them only once the box sends mail.
+- **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
+  and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
+  counted.
+- **Each host number is one series.** Container restarts are summed per compose service, and a
+  `docker compose run` container is left out (#3856). Two lines with the same labels would fail the
+  whole scrape, and every host rule would alert on no data at once.
 
 ### 7.3 Set it up
 

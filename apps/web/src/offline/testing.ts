@@ -53,8 +53,24 @@ class FakeCache {
     return Promise.resolve();
   }
 
+  /**
+   * Every `Response` this cache's `match` handed out (#4150).
+   *
+   * A real `match` returns a new `Response` each time, and Chromium marks it as
+   * read from Cache Storage: a script answered with that object gets its V8 code
+   * cache written back into the entry. The worker must answer with a copy, so a
+   * test asks whether what it answered with is one of these.
+   */
+  readonly matched = new WeakSet<Response>();
+
   match(url: string): Promise<Response | undefined> {
-    return Promise.resolve(this.entries.get(url));
+    const held = this.entries.get(url);
+    if (held === undefined) {
+      return Promise.resolve(undefined);
+    }
+    const response = held.clone();
+    this.matched.add(response);
+    return Promise.resolve(response);
   }
 
   keys(): Promise<Request[]> {
@@ -223,6 +239,11 @@ export class FakeWorkerScope implements WorkerScope {
   /** The names of the caches on this origin right now. */
   cacheNames(): string[] {
     return [...this.caches_.keys()];
+  }
+
+  /** Whether `response` is an object one cache's `match` returned (#4150). */
+  matchedFrom(name: string, response: Response): boolean {
+    return this.caches_.get(name)?.matched.has(response) ?? false;
   }
 
   /** What one cache holds, by URL. */

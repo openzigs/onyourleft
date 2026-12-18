@@ -180,7 +180,12 @@ image_with() {
     mkdir -p "$(dirname "${image}/layer/${path}")" && printf 'x\n' > "${image}/layer/${path}"
   done
   tar -cf "${image}/archive/blobs/sha256/layer" -C "${image}/layer" .
-  printf '{"config":{"Env":["NODE_ENV=production"]}}' > "${image}/archive/blobs/sha256/config"
+  # The layer's diff_id, which check-image-layers.sh compares with its bytes.
+  local diff_id
+  diff_id="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+    "${image}/archive/blobs/sha256/layer")"
+  printf '{"config":{"Env":["NODE_ENV=production"]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "${diff_id}" \
+    > "${image}/archive/blobs/sha256/config"
   printf '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/layer"]}]' > "${image}/archive/manifest.json"
   tar -cf "${tmp}/fake/image.tar" -C "${image}/archive" .
 }

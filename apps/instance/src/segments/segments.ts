@@ -171,6 +171,17 @@ export interface Board {
   readonly rows: readonly BoardRowView[];
 }
 
+/** One effort the caller shared (#4473): where it was shared, and what. */
+export interface SharedEffortView {
+  /** The segment it was shared on, by the id it was shared under. */
+  readonly segmentId: string;
+  /** The SHA-256 of the synced ride's file it came from. */
+  readonly content: string;
+  readonly startedAt: number;
+  readonly elapsedSeconds: number;
+  readonly visibility: 'public' | 'private-match';
+}
+
 /** A flag's reasons, `@onyourleft/domain`'s closed lists (#69), re-exported for the routes. */
 export { EFFORT_FLAG_REASONS, HAZARD_REASONS };
 
@@ -204,12 +215,22 @@ export interface IntegrityLogView {
 }
 
 export interface Segments {
-  /** Publish a segment: its id, and whether this call published it. */
+  /**
+   * Publish a segment: its id, whether this call published it, and whether
+   * the caller may see it (#4448) — `false` only when the same definition is
+   * already here from a rider the choke point hides from them, which their
+   * own read of it answers `not_found` all the same.
+   */
   publish(
     caller: Caller,
     body: Readonly<Record<string, unknown>>,
   ): Promise<
-    Outcome<{ readonly segmentId: string; readonly createdAt: number; readonly published: boolean }>
+    Outcome<{
+      readonly segmentId: string;
+      readonly createdAt: number;
+      readonly published: boolean;
+      readonly visible: boolean;
+    }>
   >;
   /** Published segments the caller may see, newest first, a page at a time. */
   list(caller: Caller, query: URLSearchParams): Promise<Outcome<Page<SegmentSummary>>>;
@@ -224,6 +245,16 @@ export interface Segments {
     contentSha256: string,
     body: Readonly<Record<string, unknown>>,
   ): Promise<Outcome<{ readonly efforts: number }>>;
+  /**
+   * #4473: every effort the caller shared, on any segment — or with
+   * `?segmentId=` on that one only — and nobody else's, so a device can take
+   * them off without reading a board. Nothing of any segment but the id the
+   * effort was shared under.
+   */
+  sharedEfforts(
+    caller: Caller,
+    query: URLSearchParams,
+  ): Promise<Outcome<{ readonly items: readonly SharedEffortView[] }>>;
   /** A board. */
   board(caller: Caller, segmentId: string, query: URLSearchParams): Promise<Outcome<Board>>;
   /** Flag another rider's effort on a segment the caller has an effort on (#69). */
@@ -326,14 +357,25 @@ export function createSegments(options: SegmentsOptions): Segments {
       });
       if (outcome === 'no-athlete') return refuse('unauthenticated');
       if (outcome === 'published') {
-        return { ok: true, value: { segmentId, createdAt, published: true } };
+        return { ok: true, value: { segmentId, createdAt, published: true, visible: true } };
       }
       // Already here: the same definition, by this rider or another. Answered
       // with its id, and its publication time when the caller may see it.
+      // #4448: and whether they may — a segment from a rider the choke point
+      // hides is `not_found` to them, so the answer says so rather than
+      // leaving their app to say it was published. It names nobody: the read
+      // that follows would tell them as much. `visible` is false too when its
+      // publisher withdraws it between that insert and this read: gone, it is
+      // `not_found` to this caller as well, so the read that follows agrees.
       const held = await store.getPublishedSegment(caller.athleteId, segmentId);
       return {
         ok: true,
-        value: { segmentId, createdAt: held?.createdAt ?? createdAt, published: false },
+        value: {
+          segmentId,
+          createdAt: held?.createdAt ?? createdAt,
+          published: false,
+          visible: held !== undefined,
+        },
       };
     },
 
@@ -429,12 +471,27 @@ export function createSegments(options: SegmentsOptions): Segments {
         }
         parsed.push({ startedAt, elapsedSeconds, visibility });
       }
+      if (parsed.length === 0) {
+        // #4473: a withdrawal takes the caller's own efforts off, and does not
+        // depend on whether the segment is one they may still see — nor say
+        // anything about it: the same answer whether it is there, hidden from
+        // them, or gone. Only the ride, which is theirs, is asked after.
+        if (!PUBLISHED_SEGMENT_ID.test(segmentId)) return refuse('not_found');
+        const withdrawn = await store.replaceSegmentEfforts(
+          caller.athleteId,
+          segmentId,
+          contentSha256,
+          [],
+          nowSeconds(),
+        );
+        return withdrawn === 'replaced' ? { ok: true, value: { efforts: 0 } } : refuse('not_found');
+      }
       const segment = await visible(caller, segmentId);
       if (segment === undefined) return refuse('not_found');
       const ride = await store.getActivityRecord(caller.athleteId, contentSha256);
       if (ride === undefined) return refuse('not_found');
       const { claims } = storedRecord(ride);
-      if (parsed.length > 0 && !claims.hasPosition) {
+      if (!claims.hasPosition) {
         return invalid(
           'efforts',
           'the ride holds no position, so no effort can have been found in it',
@@ -468,6 +525,25 @@ export function createSegments(options: SegmentsOptions): Segments {
       return outcome === 'replaced'
         ? { ok: true, value: { efforts: parsed.length } }
         : refuse('not_found');
+    },
+
+    sharedEfforts: async (caller, query) => {
+      const asked = query.getAll('segmentId');
+      if (asked.length > 1 || (asked[0] !== undefined && !PUBLISHED_SEGMENT_ID.test(asked[0]))) {
+        return invalid('segmentId', 'must be one segment id, given at most once');
+      }
+      return {
+        ok: true,
+        value: {
+          items: (await store.listSharedEfforts(caller.athleteId, asked[0])).map((effort) => ({
+            segmentId: effort.segmentId,
+            content: effort.contentSha256,
+            startedAt: effort.startedAt,
+            elapsedSeconds: effort.elapsedSeconds,
+            visibility: effort.visibility,
+          })),
+        },
+      };
     },
 
     board: async (caller, segmentId, query) => {

@@ -41,9 +41,9 @@
  * ## The rider reads a second source and a drawn mark — #623
  *
  * `process_rider.py` reads MakeHuman's repository AND MakeHuman's CC0 system
- * assets pack (a recipe's `alsoReads`), and the app's own two chevrons, which
- * this draws with `tools/icons/generate-icons.ts` §`drawMark` and hands it as a
- * PNG (a recipe's `mark`). `--only <file>` makes one output and whatever its
+ * assets pack (a recipe's `alsoReads`), and the app's mark, which this hands
+ * it as a PNG (a recipe's `mark`): since #968 the owner's shield, cut from the
+ * committed brand art by `tools/brand/jersey-mark.ts`. `--only <file>` makes one output and whatever its
  * run also writes, for working on one asset; a pull request quotes a full run.
  *
  * ## The pack's rider is posed from `bicycle.ts` — #2485
@@ -96,7 +96,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { drawMark, encodePng } from '../icons/generate-icons';
+import { committedJerseyMark } from '../brand/jersey-mark';
+import { encodePng } from '../icons/generate-icons';
 
 import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-wordmark';
 
@@ -119,7 +120,6 @@ import {
   alsoWritten,
   assetRecord,
   DOWNTOWN_KIT_SCRIPT,
-  FIELD_LIFE_SCRIPT,
   formatRecord,
   GENERATED_TREE_SCRIPT,
   generatedTreeMaps,
@@ -167,7 +167,7 @@ function blender(script: string, args: readonly string[]): string {
   return output;
 }
 
-/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847), the downtown kit's (#3334), or the farm animal pack's (#3286). */
+/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847) or the downtown kit's (#3334). */
 function inputFor(output: OutputSpec): string {
   if (output.from.startsWith('makehuman')) return join(RAW, output.from);
   if (
@@ -175,8 +175,7 @@ function inputFor(output: OutputSpec): string {
     (output.recipe.script === TEXTURE_SCRIPT ||
       output.recipe.script === HOUSE_SCRIPT ||
       output.recipe.script === VEHICLE_SCRIPT ||
-      output.recipe.script === DOWNTOWN_KIT_SCRIPT ||
-      output.recipe.script === FIELD_LIFE_SCRIPT)
+      output.recipe.script === DOWNTOWN_KIT_SCRIPT)
   ) {
     return join(RAW, output.from);
   }
@@ -256,6 +255,13 @@ function make(
     encodeKtx2(recipe.ktx2, picture, join(into, output.file));
     return { pixels: signAtlasDigest(atlas) };
   }
+  if (recipe.how === 'modelled') {
+    // #4387: modelled from the script's own numbers, so no input directory.
+    const report = join(stage, `${output.file}.report.json`);
+    blender(recipe.script, [join(stage, output.file), report, ...recipe.args]);
+    copyFileSync(join(stage, output.file), join(into, output.file));
+    return JSON.parse(readFileSync(report, 'utf8')) as unknown;
+  }
   if (recipe.how === 'wordmark') {
     // #966: keyed from the committed artwork, written as a PNG into the
     // scratch stage, and encoded — the drawn maps' shape.
@@ -267,11 +273,12 @@ function make(
   }
   const made = recipe.made ?? output.file;
   const report = join(stage, `${output.file}.report.json`);
-  // #623: the other sources' downloads, and the app's mark drawn for the run.
+  // #623: the other sources' downloads, and the app's mark for the run —
+  // since #968 the owner's shield, as an RGBA picture.
   const extra = (recipe.alsoReads ?? []).map((id) => join(RAW, id));
   if (recipe.mark !== undefined) {
     const mark = join(stage, `${output.file}.mark.png`);
-    writeFileSync(mark, encodePng(recipe.mark, drawMark(recipe.mark)));
+    writeFileSync(mark, encodeRgbaPng(committedJerseyMark(recipe.mark)));
     extra.push(mark);
   }
   // #2485: the joints the pack's rider is posed onto, from `bicycle.ts`.

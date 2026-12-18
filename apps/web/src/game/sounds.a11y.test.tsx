@@ -541,6 +541,14 @@ describe('a workout — #400', () => {
     };
   }
 
+  /**
+   * The ride region's clock, ten seconds on at every {@link show} — D4, #3837:
+   * a workout's start is now said ("Workout in control: …"), and that
+   * sentence holds the region's window. A block change shown at once after it
+   * would wait for the window; a ride's block changes do not come seconds
+   * after its start, so each render here is seconds apart.
+   */
+  let clock = 1000;
   const panel = (
     workout: RideWorkoutSnapshot | undefined,
     power: number | undefined,
@@ -555,6 +563,7 @@ describe('a workout — #400', () => {
       onEnd={() => undefined}
       power={power}
       sounds={sounds}
+      announcerClock={() => clock}
     />
   );
 
@@ -563,6 +572,7 @@ describe('a workout — #400', () => {
     power: number | undefined,
     sounds: CueOutput = output,
   ) {
+    clock += 10;
     if (mounted === undefined) mounted = await mount(panel(workout, power, sounds));
     else await mounted.rerender(panel(workout, power, sounds));
     await settle();
@@ -700,6 +710,8 @@ describe('a workout — #400', () => {
     await press(button('Ride Sweet spot'));
     await show(riding(), 150);
     const lost: TrainerSnapshot = { ...trainer, hasControl: false, lost: 'permission-lost' };
+    // Seconds after the start, as {@link show} renders (D4, #3837).
+    clock += 10;
     await mounted?.rerender(
       <WorkoutPanel
         trainer={lost}
@@ -710,6 +722,7 @@ describe('a workout — #400', () => {
         onEnd={() => undefined}
         power={230}
         sounds={output}
+        announcerClock={() => clock}
       />,
     );
     await settle();

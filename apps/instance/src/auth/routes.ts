@@ -16,7 +16,14 @@
  */
 
 import { errorResponse } from '../errors.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  queryOf,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { Identity, Outcome } from './identity.ts';
 
 function identityOf(context: RouteContext): Identity {
@@ -149,7 +156,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     operationId: 'createSession',
     reaches: 'own',
     summary:
-      'Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.',
+      'Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. With `renew: true` (#4514: a device renewing a sign-in it held) such a key registers nobody and is `unauthenticated`. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.',
     identity: true,
     request: object(
       {
@@ -161,11 +168,13 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         username: string,
         consentsToHealthData: { type: 'boolean' },
         healthDataConsentVersion: string,
+        renew: { type: 'boolean' },
       },
       Object.keys(STATEMENT_PROPERTIES),
     ),
     errors: [
       ...STATEMENT_ERRORS,
+      'unauthenticated',
       'username_taken',
       'key_revoked',
       'registration_closed',
@@ -210,6 +219,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
             username: context.json.username,
             consentsToHealthData: context.json.consentsToHealthData,
             healthDataConsentVersion: context.json.healthDataConsentVersion,
+            renew: context.json.renew,
           },
           context.client.address,
         ),
@@ -323,6 +333,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
       'validation_failed',
       'not_eligible',
       'not_found',
+      'rate_limited',
     ],
     response: {
       contentType: 'application/json',
@@ -429,6 +440,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/auth/account-changes',
     operationId: 'listAccountChanges',
+    query: queryOf({ include: { type: 'array', items: { type: 'string' } } }),
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -685,6 +697,34 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     response: { contentType: 'application/json', schema: accountSchema },
     handle: async (context) =>
       answer(await identityOf(context).confirmAdult(callerOf(context), context.json.confirmed)),
+  },
+  {
+    method: 'POST',
+    path: '/v1/auth/health-data-consent',
+    sealed: 'only',
+    operationId: 'agreeToHealthData',
+    // A consent is half of what releases a hosted account's held writes (#3910).
+    whileUnconfirmed: 'open',
+    reaches: 'own',
+    admitsPending: true,
+    summary:
+      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing, and so does any wording where the account holds one this instance does not list. An account made before the instance asked for the consent at sign-up gives it here (#3974), which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Withdrawing the consent is deleting the account.',
+    identity: true,
+    auth: 'session',
+    request: object({
+      consentsToHealthData: { type: 'boolean' },
+      healthDataConsentVersion: string,
+    }),
+    errors: ['unauthenticated', 'validation_failed'],
+    response: { contentType: 'application/json', schema: accountSchema },
+    handle: async (context) =>
+      answer(
+        await identityOf(context).agreeToHealthData(
+          callerOf(context),
+          context.json.consentsToHealthData,
+          context.json.healthDataConsentVersion,
+        ),
+      ),
   },
   {
     method: 'POST',

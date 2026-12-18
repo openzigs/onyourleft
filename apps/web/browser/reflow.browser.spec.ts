@@ -491,14 +491,13 @@ test.describe('the route planner at tablet width — #2006', () => {
  * panel's controls are laid out, so a disclosure that never opened cannot
  * pass it; then that nothing in the panel reaches past the screen.
  *
- * ⚠️ **But a `Stepper` at twice the size**: its 8 rem box between two 3 rem
- * buttons is 384 px, which a 390 px phone's panel cannot hold, so the wind's
- * two steppers and the preview's reach 448 px and the page is 448 px wide —
- * #3628's own width and its own cause (the group setup's stepper), on `main`
- * before this change as well, where the wind was in the panel and the
- * preview a tile beside it. That part is #3628's to fix: at twice the size
- * the steppers and their labels are exempt here and the page's width is
- * printed, and every other thing in the panel must be inside the screen.
+ * ⚠️ **Steppers included, at both sizes, since #3628.** Until then a
+ * `Stepper` at twice the size reached 448 px — #3628's own width — and this
+ * case exempted the steppers and their labels at that size and held the
+ * page's width at the default size only. #3642 made a stepper's box give up
+ * width, and #3628 a loadout step 48 px wide at any text size (`theme.css`
+ * §"#1992, PR #2113's ruling"), so nothing in the panel is exempt and the page
+ * is held to the screen at both.
  */
 test.describe('the game chooser with Advanced open reflows — #3647', () => {
   const game = ALL_ROUTES.find((each) => each.id === 'game');
@@ -512,16 +511,8 @@ test.describe('the game chooser with Advanced open reflows — #3647', () => {
       if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
       await page.locator('details.oyl-advanced > summary').click();
       await page.getByRole('switch', { name: 'Ride in a wind' }).click();
-      const read = await page.evaluate((exemptSteppers) => {
+      const read = await page.evaluate(() => {
         const panel = document.querySelector('details.oyl-advanced[open] .oyl-advanced__panel');
-        // #3628: a stepper, its parts, the boxes that hold one, and its own
-        // label, which wraps to the width the stepper gives their box.
-        const exempt = (each: Element): boolean =>
-          exemptSteppers &&
-          (each.closest('.oyl-stepper') !== null ||
-            each.querySelector('.oyl-stepper') !== null ||
-            (each instanceof HTMLLabelElement &&
-              (each.control?.closest('.oyl-stepper') ?? null) !== null));
         const laidOut = [...(panel?.querySelectorAll('input, button') ?? [])].filter((each) => {
           const box = each.getBoundingClientRect();
           return box.width > 0 && box.height > 0;
@@ -531,23 +522,23 @@ test.describe('the game chooser with Advanced open reflows — #3647', () => {
           laidOut: laidOut.length,
           widest: Math.max(
             0,
-            ...[...(panel?.querySelectorAll('*') ?? [])]
-              .filter((each) => !exempt(each))
-              .map((each) => each.getBoundingClientRect().right),
+            ...[...(panel?.querySelectorAll('*') ?? [])].map(
+              (each) => each.getBoundingClientRect().right,
+            ),
           ),
           pageWidth: document.documentElement.scrollWidth,
           viewport: document.documentElement.clientWidth,
         };
-      }, scale === 2);
+      });
       console.log(
-        `#3647 Advanced open at 390×844, ${String(scale)}× text: ${String(read.laidOut)} controls laid out, the panel's rightmost edge${scale === 2 ? ' but the steppers (#3628)' : ''} at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}`,
+        `#3647 Advanced open at 390×844, ${String(scale)}× text: ${String(read.laidOut)} controls laid out, the panel's rightmost edge at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}`,
       );
       expect(read.open, 'Advanced did not open').toBe(true);
       // The position's three, the wind's switch and its two steppers' boxes and
       // buttons, and the preview's stepper, box, four speed-ups and button.
       expect(read.laidOut).toBeGreaterThanOrEqual(10);
       expect(read.widest).toBeLessThanOrEqual(read.viewport + 0.5);
-      if (scale === 1) expect(read.pageWidth).toBeLessThanOrEqual(read.viewport);
+      expect(read.pageWidth).toBeLessThanOrEqual(read.viewport);
     });
   }
 });

@@ -407,6 +407,14 @@ export interface Route {
   /** The JSON body the route reads, for the specification. */
   readonly request?: Schema;
   /**
+   * The query parameters the route reads from {@link RouteContext.url}, each
+   * optional, for the specification and for `by-id-sweep.test.ts` (#4497),
+   * which sweeps every one that names an entity as it sweeps a path's. ⚠️
+   * Declared on every route whose handler reads the query: the sweep fails a
+   * route that reads it without saying.
+   */
+  readonly query?: Schema;
+  /**
    * The form the route reads, `application/x-www-form-urlencoded`, for the
    * specification: a page's form posted by a browser with no script (#907).
    * The route reads it from {@link RouteContext.body} itself.
@@ -440,6 +448,17 @@ export interface Route {
     | { readonly contentType: 'sealed'; readonly schema: Schema };
   readonly handle: (context: RouteContext) => Response | Promise<Response>;
 }
+
+/** A route's query parameters (#4497), for {@link Route.query}: each one optional. */
+export function queryOf(properties: Readonly<Record<string, Schema>>): Schema {
+  return { type: 'object', properties, required: [], additionalProperties: false };
+}
+
+/** `?limit=` and `?cursor=`, which every paged list reads (`pagination.ts`). */
+export const PAGE_QUERY: Schema = queryOf({
+  limit: { type: 'integer' },
+  cursor: { type: 'string' },
+});
 
 /** A JSON body, with the media type every JSON body here carries. */
 export function json(body: unknown, status = 200): Response {

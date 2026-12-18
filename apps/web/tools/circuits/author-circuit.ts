@@ -40,10 +40,13 @@ import { fileURLToPath } from 'node:url';
 
 import {
   decodeTile,
+  DEFAULT_DECODE_LIMITS,
   METRES_PER_DEGREE_LATITUDE,
   tileBox,
   type Box,
   type CorridorFrame,
+  type DecodedPathFeature,
+  type StreetFeature,
   type TileId,
 } from '@onyourleft/map-features';
 
@@ -97,8 +100,26 @@ const NOT_RIDDEN_DETAILS = new Set([
   'parking_aisle',
 ]);
 
-/** What a metre of each kind costs a leg: a quiet street is cheapest. */
-function weightOf(kind: string, detail: string): number | undefined {
+/**
+ * What a metre of a trunk road, or of a trunk road's link, costs a preset's
+ * leg (#4335): dearer than a primary road, so a leg keeps to it only where the
+ * author steers it on with a stop. A circuit never rides one.
+ */
+export const TRUNK_WEIGHT = 2;
+
+/** A trunk road and its link, as a tile may write them. */
+const TRUNK_DETAILS = new Set(['trunk', 'trunk_link']);
+
+/**
+ * What a metre of each kind costs a leg: a quiet street is cheapest, and
+ * `undefined` is a street left out. With `trunk` (a preset's reading, #4335) a
+ * trunk road and its link are ridden, whichever kind the tile files them
+ * under; a motorway, a service road, an alley and every other link are still
+ * left out. A service road is left out on purpose: it is mostly a driveway,
+ * a car park or a private drive, and a leg would cut through them.
+ */
+export function weightOf(kind: string, detail: string, trunk = false): number | undefined {
+  if (trunk && TRUNK_DETAILS.has(detail)) return TRUNK_WEIGHT;
   if (kind === 'highway') return undefined;
   if (NOT_RIDDEN_DETAILS.has(detail) || detail.endsWith('_link')) return undefined;
   if (kind === 'major_road') return detail === 'primary' ? 1.6 : 1.25;
@@ -202,7 +223,99 @@ export interface Read {
   readonly digest: ReturnType<typeof createHash>;
 }
 
-export async function readStreets(archiveUrl: string, frame: CorridorFrame): Promise<Read> {
+/**
+ * Whether a street of `grade` is drawn as a deck (its heights ramped between
+ * its ends, `loop.ts` §`bridgeHeights`), or `undefined` when it is left out. A
+ * circuit leaves a tunnel out; a preset keeps it (`tunnels`, ADR 0112 D-10.1)
+ * and ramps it like a bridge, since bare earth over a tunnel is the hill.
+ */
+export function deckOf(grade: string, tunnels: boolean): boolean | undefined {
+  if (grade === 'tunnel') return tunnels ? true : undefined;
+  return grade === 'bridge';
+}
+
+/**
+ * Which streets a reading keeps beyond a circuit's: a tunnel ({@link deckOf})
+ * and a trunk road ({@link weightOf}). A circuit keeps neither.
+ */
+export interface StreetReading {
+  readonly tunnels: boolean;
+  readonly trunk: boolean;
+  /**
+   * #4343: a pedestrian way too ({@link pedestrianWaysOf}), for a preset
+   * whose road the map files as one, such as a park drive closed to cars.
+   * Only a preset asks for it, by its author's `--pedestrian`.
+   */
+  readonly pedestrian?: boolean;
+}
+
+/** A circuit's reading: no tunnel and no trunk road, as before #4335. */
+export const CIRCUIT_READING: StreetReading = { tunnels: false, trunk: false };
+
+/**
+ * The street lines the graph takes from one tile's streets, clipped to the
+ * tile's `box`: a street `reading` leaves out is dropped ({@link deckOf},
+ * {@link weightOf}), and a tunnel `reading` keeps is a deck, as a bridge is.
+ */
+export function streetsOf(
+  streets: readonly StreetFeature[],
+  box: Box,
+  reading: StreetReading,
+): StreetLine[] {
+  const lines: StreetLine[] = [];
+  for (const street of streets) {
+    const deck = deckOf(street.grade, reading.tunnels);
+    if (deck === undefined) continue;
+    const weight = weightOf(street.kind, street.kindDetail, reading.trunk);
+    if (weight === undefined) continue;
+    for (const piece of clipLine(toLine(street.line), box)) {
+      lines.push({ points: piece, bridge: deck, weight });
+    }
+  }
+  return lines;
+}
+
+/** The `kind_detail` of a pedestrian way, a footway a road can be filed as (#4343). */
+export const PEDESTRIAN_DETAIL = 'pedestrian';
+
+/**
+ * The pedestrian ways of one tile's footways as street lines, clipped to the
+ * tile's `box` (#4343), at a quiet street's weight: a road closed to cars
+ * that the map files as a pedestrian way, such as a park drive. A bridge is a
+ * deck and a tunnel is one when `reading` keeps tunnels, as for a street
+ * ({@link deckOf}). Every other footway is left out, as are all of them when
+ * `reading` does not ask for pedestrian ways.
+ */
+export function pedestrianWaysOf(
+  paths: readonly DecodedPathFeature[],
+  box: Box,
+  reading: StreetReading,
+): StreetLine[] {
+  if (reading.pedestrian !== true) return [];
+  const lines: StreetLine[] = [];
+  for (const path of paths) {
+    if (path.kindDetail !== PEDESTRIAN_DETAIL) continue;
+    const deck = deckOf(path.grade ?? 'ground', reading.tunnels);
+    if (deck === undefined) continue;
+    for (const piece of clipLine(toLine(path.line), box)) {
+      lines.push({ points: piece, bridge: deck, weight: 1 });
+    }
+  }
+  return lines;
+}
+
+/**
+ * The streets and parks in `tiles`: by default every z15 tile within
+ * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
+ * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`) and
+ * its own {@link StreetReading}.
+ */
+export async function readStreets(
+  archiveUrl: string,
+  frame: CorridorFrame,
+  tiles: readonly TileId[] = tilesAround(frame, READ_RADIUS_METRES),
+  reading: StreetReading = CIRCUIT_READING,
+): Promise<Read> {
   const archive = corridorArchiveFrom(archiveSource(archiveUrl));
   const signal = new AbortController().signal;
   const opened = await archive.open(signal);
@@ -210,21 +323,19 @@ export async function readStreets(archiveUrl: string, frame: CorridorFrame): Pro
   const digest = createHash('sha256');
   const streets: StreetLine[] = [];
   const parks: LocalPoint[] = [];
-  const tiles = tilesAround(frame, READ_RADIUS_METRES);
   for (const tile of tiles) {
     const bytes = await archive.tile(tile, signal);
     if (bytes === undefined) continue;
     digest.update(bytes);
-    const decoded = decodeTile(bytes, tile, frame);
+    const decoded = decodeTile(bytes, tile, frame, DEFAULT_DECODE_LIMITS, {
+      footwayGrades: reading.pedestrian === true,
+    });
     if ('reason' in decoded) throw new Error(`archive: a tile was refused (${decoded.reason})`);
-    const box = tileBox(frame, tile);
-    for (const street of decoded.streets) {
-      if (street.grade === 'tunnel') continue;
-      const weight = weightOf(street.kind, street.kindDetail);
-      if (weight === undefined) continue;
-      for (const piece of clipLine(toLine(street.line), box)) {
-        streets.push({ points: piece, bridge: street.grade === 'bridge', weight });
-      }
+    for (const line of streetsOf(decoded.streets, tileBox(frame, tile), reading)) {
+      streets.push(line);
+    }
+    for (const line of pedestrianWaysOf(decoded.paths, tileBox(frame, tile), reading)) {
+      streets.push(line);
     }
     for (const use of decoded.landUse) {
       if (use.kind !== 'park') continue;

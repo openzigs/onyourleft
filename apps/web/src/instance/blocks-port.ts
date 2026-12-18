@@ -23,7 +23,7 @@
  * connected to. A device connected to none sends nothing.
  *
  * A `*-port.ts`: `check:wiring` watches {@link BlocksPort} and
- * {@link createBlocksPort}, and `main.tsx` is the only production code that
+ * {@link createBlocksPort}, and `late-ports.ts` is the only production code that
  * builds one.
  */
 
@@ -87,7 +87,7 @@ function heldBlockFrom(value: unknown): HeldBlock | undefined {
   return { handle, name, blockedAt };
 }
 
-/** The production {@link BlocksPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link BlocksPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createBlocksPort(dependencies: SealingDependencies): BlocksPort {
   const accountSession = heldAccountSession(dependencies);
   return {

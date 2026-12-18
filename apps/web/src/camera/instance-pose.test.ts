@@ -531,6 +531,19 @@ describe('a stop that says why (#1106, ruling 3)', () => {
     },
   );
 
+  it.each([
+    // #4020: the hold is that code on a 403 only, and an inherited key is no code of a stop.
+    [500, 'account_unconfirmed'],
+    [409, 'constructor'],
+    [409, 'toString'],
+    [409, '__proto__'],
+  ] as const)('reads %i %s as one picture’s failure, and tries the next', async (status, code) => {
+    const { estimator, calls } = world([refusal(status, code), refusal(status, code)]);
+    expect(await estimator.estimateSidePose(PICTURE)).toStrictEqual({ kind: 'unreadable' });
+    expect(await estimator.estimateSidePose(PICTURE)).toStrictEqual({ kind: 'unreadable' });
+    expect(calls).toHaveLength(2);
+  });
+
   it('tries the next picture after one that failed, and stops after three in a row', async () => {
     expect(MAXIMUM_CONSECUTIVE_INSTANCE_FAILURES).toBe(3);
     const { estimator, calls } = world([

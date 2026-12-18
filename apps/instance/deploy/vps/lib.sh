@@ -414,6 +414,12 @@ VPS_RESTIC_COMPLETE_TAG=oyl-complete
 # hours with every ping green. restic.sh backup and check.sh --inside FAIL.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS=$((7 * 3600))
+# The most a snapshot may be dated ahead of the box's clock and still be the
+# clock's skew (#3877, #4120): 5 minutes. At this much ahead or more it is
+# not one the backup service took, and would sort newest for good. restic.sh
+# backup and check.sh --inside's two age lines hold this one bound.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_CLOCK_SKEW_SECONDS=300
 # The fewest days B2 may keep a hidden file: the window in which files a stolen
 # key hid or overwrote can be recovered (docs/self-hosting/vps.md section 8.4).
 # A shorter one leaves too little time to notice and undo it.

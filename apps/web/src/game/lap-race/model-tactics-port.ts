@@ -6,7 +6,7 @@
  * (`apps/instance` §`analysis/tactics-routes.ts`).
  *
  * A port, so `GameView` and the race name neither the instance nor a store:
- * `main.tsx` builds the one production port over the sealed session the
+ * `late-ports.ts` builds the one production port over the sealed session the
  * Connect screen keeps, and a test hands in a double. `check:wiring` watches
  * every method here (`WIRE003`).
  *

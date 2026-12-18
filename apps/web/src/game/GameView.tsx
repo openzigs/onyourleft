@@ -35,11 +35,13 @@ import {
   useState,
   useSyncExternalStore,
   type JSX,
+  type RefObject,
 } from 'react';
 
 import {
   isCircuitRouteId,
   isLevelRouteId,
+  isPresetRouteId,
   type KitColour,
   type RiderBody,
 } from '@onyourleft/store';
@@ -87,7 +89,6 @@ import {
   keepsShadowMap,
   nextWorldQuality,
   qualitySettings,
-  realisticArrivalLapsed,
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
@@ -105,12 +106,19 @@ import {
   rideStoppedText,
   type RideMode,
 } from './ride-fault';
-import {
-  REALISTIC_WORLD_LEFT_NOTICE,
-  realisticWorldNotice,
-  type RealisticWorldOutcome,
-} from './realistic-assets';
+import { REALISTIC_WORLD_LEFT_NOTICE, realisticWorldNotice } from './realistic-assets';
 import { writeRealisticReport } from './realistic-report';
+import {
+  REALISTIC_LOADING_TEXT,
+  SIMPLE_WORLD_OFFERED_AFTER_MS,
+  START_SIMPLE_TEXT,
+  START_WITHOUT_SCENERY_TEXT,
+  corridorRead,
+  corridorReadEnded,
+  worldWait,
+  type CorridorRead,
+  type WorldWait,
+} from './realistic-start';
 import { RealisticWatch } from './realistic-watch';
 import { readDraftReadingChoice } from './draft-preference';
 import { readSoloDraftChoice } from './solo-draft-preference';
@@ -140,7 +148,7 @@ import {
 import { DEFAULT_RIDING_POSITION, rideConditionsFor, type RidingPosition } from './rider';
 import { pacerBodyFor } from './rider-body';
 import { FramePacer } from './frame-pacer';
-import { sceneFrame } from './scene';
+import { movingCarMemory, sceneFrame, type MovingCarMemory } from './scene';
 import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
@@ -265,8 +273,10 @@ import {
 } from './cue-preference';
 import { SoundControls } from './SoundControls';
 import {
+  firstPreset,
   RoutePicker,
   type DeliveryCourse,
+  type PresetCard,
   type RecordingOffer,
   type RidableRoute,
 } from './StageChooser';
@@ -494,6 +504,7 @@ import {
   metres,
   metresPerSecond,
   pacerGap,
+  seconds,
   type BeatsPerMinute,
   type BotPacerPlan,
   type CueLevel,
@@ -555,6 +566,16 @@ export interface GamePort {
    * `check:wiring`; `circuits/circuits-wiring.test.tsx` is what goes red.
    */
   listCircuits?(): Promise<readonly RidableRoute[]>;
+  /**
+   * The app's built-in preset routes on famous US roads — #4335, ADR 0112:
+   * shipped in the bundle (`presets/presets.ts` §`loadBuiltInPresets`), each
+   * whole route and trainer segment with an id in the `preset:` namespace,
+   * ridden alone like one of the rider's own routes and never a room's
+   * course. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
+   * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
+   */
+  listPresets?(): Promise<readonly PresetCard[]>;
   /**
    * Keep a lap of one of the rider's loops, ridden in a solo lap race, as its
    * best lap if it is the fastest — #2319 (`@onyourleft/store`
@@ -957,6 +978,16 @@ function roomRouteId(roomId: string): string {
 }
 
 /**
+ * The route id a ride's recording is linked to (#4351): the card's own id,
+ * unless the card is not a route — the open world, or a room's road, whose
+ * `room:` id is no route's (it would be saved as the rider's route link and
+ * count as a saved route ridden).
+ */
+export function linkedRouteId(routeId: string, onOpenWorld: boolean): string | undefined {
+  return onOpenWorld || routeId.startsWith('room:') ? undefined : routeId;
+}
+
+/**
  * How long a standing trainer notice stays open before it gets out of the
  * way, in seconds of RIDE — #437.
  *
@@ -1005,6 +1036,22 @@ export const RIDE_NOT_RECORDED_TEXT = {
 /** Why this ride's recording did not start, if it did not — #2381. @see RIDE_NOT_RECORDED_TEXT */
 type NotRecordedAs = GameNotRecordedReason | 'failed';
 
+/**
+ * Starts a game ride's recording through the one way the game starts one
+ * (`trainer-port.ts` §`recordGameRide`) and says why not, if not — #2381. A
+ * start that fails or throws leaves the ride unrecorded, and the ride still
+ * starts. #4362: a function because a realistic ride held for its first
+ * frame starts its recording when it starts, not at the press.
+ */
+async function recordGameRideAs(trainer: GameTrainerPort): Promise<NotRecordedAs | undefined> {
+  if (trainer.recordGameRide === undefined) return undefined;
+  try {
+    return (await trainer.recordGameRide()) ? undefined : (trainer.whyNotRecording?.() ?? 'failed');
+  } catch {
+    return 'failed';
+  }
+}
+
 /** How the last game ride was ended, as the picker says it — #2349. */
 type RideEndedAs = 'saved' | 'not-saved' | 'discarded' | 'not-deleted' | 'not-recorded';
 
@@ -1032,6 +1079,58 @@ export const RIDE_ENDED_LABEL: Readonly<Record<RideEndedAs, string>> = {
   'not-deleted': 'Not deleted',
   'not-recorded': 'Ride ended',
 };
+
+/**
+ * The screen a realistic ride waits on — #4362, the owner's ruling of
+ * 2026-12-14. Drawn over the whole stage, so no world is seen until the
+ * realistic one is ready (`realistic-start.ts` says how the wait runs). Its
+ * sentence is a polite live region; the bar is indeterminate, because the
+ * load reports no progress of its own. The way off it is offered only once
+ * the wait has been long, and the wait goes on behind it. With the world
+ * loaded and only the route's map data still being read, a second way is
+ * offered beside it, after it in the focus order — the owner's ruling of
+ * 2026-12-14 on PR #4402. The two refs are the buttons', so `GameView` can move
+ * focus off the second before it goes (WCAG 2.4.3, PR #4402's review). The
+ * third is the sentence's, focusable only from script, where focus goes when
+ * the second was pressed: nothing there can be pressed again by a held key
+ * (the review of 18d956482).
+ */
+function RealisticLoading({
+  simpleOffered,
+  sceneryOffered,
+  onSimple,
+  onWithoutScenery,
+  simpleRef,
+  sceneryRef,
+  statusRef,
+}: {
+  readonly simpleOffered: boolean;
+  readonly sceneryOffered: boolean;
+  readonly onSimple: () => void;
+  readonly onWithoutScenery: () => void;
+  readonly simpleRef: RefObject<HTMLButtonElement | null>;
+  readonly sceneryRef: RefObject<HTMLButtonElement | null>;
+  readonly statusRef: RefObject<HTMLParagraphElement | null>;
+}): JSX.Element {
+  return (
+    <div className="oyl-game__loading">
+      <p role="status" tabIndex={-1} ref={statusRef}>
+        {REALISTIC_LOADING_TEXT}
+      </p>
+      <progress aria-label={REALISTIC_LOADING_TEXT} />
+      {simpleOffered ? (
+        <button type="button" className="oyl-button" onClick={onSimple} ref={simpleRef}>
+          {START_SIMPLE_TEXT}
+        </button>
+      ) : null}
+      {simpleOffered && sceneryOffered ? (
+        <button type="button" className="oyl-button" onClick={onWithoutScenery} ref={sceneryRef}>
+          {START_WITHOUT_SCENERY_TEXT}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * The picker's one sentence about the ride that just ended — #2349. Live,
@@ -1316,11 +1415,12 @@ function standingStill(state: GameState, standing: boolean): GameState {
  * did, and its *Moving* stays still.
  *
  * #4084's review: ⚠️ **never a rider producing power under the auto-pause.**
- * The recorder counts only speed and cadence as movement
- * (`recording/channels.ts` §`isMovingReading`), so a rider whose only sensor
- * is a power meter is auto-paused ten seconds in and never woken; held, they
- * would stand for ever at full power. A live reading above nought rides on,
- * as every ride did before #3693.
+ * Until #4101 the recorder counted only speed and cadence as movement, so a
+ * rider whose only sensor is a power meter was auto-paused ten seconds in and
+ * never woken; held, they would stand for ever at full power. A live reading
+ * above nought rides on, as every ride did before #3693 — and since #4101 the
+ * recorder draws the same line (`recording/channels.ts`
+ * §`MOVEMENT_POWER_THRESHOLD_WATTS`), so that rider's *Moving* runs too.
  *
  * And the resume's hold ends with the rider's own pause, not only when the
  * resume answers: the controller leaves the pause before its checkpoint
@@ -1756,6 +1856,21 @@ function GameScreen({
    * the rider's routes, and a circuit is never a room's course (D-8.1).
    */
   const [circuits, setCircuits] = useState<readonly RidableRoute[]>([]);
+  /**
+   * The app's built-in preset routes — #4335, ADR 0112: `GamePort.listPresets`,
+   * read with the routes. Never in {@link routes}, for the circuits' reason: a
+   * room's course list is the rider's routes, and a preset is never a room's
+   * course (D-8.1).
+   */
+  const [presetsListed, setPresets] = useState<readonly PresetCard[]>([]);
+  // In the shell's room none is offered at all (ADR 0112 D-8.1, ADR 0060
+  // D-11.3): a preset is ridden alone, and this list is the only way one
+  // reaches `begin`.
+  const presets = useMemo(
+    () => (props.roomId === undefined ? presetsListed : []),
+    [props.roomId, presetsListed],
+  );
+  const presetRoutes = useMemo(() => presets.map((card) => card.route), [presets]);
   const [chosen, setChosen] = useState<RidableRoute | undefined>(undefined);
   /**
    * #2896: the open-world ride, while its start is read and once it is a
@@ -2269,12 +2384,6 @@ function GameScreen({
    */
   const realisticWatchRef = useRef<RealisticWatch | undefined>(undefined);
   /**
-   * The loop clock's reading when this ride's realistic load started, or
-   * undefined for a ride that has not started one — #2289's review.
-   * @see REALISTIC_ARRIVAL_LIMIT_MS
-   */
-  const arrivingSinceRef = useRef<number | undefined>(undefined);
-  /**
    * The kit colour THIS ride is drawn in — #623. Read when the ride starts, as
    * the mass is, and handed to the view when the view exists: the view may be
    * built after `start`, because `three` arrives asynchronously.
@@ -2307,6 +2416,70 @@ function GameScreen({
    * (ADR 0026 D-7).
    */
   const realisticWantedRef = useRef(false);
+  /**
+   * The loading screen a realistic ride waits on, while it is up, and whether
+   * it offers the simple world yet — #4362. `undefined` on every other screen.
+   * `onlyScenery`: the world has loaded and stage 1 waits only on the route's
+   * corridor read, so *Start without scenery* can start a realistic ride
+   * (the owner's ruling of 2026-12-14 on PR #4402); offered once
+   * `simpleOffered` is too.
+   * @see RealisticLoading
+   */
+  const [worldLoading, setWorldLoading] = useState<
+    { readonly simpleOffered: boolean; readonly onlyScenery: boolean } | undefined
+  >(undefined);
+  /**
+   * The wait the loading screen is on, in either stage — #4362. Its button and
+   * `teardown` end it; the load (stage 1) and the loop (stage 2) end it too.
+   * @see realistic-start.ts
+   */
+  const worldWaitRef = useRef<WorldWait | undefined>(undefined);
+  /**
+   * The stage-1 wait *Start without scenery* ends, set once its world has
+   * loaded — PR #4402's review. Its own, not {@link worldWaitRef}: a press in
+   * the render between the read answering and the button going would
+   * otherwise end stage 2's wait, which takes it as the first frame prepared.
+   * Ending a stage-1 wait that has already ended changes nothing.
+   */
+  const sceneryWaitRef = useRef<WorldWait | undefined>(undefined);
+  /** The loading screen's two buttons, for the focus move as the second goes. */
+  const simpleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const sceneryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const loadingStatusRef = useRef<HTMLParagraphElement | null>(null);
+  /**
+   * Aborted when the rider leaves the loading screen while the world's files
+   * arrive (stage 1), and only then — #4375. Once no ride waits on the load,
+   * its requests still in flight are aborted (`three-renderer.ts`
+   * §`loadRealisticWorldOnce`). Cleared as soon as stage 1 ends any other way:
+   * *Start in the simple world* keeps the load going, and the world it brings
+   * is kept for the next ride of the visit.
+   */
+  const worldLeaveRef = useRef<AbortController | undefined>(undefined);
+  /**
+   * Stage 2 of the wait: the ride is built and the loop runs, and the ride
+   * has NOT started — #4362. While this is set the loop builds and prepares
+   * the first frame and nothing else: no step, no grade, no countdown, nothing
+   * to the recording. `begin` clears it once the recording has started.
+   */
+  const worldHeldRef = useRef<WorldWait | undefined>(undefined);
+  /**
+   * The id of the route the ride is on, while it rides one — #4351: a saved
+   * route's, or a built-in circuit's, level's or preset's; never the open
+   * world's card. Told to the recording on every frame (`rodeRoute`).
+   */
+  const gameRouteRef = useRef<string | undefined>(undefined);
+  /** The timer that offers the simple world, while one is running — #4362. */
+  const simpleOfferRef = useRef<number | undefined>(undefined);
+  /**
+   * The renderer THIS ride's press loaded for its loading screen, and whether
+   * the realistic world loaded with it — #4362. The loop builds the view from
+   * it and hands the view the loaded world at once, rather than asking for
+   * either again: one load a ride, as before. `undefined` for a ride that
+   * loaded nothing at its press.
+   */
+  const pressLoadedRef = useRef<
+    { readonly renderer: GameRenderer; readonly world: boolean } | undefined
+  >(undefined);
   /**
    * What the rider is told about the world they are riding in, and the ride
    * time at which it was first shown — #475. `undefined` for a ride in the
@@ -2687,6 +2860,14 @@ function GameScreen({
     | undefined
   >(undefined);
   const simulationRef = useRef<GameSimulation | undefined>(undefined);
+  /**
+   * #4363: what this ride's moving cars remember from frame to frame
+   * (`scene.ts` §`MovingCarMemory`), made afresh as each ride starts and
+   * handed to every frame of it, so no other ride's frames, and no other
+   * caller of `sceneFrame`, can change what this one draws. Made on first use
+   * rather than on every render.
+   */
+  const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
@@ -2874,13 +3055,14 @@ function GameScreen({
    * not count its first house until the realistic world has loaded or has
    * failed to load, so no house is scored or missed in the stylised world drawn
    * while the town arrives. Set at the press, for a realistic ride only, and
-   * taken once by {@link beginWaitingRound}: when the load settles either way,
-   * or when the arrival window lapses (`quality.ts`
-   * §`REALISTIC_ARRIVAL_LIMIT_MS`), so a load that never settles does not hold
-   * the round for the whole ride. (The ladder cannot leave realism before
-   * either: it is not fed while the world arrives.) It begins from where the
-   * rider is then (`targets.ts` picks the houses ahead of them), and a ride
-   * ended first has begun no round, so its week is as it was.
+   * taken once by {@link beginWaitingRound}. ⚠️ Since #4362 a realistic ride
+   * waits for its town on the loading screen, before it is built, so the
+   * wait this holds is short: the round begins when the view is handed the
+   * loaded town, before the ride's first frame — or, failing a view, when
+   * `three` fails to arrive, or when the rider starts in the simple world.
+   * It begins from where the rider is then (`targets.ts` picks the houses
+   * ahead of them), and a ride ended first has begun no round, so its week
+   * is as it was.
    */
   const deliveryWaitingRef = useRef<(() => void) | undefined>(undefined);
   /** What is still to be said about the round, offered on every call until said (#1812). */
@@ -3144,6 +3326,14 @@ function GameScreen({
   const [corridorState, setCorridorState] = useState<CorridorState | undefined>(undefined);
   const corridorStateRef = useRef<CorridorState | undefined>(undefined);
   /**
+   * The picker's corridor read while one is running, and whether it has ended
+   * — #4367. A realistic ride's loading screen waits on it (`begin`), so a
+   * ride pressed before its map data arrived is not without it for its whole
+   * length. Ended by an answer other than `reading`, or by the read being
+   * abandoned; an ended one may stay here, and waits on nothing.
+   */
+  const corridorReadRef = useRef<CorridorRead | undefined>(undefined);
+  /**
    * The corridor THIS ride's world was given — #1539, ADR 0054 D-2.4. Set once,
    * at the press, from whatever was ready then, and never during the ride: a
    * read that finishes mid-ride changes the picker's line, not the world.
@@ -3196,6 +3386,11 @@ function GameScreen({
     const builtIn = (port.listCircuits?.() ?? Promise.resolve([])).catch(
       (): readonly RidableRoute[] => [],
     );
+    // #4335: the built-in presets with them, for the same reason: a rider with
+    // no route of their own is offered the suggested first ride at once.
+    const presetsRead = (port.listPresets?.() ?? Promise.resolve([])).catch(
+      (): readonly PresetCard[] => [],
+    );
     // #2362: the level the Delivery picker opened this on, read with the
     // routes for the same reason, so its card is there when the chooser is.
     const levelId = openedOn.current === undefined ? undefined : levelOfRouteId(openedOn.current);
@@ -3214,10 +3409,11 @@ function GameScreen({
               : (port.loadDeliveryLevel?.(levelId) ?? Promise.resolve(undefined));
           })
     ).catch((): undefined => undefined);
-    void Promise.all([port.listRoutes(), builtIn, levelRead]).then(
-      ([found, circuitsFound, levelFound]) => {
+    void Promise.all([port.listRoutes(), builtIn, levelRead, presetsRead]).then(
+      ([found, circuitsFound, levelFound, presetsFound]) => {
         if (!cancelled) {
           setCircuits(circuitsFound);
+          setPresets(presetsFound);
           setLevel(
             levelFound === undefined
               ? undefined
@@ -3289,6 +3485,23 @@ function GameScreen({
     // ride just as surely as one who pressed the button — validation 0002 L7.
     gradientRef.current?.stop();
     gradientRef.current = undefined;
+    // #4362: a ride still on its loading screen ends having started nothing.
+    // Its wait is ended, so `begin` returns from it rather than starting the
+    // ride. #4375: the files still arriving are aborted unless another ride
+    // waits on them (`three-renderer.ts` §`loadRealisticWorldOnce`).
+    const neverStarted = worldHeldRef.current !== undefined;
+    worldHeldRef.current = undefined;
+    // #4351: the ride is over, and links no recording to its route now.
+    gameRouteRef.current = undefined;
+    // #4375: and the files of a load nobody else waits on stop arriving.
+    worldLeaveRef.current?.abort();
+    worldLeaveRef.current = undefined;
+    worldWaitRef.current?.end({ kind: 'left' });
+    worldWaitRef.current = undefined;
+    sceneryWaitRef.current = undefined;
+    window.clearTimeout(simpleOfferRef.current);
+    simpleOfferRef.current = undefined;
+    setWorldLoading(undefined);
     // #2896: an open-world ride's reads end with the ride, as they do when
     // the screen is left (the effect that opens the session). After the
     // gradient's release, which is first for #362's reason above.
@@ -3310,8 +3523,10 @@ function GameScreen({
       // #1312: the lap the rider was part-way round is a PART lap of the
       // recording, stated as one and never as a slow lap — or, on the line,
       // nothing but that no lap is open any more.
+      // #4362: and no lap at all of a ride that never started, whose line was
+      // never crossed.
       const course = courseRef.current;
-      if (course !== undefined) {
+      if (course !== undefined && !neverStarted) {
         trainerPortRef.current?.courseLine?.(
           courseEndEvent(course, simulationRef.current.state.ride.distance),
         );
@@ -3455,10 +3670,12 @@ function GameScreen({
   const corridorRoute =
     routes === undefined
       ? undefined
-      : ([...openWorldRoutes, ...levelRoutes, ...routes, ...circuits].find(
+      : ([...openWorldRoutes, ...levelRoutes, ...routes, ...presetRoutes, ...circuits].find(
           (route) => route.id === picked,
         ) ??
         routes[0] ??
+        // #4335: with none of the rider's own, the preset the chooser offers first.
+        firstPreset(presets) ??
         circuits[0]);
   // #3303: the group asked for on the route chosen, or why it cannot be made
   // there; #3423: a speed to suggest from the rider's own solo pace, held to
@@ -3542,14 +3759,21 @@ function GameScreen({
     // (`open-world/session.ts`), never as a route's corridor.
     if (isOpenWorldRouteId(corridorRoute.id)) return;
     const controller = new AbortController();
+    const read = corridorRead(corridorRoute.id);
+    corridorReadRef.current = read;
     const shown = (next: CorridorState): void => {
       if (controller.signal.aborted) return;
       corridorStateRef.current = next;
       setCorridorState(next);
+      // #4367: ready, off or unavailable is the read's answer; a ride waiting
+      // on it starts now, with the corridor or without it.
+      if (next.kind !== 'reading') read.end();
     };
     void port.loadWorldCorridor(corridorRoute, controller.signal, shown).then(shown);
     return () => {
       controller.abort();
+      // Abandoned — the screen left, or another route chosen: nothing waits on it.
+      read.end();
     };
   }, [port, corridorRoute, choosing, level]);
 
@@ -3657,6 +3881,12 @@ function GameScreen({
       if (onLevel && (levelRidden === undefined || props.roomId !== undefined)) {
         return;
       }
+      // #4335, ADR 0112 D-8.1: a built-in preset is ridden alone, never as a
+      // room's ride (ADR 0060 D-11.3). None is offered in a room (`presets`),
+      // and that list is the only way a preset reaches here: the chooser
+      // offers no other, a preview rides only the rider's own routes, and a
+      // room's Ride rides `room:<id>`.
+      const onPreset = isPresetRouteId(route.id);
       const circuitRace = props.lapRace ?? lapRace;
       if (
         onCircuit &&
@@ -3685,6 +3915,8 @@ function GameScreen({
         onLevel ||
         (!onCircuit &&
           !onOpenWorld &&
+          // #4335: and never on a preset, which the chooser offers no round on.
+          !onPreset &&
           (props.delivery ?? (delivery || gameDeliveryFromHash(globalThis.location.hash))));
       effectsRef.current?.end();
       effectsRef.current = deliveryWanted
@@ -3700,7 +3932,7 @@ function GameScreen({
         // #3153: a capture races a bundled synthetic best, or nobody — never
         // the rider's own attempts, nor another rider's.
         ghostRef.current = captureScene.ghost === true ? captureGhostTrack() : undefined;
-      } else if (riderGhost) {
+      } else if (riderGhost && !onPreset) {
         // #331: ONE other rider's ghost, in place of the rider's own. Asked
         // for at the press, and never kept: it lives in this ref for this ride.
         const asked: RiderGhostLoad = (await port?.loadRiderGhost?.(route.id)) ?? {
@@ -3799,6 +4031,140 @@ function GameScreen({
       // it switches the pacer off with the group on.
       const groupChoice =
         raceChoice === undefined && !deliveryWanted && roomId === undefined ? groupRide : undefined;
+      // #2362, the owner's ruling of 2026-11-08 on PR #2378: a built-in level
+      // rides in the realistic world for this ride only, whatever Settings
+      // chose, and the choice is never written. Where that world cannot load,
+      // D-7's fallback below says so, as for any realistic ride.
+      const realisticAsked = onLevel || readRealisticWorldChoice(deviceStorage());
+      // #4362, the owner's ruling of 2026-12-14: a realistic ride starts in
+      // the realistic world, or in the stylised one by the rider's word or
+      // D-7's fallback — never in the stylised world with the realistic one
+      // swapped in under a running ride (#475's way until then). Stage 1 of the
+      // wait (`realistic-start.ts`): the renderer and the world's files, on the
+      // loading screen, BEFORE anything below is built, recorded or asked of
+      // the trainer. Only where something can draw it: with no renderer the
+      // ride starts as it always did, and no loading screen is shown.
+      let realistic = realisticAsked;
+      pressLoadedRef.current = undefined;
+      /** D-7's notice for a ride whose realistic world did not load. */
+      let fellBack: string | undefined;
+      /** Stage 2's wait, for a ride whose world loaded. */
+      let held: WorldWait | undefined;
+      const loadRenderer = props.renderer;
+      if (realisticAsked && loadRenderer !== undefined) {
+        const files = worldWait();
+        worldWaitRef.current = files;
+        const leave = new AbortController();
+        worldLeaveRef.current = leave;
+        setWorldLoading({ simpleOffered: false, onlyScenery: false });
+        window.clearTimeout(simpleOfferRef.current);
+        simpleOfferRef.current = window.setTimeout(() => {
+          simpleOfferRef.current = undefined;
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { ...shown, simpleOffered: true },
+          );
+        }, SIMPLE_WORLD_OFFERED_AFTER_MS);
+        // #2289's review: a load that REJECTS takes D-7's fallback too, as a
+        // failed one does — and so does a renderer that does not arrive.
+        let arrivedRenderer: GameRenderer | undefined;
+        void (async () => {
+          try {
+            const renderer = await loadRenderer();
+            arrivedRenderer = renderer;
+            // Left, or started in the simple world, while `three` arrived:
+            // the world's files are never asked for. ⚠️ The `three` chunk's
+            // `import()` itself has no abort. Once the files are asked for,
+            // leaving aborts `leave`, and the load's requests are aborted
+            // when no other ride waits on them (#4375); *Start in the simple
+            // world* does not, and that world is kept for the visit.
+            if (worldWaitRef.current !== files) return;
+            const outcome = await renderer.loadRealisticWorld(leave.signal);
+            // PR #4402's review: left, or started in the simple world, while
+            // the world arrived — this run's screen is gone, and the offer
+            // below must not land on a later ride's.
+            if (worldWaitRef.current !== files) return;
+            // #4367: and the route's map data, whose read the chooser began
+            // and which runs on under this screen. The world is fixed at the
+            // start (ADR 0054 D-2.4), so a ride pressed before it arrived had
+            // no corridor for its whole length. A read that answers with none
+            // starts the ride at once, and one is waited on only for a world
+            // that loaded: the stylised fallback starts as it did.
+            if (outcome.loaded) {
+              // The owner's ruling of 2026-12-14 on PR #4402: from here the
+              // world can start without the corridor, at the rider's word.
+              // Cleared again as stage 1 ends, below; a read with nothing to
+              // wait on ends it at once, so nothing is shown for it.
+              sceneryWaitRef.current = files;
+              setWorldLoading((shown) =>
+                shown === undefined ? shown : { ...shown, onlyScenery: true },
+              );
+              await corridorReadEnded(() => corridorReadRef.current, route.id);
+            }
+            files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
+          } catch (error: unknown) {
+            files.end({
+              kind: 'failed',
+              outcome: { loaded: false, offline: false, detail: String(error) },
+            });
+          }
+        })();
+        const ended = await files.ended;
+        if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
+        // #4375: stage 1 is over, so leaving from here on aborts nothing.
+        if (worldLeaveRef.current === leave) worldLeaveRef.current = undefined;
+        // #509: the rider may have left while the world arrived. `teardown`
+        // ended the wait, and nothing below has started.
+        if (unmountedRef.current || ended.kind === 'left' || worldWaitRef.current !== files) {
+          return;
+        }
+        pressLoadedRef.current =
+          arrivedRenderer === undefined
+            ? undefined
+            : {
+                renderer: arrivedRenderer,
+                world: ended.kind === 'loaded' || ended.kind === 'without-scenery',
+              };
+        if (ended.kind === 'loaded' || ended.kind === 'without-scenery') {
+          // Stage 2: the loading screen stays up until the first frame is
+          // prepared. *Start without scenery* has done its part: the corridor
+          // is fixed below from what is ready now, which is none (D-2.4).
+          held = worldWait();
+          worldWaitRef.current = held;
+          // PR #4402's review (WCAG 2.4.3): *Start without scenery* goes and
+          // the screen stays, so focus on it moves rather than dropping to
+          // the page. When the read answered, to *Start in the simple world*,
+          // which stays. When the button was pressed, to the screen's
+          // sentence instead (the review of 18d956482): on the simple world's
+          // button, a held Enter's repeat would press it and switch the ride.
+          if (
+            sceneryButtonRef.current !== null &&
+            document.activeElement === sceneryButtonRef.current
+          ) {
+            if (ended.kind === 'loaded') simpleButtonRef.current?.focus();
+            else loadingStatusRef.current?.focus();
+          }
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { ...shown, onlyScenery: false },
+          );
+        } else {
+          // D-7's fallback, said; or the rider's own *Start in the simple
+          // world*, which is not news to them. The stylised world from the
+          // start, either way. #4362's review: the loading screen stays up
+          // over the recording's await below and goes as the stage comes up,
+          // so the picker does not flash between — unless the trainer must be
+          // asked for control, which the picker says (#509, below).
+          realistic = false;
+          fellBack = ended.kind === 'failed' ? realisticWorldNotice(ended.outcome) : undefined;
+          worldWaitRef.current = undefined;
+          window.clearTimeout(simpleOfferRef.current);
+          simpleOfferRef.current = undefined;
+          // #4370's review: and without its *Start in the simple world*,
+          // which has nothing left to do while the recording starts.
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { simpleOffered: false, onlyScenery: false },
+          );
+        }
+      }
       // #2381, the owner's ruling of 2026-11-08: a game ride is RECORDED by
       // default, through the one way the game starts a recording
       // (`trainer-port.ts` §`recordGameRide`, the ride controller's
@@ -3813,26 +4179,18 @@ function GameScreen({
       // as one with no recording was before: the ride still starts.
       // #2381 (the owner's ruling, item 3): a start that fails is SAID, on
       // the HUD's notice cell and once through its one region.
+      // #4362: and a realistic ride held for its first frame starts it when
+      // the ride starts (below), never on the loading screen.
       let unrecorded: NotRecordedAs | undefined;
-      if (roomId === undefined && props.trainer?.recordGameRide !== undefined) {
-        try {
-          unrecorded = (await props.trainer.recordGameRide())
-            ? undefined
-            : (props.trainer.whyNotRecording?.() ?? 'failed');
-        } catch {
-          unrecorded = 'failed';
-        }
+      const recorder = props.trainer;
+      if (held === undefined && roomId === undefined && recorder?.recordGameRide !== undefined) {
+        unrecorded = await recordGameRideAs(recorder);
         // #509: the rider may have left while the recording started. It runs
         // on, as one started on the Ride screen does, which is where it is.
         if (unmountedRef.current) {
           return;
         }
       }
-      // #2362, the owner's ruling of 2026-11-08 on PR #2378: a built-in level
-      // rides in the realistic world for this ride only, whatever Settings
-      // chose, and the choice is never written. Where that world cannot load,
-      // D-7's fallback below says so, as for any realistic ride.
-      const realistic = onLevel || readRealisticWorldChoice(deviceStorage());
       realisticWantedRef.current = realistic;
       // #623: the rider's kit colour, read at the start of the ride and held
       // for it, like the mass below. A view left from a previous ride is
@@ -3863,14 +4221,16 @@ function GameScreen({
       // arrived and settled. @see quality.ts REALISTIC_SETTLING_SAMPLES
       qualityRef.current = realistic ? ARRIVING_REALISTIC_QUALITY : STYLISED_START;
       realisticWatchRef.current = realistic ? new RealisticWatch() : undefined;
-      arrivingSinceRef.current = undefined;
       setQualityLevel(INITIAL_QUALITY.level);
       setRealisticRung(realistic);
-      setWorldNotice(undefined);
+      // #4362: D-7's notice from the ride's first second, for a world that did not load.
+      setWorldNotice(fellBack === undefined ? undefined : { text: fellBack, from: 0 });
       // #3404: a new ride starts with no fault said of the last.
       setModeEnded(undefined);
       setRideStopped(undefined);
-      shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
+      // #4362: a ride that asked for realism and fell back lands where D-7's
+      // fallback always landed — the stylised top, with no map.
+      shadowMapRef.current = !realisticAsked && readShadowMapChoice(deviceStorage());
       // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
       renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
         shell: shellKind(platformCapacitor()),
@@ -3938,6 +4298,7 @@ function GameScreen({
         ...(withDraftRef.current ? offeredDraft : {}),
       });
       simulationRef.current = simulation;
+      movingCarMemoryRef.current = movingCarMemory();
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
         openRoad === undefined ? { profile, origin: 0 } : { ...openRoad.view, follower: openRoad };
@@ -4034,6 +4395,8 @@ function GameScreen({
         onOpenWorld ||
         onCircuit ||
         onLevel ||
+        // #4335: a preset is not the rider's route, so no lap is kept on it.
+        onPreset ||
         simulated !== undefined ||
         !profile.loop
           ? undefined
@@ -4046,7 +4409,8 @@ function GameScreen({
       lapOwedRef.current = undefined;
       setLapNotice(undefined);
       setRideLaps([]);
-      if (!onOpenWorld) props.trainer?.courseLine?.({ kind: 'started' });
+      // #4362: a ride held for its first frame begins its lap when it starts.
+      if (!onOpenWorld && held === undefined) props.trainer?.courseLine?.({ kind: 'started' });
       // ⚠️ #362: the line that makes #90's whole gradient path reachable from a
       // ride. `createSimulationDriver` and `createSimulationWriter` were both
       // written, both unit-tested and both green, and nothing under `apps/`
@@ -4067,6 +4431,10 @@ function GameScreen({
       let found = props.trainer?.readTrainer() ?? NO_GAME_TRAINER;
       if (found.kind === 'no-control' && props.trainer !== undefined) {
         // #509: said on the picker for as long as the machine takes to answer.
+        // #4362's review: so a ride that is not held — D-7's fallback — takes
+        // the loading screen down for it, whose sentence is no longer true. A
+        // held ride asks under the screen, its world loaded and not yet shown.
+        if (held === undefined) setWorldLoading(undefined);
         setAsking(true);
         try {
           await props.trainer.askForControlOnRide();
@@ -4099,11 +4467,14 @@ function GameScreen({
       replansOffOwedRef.current = false;
       mayStopSaidRef.current = false;
       // #2381: this ride's own answer, and never the last ride's.
-      setNotRecorded(unrecorded);
-      notRecordedOwedRef.current =
-        unrecorded === undefined
-          ? undefined
-          : `${RIDE_NOT_RECORDED_TEXT.label}: ${RIDE_NOT_RECORDED_TEXT[unrecorded]}`;
+      const sayUnrecorded = (why: NotRecordedAs | undefined): void => {
+        setNotRecorded(why);
+        notRecordedOwedRef.current =
+          why === undefined
+            ? undefined
+            : `${RIDE_NOT_RECORDED_TEXT.label}: ${RIDE_NOT_RECORDED_TEXT[why]}`;
+      };
+      sayUnrecorded(unrecorded);
       gradientRef.current =
         found.control === undefined
           ? undefined
@@ -4194,7 +4565,8 @@ function GameScreen({
       // #2293, ADR 0064 D-5.3: the road this ride draws is a circuit's line,
       // drawn from OpenStreetMap, so the credit is owed in every world; and
       // #2362, ADR 0065 D-6.5, a level's line and its buildings, the same.
-      setRideOnBuiltIn(onCircuit || onLevel);
+      // #4335, ADR 0112 D-5.3: and a preset's line, the same, in every world.
+      setRideOnBuiltIn(onCircuit || onLevel || onPreset);
       // #1546: the mask every placement rule reads, built ONCE, here — never
       // per frame — and `scene.ts` takes `NO_LAND_CLASS` when there is none.
       landClassRef.current =
@@ -4426,7 +4798,14 @@ function GameScreen({
       }
       setState(simulation.state);
       setChosen(route);
+      // #4351: the route the recording is linked to, told on every frame of
+      // the ride. Not the open world's card, which is not a route.
+      gameRouteRef.current = linkedRouteId(route.id, onOpenWorld);
+      // #4362: before the loop's first frame, so that frame is held.
+      worldHeldRef.current = held;
       setPhase('riding');
+      // A ride that is not held takes the loading screen down in the same render.
+      if (held === undefined) setWorldLoading(undefined);
       const lock = (await props.screenLock?.acquire()) ?? NO_SCREEN_LOCK;
       // #509: the same shape one await later. `teardown` has released the
       // placeholder already; this lock would keep the screen awake with
@@ -4436,6 +4815,40 @@ function GameScreen({
         return;
       }
       lockRef.current = lock;
+      if (held === undefined) return;
+      // #4362, stage 2: the loop builds the ride's first frame and prepares
+      // the view with it, and ends this wait once it is prepared — or the
+      // rider presses *Start in the simple world*, or leaves.
+      const ended = await held.ended;
+      if (unmountedRef.current || ended.kind === 'left' || worldHeldRef.current !== held) {
+        return;
+      }
+      if (ended.kind === 'simple') {
+        // The stylised world's top, as D-7's fallback lands, unsaid: the rider
+        // chose it. Prepared before it is drawn (#2663), and a round waiting
+        // for the town begins in it (#2392).
+        qualityRef.current = STYLISED_START;
+        realisticWatchRef.current = undefined;
+        setQualityLevel(INITIAL_QUALITY.level);
+        setRealisticRung(false);
+        prepareRoundRef.current += 1;
+        preparedViewRef.current = undefined;
+        preparingViewRef.current = undefined;
+        beginWaitingRound(deliveryWaitingRef);
+      }
+      // The ride starts: its recording first, and its first lap once that has
+      // answered, in the order a ride that was never held starts them.
+      if (roomId === undefined && props.trainer?.recordGameRide !== undefined) {
+        const why = await recordGameRideAs(props.trainer);
+        if (unmountedRef.current || worldHeldRef.current !== held) return;
+        sayUnrecorded(why);
+      }
+      if (!onOpenWorld) props.trainer?.courseLine?.({ kind: 'started' });
+      worldHeldRef.current = undefined;
+      worldWaitRef.current = undefined;
+      window.clearTimeout(simpleOfferRef.current);
+      simpleOfferRef.current = undefined;
+      setWorldLoading(undefined);
     },
     [
       port,
@@ -4535,9 +4948,11 @@ function GameScreen({
   // would remove the chrome from a *form*, which is the one state of this
   // screen that needs it.
   const onTheStage = phase !== 'choosing' && chosen !== undefined && state !== undefined;
+  // #4362: and the loading screen a realistic ride waits on, which is the stage's.
+  const immersed = onTheStage || worldLoading !== undefined;
   const onImmersive = props.onImmersive;
   useEffect(() => {
-    if (!onTheStage || onImmersive === undefined) {
+    if (!immersed || onImmersive === undefined) {
       return;
     }
     onImmersive(true);
@@ -4546,7 +4961,7 @@ function GameScreen({
       // so neither path can leave the shell without its header.
       onImmersive(false);
     };
-  }, [onTheStage, onImmersive]);
+  }, [immersed, onImmersive]);
 
   // #2362: whether the chosen card is the level, as the chooser chooses it:
   // the card the address or a press picked, else the first, which is the level.
@@ -4555,7 +4970,9 @@ function GameScreen({
     level !== undefined &&
     (picked === undefined ||
       picked === level.route.id ||
-      ![...openWorldRoutes, ...(routes ?? []), ...circuits].some((route) => route.id === picked));
+      ![...openWorldRoutes, ...(routes ?? []), ...presetRoutes, ...circuits].some(
+        (route) => route.id === picked,
+      ));
   const onLevelChosen = props.onLevelChosen;
   useEffect(() => {
     if (onLevelChosen === undefined) return;
@@ -4605,7 +5022,8 @@ function GameScreen({
     loopRunningRef.current = true;
     // #476: which animation frames are drawn under the rung's cap, and what the
     // ladder is told about them. @see FramePacer
-    const pacer = new FramePacer();
+    // #4362: `let`, because a ride held for its first frame starts with a new one.
+    let pacer = new FramePacer();
     // #1994: the chase camera's heading on the last DRAWN frame, and when it
     // was drawn, which `camera.ts` §`dampedHeading` turns from. Undefined until
     // the first, which takes the road's own: a resumed ride starts afresh.
@@ -4642,7 +5060,9 @@ function GameScreen({
       // simulation advances regardless, which is exactly the decoupling
       // `simulation.ts` is about. A rider whose GPU is slow to hand over a
       // context still gets a HUD and a ride.
-      void load().then(
+      // #4362: the renderer the press already loaded, where it loaded one.
+      const pressLoaded = pressLoadedRef.current;
+      void (pressLoaded === undefined ? load() : Promise.resolve(pressLoaded.renderer)).then(
         (renderer) => {
           // ⚠️ Not after this effect has been cleaned up — found by #475's
           // tests. A rider who ends the ride while `three` is still arriving has
@@ -4665,62 +5085,29 @@ function GameScreen({
             // #1622: the season this ride started with, not a fresh read.
             view.setSeason(seasonRef.current);
             view.resize(canvas.clientWidth || 320, canvas.clientHeight || 180);
-            // #475: the realistic world, for a ride that asked for it — AFTER
-            // the view exists, so the rider rides the stylised world while ~33
-            // MiB arrive rather than a black canvas, and the swap is one whole
-            // world for another (ADR 0026 D-3) the moment it is all here.
-            if (realisticWantedRef.current) {
-              // #2289: when the load started, for REALISTIC_ARRIVAL_LIMIT_MS.
-              arrivingSinceRef.current = clock();
-              const arrived = (outcome: RealisticWorldOutcome): void => {
-                // The ride this was for may have ended while the files arrived,
-                // or the arrival window may have lapsed and the ladder left
-                // realism on the stylised world's frames.
-                if (viewRef.current !== view || !qualityRef.current.realistic) {
-                  return;
-                }
-                if (outcome.loaded) {
-                  // #2289: the next frames upload the world; they are not counted.
-                  qualityRef.current = realisticWorldArrived(qualityRef.current);
-                  view.setQuality(
-                    rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
-                  );
-                  // #2663: and the view is PREPARED again before it draws the
-                  // world it now holds, as it was for the ride's first frame
-                  // (#547). Drawn at once, its programs linked and its
-                  // textures uploaded inside one shown frame — read off the
-                  // code, not a tablet trace, as the 1.5–3 s stall logged
-                  // around a lap race's start: a race counts down ten seconds
-                  // from the press, while this load is still arriving. The
-                  // loop asks the next frame's `prepare` and draws nothing
-                  // until it settles; the canvas keeps the last stylised
-                  // frame meanwhile, and the HUD, the simulation and the
-                  // trainer run on.
-                  prepareRoundRef.current += 1;
-                  preparedViewRef.current = undefined;
-                  preparingViewRef.current = undefined;
-                  // #2392: the town is here, so the round begins from where the rider is.
-                  beginWaitingRound(deliveryWaitingRef);
-                  return;
-                }
-                // D-7: the stylised world's TOP, every kind at once, and said.
-                qualityRef.current = STYLISED_START;
-                setQualityLevel(INITIAL_QUALITY.level);
-                setRealisticRung(false);
-                const text = realisticWorldNotice(outcome);
-                if (text !== undefined) {
-                  setWorldNotice({ text, from: simulationRef.current?.state.elapsed ?? 0 });
-                }
-                // #2392: the round begins in the world the ride fell back to.
-                beginWaitingRound(deliveryWaitingRef);
-              };
-              // #2289's review: a load that REJECTS takes D-7's fallback too, as
-              // a failed one does — otherwise the ride would stay arriving until
-              // the window lapsed, drawing the stylised world under a realistic
-              // rung. The port does not promise never to reject.
-              void renderer.loadRealisticWorld().then(arrived, (error: unknown) => {
-                arrived({ loaded: false, offline: false, detail: String(error) });
-              });
+            // #475, #4362: the realistic world, for a ride that asked for it.
+            // Its press loaded it on the loading screen (`realistic-start.ts`),
+            // so it is handed to the view HERE, before the view's first frame:
+            // the first `prepare` (#547) is the realistic world's, no stylised
+            // frame is drawn, and the swap #475 made mid-ride is no more. A
+            // ride that wanted it and did not get it was started stylised by
+            // `begin`, so a realistic ride here always holds a loaded world
+            // (a ride with no renderer builds no view at all).
+            if (realisticWantedRef.current && qualityRef.current.realistic) {
+              // #2289: the ride's first frames upload the world; they are not counted.
+              qualityRef.current = realisticWorldArrived(qualityRef.current);
+              view.setQuality(
+                rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+              );
+              // #2663's guarantee, kept: a view is prepared with the world it
+              // holds before it draws it, and a warm-up of the world it held
+              // before readies nothing. No frame has asked one yet; this is
+              // defence in depth, and the round any later ask must match.
+              prepareRoundRef.current += 1;
+              preparedViewRef.current = undefined;
+              preparingViewRef.current = undefined;
+              // #2392: the town is here, so the round begins from where the rider is.
+              beginWaitingRound(deliveryWaitingRef);
             }
           }
         },
@@ -4781,7 +5168,7 @@ function GameScreen({
      * One animation frame of the ride. Returns whether the loop goes on: it
      * stops when the ride has gone. A throw is {@link tick}'s to answer.
      */
-    const rideFrame = (): boolean => {
+    const rideFrame = (held = false): boolean => {
       const simulation = simulationRef.current;
       if (simulation === undefined) {
         return false;
@@ -4813,7 +5200,9 @@ function GameScreen({
       // until the room's first frame, whatever this device's clock says.
       const roomRaceNow = roomRef.current?.race();
       const solo = lapRaceRef.current;
-      const counted = solo === undefined ? undefined : countLapRaceDown(solo, lastFrameAt, at);
+      // #4362: and not on a frame of a ride held for its world: it has not started.
+      const counted =
+        solo === undefined || held ? undefined : countLapRaceDown(solo, lastFrameAt, at);
       if (counted !== undefined) lapRaceRef.current = counted.ride;
       const race =
         roomRaceNow ??
@@ -4840,7 +5229,13 @@ function GameScreen({
         },
         sensors.rider,
       );
-      if (heldOnTheLine(race)) {
+      if (held) {
+        // #4362: a ride held for its world has no clock yet. With no origin
+        // (`simulation.ts` §`advanceTo` sets it) this keeps the reading and
+        // nothing else, so the ride's first second starts when the ride does.
+        simulation.skipTo(at, sensors.rider);
+        standing = true;
+      } else if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
         heldOnLineMsRef.current += Math.max(0, at - lastFrameAt);
@@ -4865,7 +5260,13 @@ function GameScreen({
       // #3088, the owner's ruling of 2026-11-25: every frame of an open-world
       // ride marks the recording under it, so the saved ride is matched
       // against no segment. Before anything below can record a position.
-      if (following !== undefined) trainerPortRef.current?.rodeOpenWorld?.();
+      // #4362: nothing to the recording before the ride has started.
+      if (following !== undefined && !held) trainerPortRef.current?.rodeOpenWorld?.();
+      // #4351, ADR 0112 D-8.2: and every frame of a ride on a route links the
+      // recording under it to that route, so the saved ride is one of its
+      // attempts — a recording started part-way through the ride too.
+      const ridingRoute = gameRouteRef.current;
+      if (ridingRoute !== undefined && !held) trainerPortRef.current?.rodeRoute?.(ridingRoute);
       if (following !== undefined && followed !== undefined) {
         rideRoadRef.current = { ...followed, follower: following };
         simulation.followRoad(followed.profile, followed.origin);
@@ -4884,7 +5285,7 @@ function GameScreen({
       // #3059: where the rider is on the open-world street, to the recording
       // under the ride, so the saved ride carries the streets ridden.
       const ridden = following?.position;
-      if (ridden !== undefined) trainerPortRef.current?.rodeAt?.(ridden);
+      if (ridden !== undefined && !held) trainerPortRef.current?.rodeAt?.(ridden);
       const road = rideRoadRef.current;
       // The ride as a reader of `road.profile` reads it: its odometer at the
       // view's own distance. The simulation's own state is the ride's.
@@ -4907,7 +5308,13 @@ function GameScreen({
       // the recorder, and a recording that cannot start leaves the ride
       // unrecorded, as a ride with no recording is today (the HUD's moving
       // time a dash).
-      if (room !== undefined && !roomRecordAskedRef.current && room.status().kind === 'joined') {
+      // #4362: and not before a ride held for its world has started.
+      if (
+        room !== undefined &&
+        !held &&
+        !roomRecordAskedRef.current &&
+        room.status().kind === 'joined'
+      ) {
         roomRecordAskedRef.current = true;
         void trainerPortRef.current?.recordRoomRide?.();
       }
@@ -4967,7 +5374,7 @@ function GameScreen({
       }
       // #2451, ADR 0066 D-5.3: the in-draft state and the road behind it, to
       // the recording under the ride, so the saved ride says it was drafted.
-      if (simulation.state.soloDraft !== undefined) {
+      if (simulation.state.soloDraft !== undefined && !held) {
         trainerPortRef.current?.soloDraftStepped?.(simulation.state.soloDraft);
       }
       // #2712, ADR 0072, and #2835, ADR 0083: the AI pacer — the device
@@ -5078,430 +5485,439 @@ function GameScreen({
         setState(simulation.state);
       }
 
-      // #397: the announcer, on the RIDE's clock (`elapsed`, the wall clock:
-      // no frame runs while the game is paused, so nothing announces then,
-      // and the pause is counted on resume), from the same
-      // readings the HUD renders. Pure: its carry-over lives in the ref.
-      // #2420: spoken power is the power the HUD shows, 3 s or instant as the
-      // rider chose (owner ruling, 2026-11-09), from the same average.
-      const readings = hudReadings({
-        state: onRoad,
-        profile: road.profile,
-        cadence: sensors.cadence,
-        heartRate: sensors.heartRate,
-        units: unitsRef.current,
-        shownPower: { view: powerViewRef.current, average: powerAverageRef.current.average },
-        // #2982, #2990: an open-world ride goes nowhere in particular, so its
-        // "to go" is a dash, which `remainingFrom` reads as nothing to say.
-        openEnded: road.follower !== undefined,
-      });
-      // #399: "to go" is the HUD's own reading, parsed — see `remainingFrom`.
-      const remaining = remainingFrom(readings, spokenDistanceUnit(unitsRef.current));
-      // #399: a climb or a descent ahead, from the SAME wrapped position the
-      // strip and the plan view use (`climb-ahead.ts` says why that matters).
-      const slope = slopeEvent(slopeAnnouncedRef.current, {
-        slopes: slopesRef.current,
-        profile: road.profile,
-        distance: onRoad.ride.distance,
-        // #1440: the step of the rider's own units nearest the one stored.
-        lead: announcementsRef.current.enabled
-          ? climbLeadIn(announcementsRef.current.climbLeadMetres, unitsRef.current)
-          : 'never',
-        units: unitsRef.current,
-      });
-      slopeAnnouncedRef.current = slope.announced;
-      // #445: the trainer's sentences go through the SAME core, so the order in
-      // `announce.ts` is the order a rider hears. @see roadNoticeRef
-      const events: AnnouncementEvent[] = [];
-      // #585: the road notice's frame is the one frame the eased sentence
-      // must wait out — see below.
-      const noticeThisFrame = roadNoticeRef.current !== undefined;
-      if (roadNoticeRef.current !== undefined) {
-        events.push({ kind: 'trainer-lost', text: roadNoticeRef.current });
-        roadNoticeRef.current = undefined;
-      }
-      const fault = gradientRef.current?.state().fault;
-      if (fault !== gradientFaultRef.current) {
-        gradientFaultRef.current = fault;
-        if (fault !== undefined) events.push({ kind: 'trainer-lost', text: `Trainer: ${fault}` });
-      }
-      // #585: a workout's stall rescue, as `workout-fault` — the Ride screen's
-      // kind for the same sentence (`ride/RideAnnouncer.tsx`), said when it
-      // appears or its reason changes and never when it clears.
-      //
-      // ⚠️ **Not on the road notice's frame.** A workout that owns the trainer
-      // always HAS a road notice, and `announce.ts` DROPS the lower of two
-      // events in one call rather than queueing it — so a rescue already in
-      // force when the ride starts was compared, recorded as said, and never
-      // said. Left for the next frame, it waits for the window instead.
-      const eased = easedText(trainerPortRef.current?.workoutRescue());
-      if (!noticeThisFrame && eased !== easedRef.current) {
-        easedRef.current = eased;
-        if (eased !== undefined) {
-          events.push({ kind: 'workout-fault', text: `${EASED_SPOKEN_PREFIX}${eased}` });
-        } else {
-          // Cleared while its sentence was still waiting for the window: take
-          // it back, or "Eased" is said after the full target is back (N1).
-          announcerRef.current = withdrawPending(announcerRef.current, isEasedAnnouncement);
+      // #4362's review: none of the announcer on a frame held for the
+      // realistic world. The ride has not started and its HUD is inert under
+      // the loading screen, so a one-shot sentence taken here — the road
+      // notice, a fault, a climb ahead — would be marked as said and never
+      // heard. Each is offered on the ride's first frame instead.
+      if (!held) {
+        // #397: the announcer, on the RIDE's clock (`elapsed`, the wall clock:
+        // no frame runs while the game is paused, so nothing announces then,
+        // and the pause is counted on resume), from the same
+        // readings the HUD renders. Pure: its carry-over lives in the ref.
+        // #2420: spoken power is the power the HUD shows, 3 s or instant as the
+        // rider chose (owner ruling, 2026-11-09), from the same average.
+        const readings = hudReadings({
+          state: onRoad,
+          profile: road.profile,
+          cadence: sensors.cadence,
+          heartRate: sensors.heartRate,
+          units: unitsRef.current,
+          shownPower: { view: powerViewRef.current, average: powerAverageRef.current.average },
+          // #2982, #2990: an open-world ride goes nowhere in particular, so its
+          // "to go" is a dash, which `remainingFrom` reads as nothing to say.
+          openEnded: road.follower !== undefined,
+        });
+        // #399: "to go" is the HUD's own reading, parsed — see `remainingFrom`.
+        const remaining = remainingFrom(readings, spokenDistanceUnit(unitsRef.current));
+        // #399: a climb or a descent ahead, from the SAME wrapped position the
+        // strip and the plan view use (`climb-ahead.ts` says why that matters).
+        const slope = slopeEvent(slopeAnnouncedRef.current, {
+          slopes: slopesRef.current,
+          profile: road.profile,
+          distance: onRoad.ride.distance,
+          // #1440: the step of the rider's own units nearest the one stored.
+          lead: announcementsRef.current.enabled
+            ? climbLeadIn(announcementsRef.current.climbLeadMetres, unitsRef.current)
+            : 'never',
+          units: unitsRef.current,
+        });
+        slopeAnnouncedRef.current = slope.announced;
+        // #445: the trainer's sentences go through the SAME core, so the order in
+        // `announce.ts` is the order a rider hears. @see roadNoticeRef
+        const events: AnnouncementEvent[] = [];
+        // #585: the road notice's frame is the one frame the eased sentence
+        // must wait out — see below.
+        const noticeThisFrame = roadNoticeRef.current !== undefined;
+        if (roadNoticeRef.current !== undefined) {
+          events.push({ kind: 'trainer-lost', text: roadNoticeRef.current });
+          roadNoticeRef.current = undefined;
         }
-      }
-      // #647: the ride may stop if the screen goes off — offered on every
-      // frame until it has been SAID once (@see mayStopSaidRef), never again
-      // while it stands, and taken back if the service comes up while the
-      // sentence waits. Not on the road notice's frame, for the eased
-      // sentence's reason above.
-      const mayStop = trainerPortRef.current?.recordingMayStop() ?? false;
-      if (!mayStop) {
-        mayStopSaidRef.current = false;
-        announcerRef.current = withdrawPending(
-          announcerRef.current,
-          (event) => event.kind === 'screen-off-risk',
-        );
-      } else if (!noticeThisFrame && !mayStopSaidRef.current) {
-        events.push({ kind: 'screen-off-risk', text: RIDE_MAY_STOP_SPOKEN });
-      }
-      // #2381: this ride is not being recorded — owed until said, once, and
-      // not on the road notice's frame, for the eased sentence's reason above.
-      if (!noticeThisFrame && notRecordedOwedRef.current !== undefined) {
-        events.push({ kind: 'not-recording', text: notRecordedOwedRef.current });
-      }
-      if (slope.event !== undefined) events.push(slope.event);
-      // #551: the side camera's link going, once, when it goes.
-      //
-      // ⚠️ Two cases where "once" is NONE, both stated rather than fixed
-      // (#577's review, finding 6). (a) `announce.ts` holds one pending event
-      // and DROPS a lower one rather than queueing it, by design: a climb
-      // announced in the same window outranks this and the sentence is not
-      // said later, although `sideLostRef` has already recorded the link as
-      // gone. (b) While the ride is paused this loop does not run, so a link
-      // lost then is said on resume. In both the notice (or, once the pairing
-      // has ended, the actions panel's line) is on the screen for a rider who
-      // can see it; `docs/validation/0003` is where the spoken half is checked.
-      // #782: the room's connection going, said once per loss (`announce.ts` rank 5a′).
-      const roomLost = room?.status().kind === 'lost';
-      if (roomLost && !roomLostSaidRef.current) {
-        roomLostSaidRef.current = true;
-        events.push({ kind: 'room-lost', text: ROOM_LOST_SPOKEN });
-      } else if (!roomLost) {
-        roomLostSaidRef.current = false;
-      }
-      // #785: the race's countdown, its start and its end, each said once —
-      // and on the HUD, re-rendered as it moves (@see setRaceShown).
-      // #2546: the same for a solo lap race's countdown and its "Go.", which
-      // stands on the HUD for a moment from the frame this device saw it.
-      const raced = raceEvent(raceSaidRef.current, race, at);
-      // "Go." stands on the HUD, and is said, only for a rider who saw the
-      // race held: a rider who joins a room whose race is already running
-      // neither sees nor hears one.
-      const sawItHeld = raceSaidRef.current === 'waiting' || raceSaidRef.current === 'counting';
-      if (raced.said === 'running' && sawItHeld) {
-        raceWentAtRef.current = at;
-      }
-      raceSaidRef.current = raced.said;
-      if (raced.event !== undefined && (raced.said !== 'running' || sawItHeld)) {
-        events.push(raced.event);
-      }
-      const raceWords = raceNotice(race, at, madeTheRoomRef.current, raceWentAtRef.current) ?? '';
-      if (raceWords !== raceShownRef.current) {
-        raceShownRef.current = raceWords;
-        setRaceShown(raceWords);
-      }
-      // #784: a rider joining or leaving the room, with announcements on.
-      // The room as it was found is the baseline: nobody "joined" it. So not
-      // until the room has sent this rider a frame.
-      if (room !== undefined && room.own() !== undefined) {
-        const seen = riderEvents(
-          ridersSeenRef.current,
-          room.others(at).map((rider) => rider.riderId),
-        );
-        ridersSeenRef.current = seen.seen;
-        events.push(...seen.events);
-      }
-      // #787: into and out of the room's draft, from the HUD's own figure —
-      // only with the draft indicator on, and (not in `ALWAYS_SPOKEN`) only
-      // with announcements on. Nothing while the room is lost: its last frame
-      // is not a draft the rider is in now.
-      if (draftShownRef.current && room?.status().kind === 'joined') {
-        const drafted = draftEvent(inDraftRef.current, roomNow?.hud.draft);
-        inDraftRef.current = drafted.inDraft;
-        if (drafted.event !== undefined) events.push(drafted.event);
-      } else if (room?.status().kind !== 'joined') {
-        // #2426: the shelter mark follows the same state, so it goes with the
-        // room. A lost room applies no draft (`RoomSession.draftFactor()` is 1),
-        // and the last frame's draft is not one the rider is in now.
-        inDraftRef.current = false;
-      }
-      const side = sidePairingRef.current?.currentSideCamera()?.control.sideControlState();
-      const sideLost = sideCameraLostEvent(sideLostRef.current, side);
-      sideLostRef.current = sideCameraLost(side);
-      if (sideLost !== undefined) events.push(sideLost);
-      // #1240: the workout's heart-rate hold, when its sentence changes —
-      // `hold-changed`, below every trainer and workout fault, announcements
-      // on only, at most once a minute (`workout/hold-text.ts`).
-      const holdNow = trainerPortRef.current?.workoutHold?.();
-      const holdSaid = holdAnnouncement(
-        holdSeenRef.current,
-        holdNow === undefined ? undefined : holdSentence(holdNow),
-        simulation.state.elapsed,
-        undefined,
-      );
-      holdSeenRef.current = holdSaid.next;
-      // Not in `ALWAYS_SPOKEN`: with announcements off the core drops it.
-      if (holdSaid.event !== undefined) {
-        events.push(holdSaid.event);
-      }
-      // #1244: an accepted re-plan waiting for the workout's next block —
-      // `plan-changed`, below the hold's sentence, announcements on only, once
-      // for each accepted move and never in a stretch above threshold
-      // (`workout/replan-text.ts`).
-      const planNow = trainerPortRef.current?.workoutPlanChange?.();
-      const planSaid = planChangeAnnouncement(
-        planOfferedRef.current,
-        planNow === undefined || planNow.quiet ? undefined : planNow.waiting,
-        undefined,
-      );
-      planOfferedRef.current = planSaid.offered;
-      if (planSaid.event !== undefined) {
-        events.push(planSaid.event);
-      }
-      // #1244: a waiting move a pause or a lost trainer discarded — its one
-      // sentence, once, through the same kind and the same region.
-      const planDiscarded = planDiscardedAnnouncement(
-        planDiscardedSaidRef.current,
-        trainerPortRef.current?.workoutPlanDiscarded?.(),
-        // Only of the move this region was offered. Since #1324 the HUD
-        // shows a held move's sentence beside *Keep the plan*, but it was
-        // never heard, so it is not said to have been dropped.
-        planOfferedRef.current,
-      );
-      planDiscardedSaidRef.current = planDiscarded.said;
-      if (planDiscarded.event !== undefined) {
-        events.push(planDiscarded.event);
-      }
-      // #1329: the answer to *Switch re-plans off*, owed until it is said.
-      if (replansOffOwedRef.current) {
-        if (announcementsRef.current.enabled) {
-          events.push({ kind: 'plan-changed', text: REPLANS_OFF_SAID });
-        } else {
-          replansOffOwedRef.current = false;
+        const fault = gradientRef.current?.state().fault;
+        if (fault !== gradientFaultRef.current) {
+          gradientFaultRef.current = fault;
+          if (fault !== undefined) events.push({ kind: 'trainer-lost', text: `Trainer: ${fault}` });
         }
-      }
-      // #1312: the line of the course. The game says only WHERE it was; the
-      // lap that comes back is the recording's own (`recording/laps.ts`): its
-      // times, distance and climb are the row the ride's page will list, and
-      // its averages are that row's but for a reading still on its way as the
-      // line was crossed — and with nothing recording there is no lap, and
-      // nothing is said. #2982: an open-world ride is no course, and has no
-      // line and no laps (`begin` keeps no {@link courseRef} for one).
-      const course = courseRef.current;
-      const crossed =
-        course === undefined
-          ? undefined
-          : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
-      if (course !== undefined && crossed !== undefined) {
-        lapsDoneRef.current = courseLapsDone(course, simulation.state.ride.distance);
-        // #3336, the owner's ruling of 2026-11-26: the end of a point-to-point
-        // route is a finish, with *End ride* or *Keep riding* — the end-of-ride
-        // question, opened by the line. Asking changes nothing: the ride runs
-        // on, on the road `scene.ts` draws on past the end, until it is
-        // answered. Never over a question the rider has open already.
-        if (!course.loop && endAskRef.current === undefined) {
-          setEndAsk('ask');
-          setEndAtFinish(true);
-          setAnnouncement(
-            `${END_RIDE_TEXT.finishLabel} ${endQuestionSentence(trainerPortRef.current)}`,
-          );
+        // #585: a workout's stall rescue, as `workout-fault` — the Ride screen's
+        // kind for the same sentence (`ride/RideAnnouncer.tsx`), said when it
+        // appears or its reason changes and never when it clears.
+        //
+        // ⚠️ **Not on the road notice's frame.** A workout that owns the trainer
+        // always HAS a road notice, and `announce.ts` DROPS the lower of two
+        // events in one call rather than queueing it — so a rescue already in
+        // force when the ride starts was compared, recorded as said, and never
+        // said. Left for the next frame, it waits for the window instead.
+        const eased = easedText(trainerPortRef.current?.workoutRescue());
+        if (!noticeThisFrame && eased !== easedRef.current) {
+          easedRef.current = eased;
+          if (eased !== undefined) {
+            events.push({ kind: 'workout-fault', text: `${EASED_SPOKEN_PREFIX}${eased}` });
+          } else {
+            // Cleared while its sentence was still waiting for the window: take
+            // it back, or "Eased" is said after the full target is back (N1).
+            announcerRef.current = withdrawPending(announcerRef.current, isEasedAnnouncement);
+          }
         }
-        // #3153, the review of PR #3160: a capture keeps its laps in memory, as its figures.
-        const capture = captureRecordingRef.current;
-        const laps =
-          capture === undefined
-            ? trainerPortRef.current?.courseLine?.(crossed)
-            : capture.courseLine(crossed);
-        if (capture !== undefined && crossed.kind === 'lap') {
-          captureLogRef.current?.note({ kind: 'lap', lap: lapsDoneRef.current });
-          setCaptureFigures({
-            seconds: capture.seconds,
-            lapSeconds: capture.lapSeconds,
-            lapPower: capture.lapAveragePower,
-            totals: capture.totals(),
-          });
-        }
-        if (laps !== undefined) {
-          setRideLaps(laps);
-        }
-        // #2319: a solo lap race's whole lap of the rider's own loop, offered
-        // to the store, which keeps it if it is the fastest. A lap time and
-        // nothing else (ADR 0060 D-12.2). Never a simulated rider's, a capture
-        // included: `bestLapRef` is unset for one, where the ride begins.
-        const best = bestLapRef.current;
-        const raceLap =
-          best === undefined ||
-          crossed.kind !== 'lap' ||
-          lapRaceRef.current === undefined ||
-          laps === undefined
-            ? undefined
-            : raceLapToKeep(laps, course.totalDistance);
-        if (best !== undefined && raceLap !== undefined) {
-          // A lap not kept costs the rider a best time, never the ride.
-          void best.keep(best.route, raceLap).catch(() => undefined);
-        }
-        const summary = laps === undefined ? undefined : lapSummary(laps, unitsRef.current);
-        if (summary !== undefined) {
-          setLapNotice({
-            summary,
-            from: simulation.state.elapsed,
-            status: !announcementsRef.current.enabled,
-          });
-          lapOwedRef.current = {
-            text: summary.sentence,
-            until: simulation.state.elapsed + LAP_NOTICE_SECONDS,
-          };
-        }
-      }
-      // #1322: how far round the lap the rider is, once a second of the ride
-      // rather than every frame — the recording keeps only the latest, for
-      // its next checkpoint, and a flush is seconds apart. After the line's
-      // event, so the stretch said is the new lap's and not the old one's end.
-      const second = Math.floor(simulation.state.elapsed);
-      if (course !== undefined && second !== lapProgressSecondRef.current) {
-        lapProgressSecondRef.current = second;
-        const progress = courseProgressEvent(course, simulation.state.ride.distance);
-        if (progress !== undefined) {
-          trainerPortRef.current?.courseLine?.(progress);
-        }
-      }
-      // Said ONCE, and only while its notice is on the HUD: offered on every
-      // call until the core says it (a lower event behind a higher one is
-      // dropped, `announce.ts` rank 5e), and taken back — waiting or not —
-      // once the notice has gone, so a lap is never said late.
-      const lapOwed = lapOwedRef.current;
-      if (lapOwed !== undefined) {
-        if (simulation.state.elapsed < lapOwed.until) {
-          events.push({ kind: 'lap-ended', text: lapOwed.text });
-        } else {
-          lapOwedRef.current = undefined;
+        // #647: the ride may stop if the screen goes off — offered on every
+        // frame until it has been SAID once (@see mayStopSaidRef), never again
+        // while it stands, and taken back if the service comes up while the
+        // sentence waits. Not on the road notice's frame, for the eased
+        // sentence's reason above.
+        const mayStop = trainerPortRef.current?.recordingMayStop() ?? false;
+        if (!mayStop) {
+          mayStopSaidRef.current = false;
           announcerRef.current = withdrawPending(
             announcerRef.current,
-            (event) => event.kind === 'lap-ended',
+            (event) => event.kind === 'screen-off-risk',
           );
+        } else if (!noticeThisFrame && !mayStopSaidRef.current) {
+          events.push({ kind: 'screen-off-risk', text: RIDE_MAY_STOP_SPOKEN });
         }
-      }
-      // #1812: the round's sentences, owed until said (`hud/delivery-announce.ts`);
-      // and #1818's one sentence on a ride that asked for a round and has none.
-      events.push(...deliveryEvents(deliveryOwedRef.current));
-      // #3013: an open-world ride's next junction — its ways as the prompt
-      // appears, each change of choice, the lock — owed until said
-      // (`hud/junction-text.ts`). Nothing on every other ride.
-      // #3058: and what a turn press, or a dead end, says beside it.
-      const junctionOffered = junctionEvent(
-        junctionSaidRef.current,
-        junctionRef.current?.prompt(simulation.state.ride.distance),
-        junctionRef.current?.notice(simulation.state.ride.distance),
-      );
-      junctionSaidRef.current = junctionOffered.announced;
-      if (junctionOffered.event !== undefined) events.push(junctionOffered.event);
-      // #1906: the lap race's laps, hits, items, place and finish, owed until said.
-      // #2546: the announcer's clock is the ride's and the time held on a
-      // race's line together. @see heldOnLineMsRef
-      const sayAt = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
-      const raceAnnounced = lapRaceRef.current;
-      if (raceAnnounced !== undefined) {
-        events.push(...lapRaceSaid(raceAnnounced, sayAt));
-      }
-      // #2712, ADR 0072 D-4: the AI pacer's line, screened twice, said only
-      // with announcements on (`announce.ts` rank 5i).
-      if (pacerArrived !== undefined) events.push({ kind: 'pacer-say', text: pacerArrived });
-      // #3305, ADR 0101 D-5.5: the group ride's cue, to the HUD line for its
-      // shown time and to the announcer once, on the frame it was selected
-      // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
-      // queued, and stays on the line. The pull's countdown is never offered.
-      // #3425: the line is the first-ride walkthrough's while it is the newer.
-      const groupCued = groupRideRef.current;
-      const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
-      const groupCueNow =
-        groupCued === undefined
-          ? undefined
-          : groupRideCueShowing(
-              groupLine,
-              groupCued.state.atMs / 1_000,
-              // #3422: Quiet draws no cue line; the strip carries it.
-              groupCued.cues.level,
-              // #3493: off the front, the line says so at every level.
-              groupCued.role,
+        // #2381: this ride is not being recorded — owed until said, once, and
+        // not on the road notice's frame, for the eased sentence's reason above.
+        if (!noticeThisFrame && notRecordedOwedRef.current !== undefined) {
+          events.push({ kind: 'not-recording', text: notRecordedOwedRef.current });
+        }
+        if (slope.event !== undefined) events.push(slope.event);
+        // #551: the side camera's link going, once, when it goes.
+        //
+        // ⚠️ Two cases where "once" is NONE, both stated rather than fixed
+        // (#577's review, finding 6). (a) `announce.ts` holds one pending event
+        // and DROPS a lower one rather than queueing it, by design: a climb
+        // announced in the same window outranks this and the sentence is not
+        // said later, although `sideLostRef` has already recorded the link as
+        // gone. (b) While the ride is paused this loop does not run, so a link
+        // lost then is said on resume. In both the notice (or, once the pairing
+        // has ended, the actions panel's line) is on the screen for a rider who
+        // can see it; `docs/validation/0003` is where the spoken half is checked.
+        // #782: the room's connection going, said once per loss (`announce.ts` rank 5a′).
+        const roomLost = room?.status().kind === 'lost';
+        if (roomLost && !roomLostSaidRef.current) {
+          roomLostSaidRef.current = true;
+          events.push({ kind: 'room-lost', text: ROOM_LOST_SPOKEN });
+        } else if (!roomLost) {
+          roomLostSaidRef.current = false;
+        }
+        // #785: the race's countdown, its start and its end, each said once —
+        // and on the HUD, re-rendered as it moves (@see setRaceShown).
+        // #2546: the same for a solo lap race's countdown and its "Go.", which
+        // stands on the HUD for a moment from the frame this device saw it.
+        const raced = raceEvent(raceSaidRef.current, race, at);
+        // "Go." stands on the HUD, and is said, only for a rider who saw the
+        // race held: a rider who joins a room whose race is already running
+        // neither sees nor hears one.
+        const sawItHeld = raceSaidRef.current === 'waiting' || raceSaidRef.current === 'counting';
+        if (raced.said === 'running' && sawItHeld) {
+          raceWentAtRef.current = at;
+        }
+        raceSaidRef.current = raced.said;
+        if (raced.event !== undefined && (raced.said !== 'running' || sawItHeld)) {
+          events.push(raced.event);
+        }
+        const raceWords = raceNotice(race, at, madeTheRoomRef.current, raceWentAtRef.current) ?? '';
+        if (raceWords !== raceShownRef.current) {
+          raceShownRef.current = raceWords;
+          setRaceShown(raceWords);
+        }
+        // #784: a rider joining or leaving the room, with announcements on.
+        // The room as it was found is the baseline: nobody "joined" it. So not
+        // until the room has sent this rider a frame.
+        if (room !== undefined && room.own() !== undefined) {
+          const seen = riderEvents(
+            ridersSeenRef.current,
+            room.others(at).map((rider) => rider.riderId),
+          );
+          ridersSeenRef.current = seen.seen;
+          events.push(...seen.events);
+        }
+        // #787: into and out of the room's draft, from the HUD's own figure —
+        // only with the draft indicator on, and (not in `ALWAYS_SPOKEN`) only
+        // with announcements on. Nothing while the room is lost: its last frame
+        // is not a draft the rider is in now.
+        if (draftShownRef.current && room?.status().kind === 'joined') {
+          const drafted = draftEvent(inDraftRef.current, roomNow?.hud.draft);
+          inDraftRef.current = drafted.inDraft;
+          if (drafted.event !== undefined) events.push(drafted.event);
+        } else if (room?.status().kind !== 'joined') {
+          // #2426: the shelter mark follows the same state, so it goes with the
+          // room. A lost room applies no draft (`RoomSession.draftFactor()` is 1),
+          // and the last frame's draft is not one the rider is in now.
+          inDraftRef.current = false;
+        }
+        const side = sidePairingRef.current?.currentSideCamera()?.control.sideControlState();
+        const sideLost = sideCameraLostEvent(sideLostRef.current, side);
+        sideLostRef.current = sideCameraLost(side);
+        if (sideLost !== undefined) events.push(sideLost);
+        // #1240: the workout's heart-rate hold, when its sentence changes —
+        // `hold-changed`, below every trainer and workout fault, announcements
+        // on only, at most once a minute (`workout/hold-text.ts`).
+        const holdNow = trainerPortRef.current?.workoutHold?.();
+        const holdSaid = holdAnnouncement(
+          holdSeenRef.current,
+          holdNow === undefined ? undefined : holdSentence(holdNow),
+          simulation.state.elapsed,
+          undefined,
+        );
+        holdSeenRef.current = holdSaid.next;
+        // Not in `ALWAYS_SPOKEN`: with announcements off the core drops it.
+        if (holdSaid.event !== undefined) {
+          events.push(holdSaid.event);
+        }
+        // #1244: an accepted re-plan waiting for the workout's next block —
+        // `plan-changed`, below the hold's sentence, announcements on only, once
+        // for each accepted move and never in a stretch above threshold
+        // (`workout/replan-text.ts`).
+        const planNow = trainerPortRef.current?.workoutPlanChange?.();
+        const planSaid = planChangeAnnouncement(
+          planOfferedRef.current,
+          planNow === undefined || planNow.quiet ? undefined : planNow.waiting,
+          undefined,
+        );
+        planOfferedRef.current = planSaid.offered;
+        if (planSaid.event !== undefined) {
+          events.push(planSaid.event);
+        }
+        // #1244: a waiting move a pause or a lost trainer discarded — its one
+        // sentence, once, through the same kind and the same region.
+        const planDiscarded = planDiscardedAnnouncement(
+          planDiscardedSaidRef.current,
+          trainerPortRef.current?.workoutPlanDiscarded?.(),
+          // Only of the move this region was offered. Since #1324 the HUD
+          // shows a held move's sentence beside *Keep the plan*, but it was
+          // never heard, so it is not said to have been dropped.
+          planOfferedRef.current,
+        );
+        planDiscardedSaidRef.current = planDiscarded.said;
+        if (planDiscarded.event !== undefined) {
+          events.push(planDiscarded.event);
+        }
+        // #1329: the answer to *Switch re-plans off*, owed until it is said.
+        if (replansOffOwedRef.current) {
+          if (announcementsRef.current.enabled) {
+            events.push({ kind: 'plan-changed', text: REPLANS_OFF_SAID });
+          } else {
+            replansOffOwedRef.current = false;
+          }
+        }
+        // #1312: the line of the course. The game says only WHERE it was; the
+        // lap that comes back is the recording's own (`recording/laps.ts`): its
+        // times, distance and climb are the row the ride's page will list, and
+        // its averages are that row's but for a reading still on its way as the
+        // line was crossed — and with nothing recording there is no lap, and
+        // nothing is said. #2982: an open-world ride is no course, and has no
+        // line and no laps (`begin` keeps no {@link courseRef} for one).
+        const course = courseRef.current;
+        // #4362: a held frame does not reach here (`!held` above), and its
+        // odometer is 0 anyway, which crosses no line and has no lap progress.
+        const crossed =
+          course === undefined
+            ? undefined
+            : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
+        if (course !== undefined && crossed !== undefined) {
+          lapsDoneRef.current = courseLapsDone(course, simulation.state.ride.distance);
+          // #3336, the owner's ruling of 2026-11-26: the end of a point-to-point
+          // route is a finish, with *End ride* or *Keep riding* — the end-of-ride
+          // question, opened by the line. Asking changes nothing: the ride runs
+          // on, on the road `scene.ts` draws on past the end, until it is
+          // answered. Never over a question the rider has open already.
+          if (!course.loop && endAskRef.current === undefined) {
+            setEndAsk('ask');
+            setEndAtFinish(true);
+            setAnnouncement(
+              `${END_RIDE_TEXT.finishLabel} ${endQuestionSentence(trainerPortRef.current)}`,
             );
-      if (groupCueNow !== groupCueRef.current) {
-        groupCueRef.current = groupCueNow;
-        setGroupCue(groupCueNow);
-      }
-      // #3631: the pull length the rider chose, read back through the same
-      // region at the cue's rank, offered once for each change. The announcer
-      // holds one event of a rank for its window and the newest takes its
-      // place (`announce.ts` §`pending`), so several presses in one window
-      // are one sentence, the length they ended on. Offered before the cue: a
-      // cue selected on the same frame, or after, is the one that is said.
-      // The length a ride starts with is not news.
-      const groupPull = groupCued?.riderPullSeconds;
-      if (
-        groupPull !== undefined &&
-        groupPullSaidRef.current !== undefined &&
-        groupPull !== groupPullSaidRef.current
-      ) {
-        events.push(groupRidePullLengthEvent(groupPull));
-      }
-      groupPullSaidRef.current = groupPull;
-      const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
-      groupCueOfferedRef.current = groupCueOffer.offered;
-      if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
-      // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
-      // held or dropped by the announcer's window, which only the sentence
-      // waits for (the rule the interval sound follows). `RideCues` is silent
-      // for a rider with sounds off or muted; no power reading selects no cue.
-      // #3425: a walkthrough line has no cue kind, and so no sound.
-      const groupCueSound =
-        groupCueOffer.event === undefined || groupCueOffer.offered === undefined
-          ? undefined
-          : groupRideLineSound(groupCueOffer.offered);
-      if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
+          }
+          // #3153, the review of PR #3160: a capture keeps its laps in memory, as its figures.
+          const capture = captureRecordingRef.current;
+          const laps =
+            capture === undefined
+              ? trainerPortRef.current?.courseLine?.(crossed)
+              : capture.courseLine(crossed);
+          if (capture !== undefined && crossed.kind === 'lap') {
+            captureLogRef.current?.note({ kind: 'lap', lap: lapsDoneRef.current });
+            setCaptureFigures({
+              seconds: capture.seconds,
+              lapSeconds: capture.lapSeconds,
+              lapPower: capture.lapAveragePower,
+              totals: capture.totals(),
+            });
+          }
+          if (laps !== undefined) {
+            setRideLaps(laps);
+          }
+          // #2319: a solo lap race's whole lap of the rider's own loop, offered
+          // to the store, which keeps it if it is the fastest. A lap time and
+          // nothing else (ADR 0060 D-12.2). Never a simulated rider's, a capture
+          // included: `bestLapRef` is unset for one, where the ride begins.
+          const best = bestLapRef.current;
+          const raceLap =
+            best === undefined ||
+            crossed.kind !== 'lap' ||
+            lapRaceRef.current === undefined ||
+            laps === undefined
+              ? undefined
+              : raceLapToKeep(laps, course.totalDistance);
+          if (best !== undefined && raceLap !== undefined) {
+            // A lap not kept costs the rider a best time, never the ride.
+            void best.keep(best.route, raceLap).catch(() => undefined);
+          }
+          const summary = laps === undefined ? undefined : lapSummary(laps, unitsRef.current);
+          if (summary !== undefined) {
+            setLapNotice({
+              summary,
+              from: simulation.state.elapsed,
+              status: !announcementsRef.current.enabled,
+            });
+            lapOwedRef.current = {
+              text: summary.sentence,
+              until: simulation.state.elapsed + LAP_NOTICE_SECONDS,
+            };
+          }
+        }
+        // #1322: how far round the lap the rider is, once a second of the ride
+        // rather than every frame — the recording keeps only the latest, for
+        // its next checkpoint, and a flush is seconds apart. After the line's
+        // event, so the stretch said is the new lap's and not the old one's end.
+        const second = Math.floor(simulation.state.elapsed);
+        if (course !== undefined && second !== lapProgressSecondRef.current) {
+          lapProgressSecondRef.current = second;
+          const progress = courseProgressEvent(course, simulation.state.ride.distance);
+          if (progress !== undefined) {
+            trainerPortRef.current?.courseLine?.(progress);
+          }
+        }
+        // Said ONCE, and only while its notice is on the HUD: offered on every
+        // call until the core says it (a lower event behind a higher one is
+        // dropped, `announce.ts` rank 5e), and taken back — waiting or not —
+        // once the notice has gone, so a lap is never said late.
+        const lapOwed = lapOwedRef.current;
+        if (lapOwed !== undefined) {
+          if (simulation.state.elapsed < lapOwed.until) {
+            events.push({ kind: 'lap-ended', text: lapOwed.text });
+          } else {
+            lapOwedRef.current = undefined;
+            announcerRef.current = withdrawPending(
+              announcerRef.current,
+              (event) => event.kind === 'lap-ended',
+            );
+          }
+        }
+        // #1812: the round's sentences, owed until said (`hud/delivery-announce.ts`);
+        // and #1818's one sentence on a ride that asked for a round and has none.
+        events.push(...deliveryEvents(deliveryOwedRef.current));
+        // #3013: an open-world ride's next junction — its ways as the prompt
+        // appears, each change of choice, the lock — owed until said
+        // (`hud/junction-text.ts`). Nothing on every other ride.
+        // #3058: and what a turn press, or a dead end, says beside it.
+        const junctionOffered = junctionEvent(
+          junctionSaidRef.current,
+          junctionRef.current?.prompt(simulation.state.ride.distance),
+          junctionRef.current?.notice(simulation.state.ride.distance),
+        );
+        junctionSaidRef.current = junctionOffered.announced;
+        if (junctionOffered.event !== undefined) events.push(junctionOffered.event);
+        // #1906: the lap race's laps, hits, items, place and finish, owed until said.
+        // #2546: the announcer's clock is the ride's and the time held on a
+        // race's line together. @see heldOnLineMsRef
+        const sayAt = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
+        const raceAnnounced = lapRaceRef.current;
+        if (raceAnnounced !== undefined) {
+          events.push(...lapRaceSaid(raceAnnounced, sayAt));
+        }
+        // #2712, ADR 0072 D-4: the AI pacer's line, screened twice, said only
+        // with announcements on (`announce.ts` rank 5i).
+        if (pacerArrived !== undefined) events.push({ kind: 'pacer-say', text: pacerArrived });
+        // #3305, ADR 0101 D-5.5: the group ride's cue, to the HUD line for its
+        // shown time and to the announcer once, on the frame it was selected
+        // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
+        // queued, and stays on the line. The pull's countdown is never offered.
+        // #3425: the line is the first-ride walkthrough's while it is the newer.
+        const groupCued = groupRideRef.current;
+        const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
+        const groupCueNow =
+          groupCued === undefined
+            ? undefined
+            : groupRideCueShowing(
+                groupLine,
+                groupCued.state.atMs / 1_000,
+                // #3422: Quiet draws no cue line; the strip carries it.
+                groupCued.cues.level,
+                // #3493: off the front, the line says so at every level.
+                groupCued.role,
+              );
+        if (groupCueNow !== groupCueRef.current) {
+          groupCueRef.current = groupCueNow;
+          setGroupCue(groupCueNow);
+        }
+        // #3631: the pull length the rider chose, read back through the same
+        // region at the cue's rank, offered once for each change. The announcer
+        // holds one event of a rank for its window and the newest takes its
+        // place (`announce.ts` §`pending`), so several presses in one window
+        // are one sentence, the length they ended on. Offered before the cue: a
+        // cue selected on the same frame, or after, is the one that is said.
+        // The length a ride starts with is not news.
+        const groupPull = groupCued?.riderPullSeconds;
+        if (
+          groupPull !== undefined &&
+          groupPullSaidRef.current !== undefined &&
+          groupPull !== groupPullSaidRef.current
+        ) {
+          events.push(groupRidePullLengthEvent(groupPull));
+        }
+        groupPullSaidRef.current = groupPull;
+        const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
+        groupCueOfferedRef.current = groupCueOffer.offered;
+        if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
+        // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
+        // held or dropped by the announcer's window, which only the sentence
+        // waits for (the rule the interval sound follows). `RideCues` is silent
+        // for a rider with sounds off or muted; no power reading selects no cue.
+        // #3486: a walkthrough line plays its step's (`GROUP_RIDE_WALKTHROUGH_SOUND`).
+        const groupCueSound =
+          groupCueOffer.event === undefined || groupCueOffer.offered === undefined
+            ? undefined
+            : groupRideLineSound(groupCueOffer.offered);
+        if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
 
-      // #2546: no power on its cadence while the rider is held on a race's
-      // line, in a room's lobby or a countdown, as on `main` where this clock
-      // stood still there: a reading would also close the window "Go." needs.
-      const preference = heldOnTheLine(race)
-        ? { ...announcementsRef.current, powerEverySeconds: 'never' as const }
-        : announcementsRef.current;
-      const heard = announce(announcerRef.current, {
-        now: sayAt,
-        readings,
-        ...(remaining === undefined ? {} : { remaining }),
-        events,
-        preference,
-      });
-      announcerRef.current = heard.state;
-      if (heard.sentence !== undefined) {
-        setAnnouncement(heard.sentence);
-      }
-      if (heard.kind === 'screen-off-risk') {
-        mayStopSaidRef.current = true;
-      }
-      if (heard.kind === 'not-recording') {
-        notRecordedOwedRef.current = undefined;
-      }
-      if (heard.kind === 'lap-ended') {
-        lapOwedRef.current = undefined;
-      }
-      deliveryOwedRef.current = deliverySpoken(deliveryOwedRef.current, heard.kind);
-      junctionSaidRef.current = junctionSpoken(junctionSaidRef.current, heard.kind);
-      if (raceAnnounced !== undefined) {
-        lapRaceRef.current = lapRaceHeard(raceAnnounced, heard.kind, sayAt);
-      }
-      if (heard.sentence === REPLANS_OFF_SAID) {
-        replansOffOwedRef.current = false;
-      }
-      // #400: the distance sound plays on the frame its SENTENCE is said and
-      // on no other, so it is never the only carrier of a mark passed.
-      if (heard.kind === 'distance-tick') {
-        cuesRef.current?.cue('distance');
+        // #2546: no power on its cadence while the rider is held on a race's
+        // line, in a room's lobby or a countdown, as on `main` where this clock
+        // stood still there: a reading would also close the window "Go." needs.
+        const preference = heldOnTheLine(race)
+          ? { ...announcementsRef.current, powerEverySeconds: 'never' as const }
+          : announcementsRef.current;
+        const heard = announce(announcerRef.current, {
+          now: sayAt,
+          readings,
+          ...(remaining === undefined ? {} : { remaining }),
+          events,
+          preference,
+        });
+        announcerRef.current = heard.state;
+        if (heard.sentence !== undefined) {
+          setAnnouncement(heard.sentence);
+        }
+        if (heard.kind === 'screen-off-risk') {
+          mayStopSaidRef.current = true;
+        }
+        if (heard.kind === 'not-recording') {
+          notRecordedOwedRef.current = undefined;
+        }
+        if (heard.kind === 'lap-ended') {
+          lapOwedRef.current = undefined;
+        }
+        deliveryOwedRef.current = deliverySpoken(deliveryOwedRef.current, heard.kind);
+        junctionSaidRef.current = junctionSpoken(junctionSaidRef.current, heard.kind);
+        if (raceAnnounced !== undefined) {
+          lapRaceRef.current = lapRaceHeard(raceAnnounced, heard.kind, sayAt);
+        }
+        if (heard.sentence === REPLANS_OFF_SAID) {
+          replansOffOwedRef.current = false;
+        }
+        // #400: the distance sound plays on the frame its SENTENCE is said and
+        // on no other, so it is never the only carrier of a mark passed.
+        if (heard.kind === 'distance-tick') {
+          cuesRef.current?.cue('distance');
+        }
       }
 
       const origin = corridorOrigin(road.profile);
@@ -5545,11 +5961,22 @@ function GameScreen({
       const heightsUnknown =
         road.follower?.realHeights === true &&
         !road.follower.heightsKnownAt(simulation.state.ride.distance);
-      gradientRef.current?.sample(
-        simulation.state.elapsed,
-        simulation.state.ride.distance,
-        simulation.correcting || heightsUnknown,
-      );
+      // #4362: no grade reaches the trainer before a ride held for its world
+      // has started — the safety half of "do not start the ride".
+      if (!held) {
+        gradientRef.current?.sample(
+          // 2026-12-15: every write is walked from the last at a rate per
+          // second, and a race's rider held on the line is on no simulation
+          // clock (`simulation.ts` §`holdAt`). On the announcer's clock
+          // instead — the two together, @see heldOnLineMsRef — the walk onto
+          // the line's grade goes on through the countdown, as it does for a
+          // rider standing still on an ordinary ride, and a race still sends
+          // the trainer an ordinary ride's writes.
+          seconds(simulation.state.elapsed + heldOnLineMsRef.current / 1000),
+          simulation.state.ride.distance,
+          simulation.correcting || heightsUnknown,
+        );
+      }
       // On any change, whatever the road: a ride on a road with no height
       // source after one that ended on unknown ground must not keep its notice.
       if (heightsUnknown !== heightsUnknownRef.current) {
@@ -5775,6 +6202,12 @@ function GameScreen({
         if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
           seeGroupWalkthroughRef.current();
         }
+        // #3486: and it hands the ride to the speed chosen in the setup, a
+        // change of the target the planner solves off this thread, as a press's.
+        const handedOn = finished ? undefined : groupRetargetWant(timed);
+        if (handedOn !== undefined && timed.retarget !== grouped.retarget) {
+          groupRetargetPlanner().want([handedOn]);
+        }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
         // simulation and nothing else. After the grade above was sampled, so
@@ -5932,32 +6365,38 @@ function GameScreen({
           // #2969: and on both verges of a built-in level's round, which maps
           // no footway and builds no village street.
           vergeWalkers: deliveryRef.current?.onLevel === true,
-          // #2722: other cyclists on the road, on a free ride or a workout
-          // only — never in a room, a lap race, a Delivery round, or beside
-          // the pacer or a ghost — and, through `people`, only where the rung
-          // draws people. Scenery only: no simulation or trainer reads them.
+          // #2722: other cyclists on the road, on a free ride or a workout,
+          // and since #4363 beside the pacer and in a group ride (where
+          // `scene.ts` draws only the oncoming ones) — never in a room, a lap
+          // race, a Delivery round, or beside a ghost — and, through
+          // `people`, only where the rung draws people. Scenery only: no
+          // simulation or trainer reads them.
           sceneryCyclists:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
             deliveryRef.current === undefined &&
-            drawn.botDistance === undefined &&
             ghostRef.current === undefined,
           // #3278: parked cars on the mapped driveways, aprons and side
           // streets, on every ride but a Delivery round, whose parked cars are
           // its own obstacles. Scenery only: no simulation or trainer reads one.
           parkedCars: deliveryRef.current === undefined,
-          // #3283: cars driving on the road, on a free ride or a workout only,
-          // as the cyclists above — never in a room, a lap race, a Delivery
-          // round, or beside the pacer or a ghost. Scenery only: no
-          // simulation, event or trainer reads one.
+          // #3283: cars driving on the road, on a free ride or a workout,
+          // and since #4363 beside the pacer and in a group ride, as the
+          // cyclists above — never in a room, a lap race, a Delivery round, or
+          // beside a ghost. Scenery only: no simulation, event or trainer
+          // reads one.
           movingCars:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
             deliveryRef.current === undefined &&
-            drawn.botDistance === undefined &&
             ghostRef.current === undefined,
+          // #4363: a group ride's frame, the one ride that draws bots and
+          // steers the rider that the two above may put anything on the road for.
+          groupRide: racing === undefined && grouping !== undefined,
+          // #4363: and this ride's own memory of its cars, the same every frame.
+          movingCarMemory: (movingCarMemoryRef.current ??= movingCarMemory()),
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
@@ -6319,15 +6758,10 @@ function GameScreen({
       const frameMs = paced.frameMs;
       lastFrameAt = at;
       if (frameMs !== undefined) {
-        // #2289's review: a load that never settles stops holding the ladder
-        // off once REALISTIC_ARRIVAL_LIMIT_MS has passed since it started.
-        const since = arrivingSinceRef.current;
-        const previous =
-          since === undefined
-            ? qualityRef.current
-            : realisticArrivalLapsed(qualityRef.current, at - since);
-        // #2392: a load that has not settled in the arrival window holds the round no longer.
-        if (previous !== qualityRef.current) beginWaitingRound(deliveryWaitingRef);
+        // #4362: no ride runs while its realistic world arrives any more, so
+        // #2289's arrival window (once `REALISTIC_ARRIVAL_LIMIT_MS`) is gone:
+        // the loading screen's *Start in the simple world* bounds the wait.
+        const previous = qualityRef.current;
         // #2289: frame time alone. The thermal forecast is not read — the
         // owner's ruling; Android throttles a hot device itself.
         const sample = { frameMs };
@@ -6440,6 +6874,28 @@ function GameScreen({
      * trainer holding the last grade it was sent.
      */
     const tick = (): void => {
+      // #4362, stage 2 of `realistic-start.ts`: a realistic ride held until
+      // its view is prepared. A frame is built only to ask that `prepare` —
+      // again if the world's arrival overtook the ask (#2663) — and the wait
+      // is ended once it has settled. `begin` starts the ride.
+      const holding = worldHeldRef.current;
+      if (holding !== undefined) {
+        const view = viewRef.current;
+        if (view !== undefined && view === preparedViewRef.current) {
+          holding.end({ kind: 'prepared' });
+        } else if (view !== undefined && view !== preparingViewRef.current) {
+          try {
+            if (!rideFrame(true)) return;
+          } catch (error: unknown) {
+            if (!frameFailed(error)) return;
+          }
+        }
+        // The wait is no part of the ride: no countdown, step or frame time counts it.
+        lastFrameAt = clock();
+        pacer = new FramePacer();
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       try {
         if (!rideFrame()) return;
       } catch (error: unknown) {
@@ -6524,7 +6980,11 @@ function GameScreen({
     setEndAsk(undefined);
     setEndAtFinish(false);
   };
-  useRideBack(onTheStage, () => {
+  // #4362: but not while a realistic ride is held on its loading screen. It
+  // has started nothing, so there is nothing to ask about: Back leaves, and
+  // leaving ends the wait (`teardown`).
+  const askedBeforeLeaving = onTheStage && worldLoading === undefined;
+  useRideBack(askedBeforeLeaving, () => {
     if (endAsk === undefined) {
       askToEnd();
     } else {
@@ -6537,7 +6997,7 @@ function GameScreen({
   // (`shell/ride-leave.ts`), so it OPENS the question — and, with it open, is
   // *Keep riding*, as Android's back is just above (#2356: the two platforms
   // used to differ). Nothing is released until *Save ride* or *Discard ride*.
-  useRideLeave(onTheStage, () => {
+  useRideLeave(askedBeforeLeaving, () => {
     if (endAsk === undefined) {
       askToEnd();
     } else {
@@ -6621,6 +7081,35 @@ function GameScreen({
       });
   };
 
+  // #4362: the loading screen, over the whole stage, and the one way off it.
+  const loading =
+    worldLoading === undefined ? null : (
+      <RealisticLoading
+        simpleOffered={worldLoading.simpleOffered}
+        sceneryOffered={worldLoading.onlyScenery}
+        onSimple={() => {
+          // #4375: the simple world keeps the load going, for the next ride.
+          worldLeaveRef.current = undefined;
+          worldWaitRef.current?.end({ kind: 'simple' });
+        }}
+        onWithoutScenery={() => {
+          sceneryWaitRef.current?.end({ kind: 'without-scenery' });
+        }}
+        simpleRef={simpleButtonRef}
+        sceneryRef={sceneryButtonRef}
+        statusRef={loadingStatusRef}
+      />
+    );
+  if (!onTheStage && loading !== null) {
+    // Stage 1 (`realistic-start.ts`): before the ride is built. The same
+    // element is the first child of the stage below, so it is not mounted
+    // again — nor said again — when stage 2 builds the stage under it.
+    return (
+      <section className="oyl-game oyl-game--riding" aria-label="Trainer game">
+        {loading}
+      </section>
+    );
+  }
   if (!onTheStage && preview !== undefined) {
     // PR #2113: the preview's own screen, between the press and its first
     // frame — never a picker, whose Ride this screen has no trainer for.
@@ -6840,6 +7329,9 @@ function GameScreen({
           // #2293: the built-in circuits, beside the race they are raced in,
           // with the OpenStreetMap credit the chooser cannot import.
           circuits={{ circuits, credit: OSM_ATTRIBUTION }}
+          // #4335: the built-in presets, beside the rider's own routes, with the
+          // OpenStreetMap credit the chooser cannot import (ADR 0112 D-5.1).
+          presets={{ presets, credit: OSM_ATTRIBUTION }}
           onStart={start}
           previewRefused={previewRefused}
           // PR #2113: *Preview without a trainer*, on an ordinary screen only.
@@ -7090,6 +7582,7 @@ function GameScreen({
     // #419 measured, with *Pause* below the fold, and a gate that could not see
     // that would be green over anything.
     <section className="oyl-game oyl-game--riding" aria-label="Trainer game">
+      {loading}
       <canvas
         ref={canvasRef}
         className="oyl-game__world"
@@ -7107,6 +7600,8 @@ function GameScreen({
           live region: the HUD's gap field says the same as text. */}
       <div ref={offScreenRef} className="oyl-game__off-screens" aria-hidden="true" />
       <HudPanel
+        // #4362's review: inert while the loading screen covers it.
+        inert={worldLoading !== undefined}
         // #2982: the view the loop followed, and the ride on it at its own
         // distance — the profile and the odometer every reader in the loop read.
         profile={rideRoad?.profile ?? chosen.profile}
@@ -7731,8 +8226,15 @@ function GameScreen({
           // what gives way to it: @see notRecordedShown.
           // `ride-notices.browser.spec.ts` §"#2381" measures it at every
           // overlay viewport, over no ride control, in its tallest stack.
+          // #2401: its class is what the totals' give-way on a 4:3 tablet is
+          // keyed on (`theme.css` §"#2381").
           !notRecordedShown || notRecorded === undefined ? undefined : (
-            <StatusMessage key="not-recorded" tone="warning" label={RIDE_NOT_RECORDED_TEXT.label}>
+            <StatusMessage
+              key="not-recorded"
+              tone="warning"
+              label={RIDE_NOT_RECORDED_TEXT.label}
+              className="oyl-hud__not-recorded"
+            >
               {RIDE_NOT_RECORDED_TEXT[notRecorded]}
             </StatusMessage>
           ),

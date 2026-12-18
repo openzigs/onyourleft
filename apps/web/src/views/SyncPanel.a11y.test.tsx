@@ -91,6 +91,8 @@ function scriptedSync(availability: SyncAvailability) {
       admitted.push(key);
       return Promise.resolve({ kind: 'admitted' });
     },
+    healthDataConsent: () => Promise.resolve('given'),
+    consentToHealthData: () => Promise.resolve({ kind: 'given' }),
   };
   return { port, admitted };
 }

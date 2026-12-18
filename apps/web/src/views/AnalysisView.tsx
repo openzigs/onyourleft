@@ -31,7 +31,8 @@ import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { pluralCount, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
 import { rideChoiceLabels } from '../library/ride-title';
-import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { ScrollTable } from '../design/ScrollTable';
 
 /**
@@ -201,8 +202,15 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
     if (zones === undefined) {
       return;
     }
+    // A stored threshold above the maximum is shown as it is, unused, so a
+    // save of the other box does not clear it unseen; saving it is refused.
+    const { ignoredPower } = zones.thresholds;
     setPowerField(
-      zones.thresholds.assumed.power ? '' : String(Math.round(zones.thresholds.thresholdPower)),
+      ignoredPower !== undefined
+        ? String(Math.round(ignoredPower))
+        : zones.thresholds.assumed.power
+          ? ''
+          : String(Math.round(zones.thresholds.thresholdPower)),
     );
     setHeartRateField(
       zones.thresholds.assumed.heartRate
@@ -450,6 +458,13 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
                   setSaved(undefined);
                 }}
               />
+            </p>
+            {/* #3688: a link, never a button, so it cannot save the form; its
+              words are the title of the screen it opens. A row of its own, so
+              it reads under the power field and before the heart-rate one. */}
+            <p className="oyl-field-hint" data-oyl-find-threshold-link="">
+              {FIND_YOURS_BEFORE}{' '}
+              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_THRESHOLD_ROUTE.title}</a>
             </p>
             <p className="oyl-threshold-field">
               <label htmlFor="oyl-threshold-heart-rate">Threshold heart rate (bpm)</label>

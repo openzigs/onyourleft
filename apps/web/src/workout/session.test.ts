@@ -24,12 +24,19 @@
 
 import {
   expandWorkout,
+  LOW_POWER_REASON,
+  RELIEF_SHARE,
   revolutionsPerMinute,
   seconds,
   thresholdShare,
+  THRESHOLD_POWER_MAXIMUM,
+  TRAINER_SILENT_REASON,
   watts,
   type CadenceReading,
   type Seconds,
+  type ThresholdShare,
+  type Watts,
+  type WorkoutTimeline,
   type Workout,
   type WorkoutBlock,
 } from '@onyourleft/domain';
@@ -44,16 +51,20 @@ import {
   createWorkoutSession,
   FLAT_ROAD,
   FLAT_ROAD_REFUSED,
+  FLOOR_EASE_CEILING,
   LARGEST_RAISE_WATTS,
   raiseRefusedText,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
+  targetCappedText,
+  THRESHOLD_NOT_RIDDEN,
   type WorkoutRelease,
   type WorkoutSession,
   type WorkoutTrainer,
 } from './session';
 import { workoutTrainerOver } from './session-testing';
 import { TargetHeldBack } from '../ride/held-back';
+import { METRIC_STALE_AFTER_SECONDS } from '../ride/metrics';
 
 /** Control point op codes, FTMS Table 4.15 — written out so a test reads the wire. */
 const RESET = 0x01;
@@ -686,6 +697,95 @@ describe('the cadence history is bounded', () => {
     // twenty-one. An hour-long workout would otherwise scan 3 600 readings
     // every tick to look at the last eight.
     expect(session.state().cadenceRetained).toBe(CADENCE_HISTORY_SECONDS + 1);
+  });
+});
+
+describe('with no cadence heard, power guards the spiral against a real control point — #3620', () => {
+  const ONE_BLOCK = () => expandWorkout(workout([steady(120, 1.0)]));
+
+  /**
+   * Ride second by second, observing `powerAt(second)` — `undefined` is a
+   * second the trainer sent nothing. No pause ever comes: this is the rider
+   * who switched auto-pause off, or a ride with another movement signal.
+   */
+  async function rideOnPower(
+    session: WorkoutSession,
+    from: number,
+    to: number,
+    powerAt: (second: number) => number | undefined,
+  ): Promise<void> {
+    for (let second = from; second <= to; second += 1) {
+      const power = powerAt(second);
+      if (power !== undefined) {
+        session.observePower({ at: seconds(second), power: watts(power) });
+      }
+      session.tick(seconds(second));
+      await session.settled();
+    }
+    await flush();
+  }
+
+  it('eases the target on the machine when power falls away under it', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 30, (second) => (second <= 10 ? 250 : 100));
+    expect(targetsWritten(trainer)).toStrictEqual([250, Math.round(250 * RELIEF_SHARE)]);
+    expect(session.state().rescue).toMatchObject({ kind: 'relief', reason: LOW_POWER_REASON });
+  });
+
+  it('eases to the floor, and says why, when the trainer goes quiet past the stale limit', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 10, () => 250);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    // The trainer stops sending; the link stays up and no pause comes.
+    await rideOnPower(session, 11, 10 + METRIC_STALE_AFTER_SECONDS, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    await rideOnPower(session, 11 + METRIC_STALE_AFTER_SECONDS, 40, () => undefined);
+    // One write, to the machine's own floor, and nothing after it.
+    expect(targetsWritten(trainer)).toStrictEqual([250, FLOOR_WATTS]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(session.state().rescue).toEqual({ kind: 'floor', reason: TRAINER_SILENT_REASON });
+  });
+
+  it('takes its stale limit from the ride', async () => {
+    const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER() });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: ONE_BLOCK(),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control),
+      powerFloor: trainer.powerRange.minimum,
+      staleAfterSeconds: 10,
+    });
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 20, (second) => (second <= 10 ? 250 : undefined));
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    await rideOnPower(session, 21, 21, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250, FLOOR_WATTS]);
+  });
+
+  it('judges nothing when no power has been heard at all', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 60, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    expect(session.state().rescue).toBeUndefined();
+  });
+
+  it('changes nothing while cadence is heard', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    for (let second = 0; second <= 40; second += 1) {
+      session.observeCadence({ at: seconds(second), cadence: revolutionsPerMinute(90) });
+      if (second <= 10) {
+        session.observePower({ at: seconds(second), power: watts(second <= 5 ? 250 : 0) });
+      }
+      session.tick(seconds(second));
+      await session.settled();
+    }
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    expect(session.state().rescue).toBeUndefined();
   });
 });
 
@@ -1694,6 +1794,38 @@ describe('a target held back by one of the game handle’s holds — #729', () =
   });
 });
 
+describe('a target the trainer never answered — 2026-12-15', () => {
+  // The protocol client's own procedure timeout, in its own words, which say
+  // "did not answer" and neither "timed out" nor "timeout".
+  it('tells the rider the trainer did not answer, not that it refused', async () => {
+    const { trainer } = await loop();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(60, 1.0)])),
+      thresholdPower: THRESHOLD,
+      powerFloor: watts(FLOOR_WATTS),
+      control: {
+        ...NO_FLAT_ROAD,
+        setTargetPower: () =>
+          Promise.reject(
+            new SensorError(
+              'control-timed-out',
+              'the machine did not answer op code 0x5 within 5 s',
+            ),
+          ),
+        stop: () => trainer.control.stop(),
+        targetPower: () => trainer.control.targetPower(),
+        letGo: (stepDownTo) => workoutTrainerOver(trainer.control).letGo(stepDownTo),
+      },
+    });
+    session.start(seconds(0));
+    session.tick(seconds(0));
+    await flush();
+    expect(session.state().lastFault).toBe(
+      'The trainer did not answer. The next target will be sent again.',
+    );
+  });
+});
+
 describe('an acknowledged, unchanged target is written once — #542', () => {
   // ⚠️ Validation 0002 Part S, 2026-09-25: `05 C8 00` written fourteen times in
   // sixteen seconds, every one acknowledged `80 05 01`. The player refreshed an
@@ -2220,6 +2352,65 @@ async function flatLoop(blocks: readonly WorkoutBlock[], supportsSimulation = tr
   return { trainer, session };
 }
 
+describe('a reported floor above the ceiling is not written as an ease', () => {
+  it('a pause on a machine whose floor is over the ceiling rides a flat road, not its floor in ERG', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const trainer = await connectSimulatedTrainer({
+      spec: ftmsTrainer({
+        id: 'kickr',
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(high),
+      }),
+    });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(600, 1.0)])),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control, true),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+    const before = trainer.wire.length;
+
+    session.pause(seconds(3));
+    await ride(session, 3, 4);
+    await session.settled();
+
+    const sent = writesSince(trainer, before);
+    expect(sent.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(trainer.targetPowerOnTheTrainer()).toBeUndefined();
+  });
+
+  it('the same floor on a machine with no flat road is still written: it is below the target it relieves', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const trainer = await connectSimulatedTrainer({
+      spec: ftmsTrainer({
+        id: 'kickr',
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(high),
+        supportsSimulation: false,
+      }),
+    });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(600, 1.0)])),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control, false),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    const before = trainer.wire.length;
+
+    session.pause(seconds(3));
+    await session.settled();
+
+    expect(writesSince(trainer, before)).toStrictEqual([targetWrite(high)]);
+  });
+});
+
 describe('a free stretch is a flat road, not the ERG floor, where the trainer can ride one — #3619', () => {
   // ⚠️ The floor is still ERG: a trainer holding it LOWERS resistance as the
   // rider pushes, so a free sprint could not be ridden as one. Every case reads
@@ -2444,5 +2635,82 @@ describe('the rider’s ERG switch — #3619', () => {
     }));
     expect(session.state().player.rescue).toBeDefined();
     expect(session.state().rescue).toBeUndefined();
+  });
+});
+
+describe('a threshold no workout is ridden against', () => {
+  it('builds no session, and nothing reaches the machine', async () => {
+    const trainer = await connectSimulatedTrainer({});
+    await trainer.control.requestControl();
+    const before = trainer.wire.filter((entry) => entry.direction === 'write').length;
+
+    for (const threshold of [watts(THRESHOLD_POWER_MAXIMUM + 1), Number.NaN as Watts, 0 as Watts]) {
+      expect(() =>
+        createWorkoutSession({
+          timeline: TWO_INTERVALS(),
+          thresholdPower: threshold,
+          control: workoutTrainerOver(trainer.control),
+          powerFloor: trainer.powerRange.minimum,
+        }),
+      ).toThrow(THRESHOLD_NOT_RIDDEN);
+    }
+    await flush();
+
+    expect(trainer.wire.filter((entry) => entry.direction === 'write')).toHaveLength(before);
+    expect(trainer.targetPowerOnTheTrainer()).toBeUndefined();
+  });
+
+  it('builds one at the maximum itself', async () => {
+    const trainer = await connectSimulatedTrainer({});
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: TWO_INTERVALS(),
+      thresholdPower: THRESHOLD_POWER_MAXIMUM,
+      control: workoutTrainerOver(trainer.control),
+      powerFloor: trainer.powerRange.minimum,
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(360);
+  });
+});
+
+describe('a per-ride ERG ceiling from the threshold', () => {
+  /**
+   * A 30 s block (so it is ridden in ERG, not free as a short hard block,
+   * `short-hard-block.ts`) whose share is set past the format's maximum. No
+   * parsed workout carries one; it stands for a target made another way,
+   * which the ceiling exists for.
+   */
+  const beyondTheFormat = (share: number) => (): WorkoutTimeline => {
+    const timeline = expandWorkout(workout([steady(30, 3.0)]));
+    return {
+      ...timeline,
+      segments: timeline.segments.map((segment) => ({
+        ...segment,
+        from: share as ThresholdShare,
+        to: share as ThresholdShare,
+      })),
+    };
+  };
+
+  it('writes a target above the ceiling AT it, on the machine itself, and says so', async () => {
+    const { trainer, session } = await loop(beyondTheFormat(3.5));
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+
+    // 3.5 × 250 W asked; 3 × 250 W is the ceiling.
+    expect(trainer.targetPowerOnTheTrainer()).toBe(750);
+    expect(session.state().holding).toBe(750);
+    expect(session.state().lastFault).toBe(targetCappedText(watts(750)));
+  });
+
+  it('leaves a target at the ceiling as asked, and says nothing', async () => {
+    const { trainer, session } = await loop(() => expandWorkout(workout([steady(30, 3.0)])));
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+
+    expect(trainer.targetPowerOnTheTrainer()).toBe(750);
+    expect(session.state().lastFault).toBeUndefined();
   });
 });

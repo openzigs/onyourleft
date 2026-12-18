@@ -791,8 +791,23 @@ describe('a username set or changed is logged (#3931)', () => {
     ]);
     expect(usernameEntries(asBefore.notices)).toEqual([]);
     // It acknowledges the newest entry it was shown, and is then shown no notice.
-    expect((await acknowledge(w, other, asBefore.changes.at(-1)!.id)).reply?.status).toBe(200);
+    // #4149: the mark moves past the `username_set` entry it was never sent. It
+    // is not held before it, which would leave the older app the notices it
+    // has acknowledged for good: "I have read these" would clear nothing.
+    const through = asBefore.changes.at(-1)!.id;
+    expect((await acknowledge(w, other, through)).reply?.status).toBe(200);
+    expect((await log(w, other)).acknowledgedThrough).toBe(through);
     expect((await log(w, other)).notices).toEqual([]);
+    // What that costs: a later app on that device lists the entry but is not
+    // re-noticed of it. The rider's devices with a current app are, and their
+    // established addresses are mailed (recovery-notice.test.ts).
+    const current = await fullLog(w, other);
+    expect(usernameEntries(current.changes)).toHaveLength(1);
+    expect(usernameEntries(current.notices)).toEqual([]);
+    const third = await linked(w, anna);
+    expect(shape(usernameEntries((await fullLog(w, third)).notices))).toEqual([
+      `username_set ${anna.device.publicKey}`,
+    ]);
     // A device that names some other kind is not handed it either.
     const named = await sealed(w, other, 'GET', '/v1/auth/account-changes?include=other');
     expect(named.reply?.status).toBe(200);

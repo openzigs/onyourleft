@@ -29,6 +29,8 @@ import {
   beatsPerMinute,
   DEFAULT_THRESHOLD_HEART_RATE,
   DEFAULT_THRESHOLD_POWER,
+  THRESHOLD_POWER_MAXIMUM,
+  usableThresholdPower,
   watts,
   type BeatsPerMinute,
   type Watts,
@@ -47,6 +49,14 @@ export interface AthleteThresholds {
    * ignore the notice on the zones that really are.
    */
   readonly assumed: { readonly power: boolean; readonly heartRate: boolean };
+  /**
+   * A threshold power on disk above `THRESHOLD_POWER_MAXIMUM`, saved before
+   * the maximum existed. It is not used — `assumed.power` is `true` and
+   * {@link thresholdPower} is the default — and it is still on disk, so the
+   * form shows it for the rider to correct rather than a blank box whose save
+   * would clear it unseen.
+   */
+  readonly ignoredPower?: Watts;
 }
 
 /**
@@ -58,12 +68,15 @@ export interface AthleteThresholds {
  * rather than at each call site is the same argument as the paragraph above.
  */
 export function thresholdsFor(athlete: AthleteRecord | undefined): AthleteThresholds {
-  const power = athlete?.thresholdPower;
+  const stored = athlete?.thresholdPower;
+  // Above the maximum counts as not set: every ERG target is a share of it.
+  const power = usableThresholdPower(stored);
   const heartRate = athlete?.thresholdHeartRate;
   return {
     thresholdPower: power ?? DEFAULT_THRESHOLD_POWER,
     thresholdHeartRate: heartRate ?? DEFAULT_THRESHOLD_HEART_RATE,
     assumed: { power: power === undefined, heartRate: heartRate === undefined },
+    ...(stored !== undefined && power === undefined ? { ignoredPower: stored } : {}),
   };
 }
 
@@ -79,6 +92,15 @@ export type ThresholdSave =
 /** Said when a box holds something that is not a threshold. */
 export const THRESHOLD_REFUSAL =
   'Thresholds must be a positive number of watts and beats per minute, or blank.';
+
+/**
+ * Said when the threshold power box holds more than the maximum. Not
+ * clamped: a number this high is a slip, and only the rider knows what they
+ * meant.
+ */
+export const THRESHOLD_POWER_TOO_HIGH =
+  `Threshold power must be at most ${String(THRESHOLD_POWER_MAXIMUM)} W. ` +
+  'Every workout target is a share of it, so check for an extra digit.';
 
 /**
  * Turn what the rider typed into either a write or a refusal.
@@ -100,6 +122,9 @@ export function thresholdsToSave(powerText: string, heartRateText: string): Thre
   const heartRate = parseThreshold(heartRateText);
   if (power === 'invalid' || heartRate === 'invalid') {
     return { kind: 'refused', reason: THRESHOLD_REFUSAL };
+  }
+  if (power !== undefined && power > THRESHOLD_POWER_MAXIMUM) {
+    return { kind: 'refused', reason: THRESHOLD_POWER_TOO_HIGH };
   }
   return {
     kind: 'save',

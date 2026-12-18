@@ -307,7 +307,7 @@ describe('signing in, and what is shown after a reload — #777', () => {
     expect(new Set(keys.flat()).size).toBe(3);
   });
 
-  it('says so when the instance no longer accepts the session', async () => {
+  it('signs in again when the instance ended the session but still holds the key (#4514)', async () => {
     const world = await instance();
     const { port, storage, dependencies } = device(wire(world));
     await port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
@@ -315,7 +315,10 @@ describe('signing in, and what is shown after a reload — #777', () => {
     // Signed out by the device's own key, sealed (#1210), as another of its screens could.
     const signer = { signingKey: await dependencies.signingKey() };
     expect((await world.call('DELETE', '/v1/auth/session', { token, signer })).status).toBe(204);
-    expect(await port.current()).toEqual({ kind: 'signed-out', origin: testing.TEST_ORIGIN });
+    // Only a refused sign-in is `signed-out` now (`session-renewal.test.ts`): the
+    // device key is still the athlete's, so the device signs in again with it.
+    expect(await port.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+    expect(heldToken(storage)).not.toBe(token);
   });
 
   it('says it cannot read the session when a keyless-looking instance demands a seal — #1210', async () => {
@@ -766,7 +769,18 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     };
     expect(accountChangesFrom([good])).toEqual([good]);
     for (const bad of [
-      { kind: 'key_stolen' },
+      // #4149: a kind is skipped only when it is a name; anything else in it is the wrong shape.
+      { kind: 7 },
+      { kind: null },
+      { kind: '' },
+      { kind: 'Key_Added' },
+      { kind: '../session' },
+      { kind: 'key stolen' },
+      { kind: `k${'_'.repeat(40)}` },
+      // An unknown kind with any other field wrong is still the wrong shape.
+      { kind: 'key_stolen', id: -1 },
+      { kind: 'key_stolen', actorKey: 'not a key' },
+      { kind: 'key_stolen', via: 'carrier_pigeon' },
       { id: -1 },
       { id: 1.5 },
       { at: '1790000000' },
@@ -779,6 +793,14 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
       expect(accountChangesFrom([good, { ...good, ...bad }])).toBeUndefined();
     }
     expect(accountChangesFrom({ 0: good })).toBeUndefined();
+    // #4149: a well-formed entry of a kind this app does not know is skipped, and the rest read.
+    const later = { ...good, id: 4, kind: 'key_stolen', address: null };
+    expect(accountChangesFrom([good, later, { ...good, id: 5 }])).toEqual([
+      good,
+      { ...good, id: 5 },
+    ]);
+    expect(accountChangesFrom([later])).toEqual([]);
+    expect(accountChangesFrom([{ ...later, kind: `k${'_'.repeat(39)}` }])).toEqual([]);
     // An address no screen may be handed is read as none, not shown.
     expect(accountChangesFrom([{ ...good, address: 'a\u202Eb@example.org' }])).toEqual([
       { ...good, address: null },

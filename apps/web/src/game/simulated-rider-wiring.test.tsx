@@ -288,10 +288,13 @@ async function preview(power: string, speedup: PreviewSpeedup): Promise<void> {
  * is a dynamic `import()`, which a loaded CI runner may not answer inside any
  * number of `settle` turns (`readsSettled`'s note): counting 50 of them read
  * no *Preview* button on a cold import in batch #4033's CI. This waits for the
- * read itself, then lets React draw what it returned.
+ * read itself, then lets React draw what it returned. #4124: only a read that
+ * has started can be waited for, so one that never starts fails here, loudly,
+ * rather than falling through to the turns below.
  */
 async function levelCardDrawn(load: Parameters<typeof readsSettled>[0]): Promise<void> {
   await settle();
+  expect(load).toHaveBeenCalled();
   await readsSettled(load);
   for (let index = 0; index < 5 && buttonStarting('Preview ') === undefined; index += 1) {
     await settle();
@@ -718,7 +721,9 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
     expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${first.name}`);
 
     await preview(String(POWER), 8);
-    // The preview's own screen reads the level again: waited for, not counted.
+    // The preview's own screen reads the level again: waited for, not counted,
+    // and seen to have started (#4124), or there would be nothing to wait for.
+    expect(loadDeliveryLevel).toHaveBeenCalledTimes(2);
     await readsSettled(loadDeliveryLevel);
     await pump(10);
     await settle();
@@ -750,6 +755,7 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
     );
     await levelCardDrawn(loadDeliveryLevel);
     await preview('1000', 8);
+    expect(loadDeliveryLevel).toHaveBeenCalledTimes(2);
     await readsSettled(loadDeliveryLevel);
     // Ridden until every house is settled, then on past it: a level would be
     // marked finished at the round's end, so the frames after it are the ones

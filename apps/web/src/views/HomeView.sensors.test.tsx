@@ -33,13 +33,13 @@ import { athleteId, recordingSessionId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { stubAnalysis } from '../analysis/testing';
-import type { RecordingCheckpointStore } from '../recording/recorder';
 import { createRideController, type RideController } from '../ride/controller';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import { AppShell } from '../shell/AppShell';
 import { hrefFor, routeById } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { mount, settle, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 
 const OWNER = athleteId('athlete-a');
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
@@ -47,13 +47,7 @@ const STRAP_NAME = 'HRM 04B1';
 const T0 = 1_790_000_000;
 
 /** Nothing is recorded here, so the checkpoint store holds nothing. */
-const checkpoints: RecordingCheckpointStore = {
-  putRecordingSession: (record) => Promise.resolve(record.id),
-  appendRecordingChunk: () => Promise.resolve(0),
-  readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
-  recoverRecording: () => Promise.resolve(undefined),
-  deleteRecordingSession: () => Promise.resolve(false),
-};
+const checkpoints = noRecordingStore();
 
 let mounted: Mounted | undefined;
 let controller: RideController | undefined;

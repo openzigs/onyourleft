@@ -46,7 +46,13 @@
 import { maskForHosted, type MaskingGuard } from '@onyourleft/analysis';
 
 import { createHostedModel } from './model.ts';
-import type { AgentMessage, ModelConnection, ToolCallRequest } from './model-turn.ts';
+import type {
+  AgentMessage,
+  ModelConnection,
+  ModelTurnRequest,
+  ToolCallRequest,
+} from './model-turn.ts';
+import { sentRequestOf, type SentRecorder } from './sent-log.ts';
 import type { OpenedHostedKey } from './source.ts';
 
 import { MASKING_ITEM_KEY, parseMaskingItem, type MaskingItemBody } from './masking-item.ts';
@@ -129,28 +135,50 @@ function maskedMessage(message: AgentMessage, guard: MaskingGuard): AgentMessage
  * `inner`, with the system prompt and every message of every request masked
  * by `guard` before it is handed on. What comes back is the model's, unmasked
  * — it is screened by the agent before a word is kept.
+ *
+ * With `record` (#1741, a write-up job's), the masked request — the object
+ * handed on, and nothing rebuilt — is recorded FIRST (`sent-log.ts`). A
+ * request that is not recorded is not sent: `aborted` when the job is no
+ * longer running, `unreachable` when the record could not be written.
  */
-export function maskedConnection(inner: ModelConnection, guard: MaskingGuard): ModelConnection {
+export function maskedConnection(
+  inner: ModelConnection,
+  guard: MaskingGuard,
+  record?: SentRecorder,
+): ModelConnection {
   return {
     ...(inner.reasoningTokens === undefined ? {} : { reasoningTokens: inner.reasoningTokens }),
-    turn: (request) =>
-      inner.turn({
+    turn: async (request) => {
+      const masked: ModelTurnRequest = {
         ...request,
         system: maskForHosted(request.system, guard),
         messages: request.messages.map((message) => maskedMessage(message, guard)),
-      }),
+      };
+      if (record !== undefined) {
+        let kept: boolean;
+        try {
+          kept = await record(sentRequestOf(masked, guard));
+        } catch {
+          return { ok: false, failure: 'unreachable' };
+        }
+        if (!kept) return { ok: false, failure: 'aborted' };
+      }
+      return inner.turn(masked);
+    },
   };
 }
 
 /**
  * The hosted model on the held key, behind `guard`'s masking: the ONLY place
  * the hosted connection is built (`hosted-seam.test.ts`). It is what
- * `source.ts` §`SourceOptions.behindMasking` is.
+ * `source.ts` §`SourceOptions.behindMasking` is. With `record`, every request
+ * is recorded before it is sent (#1741).
  */
 export function hostedBehindMasking(
   key: OpenedHostedKey,
   guard: MaskingGuard,
   fetch?: typeof globalThis.fetch,
+  record?: SentRecorder,
 ): ModelConnection {
   return maskedConnection(
     createHostedModel({
@@ -161,5 +189,6 @@ export function hostedBehindMasking(
       ...(fetch === undefined ? {} : { fetch }),
     }),
     guard,
+    record,
   );
 }

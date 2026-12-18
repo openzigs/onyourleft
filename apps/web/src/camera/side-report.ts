@@ -41,6 +41,11 @@
  * | `head` | the ear ahead of the shoulder, as a share of the torso's length | median |
  * | `saddle` | the hip ahead of the centre of the ankle's circle, as a share of the thigh's length | median of the hip, mean of the ankle |
  *
+ * ⚠️ **Five compared, three said (#3030).** `knee` and `saddle` are compared
+ * and kept in the pose summary, and the report says neither until #3027's
+ * ground truth shows their sentences fire on real changes
+ * (`side-report-wording.ts` §`HELD_OBSERVATION_KINDS`).
+ *
  * ⚠️ **Every one is along the rider, never across them** (ADR 0030 D-4). No
  * hip drop, no knee tracking, no sway: a single sagittal camera is not
  * imprecise about the frontal plane, it is wrong about it by an order of
@@ -72,6 +77,7 @@ import {
   SIDE_REPORT_UNCHANGED,
   SIDE_REPORT_UNCHANGED_IN_PART,
   SIDE_REPORT_UNREADABLE,
+  REPORTED_OBSERVATION_KINDS,
   type SideChangeDirection,
   type SideObservationKind,
 } from './side-report-wording';
@@ -300,7 +306,10 @@ export function sideSessionFrom(
     noRider: looked.noRider,
     unreadable: looked.unreadable,
   };
-  const observations = compared.flatMap(({ kind, change }) => {
+  // #3030: the held kinds are compared and kept in the summary above, and
+  // said by nothing below — `side-report-wording.ts` §`HELD_OBSERVATION_KINDS`.
+  const reported = compared.filter(({ kind }) => REPORTED_OBSERVATION_KINDS.includes(kind));
+  const observations = reported.flatMap(({ kind, change }) => {
     if (change === undefined || Math.abs(change) < OBSERVATION_THRESHOLDS[kind]) {
       return [];
     }
@@ -313,8 +322,9 @@ export function sideSessionFrom(
   // the sentence says so rather than reading as though all five were (ADR
   // 0030 R2: a comparison names its conditions; #561's review). A list of
   // observations says it too, once, so a kind absent from the list is not
-  // read as a kind that did not change (#564).
-  const allCompared = compared.every(({ change }) => change !== undefined);
+  // read as a kind that did not change (#564). Every kind the report SAYS
+  // (#3030): a held kind is never in the list, so it is not one of its parts.
+  const allCompared = reported.every(({ change }) => change !== undefined);
   if (observations.length > 0) {
     return {
       report: {

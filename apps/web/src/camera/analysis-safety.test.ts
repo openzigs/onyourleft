@@ -205,6 +205,10 @@ const IMPORTERS: Readonly<
   [join('camera', 'side-link-code.ts')]: 'reuses the address rule',
   [join('views', 'CameraView.tsx')]: 'holds an answer',
   'main.tsx': 'builds the port',
+  // #4147: the ports only a lazily loaded view reads, built after the first
+  // paint. It names the rider's-computer port's type to take it from
+  // `main.tsx` and hand it to the side camera's analyser, and holds no answer.
+  'late-ports.ts': 'builds the port',
   // #518's hosted model on a key kept on the device held answers here from
   // #518 to #1103 (`hosted-port.ts`, `hosted-transport.ts`,
   // `useHostedCheck.ts`, `hosted-model.ts`). #1103 removed all four.

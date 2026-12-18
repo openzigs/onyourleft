@@ -217,8 +217,8 @@ describe('Find your threshold — #3683', () => {
     // cool-down is ten minutes longer: both headings follow, with no number typed.
     const [warmUp] = RAMP_TEST.template.warmUp;
     const [coolDown] = THRESHOLD_TEMPLATES['twenty-minute'].coolDown;
-    if (warmUp === undefined || coolDown?.kind !== 'ramp') {
-      throw new Error('no warm-up, or the cool-down is not a ramp');
+    if (warmUp === undefined || coolDown?.kind !== 'free-ride') {
+      throw new Error('no warm-up, or the cool-down is not a free ride');
     }
     const templates = {
       ramp: { ...RAMP_TEST.template, warmUp: [{ ...warmUp, seconds: seconds(600) }] },
@@ -420,6 +420,19 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     await activateWithKeyboard(ride as HTMLButtonElement);
     await settle();
     expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(230);
+  });
+
+  it('with a stored threshold above the maximum: a starting point, never the stored number', async () => {
+    // Saved before the maximum existed. A ramp ridden against 2000 W would
+    // start its warm-up at 900 W; it is ridden as for a rider with none.
+    const { stub } = await follow(athlete(2000));
+    expect(globalThis.location.hash).toContain('from=160');
+    const ride = rideTest();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(160);
+    expect(stub.calls.startWorkoutWith[0]?.choices).toMatchObject({ against: 'starting-point' });
   });
 
   it('takes the starting point from the rider’s rides first, under the ceiling', async () => {

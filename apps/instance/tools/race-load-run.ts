@@ -144,6 +144,12 @@ export interface RaceLoadOptions {
   /** The instance's origin: `https://rides.example.org`, or `http://127.0.0.1:8787`. */
   readonly url: string;
   readonly roomId: string;
+  /**
+   * The room's kind (#792): a `race` is started once every rider is seated
+   * and ends at the line; a `ride` starts itself at the first join, has no
+   * start to ask for and no line, and ends at the time limit. Default `race`.
+   */
+  readonly kind?: 'race' | 'ride';
   readonly keys: readonly RiderKey[];
   /** Display names are `<namePrefix> 1`, `<namePrefix> 2`, …: what a new account is called. */
   readonly namePrefix: string;
@@ -163,7 +169,7 @@ export interface RaceLoadReport {
   readonly riders: number;
   /** Seconds from the first sign-in to the last rider seated. */
   readonly seatingSeconds: number;
-  /** Seconds from the start request to the end of the run. */
+  /** Seconds from the start request (for a ride, the last rider seated) to the end of the run. */
   readonly raceSeconds: number;
   /** Whether the room said the race is over before the time limit. */
   readonly raceOver: boolean;
@@ -320,9 +326,14 @@ export async function raceLoad(options: RaceLoadOptions): Promise<RaceLoadReport
           seated.add(rider);
           if (seated.size === count && seatedAt === undefined) {
             seatedAt = now;
-            void startRace(devices[0]).catch((error: unknown) =>
-              abort(error instanceof Error ? error.message : 'the start failed'),
-            );
+            // A group ride starts itself at the first join: there is no start to ask for.
+            if ((options.kind ?? 'race') === 'race') {
+              void startRace(devices[0]).catch((error: unknown) =>
+                abort(error instanceof Error ? error.message : 'the start failed'),
+              );
+            } else {
+              startRequestedAt = now;
+            }
           }
         }
         if (message.type === 'frame') arrivals[rider]?.push({ tick: message.tick, atMs: now });

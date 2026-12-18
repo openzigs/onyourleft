@@ -27,8 +27,9 @@
 #                                (default: one.one.one.one)
 #   OYL_VPS_MAIL_DOMAIN          the instance's sending subdomain (#3735), or
 #                                `none` when it sends no mail; unset is a FAIL
-#   OYL_VPS_NO_MAIL_NAMES        other names that send no mail, comma-separated
-#                                (optional): each must say v=spf1 -all
+#   OYL_VPS_NO_MAIL_NAMES        other names that send no mail, comma-separated,
+#                                each of which must say v=spf1 -all, or `none`
+#                                when there are none; unset is a FAIL
 # Run it from a network with IPv6: a TCP scan from one without finds every
 # IPv6 port closed and cannot tell that from a firewall. So before the IPv6
 # scan it connects to the validating resolver's name over IPv6 (port 443), and
@@ -193,6 +194,24 @@ dmarc_tag() {
     | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p" | head -n 1
 }
 
+# dmarc_doubled: true when the DMARC record on stdin writes any tag twice
+# (#3981). dmarc_tag reads the first, and a receiver may read another.
+dmarc_doubled() {
+  local doubled
+  doubled="$(tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -n 's/^[[:space:]]*\([a-z0-9_]*\)[[:space:]]*=.*/\1/p' | sort | uniq -d)"
+  [ -n "${doubled}" ]
+}
+
+# dmarc_has_tag <tag>: true when the DMARC record on stdin writes the tag at
+# all, its value readable or not (#3981): dmarc_tag prints nothing for both a
+# tag left out and one whose value it cannot read.
+dmarc_has_tag() {
+  local found
+  found="$(tr ';' '\n' | tr '[:upper:]' '[:lower:]' | sed -n "s/^[[:space:]]*$1[[:space:]]*=.*/x/p")"
+  [ -n "${found}" ]
+}
+
 # dmarc_records <name>: the DMARC records published for the name, one per line.
 dmarc_records() {
   txt_records "_dmarc.$1" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)'
@@ -200,6 +219,12 @@ dmarc_records() {
 
 # org_domain <host>: the host's organisational domain as dmarc_held_back's
 # climb ends on it, its last two labels (the public suffix list is not read).
+# Under a two-label public suffix (box.example.co.uk) that is the suffix
+# (co.uk), and the line that reads it reads the suffix's DMARC record in the
+# domain's place: it FAILs if the suffix publishes none, and if the suffix
+# publishes one of its own (some do), it PASSes or FAILs on that record
+# whatever the domain's says (#3981). docs/self-hosting/vps.md 4.1 says to
+# read the domain's record by hand under such a suffix.
 org_domain() {
   local name="$1"
   while :; do
@@ -254,16 +279,34 @@ dmarc_subdomains_rejected() {
 # of it) with adkim=s, the DKIM signature the mail subdomain's own, and aspf
 # relaxed: a provider's bounce domain is a name below the mail subdomain,
 # which aligns only relaxed. A missing adkim= or aspf= is r (RFC 7489 6.3), so
-# adkim= must be written and aspf= may be left out. Prints the reason for a
-# FAIL and never a record or the name.
+# adkim= must be written and aspf= may be left out. Its sp= holds mail back
+# too, or is left out; one written with no readable value is refused as
+# sp=bogus is (#3981). Under RFC 7489 the domain's sp= covers the names below
+# the mail subdomain; a receiver that walks up the tree (DMARCbis) reads this
+# record's sp=, or its p=, for them. A tag written twice is refused: which one
+# a receiver reads is not known. Prints the reason for a FAIL and never a
+# record or the name.
 dmarc_mail_aligned() {
-  local record
+  local record sp
   record="$(dmarc_one "$1" 'the mail subdomain')" || {
     printf '%s' "${record}"
     return 1
   }
+  if dmarc_doubled <<< "${record}"; then
+    printf "the mail subdomain's DMARC record writes a tag twice"
+    return 1
+  fi
   case "$(dmarc_tag p <<< "${record}")" in reject | quarantine) ;; *)
     printf "the mail subdomain's DMARC p= is not reject or quarantine"
+    return 1
+    ;;
+  esac
+  sp="$(dmarc_tag sp <<< "${record}")"
+  if [ -z "${sp}" ] && dmarc_has_tag sp <<< "${record}"; then
+    sp=unreadable
+  fi
+  case "${sp}" in '' | reject | quarantine) ;; *)
+    printf "the mail subdomain's DMARC sp= is not reject or quarantine"
     return 1
     ;;
   esac
@@ -353,10 +396,12 @@ cloudflare_ranges() {
 # (OYL_VPS_MAIL_DOMAIN) aligns DKIM strictly and SPF relaxed, a line that
 # FAILs while the variable is unset and is left out with it `none`, for an
 # instance that sends no mail; and every name in OYL_VPS_NO_MAIL_NAMES has
-# the one SPF record v=spf1 -all, a line printed only when it names any. No
-# line names a name: a FAIL gives a name's place in the list.
+# the one SPF record v=spf1 -all, a line that FAILs while the variable is
+# unset and is left out with it `none` (#3981). Each name must pass
+# valid_name before dig is given it. No line names a name: a FAIL gives a
+# name's place in the list.
 check_mail_dns() {
-  local why mail="${OYL_VPS_MAIL_DOMAIN:-}" names name n=0 bad=0
+  local why mail="${OYL_VPS_MAIL_DOMAIN:-}" names name n=0 bad=0 invalid=0 list=()
   local sp_line="outside: the domain's DMARC rejects mail forged from the names below it (sp=reject)"
   local mail_line="outside: the mail subdomain's DMARC holds mail back with adkim=s and aspf=r"
   local spf_line="outside: SPF says each other name that sends no mail sends none (v=spf1 -all)"
@@ -370,7 +415,9 @@ check_mail_dns() {
   if [ -z "${mail}" ]; then
     vps_fail "${mail_line}" "OYL_VPS_MAIL_DOMAIN is not set (none for an instance that sends no mail)"
   elif [ "${mail}" != none ]; then
-    if why="$(dmarc_mail_aligned "${mail}")"; then
+    if ! valid_name "${mail}"; then
+      vps_fail "${mail_line}" "OYL_VPS_MAIL_DOMAIN is not a name: letters, digits, dots and hyphens, not starting with - . + or @"
+    elif why="$(dmarc_mail_aligned "${mail}")"; then
       vps_pass "${mail_line}"
     else
       vps_fail "${mail_line}" "${why}"
@@ -378,13 +425,30 @@ check_mail_dns() {
   fi
 
   names="${OYL_VPS_NO_MAIL_NAMES:-}"
-  [ -n "${names}" ] || return 0
-  for name in ${names//,/ }; do
+  if [ -z "${names}" ]; then
+    vps_fail "${spf_line}" "OYL_VPS_NO_MAIL_NAMES is not set (none when no other name sends no mail)"
+    return 0
+  fi
+  [ "${names}" != none ] || return 0
+  # Split on commas and spaces by read, not by an unquoted expansion, which
+  # would also expand a `*` among them into the files here. read stops at the
+  # first newline, so newlines, tabs and carriage returns are commas first: a
+  # list written one name per line is read to its last name (#3981).
+  names="${names//[$'\n\t\r']/,}"
+  IFS=', ' read -r -a list <<< "${names}"
+  for name in ${list[@]+"${list[@]}"}; do
+    [ -n "${name}" ] || continue
     n=$((n + 1))
-    if [ "${bad}" -eq 0 ] && ! spf_sends_none "${name}"; then bad="${n}"; fi
+    if ! valid_name "${name}"; then
+      [ "${invalid}" -ne 0 ] || invalid="${n}"
+    elif [ "${bad}" -eq 0 ] && ! spf_sends_none "${name}"; then
+      bad="${n}"
+    fi
   done
   if [ "${n}" -eq 0 ]; then
     vps_fail "${spf_line}" "OYL_VPS_NO_MAIL_NAMES names no name"
+  elif [ "${invalid}" -ne 0 ]; then
+    vps_fail "${spf_line}" "name ${invalid} of OYL_VPS_NO_MAIL_NAMES is not a name: letters, digits, dots and hyphens, not starting with - . + or @"
   elif [ "${bad}" -ne 0 ]; then
     vps_fail "${spf_line}" "name ${bad} of OYL_VPS_NO_MAIL_NAMES has an SPF record missing, doubled, or letting a server send"
   else
@@ -1092,8 +1156,10 @@ holds_secret_of() {
 }
 
 check_stack_environment() {
-  local source id env line name value file found=0
-  source="$(secrets_source)"
+  local sources source id env line name value file found=0
+  # The instance's secrets and Alloy's (#3856): the remote-write token is in
+  # Alloy's folder alone.
+  sources="$(secrets_source; alloy_secrets_source)"
   for id in $(docker ps -aq 2> /dev/null); do
     env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
     while IFS= read -r line; do
@@ -1104,12 +1170,13 @@ check_stack_environment() {
       grep -qE "${SECRET_NAME}" <<< "${name}" && found=$((found + 1))
     done <<< "${env}"
     # And no secret file's content, under any name.
-    if [ -n "${source}" ]; then
+    while IFS= read -r source; do
+      [ -n "${source}" ] || continue
       while IFS= read -r file; do
         [ -n "${file}" ] || continue
         holds_secret_of "${file}" "${env}" && found=$((found + 1))
       done < <(find "${R}${source}" -type f 2> /dev/null)
-    fi
+    done <<< "${sources}"
   done
   if [ "${found}" -eq 0 ]; then
     vps_pass "inside: no container's environment holds a secret value"
@@ -1260,17 +1327,24 @@ check_alerting_timers() {
   fi
 }
 
+# alloy_secrets_source: the host folder alloy mounts at ALLOY_SECRETS_TARGET.
+alloy_secrets_source() {
+  local id service rest
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = alloy ] || continue
+    docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
+      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1
+    return 0
+  done
+}
+
 # Alloy's secrets (compose.yaml): a folder of uid 473 with 0400 files, mounted
 # on alloy alone, holding the instance's own metrics token (else every scrape
 # is refused and the instance looks down).
 check_alloy_secrets() {
-  local id service rest source="" instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
-  for id in $(stack_ids); do
-    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
-    [ "${service}" = alloy ] || continue
-    source="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
-      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1)"
-  done
+  local id source instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
+  source="$(alloy_secrets_source)"
   if [ -z "${source}" ] || [ ! -d "${R}${source}" ]; then
     vps_fail "${name}" "alloy or its secrets mount not found"
     return
@@ -1342,7 +1416,7 @@ check_restic_snapshot() {
   if [ "${newest}" -eq 0 ]; then
     vps_fail "${name}" "the repository holds no complete snapshot of this host"
     return
-  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le -300 ]; then
+  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le "-${VPS_CLOCK_SKEW_SECONDS}" ]; then
     vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
     return
   fi
@@ -1355,7 +1429,7 @@ check_restic_snapshot() {
   age=$(($(date +%s) - taken))
   if [ "${taken}" -eq 0 ]; then
     vps_fail "${name}" "no local snapshot in OYL_BACKUP_DIR (.env); see docker compose ps backup"
-  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt "-${VPS_CLOCK_SKEW_SECONDS}" ]; then
     vps_pass "${name}"
   else
     vps_fail "${name}" "the newest local snapshot is old: the backup service has stopped (docker compose ps backup)"

@@ -97,7 +97,7 @@ import { retainedFrame } from './frame-testing';
 import { scatterSeed } from './scatter';
 import { siteAt, siteSpacing, type Site } from './settlements';
 import { streetsAt } from './streets';
-import { corridorOrigin } from './terrain';
+import { corridorOrigin, drawnRoadFrame } from './terrain';
 import { sceneFrame } from './scene';
 import { REALISTIC_HORIZON_HAZE_SHARE } from './realistic-light';
 import { seasonOn, type Season } from './season';
@@ -5511,6 +5511,85 @@ describe('the road signs, drawn by a view on the loaded world — #3279', () => 
       expect(renderer.roadSignMeshOf(realistic)?.visible).toBe(false);
       stylised.render(frame);
       expect(renderer.roadSignMeshOf(stylised)?.visible ?? false).toBe(false);
+    } finally {
+      stylised.destroy();
+      realistic.destroy();
+    }
+  });
+});
+
+describe('the traffic lights, drawn by a view on the loaded world — #4365', () => {
+  /** The world loaded once, in a hook, for #1688's reason (see the feet on the pedals). */
+  let renderer: Renderer;
+  beforeAll(async () => {
+    const undoing = served();
+    try {
+      renderer = await loadedOn(TABLET);
+    } finally {
+      for (const each of undoing.reverse()) each();
+    }
+  });
+
+  it('draws the frame’s lights in the realistic world on a rung with the scenery, and none on a rung without it or in the stylised', async () => {
+    const route = northRoute(3_000, () => 10);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    const at = drawnRoadFrame(route, origin, 1_000);
+    if (at === undefined) throw new Error('no road');
+    const worldCorridor = {
+      routeId: 'traffic-lights-view',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -3_000, maxX: 3_000, minZ: -3_000, maxZ: 3_500 }],
+      landUse: [],
+      buildings: [],
+      paths: [],
+      streets: [],
+      signals: [{ kind: 'traffic_signals' as const, x: at.x, z: at.z }],
+    };
+    // Built by the same module graph as the renderer `loadedOn` imported fresh.
+    const scene = await import('./scene');
+    const framed = (distance: number): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+        worldCorridor,
+      });
+    const top = REALISTIC_LADDER[0];
+    const shed = REALISTIC_LADDER[2];
+    if (top === undefined || shed === undefined) throw new Error('no realistic rung');
+    expect(top.scenery.signalPosts).toBe(true);
+    expect(shed.scenery.signalPosts).toBe(false);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const realistic = renderer.threeGameRenderer.create(blindCanvas(), top);
+    const stylised = renderer.threeGameRenderer.create(blindCanvas(), qualitySettings(0));
+    try {
+      const frame = retainedFrame(framed(930));
+      const lights = frame.signalPosts ?? [];
+      expect(lights).toHaveLength(1);
+      realistic.render(frame);
+      const mesh = renderer.signalPostMeshOf(realistic);
+      expect(mesh?.visible).toBe(true);
+      expect(mesh?.count).toBe(1);
+      const m = mesh?.instanceMatrix.array ?? [];
+      const light = lights[0];
+      expect([m[12], m[13], m[14]]).toEqual([
+        Math.fround(light?.x ?? Number.NaN),
+        Math.fround(light?.y ?? Number.NaN),
+        Math.fround(light?.z ?? Number.NaN),
+      ]);
+      // Far up the road, none in reach: the mesh is hidden.
+      realistic.render(framed(2_800));
+      expect(renderer.signalPostMeshOf(realistic)?.visible).toBe(false);
+      // The rung that sheds the optional scenery sheds the lights too.
+      realistic.setQuality(shed);
+      realistic.render(frame);
+      expect(renderer.signalPostMeshOf(realistic)?.visible).toBe(false);
+      stylised.render(frame);
+      expect(renderer.signalPostMeshOf(stylised)?.visible ?? false).toBe(false);
     } finally {
       stylised.destroy();
       realistic.destroy();

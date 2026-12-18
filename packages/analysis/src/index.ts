@@ -38,6 +38,7 @@ export {
   fenceData,
   HISTORY_FENCE_BEGIN,
   HISTORY_FENCE_END,
+  SIDE_CAMERA_FIGURES_LEAD,
   type AgentTemplate,
 } from './template/agent-v1';
 export { AGENT_V2_TEMPERATURE, ANALYSIS_AGENT_TEMPLATE_V2 } from './template/agent-v2';

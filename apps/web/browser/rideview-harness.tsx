@@ -77,6 +77,7 @@ import {
   RAMP_TEST,
   seconds,
   tailorWorkout,
+  TEST_OVER_REASON,
   thresholdShare,
   TWENTY_MINUTE_TEST,
   unixSeconds,
@@ -979,6 +980,9 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'ramp-test') {
     return { ...riding, workout: rampTestWorkout() };
   }
+  if (WORKOUT_STATE === 'ramp-cool-down') {
+    return { ...riding, workout: rampCoolDownWorkout() };
+  }
   if (WORKOUT_STATE === 'twenty-test' || WORKOUT_STATE === 'twenty-test-cue') {
     return { ...riding, workout: twentyTestWorkout(WORKOUT_STATE === 'twenty-test-cue') };
   }
@@ -1029,6 +1033,24 @@ function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
     thresholdWatts: 237,
     test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
     trace: graphTrace(199),
+  };
+}
+
+/**
+ * `rideview.html?workout=ramp-cool-down` — Owner decision D1 (#3833): the
+ * ramp's cool-down after *Stop the test* on step 10, the one state that puts
+ * *Finish and save ride* and the panel's *Discard ride* on the screen. Its
+ * *More* is opened once the page is up, so *Keep riding without the workout*
+ * is on it too (`ride-targets.browser.spec.ts` finds every listed control).
+ */
+function rampCoolDownWorkout(): NonNullable<RideSnapshot['workout']> {
+  const ramp = rampTestWorkout();
+  return {
+    ...ramp,
+    elapsedSeconds: 480 + 9 * 60 + 30,
+    holdingWatts: undefined,
+    nowRiding: 'Cool-down, at your own pace',
+    test: { kind: 'ramp', stage: 'cool-down', endedBy: 'done', over: TEST_OVER_REASON },
   };
 }
 
@@ -2030,7 +2052,7 @@ function restoreAsShipped(): void {
   const notice = easedElement();
   const section = notice?.closest('section');
   const end = [...(section?.querySelectorAll('button') ?? [])].find(
-    (each) => textOf(each) === 'End workout',
+    (each) => textOf(each) === 'End workout and save',
   );
   const glyph = notice?.querySelector('.oyl-status__glyph')?.cloneNode(true);
   const label = notice?.querySelector('.oyl-status__label')?.cloneNode(true);
@@ -2148,6 +2170,15 @@ async function run(): Promise<void> {
     await until('the sensor banner', () => document.querySelector('[data-oyl-sensor-banner]'));
   } else if (RIDE_STATE === 'saved') {
     await until('the result card', () => document.querySelector('[data-oyl-result-card]'));
+  } else if (RIDE_STATE === 'idle' && STARTING_POINT !== null) {
+    // D4, #3836: idle with a test in the address, the ready-to-ride card's
+    // *Start* is the screen's one primary, and *Start recording* is under
+    // *More options*, not drawn until that is opened.
+    await until('the ready-to-ride card’s Start', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Start',
+      ),
+    );
   } else if (RIDE_STATE === 'idle' || RIDE_STATE === 'armed') {
     const awaited = RIDE_STATE === 'idle' ? 'Start recording' : 'Keep riding';
     await until(awaited, () =>
@@ -2169,10 +2200,24 @@ async function run(): Promise<void> {
         (each) => textOf(each) === 'Keep the plan',
       ),
     );
+  } else if (WORKOUT_STATE === 'ramp-cool-down') {
+    await until('Finish and save ride', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Finish and save ride',
+      ),
+    );
+    const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+    if (more === null) throw new Error('rideview harness: the cool-down has no More');
+    more.open = true;
+    await until('Keep riding without the workout', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Keep riding without the workout',
+      ),
+    );
   } else if (REPLAN_STATE !== undefined) {
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === 'End workout',
+        (each) => textOf(each) === 'End workout and save',
       ),
     );
   } else if (
@@ -2189,7 +2234,7 @@ async function run(): Promise<void> {
       WORKOUT_STATE === 'twenty-test' ||
       WORKOUT_STATE === 'twenty-test-cue'
         ? 'Stop the test'
-        : 'End workout';
+        : 'End workout and save';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
         (each) => textOf(each) === ends,

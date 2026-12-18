@@ -129,7 +129,9 @@ describe('the realistic files and the pipeline that makes them', () => {
         output.recipe.how === 'signs' ||
         output.recipe.how === 'wordmark' ||
         // #1283: a generated tree's input is its numbers, held below.
-        output.recipe.how === 'generated'
+        output.recipe.how === 'generated' ||
+        // #4387: a modelled file's input is its script, held below.
+        output.recipe.how === 'modelled'
       ) {
         continue;
       }

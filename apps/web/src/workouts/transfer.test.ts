@@ -117,6 +117,16 @@ describe('what a rider is told when the file will not do', () => {
     );
   });
 
+  it('refuses a block whose kind is a deeply nested list, rather than throwing — #4284', () => {
+    // Before #4284, `String(kind)` overflowed the stack and the RangeError was
+    // rethrown here, out of the import screen.
+    const depth = 400_000;
+    const hostile = `{"onYourLeftWorkout":1,"name":"x","blocks":[{"kind":${'['.repeat(depth)}${']'.repeat(depth)}}]}`;
+    const refusal = refusalFor(hostile);
+    expect(refusal.code).toBe('unknown-block');
+    expect(refusal.message.length).toBeLessThan(200);
+  });
+
   it('refuses a target that would ask a trainer for 88 times threshold', () => {
     const hostile = JSON.stringify({
       onYourLeftWorkout: 1,

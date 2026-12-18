@@ -4145,7 +4145,10 @@ interface SceneryCyclistsMeasurement {
   readonly leastLevelGapInLane: number;
   /** The most a drawn body stood off its own drawn bicycle, metres: nought when each body sits on its bicycle. */
   readonly bodyOffBicycle: number;
-  /** Cyclists drawn on the same frames in a lap race, beside the pacer, and with the people switched off. */
+  /**
+   * Cyclists drawn on the same frames in a lap race, a Delivery round, and
+   * with the people switched off. #4363: not beside the pacer, which has them.
+   */
   readonly drawnInRaceModes: number;
   readonly drawnPeopleOff: number;
   /**
@@ -4324,7 +4327,7 @@ function sceneryCyclistsProbe(
       true,
     );
     drawnInRaceModes += count(builtSceneFrame(inputAt(along, { raceBots: [] })));
-    drawnInRaceModes += count(builtSceneFrame(inputAt(along, { botDistance: along + 5 })));
+    drawnInRaceModes += count(builtSceneFrame(inputAt(along, { steeredLateral: 0 })));
     // Built again: a frame's ground is reused by the next frame built.
     const again = builtSceneFrame(inputAt(along));
     peopleShownOf(view, false);

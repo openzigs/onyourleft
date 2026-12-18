@@ -587,6 +587,114 @@ else
   bad "backup: the read-back is made in the folder rm ran in, not through a path that now leads elsewhere"
 fi
 
+# The guard asks the kernel where the shell is (#4148). Bash's builtin
+# `pwd -P` resolves the path `cd` stored, not the folder the shell is in, so
+# pre-deploy/ swapped for a symlink and back between `cd -P` and `pwd -P`
+# passes it while the shell sits in the symlink's target. That race is inside
+# `cd` itself and no test can time it, so run_cd_moves gives restic.sh a `cd`,
+# imported from the environment, that leaves the same state every time: after
+# the Nth cd into pre-deploy/ (N in ${F}/cd-moves), the folder the shell is
+# in is moved aside to pre-deploy.moved/ and a folder put at the old path, a
+# copy of it ("copy") or an empty one ("empty"). The stored path then names
+# the new folder and the kernel the moved one, as the race leaves them. A
+# third word "newline" moves it aside to pre-deploy and a newline instead
+# (#4258), the sibling whose name `$(...)` would cut back to pre-deploy.
+run_cd_moves() {
+  local real_path="${PATH}"
+  out="$(
+    # shellcheck disable=SC2329 # invoked by restic.sh, which imports it
+    cd() {
+      builtin cd "$@" || return
+      local target n how to moved="${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      for target; do :; done
+      [ "${target##*/}" = pre-deploy ] && [ -e "${OYL_FAKE_FIX:-}/cd-moves" ] || return 0
+      read -r n how to < "${OYL_FAKE_FIX}/cd-moves"
+      if [ "${n}" -gt 1 ]; then
+        printf '%s %s %s\n' $((n - 1)) "${how}" "${to}" > "${OYL_FAKE_FIX}/cd-moves"
+        return 0
+      fi
+      command rm -f "${OYL_FAKE_FIX}/cd-moves"
+      [ "${to}" = newline ] && moved="${OYL_FAKE_BACKUPS}/pre-deploy"$'\n'
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${moved}"
+      if [ "${how}" = copy ]; then
+        cp -R "${moved}" "${OYL_FAKE_BACKUPS}/pre-deploy"
+      else
+        mkdir "${OYL_FAKE_BACKUPS}/pre-deploy"
+      fi
+    }
+    # Exported, so it is every bash child's `cd` in the run, not only restic.sh's.
+    export -f cd
+    OYL_FAKE_PATH="${real_path}" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_FAKE_BACKUPS="${B}" \
+      OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> /dev/null
+  )"
+  code=$?
+}
+
+# The rm's guard: the shell moved out of pre-deploy/ after its cd, so rm is
+# skipped and nothing is removed anywhere. With the builtin, rm ran in the
+# moved folder and the read-back there said PASS, while the folder at the
+# path kept every one.
+pre_deploy_case
+printf '2 copy\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved out of pre-deploy/ before rm is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy/${P_MONTHS}" ] &&
+  [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the rm's guard asks the kernel where the shell is, not the path cd stored"
+else
+  bad "backup: the rm's guard asks the kernel where the shell is, not the path cd stored"
+fi
+# The listing's guard: the shell moved out of pre-deploy/ before find, so
+# nothing is listed. With the builtin, find listed the moved folder and its
+# names were then looked up in the empty one.
+pre_deploy_case
+printf '1 empty\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved out of pre-deploy/ before find is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken 21 days ago or more may still be there' <<< "${out}" &&
+  ! grep -q 'could not be dated' <<< "${out}" && ! grep -q '^PASS pre-deploy' <<< "${out}" &&
+  [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the listing's guard asks the kernel where the shell is, not the path cd stored"
+else
+  bad "backup: the listing's guard asks the kernel where the shell is, not the path cd stored"
+fi
+
+# Both guards keep the trailing newline (#4258). The shell is moved into a
+# sibling named pre-deploy and a newline: `$(/bin/pwd -P)` alone drops that
+# newline and compares equal, so rm ran there and its read-back said PASS,
+# and find listed it and its names were looked up in the empty pre-deploy/.
+pre_deploy_case
+printf '2 copy newline\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved to pre-deploy and a newline before rm is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy/${P_MONTHS}" ] &&
+  [ -d "${B}/pre-deploy"$'\n'"/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the rm's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+else
+  bad "backup: the rm's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+fi
+pre_deploy_case
+printf '1 empty newline\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved to pre-deploy and a newline before find is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken 21 days ago or more may still be there' <<< "${out}" &&
+  ! grep -q 'could not be dated' <<< "${out}" && ! grep -q '^PASS pre-deploy' <<< "${out}" &&
+  [ -d "${B}/pre-deploy"$'\n'"/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the listing's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+else
+  bad "backup: the listing's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+fi
+
 # A snapshot that cannot be removed: read back, not taken from rm's word.
 if [ "$(id -u)" != 0 ]; then
   pre_deploy_case

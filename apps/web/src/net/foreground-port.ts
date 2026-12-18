@@ -8,7 +8,7 @@
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` holds each method here
  * to a production caller (WIRE003), which is `room-port.ts` §`roomPortOver`,
  * and the one production implementation, {@link documentForegroundPort}, to
- * `main.tsx` (WIRE001, WIRE002). Nothing under `net/` imports a native plugin:
+ * `late-ports.ts` (WIRE001, WIRE002). Nothing under `net/` imports a native plugin:
  * the app's state arrives through this seam.
  *
  * ## What the shell's resume is, here
@@ -48,7 +48,7 @@ export interface ForegroundTargets {
 /**
  * The production {@link ForegroundPort}, over the page's `visibilitychange`
  * (a return is the change TO visible, never the change away) and `online`.
- * `main.tsx` builds it, and nothing else in the client.
+ * `late-ports.ts` builds it, and nothing else in the client.
  */
 export function documentForegroundPort(targets: ForegroundTargets): ForegroundPort {
   const page = targets.document;

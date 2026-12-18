@@ -81,6 +81,7 @@ import type {
   RecordingSessionId,
   RideFacts,
   RoomRaceFact,
+  RouteId,
   StreamChannelValue,
 } from '@onyourleft/store';
 
@@ -194,6 +195,14 @@ export interface RideToSaveInput {
    * which keeps the ride off every segment.
    */
   readonly openWorld?: boolean | undefined;
+  /**
+   * The route this ride was ridden on in the game — #4351, ADR 0112 D-8.2: a
+   * saved route's id, or a built-in circuit's, level's or preset's
+   * (`@onyourleft/store` §`ridableRouteId`). Saved as `ActivityRecord.routeId`,
+   * where `listRouteAttempts` finds it. Absent for a ride on no route, and for
+   * one recovered after a crash.
+   */
+  readonly routeId?: RouteId | undefined;
 }
 
 /**
@@ -240,6 +249,8 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
     movingTime: input.movingTime,
     distance: rideDistance(series),
     hasPosition: series.channels.latitude !== undefined,
+    // #4351: the route the game rode, where the rider's attempts are found.
+    ...(input.routeId === undefined ? {} : { routeId: input.routeId }),
     ...(average === undefined ? {} : { averagePower: average }),
     // #2433: worked out once, here, while the samples are in hand — and frozen,
     // so a later change of weight or age in Settings does not rewrite it. No

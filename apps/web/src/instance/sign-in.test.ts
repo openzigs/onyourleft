@@ -27,6 +27,7 @@ import {
   linkThisDevice,
   PIN_DIFFERS,
   readInstanceAccount,
+  renewSession,
   signInToInstance,
   writeInstanceAccount,
   type InstanceAccountStorage,
@@ -405,5 +406,72 @@ describe('stored key trust from before #1216 keeps each key’s newest re-signin
         }),
       )?.keyTrust,
     ).toBeUndefined();
+  });
+});
+
+describe('renewing a lapsed sign-in (#4514)', () => {
+  /** A device that holds an account at {@link ORIGIN} as `athlete-1`, and an instance answering `answer`. */
+  function renewal(answer: { readonly status: number; readonly body: unknown }) {
+    const log: string[] = [];
+    const storage = deviceStorage();
+    writeInstanceAccount(storage, { origin: ORIGIN, instanceAthleteId: 'athlete-1' });
+    const transport: InstanceTransport = {
+      post: (path) => {
+        log.push(`post ${path}`);
+        return Promise.resolve({
+          status: 200,
+          body: { nonce: 'n'.repeat(43), expiresAt: NOW + 60 },
+        });
+      },
+    };
+    const sealed: InstanceTransport = {
+      post: (path, body) => {
+        log.push(`sealed ${path} ${JSON.stringify(Object.keys(body).sort())}`);
+        return Promise.resolve(answer);
+      },
+    };
+    const held = dependencies(harness(), transport, storage, log);
+    // A device that signed in before has its local athlete: a renewal makes none.
+    const run = async () => {
+      await held.ensureLocalAthlete();
+      log.length = 0;
+      return renewSession({ ...held, sealed });
+    };
+    return { log, run };
+  }
+
+  it('answers the new token and its expiry, sent with the statement and `renew` alone', async () => {
+    const { log, run } = renewal({
+      status: 200,
+      body: { sessionToken: 't'.repeat(43), athleteId: 'athlete-1', expiresAt: NOW + 30 * 86_400 },
+    });
+    expect(await run()).toEqual({ sessionToken: 't'.repeat(43), expiresAt: NOW + 30 * 86_400 });
+    expect(log).toEqual([
+      'signingKey',
+      'post /v1/auth/challenge',
+      `sealed /v1/auth/session ${JSON.stringify([
+        'instanceOrigin',
+        'issuedAt',
+        'nonce',
+        'publicKey',
+        'purpose',
+        'renew',
+        'signature',
+      ])}`,
+    ]);
+  });
+
+  it('refuses a session for another athlete: an instance that registered the key anew', async () => {
+    const { run } = renewal({
+      status: 200,
+      body: { sessionToken: 't'.repeat(43), athleteId: 'athlete-2', registered: true },
+    });
+    await expect(run()).rejects.toMatchObject({ code: 'unauthenticated' });
+  });
+
+  it('passes the instance’s refusal on as its code', async () => {
+    const { run } = renewal({ status: 403, body: { error: { code: 'key_revoked' } } });
+    await expect(run()).rejects.toBeInstanceOf(InstanceSignInError);
+    await expect(run()).rejects.toMatchObject({ code: 'key_revoked' });
   });
 });

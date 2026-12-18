@@ -16,9 +16,10 @@
  * file (`scenery-cyclists.test.ts` holds the importers to the drawing's own),
  * and they are not riders of the frame: they are not in `SceneFrame.markers`,
  * so nothing that reads the riders — the solo draft, the name tags, the
- * stylised belt — ever sees one. `scene.ts` places them only on a free ride or a
- * workout: never in a lap race, a room, a Delivery round, or beside the pacer
- * or a ghost, where another rider on the road means something.
+ * stylised belt — ever sees one. `scene.ts` places them only on a free ride, a
+ * workout or beside the pacer, and in a group ride only the oncoming ones
+ * (#4363): never in a lap race, a room, a Delivery round, or beside a ghost,
+ * where another rider on the road means something.
  *
  * ## Encounters, and where each one is
  *
@@ -50,8 +51,9 @@
  * ({@link LANES}): a slower one near the kerb, so the rider — who holds the
  * right-hand lane 1.75 m out on a straight (`racing-line.ts`) — passes it on
  * its left, and a faster one nearer the centre, passing the rider on theirs,
- * as a rider overtakes. Where the rider — or another
- * cyclist already placed — is within a bicycle's length of them along the road,
+ * as a rider overtakes. Where the rider — or the pacer or a group's bot
+ * (#4363), or another cyclist already placed — is within a bicycle's length
+ * of them along the road,
  * they move across ({@link clearLateral}) to the nearest place at least
  * {@link CLEAR_METRES} from everybody, eased in as #499's level riders are,
  * never past {@link ROAD_EDGE_METRES}, and never over the centre into the
@@ -78,11 +80,15 @@ export const CYCLIST_CELL_METRES = 250;
 
 /**
  * The chance a cell holds an encounter: **0.35** on a town's road (a mapped
- * village, town or city centre, or a procedural village), **0.08** in open
- * country — about 1.4 a kilometre in a town and one every 3 km outside,
+ * village, town or city centre, or a procedural village), **0.16** in open
+ * country — about 1.4 a kilometre in a town and one every 1.5 km outside,
  * which is the issue's "a few per ride, more on town roads".
+ *
+ * The country rate is twice #2722's 0.08 by the owner's ruling of 2026-12-14
+ * (#4368): "double how often scenery cyclists and oncoming cars appear on
+ * country roads. Towns and main roads stay as they are."
  */
-export const CYCLISTS_PER_CELL = { town: 0.35, country: 0.08 } as const;
+export const CYCLISTS_PER_CELL = { town: 0.35, country: 0.16 } as const;
 
 /** The share of encounters of each kind: half come the other way, and a faster rider is the rarest. */
 export const KIND_SHARE: Readonly<Record<CyclistKind, number>> = {

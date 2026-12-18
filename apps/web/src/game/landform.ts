@@ -1838,6 +1838,134 @@ export function standingOnGround<
 }
 
 /**
+ * The height of this frame's ground under each point of `points` — two
+ * numbers a point, `x` then `z` — written into `into`, one a point, and
+ * `into` handed back: the highest triangle drawn over it, as
+ * {@link standingOnGround} stands an item, or `NaN` where none is — #4333.
+ *
+ * For a surface laid ON the ground — `footway-surfaces.ts`' ribbons — whose
+ * every vertex wants the drawn ground's height and not
+ * {@link terrainHeightAt}'s beside the nearest stretch of the route: that
+ * stretch may be another pass of the route the frame does not draw, at
+ * another height altogether, and a footway between the two passes rose 100 m
+ * off the ground to it. The same reading as {@link standingOnGround}'s, with
+ * no item allocated a point.
+ *
+ * Lent storage is read, as {@link standingOnGround} reads it: valid for the
+ * mesh asked about, in the frame it was built in.
+ */
+export function groundHeightsUnder(
+  mesh: TerrainMesh,
+  points: ArrayLike<number>,
+  into: Float64Array,
+): Float64Array {
+  const across = rowCrossings(mesh);
+  const fanned = fannedPairs(mesh);
+  const bounds = blockBounds(mesh);
+  const count = Math.min(into.length, Math.floor(points.length / 2));
+  for (let point = 0; point < count; point += 1) {
+    into[point] = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      points[point * 2] as number,
+      points[point * 2 + 1] as number,
+    );
+  }
+  return into;
+}
+
+/** Each ground mesh's {@link groundHeightReader}: `terrainCorridor` hands a new mesh object each frame. */
+const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
+
+/**
+ * {@link groundHeightsUnder} a point at a time — #4349: the height of `mesh`'s
+ * highest triangle over `(x, z)`, `NaN` where none is. For what stands on a
+ * side street and asks one point at a time (`parked-cars.ts`, a crossing car,
+ * a street name), so it stands on the street as `nearby-streets.ts`
+ * §`layOnDrawnGround` lays it. The row crossings and block boxes are copied
+ * out of the lent storage once, so the reader stays valid through the frame
+ * whatever else reads the ground in between; the mesh itself is lent, so not
+ * past the frame it was built in.
+ *
+ * One reader a mesh (#4355's review): the parked cars, the crossing cars and
+ * the street names of one frame share it, and the copies and the pass over
+ * the ground's vertices are made once a frame, not once a reader.
+ */
+export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
+  const known = readers.get(mesh);
+  if (known !== undefined) return known;
+  const across = Float64Array.from(rowCrossings(mesh));
+  const fanned = Uint8Array.from(fannedPairs(mesh));
+  const bounds = Float64Array.from(blockBounds(mesh));
+  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
+  readers.set(mesh, reader);
+  return reader;
+}
+
+/**
+ * The height of the vertex of `mesh`'s edges nearest `(x, z)` — its first and
+ * last rows, its outermost column each side and its innermost, along the
+ * road's edge — or `NaN` for a mesh with no rows. #4355's review: for what is
+ * laid on the ground (`nearby-streets.ts` §`layOnDrawnGround`,
+ * §`drawnStreetGround`) where {@link groundHeightsUnder} finds nothing under
+ * it — past the ground's ends, beyond its last column, over the carriageway:
+ * the drawn ground's own height where it stops, and not a height read beside
+ * another pass of the route.
+ */
+export function groundEdgeHeightNear(mesh: TerrainMesh, x: number, z: number): number {
+  const { vertices, rows } = mesh;
+  let best = Number.POSITIVE_INFINITY;
+  let height = Number.NaN;
+  const consider = (vertex: number): void => {
+    const dx = (vertices[vertex * 3] as number) - x;
+    const dz = (vertices[vertex * 3 + 2] as number) - z;
+    const gap = dx * dx + dz * dz;
+    if (gap < best) {
+      best = gap;
+      height = vertices[vertex * 3 + 1] as number;
+    }
+  };
+  // #4357: a `SUNK` row (#1996) is collapsed to one point
+  // {@link RETRACE_SINK_METRES} under its road and draws nothing, so it is no
+  // edge: the drawn ground ends at the first and last rows that are not.
+  let firstDrawn = 0;
+  while (firstDrawn < rows && collapsedRow(vertices, firstDrawn)) firstDrawn += 1;
+  let lastDrawn = rows - 1;
+  while (lastDrawn > firstDrawn && collapsedRow(vertices, lastDrawn)) lastDrawn -= 1;
+  if (firstDrawn >= rows) return height;
+  for (const row of lastDrawn === firstDrawn ? [firstDrawn] : [firstDrawn, lastDrawn]) {
+    for (let vertex = row * 2 * COLUMNS; vertex < (row + 1) * 2 * COLUMNS; vertex += 1) {
+      consider(vertex);
+    }
+  }
+  for (let row = firstDrawn + 1; row < lastDrawn; row += 1) {
+    if (collapsedRow(vertices, row)) continue;
+    for (let side = 0; side < 2; side += 1) {
+      const first = (row * 2 + side) * COLUMNS;
+      consider(first);
+      consider(first + COLUMNS - 1);
+    }
+  }
+  return height;
+}
+
+/**
+ * Whether `row` of a mesh's `vertices` is collapsed to one point — #4357: a
+ * `SUNK` row, which {@link retracedGround} writes as every vertex at its
+ * road's point, so its first vertex and its last are the same place. A drawn
+ * row reaches the ground's whole width.
+ */
+function collapsedRow(vertices: Float32Array, row: number): boolean {
+  const first = row * 2 * COLUMNS;
+  const last = first + 2 * COLUMNS - 1;
+  return (
+    vertices[first * 3] === vertices[last * 3] && vertices[first * 3 + 2] === vertices[last * 3 + 2]
+  );
+}
+
+/**
  * A building's outline in its own frame — #2761, as `settlements.ts`
  * §`STRUCTURE_FOOTPRINTS` writes one: `x` its half-width across, `back` and
  * `front` how far behind and ahead of its point its ends are along the way it

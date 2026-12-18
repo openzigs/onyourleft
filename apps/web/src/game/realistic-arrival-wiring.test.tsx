@@ -14,6 +14,12 @@
  * builds is the one it is prepared with (#547's order), and nothing is drawn
  * until that `prepare` settles.
  *
+ * ⚠️ **Since #4362 there is no arrival inside a countdown.** A realistic
+ * ride waits for its world on a loading screen; the view is built holding it
+ * and prepared with the ride's first frame, and the ride — the countdown
+ * among it — starts only once that prepare has settled. #2663's guarantee is
+ * read here in that shape.
+ *
  * The real `GameView`, the real lap race, simulation and HUD. The doubles are
  * the store behind `GamePort`, the GL context and the clock, and the
  * renderer: its `loadRealisticWorld` and every `prepare` are promises the test
@@ -39,6 +45,7 @@ import { LAP_RACE_COUNTDOWN_MS } from './lap-race/ride-race';
 import type { GameRenderer } from './port';
 import type { QualitySettings } from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
+import { REALISTIC_LOADING_TEXT } from './realistic-start';
 import { RACE_TEXT } from './room-ride';
 import { circuitRoute } from './route-fixtures-testing';
 import { writeRealisticWorldChoice } from './world-preference';
@@ -215,105 +222,71 @@ function raceNotice(root: ParentNode): string {
   return root.querySelector('.oyl-hud__race')?.textContent ?? '';
 }
 
-describe('the realistic world arriving in a lap race’s countdown is prepared before it is drawn — #2663', () => {
-  it('draws no realistic frame until a prepare of the realistic world has settled, and then draws it', async () => {
+describe('a realistic lap race starts its countdown only once its world is prepared — #2663, #4362', () => {
+  it('draws nothing until a prepare of the realistic world has settled, and then draws it', async () => {
     const calls: Call[] = [];
     const { renderer, arrive, settlePrepare } = arrivingRenderer(calls);
     const root = await rideARace(renderer);
-    // The ride's first frame prepares the stylised view; it settles and the
-    // stylised world is drawn, as on main.
-    await pump();
-    await settlePrepare();
-    await pump(5);
-    expect(calls.filter((each) => each.kind === 'render' && each.world === 'stylised').length).toBe(
-      5,
-    );
-    // The countdown is running: the set arrives inside it, as on the tablet.
-    expect(raceNotice(root)).toContain(RACE_TEXT.counting(10));
+    // #4362: the ride waits on its loading screen; no view, no frame.
+    expect(calls).toEqual([]);
+    expect(root.textContent).toContain(REALISTIC_LOADING_TEXT);
     await arrive();
-    expect(calls.at(-1)).toEqual({ kind: 'setQuality', world: 'realistic' });
+    // The view is handed the realistic world before its first frame…
+    expect(calls).toEqual([{ kind: 'setQuality', world: 'realistic' }]);
 
-    // The next frame is the one the realistic world is prepared with, and no
-    // frame is drawn while that prepare is in flight — however long it takes.
+    // …so the first frame is the one it is prepared with, and no frame is
+    // drawn while that prepare is in flight — however long it takes.
     await pump(20);
-    const sinceSwap = after(calls, { kind: 'setQuality', world: 'realistic' });
-    expect(sinceSwap[0]).toEqual({ kind: 'prepare', world: 'realistic' });
-    expect(sinceSwap.filter((each) => each.kind === 'render')).toEqual([]);
+    expect(calls[1]).toEqual({ kind: 'prepare', world: 'realistic' });
+    expect(calls.filter((each) => each.kind === 'render')).toEqual([]);
     // Asked once, not once a frame.
-    expect(sinceSwap.filter((each) => each.kind === 'prepare')).toHaveLength(1);
-    // The countdown went on meanwhile: the HUD is not the world.
-    expect(raceNotice(root)).toContain(RACE_TEXT.counting(8));
+    expect(calls.filter((each) => each.kind === 'prepare')).toHaveLength(1);
+    // And the race has not started counting: two seconds held are not two
+    // seconds of its ten.
+    expect(raceNotice(root)).not.toContain(RACE_TEXT.counting(9));
+    expect(raceNotice(root)).not.toContain(RACE_TEXT.counting(8));
+    expect(root.textContent).toContain(REALISTIC_LOADING_TEXT);
 
-    // Once it settles the realistic world is drawn, every frame.
+    // Once it settles the ride starts, and the realistic world is drawn, every frame.
     await settlePrepare();
-    await pump(3);
-    const sincePrepared = after(calls, { kind: 'prepare', world: 'realistic' });
-    expect(sincePrepared).toEqual([
-      { kind: 'render', world: 'realistic' },
-      { kind: 'render', world: 'realistic' },
-      { kind: 'render', world: 'realistic' },
-    ]);
+    await pump(4);
+    expect(root.textContent).not.toContain(REALISTIC_LOADING_TEXT);
+    expect(
+      after(calls, { kind: 'prepare', world: 'realistic' }).filter((each) => each.kind === 'render')
+        .length,
+    ).toBeGreaterThan(0);
+    expect(calls.every((each) => each.world === 'realistic')).toBe(true);
+    expect(raceNotice(root)).toContain(RACE_TEXT.counting(10));
   });
 
-  it('lets a first prepare the arrival overtook ready nothing: only the prepare of the realistic world does', async () => {
-    const calls: Call[] = [];
-    const { renderer, arrive, settlePrepare, preparesInFlight } = arrivingRenderer(calls);
-    await rideARace(renderer);
-    // The stylised warm-up is still in flight when the set lands.
-    await pump();
-    expect(preparesInFlight()).toBe(1);
-    await arrive();
-    await pump();
-    expect(preparesInFlight()).toBe(2);
-    // The stylised warm-up settles first. Drawing now would be the realistic
-    // world's first frame, unprepared: the stall.
-    await settlePrepare();
-    await pump(10);
-    expect(calls.filter((each) => each.kind === 'render')).toEqual([]);
-    // The realistic world's own prepare readies the view.
-    await settlePrepare();
-    await pump(2);
-    expect(after(calls, { kind: 'prepare', world: 'realistic' })).toEqual([
-      { kind: 'render', world: 'realistic' },
-      { kind: 'render', world: 'realistic' },
-    ]);
-  });
-
-  it('lets a prepare that settles before the next frame ready nothing: the arrival bumps the round itself', async () => {
-    const calls: Call[] = [];
-    const { renderer, arrive, settlePrepare } = arrivingRenderer(calls);
-    await rideARace(renderer);
-    // The stylised warm-up is in flight when the set lands, and it settles in
-    // the window between the arrival and the next animation frame: its round
-    // is still the current one unless the arrival moved it on.
-    await pump();
-    await arrive();
-    await settlePrepare();
-    await pump(10);
-    expect(calls.filter((each) => each.kind === 'render')).toEqual([]);
-    expect(after(calls, { kind: 'setQuality', world: 'realistic' })[0]).toEqual({
-      kind: 'prepare',
-      world: 'realistic',
-    });
-  });
-
-  it('still counts the race down on the ride’s frames while the realistic world is prepared', async () => {
+  it('counts the whole countdown on the ride’s frames after the world is prepared', async () => {
     const calls: Call[] = [];
     const { renderer, arrive, settlePrepare } = arrivingRenderer(calls);
     const root = await rideARace(renderer);
-    await pump();
-    await settlePrepare();
     await arrive();
-    // Every second of the countdown and Go, with the prepare never settling.
+    // Three seconds of held frames, while the prepare runs.
+    await pump(30);
+    await settlePrepare();
+    // The frames until the ride has started, at most a few.
+    for (
+      let frame = 0;
+      frame < 5 && (root.textContent ?? '').includes(REALISTIC_LOADING_TEXT);
+      frame += 1
+    ) {
+      await pump();
+    }
+    expect(root.textContent).not.toContain(REALISTIC_LOADING_TEXT);
+    // Every second of the countdown is still to come: none was spent held.
     const notices: string[] = [];
-    for (let frame = 0; frame < LAP_RACE_COUNTDOWN_MS / FRAME_MS; frame += 1) {
+    for (let frame = 0; frame < LAP_RACE_COUNTDOWN_MS / FRAME_MS + 2; frame += 1) {
       await pump();
       notices.push(raceNotice(root));
     }
+    expect(notices.slice(0, 5).every((each) => each.includes(RACE_TEXT.counting(10)))).toBe(true);
     expect(notices.some((each) => each.includes(RACE_TEXT.counting(1)))).toBe(true);
     expect(notices.at(-1)).toContain(RACE_TEXT.go);
-    expect(calls.filter((each) => each.kind === 'render' && each.world === 'realistic')).toEqual(
-      [],
-    );
+    // Three seconds before its end, nothing said Go.
+    const early = notices.slice(0, (LAP_RACE_COUNTDOWN_MS - 3_000) / FRAME_MS);
+    expect(early.some((each) => each.includes(RACE_TEXT.go))).toBe(false);
   });
 });

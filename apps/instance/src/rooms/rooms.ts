@@ -139,7 +139,7 @@ import { MAXIMUM_LAPS } from '@onyourleft/protocol';
 
 import { randomHex } from '../auth/crypto.ts';
 import type { Caller, Outcome } from '../auth/identity.ts';
-import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from '../auth/rate-limit.ts';
+import { clientKey, createRateLimiters, type RateLimit } from '../auth/rate-limit.ts';
 import { sha256Hex, type BlobStore } from '../blob/blob-store.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { ClientInfo } from '../route-kit.ts';
@@ -387,6 +387,13 @@ export interface RoomsOptions {
    * none is made and no route is stored — `instance_full`. Absent is never.
    */
   readonly full?: () => boolean;
+  /**
+   * #4318: the operator's `OYL_INSTANCE_ROOMS_PER_DAY` — at most this many
+   * rooms, private and public together, made by one rider in any 24 hours,
+   * counted by the store in the transaction that writes. Over it no room is
+   * made and no route is stored: `room_limit_reached`. Absent: no limit.
+   */
+  readonly roomsPerDay?: number;
 }
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
@@ -492,9 +499,11 @@ function checkedGrades(value: unknown): [number, number][] | string {
 export function createRooms(options: RoomsOptions): Rooms {
   const { store, routes, now } = options;
   const limits = options.limits ?? DEFAULT_ROOM_LIMITS;
-  const creates = createRateLimiter(limits.createsPerAthlete, now);
-  const joinsPerAthlete = createRateLimiter(limits.joinsPerAthlete, now);
-  const joinsPerAddress = createRateLimiter(limits.joinsPerAddress, now);
+  // Each swept and counted as it is made (#4469): no list to leave one off.
+  const rateLimiters = createRateLimiters(now);
+  const creates = rateLimiters.make(limits.createsPerAthlete);
+  const joinsPerAthlete = rateLimiters.make(limits.joinsPerAthlete);
+  const joinsPerAddress = rateLimiters.make(limits.joinsPerAddress);
   const code = options.code ?? (() => newRoomCode());
   const newRoomId = options.roomId ?? (() => randomHex(16));
   const seconds = (): number => Math.floor(now() / 1000);
@@ -705,13 +714,21 @@ export function createRooms(options: RoomsOptions): Rooms {
                   },
                 }
               : {}),
+            ...(options.roomsPerDay === undefined
+              ? {}
+              : {
+                  dailyCap: {
+                    limit: options.roomsPerDay,
+                    sinceSeconds: createdAt - 24 * 60 * 60,
+                  },
+                }),
           });
-          if (written === 'rate-limited') {
+          if (written === 'rate-limited' || written === 'day-limit') {
             // Nothing was written: the route goes unless another open room rides it.
             if ((await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0) {
               await routes.delete(routeSha256);
             }
-            return refuse('rate_limited');
+            return refuse(written === 'day-limit' ? 'room_limit_reached' : 'rate_limited');
           }
           if (written === 'created') {
             // A public room's code is never shown: it is joined from the listing.
@@ -933,16 +950,10 @@ export function createRooms(options: RoomsOptions): Rooms {
     },
 
     sweepRateLimits() {
-      creates.sweep();
-      joinsPerAthlete.sweep();
-      joinsPerAddress.sweep();
+      rateLimiters.sweep();
     },
-    rateLimitSweepPeriodMs: sweepPeriodMs([
-      limits.createsPerAthlete,
-      limits.joinsPerAthlete,
-      limits.joinsPerAddress,
-    ]),
-    heldRateLimitKeys: () => creates.size + joinsPerAthlete.size + joinsPerAddress.size,
+    rateLimitSweepPeriodMs: rateLimiters.periodMs(),
+    heldRateLimitKeys: () => rateLimiters.size,
   };
   return rooms;
 }

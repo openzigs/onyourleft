@@ -41,6 +41,16 @@
  *    legitimately delivers after the revocation, so when the record arrived
  *    cannot tell the two apart (#926's review).
  *
+ * 7. `storage_limit_reached`, `ride_limit_reached` — on an instance whose
+ *    operator set a limit on each rider (#4318, `rider-limits.ts`): the ride
+ *    would take the caller past their storage, or past the rides they may sync
+ *    this month. A file the caller already holds is a duplicate and never
+ *    refused. Counted in the transaction that writes, so two uploads at once
+ *    cannot each see room for one more; the file written before it is removed
+ *    again, as on a failure below. ⚠️ A refusal writes NOTHING and removes
+ *    nothing the caller held (ADR 0105 D-3.4): every ride synced before it is
+ *    still here, and the device keeps its copy and sends it again later.
+ *
  * Only then is anything written: the file to the blob store, then the record
  * and its manifest row in one transaction. If the transaction fails, the file
  * is removed again unless another athlete's record holds it — so a failure
@@ -68,6 +78,7 @@ import {
   SYNC_KINDS,
   type ActivityRecord,
   type ActivityVisibility,
+  type IngestionLimits,
   type ManifestPosition,
   type SqlStore,
   type SyncKind,
@@ -78,9 +89,11 @@ import {
   STREAM_CHANNELS,
   type StreamChannel,
 } from './activity-file.ts';
-import { parseMaskingItem } from '../analysis/masking-item.ts';
+import { MASKING_ITEM_KEY, parseMaskingItem } from '../analysis/masking-item.ts';
+import { parseSentRequest, type SentRequest } from '../analysis/sent-log.ts';
 import { createContentLock } from './content-lock.ts';
 import { ghostSpeed, type RiderGhost } from './race-ghost.ts';
+import { monthStartSeconds, type RiderLimits } from '../rider-limits.ts';
 
 /**
  * How many offered rides a ghost request looks through for one the caller may
@@ -109,6 +122,12 @@ export interface SyncOptions {
    * served: a ghost whose rider cannot be checked is not sent.
    */
   readonly ghostRider?: (viewerId: string, subjectId: string) => Promise<string | undefined>;
+  /**
+   * The operator's limits on each rider (#4318, `rider-limits.ts`): a ride or
+   * an item that would pass one is refused with its own code, and nothing is
+   * written. Absent: no limit, as on every self-hosted instance by default.
+   */
+  readonly limits?: RiderLimits;
 }
 
 /** What ingesting a record answers. */
@@ -223,6 +242,17 @@ export interface AccountExport {
     /** Which wording of that consent the rider agreed to, or `null` (#3515). */
     readonly healthDataConsentVersion: string | null;
   };
+  /**
+   * Every consent to health data a later one superseded (#3982), oldest
+   * first: the wording's version (`null` before migration 0059 kept one),
+   * when it was given and when it was superseded. The consent as it stands
+   * is `athlete.healthDataConsentedAt` and `healthDataConsentVersion`.
+   */
+  readonly earlierHealthDataConsents: readonly {
+    readonly version: string | null;
+    readonly consentedAt: number;
+    readonly supersededAt: number;
+  }[];
   readonly displayNameChanges: readonly {
     readonly previousName: string;
     readonly changedAt: number;
@@ -354,6 +384,17 @@ export interface AccountExport {
     readonly templateVersion: string;
     readonly endedAt: number;
     readonly writeUp: string;
+  }[];
+  /**
+   * What each of this athlete's write-up jobs sent a hosted service (#1741,
+   * ADR 0046 D-10, D-12), for every job the instance still keeps: each
+   * request after masking, in order, with when it was sent. The side camera's
+   * figures are left out of the record, which says they were sent.
+   */
+  readonly analysisSent: readonly {
+    readonly jobId: string;
+    readonly at: number;
+    readonly request: SentRequest;
   }[];
   /**
    * {@link HOSTED_KEY_HELD} when the instance holds a hosted model key for
@@ -560,6 +601,25 @@ export function createSync(options: SyncOptions): Sync {
   const itemKind = (kind: string): Exclude<SyncKind, 'activity'> | undefined =>
     ITEM_KINDS.find((each) => each === kind);
 
+  /**
+   * #4318: what the athlete's synced rides and items hold, in bytes — a ride
+   * ingested before migration 0067 measured from its file first, and its size
+   * recorded, so it is read once and counted from then on. A file the blob
+   * store no longer has holds nothing, and is recorded as `0` bytes so it is
+   * asked for once too, not on every request.
+   */
+  const measured = async (athleteId: string): Promise<number> => {
+    const storage = await store.riderStorage(athleteId);
+    let bytes = storage.bytes;
+    for (const contentSha256 of storage.unmeasured) {
+      const file = await blobs.get(contentSha256);
+      const size = file?.byteLength ?? 0;
+      await store.setActivityFileBytes(athleteId, contentSha256, size);
+      bytes += size;
+    }
+    return bytes;
+  };
+
   return {
     exportAccount: async (caller) => {
       const athlete = await store.getAthlete(caller.athleteId);
@@ -621,6 +681,13 @@ export function createSync(options: SyncOptions): Sync {
             activatedAt: athlete.activatedAt,
             ...(await store.accountDetails(caller.athleteId)),
           },
+          earlierHealthDataConsents: (
+            await store.listEarlierHealthDataConsents(caller.athleteId)
+          ).map((consent) => ({
+            version: consent.version,
+            consentedAt: consent.consentedAt,
+            supersededAt: consent.supersededAt,
+          })),
           displayNameChanges: (await store.listDisplayNameChanges(caller.athleteId)).map(
             (change) => ({ previousName: change.previousName, changedAt: change.changedAt }),
           ),
@@ -692,6 +759,10 @@ export function createSync(options: SyncOptions): Sync {
             endedAt: result.endedAt,
             writeUp: result.writeUp,
           })),
+          analysisSent: (await store.listAnalysisSent(caller.athleteId)).flatMap((row) => {
+            const request = parseSentRequest(row.body);
+            return request === undefined ? [] : [{ jobId: row.jobId, at: row.at, request }];
+          }),
           hostedModelKey:
             (await store.getAthleteHostedKey(caller.athleteId)) !== undefined ||
             (await store.getHostedModelKey())?.athleteId === caller.athleteId
@@ -852,6 +923,16 @@ export function createSync(options: SyncOptions): Sync {
       // Kept byte for byte: a write-up is the device's screened copy (#776).
       const bytes = new TextEncoder().encode(body);
       const digest = toHex(await sha256Bytes(bytes));
+      // #4318: the masking guard, and only it, is never held to the storage
+      // limit. It is the privacy guard every hosted job is masked by (#1796),
+      // a few hundred bytes, and a refused guard would stop the rider's hosted
+      // write-ups rather than keep anything new. Any other masking key is an
+      // ordinary item: the key is the rider's to choose, so exempting the kind
+      // would leave the limit open to as many items as they like.
+      const storageBytes =
+        known === 'masking' && key === MASKING_ITEM_KEY ? undefined : options.limits?.storageBytes;
+      // #4318: every ride's file measured, so the store's count is whole.
+      if (storageBytes !== undefined) await measured(caller.athleteId);
       const outcome = await store.putSyncItem({
         athleteId: caller.athleteId,
         kind: known,
@@ -859,7 +940,9 @@ export function createSync(options: SyncOptions): Sync {
         body: bytes,
         digest,
         now: seconds(),
+        ...(storageBytes === undefined ? {} : { storageBytes }),
       });
+      if (outcome === 'storage-limit') return refuse('storage_limit_reached');
       const stored = await store.getSyncItem(caller.athleteId, known, key);
       if (outcome === 'stored') options.itemStored?.();
       return {
@@ -934,23 +1017,53 @@ export function createSync(options: SyncOptions): Sync {
       const contentSha256 = toHex(digest);
       const signedRecord = recordBytes(verified);
       const recordSha256 = toHex(await sha256Bytes(signedRecord));
+      // #4318 (rule 7): the operator's limits, counted again in the store's
+      // transaction. Refused here first, before a file is written, when it
+      // plainly will not fit.
+      const { storageBytes, ridesPerMonth } = options.limits ?? {};
+      if (storageBytes !== undefined && (await owned(caller, contentSha256)) === undefined) {
+        const after =
+          (await measured(caller.athleteId)) + bytes.byteLength + signedRecord.byteLength;
+        if (after > storageBytes) return refuse('storage_limit_reached');
+      }
+      const limits: IngestionLimits = {
+        ...(storageBytes === undefined ? {} : { storageBytes }),
+        ...(ridesPerMonth === undefined
+          ? {}
+          : { rides: { limit: ridesPerMonth, sinceSeconds: monthStartSeconds(now()) } }),
+      };
       const ingested = await lock.hold(contentSha256, async () => {
         await blobs.put(bytes, contentSha256);
+        const taken = async (): Promise<void> => {
+          if (!(await store.isContentHeld(contentSha256))) await blobs.delete(contentSha256);
+        };
         try {
-          return await store.ingestActivity({
+          const outcome = await store.ingestActivity({
             athleteId: caller.athleteId,
             contentSha256,
             signedRecord,
             recordSha256,
             now: seconds(),
+            fileBytes: bytes.byteLength,
+            ...(options.limits === undefined ? {} : { limits }),
           });
+          // A limit wrote nothing: the file goes unless somebody's record holds it.
+          if (outcome.outcome === 'storage-limit' || outcome.outcome === 'ride-limit') {
+            await taken();
+          }
+          return outcome;
         } catch (error) {
           // The wrong-layer failure (#37): the file is stored and the record
           // is not. Take the file back unless somebody's record holds it.
-          if (!(await store.isContentHeld(contentSha256))) await blobs.delete(contentSha256);
+          await taken();
           throw error;
         }
       });
+      if (!('record' in ingested)) {
+        return refuse(
+          ingested.outcome === 'storage-limit' ? 'storage_limit_reached' : 'ride_limit_reached',
+        );
+      }
       return {
         ok: true,
         value: {

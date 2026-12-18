@@ -56,6 +56,7 @@
 
 import Dexie, { type Table } from 'dexie';
 import {
+  THRESHOLD_POWER_MAXIMUM,
   unixSeconds,
   type BeatsPerMinute,
   type Kilograms,
@@ -83,7 +84,7 @@ import type {
   WorkoutId,
   SegmentId,
 } from './ids';
-import { isCircuitRouteId, isLevelRouteId } from './ids';
+import { isCircuitRouteId, isLevelRouteId, isPresetRouteId } from './ids';
 import {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
@@ -739,9 +740,18 @@ export class ActivityStore {
    *
    * Read and write in one transaction, for {@link ensureAthlete}'s reason.
    *
+   * ⚠️ **A threshold power above `THRESHOLD_POWER_MAXIMUM` is refused**, and
+   * nothing is written: every ERG target of a workout is a share of it. So is
+   * one that is not a number. Refused here, at
+   * the one write every caller goes through (a typed number, a test's
+   * estimate, an estimate from rides), and not only on the form. A row that
+   * already holds one is read back as it is — see `persisted.ts`
+   * §`fromPersistedAthlete`.
+   *
    * @returns the stored record, or `undefined` if there is no such athlete —
    * which is not an error: a device whose athlete row has not been created yet
    * has no thresholds to set, and {@link ensureAthlete} is what creates it.
+   * @throws {StoreValidationError} for a threshold power above the maximum.
    */
   async setAthleteThresholds(
     id: AthleteId,
@@ -750,6 +760,15 @@ export class ActivityStore {
       readonly thresholdHeartRate?: BeatsPerMinute | undefined;
     },
   ): Promise<AthleteRecord | undefined> {
+    // Negated so that NaN is refused too: every comparison with NaN is false.
+    if (
+      thresholds.thresholdPower !== undefined &&
+      !(thresholds.thresholdPower <= THRESHOLD_POWER_MAXIMUM)
+    ) {
+      throw new StoreValidationError(
+        `athlete.thresholdPower must be a number of at most ${String(THRESHOLD_POWER_MAXIMUM)} W`,
+      );
+    }
     return this.#db.transaction('rw', [this.#athletes], async () => {
       const row = await this.#athletes.get(id);
       if (row === undefined) {
@@ -3189,6 +3208,8 @@ export class ActivityStore {
    * has no route to own it, so it is admitted without one and its corridor
    * stays until the athlete is deleted. A built-in Delivery level's `level:`
    * key (ADR 0065 D-2.4) is refused outright: a level keeps no corridor.
+   * A built-in preset route's `preset:` key (ADR 0112 D-2.2, #4335) is
+   * admitted as a circuit's is.
    *
    * @throws {WorldCorridorTooLargeError} if `features` is over
    * {@link WORLD_CORRIDOR_FEATURES_LIMIT_BYTES}; nothing is written.
@@ -3220,7 +3241,9 @@ export class ActivityStore {
       // refer to; its key is in the namespace no route id may carry
       // (`ids.ts` §`routeId`), so the two can never share one. The owner is
       // still half of the key, and the read below still takes it.
-      if (isCircuitRouteId(record.routeId)) {
+      // #4335, ADR 0112 D-2.2: and a built-in preset route's, the same way,
+      // under the `preset:` namespace no route id may carry either.
+      if (isCircuitRouteId(record.routeId) || isPresetRouteId(record.routeId)) {
         await this.#worldCorridors.put(record);
         return;
       }

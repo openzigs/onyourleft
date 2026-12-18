@@ -18,6 +18,7 @@ import { TEST_STATEMENT } from '../moderation/moderation-testing.ts';
 import { LINK_PURPOSE, RECOVER_PURPOSE } from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from '../auth/health-data-consent.ts';
 import { testDevice, type IdentityInstance, type TestDevice } from '../auth/identity-testing.ts';
 import {
   startModerationWorld,
@@ -251,6 +252,10 @@ function requestFor(route: PhaseOneRoute, f: Fixture): { path: string; body?: un
   const bodies: Record<string, unknown> = {
     'POST /v1/auth/link-codes': {},
     'POST /v1/auth/recovery-email': { address: 'bea@example.org' },
+    'POST /v1/auth/health-data-consent': {
+      consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+    },
     'POST /v1/auth/devices/{publicKey}/revoke': {},
     'DELETE /v1/account': { recoveryCode: 'not-needed-to-be-refused' },
     'POST /v1/sync/items/{kind}/{key}': { body: 'an edge’s note' },
@@ -571,7 +576,7 @@ describe('the edge’s token opens nothing (#1192, ADR 0047 D-8)', () => {
     const f = await fixture();
     const edge = await testDevice();
     const before = everyRow(f.w.path);
-    expect(PHASE_TWO_SEALED_ROUTES.length).toBe(51);
+    expect(PHASE_TWO_SEALED_ROUTES.length).toBe(52);
     for (const route of PHASE_TWO_SEALED_ROUTES) {
       const { path, body } = requestFor(route, f);
       const tried = await asTheEdge(f, edge, f.bea.token, route.method, path, body);

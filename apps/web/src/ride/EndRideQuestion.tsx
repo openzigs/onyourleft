@@ -64,9 +64,9 @@
  * opens it is (#1482): a rider who pressed *End ride* through the lock must be
  * able to answer it, and it is a release of the trainer's resistance. On the
  * Ride screen none is: *Stop* is not exempt there, and the lock's own sentence
- * says taps do nothing but *End ERG* and *End workout* (#1432), so a question
- * opened before the lock went on is answered with a key, as the confirmation
- * it replaced was.
+ * says taps do nothing but *End ERG* and *End workout and save* (#1432,
+ * #3833), so a question opened before the lock went on is answered with a
+ * key, as the confirmation it replaced was.
  */
 
 import { useEffect, useEffectEvent, type JSX } from 'react';

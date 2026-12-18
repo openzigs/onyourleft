@@ -17,6 +17,7 @@ import type { GradientTrainer } from './trainer-port';
 import { TargetHeldBack } from '../ride/held-back';
 import { anchorScenery } from './scenery-anchor';
 import {
+  MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
   MAX_SIMULATED_GRADE_PERCENT,
   altitudeMetres,
   degreesLatitude,
@@ -25,11 +26,18 @@ import {
   gradeAt,
   routeProfile,
   seconds,
+  watts,
   type RoutePoint,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { SensorError } from '@onyourleft/sensors';
-import type { SimulationParameters, TrainerRelease } from '@onyourleft/sensors/protocol';
+import {
+  CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+  createTrainerControl,
+  type FitnessMachineChannel,
+  type SimulationParameters,
+  type TrainerRelease,
+} from '@onyourleft/sensors/protocol';
 
 /** A kilometre rising at a steady 4 %, then a kilometre falling at 4 %. */
 function hill(): RouteProfile {
@@ -82,6 +90,30 @@ const drain = async (): Promise<void> => {
   }
 };
 
+/**
+ * Hold the rider at `distance` until the trainer is on the road's grade there,
+ * and forget every write but that last one, so a test reads as if the ride had
+ * begun on that grade. Since 2026-12-15 the first write of a ride walks from
+ * flat at `MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`, so getting onto a
+ * 4 % climb is two writes. Returns `t`: the last write was at `t − 1`, so a
+ * sample at `t + k − 1` is where the test's own `k` seconds would have been.
+ */
+async function settleOn(
+  session: ReturnType<typeof createGradientSession>,
+  distance: number,
+  written: unknown[],
+): Promise<number> {
+  let at = 0;
+  for (; at < 30; at += 1) {
+    const before = written.length;
+    session.sample(seconds(at), distance);
+    await drain();
+    if (at > 0 && written.length === before) break;
+  }
+  written.splice(0, written.length - 1);
+  return at;
+}
+
 /** What a rider is told when the ride controller held a gradient back. */
 const HELD_BACK =
   'The hills are not being sent yet: Bluetooth is still finishing forgetting a trainer. The next gradient will be sent again.';
@@ -97,6 +129,20 @@ const HELD_AFTER_LETTING_GO =
 /** Once its trainer has been detached (#732). */
 const HELD_AFTER_DISCONNECT =
   'The hills are no longer being sent: this trainer is not connected to this app any more.';
+
+/**
+ * What a rider is told when the control client refuses a gradient unsent
+ * because it does not hold control — #4297. Matched by the error's CODE: the
+ * client's own message for it does not contain `control-not-held`.
+ */
+const CONTROL_NOT_HELD = 'The trainer has not granted control, so the hills are not reaching it.';
+
+/**
+ * The words `fitness-machine-control.ts` §`requireControl` throws with, which
+ * name neither the code nor "Control Not Permitted".
+ */
+const NOT_GRANTED_YET =
+  'this client has not been granted control of the machine; a setpoint written now would be ignored rather than refused';
 
 /** The fault a session reports when its one gradient is refused with `error`. */
 async function faultFor(error: Error): Promise<string> {
@@ -117,10 +163,18 @@ describe('a gradient session drives a trainer from a route', () => {
     // this test computed.
     session.sample(seconds(0), 500);
     await drain();
-
+    // The first write walks from flat, one step (2026-12-15)…
     expect(trainer.written).toHaveLength(1);
-    expect(trainer.written[0]?.grade).toBeCloseTo(4, 1);
-    expect(session.state().writes).toBe(1);
+    expect(trainer.written[0]?.grade).toBe(MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND);
+    // …and a step a second after that it is on the road's grade.
+    for (let at = 1; at <= 3; at += 1) {
+      session.sample(seconds(at), 500);
+      await drain();
+    }
+    // To within the deadband: the last 0.005 % is not worth a write.
+    expect(trainer.written.at(-1)?.grade).toBeCloseTo(gradeAt(hill(), 500), 1);
+    expect(trainer.written.at(-1)?.grade).toBeCloseTo(4, 1);
+    expect(session.state().writes).toBe(trainer.written.length);
     expect(session.state().asked).toBeCloseTo(4, 1);
   });
 
@@ -128,10 +182,13 @@ describe('a gradient session drives a trainer from a route', () => {
     const trainer = recordingTrainer();
     const session = createGradientSession({ profile: hill(), control: trainer.control });
 
-    session.sample(seconds(0), 1_500);
-    await drain();
+    for (let at = 0; at <= 3; at += 1) {
+      session.sample(seconds(at), 1_500);
+      await drain();
+    }
 
-    expect(trainer.written[0]?.grade).toBeLessThan(-3);
+    expect(trainer.written[0]?.grade).toBeLessThan(0);
+    expect(trainer.written.at(-1)?.grade).toBeLessThan(-3);
   });
 
   it('sends the grade and nothing else', async () => {
@@ -156,9 +213,10 @@ describe('a gradient session drives a trainer from a route', () => {
       session.sample(seconds(at), 400 + at * 7);
       await drain();
     }
-    // The driver's own deadband. One write for the first sample and nothing
-    // after it, because 70 m of a constant gradient is under 0.1 % of change.
-    expect(trainer.written).toHaveLength(1);
+    // The driver's own deadband. The two writes that walk onto the climb from
+    // flat, and nothing after them, because 70 m of a constant gradient is
+    // under 0.1 % of change.
+    expect(trainer.written).toHaveLength(2);
   });
 
   it('writes at most once a second however often it is offered', async () => {
@@ -213,8 +271,10 @@ describe('a gradient session drives a trainer from a route', () => {
     session.sample(seconds(2), 507);
     await drain();
 
+    // The same grade asked for again — walked from flat, since nothing was
+    // ever confirmed — rather than swallowed by the deadband.
     expect(trainer.written).toHaveLength(2);
-    expect(trainer.written[1]?.grade).toBeCloseTo(4, 1);
+    expect(trainer.written[1]?.grade).toBe(trainer.written[0]?.grade);
   });
 
   it('tells the rider what a refused write means, without naming a characteristic', async () => {
@@ -311,7 +371,8 @@ describe('a gradient session drives a trainer from a route', () => {
     // succeeded, so the failure arrives only from `letGo()`.
     const control: GradientTrainer = {
       setSimulationParameters: async () => Promise.resolve(),
-      letGo: async () => Promise.reject(new Error('control-not-held')),
+      // #4297: as the control client throws it — the code, not the words.
+      letGo: async () => Promise.reject(new SensorError('control-not-held', NOT_GRANTED_YET)),
     };
     const session = createGradientSession({ profile: hill(), control });
     session.sample(seconds(0), 500);
@@ -356,7 +417,8 @@ describe('a gradient session drives a trainer from a route', () => {
     const said = new Set<string>();
     for (const error of [
       new Error('control-not-permitted'),
-      new Error('control-not-held'),
+      // #4297: as the control client throws it, by code and not by its words.
+      new SensorError('control-not-held', NOT_GRANTED_YET),
       new Error('timed out'),
       new Error('nonsense'),
       // `ride/controller.ts` §`mustWaitForForget` — the app held it back (#718).
@@ -370,6 +432,7 @@ describe('a gradient session drives a trainer from a route', () => {
       said.add(await faultFor(error));
     }
     expect(said.size).toBe(8);
+    expect(said).toContain(CONTROL_NOT_HELD);
     expect(said).toContain(HELD_BACK);
     expect(said).toContain(HELD_WHILE_LETTING_GO);
     expect(said).toContain(HELD_AFTER_LETTING_GO);
@@ -377,6 +440,24 @@ describe('a gradient session drives a trainer from a route', () => {
     for (const text of said) {
       expect(text).toMatch(/road|hill|gradient/);
     }
+  });
+
+  it('tells a gradient refused unsent for want of control by its code — #4297', async () => {
+    // Once the ride's automatic re-acquires are spent (#4282) this is what
+    // every gradient meets, and the client's message names no code.
+    expect(await faultFor(new SensorError('control-not-held', NOT_GRANTED_YET))).toBe(
+      CONTROL_NOT_HELD,
+    );
+    // The same code from a machine's `0x05` still asks the rider to take
+    // control again: its words are checked first.
+    expect(
+      await faultFor(
+        new SensorError(
+          'control-not-held',
+          'the machine refused op code 0x11 with Control Not Permitted: another app has it',
+        ),
+      ),
+    ).toBe('The trainer stopped accepting the road. Take control again on the Ride screen.');
   });
 
   describe('a gradient the ride controller held back (#724)', () => {
@@ -427,10 +508,11 @@ describe('a gradient session drives a trainer from a route', () => {
     });
   });
 
-  it('counts what a slow machine cost, rather than queueing it', async () => {
-    // A trainer that never answers. The writer keeps at most one in flight and
-    // one waiting, so a rider whose machine stalls does not accumulate a
-    // backlog of hills they have already ridden past.
+  it('queues nothing behind a machine that does not answer', async () => {
+    // A trainer that never answers. Since 2026-12-15 nothing is offered while
+    // a write is unanswered, so nothing waits and nothing is coalesced: a
+    // rider whose machine stalls accumulates no backlog of hills they have
+    // already ridden past, and no write carries a walk it waited for.
     const written: SimulationParameters[] = [];
     const control: GradientTrainer = {
       setSimulationParameters: async (parameters) => {
@@ -445,7 +527,8 @@ describe('a gradient session drives a trainer from a route', () => {
       await drain();
     }
     expect(written).toHaveLength(1);
-    expect(session.state().coalesced).toBeGreaterThan(0);
+    expect(session.state().coalesced).toBe(0);
+    expect(session.state().writes).toBe(1);
   });
 });
 
@@ -454,13 +537,12 @@ describe('a correction walks the trainer, however long since the last write — 
     const trainer = recordingTrainer();
     const session = createGradientSession({ profile: hill(), control: trainer.control });
     // Up the 4 % climb, then nothing worth writing for 80 s: the driver's deadband.
-    session.sample(seconds(0), 300);
-    await drain();
+    const t = await settleOn(session, 300, trainer.written);
     expect(trainer.written).toHaveLength(1);
     const climbing = trainer.written[0]?.grade ?? 0;
     expect(climbing).toBeCloseTo(4, 1);
     // A room moves the rider onto the descent, 80 s after that write.
-    session.sample(seconds(80), 1_500, true);
+    session.sample(seconds(t - 1 + 80), 1_500, true);
     await drain();
     expect(trainer.written).toHaveLength(2);
     // One percent, not the eight between the two roads.
@@ -477,10 +559,13 @@ describe('a fault during a correction keeps the bound — #932', () => {
   function faultyTrainer(refuse: ReadonlySet<number>, hold?: number) {
     const written: SimulationParameters[] = [];
     let settle: ((refused: Error) => void) | undefined;
+    /** Off while {@link settleOn} walks onto the climb: indices count from after it. */
+    let armed = false;
     const control: GradientTrainer = {
       setSimulationParameters: async (parameters) => {
         const index = written.length;
         written.push(parameters);
+        if (!armed) return Promise.resolve();
         if (index === hold) {
           return new Promise<void>((_resolve, reject) => {
             settle = reject;
@@ -496,6 +581,9 @@ describe('a fault during a correction keeps the bound — #932', () => {
     return {
       control,
       written,
+      arm: (): void => {
+        armed = true;
+      },
       refuseHeld: (): void => settle?.(new Error('the write timed out')),
     };
   }
@@ -504,11 +592,11 @@ describe('a fault during a correction keeps the bound — #932', () => {
     // Writes 0 (the climb, 4 %), 1 and 2 (the walk down) are confirmed; 3 is refused.
     const trainer = faultyTrainer(new Set([3]));
     const session = createGradientSession({ profile: hill(), control: trainer.control });
-    session.sample(seconds(0), 300);
-    await drain();
+    const t = await settleOn(session, 300, trainer.written);
+    trainer.arm();
     // A room moves the rider onto the descent: the road is −4 %, 8 % away.
     for (let at = 1; at <= 5; at += 1) {
-      session.sample(seconds(at), 1_500, true);
+      session.sample(seconds(t - 1 + at), 1_500, true);
       await drain();
     }
     const grades = trainer.written.map((parameters) => Number(parameters.grade));
@@ -524,16 +612,46 @@ describe('a fault during a correction keeps the bound — #932', () => {
     }
   });
 
+  it('walks on at the driver’s own rate from the grade last confirmed after a refused write — 2026-12-15', async () => {
+    // 12 % for 2 km: the walk from flat takes six writes to arrive.
+    const points: RoutePoint[] = [];
+    for (let index = 0; index <= 200; index += 1) {
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(51.5 + (index * 10) / 111_320),
+          degreesLongitude(-0.12),
+        ),
+        elevation: altitudeMetres(index * 1.2),
+      });
+    }
+    // Writes 0 and 1 (2 %, 4 %) are confirmed; write 2 (6 %) is refused.
+    const trainer = faultyTrainer(new Set([2]));
+    trainer.arm();
+    const session = createGradientSession({
+      profile: routeProfile(points),
+      control: trainer.control,
+    });
+    for (let at = 0; at <= 5; at += 1) {
+      session.sample(seconds(at), 1_000);
+      await drain();
+    }
+    const grades = trainer.written.map((parameters) => Number(parameters.grade));
+    // After the refusal the walk goes on from the 4 % confirmed, a whole step
+    // a write: the driver is told what the trainer holds, so it is not left
+    // stepping from the refused 6 % and cut back onto the slower walk.
+    expect(grades).toEqual([2, 4, 6, 6, 8, 10]);
+  });
+
   it('keeps the bound when the refusal comes after the correction has ended', async () => {
     // The correction is one sample; the walk after it is owed. Write 2 is refused.
     const trainer = faultyTrainer(new Set([2]));
     const session = createGradientSession({ profile: hill(), control: trainer.control });
-    session.sample(seconds(0), 300);
-    await drain();
-    session.sample(seconds(1), 1_500, true);
+    const t = await settleOn(session, 300, trainer.written);
+    trainer.arm();
+    session.sample(seconds(t), 1_500, true);
     await drain();
     for (let at = 2; at <= 4; at += 1) {
-      session.sample(seconds(at), 1_500 + at);
+      session.sample(seconds(t - 1 + at), 1_500 + at);
       await drain();
     }
     const grades = trainer.written.map((parameters) => Number(parameters.grade));
@@ -549,16 +667,16 @@ describe('a fault during a correction keeps the bound — #932', () => {
     // the 4 % the trainer confirmed.
     const trainer = faultyTrainer(new Set(), 1);
     const session = createGradientSession({ profile: hill(), control: trainer.control });
-    session.sample(seconds(0), 300);
-    await drain();
+    const t = await settleOn(session, 300, trainer.written);
+    trainer.arm();
     for (let at = 1; at <= 4; at += 1) {
-      session.sample(seconds(at), 1_500, true);
+      session.sample(seconds(t - 1 + at), 1_500, true);
       await drain();
     }
     expect(trainer.written).toHaveLength(2);
     trainer.refuseHeld();
     await drain();
-    session.sample(seconds(5), 1_500, true);
+    session.sample(seconds(t - 1 + 5), 1_500, true);
     await drain();
     const grades = trainer.written.map((parameters) => Number(parameters.grade));
     expect(grades[0]).toBeCloseTo(4, 1);
@@ -756,13 +874,12 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
     const session = createGradientSession({ profile, control: trainer.control });
     // On the descent; then a room moves the rider to just short of the line,
     // and the grade walks up from the descent's at 1 % a second (#782)…
-    session.sample(seconds(0), 150);
-    await drain();
-    session.sample(seconds(1), end - 5, true);
+    const t = await settleOn(session, 150, trainer.written);
+    session.sample(seconds(t), end - 5, true);
     await drain();
     // …and the rider crosses the line with the trainer still below flat.
     for (let at = 2; at <= 30; at += 1) {
-      session.sample(seconds(at), end - 5 + at * 8);
+      session.sample(seconds(t - 1 + at), end - 5 + at * 8);
       await drain();
     }
     const grades = trainer.written.map((parameters) => Number(parameters.grade));
@@ -823,11 +940,13 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
     const end: number = profile.totalDistance;
     const written: number[] = [];
     let timeOut: ((reason: Error) => void) | undefined;
+    /** Off while {@link settleOn} walks onto the climb. */
+    let armed = false;
     const control: GradientTrainer = {
       setSimulationParameters: async (parameters) => {
         written.push(Number(parameters.grade));
         // The third write, the second inside the ease, is left unanswered.
-        if (written.length === 3) {
+        if (armed && written.length === 3) {
           return new Promise<void>((_resolve, reject) => {
             timeOut = reject;
           });
@@ -837,18 +956,18 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
       letGo: async () => Promise.resolve({ kind: 'stopped' as const }),
     };
     const session = createGradientSession({ profile, control });
-    session.sample(seconds(0), end - 100);
-    await drain();
+    const t = await settleOn(session, end - 100, written);
+    armed = true;
     // Seconds 1 and 2 write inside the ease; 3 and 4 find the slot occupied.
     for (let at = 1; at <= 4; at += 1) {
-      session.sample(seconds(at), end + at * 10);
+      session.sample(seconds(t - 1 + at), end + at * 10);
       await drain();
     }
     expect(written).toHaveLength(3);
     const confirmed = written[1] ?? Number.NaN;
     timeOut?.(new Error('the write timed out'));
     await drain();
-    session.sample(seconds(5), end + 50);
+    session.sample(seconds(t - 1 + 5), end + 50);
     await drain();
     // Nothing walked from the timed-out grade goes out: the write after it is
     // a step from the grade the trainer confirmed, and never further from flat.
@@ -856,6 +975,36 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
     for (const grade of written.slice(3)) {
       expect(Math.abs(grade - confirmed)).toBeLessThanOrEqual(1 + 1e-9);
       expect(grade).toBeLessThanOrEqual(confirmed + 1e-9);
+    }
+  });
+
+  it('walks even a first write that starts past the end, from flat — 2026-12-15', async () => {
+    // Nothing written yet and no grade to walk from: the ease's own target is
+    // the climb's grade, and until 2026-12-15 that went out at once. `send`
+    // walks every write, this path's included.
+    const profile = climb(12, 600);
+    const end: number = profile.totalDistance;
+    const trainer = recordingTrainer();
+    const session = createGradientSession({ profile, control: trainer.control });
+    // Riding on past the ease, which then walks to flat from where it began.
+    for (let at = 0; at <= 6; at += 1) {
+      session.sample(seconds(at), end + 1 + at * 30);
+      await drain();
+    }
+    const grades = trainer.written.map((parameters) => Number(parameters.grade));
+    // Non-vacuity: the ease's target there is far more than one step.
+    expect(gradeAt(profile, end)).toBeGreaterThan(
+      3 * MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+    expect(grades.length).toBeGreaterThan(1);
+    expect(grades.at(-1)).toBe(0);
+    expect(Math.abs(grades[0] ?? Number.NaN)).toBeLessThanOrEqual(
+      MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+    for (let index = 1; index < grades.length; index += 1) {
+      expect(
+        Math.abs((grades[index] ?? Number.NaN) - (grades[index - 1] ?? Number.NaN)),
+      ).toBeLessThanOrEqual(MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND + 1e-9);
     }
   });
 
@@ -878,5 +1027,205 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
     expect(writes.length).toBeGreaterThan(0);
     expect(writes.at(-1)?.grade).toBeCloseTo(gradeAt(profile, end), 0);
     expect(writes.at(-1)?.grade).toBeGreaterThan(2);
+  });
+});
+
+describe('a slow or failing control point is walked from the grade on the wire — 2026-12-15 review', () => {
+  /** 20 % for 2 km: ten whole steps from flat. */
+  function wall(): RouteProfile {
+    const points: RoutePoint[] = [];
+    for (let index = 0; index <= 200; index += 1) {
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(51.5 + (index * 10) / 111_320),
+          degreesLongitude(-0.12),
+        ),
+        elevation: altitudeMetres(index * 2),
+      });
+    }
+    return routeProfile(points);
+  }
+
+  /** What happened on the fake control point, in order. */
+  type Event =
+    | { readonly kind: 'write'; readonly grade: number; readonly unanswered: number }
+    | { readonly kind: 'confirmed'; readonly grade: number }
+    | { readonly kind: 'failed'; readonly grade: number };
+
+  /**
+   * A control point that answers each write `plan(index)` milliseconds after
+   * it is made, confirming it or failing it — on fake timers, so a five
+   * second hang costs no time.
+   */
+  function lateMachine(
+    plan: (index: number) => { readonly afterMs: number; readonly fail?: boolean },
+  ) {
+    const events: Event[] = [];
+    let unanswered = 0;
+    let writes = 0;
+    const control: GradientTrainer = {
+      setSimulationParameters: (parameters) => {
+        const grade = Number(parameters.grade);
+        const { afterMs, fail = false } = plan(writes);
+        writes += 1;
+        events.push({ kind: 'write', grade, unanswered });
+        unanswered += 1;
+        return new Promise<void>((resolve, reject) => {
+          setTimeout(() => {
+            unanswered -= 1;
+            events.push({ kind: fail ? 'failed' : 'confirmed', grade });
+            if (fail) reject(new Error('the write timed out'));
+            else resolve();
+          }, afterMs);
+        });
+      },
+      letGo: async () => Promise.resolve({ kind: 'stopped' as const }),
+    };
+    return { control, events };
+  }
+
+  /** Ride `seconds` held on the wall, sampled four times a second. */
+  async function ride(control: GradientTrainer, until: number): Promise<void> {
+    vi.useFakeTimers();
+    try {
+      const session = createGradientSession({ profile: wall(), control });
+      for (let quarter = 0; quarter <= until * 4; quarter += 1) {
+        session.sample(seconds(quarter / 4), 1_000);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  /**
+   * Every write is made with nothing unanswered, and is at most one step from
+   * the grade the machine last confirmed (flat before any): the walk is from
+   * the wire, whatever the machine did with the writes before it.
+   */
+  function expectWalkedFromTheWire(events: readonly Event[]): number[] {
+    let confirmed = 0;
+    const grades: number[] = [];
+    for (const event of events) {
+      if (event.kind === 'confirmed') confirmed = event.grade;
+      if (event.kind !== 'write') continue;
+      grades.push(event.grade);
+      expect(event.unanswered, `the write of ${String(event.grade)} %`).toBe(0);
+      expect(
+        Math.abs(event.grade - confirmed),
+        `${String(event.grade)} % after ${String(confirmed)} % confirmed`,
+      ).toBeLessThanOrEqual(MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND + 1e-9);
+    }
+    return grades;
+  }
+
+  it('steps a machine that answers in 2 s one step a write', async () => {
+    const machine = lateMachine(() => ({ afterMs: 2_000 }));
+    await ride(machine.control, 16);
+    const grades = expectWalkedFromTheWire(machine.events);
+    // It climbed, one step at a time.
+    expect(grades.at(-1)).toBeGreaterThan(6);
+  });
+
+  it('steps a machine that answers in 4 s one step a write', async () => {
+    const machine = lateMachine(() => ({ afterMs: 4_000 }));
+    await ride(machine.control, 20);
+    const grades = expectWalkedFromTheWire(machine.events);
+    expect(grades.at(-1)).toBeGreaterThan(6);
+  });
+
+  it('walks on from the last grade confirmed when a write hangs 5 s and fails', async () => {
+    // 2 % and 4 % confirmed at once; 6 % hangs five seconds and fails.
+    const machine = lateMachine((index) =>
+      index === 2 ? { afterMs: 5_000, fail: true } : { afterMs: 10 },
+    );
+    await ride(machine.control, 14);
+    const grades = expectWalkedFromTheWire(machine.events);
+    // Non-vacuity: the hang and the failure happened, and the ride went on up.
+    expect(machine.events.some((event) => event.kind === 'failed')).toBe(true);
+    expect(grades.slice(0, 4)).toEqual([2, 4, 6, 6]);
+    expect(grades.at(-1)).toBeGreaterThan(8);
+  });
+
+  it('walks from flat again when the first write hangs 3 s and fails', async () => {
+    const machine = lateMachine((index) =>
+      index === 0 ? { afterMs: 3_000, fail: true } : { afterMs: 10 },
+    );
+    await ride(machine.control, 10);
+    const grades = expectWalkedFromTheWire(machine.events);
+    expect(machine.events.some((event) => event.kind === 'failed')).toBe(true);
+    expect(grades.slice(0, 3)).toEqual([2, 2, 4]);
+  });
+  it('shows a fault and walks on when a write never settles at all', async () => {
+    // The real protocol client over a channel whose third grade write is
+    // neither resolved nor rejected by the stack: its procedure timeout has
+    // to free the session, or it stays busy for the rest of the ride with the
+    // trainer on its last grade and nothing on screen.
+    const events: Event[] = [];
+    const faults: string[] = [];
+    const listeners: ((value: DataView) => void)[] = [];
+    let gradeWrites = 0;
+    const channel: FitnessMachineChannel = {
+      enableControlPointIndications: () => Promise.resolve(),
+      onControlPointIndication: (listener) => {
+        listeners.push(listener);
+        return () => undefined;
+      },
+      onStatus: () => () => undefined,
+      writeControlPoint: (value) => {
+        const op = value[0] as number;
+        if (op === 0x11) {
+          const grade = new DataView(value.buffer, value.byteOffset).getInt16(3, true) / 100;
+          const unanswered =
+            events.filter((event) => event.kind === 'write').length -
+            events.filter((event) => event.kind !== 'write').length;
+          events.push({ kind: 'write', grade, unanswered });
+          gradeWrites += 1;
+          if (gradeWrites === 3) {
+            setTimeout(() => {
+              events.push({ kind: 'failed', grade });
+            }, CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS * 1_000);
+            return new Promise<void>(() => undefined);
+          }
+          queueMicrotask(() => {
+            events.push({ kind: 'confirmed', grade });
+          });
+        }
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener(new DataView(Uint8Array.of(0x80, op, 0x01).buffer));
+          }
+        });
+        return Promise.resolve();
+      },
+    };
+    vi.useFakeTimers();
+    try {
+      const control = createTrainerControl(channel, {
+        powerRange: { minimum: watts(0), maximum: watts(2_000), increment: watts(1) },
+        scheduleTimeout: (afterSeconds, run) => {
+          const handle = setTimeout(run, afterSeconds * 1_000);
+          return () => {
+            clearTimeout(handle);
+          };
+        },
+      });
+      await control.requestControl();
+      const session = createGradientSession({ profile: wall(), control });
+      for (let quarter = 0; quarter <= 14 * 4; quarter += 1) {
+        session.sample(seconds(quarter / 4), 1_000);
+        await vi.advanceTimersByTimeAsync(250);
+        const { fault } = session.state();
+        if (fault !== undefined) faults.push(fault);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const grades = expectWalkedFromTheWire(events);
+    // The rider was told, and the climb went on from the grade confirmed.
+    expect(faults).toContain('The trainer did not answer. The next gradient will be sent again.');
+    expect(grades.slice(0, 4)).toEqual([2, 4, 6, 6]);
+    expect(grades.at(-1)).toBeGreaterThan(8);
   });
 });

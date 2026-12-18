@@ -3,7 +3,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react';
 
 import {
+  THRESHOLD_POWER_MAXIMUM,
   unixSeconds,
+  usableThresholdPower,
   type Kilograms,
   type ThresholdTestKind,
   type Watts,
@@ -201,7 +203,9 @@ export function FindThresholdView({
       .getAthlete(analysis.athleteId)
       .then((athlete) => {
         if (live) {
-          setThreshold(athlete?.thresholdPower);
+          // One above the maximum is not the rider's threshold: a test sent
+          // with none starts from a starting point instead.
+          setThreshold(usableThresholdPower(athlete?.thresholdPower));
           setMass(athlete?.mass);
           setAthleteFailed(false);
           setAthleteRead(true);
@@ -248,7 +252,12 @@ export function FindThresholdView({
     chooseAnswers({ ...questionsOf(answers), ...change }, change, globalThis.history.state);
   };
 
-  const offered = history?.kind === 'starting-point' ? history : undefined;
+  // An estimate above the threshold maximum is not offered: the store would
+  // refuse it, and a *Set* that can only fail says nothing about why.
+  const offered =
+    history?.kind === 'starting-point' && history.thresholdPower <= THRESHOLD_POWER_MAXIMUM
+      ? history
+      : undefined;
   // #3684: the step, for a test this screen offers once all three are answered.
   const chosen =
     answers.step === 'ready' && suggestion !== undefined && answers.riding !== undefined

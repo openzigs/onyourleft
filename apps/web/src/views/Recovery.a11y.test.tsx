@@ -124,9 +124,10 @@ function expectClean(where: string, root: ParentNode = document.body): void {
           ? control.parentElement?.classList.contains('oyl-details') === true
           : control.tagName === 'TEXTAREA'
             ? control.classList.contains('oyl-instance__card-box')
-            : control.getAttribute('type') === 'checkbox'
+            : control.getAttribute('type') === 'checkbox' ||
+                control.getAttribute('type') === 'radio'
               ? control.closest('.oyl-recover') !== null &&
-                THEME.includes(".oyl-recover input[type='checkbox']")
+                THEME.includes(`.oyl-recover input[type='${control.getAttribute('type') ?? ''}']`)
               : control.classList.contains('oyl-input');
     expect(declared, `${where}: ${control.outerHTML}`).toBe(true);
   }
@@ -147,6 +148,48 @@ describe('recovery on the Instance screen, in each of its states (#3742)', () =>
     expect(document.body.textContent).toContain('That recovery code has been used already.');
     expectClean('recover refused');
   });
+
+  it.each([
+    ['asked', undefined],
+    ['refused', { kind: 'refused', text: 'Asked too often.' } as const],
+  ])(
+    'passes the audit signing in by email: the mail %s, then a mailed code refused (#3908)',
+    async (what, signInMailAnswer) => {
+      await open(
+        scriptedInstance({
+          ...(signInMailAnswer === undefined ? {} : { signInMailAnswer }),
+          recoverAnswer: { kind: 'refused', text: 'That code has expired.' },
+        }),
+      );
+      await openDisclosure(RECOVER_TEXT.summary);
+      await typeIntoTextArea(fieldLabelled<HTMLTextAreaElement>(RECOVER_TEXT.cardLabel), CARD);
+      const byMail = [...document.querySelectorAll('.oyl-recover label')]
+        .find((each) => each.textContent?.trim() === RECOVER_TEXT.byMail)
+        ?.querySelector<HTMLInputElement>('input[type="radio"]');
+      await act(async () => {
+        byMail?.click();
+        await Promise.resolve();
+      });
+      await settle();
+      expectClean(`by mail chosen (${what})`);
+      await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.whoLabel), 'anna_r');
+      await act(async () => {
+        buttonNamed(RECOVER_TEXT.ask).click();
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+      await settle();
+      expect(document.body.textContent).toContain(
+        signInMailAnswer === undefined ? RECOVER_TEXT.asked : 'Asked too often.',
+      );
+      expectClean(`mail ${what}`);
+      await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.mailedCodeLabel), 'wxyz');
+      await submitNamed(RECOVER_TEXT.button);
+      expect(document.body.textContent).toContain('That code has expired.');
+      expectClean(`mailed code refused (${what})`);
+    },
+  );
 
   it('passes the audit with the new codes shown on the Connect screen after a failed sign-in', async () => {
     await open(

@@ -45,6 +45,22 @@
  * {@link WATCH_AFTER_METRES}. A case riding all of it ran past a test's 5 s
  * under coverage on CI, and a case that times out leaves its ride pumping
  * the next case's frames: the 0.7 s failures beside each timeout.
+ *
+ * ## On the device's clock — #4097
+ *
+ * The frame pacer and the quality ladder are timed on a wall clock of their
+ * own ({@link wallMs}, `GameView`'s `frameNow`), which moves one frame at
+ * {@link FPS} each animation frame however much ride the frame covers. On
+ * the ride's clock the approach's {@link APPROACH_FRAME_MS} frames read to the
+ * ladder as a device far too slow (`quality.ts` §`FRAME_MS_REDUCE_ABOVE`), so
+ * by about 170 m it had stepped down to the 24 fps rung, and the pacer drew
+ * four of every five frames: 43 of 54 from 172 m to 180 m, measured on
+ * 2026-12-10. The drawn rider was in the right place for every frame drawn
+ * (0.147 m a frame, 0.295 m across a skipped one), but {@link mostJump} reads
+ * a move per frame drawn, so a press past about 170 m read 0.25 m to 0.41 m
+ * with no jump in the product. That was a harness's clock, not a stutter: on
+ * the wall clock every frame is drawn, and the move is even to the
+ * millimetre. The press at 195 m, past the first junction, is the case.
  */
 
 import { act } from 'react';
@@ -92,9 +108,10 @@ const ROWS = [0, 230, 400, 650, 820, 1_090, 1_280, 1_510];
 /**
  * Where the U-turn is pressed, metres ridden: on the major road, clear of the
  * first junction, at places across a 10 m sample and over the straight, so
- * that no one place the half-turn is tuned to stands for every press.
+ * that no one place the half-turn is tuned to stands for every press; and
+ * **195**, 15 m past that junction (#4097, @see the module note).
  */
-const PRESS_AT_METRES = [64, 70, 72, 75, 77, 79, 99, 109, 118, 125, 131, 138, 157] as const;
+const PRESS_AT_METRES = [64, 70, 72, 75, 77, 79, 99, 109, 118, 125, 131, 138, 157, 195] as const;
 
 /**
  * #3090: where a U-turn is pressed before a junction choice, and how far past
@@ -102,9 +119,11 @@ const PRESS_AT_METRES = [64, 70, 72, 75, 77, 79, 99, 109, 118, 125, 131, 138, 15
  * the road. At 125 m the grid's corner, the junction the road back reaches
  * first, is 117 m and 107 m ahead at the two choices: past the lock, inside
  * the prompt's reach. (#3090's own case, a U-turn 10 to 25 m past the first
- * junction, puts the corner the same distance ahead; it is not pressed here
- * because the drawn rider steps by 0.15 m to 0.4 m frame to frame from 10 m
- * past that junction with no press at all, which this bound would read.)
+ * junction, puts the corner the same distance ahead. It was not pressed here
+ * because the drawn rider read 0.15 m to 0.4 m steps from 10 m past that
+ * junction with no press at all; that was the harness's clock (#4097, @see
+ * the module note), and {@link PRESS_AT_METRES}' 195 m now holds a press
+ * there to this bound.)
  */
 const PRESS_BEFORE_CHOICE_AT_METRES = 125;
 const CHOICE_AFTER_METRES = [8, 18] as const;
@@ -138,6 +157,12 @@ const JUMP_METRES = 0.05;
 
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
+/**
+ * The device's clock, which the frame pacer and the quality ladder are timed
+ * on: one frame at {@link FPS} each animation frame, whatever {@link nowMs}
+ * covers (#4097, @see the module note).
+ */
+let wallMs = 0;
 let frameMs = APPROACH_FRAME_MS;
 let mounted: Mounted | undefined;
 const drawn: { readonly frame: SceneFrame; readonly input: SceneInput }[] = [];
@@ -148,6 +173,7 @@ function freshRide(): void {
   drawn.length = 0;
   pending = [];
   nowMs = 0;
+  wallMs = 0;
   frameMs = APPROACH_FRAME_MS;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     pending.push(callback);
@@ -167,6 +193,7 @@ async function pump(): Promise<void> {
   const next = pending.shift();
   if (next === undefined) return;
   nowMs += frameMs;
+  wallMs += 1000 / FPS;
   await act(async () => {
     next(nowMs);
     await Promise.resolve();
@@ -326,6 +353,7 @@ async function rideToThePress(
       trainer={trainer(written)}
       renderer={() => Promise.resolve(capturingRenderer())}
       now={() => nowMs}
+      frameNow={() => wallMs}
     />,
   );
   for (let tries = 0; tries < 50 && rideButton()?.textContent !== 'Ride Open world'; tries++) {

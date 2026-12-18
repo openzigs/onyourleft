@@ -56,7 +56,7 @@ import {
 } from '../workout/replan-text';
 
 import type { RideWorkoutSnapshot, TrainerSnapshot } from './controller';
-import { ASKING_FOR_CONTROL, WORKOUT_TRAINER_PROMISE, WorkoutPanel } from './WorkoutPanel';
+import { ASKING_FOR_CONTROL, START, WORKOUT_TRAINER_PROMISE, WorkoutPanel } from './WorkoutPanel';
 
 const ATHLETE = toAthleteId('athlete-a');
 
@@ -588,9 +588,9 @@ describe('why the target is eased — #585', () => {
     // The floor's way back is two steps, and the way out is the panel's button
     // — both behind the disclosure since #605, so NOT shown until it is opened.
     expect(text).not.toContain('steps up to a lighter target first');
-    expect(text).not.toContain('Press End workout to leave it.');
+    expect(text).not.toContain('Press End workout and save to leave it.');
     expect(disclosed(view.container)).toContain('steps up to a lighter target first');
-    expect(disclosed(view.container)).toContain('Press End workout to leave it.');
+    expect(disclosed(view.container)).toContain('Press End workout and save to leave it.');
     expect(easedNotice(view.container)).toBeDefined();
 
     await view.rerender(
@@ -635,7 +635,7 @@ describe('what a stalled rider sees first — #605', () => {
     const details = view.container.querySelector('section .oyl-status details');
     expect(details).not.toBeNull();
     expect((details as HTMLDetailsElement).open).toBe(false);
-    expect(details?.textContent).toContain('Press End workout to leave it.');
+    expect(details?.textContent).toContain('Press End workout and save to leave it.');
   });
 
   it('puts End workout before the notice, and the reading after both', async () => {
@@ -1222,6 +1222,34 @@ describe('re-plans during the ride — #1244', () => {
  * screen when their place is under the fold (`FoldDock.tsx`). Where they are
  * drawn is `ride-chooser.browser.spec.ts` §"#3739"'s.
  */
+describe('the ready-to-ride card’s Start while re-plans are on — #1329, #3836', () => {
+  const replanning = {
+    idle: true,
+    replansAvailable: true,
+    offered: { status: 'offered', record: record('Tempo from Workouts') } as const,
+  };
+  const buttonNames = (root: ParentNode): string[] =>
+    queryAll<HTMLButtonElement>(root, 'button').map((each) => each.textContent ?? '');
+
+  it('reads "Ride, with re-plans" while the switch is on, and starts with re-plans', async () => {
+    const started: boolean[] = [];
+    const view = await render({
+      ...replanning,
+      onStart: (_chosen, choices) => {
+        started.push(choices.replans === true);
+      },
+    });
+    expect(buttonNames(view.container)).toContain(START);
+    const input = queryAll<HTMLInputElement>(view.container, 'input[role="switch"]')[0];
+    await activateWithKeyboard(input as HTMLElement);
+    const names = buttonNames(view.container);
+    expect(names).toContain(RIDE_WITH_REPLANS);
+    expect(names).not.toContain(START);
+    await activateWithKeyboard(buttonSaying(view.container, RIDE_WITH_REPLANS) as HTMLElement);
+    expect(started).toEqual([true]);
+  });
+});
+
 describe('the screen’s one press, kept on the screen — #3739', () => {
   const docked = (button: HTMLElement | undefined): boolean =>
     button?.closest('[data-oyl-dock-place]') !== null && button !== undefined;

@@ -154,12 +154,12 @@ describe('the privacy manifest — tracking and collected data', () => {
   it('goes red when a collected row and the manifest part', () => {
     // A row that becomes collected: the manifest lacks its type.
     const more = APP_PRIVACY_LABEL.map((row) =>
-      row.appleType === 'Email Address'
+      row.appleType === 'Product Interaction'
         ? { ...row, collected: true, linked: true, purposes: ['App Functionality' as const] }
         : row,
     );
     expect(collectedDataFaults(manifest, more)).toEqual([
-      'NSPrivacyCollectedDataTypeEmailAddress is collected but not in the manifest',
+      'NSPrivacyCollectedDataTypeProductInteraction is collected but not in the manifest',
     ]);
     // A row that stops being collected leaves a type the manifest still declares.
     const fewer = APP_PRIVACY_LABEL.map((row) =>

@@ -11,7 +11,8 @@
  *
  * ## Whom each reaches (#83's choke point)
  *
- * Publishing, withdrawing and sharing efforts are the caller's own: `own`. The
+ * Publishing, withdrawing, sharing efforts and listing the caller's shared
+ * efforts (#4473) are the caller's own: `own`. The
  * list, one segment and a board reach OTHER athletes — the segments they
  * published and the efforts they shared — and declare `exempt`, because no
  * athlete is in their path: the choke point's rule is applied INSIDE the read,
@@ -24,7 +25,15 @@
  */
 
 import { errorResponse } from '../errors.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  PAGE_QUERY,
+  queryOf,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { Outcome } from '../auth/identity.ts';
 import {
   BOARD_PERIODS,
@@ -100,13 +109,18 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
-      'Publish one of your segments to every rider on this instance: its name, sport, path, endpoint radius and bearing tolerance (#68). Its id is a digest of that definition, so the same one sent again is the same segment. The instance measures the distance itself. Your device publishes only a segment none of your privacy zones touches at either end.',
+      'Publish one of your segments to every rider on this instance: its name, sport, path, endpoint radius and bearing tolerance (#68). Its id is a digest of that definition, so the same one sent again is the same segment: `published` is `false` when it was here already. `visible` is `false` only when it was here already from a rider you may not see, so it is not shown to you (#4448). The instance measures the distance itself. Your device publishes only a segment none of your privacy zones touches at either end.',
     ...SESSION,
     request: object({ segment: definitionSchema }),
     errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed'],
     response: {
       contentType: 'application/json',
-      schema: object({ segmentId: string, createdAt: integer, published: boolean }),
+      schema: object({
+        segmentId: string,
+        createdAt: integer,
+        published: boolean,
+        visible: boolean,
+      }),
     },
     handle: async (context) =>
       answer(await segmentsOf(context).publish(callerOf(context), context.json)),
@@ -115,6 +129,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/segments',
     operationId: 'listSegments',
+    query: PAGE_QUERY,
     reaches: { exempt: LISTED },
     summary:
       'The segments published on this instance, newest first: `?limit=` (1–200, default 50) and `?cursor=` from the page before. A name, sport, distance and when it was published — never its path or who published it.',
@@ -174,7 +189,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     narrows: { field: 'efforts', to: (value) => Array.isArray(value) && value.length === 0 },
     reaches: 'own',
     summary:
-      'Share your efforts on a published segment from one of your synced rides, by the SHA-256 of its file, replacing what you shared from that ride before; none withdraws them. Each is its start, its elapsed time and its visibility as your device decided it: `private-match` — an end in one of your privacy zones, or any effort on a segment whose path passes through one — is kept for your own board and never ranked on anybody else’s. Each must lie within the ride’s recorded time.',
+      'Share your efforts on a published segment from one of your synced rides, by the SHA-256 of its file, replacing what you shared from that ride before; none withdraws them. Withdrawing needs only the ride to be yours: it answers `{ efforts: 0 }` whatever has become of the segment, and says nothing about it. Each is its start, its elapsed time and its visibility as your device decided it: `private-match` — an end in one of your privacy zones, or any effort on a segment whose path passes through one — is kept for your own board and never ranked on anybody else’s. Each must lie within the ride’s recorded time.',
     ...SESSION,
     request: object({
       efforts: {
@@ -200,8 +215,40 @@ export const SEGMENT_ROUTES: readonly Route[] = [
   },
   {
     method: 'GET',
+    path: '/v1/segment-efforts',
+    operationId: 'listSharedSegmentEfforts',
+    query: queryOf({ segmentId: { type: 'string' } }),
+    reaches: 'own',
+    summary:
+      'Every effort you shared, on any segment — or, with `?segmentId=`, on that one only — and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.',
+    ...SESSION,
+    errors: ['unauthenticated', 'validation_failed'],
+    response: {
+      contentType: 'application/json',
+      schema: object({
+        items: {
+          type: 'array',
+          items: object({
+            segmentId: string,
+            content: string,
+            startedAt: integer,
+            elapsedSeconds: number,
+            visibility: { type: 'string', enum: ['public', 'private-match'] },
+          }),
+        },
+      }),
+    },
+    handle: async (context) =>
+      answer(await segmentsOf(context).sharedEfforts(callerOf(context), context.url.searchParams)),
+  },
+  {
+    method: 'GET',
     path: '/v1/segments/{segmentId}/leaderboard',
     operationId: 'getSegmentLeaderboard',
+    query: queryOf({
+      scope: { type: 'string', enum: BOARD_SCOPES },
+      period: { type: 'string', enum: BOARD_PERIODS },
+    }),
     reaches: {
       exempt:
         'a board ranks other riders’ shared efforts: each row’s athlete is held to the choke point’s rule inside the one read (`sql-store.ts` §`seenBy`), with the ride and the effort both public, so a rider the caller may not see is left out rather than refused',
@@ -302,6 +349,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/moderation/segment-log',
     operationId: 'listSegmentIntegrityLog',
+    query: PAGE_QUERY,
     reaches: 'moderation',
     summary:
       'The leaderboard integrity log (#69), oldest first, `?limit=` and `?cursor=`: every effort the instance’s rule excluded and every flag a rider raised — who, whose, which segment and effort, why, and when. Append-only; the moderators’ only.',
