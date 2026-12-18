@@ -176,4 +176,27 @@ describe('the riders near you on the HUD — #2386', () => {
     });
     expect(panel()).not.toBeNull();
   });
+
+  it('also draws the lap splits behind the panel, for a window under 47 rem tall where it is clipped', async () => {
+    const laps = [
+      {
+        startedAt: unixSeconds(1_800_000_000),
+        elapsedTime: seconds(312),
+        movingTime: seconds(312),
+        distance: route(true).totalDistance,
+        averagePower: watts(205),
+      },
+    ];
+    await hud({ nearby: NEARBY, laps, lapSeconds: 20 }, true);
+    const behind = document.querySelectorAll('.oyl-hud__laps--behind-nearby');
+    expect(behind).toHaveLength(1);
+    // One swap control only: the panel's, so focus has one place to go.
+    expect(behind[0]?.querySelector('button')).toBeNull();
+    expect(document.querySelectorAll('.oyl-hud__swap')).toHaveLength(1);
+  });
+
+  it('draws no spare lap splits with no loop', async () => {
+    await hud({ nearby: NEARBY });
+    expect(document.querySelector('.oyl-hud__laps')).toBeNull();
+  });
 });

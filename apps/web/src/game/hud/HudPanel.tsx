@@ -772,8 +772,15 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
           ) : splits !== null && racePanel === 'laps' ? (
             splits
           ) : (
-            // #2386: a free ride's riders near you, in the same place.
-            <NearbyRiders nearby={nearby} swap={swap('laps')} />
+            // #2386: a free ride's riders near you, in the same place. Where
+            // the splits are drawn too, they sit behind it for a window under
+            // 47 rem tall, where the riders panel is clipped (#2080's ruling).
+            <>
+              <NearbyRiders nearby={nearby} swap={swap('laps')} />
+              {splitsShown && laps !== undefined ? (
+                <LapSplits splits={lapSplits(laps, props.lapSeconds, lapPower)} behindNearby />
+              ) : null}
+            </>
           )
         ) : splits !== null && racePanel === 'laps' ? (
           splits

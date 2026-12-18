@@ -11837,6 +11837,14 @@ html:has(.oyl-open-world__go) {
   }
 }
 
+/* #2386: the riders near you take the splits' place from 47 rem tall; under
+   it that panel is clipped, so the splits behind it are drawn (#2080). */
+@media (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud .oyl-hud__laps--behind-nearby {
+    display: none;
+  }
+}
+
 /*
  * A ROOM RACE'S STANDINGS IN A LAPTOP'S WINDOW — #2286, the owner's request of
  * 2026-11-06.
