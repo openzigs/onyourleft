@@ -3366,12 +3366,22 @@ function GameScreen({
    * and re-picks its card, as a link from the picker does.
    */
   const [openedOn, setOpenedOn] = useState(picked);
+  /** {@link openedOn} as the listener below last set it, which it reads without re-subscribing. */
+  const addressRoute = useRef(openedOn);
   useEffect(() => {
     if (phase !== 'choosing') return;
     const onAddress = (): void => {
       const named = gameRouteFromHash(globalThis.location.hash);
       if (named === undefined) return;
-      setOpenedOn(named);
+      if (named !== addressRoute.current) {
+        addressRoute.current = named;
+        // #2395's review: back to the chooser's loading state until the
+        // address's level is read, as on the first open. Left as it was, the
+        // level read before stayed the first card while the new one was read,
+        // so *Ride* named it, and a press rode it, under an address naming another.
+        setRoutes(undefined);
+        setOpenedOn(named);
+      }
       setPicked(named);
     };
     globalThis.addEventListener('hashchange', onAddress);

@@ -300,7 +300,7 @@
  * follow the rider's announcement setting. A ruling for this mode is the
  * owner's, and reversing it is the membership of one array.
  *
- * ## ⚠️ Seven kinds are spoken with announcements OFF — {@link ALWAYS_SPOKEN}
+ * ## ⚠️ Some kinds are spoken with announcements OFF — {@link ALWAYS_SPOKEN}
  *
  * #395's table says the safety rows are *"on when announcements are on"*, and
  * this module departs from that cell on purpose. Those three sentences were
@@ -480,7 +480,8 @@ export const PRIORITY: readonly AnnouncementKind[] = [
 
 /**
  * The kinds said whether or not the rider turned announcements on — #445.
- * @see the module note §"Seven kinds are spoken with announcements OFF"
+ * @see the module note §"Some kinds are spoken with announcements OFF". The heading
+ * carries no count since #2395's review: it said three, then seven, with ten here.
  */
 export const ALWAYS_SPOKEN: readonly AnnouncementKind[] = [
   'trainer-lost',

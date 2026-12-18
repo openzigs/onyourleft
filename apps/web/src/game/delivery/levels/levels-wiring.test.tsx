@@ -437,6 +437,60 @@ describe('the Delivery picker lists the built-in levels — #2362, ADR 0065 D-8.
     expect(read).toStrictEqual([FIRST.id, second.id]);
   });
 
+  it('names no level on Ride while the address’s new level is still being read — #2395’s review', async () => {
+    writeLevelProgress(localStorage, ALL_OPEN);
+    const second = SHIPPED_LEVELS.list()[1];
+    if (second === undefined) throw new Error('the app ships one level');
+    // The second level's file held back until the test lets it go.
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const base = port();
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)), {
+      port: {
+        ...base,
+        loadDeliveryLevel: (id) =>
+          id === second.id
+            ? held.then(() => base.loadDeliveryLevel?.(id))
+            : (base.loadDeliveryLevel?.(id) ?? Promise.resolve(undefined)),
+      },
+    });
+    await until(() => rideButton()?.textContent?.includes(FIRST.name) === true);
+    await act(async () => {
+      globalThis.location.hash = hrefForGamePlay('delivery', levelRouteId(second.id));
+      globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+      await Promise.resolve();
+    });
+    // The level's read is not back: the chooser is loading, as on the first
+    // open, and offers no Ride at all, the level read before least of all.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(read).toStrictEqual([FIRST.id]);
+    expect(rideButton()).toBeUndefined();
+    await act(async () => {
+      letGo();
+      await held;
+    });
+    await until(() => rideButton()?.textContent?.includes(second.name) === true);
+    expect(read).toStrictEqual([FIRST.id, second.id]);
+    // The same address said again reads nothing and leaves the chooser as it is.
+    await act(async () => {
+      globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+      await Promise.resolve();
+    });
+    for (let turn = 0; turn < 20; turn += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(rideButton()?.textContent).toContain(second.name);
+    expect(read).toStrictEqual([FIRST.id, second.id]);
+  });
+
   it('re-picks the level over a saved route already pressed when the address names another level — #2395', async () => {
     writeLevelProgress(localStorage, ALL_OPEN);
     const second = SHIPPED_LEVELS.list()[1];
