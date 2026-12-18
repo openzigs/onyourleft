@@ -25,6 +25,19 @@
  * agreeing, not of one of them, which is why it is asserted here against a
  * simulated trainer rather than in either package alone.
  *
+ * ## A large rise is ramped, not stepped — #4425
+ *
+ * The owner's ruling of 2026-12-15: an ERG target more than
+ * {@link LARGEST_ERG_STEP_WATTS} above the one the trainer CONFIRMED is
+ * written as a ramp over {@link ERG_STEP_RAMP_SECONDS}, one write a tick,
+ * ending at the block's target (§`ergStepCap`) — a block change, a Resume from
+ * the floor, a relief lifted. A fall, a smaller rise and a first target with
+ * none confirmed are written at once, and a ramp block's own climb is never
+ * split. ⚠️ **Only what is written is ramped**: the player's plan, its clock,
+ * the target it reports and what the ride records are the block's, and the
+ * workout graph waits out the ramp before it calls the trainer's target a
+ * different one (`workout-graph.ts` §`BLOCK_START_GRACE_SECONDS`).
+ *
  * ## Easing the trainer, and letting it go — two different commands (#372, #441)
  *
  * ⚠️ **This section has been rewritten twice, and a reviewer who remembers
@@ -131,6 +144,7 @@ import {
   type Watts,
   type WorkoutPlayer,
   type WorkoutRescue,
+  type WorkoutSegment,
   type WorkoutTimeline,
   gradePercent,
 } from '@onyourleft/domain';
@@ -183,6 +197,32 @@ export const LARGEST_RAISE_WATTS = 50;
  * still the interval.
  */
 export const CARRY_ON_RAMP_SECONDS = 10;
+
+/**
+ * The largest rise in ERG target a workout writes in one step, in watts —
+ * #4425, the owner's ruling of 2026-12-15: "ramp large ERG jumps over a few
+ * seconds". A block whose target is more than this above the target the
+ * trainer CONFIRMED is reached by a ramp of {@link ERG_STEP_RAMP_SECONDS};
+ * a smaller rise, and every fall, is written at once.
+ *
+ * ⚠️ **A pick, not a measurement**, and the same number as
+ * {@link LARGEST_RAISE_WATTS} on purpose: the most this file already lets a
+ * trainer's load go up by in one write it did not ask the rider about.
+ */
+export const LARGEST_ERG_STEP_WATTS = 50;
+
+/**
+ * How long a large rise in ERG target takes, in seconds — #4425. From the
+ * target the trainer confirmed to the block's, in a straight line, one write
+ * a tick: the first step on the block's first tick, the block's own target on
+ * the last (@see LARGEST_ERG_STEP_WATTS).
+ *
+ * ⚠️ **A pick, not a measurement.** "A few seconds" was the ruling. Half of
+ * {@link CARRY_ON_RAMP_SECONDS}, because this rider is already pedalling
+ * against the last block's target, where that one has only just found the
+ * pedals; and short enough that a minute's interval is still a minute's.
+ */
+export const ERG_STEP_RAMP_SECONDS = 5;
 
 /**
  * The one simulation a workout ever writes — #3619: a flat road, grade 0,
@@ -951,6 +991,88 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     }
   };
 
+  /**
+   * A large rise in ERG target being ramped — #4425, `undefined` with none in
+   * force. `segment` is the start of the block it ramps into, `start` what the
+   * trainer had confirmed when it began, `from` the tick of its first step and
+   * `step` the last step offered.
+   */
+  let ergStep:
+    | {
+        readonly segment: Seconds | undefined;
+        readonly start: Watts;
+        readonly from: Seconds;
+        step: Watts | undefined;
+      }
+    | undefined;
+  /**
+   * The start of the block the last of the plan's own targets was offered for
+   * — #4425. A ramp block's target moves every second, and a trainer slow to
+   * answer is a long way behind it by the next ask; that is the plan's own
+   * ramp, and is never split into another.
+   */
+  let planSegment: Seconds | undefined;
+
+  /**
+   * What a large rise lets the trainer be sent at `now` for a target of
+   * `target` in `segment` — #4425 — or `undefined` to write the target at
+   * once: a fall, a rise of no more than {@link LARGEST_ERG_STEP_WATTS}, no
+   * target the trainer has confirmed, a ramp block's own climb, or a ramp
+   * that has run its length.
+   *
+   * ⚠️ **From the target the trainer CONFIRMED, never from what was offered.**
+   * A ramp goes on only while the trainer still confirms the step this session
+   * last offered (`lastOffered`, landed), and only in the block it began in.
+   * Anything else written in between — an ease, a flat road, a step refused —
+   * or another block, and it is planned afresh from what the trainer confirms
+   * then, so it never climbs from a number the machine is not holding. Inside
+   * its block it follows the target to the end of its time, so a ramp block
+   * it rises into is met where it has got to. It ends at the ride's ceiling
+   * when the target is over it: the writer writes nothing higher.
+   *
+   * Only what is WRITTEN is ramped. The player is answered with each step and
+   * told it has not had its target (`answer`), so its plan, its clock and the
+   * target it reports are the block's throughout.
+   */
+  const ergStepCap = (
+    now: Seconds,
+    target: Watts,
+    segment: WorkoutSegment | undefined,
+  ): Watts | undefined => {
+    const holding = control.targetPower();
+    const confirmed = holding.kind === 'confirmed' ? holding.target : undefined;
+    const end = Math.min(target, ceiling);
+    // Nothing else has been written since this session's last target landed.
+    const holdsOurs = confirmed !== undefined && lastOffered?.landed === confirmed;
+    const onCourse =
+      ergStep !== undefined &&
+      ergStep.segment === segment?.startsAt &&
+      holdsOurs &&
+      lastOffered?.target === ergStep.step;
+    if (!onCourse) {
+      const rampBlocksOwnClimb =
+        segment !== undefined &&
+        segment.from !== segment.to &&
+        planSegment === segment.startsAt &&
+        holdsOurs;
+      ergStep =
+        confirmed !== undefined && !rampBlocksOwnClimb && end - confirmed > LARGEST_ERG_STEP_WATTS
+          ? { segment: segment?.startsAt, start: confirmed, from: now, step: undefined }
+          : undefined;
+    }
+    if (ergStep === undefined) {
+      return undefined;
+    }
+    const progress = (now - ergStep.from + 1) / ERG_STEP_RAMP_SECONDS;
+    if (progress >= 1) {
+      ergStep = undefined;
+      return undefined;
+    }
+    const step = watts(Math.round(ergStep.start + (end - ergStep.start) * progress));
+    ergStep.step = step;
+    return step;
+  };
+
   const offer = (target: Watts, ramped = false): void => {
     released = false;
     // #3619: a target ends a free stretch. A flat road still waiting for the
@@ -1124,8 +1246,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         // any relief (`player.ts` §`write-target`).
         blockAtFloor = Math.round(thresholdPower * state.intent.share) <= powerFloor;
         // #2669: a workout carried on after a reconnect eases back up.
+        // #4425: and a large rise in target is ramped, from what the trainer
+        // confirmed, when the carry-on holds nothing back.
         const target = raised ? powerFloor : asked;
-        const capped = rampCap(now, target);
+        const capped = rampCap(now, target) ?? ergStepCap(now, target, segment);
+        planSegment = segment?.startsAt;
         offer(capped ?? target, capped !== undefined);
         break;
       }
