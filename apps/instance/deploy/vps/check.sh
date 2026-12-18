@@ -203,6 +203,15 @@ dmarc_doubled() {
   [ -n "${doubled}" ]
 }
 
+# dmarc_has_tag <tag>: true when the DMARC record on stdin writes the tag at
+# all, its value readable or not (#3981): dmarc_tag prints nothing for both a
+# tag left out and one whose value it cannot read.
+dmarc_has_tag() {
+  local found
+  found="$(tr ';' '\n' | tr '[:upper:]' '[:lower:]' | sed -n "s/^[[:space:]]*$1[[:space:]]*=.*/x/p")"
+  [ -n "${found}" ]
+}
+
 # dmarc_records <name>: the DMARC records published for the name, one per line.
 dmarc_records() {
   txt_records "_dmarc.$1" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)'
@@ -211,9 +220,11 @@ dmarc_records() {
 # org_domain <host>: the host's organisational domain as dmarc_held_back's
 # climb ends on it, its last two labels (the public suffix list is not read).
 # Under a two-label public suffix (box.example.co.uk) that is the suffix
-# (co.uk), which publishes no DMARC record of a domain's, so the line that
-# reads it FAILs for such a domain: a false FAIL, never a false PASS
-# (#3981). docs/self-hosting/vps.md 4.1 says so.
+# (co.uk), and the line that reads it reads the suffix's DMARC record in the
+# domain's place: it FAILs if the suffix publishes none, and if the suffix
+# publishes one of its own (some do), it PASSes or FAILs on that record
+# whatever the domain's says (#3981). docs/self-hosting/vps.md 4.1 says to
+# read the domain's record by hand under such a suffix.
 org_domain() {
   local name="$1"
   while :; do
@@ -268,13 +279,15 @@ dmarc_subdomains_rejected() {
 # of it) with adkim=s, the DKIM signature the mail subdomain's own, and aspf
 # relaxed: a provider's bounce domain is a name below the mail subdomain,
 # which aligns only relaxed. A missing adkim= or aspf= is r (RFC 7489 6.3), so
-# adkim= must be written and aspf= may be left out. Its sp=, which governs the
-# names below the mail subdomain, holds their mail back too, or is left out
-# for p= to stand in (#3981). A tag written twice is refused: which one a
-# receiver reads is not known. Prints the reason for a FAIL and never a
+# adkim= must be written and aspf= may be left out. Its sp= holds mail back
+# too, or is left out; one written with no readable value is refused as
+# sp=bogus is (#3981). Under RFC 7489 the domain's sp= covers the names below
+# the mail subdomain; a receiver that walks up the tree (DMARCbis) reads this
+# record's sp=, or its p=, for them. A tag written twice is refused: which one
+# a receiver reads is not known. Prints the reason for a FAIL and never a
 # record or the name.
 dmarc_mail_aligned() {
-  local record
+  local record sp
   record="$(dmarc_one "$1" 'the mail subdomain')" || {
     printf '%s' "${record}"
     return 1
@@ -288,7 +301,11 @@ dmarc_mail_aligned() {
     return 1
     ;;
   esac
-  case "$(dmarc_tag sp <<< "${record}")" in '' | reject | quarantine) ;; *)
+  sp="$(dmarc_tag sp <<< "${record}")"
+  if [ -z "${sp}" ] && dmarc_has_tag sp <<< "${record}"; then
+    sp=unreadable
+  fi
+  case "${sp}" in '' | reject | quarantine) ;; *)
     printf "the mail subdomain's DMARC sp= is not reject or quarantine"
     return 1
     ;;
@@ -414,7 +431,10 @@ check_mail_dns() {
   fi
   [ "${names}" != none ] || return 0
   # Split on commas and spaces by read, not by an unquoted expansion, which
-  # would also expand a `*` among them into the files here.
+  # would also expand a `*` among them into the files here. read stops at the
+  # first newline, so newlines, tabs and carriage returns are commas first: a
+  # list written one name per line is read to its last name (#3981).
+  names="${names//[$'\n\t\r']/,}"
   IFS=', ' read -r -a list <<< "${names}"
   for name in ${list[@]+"${list[@]}"}; do
     [ -n "${name}" ] || continue

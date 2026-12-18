@@ -102,7 +102,8 @@ At your DNS provider, for the hostname riders reach (`<host>`):
    back (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), unless `<host>` has one SPF
    record, `v=spf1 -all`, and unless the domain's own record says `sp=reject` in so many words: that
    line stays red while its `sp=` is still `quarantine` or left to `p=`. Name the other names that send no mail
-   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1) and it checks each of them for `v=spf1 -all` too.
+   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1), or `none` if there are none, and it checks each of them for
+   `v=spf1 -all` too; left unset, that line fails.
 
 ## 3. Bootstrap the box
 
@@ -235,8 +236,10 @@ It checks that:
   under your domain that sends mail is trusted with the instance's mail**: a mail whose bounce address
   is that name, and that passes its SPF, passes DMARC's SPF half for the mail subdomain. `check.sh`
   takes your domain to be `<host>`'s last two labels, as it reads no public suffix list. Under a
-  two-label suffix (`box.example.co.uk`) that is the suffix, so the `sp=reject` line fails whatever
-  your domain's record says: read that record by hand. It can fail wrongly this way, never pass wrongly;
+  two-label suffix (`box.example.co.uk`) that is the suffix, so the `sp=reject` line reads the suffix's
+  DMARC record in place of your domain's: it fails if the suffix publishes none, and if the suffix
+  publishes one of its own (some do), it passes or fails on that record whatever your domain's says.
+  Under such a suffix, read your domain's record by hand, whether the line is red or green;
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
@@ -441,9 +444,12 @@ never in the repository, an issue or a pull request.
    `adkim=s`: the DKIM signature must be the mail subdomain's own. `aspf=r`: a provider's bounce domain
    is usually a name below the mail subdomain, which aligns only relaxed. Relaxed alignment trusts
    every name under your domain that sends mail with the instance's mail, so keep the names that may
-   send few, and give every other one `v=spf1 -all` (section 2.1). Leave `sp=` out, so `p=` covers the
-   names below the mail subdomain, or give it the same value; `check.sh` fails `sp=none` and a tag
-   written twice. Once the reports have shown
+   send few, and give every other one `v=spf1 -all` (section 2.1). Leave `sp=` out or set it to
+   `reject` or `quarantine`; `check.sh` fails any other `sp=`, one with no readable value among them,
+   and a tag written twice. Under RFC 7489 a name below the mail subdomain with no DMARC record of its
+   own takes your domain's record, whose `sp=reject` (section 2.1) covers it; a receiver that walks up
+   the tree of names (the DMARC revision, DMARCbis) reads this record's `sp=` for it instead, or its
+   `p=` when `sp=` is left out. Once the reports have shown
    every mail passing for a few weeks, change `p=quarantine` to `p=reject`. This record covers the mail
    subdomain only; `<host>` and the rest of your domain are section 2.1's DMARC record.
 

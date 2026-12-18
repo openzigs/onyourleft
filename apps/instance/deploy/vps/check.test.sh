@@ -2514,6 +2514,15 @@ printf '"v=DMARC1; p=quarantine; sp=reject; adkim=s; aspf=r"\n' | put dig-TXT-_d
 run_outside
 expect "outside: the mail subdomain's DMARC says sp=reject"
 
+# #3981: an sp= written but unreadable is refused as sp=bogus is, never read
+# as left out.
+for sp in 'sp=' 'sp=none x' 'sp= ' 'sp=bogus'; do
+  new_outside
+  printf '"v=DMARC1; p=reject; %s; adkim=s; aspf=r"\n' "${sp}" | put dig-TXT-_dmarc.mail.example.org
+  run_outside
+  expect "outside: the mail subdomain's DMARC says '${sp}'" "${OUTSIDE_MAIL}"
+done
+
 # #3981: a mail domain dig would read as an option is refused before dig.
 new_outside
 MAIL_DOMAIN=-mail.example.org
@@ -2573,6 +2582,21 @@ new_outside
 printf '"v=spf1 include:_spf.example.net -all"\n' | put dig-TXT-example.org
 run_outside
 expect "outside: a name that sends no mail lets another server send" "${OUTSIDE_NO_MAIL}"
+
+# #3981: a list written one name per line, or split by a tab, is read to its
+# last name: the second has an SPF record that lets a server send.
+for sep in $'\n' $'\t' $'\r\n'; do
+  new_outside
+  NO_MAIL_NAMES="example.org${sep}spare.example.org"
+  printf '"v=spf1 ~all"\n' | put dig-TXT-spare.example.org
+  run_outside
+  expect "outside: the second name on its own line soft-fails ($(printf '%q' "${sep}"))" "${OUTSIDE_NO_MAIL}"
+  if grep -qF 'name 2 of OYL_VPS_NO_MAIL_NAMES has' <<< "${out}"; then
+    ok "outside: the name on its own line is checked, by its place ($(printf '%q' "${sep}"))"
+  else
+    bad "outside: the name on its own line is checked, by its place ($(printf '%q' "${sep}"))"
+  fi
+done
 
 new_outside
 NO_MAIL_NAMES=' , '
