@@ -2813,7 +2813,7 @@ describe('the realistic rider moves like a rider — #625', () => {
       expect(made.fall).toBeCloseTo(clip.times[2] ?? Number.NaN, 6);
       expect(made.riseAt).toBeCloseTo(clip.times[3] ?? Number.NaN, 6);
       expect(made.end).toBeCloseTo(clip.times.at(-1) ?? Number.NaN, 6);
-      expect(made.seated).toBeCloseTo(clip.times.at(-2) ?? Number.NaN, 6);
+      expect(clip.times).toEqual(expect.arrayContaining([expect.closeTo(made.seated, 6)]));
       expect(clip.turns.size).toBe(24);
       expect(clip.rootAt).toHaveLength(clip.times.length * 3);
     });
@@ -3302,17 +3302,26 @@ describe('the realistic rider moves like a rider — #625', () => {
        */
       describe('gets back on over the whole stop, clear of the bicycle and out of the road, both bodies — #3022', () => {
         const BODIES = ['male', 'female'] as const;
-        /** Every twentieth of a second from the rise to the end of the crash. */
+        /**
+         * Every hundredth of a second from the rise to the end of the crash.
+         * It was every twentieth until the review of PR #4566: between two
+         * samples 0.05 s apart the low hand went 7 cm into the road, a forearm
+         * came within 2 cm of the bar and a thigh within 2.5 cm of the saddle,
+         * and every case here passed.
+         */
+        const STEP_SECONDS = 0.01;
         const GETTING_ON = Array.from(
-          { length: Math.round((CRASH_SECONDS - CRASH_RISE_AT_SECONDS) / 0.05) - 1 },
-          (_, i) => Math.round((CRASH_RISE_AT_SECONDS + (i + 1) * 0.05) * 1e6) / 1e6,
+          { length: Math.round((CRASH_SECONDS - CRASH_RISE_AT_SECONDS) / STEP_SECONDS) - 1 },
+          (_, i) => Math.round((CRASH_RISE_AT_SECONDS + (i + 1) * STEP_SECONDS) * 1e6) / 1e6,
         );
         /** The vertices that grip the bars: a hand holding a bar touches it. */
         const HANDS = ['wristL', 'wristR'];
         const ARMS = ['lowerarm01L', 'lowerarm01R', 'upperarm01L', 'upperarm01R'];
+        /** How near a hand's skin is to the bicycle while it holds it: **2 cm**. */
+        const HOLDING_METRES = 0.02;
         /** Until the rider is over the saddle the body keeps clear of the bicycle; from there it sits on it. */
         const OVER_SECONDS =
-          CRASH_LIFTED_SECONDS + 0.75 * (CRASH_SEATED_SECONDS - CRASH_LIFTED_SECONDS);
+          CRASH_LIFTED_SECONDS + 0.645 * (CRASH_SEATED_SECONDS - CRASH_LIFTED_SECONDS);
 
         /** One belt for every case here, with both bodies in it. */
         let riders: Riders;
@@ -3380,7 +3389,7 @@ describe('the realistic rider moves like a rider — #625', () => {
         const leastGap = (
           riders: Riders,
           body: 'male' | 'female',
-          hands: 'with' | 'without' | 'arms',
+          hands: 'with' | 'without' | 'arms' | 'wristL' | 'wristR',
         ): { worst: number; where: string } => {
           const solids = bicycleSolids(riders);
           expect(solids.length).toBeGreaterThan(40);
@@ -3390,6 +3399,7 @@ describe('the realistic rider moves like a rider — #625', () => {
           points.forEach((point, vertex) => {
             if (hands === 'without' && HANDS.includes(heaviest[vertex] ?? '')) return;
             if (hands === 'arms' && !ARMS.includes(heaviest[vertex] ?? '')) return;
+            if ((hands === 'wristL' || hands === 'wristR') && heaviest[vertex] !== hands) return;
             const inFrame = inBicycle(riders, point) as Point;
             for (const solid of solids) {
               const each = gap(inFrame, solid);
@@ -3429,7 +3439,10 @@ describe('the realistic rider moves like a rider — #625', () => {
                 expect.arrayContaining([expect.closeTo(at, 6)]),
               );
             }
-            const lift = times.filter((t) => t > CRASH_LIFT_AT_SECONDS && t < CRASH_LIFTED_SECONDS);
+            // (A millisecond inside: the file's times are 32-bit.)
+            const lift = times.filter(
+              (t) => t > CRASH_LIFT_AT_SECONDS + 1e-3 && t < CRASH_LIFTED_SECONDS - 1e-3,
+            );
             expect(lift, body).toHaveLength(7);
           }
         });
@@ -3457,12 +3470,21 @@ describe('the realistic rider moves like a rider — #625', () => {
           console.log(`#3022: the most a joint moves each 0.2 s — ${lines.join('; ')}`);
         });
 
-        it('keeps every vertex but the hands 3 cm clear of the bicycle until the leg is over the saddle, either side, both riders', () => {
-          const lines: string[] = [];
-          for (const body of BODIES) {
+        // One case a body, so that neither is a slow one (owner ruling #1688:
+        // no per-case timeout). A fall to the right at every hundredth; its
+        // mirror image, the same clip read through the other side's bones, at
+        // every twentieth.
+        it.each(BODIES)(
+          'keeps every vertex but the hands 3 cm clear of the bicycle until the leg is over the saddle, either side — the %s rider',
+          (body) => {
+            const lines: string[] = [];
             for (const side of [1, -1] as const) {
               let least = { gap: Infinity, where: '', at: 0 };
-              for (const seconds of GETTING_ON.filter((t) => t <= OVER_SECONDS + 1e-9)) {
+              const sampled = GETTING_ON.filter(
+                (t, index) => t <= OVER_SECONDS + 1e-9 && (side === 1 || index % 5 === 4),
+              );
+              expect(sampled.length).toBeGreaterThan(side === 1 ? 130 : 26);
+              for (const seconds of sampled) {
                 const { gap: worst, where } = measured(seconds, side, body, 'without');
                 if (worst < least.gap) least = { gap: worst, where, at: seconds };
                 expect(
@@ -3471,12 +3493,12 @@ describe('the realistic rider moves like a rider — #625', () => {
                 ).toBeGreaterThanOrEqual(LEAST_GAP_METRES);
               }
               lines.push(
-                `${body} ${String(side)} ${(least.gap * 100).toFixed(1)} cm at ${least.at.toFixed(2)} s (${least.where})`,
+                `${String(side)} ${(least.gap * 100).toFixed(1)} cm at ${least.at.toFixed(2)} s (${least.where})`,
               );
             }
-          }
-          console.log(`#3022: the least gap getting back on — ${lines.join('; ')}`);
-        });
+            console.log(`#3022: the least gap getting back on, ${body} — ${lines.join('; ')}`);
+          },
+        );
 
         it('sits no deeper into the bicycle than the riding pose does, from the leg over to the end', () => {
           for (const body of BODIES) {
@@ -3494,22 +3516,32 @@ describe('the realistic rider moves like a rider — #625', () => {
         });
 
         it('keeps every limb out of the road all the way back on, both riders', () => {
+          const lines: string[] = [];
           for (const body of BODIES) {
+            let deepest = { road: -Infinity, at: 0 };
             for (const seconds of GETTING_ON) {
-              expect(
-                measured(seconds, 1, body, 'with').road,
-                `${body} ${String(seconds)} s`,
-              ).toBeLessThan(DEEPEST_METRES);
+              // The lowest vertex alone: this case measures no gap.
+              drawn(riders, markerOf(seconds, 1, body));
+              const { points } = bodyNow(riders, body);
+              const lowest = points.reduce((low, point) => Math.min(low, point[1]), Infinity);
+              const road = roadOf(riders) - lowest;
+              if (road > deepest.road) deepest = { road, at: seconds };
+              expect(road, `${body} ${String(seconds)} s`).toBeLessThan(DEEPEST_METRES);
             }
+            lines.push(
+              `${body} ${(deepest.road * 100).toFixed(1)} cm at ${deepest.at.toFixed(2)} s`,
+            );
           }
+          console.log(`#3022: the deepest into the road getting back on — ${lines.join('; ')}`);
         });
 
         it('lifts the bicycle by the hands: they stay where they hold it while it turns up under them', () => {
           const lines: string[] = [];
           for (const body of BODIES) {
-            const held = GETTING_ON.filter(
+            const lifting = GETTING_ON.filter(
               (t) => t >= CRASH_LIFT_AT_SECONDS - 1e-9 && t <= CRASH_LIFTED_SECONDS + 1e-9,
-            ).map((seconds) => {
+            );
+            const held = lifting.map((seconds) => {
               drawn(riders, markerOf(seconds, 1, body));
               return [
                 inBicycle(riders, handOf(riders, 'wristL', body)),
@@ -3518,7 +3550,9 @@ describe('the realistic rider moves like a rider — #625', () => {
             });
             // Held from a tenth of a second in — the hand on the bar is still
             // closing on it at the first frame — to the bicycle on its wheels.
-            const holding = held.slice(2);
+            const holding = held.filter(
+              (_, index) => (lifting[index] ?? 0) >= CRASH_LIFT_AT_SECONDS + 0.1 - 1e-9,
+            );
             const last = holding.at(-1) ?? [];
             const drift = Math.max(
               ...holding.flatMap((each) =>
@@ -3531,7 +3565,7 @@ describe('the realistic rider moves like a rider — #625', () => {
             // Non-vacuity: the bicycle turned from on its side to upright meanwhile.
             expect(crashShare(CRASH_LIFT_AT_SECONDS, false)).toBe(1);
             expect(crashShare(CRASH_LIFTED_SECONDS, false)).toBe(0);
-            expect(holding.length).toBeGreaterThan(6);
+            expect(holding.length).toBeGreaterThan(30);
             // Within 3 cm of their hold on saddle and bar all the way up —
             // without the clip's own hands they move 20 cm and more — and
             // within 8 cm of it as the lift starts.
@@ -3542,6 +3576,84 @@ describe('the realistic rider moves like a rider — #625', () => {
             );
           }
           console.log(`#3022: the hands through the lift — ${lines.join('; ')}`);
+        });
+
+        it('keeps a hand on the bicycle from the lift until the rider is seated, the low hand never lifted off the bar — PR #4566', () => {
+          const lines: string[] = [];
+          for (const body of BODIES) {
+            let loosest = { gap: -Infinity, at: 0 };
+            let lifted = { gap: -Infinity, at: 0 };
+            let letGo = 0;
+            for (const seconds of GETTING_ON.filter(
+              (t) => t >= CRASH_LIFT_AT_SECONDS + 0.1 - 1e-9 && t <= CRASH_SEATED_SECONDS + 1e-9,
+            )) {
+              drawn(riders, markerOf(seconds, 1, body));
+              // A fall to the right: the saddle hand is the left, the bar hand the right.
+              const saddle = leastGap(riders, body, 'wristL').worst;
+              const bar = leastGap(riders, body, 'wristR').worst;
+              const nearer = Math.min(saddle, bar);
+              if (nearer > loosest.gap) loosest = { gap: nearer, at: seconds };
+              if (bar > lifted.gap) lifted = { gap: bar, at: seconds };
+              letGo = Math.max(letGo, saddle);
+            }
+            lines.push(
+              `${body} the nearer hand at most ${(loosest.gap * 100).toFixed(1)} cm off it (${loosest.at.toFixed(2)} s), the bar hand at most ${(lifted.gap * 100).toFixed(1)} cm (${lifted.at.toFixed(2)} s)`,
+            );
+            // One hand or the other is on the bicycle at every sample…
+            expect(loosest.gap, `${body} ${String(loosest.at)} s`).toBeLessThan(HOLDING_METRES);
+            // …and the bar hand slides along the bar to its hood: it was lifted
+            // 20 cm off the bar and set down again until the review of PR #4566.
+            expect(lifted.gap, `${body} ${String(lifted.at)} s`).toBeLessThan(HOLDING_METRES);
+            // Non-vacuity: the other hand does let go, on its way from the saddle to the bar.
+            expect(letGo, body).toBeGreaterThan(0.05);
+          }
+          console.log(`#3022: a hand on the bicycle — ${lines.join('; ')}`);
+        });
+
+        it('swings the leg over no faster than one and a half times the body’s fastest move before it — PR #4566', () => {
+          const lines: string[] = [];
+          for (const body of BODIES) {
+            /** The fastest any of `names` moves between two samples from `from` to `to`, in metres a second. */
+            const fastest = (from: number, to: number, names?: readonly string[]): number => {
+              let peak = 0;
+              let before = drawn(riders, markerOf(from, 1, body)).pose;
+              const steps = Math.round((to - from) / STEP_SECONDS);
+              for (let step = 1; step <= steps; step += 1) {
+                const seconds = from + step * STEP_SECONDS;
+                // Wholly the clip's, so what moves is the clip.
+                expect(crashBodyShare(Math.min(seconds, CRASH_SEATED_SECONDS))).toBe(1);
+                const now = drawn(riders, markerOf(seconds, 1, body)).pose;
+                for (const name of names ?? now.keys()) {
+                  peak = Math.max(peak, distance(at(now, name), at(before, name)) / STEP_SECONDS);
+                }
+                before = now;
+              }
+              return peak;
+            };
+            // Getting up and lifting the bicycle: the furthest any joint is
+            // moved in a fifth of a second, as a speed — what the case above
+            // prints, and what the eye follows.
+            let earlier = 0;
+            let before = drawn(riders, markerOf(CRASH_RISE_AT_SECONDS, 1, body)).pose;
+            for (let t = CRASH_RISE_AT_SECONDS + 0.2; t < CRASH_LIFTED_SECONDS + 1e-9; t += 0.2) {
+              const now = drawn(riders, markerOf(t, 1, body)).pose;
+              for (const name of now.keys()) {
+                earlier = Math.max(earlier, distance(at(now, name), at(before, name)) / 0.2);
+              }
+              before = now;
+            }
+            // And the far leg's foot — the left, in a fall to the right — off
+            // the road, over the saddle and down onto its pedal: the fastest
+            // it goes between two hundredths, the harder measure of the two.
+            const swing = fastest(CRASH_LIFTED_SECONDS, CRASH_SEATED_SECONDS, ['footL']);
+            lines.push(
+              `${body} ${swing.toFixed(1)} m/s at its fastest over the saddle, ${earlier.toFixed(1)} m/s before`,
+            );
+            expect(earlier, body).toBeGreaterThan(1);
+            expect(swing, body).toBeGreaterThan(1);
+            expect(swing, body).toBeLessThanOrEqual(1.5 * earlier);
+          }
+          console.log(`#3022: the leg over the saddle — ${lines.join('; ')}`);
         });
       });
     });

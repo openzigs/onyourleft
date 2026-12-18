@@ -1527,9 +1527,9 @@ describe('a crash drawn inside a game ride — #2454', () => {
     expect(round.scoreDetails.at(-1)).toMatch(/^Day \d of 7$/u);
     expect(plain.scoreDetails.every((detail) => detail === undefined)).toBe(true);
     // #2493: every frame drawn down hands the realistic rider its place in
-    // the crash clip, in the clip's own seconds (crashClipSeconds), and its
-    // side, inside the crash's CRASH_SECONDS (1.8 s); a ride with no round
-    // never does.
+    // the crash clip, in the seconds since the crash (#3022: the clip is made
+    // on them), and its side, inside the crash's CRASH_SECONDS (3 s); a ride
+    // with no round never does.
     const rider = (frame: SceneFrame): RiderMarker | undefined =>
       frame.markers.find((marker) => marker.kind === 'rider');
     const timed = round.drawn.flatMap((frame) => rider(frame)?.crash ?? []);

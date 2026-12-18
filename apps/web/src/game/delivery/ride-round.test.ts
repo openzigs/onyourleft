@@ -1750,11 +1750,25 @@ describe('a recorded round replays to the same score, crashes and deliveries —
   } as const;
 
   /**
-   * What it came to on main's head before #3288 (2026-11-27), drawn or not;
-   * since #3022's 3 s stop (40 m bound, a 12 s payout) the drawn rider is
-   * behind the ride for longer after each of its two crashes, and this fixed
-   * script, which throws at each house when the ride reaches it, delivers two
-   * fewer houses than it did with the 1.8 s stop.
+   * What the round comes to, drawn or not. It was 6 delivered and a score of
+   * 5 on main's head before #3288 (2026-11-27), with the 1.8 s stop, and the
+   * script missed houses 1 and 6: each is the first after a crash. #3022's
+   * 3 s stop (a 40 m bound and a 12 s payout) loses this script two more, for
+   * two different reasons, both measured in the review of PR #4566:
+   *
+   * - **House 2** is the script's own doing. It throws when the RIDE reaches
+   *   the throw point, and after the first crash the drawn rider is still
+   *   behind the ride there, where with the 1.8 s stop it had caught up. A
+   *   script throwing when the drawn rider reaches the point delivers it.
+   * - **House 7** is not. It is missed thrown from where the rider is drawn
+   *   too: the second crash's stop and payout now last 15 s, 120 m of road at
+   *   this speed where 9 s was 72 m, so the payout reaches this house, and a
+   *   parcel thrown during a payout carries the payout's speed
+   *   (`CRASH_PAYOUT_SHARE`, a quarter faster), which a throw point worked
+   *   out for the ride's speed does not allow for.
+   *
+   * A person throws by eye, so neither is a house a rider must lose; but for
+   * 12 s after a crash the throw is timed as at a quarter more speed.
    */
   const RECORDED = { score: 3, crashes: 2, delivered: 4 } as const;
 

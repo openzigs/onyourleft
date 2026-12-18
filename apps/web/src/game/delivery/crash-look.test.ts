@@ -379,7 +379,7 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
     );
     expect(down.steer).toBeUndefined();
     const lifting = of(
-      markers({ ...steering, riderCrash: { share: 0.25, side: 1, seconds: 2.3 } }),
+      markers({ ...steering, riderCrash: { share: 0.25, side: 1, seconds: 2.05 } }),
       'rider',
     );
     expect(lifting.steer).toBeUndefined();
@@ -408,6 +408,38 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
     const riding = of(markers({}), 'rider');
     expect(riding.crankAngle).toBe(1);
     expect(riding.pedalling).toBe(1);
+  });
+
+  it('#3022: lets the cranks go over a dozen frames as the body is eased back, never half a turn in one — PR #4566', () => {
+    // The ride's crank nearly half a turn from parked: the furthest it can have to go.
+    const ridden = 0.2;
+    const crankAt = (seconds: number): number => {
+      const share = crashShare(seconds, false);
+      const marker = of(
+        markers({
+          crankAngle: ridden,
+          ...(share === undefined ? {} : { riderCrash: { share, side: 1, seconds } }),
+        }),
+        'rider',
+      );
+      return marker.crankAngle ?? Number.NaN;
+    };
+    // Parked while the leg goes over, and the ride's own once the crash is over.
+    expect(crankAt(CRASH_SEATED_SECONDS)).toBeCloseTo(Math.PI, 12);
+    expect(crankAt(CRASH_SECONDS)).toBe(ridden);
+    let last = crankAt(CRASH_SEATED_SECONDS);
+    let largest = 0;
+    let between = 0;
+    for (let frame = 1; CRASH_SEATED_SECONDS + frame / FPS < CRASH_SECONDS + 1 / FPS; frame += 1) {
+      const now = crankAt(CRASH_SEATED_SECONDS + frame / FPS);
+      largest = Math.max(largest, Math.abs(now - last));
+      if (Math.abs(now - Math.PI) > 0.05 && Math.abs(now - ridden) > 0.05) between += 1;
+      last = now;
+    }
+    // On `main` the cranks swung back over three frames of a real roll; by a
+    // lean made from the held share they went 176° between two frames.
+    expect(between).toBeGreaterThanOrEqual(6);
+    expect(largest).toBeLessThan(0.5);
   });
 
   it('#3022: is the roll’s share through the fall and while lying, and the body’s while getting back on', () => {

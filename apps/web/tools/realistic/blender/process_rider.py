@@ -2095,36 +2095,131 @@ FOLLOWING = {
     "lifted": "seated", "seated": "end", "end": "end",
 }
 POSES = {CRASH_KIT.RIDING: CRASH["riding"], CRASH_KIT.MOUNTED: CRASH["mounted"]}
-crash_times, crash_turns, crash_root, crash_shortfall = [], {name: [] for name in KEEP}, [], 0.0
-for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
-    crash_times.append(ANCHORS[anchor] + share * (ANCHORS[FOLLOWING[anchor]] - ANCHORS[anchor]))
+
+
+def resolved(moment):
+    """What `Poser.pose` is handed for one of `rider_crash.py`'s moments."""
     riding = POSES.get(moment if isinstance(moment, str) else moment.get("on"))
     if riding is not None:
         # A riding pose; #3022: with any foot the moment moves off its pedal.
         moved = (None, None) if isinstance(moment, str) else moment["feet"]
-        joints = (
-            point(riding["hips"]),
-            point(riding["shoulders"]),
-            [point(each) for each in riding["grip"]],
-            [point(each) if at is None else np.array(at) for each, at in zip(riding["foot"], moved)],
-            CRASH["stance"]["headPitch"] / 2,
+        return {
+            "hips": point(riding["hips"]),
+            "shoulders": point(riding["shoulders"]),
+            "grip": [point(each) for each in riding["grip"]],
+            "foot": [point(each) if at is None else np.array(at) for each, at in zip(riding["foot"], moved)],
+            "nod": CRASH["stance"]["headPitch"] / 2,
+            "elbows": None,
+            "knees": None,
+            "upright": 0.0,
+            "planted": (0.0, 0.0),
+            "hands": (None, None),
+        }
+    return {
+        "hips": np.array(moment["hips"]),
+        "shoulders": np.array(moment["shoulders"]),
+        "grip": [np.array(each) for each in moment["hands"]],
+        "foot": [np.array(each) for each in moment["feet"]],
+        "nod": moment["nod"],
+        "elbows": moment.get("elbows"),
+        "knees": moment.get("knees"),
+        "upright": moment.get("upright", 0.0) * CRASH["lean"],
+        "planted": moment.get("planted", (0.0, 0.0)),
+        "hands": moment.get("along", (None, None)),
+    }
+
+
+def part_way(a, b, t, round_by=(None, None)):
+    """The pose `t` of the way from `a` to `b` (`resolved`), every joint, bend
+    and turn moved in a straight line -- the review of PR #4566. A bend or a
+    hand's direction neither names is left to the stance; one only one names is
+    moved from or to the stance's own (`Poser.pose`'s arithmetic).
+
+    `round_by` names, for a knee, the way it points half way (`rider_crash.py`'s
+    `knees_by`): the bend goes from `a`'s to that and on to `b`'s. A foot swung
+    from under the hip to behind and above it turns the line from hip to foot
+    through the way the knee pointed, and a bend moved straight from one to the
+    other passes along that line, where the knee has no side to be on and
+    whips round: 24 cm in a hundredth of a second, through the seat tube."""
+    stance = CRASH["stance"]
+
+    def mix(p, q, share=t):
+        return np.array(p, dtype=float) + (np.array(q, dtype=float) - np.array(p, dtype=float)) * share
+
+    def knee(index):
+        start = FORWARD if a["knees"] is None else a["knees"][index]
+        end = FORWARD if b["knees"] is None else b["knees"][index]
+        by = round_by[index]
+        if by is None:
+            return mix(start, end)
+        return mix(start, by, 2 * t) if t < 0.5 else mix(by, end, 2 * t - 1)
+
+    def elbow(pose, index):
+        if pose["elbows"] is not None:
+            return pose["elbows"][index]
+        sign, out = (1 if index == 0 else -1), stance["elbowOut"]
+        return (
+            sign * math.sin(out),
+            -math.cos(out) * math.cos(stance["elbowBack"]),
+            -math.cos(out) * math.sin(stance["elbowBack"]),
         )
-    else:
-        joints = (
-            np.array(moment["hips"]),
-            np.array(moment["shoulders"]),
-            [np.array(each) for each in moment["hands"]],
-            [np.array(each) for each in moment["feet"]],
-            moment["nod"],
-        )
-    bends = {} if riding is not None else {key: moment.get(key) for key in ("elbows", "knees")}
-    if riding is None and "upright" in moment:
-        bends["upright"] = moment["upright"] * CRASH["lean"]
-    if riding is None and "planted" in moment:
-        bends["planted"] = moment["planted"]
-    if riding is None and "along" in moment:
-        bends["hands"] = moment["along"]
-    crash_shortfall = max(crash_shortfall, poser.pose(*joints[:4], CRASH["stance"], joints[4], **bends))
+
+    def hand(pose, index):
+        if pose["hands"][index] is not None:
+            return np.array(pose["hands"][index]) / np.linalg.norm(pose["hands"][index])
+        return (0.0, -math.sin(stance["handDown"]), math.cos(stance["handDown"]))
+
+    return {
+        "hips": mix(a["hips"], b["hips"]),
+        "shoulders": mix(a["shoulders"], b["shoulders"]),
+        "grip": [mix(p, q) for p, q in zip(a["grip"], b["grip"])],
+        "foot": [mix(p, q) for p, q in zip(a["foot"], b["foot"])],
+        "nod": a["nod"] + (b["nod"] - a["nod"]) * t,
+        "elbows": None
+        if a["elbows"] is None and b["elbows"] is None
+        else [mix(elbow(a, index), elbow(b, index)) for index in range(2)],
+        "knees": None
+        if a["knees"] is None and b["knees"] is None and round_by == (None, None)
+        else [knee(index) for index in range(2)],
+        "upright": a["upright"] + (b["upright"] - a["upright"]) * t,
+        "planted": tuple(p + (q - p) * t for p, q in zip(a["planted"], b["planted"])),
+        "hands": tuple(
+            None if a["hands"][index] is None and b["hands"][index] is None else mix(hand(a, index), hand(b, index))
+            for index in range(2)
+        ),
+    }
+
+
+# Every pose the clip is keyed at: `rider_crash.py`'s moments, and between a
+# moment and the one before it the `steps` it asks for.
+crash_keys = []
+for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
+    when = ANCHORS[anchor] + share * (ANCHORS[FOLLOWING[anchor]] - ANCHORS[anchor])
+    pose = resolved(moment)
+    steps = 1 if isinstance(moment, str) else moment.get("steps", 1)
+    if steps > 1:
+        before_when, before = crash_keys[-1]
+        round_by = moment.get("knees_by", (None, None))
+        for step in range(1, steps):
+            crash_keys.append(
+                (before_when + (when - before_when) * step / steps, part_way(before, pose, step / steps, round_by))
+            )
+    crash_keys.append((when, pose))
+for (earlier, _), (later, _) in zip(crash_keys, crash_keys[1:]):
+    if not later > earlier:
+        raise RuntimeError(f"rider_crash.py's moments are out of order at {later} s")
+
+crash_times, crash_turns, crash_root, crash_shortfall = [], {name: [] for name in KEEP}, [], 0.0
+for when, pose in crash_keys:
+    crash_times.append(when)
+    crash_shortfall = max(
+        crash_shortfall,
+        poser.pose(
+            pose["hips"], pose["shoulders"], pose["grip"], pose["foot"], CRASH["stance"], pose["nod"],
+            elbows=pose["elbows"], knees=pose["knees"], upright=pose["upright"], planted=pose["planted"],
+            hands=pose["hands"],
+        ),
+    )
     for name in KEEP:
         index = poser.index[name]
         parent = parent_node[node_of[name]]

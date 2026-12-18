@@ -97,10 +97,12 @@ export const CRASH_RISE_AT_SECONDS = 1.2;
 
 /**
  * When the rider, up off the road and stooped over the bicycle, starts to lift
- * it, in seconds after the crash: **1.9** — #3022. Until then the bicycle lies
- * where it fell.
+ * it, in seconds after the crash: **1.65** — #3022. Until then the bicycle
+ * lies where it fell. It was 1.9 until the review of PR #4566, which gave the
+ * quarter of a second to the leg over the saddle: 0.4 s from standing to
+ * seated read as a jump.
  */
-export const CRASH_LIFT_AT_SECONDS = 1.9;
+export const CRASH_LIFT_AT_SECONDS = 1.65;
 
 /**
  * How long lifting the bicycle back onto its wheels takes, in seconds: **0.5**
@@ -108,7 +110,7 @@ export const CRASH_LIFT_AT_SECONDS = 1.9;
  */
 export const CRASH_LIFT_SECONDS = 0.5;
 
-/** When the bicycle is back on its wheels, in seconds after the crash: **2.4**. */
+/** When the bicycle is back on its wheels, in seconds after the crash: **2.15**. */
 export const CRASH_LIFTED_SECONDS = CRASH_LIFT_AT_SECONDS + CRASH_LIFT_SECONDS;
 
 /**

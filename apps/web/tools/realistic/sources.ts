@@ -2560,14 +2560,14 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
   [REALISTIC_RIDER_PACK.lod]: { triangles: 1998, vertices: 1352, moving: 361, phases: 32 },
   // #2495: the rider's eyes, paid for out of the body's share of its 9 000.
   // #3022: and the crash clip's moments, the get-back-on's among them.
-  [REALISTIC_RIDER]: { eyeTriangles: RIDER_EYE_TRIANGLES, triangles: 8996, crashMoments: 23 },
+  [REALISTIC_RIDER]: { eyeTriangles: RIDER_EYE_TRIANGLES, triangles: 8996, crashMoments: 74 },
   // #2839: the female rider, held to the same eyes and the same crash clip.
   [REALISTIC_RIDER_FEMALE]: {
     eyeTriangles: RIDER_EYE_TRIANGLES,
     // #2839's second round: and her hair, paid for out of her body's share.
     hairTriangles: 212,
     triangles: 8994,
-    crashMoments: 23,
+    crashMoments: 74,
   },
   // The people (PR #2844): the thigh's faces dropped under the one skirt, and
   // the vertices the fingers' curl moved, over all three. A run that found a

@@ -51,6 +51,7 @@ import {
   RIDER_HALF_WIDTH_METRES,
   bicycleRoll,
   drawnCrankAngle,
+  heldCrankAngle,
   pedallingShare,
   simulatedCrankAngle,
   steerAngle,
@@ -4441,12 +4442,18 @@ function ridersOnTheRoad(
     // #546: in a bend tight enough for the inside pedal to strike, every
     // rider's cranks — the rider's own included, by the owner's ruling — are
     // DRAWN parked with the outside pedal down. @see drawnCrankAngle
-    // #3022: and a crashed rider's stay parked until they are back on, by the
-    // held share, though the bicycle is already on its wheels.
-    const crankAngle = drawnCrankAngle(
-      rider.crankAngle,
-      crash === undefined ? roll.bicycle : crashedRoll(ridden, held, crash.side).bicycle,
-    );
+    // #3022: and a crashed rider's stay parked until they are back on, though
+    // the bicycle is already on its wheels: turned to parked by what of the
+    // held share is not the roll's, which the lean above has already parked
+    // them by. @see heldCrankAngle for why it is not a lean made from the share
+    const crankAngle =
+      crash === undefined
+        ? drawnCrankAngle(rider.crankAngle, roll.bicycle)
+        : heldCrankAngle(
+            drawnCrankAngle(rider.crankAngle, roll.bicycle),
+            crash.side,
+            held > crash.share ? held : 0,
+          );
     const turned = crankAngle === undefined ? marker : { ...marker, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.
     const hit = rider.hit === undefined ? turned : { ...turned, hit: rider.hit };
