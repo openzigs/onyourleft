@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_ORIGIN, testDevice } from './auth/identity-testing.ts';
 import { readAnalysisModelSettings, readHistorySettings, type Config } from './config.ts';
-import { startFakeModelServer } from './analysis/fake-model-server-testing.ts';
+import { startFakeModelServer, type ScriptedReply } from './analysis/fake-model-server-testing.ts';
 import type { Resolver } from './history/address.ts';
 import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
@@ -48,7 +48,13 @@ import { startSmtpFake } from './mail/testing/smtp-fake.ts';
 import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
-import { SIDE_CAMERA_FIGURES_NOT_KEPT } from './analysis/sent-log.ts';
+import {
+  MODEL_TEXT_NOT_KEPT,
+  SIDE_CAMERA_FIGURES_NOT_KEPT,
+  TOOL_NAME_NOT_KEPT,
+} from './analysis/sent-log.ts';
+import { createMemoryBlobStore } from './blob/memory-blob-store.ts';
+import { createSync } from './sync/sync.ts';
 import { importSecretKey, sealHostedKey } from './analysis/hosted-key.ts';
 import { secretText } from './analysis/hosted-key-testing.ts';
 import { HOSTED_TEST_QUESTION, HOSTED_TEST_SYSTEM } from './analysis/hosted-test.ts';
@@ -2506,6 +2512,11 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
     readonly dropOwnKeyAfterQueue?: boolean;
     /**
+     * What the hosted model answers, in order (#4193); the test question's
+     * `ready` comes after it. A tool call and a steady write-up unless said.
+     */
+    readonly script?: readonly ScriptedReply[];
+    /**
      * The rider's own key gone in the same transaction as the job is queued,
      * so before it runs, and nothing else touched: their consent and list
      * stay as they were (#4032).
@@ -2528,8 +2539,10 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly ownKeyOnAdmission?: boolean;
   }) {
     const model = await startFakeModelServer([
-      { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
-      { kind: 'text', text: 'A steady ride.' },
+      ...(options.script ?? [
+        { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
+        { kind: 'text', text: 'A steady ride.' },
+      ]),
       // #1251: the test question's answer, asked after the job.
       { kind: 'text', text: 'ready' },
     ]);
@@ -2693,6 +2706,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           looked: undefined,
           lookSent: [],
           record: undefined,
+          exported: undefined,
         };
       }
       if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
@@ -2702,6 +2716,14 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       const sent = { bodies: [...bodies], requests: [...model.requests] };
       // #1741: what the job recorded it sent, read as the route reads it.
       const record = await jobs.sent(caller, started.value.jobId);
+      // #4193: and as the account export reads it, from the store.
+      const exportStore = openServingStore(path);
+      const exported = await createSync({
+        store: exportStore,
+        blobs: createMemoryBlobStore(),
+      })
+        .exportAccount(caller)
+        .finally(() => exportStore.close());
       // #1251: then the test question, through the running instance's own
       // settings — which must pass the gate that job just did.
       const tested = await instance.hostedSettings()?.testQuestion(caller);
@@ -2727,6 +2749,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         metered: await metered(),
         events,
         record,
+        exported: exported.ok ? exported.value.analysisSent : undefined,
         ...sent,
         tested,
         testRequests,
@@ -2781,6 +2804,79 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     expect(JSON.stringify(requests[0])).toContain(`${SIDE_CAMERA_FIGURES_LEAD}{\\"differences\\"`);
     expect(first).toContain(`${SIDE_CAMERA_FIGURES_LEAD}${SIDE_CAMERA_FIGURES_NOT_KEPT}`);
     expect(first).not.toContain('differences');
+  });
+
+  it('keeps none of the model’s own words, read back as the route and the export read it (#4193)', async () => {
+    // The model's free-text argument, a tool it invented, and a draft the
+    // screen withholds and the job has rewritten: each the model's own words.
+    const FREE_TEXT = 'what the physio said about my left knee';
+    const INVENTED = 'dream_up_a_tool';
+    const INVENTED_TEXT = 'words of the model inside an invented call';
+    const DRAFT = 'The knee reached 12 degrees on the climb';
+    const { events, requests, record, exported } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      script: [
+        {
+          kind: 'tool-calls',
+          calls: [
+            { name: 'history_search', arguments: JSON.stringify({ query: FREE_TEXT }) },
+            { name: INVENTED, arguments: JSON.stringify({ note: INVENTED_TEXT }) },
+          ],
+        },
+        { kind: 'text', text: `A steady ride. ${DRAFT}.` },
+        { kind: 'text', text: 'A steady ride.' },
+      ],
+    });
+    expect(events.at(-1)?.data).toEqual({
+      status: 'succeeded',
+      writeUp: 'A steady ride.',
+      templateVersion: '2',
+    });
+    // The service was sent the argument, the invented name and the draft to
+    // be rewritten (an invented call's arguments go back as `{}`).
+    expect(requests).toHaveLength(3);
+    const wire = JSON.stringify(requests);
+    for (const words of [FREE_TEXT, INVENTED, DRAFT]) expect(wire).toContain(words);
+
+    // The route's answer, as `routes.ts` builds it from the same view.
+    const answered = (record?.requests ?? []).map(({ at, request }) => ({
+      at,
+      system: request.system,
+      messages: request.messages,
+      tools: request.tools,
+    }));
+    expect(answered).toHaveLength(3);
+    // The export holds the same requests.
+    expect((exported ?? []).map(({ at, request }) => ({ at, ...request }))).toStrictEqual(answered);
+    for (const kept of [JSON.stringify(answered), JSON.stringify(exported)]) {
+      for (const words of [FREE_TEXT, INVENTED, INVENTED_TEXT, DRAFT]) {
+        expect(kept).not.toContain(words);
+      }
+      expect(kept).not.toContain('"input"');
+      expect(kept).not.toContain('"arguments"');
+    }
+    // What stands in for them, request by request: the model's turns as
+    // markers, a call by an offered tool's name, the invented one as a marker.
+    const modelTurns = answered.map((request) =>
+      request.messages.filter((message) => message.role !== 'user'),
+    );
+    // The draft and the invented name as their markers, in the last request.
+    expect(modelTurns.at(-1)).toContainEqual({
+      role: 'assistant',
+      text: MODEL_TEXT_NOT_KEPT,
+      calls: [],
+    });
+    expect(JSON.stringify(modelTurns.at(-1))).toContain(JSON.stringify(TOOL_NAME_NOT_KEPT));
+    // The same turns the web's ride page renders from (`RideWriteUpSection.test.tsx`).
+    expect(modelTurns).toStrictEqual(
+      JSON.parse(
+        readFileSync(
+          new URL('./analysis/testing/sent-record-model-turns.json', import.meta.url),
+          'utf8',
+        ),
+      ),
+    );
   });
 
   it('sends the test question through the same sources as the job, and only its two sentences (#1251)', async () => {

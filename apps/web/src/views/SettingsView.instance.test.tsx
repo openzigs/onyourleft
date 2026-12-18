@@ -180,12 +180,15 @@ describe('#2756 — the Connect and keep card says whether this device is connec
     );
   });
 
-  it('with a stored session the instance no longer accepts, says so rather than "Connected"', async () => {
+  it('with a stored session the instance no longer accepts, says it refused the sign-in (#4537)', async () => {
     const { port, reads } = realPort(true, 401);
     mounted = await mount(<Settings instance={port} />);
     await readsDone(reads);
 
-    expect(line()).toBe(`Your server at ${ORIGIN} is not answering right now. See why.`);
+    // #4537: the server answered, so the line does not say it is not answering.
+    expect(line()).toBe(
+      `Your server at ${ORIGIN} no longer accepts this device’s sign-in. See why.`,
+    );
     expect(link().textContent).toBe('See why');
     expect(link().getAttribute('href')).toBe(hrefFor(routeById('instance')));
   });

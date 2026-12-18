@@ -257,7 +257,7 @@ export const ANALYSIS_ROUTES: readonly Route[] = [
                   items: {
                     type: 'object',
                     description:
-                      'One message as it was sent: `{ role: "user", text }`, `{ role: "assistant", text, calls }` (each call `{ callId, toolName, input }` with every string masked) or `{ role: "tool", results }` (each result `{ callId, toolName, text }`).',
+                      'One message as it was sent, after masking: `{ role: "user", text }`, `{ role: "assistant", text, calls }` or `{ role: "tool", results }` (each result `{ callId, toolName, text }`). The model’s own words are not kept (ADR 0046 D-11): an assistant `text` is empty or a marker saying it was sent back and not kept, and each call is `{ callId, toolName }` with no arguments, its `toolName` the name of a tool offered or a marker for one the model named that was not. A `callId` is the record’s own (`call-1`, `call-2`, …), not the one the model sent.',
                   },
                 },
                 tools: { type: 'array', items: { type: 'string' } },

@@ -25,7 +25,15 @@
  */
 
 import { errorResponse } from '../errors.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  PAGE_QUERY,
+  queryOf,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { Outcome } from '../auth/identity.ts';
 import {
   BOARD_PERIODS,
@@ -121,6 +129,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/segments',
     operationId: 'listSegments',
+    query: PAGE_QUERY,
     reaches: { exempt: LISTED },
     summary:
       'The segments published on this instance, newest first: `?limit=` (1–200, default 50) and `?cursor=` from the page before. A name, sport, distance and when it was published — never its path or who published it.',
@@ -208,6 +217,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/segment-efforts',
     operationId: 'listSharedSegmentEfforts',
+    query: queryOf({ segmentId: { type: 'string' } }),
     reaches: 'own',
     summary:
       'Every effort you shared, on any segment — or, with `?segmentId=`, on that one only — and nobody else’s (#4473): the id of the segment it was shared on, the SHA-256 of the synced ride it came from, its start, elapsed time and visibility — so your device can take them off (`POST /v1/segments/{segmentId}/efforts/{content}` with none) without reading a board. Nothing else of any segment.',
@@ -235,6 +245,10 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/segments/{segmentId}/leaderboard',
     operationId: 'getSegmentLeaderboard',
+    query: queryOf({
+      scope: { type: 'string', enum: BOARD_SCOPES },
+      period: { type: 'string', enum: BOARD_PERIODS },
+    }),
     reaches: {
       exempt:
         'a board ranks other riders’ shared efforts: each row’s athlete is held to the choke point’s rule inside the one read (`sql-store.ts` §`seenBy`), with the ride and the effort both public, so a rider the caller may not see is left out rather than refused',
@@ -335,6 +349,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'GET',
     path: '/v1/moderation/segment-log',
     operationId: 'listSegmentIntegrityLog',
+    query: PAGE_QUERY,
     reaches: 'moderation',
     summary:
       'The leaderboard integrity log (#69), oldest first, `?limit=` and `?cursor=`: every effort the instance’s rule excluded and every flag a rider raised — who, whose, which segment and effort, why, and when. Append-only; the moderators’ only.',

@@ -14,8 +14,9 @@
  * Settings' card did before #2756. It now says what Settings says, in the
  * wording the owner approved there: connected, the server's address and the
  * rider's name as the instance answered them; holding a sign-in the instance
- * did not answer as connected, that the server is not answering. With nothing
- * connected, or before the port answers, it is the route's own line.
+ * did not answer as connected, that the server is not answering — or, where
+ * the instance refused the sign-in, that it no longer accepts it (#4537). With
+ * nothing connected, or before the port answers, it is the route's own line.
  */
 
 import type { JSX } from 'react';
@@ -31,6 +32,7 @@ export function instanceLine(state: InstanceState | undefined): string | undefin
     case 'connected':
       return `Connected to your server at ${state.origin} as ${state.displayName}.`;
     case 'signed-out':
+      return `Your server at ${state.origin} no longer accepts this device’s sign-in.`;
     case 'unreadable':
     case 'unreachable':
       return `Your server at ${state.origin} is not answering right now.`;

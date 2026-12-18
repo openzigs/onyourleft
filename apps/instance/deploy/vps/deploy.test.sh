@@ -45,7 +45,12 @@
 # Last, the workflow check: no file under .github/workflows/ calls the VPS
 # deploy or the owner's release (oyl-release, #3849) or names an SSH key, a
 # tailnet auth key or a provider token, with a fixture that proves the check
-# can find each kind.
+# can find each kind. It is a NAME LIST (#3867): a workflow that reached the
+# box some other way, under a name it does not know, would pass it. It is a
+# tripwire, not the control. The control is that the box holds no credential
+# a workflow could use and no workflow holds one for the box
+# (docs/agents/instance.md, "Hosted deploy rules"; docs/self-hosting/vps.md,
+# section 6). That limit is an accepted risk.
 #
 # Run: bash apps/instance/deploy/vps/deploy.test.sh
 
@@ -308,13 +313,18 @@ fi
 # one that could read attributes from the system file or GIT_ATTR_SOURCE
 # (#3963): the system file is root's to write, so no case can plant one. That
 # line holds none of git's arguments, which name files (verify-dhi-image.sh)
-# that other cases look for in the log.
+# that other cases look for in the log. FAKE_MERGE_BASE_ERROR="<a> <b>" makes
+# `merge-base --is-ancestor <a> <b>`, and only that pair, end as git does on
+# an error (128), as for an object it cannot read (#3867).
 REAL_GIT="$(command -v git)"
 cat > "${BIN}/git" << 'FAKE'
 #!/usr/bin/env bash
 { : >&9; } 2> /dev/null && printf 'fd9-open git %s\n' "$*" >> "${FAKE_LOG}"
 [ "${GIT_ATTR_NOSYSTEM:-}" = 1 ] && [ -z "${GIT_ATTR_SOURCE+set}" ] ||
   printf 'attributes-env git\n' >> "${FAKE_LOG}"
+if [ -n "${FAKE_MERGE_BASE_ERROR:-}" ]; then
+  case " $* " in *" merge-base --is-ancestor ${FAKE_MERGE_BASE_ERROR} "*) exit 128 ;; esac
+fi
 exec "${REAL_GIT}" "$@"
 FAKE
 # tar is real too. FAKE_TAR_PLANT makes it write one thing more than the
@@ -1097,6 +1107,95 @@ deployed_pair
 git -C "${BOX}" tag -d hosted-v1.0.0 > /dev/null 2>&1
 # #3869: a rollback fetches nothing, so the line does not say "after the fetch".
 expect_rollback_refused '--rollback whose previous tag is gone from the clone is refused' 'tag -- not found in the clone'
+
+# --- a deploy only goes forward (#3867) -------------------------------------
+
+# A superseded tag object put back under its old name passes every check of
+# step 2: the pinned key signed it, it carries the name, and its commit is on
+# main. Its commit is older than the one running, which is refused before
+# anything is checked out, built or stopped. --rollback is the way back.
+NOT_AHEAD='FAIL tag -- its commit is not ahead of the one running (it is older, on another branch, or could not be compared): a deploy only goes forward'
+AHEAD='PASS tag -- its commit is ahead of the one running'
+# expect_not_ahead <name>: the last run was refused as not ahead, after every
+# step-2 check passed, with nothing built, started, stopped or snapshotted,
+# and the clone and .deployed still on hosted-v1.1.0.
+expect_not_ahead() {
+  if [ "${code}" -ne 0 ] && clean_output &&
+    grep -qF 'PASS tag -- its commit is reachable from main' <<< "${out}" &&
+    grep -qF "${NOT_AHEAD}" <<< "${out}" && ! grep -qF "${AHEAD}" <<< "${out}" &&
+    ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up ' && ! log_has ' stop ' &&
+    ! log_has 'cli.ts backup' && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ] &&
+    [ "$(box_state commit)" = "${GOOD2}" ] && [ "$(box_state tag)" = hosted-v1.1.0 ] &&
+    [ "$(box_state previous_tag)" = hosted-v1.0.0 ]; then
+    ok "$1"
+  else
+    bad "$1"
+  fi
+}
+deployed_pair
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+expect_not_ahead 'a verified tag whose commit is older than the one running is refused, and nothing changes'
+
+# Forward is let through and says so; a first deploy has nothing to compare.
+new_box
+run_deploy hosted-v1.0.0
+first="${out}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && grep -qF "${AHEAD}" <<< "${out}" &&
+  ! grep -qF 'ahead of the one running' <<< "${first}"; then
+  ok 'a newer tag is let through as ahead; a first deploy compares nothing'
+else
+  bad 'a newer tag is let through as ahead; a first deploy compares nothing'
+fi
+
+# A merge-base that cannot answer refuses: the forward deploy hosted-v1.0.0 ->
+# hosted-v1.1.0, with that one question made to end in an error.
+new_box
+run_deploy hosted-v1.0.0
+: > "${FAKE_LOG}"
+FAKE_MERGE_BASE_ERROR="${GOOD} ${GOOD2}" FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF "${NOT_AHEAD}" <<< "${out}" &&
+  ! grep -qF "${AHEAD}" <<< "${out}" && ! log_has '|build ' && ! log_has ' up ' && ! log_has ' stop ' &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && [ "$(box_state commit)" = "${GOOD}" ]; then
+  ok 'a merge-base error comparing with the one running refuses the tag, and nothing changes'
+else
+  bad 'a merge-base error comparing with the one running refuses the tag, and nothing changes'
+fi
+
+# A commit on main that is neither behind nor ahead of the one running: a
+# side branch from hosted-v1.0.0's commit, merged into main after
+# hosted-v1.1.0, with a signed tag on the side commit. Its tree lacks what the
+# running commit added. A second origin, so no other case sees this main.
+SIDE_ORIGIN="${tmp}/side-origin.git"
+SIDE_SEED="${tmp}/side-seed"
+(
+  git clone --quiet --bare "${ORIGIN}" "${SIDE_ORIGIN}" &&
+    git clone --quiet "${SIDE_ORIGIN}" "${SIDE_SEED}" && cd "${SIDE_SEED}" || exit 1
+  fixture_git checkout --quiet -b merged "${GOOD}" &&
+    printf 'merged\n' > merged.txt && fixture_git add merged.txt && fixture_git commit --quiet -m merged &&
+    GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=${PINNED}" tag -s -m hosted-v1.0.6 hosted-v1.0.6 &&
+    fixture_git checkout --quiet main && fixture_git merge --quiet --no-ff --no-edit merged &&
+    fixture_git push --quiet origin main refs/tags/hosted-v1.0.6
+) > /dev/null 2>&1 || bad 'the side-branch fixture was made'
+deployed_pair
+git -C "${BOX}" remote set-url origin "${SIDE_ORIGIN}"
+FAKE_RUNNING=1 run_deploy hosted-v1.0.6
+expect_not_ahead 'a verified tag on a merged side branch, neither behind nor ahead of the one running, is refused'
+
+# The documented way back and forward again: --rollback, then the tag rolled
+# back from, deployed again, is ahead and goes through.
+deployed_pair
+FAKE_RUNNING=1 run_deploy --rollback
+rolled="${code}"
+: > "${FAKE_LOG}"
+FAKE_RUNNING=1 run_deploy hosted-v1.1.0
+if [ "${rolled}" -eq 0 ] && [ "${code}" -eq 0 ] && clean_output && grep -qF "${AHEAD}" <<< "${out}" &&
+  log_has '|build ' && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ] &&
+  [ "$(box_state commit)" = "${GOOD2}" ] && [ "$(box_state previous_tag)" = hosted-v1.0.0 ]; then
+  ok 'after --rollback, the tag rolled back from deploys again as ahead of the one running'
+else
+  bad 'after --rollback, the tag rolled back from deploys again as ahead of the one running'
+fi
 
 # The re-verification needs nothing from origin: a rollback cannot wait for it.
 deployed_pair
