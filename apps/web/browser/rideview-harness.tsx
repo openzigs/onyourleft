@@ -483,6 +483,30 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
   },
   /*
+   * #3664: `stepped` 7 s before its third effort ends (900 s): the Now card's
+   * countdown, "Next in 0:07" and the same next step `stepped` names, so the
+   * two cards can be measured against each other.
+   */
+  countdown: {
+    name: 'Two-minute efforts',
+    blocks: [
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.6) },
+      {
+        kind: 'intervals',
+        repeats: 5,
+        hardSeconds: seconds(120),
+        hardTarget: thresholdShare(1.05),
+        easySeconds: seconds(120),
+        easyTarget: thresholdShare(0.55),
+      },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 893,
+    holdingWatts: 263,
+    nowRiding: '2 min at 105%',
+    target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
+  },
+  /*
    * #3658: the widest the Now card's two readings can be — a four-digit
    * confirmed target and a block with more than an hour left (`1:39:59`) —
    * for the reflow cases, as `?readings=widest` is the live cards'.

@@ -87,6 +87,7 @@ const ON: CuePreference = { ...DEFAULT_CUES, enabled: true };
 const GROUP_SOUNDS: readonly GroupRideCueName[] = [...new Set(Object.values(GROUP_RIDE_CUE_SOUND))];
 const EVERY_SOUND: readonly CueName[] = [
   'interval',
+  'countdown',
   'distance',
   'select',
   'confirm',

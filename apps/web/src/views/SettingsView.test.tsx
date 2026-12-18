@@ -65,6 +65,7 @@ import {
   THRESHOLDS_ARE_ON_ANALYSIS,
   THRESHOLDS_LINK_TEXT,
   BLOCK_NOTES_LABEL,
+  COUNTDOWN_LABEL,
   SOUND_SWITCHES_NEED_MASTER,
   TONE_HELP,
   TONE_LABEL,
@@ -1297,6 +1298,42 @@ describe('the workout sounds’ own switches — #3663', () => {
       tone: true,
       blockNotes: false,
     });
+    second.unmount();
+  });
+
+  it('switches only the countdown notes, and a fresh view over the same storage keeps it — #3664', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const view = () =>
+      mount(
+        <SettingsView
+          selection="look-and-sound"
+          units="metric"
+          onUnitsChange={() => undefined}
+          onRiderMassChange={() => undefined}
+          announcements={store}
+        />,
+      );
+    const named = (root: HTMLElement, name: string) =>
+      [...root.querySelectorAll<HTMLInputElement>('.oyl-sounds input[role="switch"]')].find(
+        (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+      );
+    const first = await view();
+    expect(named(first.container, COUNTDOWN_LABEL)?.checked).toBe(true);
+    await act(async () => {
+      named(first.container, COUNTDOWN_LABEL)?.click();
+      await Promise.resolve();
+    });
+    first.unmount();
+    const second = await view();
+    expect(named(second.container, COUNTDOWN_LABEL)?.checked).toBe(false);
+    expect(named(second.container, BLOCK_NOTES_LABEL)?.checked).toBe(true);
+    expect(readCuePreference(store)).toEqual({ ...DEFAULT_CUES, countdown: false });
     second.unmount();
   });
 

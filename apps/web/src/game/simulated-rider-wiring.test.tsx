@@ -657,6 +657,7 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     const sounds: CueOutput = {
       resume: () => {

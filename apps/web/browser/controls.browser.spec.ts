@@ -1416,7 +1416,8 @@ test.describe('#3644 — the announcement intervals under Advanced', () => {
 });
 
 /**
- * #3663 — the Sounds section's two workout switches, on Settings: each a
+ * #3663 — the Sounds section's workout switches, on Settings (three since
+ * #3664's countdown notes, under the block notes'): each a
  * full-width row at least 48 px tall (the owner's ruling), measured the #316
  * three ways at a phone and the tablet, and at twice the text size on the
  * phone the rows grow and neither they nor their section scrolls sideways or
@@ -1448,12 +1449,13 @@ test.describe('#3663 — the workout sounds’ own switches', () => {
       await openSounds(page);
       for (const name of [
         'Two notes when a workout block changes',
+        'Three short notes before a block changes',
         'Steady power tone during a workout',
       ]) {
         await expect(page.getByRole('switch', { name, exact: true }), name).toHaveCount(1);
       }
       const asShipped = await threeWays(page, ROWS, { height: 'min-block-size' });
-      expect(asShipped.count).toBe(2);
+      expect(asShipped.count).toBe(3);
       for (const box of asShipped.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW);
       await page.evaluate((selector) => {
         for (const label of document.querySelectorAll(selector)) {
@@ -1465,9 +1467,9 @@ test.describe('#3663 — the workout sounds’ own switches', () => {
         }
       }, ROWS);
       const rows = await threeWays(page, ROWS, { height: 'min-block-size' });
-      expect(rows.count).toBe(2);
+      expect(rows.count).toBe(3);
       for (const box of rows.shipped) expect(box.height).toBeGreaterThanOrEqual(ROW);
-      expect(rows.declared).toEqual([`${String(ROW)}px`, `${String(ROW)}px`]);
+      expect(rows.declared).toEqual([`${String(ROW)}px`, `${String(ROW)}px`, `${String(ROW)}px`]);
       for (const height of rows.stripped) expect(height).toBeLessThan(ROW);
       const widths = await page.evaluate(
         (selector) =>
@@ -1516,7 +1518,7 @@ test.describe('#3663 — the workout sounds’ own switches', () => {
     const normal = await read();
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     const twice = await read();
-    expect(twice).toHaveLength(2);
+    expect(twice).toHaveLength(3);
     for (const [index, row] of twice.entries()) {
       expect(row.height).toBeGreaterThan(normal[index]?.height ?? 0);
       expect(row.sideways).toBeLessThanOrEqual(0);

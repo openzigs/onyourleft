@@ -398,6 +398,125 @@ describe('the workout’s sounds, as Settings left them — #3663', () => {
   });
 });
 
+/**
+ * #3664 — the countdown's three notes, driven through the real panel with a
+ * fake audio port: snapshots at 4 Hz, as the controller hands them over.
+ */
+describe('the countdown’s notes before a block changes — #3664', () => {
+  const twoBlocks: readonly WorkoutBlock[] = [
+    { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+    { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.95) },
+  ];
+  const timeline = expandWorkout({ name: 'Sweet spot', blocks: twoBlocks });
+
+  async function riding(choice = { ...DEFAULT_CUES, enabled: true }) {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    writeCuePreference(store, choice);
+    const output = recordingOutput();
+    const view = await render({ sounds: output, announcements: store, power: 150 });
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    const at = async (
+      elapsedSeconds: number,
+      overrides: Partial<RideWorkoutSnapshot> = {},
+      control = true,
+    ): Promise<void> => {
+      await view.rerender(
+        <WorkoutPanel
+          trainer={trainer({ hasControl: control })}
+          workout={running({
+            elapsedSeconds,
+            timeline,
+            nowRiding: elapsedSeconds >= 600 ? '5 min at 95%' : '10 min at 60%',
+            ...overrides,
+          })}
+          port={workoutStub(ATHLETE, [record()])}
+          thresholdPower={watts(250)}
+          onStart={() => undefined}
+          onEnd={() => undefined}
+          power={150}
+          sounds={output}
+          announcements={store}
+        />,
+      );
+    };
+    const played = (): readonly string[] =>
+      output.calls.flatMap((call) => (call.kind === 'playCue' ? [call.cue] : []));
+    return { at, played };
+  }
+
+  /** Every quarter second from `from` to `to`, elapsed. */
+  const quarters = (from: number, to: number): number[] =>
+    Array.from({ length: Math.round((to - from) * 4) + 1 }, (_, index) => from + index / 4);
+
+  it('plays exactly three notes and then the block notes, at 4 Hz through the change', async () => {
+    const { at, played } = await riding();
+    for (const elapsed of quarters(594, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played()).toEqual(['countdown', 'countdown', 'countdown', 'interval']);
+  });
+
+  it('plays nothing more once paused at 2 s left, and "1" once on resuming', async () => {
+    const { at, played } = await riding();
+    for (const elapsed of quarters(596.5, 598)) {
+      await at(elapsed);
+    }
+    expect(played()).toEqual(['countdown', 'countdown']);
+    // Paused at 598 (2 s left) for a while: its clock stands still.
+    for (let frame = 0; frame < 8; frame += 1) {
+      await at(598, { status: 'paused' });
+    }
+    expect(played()).toEqual(['countdown', 'countdown']);
+    // Resumed: "2" again is not played twice; "1" is, once.
+    for (const elapsed of quarters(598, 599.75)) {
+      await at(elapsed);
+    }
+    expect(played()).toEqual(['countdown', 'countdown', 'countdown']);
+  });
+
+  it('plays nothing more once the workout ends or the trainer is lost inside the last three seconds', async () => {
+    const ended = await riding();
+    await ended.at(597.5);
+    await ended.at(598.25, { status: 'finished' });
+    await ended.at(599.25, { status: 'finished' });
+    expect(ended.played()).toEqual(['countdown']);
+    mounted?.unmount();
+    mounted = undefined;
+
+    const lost = await riding();
+    await lost.at(597.5);
+    await lost.at(598.25, {}, false);
+    await lost.at(599.25, {}, false);
+    expect(lost.played()).toEqual(['countdown']);
+  });
+
+  it('plays one note, not three, over a gap from 3.2 s left to 0.8 s left', async () => {
+    const { at, played } = await riding();
+    await at(596.8);
+    await at(599.2);
+    expect(played()).toEqual(['countdown']);
+  });
+
+  it('plays no countdown with its switch off, and the block notes still', async () => {
+    const { at, played } = await riding({ ...DEFAULT_CUES, enabled: true, countdown: false });
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played()).toEqual(['interval']);
+  });
+});
+
 describe('while one is running', () => {
   it('reports the block, the clock and what the trainer confirmed', async () => {
     const view = await render({ workout: running() });

@@ -34,6 +34,9 @@
  * means a rider who already had sounds on loses the tone until they switch it
  * on, and nothing else they hear changes. An older build reading a value this
  * build wrote ignores the two fields and plays everything, as it always did.
+ *
+ * #3664's countdown notes are a third, `countdown`, ON by default and read
+ * the same way (`!== false`): same key, no migration.
  */
 
 import { writeAudioBus, type BusSetting } from './audio-mix';
@@ -50,6 +53,8 @@ export interface CuePreference {
   readonly tone: boolean;
   /** The two notes when a workout block changes. `true` unless the rider turned it off. */
   readonly blockNotes: boolean;
+  /** #3664: three short notes before a workout block changes. `true` unless the rider turned it off. */
+  readonly countdown: boolean;
 }
 
 export const DEFAULT_CUES: CuePreference = {
@@ -58,6 +63,7 @@ export const DEFAULT_CUES: CuePreference = {
   muted: false,
   tone: false,
   blockNotes: true,
+  countdown: true,
 };
 
 /** Namespaced, because the origin is shared. The `v1` is the shape's. */
@@ -87,6 +93,7 @@ export function readCuePreference(storage: PreferenceStorage | undefined): CuePr
     muted: row['muted'] === true,
     tone: row['tone'] === true,
     blockNotes: row['blockNotes'] !== false,
+    countdown: row['countdown'] !== false,
   };
 }
 
