@@ -18,6 +18,10 @@
  * them, and read back through the page.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { unixSeconds } from '@onyourleft/domain';
 import { activityId, athleteId, type RideWriteUpRecord } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,7 +31,7 @@ import type {
   InstanceAnalysisPort,
   InstanceAskOutcome,
 } from '../ride-analysis/instance-analysis-port';
-import type { SentRecord } from '../ride-analysis/instance-job';
+import { readSentRecord, type SentRecord } from '../ride-analysis/instance-job';
 import { INSTANCE_ASK_LABEL } from '../ride-analysis/InstanceWriteUpControl';
 import {
   SENT_NOTHING_HOSTED,
@@ -261,6 +265,57 @@ describe('what a write-up’s job sent a service, beside it — #1741', () => {
     await settle();
     expect(statusOf(SENT_RECORD_UNREADABLE)).toBe(true);
     expect(button(SENT_RECORD_SHOW)).toBeDefined();
+  });
+
+  it('renders what the instance keeps of a model that wrote free text: names and markers, never its words (#4193)', async () => {
+    // The model's turns as the instance's own end-to-end test recorded them
+    // (`apps/instance/src/instance.test.ts`, #4193), and pins them to this file:
+    // a free-text search, an invented tool and a withheld draft, rewritten.
+    const turns = JSON.parse(
+      readFileSync(
+        resolve(
+          dirname(fileURLToPath(import.meta.url)),
+          '../../../instance/src/analysis/testing/sent-record-model-turns.json',
+        ),
+        'utf8',
+      ),
+    ) as unknown[][];
+    const body = {
+      source: 'instance-hosted',
+      requests: turns.map((messages, index) => ({
+        at: Date.UTC(2026, 11, 10, 9, 0, index),
+        system: 'The rules.',
+        messages: [{ role: 'user', text: 'The whole ride.' }, ...messages],
+        tools: ['history_search'],
+      })),
+    };
+    // Read as the page reads it: the `/sent` answer through `readSentRecord`.
+    const read = await readSentRecord(
+      {
+        kind: 'open',
+        token: 'session-token',
+        channel: {
+          call: () => Promise.resolve({ status: 200, body }),
+          stream: () => Promise.reject(new Error('not asked')),
+        },
+      },
+      JOB,
+    );
+    expect(read.kind).toBe('record');
+    const instance = scriptedInstance();
+    instance.sentAnswer = read;
+    await open({ writeUp: hosted() }, instance);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    const shown = text();
+    expect(shown).toContain('The model asked for history_search');
+    // The invented tool by its marker, and the withheld draft by its own.
+    expect(shown).toContain('The model asked for (not a tool offered; not kept in this record)');
+    expect(shown).toContain(
+      `${SENT_PART_LABEL.model}(sent back to the model; not kept in this record)`,
+    );
+    // A call shows its name and nothing under it: no argument, no braces.
+    expect(shown).not.toContain('{');
   });
 
   it('says a hosted write-up saved before the record was kept has none, and asks nothing', async () => {

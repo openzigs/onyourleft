@@ -227,11 +227,15 @@ describe('the statements of reasons about this rider (#910)', () => {
     expect(sent.slice(before)).toEqual([
       '/v1/instance/keys',
       '/v1/sealed',
-      '/v1/instance/keys',
+      // #4514: the refused session is signed in again once, and that is
+      // refused `account_suspended`. #3913: the refusal was plaintext, so a
+      // probe goes before the sign-in.
       '/v1/auth/challenge',
       '/v1/sealed',
       '/v1/sealed',
-      // #3913: the held session's refusal was plaintext, so a probe goes first.
+      '/v1/instance/keys',
+      '/v1/auth/challenge',
+      '/v1/sealed',
       '/v1/sealed',
     ]);
   });
@@ -342,11 +346,15 @@ describe('a SUSPENDED rider takes their data out and deletes their account (#151
     expect(sent.slice(before)).toEqual([
       '/v1/instance/keys',
       '/v1/sealed',
-      '/v1/instance/keys',
+      // #4514: the refused session is signed in again once, and that is
+      // refused `account_suspended`. #3913: the refusal was plaintext, so a
+      // probe goes before the sign-in.
       '/v1/auth/challenge',
       '/v1/sealed',
       '/v1/sealed',
-      // #3913: the held session's refusal was plaintext, so a probe goes first.
+      '/v1/instance/keys',
+      '/v1/auth/challenge',
+      '/v1/sealed',
       '/v1/sealed',
     ]);
   });
@@ -362,10 +370,14 @@ describe('a SUSPENDED rider takes their data out and deletes their account (#151
       '/v1/instance/keys',
       '/v1/auth/challenge',
       '/v1/sealed',
-      '/v1/instance/keys',
+      // #4514: the refused session is signed in again once, and that is
+      // refused `account_suspended`. #3913: the refusal was plaintext, so a
+      // probe goes before the sign-in.
       '/v1/auth/challenge',
       '/v1/sealed',
-      // #3913: the held session's refusal was plaintext, so a probe goes first.
+      '/v1/sealed',
+      '/v1/instance/keys',
+      '/v1/auth/challenge',
       '/v1/sealed',
       '/v1/auth/challenge',
       '/v1/sealed',
