@@ -498,6 +498,65 @@ describe('a route label under another pass’s road, drawn there in its stead, i
     expect(view).toBe(NO_STREET_NAMES);
   });
 
+  /**
+   * The label's own pass drawn straight through it, and a later pass drawn
+   * too: `across` it 2 m from its middle, or `beside` it that many metres
+   * over — the review of #3374. `terrain.ts` §`retracedRows` keeps both where
+   * the route crosses itself, and where two passes further apart than half a
+   * road differ in height by more than `RETRACE_HEIGHT_METRES`.
+   */
+  function bothDrawn(beside?: number): DrawnRoad {
+    const centre: { x: number; z: number; along: number }[] = [];
+    for (let along = 40; along <= 200; along += 10) centre.push({ x: 0, z: along, along });
+    for (let along = 600; along <= 760; along += 10) {
+      centre.push(
+        beside === undefined
+          ? { x: along - 680, z: 102, along }
+          : { x: beside, z: 800 - along, along },
+      );
+    }
+    return { centre, retraced: new Uint8Array(centre.length) };
+  }
+
+  it.each([
+    ['crosses it 2 m from its middle', undefined],
+    ['runs beside it 4 m over', 4],
+    ['runs beside it 6.5 m over', 6.5],
+  ] as const)('is drawn on its own drawn road where another pass, drawn too, %s', (_, beside) => {
+    // Before the review's fix: no label in each, where `main` drew one.
+    const key = `route:20-${String(beside)}`;
+    const view = streetNamesInView([{ ...label, key }], { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn: bothDrawn(beside),
+    });
+    expect(view.labels.map((each) => each.key)).toStrictEqual([key]);
+  });
+
+  it('is not drawn where another pass’s drawn road is nearer it than its own', () => {
+    // Its own pass is drawn 5 m to one side of it (further than half a road,
+    // so not one road with it) and another pass 4 m to the other: the road
+    // under the label is the other pass's.
+    const centre: { x: number; z: number; along: number }[] = [];
+    for (let along = 40; along <= 200; along += 10) centre.push({ x: -5, z: along, along });
+    for (let along = 600; along <= 760; along += 10) centre.push({ x: 4, z: 800 - along, along });
+    const drawn: DrawnRoad = { centre, retraced: new Uint8Array(centre.length) };
+    const view = streetNamesInView([{ ...label, key: 'route:21' }], { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn,
+    });
+    expect(view).toBe(NO_STREET_NAMES);
+    // CONTROL: the other pass further off than its own, and it is drawn.
+    const further = centre.map((point) => (point.along >= 600 ? { ...point, x: 6 } : point));
+    const kept = streetNamesInView([{ ...label, key: 'route:22' }], { x: 0, z: 60 }, 60, flat, {
+      heightAt: flat,
+      gap,
+      drawn: { centre: further, retraced: drawn.retraced },
+    });
+    expect(kept.labels.map((each) => each.key)).toStrictEqual(['route:22']);
+  });
+
   it('is dropped when the road drawn there changes pass between two choices', () => {
     const labels = [{ ...label, key: 'route:12' }];
     const before = streetNamesInView(labels, { x: 0, z: 60 }, 60, flat, {

@@ -468,11 +468,24 @@ export interface RouteLabelRoad {
   readonly drawn?: DrawnRoad | undefined;
 }
 
-/** The road a frame draws, as {@link underAnotherPass} reads it: `terrain.ts`'s `RoadCorridor`. */
+/**
+ * The road a frame draws, as {@link underAnotherPass} reads it: `terrain.ts`'s
+ * `RoadCorridor`. ⚠️ `retraced` is the corridor's own mask, from before
+ * `terrain.ts` §`roadToTheTurn` clears the row at a turn's tip, so the one
+ * stretch at the tip is drawn and read here as not. No label is laid that
+ * near a turn (`route-street-names.ts`), so no answer changes by it.
+ */
 export interface DrawnRoad {
   readonly centre: readonly Pick<CorridorPoint, 'x' | 'z' | 'along'>[];
   readonly retraced: Uint8Array;
 }
+
+/**
+ * How near a label's middle a drawn stretch of its own pass settles that the
+ * label is on its own road, metres: half a road — #3374's review.
+ * @see underAnotherPass
+ */
+const OWN_ROAD_METRES = RETRACE_OVERLAP_METRES / 2;
 
 /**
  * Whether the road `drawn` draws over a route label's middle is another
@@ -483,7 +496,17 @@ export interface DrawnRoad {
  * label just past the turn, under the way back's road, recorded higher. A
  * drawn stretch within {@link RETRACE_OVERLAP_METRES} of the label's middle
  * whose route distance there is further from the label's than that slack
- * allows is another pass's road, and the label is not on the road drawn.
+ * allows is another pass's road.
+ *
+ * ⚠️ **Only where that road is NEARER than the label's own** — #3374's
+ * review. Both passes are drawn where the route crosses itself, and where two
+ * passes between half a road and a road apart differ in height by more than
+ * `terrain.ts` §`RETRACE_HEIGHT_METRES` (a tight switchback's legs): there the
+ * label is on its own road, and the first form of this refused it for the
+ * other pass beside it. A drawn stretch of its own pass within half a road
+ * settles it at once, because within half a road two passes are one road
+ * (`terrain.ts` §`RETRACE_HEIGHT_METRES`) — which is also what keeps this
+ * cheap: it is read for every drawn route label on every frame.
  */
 function underAnotherPass(
   label: StreetNameLabel,
@@ -492,6 +515,10 @@ function underAnotherPass(
 ): boolean {
   const { centre, retraced } = drawn;
   const along = label.along as number;
+  const { x, z } = label;
+  // The nearest drawn stretch of each, as squares: no root until one is within reach.
+  let own = Number.POSITIVE_INFINITY;
+  let other = Number.POSITIVE_INFINITY;
   for (let row = 0; row + 1 < centre.length; row += 1) {
     // A stretch with either end not drawn has no road (`terrain.ts` §`withoutRetraced`).
     if (retraced[row] === 1 || retraced[row + 1] === 1) continue;
@@ -500,14 +527,21 @@ function underAnotherPass(
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const span = dx * dx + dz * dz;
-    const share =
-      span > 0 ? Math.min(1, Math.max(0, ((label.x - a.x) * dx + (label.z - a.z) * dz) / span)) : 0;
-    const across = Math.hypot(a.x + dx * share - label.x, a.z + dz * share - label.z);
-    if (!(across < RETRACE_OVERLAP_METRES)) continue;
+    const raw = span > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / span : 0;
+    const share = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    const offX = a.x + dx * share - x;
+    const offZ = a.z + dz * share - z;
+    const across = offX * offX + offZ * offZ;
+    if (!(across < RETRACE_OVERLAP_METRES * RETRACE_OVERLAP_METRES)) continue;
     const there = a.along + (b.along - a.along) * share;
-    if (gap(there, along) > across + STREET_NAME_PASS_SLACK_METRES) return true;
+    if (gap(there, along) > Math.sqrt(across) + STREET_NAME_PASS_SLACK_METRES) {
+      if (across < other) other = across;
+    } else {
+      if (across <= OWN_ROAD_METRES * OWN_ROAD_METRES) return false;
+      if (across < own) own = across;
+    }
   }
-  return false;
+  return other < own;
 }
 
 /** A street as the labels read it: its line in local metres and its mapped name, if any. */
