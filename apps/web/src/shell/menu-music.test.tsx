@@ -2203,4 +2203,30 @@ describe('after another app takes audio focus, the loop counts as stopped — #4
     await music.elapse(AUTOPLAY_WAIT_MS);
     expect(element?.paused, 'it did not come back 3 s after the return').toBe(false);
   });
+
+  it('paused by another app, then the rider leaves and the other app stops: the return brings it back, as #2357 rules', async () => {
+    const device = phone();
+    const music = rig(disk(), {
+      track: TRACK,
+      riderPlayer: device.player,
+      autoplay: Promise.resolve(true),
+    });
+    device.hear(music);
+    await shell(music);
+    await device.read();
+    await music.elapse(AUTOPLAY_WAIT_MS);
+    const [element] = music.made;
+    expect(element?.paused, 'non-vacuity: the loop plays on Home').toBe(false);
+
+    // Another app takes the focus while the page is visible: the loop yields.
+    await anotherAppTakesFocus(element);
+    expect(element?.paused).toBe(true);
+
+    // The rider leaves the app, the other app stops, and the rider comes back.
+    await setHidden(music, true);
+    await music.elapse(10_000);
+    await setHidden(music, false);
+    await music.elapse(AUTOPLAY_WAIT_MS);
+    expect(element?.paused, 'the yield outlived the return to the app').toBe(false);
+  });
 });

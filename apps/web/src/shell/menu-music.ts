@@ -584,6 +584,9 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
       const returned = cameBack && wasHidden;
       onMenu = nowOnMenu;
       wasHidden = hidden;
+      // Back in the app after a hide: a yield from before the rider left is
+      // over, and #2357's rules decide (a fresh reading, 3 s after the return).
+      if (returned) yielded = false;
       // Hidden on a menu route: our context's stream would read as the
       // rider's player until the return (#2357, measured on the tablet).
       // Nor over a workout, whose tone `RideCues.rejoin()` finds by the
