@@ -42,6 +42,7 @@ import {
 } from './camera';
 import { RIDER_HEIGHT_METRES } from './bicycle';
 import { distanceToDrawnRoad } from './road-grid';
+import type { CameraPose } from './port';
 import { hairpinRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { cameraPose } from './scene';
 import { ROAD_WIDTH_METRES, corridorOrigin, drawnRoadFrame, roadCorridor } from './terrain';
@@ -87,6 +88,36 @@ function turnBetween(from: number, to: number): number {
  * Rides `profile` from `from` to `to` metres at `speed`, drawing `fps` frames
  * a second, as `GameView`'s loop does.
  */
+/**
+ * #3397: the pose `cameraPose` builds on each road at each distance, kept for
+ * the next ride over the same metres. A pose is a few numbers, worked out
+ * from the road alone, so the rides that differ only in their damping (the
+ * turnaround's with and without reduced motion) build each road's corridor
+ * once: the corridor was nearly all of what a ride cost, and the turnaround
+ * case went past its 5 s under coverage on CI (#3397's runs 46097868936 and
+ * 46104150476).
+ */
+const posesBuilt = new WeakMap<RouteProfile, Map<number, CameraPose>>();
+
+/** `cameraPose` on `profile`'s drawn road at `along`, the rider in the middle. */
+function poseAt(
+  profile: RouteProfile,
+  origin: ReturnType<typeof corridorOrigin>,
+  along: number,
+): CameraPose {
+  let built = posesBuilt.get(profile);
+  if (built === undefined) {
+    built = new Map();
+    posesBuilt.set(profile, built);
+  }
+  let pose = built.get(along);
+  if (pose === undefined) {
+    pose = cameraPose(roadCorridor(profile, origin, along), along, 0);
+    built.set(along, pose);
+  }
+  return pose;
+}
+
 function ride(
   profile: RouteProfile,
   from: number,
@@ -107,8 +138,7 @@ function ride(
   let previous: { readonly x: number; readonly z: number } | undefined;
   let previousStep: { readonly x: number; readonly z: number } | undefined;
   for (let along = from; along <= to; along += options.speed * seconds) {
-    const corridor = roadCorridor(profile, origin, along);
-    const pose = cameraPose(corridor, along, 0);
+    const pose = poseAt(profile, origin, along);
     held = dampedHeading(held, pose, seconds, options.reducedMotion);
     const rig = cameraRig(turnedPose(pose, held));
     offRoad = Math.max(offRoad, roadAt(rig.target.x, rig.target.z));
