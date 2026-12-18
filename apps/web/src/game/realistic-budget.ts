@@ -445,10 +445,11 @@ export const REALISTIC_BICYCLE_TRIANGLES = 12_000;
  * (ADR 0099 D-4 item 4). A bush is a quarter of {@link REALISTIC_TRIANGLES}'
  * `shrub`, which the scanned shrubs fill.
  *
- * What a grown species costs beyond its triangles: no file, no texture and
- * no byte of {@link REALISTIC_BUILD_BYTES} — it wears a committed tree's
- * maps — and no far draw call, because its far band is its host's impostor
- * in the host's own mesh. It costs the time to grow it when the world loads,
+ * What a grown species costs beyond its triangles: no model file, and no far
+ * draw call, because its far band is its host's impostor in the host's own
+ * mesh. Since #3322 the six wear maps of their own, which are
+ * {@link REALISTIC_GROWN_MAPS}' to count; until then they wore a committed
+ * tree's. It costs the time to grow it when the world loads,
  * about 40 ms for all six on a laptop, which nothing here bounds, and its
  * geometry's bytes on the GPU.
  *
@@ -460,6 +461,35 @@ export const REALISTIC_GROWN_TRIANGLES = {
   'tree-broadleaf': { full: 6_700, middle: 2_300 },
   'tree-conifer': { full: 4_800, middle: 900 },
   shrub: { full: 1_650 },
+} as const;
+
+/**
+ * What the grown species' own maps may add — #3322's own ceiling, inside
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} and {@link REALISTIC_BUILD_BYTES}:
+ * **1.5 MiB** of texture memory as the tablet is handed it, and **768 KiB**
+ * of build, for all six species together.
+ *
+ * Ten files (`realistic-assets.ts` §`REALISTIC_GROWN_LEAVES`,
+ * §`REALISTIC_GROWN_BARK`): one leaf atlas of six sprigs, 1024 × 512 ETC1S
+ * with its alpha (a byte a texel, 0.67 MiB with its mipmaps) and its normal
+ * map, 512 × 256 UASTC (0.17 MiB); and for each of the four grown trees a
+ * 256 px bark, ETC1S (0.04 MiB) and its normal map, UASTC (0.08 MiB).
+ * 1.33 MiB estimated and 541 019 bytes of files when they were added.
+ *
+ * They add no draw call: a grown shape is still two materials, its wood's
+ * and its leaves', merged into one a level (`three-renderer.ts`
+ * §`grownShapeOf`, §`mergeShapeMaterials`). The sizes are the ones a
+ * committed generated tree's own leaf card and bark have, so the lowest
+ * quality rung samples nothing larger than it did.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which reads the ten
+ * committed files back off disk against it and counts them in the frame's
+ * sum against {@link REALISTIC_TEXTURE_MEMORY_BYTES}; the renderer spends it
+ * only on the realistic path
+ */
+export const REALISTIC_GROWN_MAPS = {
+  textureBytes: 1.5 * MEBIBYTE,
+  buildBytes: 768 * 1024,
 } as const;
 
 /**

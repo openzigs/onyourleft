@@ -90,6 +90,8 @@ import {
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_FIELD_LIFE,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   houseModelFile,
   type HouseModelId,
   type RealisticBicycleMap,
@@ -147,6 +149,14 @@ import {
   pixelDigest,
 } from './draw-bicycle-maps';
 import { drawSignAtlas, SIGN_ATLAS_WORDS, signAtlasDigest } from './draw-sign-atlas';
+import { GROWN_BARK_NAMES } from '../../src/game/grown-maps';
+import {
+  drawGrownMap,
+  GROWN_MAP_WORDS,
+  grownMapDigest,
+  type GrownMapKind,
+  type GrownSubject,
+} from './draw-grown-maps';
 
 /** The licences a realistic asset may carry: the two ADR 0026 D-4 admits under `apps/`. */
 export type KeptLicence = 'CC0-1.0' | 'CC-BY-4.0';
@@ -2323,6 +2333,18 @@ export type OutputRecipe =
    */
   | { readonly how: 'signs'; readonly ktx2: Ktx2Step }
   /**
+   * A map the trees and bushes grown in code wear — #3322:
+   * {@link GROWN_MAPS_SCRIPT} draws its RGBA pixels from arithmetic and
+   * {@link KTX2_SCRIPT} encodes them, as the road signs' atlas is made. No
+   * upstream input; the pixels' digest is the row's `inputsha256`.
+   */
+  | {
+      readonly how: 'grown';
+      readonly subject: GrownSubject;
+      readonly map: GrownMapKind;
+      readonly ktx2: Ktx2Step;
+    }
+  /**
    * A model this repository MAKES — #4387: its script builds it in Blender
    * from the numbers committed in the script itself. No upstream input and
    * nothing in the lock; the script is the input, and its digest
@@ -2517,6 +2539,42 @@ export const SIGNS_DRAWN_ON = '2026-11-27';
  * script draws them, and a KTX2 is never flipped on load.
  */
 export const SIGN_ATLAS_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: 'top-left' };
+
+/** Where the grown species' maps are drawn — #3322. @see OutputRecipe */
+export const GROWN_MAPS_SCRIPT = 'draw-grown-maps.ts';
+
+/** The date #3322's maps were drawn and dedicated — their rows' `read`. */
+export const GROWN_MAPS_DRAWN_ON = '2026-12-18';
+
+/**
+ * How each of the grown species' maps is encoded — #3322: the leaf atlas's
+ * colour as ETC1S with its alpha, because every sprig is a cut-out; a bark's
+ * colour as ETC1S; a normal map as UASTC. None is flipped: a grown card reads
+ * its picture from the top row (`src/game/grown-maps.ts`
+ * §`leafCellTransform`), and a bark tile repeats whichever way up it is.
+ */
+export function grownMapKtx2(subject: GrownSubject, map: GrownMapKind): Ktx2Step {
+  if (map === 'normal') return { encoding: 'normal', origin: 'top-left' };
+  return { encoding: subject === 'leaves' ? 'colour-alpha' : 'colour', origin: 'top-left' };
+}
+
+/** The file one of the grown species' maps ships as. */
+export function grownMapFile(subject: GrownSubject, map: GrownMapKind): string {
+  return subject === 'leaves' ? REALISTIC_GROWN_LEAVES[map] : REALISTIC_GROWN_BARK[subject][map];
+}
+
+/** Every map of the grown species: the leaf atlas's two, then each bark's two. */
+export const GROWN_MAP_OUTPUTS: readonly {
+  readonly subject: GrownSubject;
+  readonly map: GrownMapKind;
+}[] = (['leaves', ...GROWN_BARK_NAMES] as const).flatMap((subject) =>
+  (['colour', 'normal'] as const).map((map) => ({ subject, map })),
+);
+
+/** The digest of the pixels one grown map's encoder reads — its row's `inputsha256`. */
+export function grownDigest(subject: GrownSubject, map: GrownMapKind): string {
+  return grownMapDigest(drawGrownMap(subject, map));
+}
 
 /** What a wordmark output's {@link OutputSpec.from} names — #966: the owner's committed artwork. */
 export const WORDMARK_FROM = 'the owner';
@@ -2880,6 +2938,16 @@ export const OUTPUTS: readonly OutputSpec[] = [
     recipe: { how: 'signs', ktx2: SIGN_ATLAS_KTX2 },
     modified: `${SIGN_ATLAS_WORDS}; then ${encodingWords(SIGN_ATLAS_KTX2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
   },
+  // #3322: the maps the species grown in code wear, drawn here.
+  ...GROWN_MAP_OUTPUTS.map(({ subject, map }): OutputSpec => {
+    const ktx2 = grownMapKtx2(subject, map);
+    return {
+      file: grownMapFile(subject, map),
+      from: DRAWN_FROM,
+      recipe: { how: 'grown', subject, map, ktx2 },
+      modified: `${GROWN_MAP_WORDS[subject]}${map === 'normal' ? '; this is its normal map, made from the same drawing' : ''}; then ${encodingWords(ktx2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
+    };
+  }),
   // #966: the game's wordmark, made from the owner's committed artwork.
   {
     file: REALISTIC_WORDMARK,
@@ -3563,6 +3631,26 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       ['input', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
       ['inputsha256', signAtlasDigest(drawSignAtlas())],
       ['script', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
+      ['tool', DRAWN_TOOL],
+    ];
+  }
+  if (output.recipe.how === 'grown') {
+    return [
+      ['path', `${OUTPUT_DIRECTORY}/${file}`],
+      [
+        'source',
+        `This repository, #3322 — drawn from arithmetic by ${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT} for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
+      ],
+      ['licence', 'CC0-1.0'],
+      ['read', GROWN_MAPS_DRAWN_ON],
+      ['sha256', sha256],
+      ['modified', output.modified ?? ''],
+      [
+        'input',
+        `${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}#${output.recipe.subject}-${output.recipe.map}`,
+      ],
+      ['inputsha256', grownDigest(output.recipe.subject, output.recipe.map)],
+      ['script', `${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}`],
       ['tool', DRAWN_TOOL],
     ];
   }

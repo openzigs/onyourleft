@@ -42,6 +42,7 @@ import {
   REALISTIC_VEGETATION,
   REALISTIC_VEGETATION_KINDS,
   realisticFiles,
+  grownMapFiles,
   realisticVegetation,
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
@@ -98,6 +99,7 @@ import {
   REALISTIC_TEXTURE_CEILING_PIXELS,
   REALISTIC_RIDER_SILHOUETTE_BYTES,
   REALISTIC_TEXTURE_MEMORY_BYTES,
+  REALISTIC_GROWN_MAPS,
   REALISTIC_TEXTURE_PIXELS,
   REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
@@ -1437,9 +1439,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'rider'
       | 'chain-link'
       | 'house-models'
-      | 'downtown-kit';
+      | 'downtown-kit'
+      | 'grown';
     readonly facts: Ktx2Facts;
   }[] => [
+    // #3322: the grown species' leaf atlas and barks, which every load holds.
+    ...grownMapFiles().map((file) => ({ role: 'grown' as const, facts: fileKtx2Facts(at(file)) })),
     // #3353: the house models' one atlas (#1585) and the downtown kit's (#3334), each held to
     // its own class ceiling in `house-models.test.ts` and `facade-kit.test.ts`, and counted
     // here in the frame's: a ride with both loaded is handed both.
@@ -1674,7 +1679,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         `their normals (#630) ${mib(sum((each) => each.role === 'impostor-normals'))}, ` +
         `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}, ` +
         `the house models' atlas (#1585) ${mib(sum((each) => each.role === 'house-models'))}, ` +
-        `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}; ` +
+        `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}, ` +
+        `the grown species' maps (#3322) ${(sum((each) => each.role === 'grown') / 2 ** 20).toFixed(2)}; ` +
         `the banners (#679) ${mib(banners)}; the sky alone ${mib(skyBytes())}`,
     );
     expect(total).toBeLessThanOrEqual(REALISTIC_TEXTURE_MEMORY_BYTES);
@@ -1700,6 +1706,29 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
     expect(total).toBeGreaterThan(REALISTIC_TEXTURE_MEMORY_BYTES / 4);
+  });
+
+  it('holds the grown species’ own maps to their ceiling, in memory and in the build — #3322', () => {
+    const grown = textures().filter((each) => each.role === 'grown');
+    // The leaf atlas's two maps and four barks' two each, every one read off disk.
+    expect(grown).toHaveLength(10);
+    const memory = grown.reduce(
+      (sum, { facts }) =>
+        sum +
+        estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
+      0,
+    );
+    const build = grownMapFiles().reduce((sum, file) => sum + statSync(at(file)).size, 0);
+    console.log(
+      `#3322: the grown species' maps are estimated ${(memory / 2 ** 20).toFixed(2)} MiB on the tablet's formats, ${String(build)} bytes of build`,
+    );
+    expect(memory).toBeLessThanOrEqual(REALISTIC_GROWN_MAPS.textureBytes);
+    expect(build).toBeLessThanOrEqual(REALISTIC_GROWN_MAPS.buildBytes);
+    // The leaf atlas is a cut-out, a byte a texel; nothing is larger than it.
+    expect(Math.max(...grown.map((each) => each.facts.width))).toBe(1024);
+    expect(memory).toBeGreaterThan(REALISTIC_GROWN_MAPS.textureBytes / 2);
+    // …and every one of them ships: the build's sum counts them.
+    for (const file of grownMapFiles()) expect(realisticFiles()).toContain(file);
   });
 
   it('prices a KTX2 file by what the tablet is handed, never by the file’s own size — #618', () => {

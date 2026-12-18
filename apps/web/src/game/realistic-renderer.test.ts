@@ -1081,7 +1081,9 @@ function twoMaterialLoaders(): RealisticLoaders & { readonly clones: FakeMap[] }
     oyl_impostor_scale: 8.2,
     oyl_impostor_frames: 8,
   };
-  const texture = (): unknown => ({ image: { width: 512, height: 512 }, dispose: () => undefined });
+  // #3322: a FakeMap too, because the grown species' own maps arrive through
+  // `texture` and a merged grown tree samples a clone of each.
+  const texture = (): unknown => remembered(aMap());
   const sky = (): unknown => {
     const data = new Float32Array(16 * 8 * 4).fill(1);
     data[(1 * 16 + 5) * 4] = 50;
