@@ -905,7 +905,7 @@ describe('a side street on a bridge is drawn as a deck, not dropped — #3105', 
   });
 });
 
-describe('a route ride is drawn as it was: the same map, on a profile that is not anchored — #3105', () => {
+describe('a route ride on the same map, on a profile that is not anchored — #3105, #4451', () => {
   /**
    * The open world's own view, corridor and mask, on a copy of the profile
    * that is drawn in the same frame and anchored to no ride: what `scene.ts`,
@@ -944,23 +944,40 @@ describe('a route ride is drawn as it was: the same map, on a profile that is no
     ).toHaveLength(1);
   });
 
-  it('stands no parapet along the mapped span and no portal at the tunnel', () => {
+  it('stands the mapped span’s parapets along both edges of the road, and no portal at the tunnel — #4451', () => {
     const seen = see(route, 200);
     const beside = parapets(seen.bridges).filter(
       (part) => Math.abs(Math.abs(part.x - xOf(0)) - ROAD_WIDTH_METRES / 2) < 1,
     );
-    // The stream's own bridge at the river's middle, and the span's ends bare.
-    expect(
-      gaps(beside, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES).length,
-    ).toBeGreaterThan(0);
+    // From one end of the mapped bridge to the other, on both edges: the
+    // stream's own bridge at the river's middle and the span's either side.
+    for (const side of [1, -1]) {
+      const edgeParts = beside.filter((part) => Math.sign(part.x - xOf(0)) === side);
+      expect(
+        gaps(edgeParts, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES),
+      ).toStrictEqual([]);
+    }
+    // No portal: a route's ground is its own heights, and no hill is over its tunnel.
     for (const north of [200, TUNNEL.south - 80]) {
       expect(see(route, north).bridges.filter((part) => part.finish === 'concrete')).toStrictEqual(
         [],
       );
     }
-    // Control: the anchored profile's frame, from the same place, has both.
+    // Control: the anchored profile's frame, from the same place, has a portal.
     const anchored = see(world, TUNNEL.south - 80);
     expect(anchored.bridges.filter((part) => part.finish === 'concrete').length).toBeGreaterThan(0);
+    // Control: the same route on a map with no bridge has the stream's bridge
+    // alone, and the span's ends bare.
+    const flatCorridor: World = {
+      ...route,
+      corridor: openWorldStreetCorridor(FRAME, [
+        { ...route.block, tiles: route.block.tiles.map((each) => ({ ...each, streets: [] })) },
+      ]),
+    };
+    const bare = parapets(see(flatCorridor, 200).bridges);
+    expect(
+      gaps(bare, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES).length,
+    ).toBeGreaterThan(0);
   });
 
   it('draws no side street’s bridge as a deck', () => {
