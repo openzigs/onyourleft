@@ -53,7 +53,9 @@ export function useInstanceState(port: InstancePort | undefined): InstanceState 
  * unreachable, or a sign-in it cannot read) names the address and sends the
  * rider to the Instance screen, which says which. Wording approved by the
  * owner in #2756's pull request (2026-11-18), which says "server" where the
- * setup screens do.
+ * setup screens do. Signed out has its own line since #4537 (owner ruling
+ * 2026-12-18): the instance answered and refused the sign-in, so it is not
+ * "not answering".
  */
 function InstanceLink({ port }: { readonly port: InstancePort | undefined }): JSX.Element {
   const state = useInstanceState(port);
@@ -78,6 +80,12 @@ function InstanceLink({ port }: { readonly port: InstancePort | undefined }): JS
         </p>
       );
     case 'signed-out':
+      return (
+        <p>
+          Your server at {state.origin} no longer accepts this device’s sign-in.{' '}
+          <a href={href}>See why</a>.
+        </p>
+      );
     case 'unreadable':
     case 'unreachable':
       return (
