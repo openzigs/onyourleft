@@ -33,6 +33,7 @@ import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
 import {
+  clearOfDressing,
   courseDressingAt,
   dressingClearOf,
   nearestDressing,
@@ -1313,8 +1314,9 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     riderDistance,
   );
   // #2389: the course dressing along this frame's road, none on a rung that
-  // draws no structures, and off its side roads, its driveways, its signs and
-  // its billboards. Drawn in the decoration belt's one call.
+  // draws no structures, and off its side roads, its mapped buildings and
+  // their driveways, its signs and its billboards. Drawn in the decoration
+  // belt's one call.
   const dressing =
     input.dressingOff === true || (input.structureItems ?? STRUCTURE_MAX_ITEMS) <= 0
       ? NO_DRESSING
@@ -1337,6 +1339,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           ),
           riderDistance,
         );
+  // #2389's review: and the roadside's marker posts give way to it.
+  const markerPosts = clearOfDressing(roadside.posts, dressing);
   // #2099: and only where this frame's ground is drawn. The scenery is
   // placed from the route and the ground's reach is the frame's, which a
   // sharp bend tapers in before and after it. @see standingOnGround
@@ -1422,7 +1426,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
               {
                 signs,
                 streets,
-                markerPosts: roadside.posts,
+                markerPosts,
                 guardRails: roadside.rails,
                 parkedCars: parked?.cars,
                 scatter,
@@ -1460,7 +1464,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #3284: the guard rails and marker posts on the open road, broken at
     // every side road, footway and field gate, and none along a kerb.
     guardRails: roadside.rails,
-    markerPosts: roadside.posts,
+    markerPosts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.

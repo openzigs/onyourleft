@@ -29,9 +29,11 @@ import {
   DRESSING_LATERAL_METRES,
   DRESSING_PALETTES,
   DRESSING_PER_FRAME,
+  MARKER_POST_MARGIN_METRES,
   SIGN_MARGIN_METRES,
   STATION_JITTER_METRES,
   STRUCTURE_MARGIN_METRES,
+  clearOfDressing,
   courseDressingAt,
   dressingClearOf,
   dressingParts,
@@ -40,9 +42,13 @@ import {
 } from './course-dressing';
 import { decorationShapeTriangles } from './three-renderer';
 import { UNCACHED_SIDE_ROAD_CLEARANCE } from './cross-streets';
-import { NO_LAND_CLASS, type LandClassMask } from './land-class';
+import type { DecorationPart } from './decorations';
+import { footprintPlans } from './footprint-buildings';
+import { buildingBeside, rectangleBeside } from './footprint-fixtures-testing';
+import { landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { ROAD_CLEARANCE_METRES, terrainHeightAt } from './landform';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
+import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { COURSE_DRESSING_TRIANGLES } from './realistic-budget';
 import { drawnRoadPoints, otherRoadWithin } from './road-grid';
 import type { RoadSign } from './road-signs';
@@ -58,6 +64,7 @@ import {
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
 import { inWater, waterways } from './waterways';
+import type { WorldCorridor } from './world-data/corridor';
 
 const METRES_PER_DEGREE_LATITUDE = 111_320;
 const PER_LONGITUDE = METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
@@ -148,22 +155,19 @@ function postsOf(arch: DressingPiece): readonly { x: number; z: number; rotation
 
 describe('the course dressing, placed by a seeded rule — #2389', () => {
   it('gives the same placement for the same route and seed, and another for another seed', () => {
-    for (const profile of [STRAIGHT, VALLEY, CIRCUIT]) {
+    // Each route REBUILT from the same points, so nothing is shared by
+    // identity: the same profile object would only read the placer's cache back.
+    const rebuilt = [northRoute(8_000, () => 0), valleyRoute(), circuitRoute(600)];
+    [STRAIGHT, VALLEY, CIRCUIT].forEach((profile, index) => {
+      const again = rebuilt[index];
+      if (again === undefined) throw new Error('no rebuilt route');
+      expect(again).not.toBe(profile);
       for (const seed of SEEDS) {
-        const once = everyPiece(profile, seed);
-        // A route rebuilt from the same points, so nothing is shared by identity.
-        const again = courseDressingAt(
-          profile,
-          corridorOrigin(profile),
-          seed,
-          0,
-          profile.totalDistance,
+        expect(JSON.stringify(everyPiece(again, seed))).toBe(
+          JSON.stringify(everyPiece(profile, seed)),
         );
-        expect(JSON.stringify(again)).toBe(JSON.stringify(once));
       }
-    }
-    const rebuilt = northRoute(8_000, () => 0);
-    expect(JSON.stringify(everyPiece(rebuilt, 3))).toBe(JSON.stringify(everyPiece(STRAIGHT, 3)));
+    });
     // Non-vacuity: there is dressing to compare, and the seed moves it.
     const placements = SEEDS.map((seed) => JSON.stringify(everyPiece(STRAIGHT, seed)));
     expect(everyPiece(STRAIGHT, 1).length).toBeGreaterThan(20);
@@ -208,6 +212,49 @@ describe('the course dressing, placed by a seeded rule — #2389', () => {
         expect(JSON.stringify(halves)).toBe(JSON.stringify(whole));
       }
     }
+  });
+
+  it('hands a span a station whole, by its middle: none of it before, and all of it after, the flags behind the span’s start too', () => {
+    const origin = corridorOrigin(STRAIGHT);
+    const whole = everyPiece(STRAIGHT, 1);
+    const arch = whole.find((each) => each.kind === 'arch');
+    if (arch === undefined) throw new Error('the fixture has no arch');
+    // An arch stands at its station's middle, and the rest within 70 m before it.
+    const middle = arch.along;
+    const station = whole.filter((each) => each.along > middle - 80 && each.along <= middle);
+    expect(station.filter((each) => each.kind === 'flag').length).toBeGreaterThanOrEqual(4);
+    // A span that ends AT the middle holds the flags' and banners' places and none of them.
+    expect(courseDressingAt(STRAIGHT, origin, 1, middle - 500, middle)).toEqual([]);
+    // A span that starts 5 m before the middle holds every piece, the ones behind its start too.
+    const late = courseDressingAt(STRAIGHT, origin, 1, middle - 5, middle + 1);
+    expect(late).toEqual(station);
+    expect(late.some((each) => each.along < middle - 5)).toBe(true);
+  });
+
+  it('changes a frame’s dressing at most twice a station along a ride: once in and once out', () => {
+    const origin = corridorOrigin(STRAIGHT);
+    const start = atStartLine(STRAIGHT);
+    let held: readonly DressingPiece[] = [];
+    let changes = 0;
+    const seen = new Set<DressingPiece>();
+    for (let distance = 0; distance <= 3_000; distance += 10) {
+      const { dressing = [] } = sceneFrame({
+        profile: STRAIGHT,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+      });
+      if (dressing.length !== held.length || dressing.some((each, at) => each !== held[at])) {
+        changes += 1;
+      }
+      held = dressing;
+      for (const each of dressing) seen.add(each);
+    }
+    // The stations the ride saw: runs of pieces no more than 100 m apart.
+    const alongs = [...seen].map((each) => each.along).sort((one, other) => one - other);
+    const stations = alongs.filter((along, at) => at === 0 || along - (alongs[at - 1] ?? 0) > 100);
+    expect(stations.length).toBeGreaterThanOrEqual(3);
+    expect(changes).toBeGreaterThanOrEqual(stations.length);
+    expect(changes).toBeLessThanOrEqual(2 * stations.length);
   });
 
   it('dresses lap two of a loop as lap one', () => {
@@ -308,9 +355,10 @@ describe('where a piece may not stand — #2389', () => {
       );
       // Set into the ground under the lower post, so neither post floats.
       expect(piece.y).toBeLessThan(Math.min(...feet));
-      // Its posts reach the beam: the arch's own parts say so.
-      const [post] = dressingParts(piece);
-      expect(post?.size[1]).toBeCloseTo(piece.height, 6);
+      // Its posts reach the beam's underside and stop there: the arch's own parts say so.
+      const [post, , beam] = dressingParts(piece);
+      expect(post?.size[1]).toBeCloseTo(piece.height - 1.1, 6);
+      expect((beam?.at[1] ?? 0) - (beam?.size[1] ?? 0) / 2).toBeCloseTo(post?.size[1] ?? -1, 6);
     }
     expect(arches).toBeGreaterThan(5);
     // On the valley the ground climbs away from the road, and the arch is still clear.
@@ -524,6 +572,136 @@ describe('what a frame carries — #2389', () => {
         BILLBOARD_FOOTPRINT,
       ),
     ).toEqual([arch]);
+  });
+
+  it('never on a mapped building: a house with no driveway, on land the map does not mark as built-up', () => {
+    const pieces = everyPiece(STRAIGHT, 1);
+    const flag = pieces.find((each) => each.kind === 'flag');
+    const arch = pieces.find((each) => each.kind === 'arch');
+    if (flag === undefined || arch === undefined) throw new Error('no flag or arch');
+    const [post] = postsOf(arch);
+    if (post === undefined) throw new Error('an arch with no post');
+    /** A 4 m square house about a point, with no driveway and no apron. */
+    const houseAbout = (x: number, z: number): MappedBuildings => {
+      const origin = corridorOrigin(STRAIGHT);
+      const corridor: WorldCorridor = {
+        routeId: 'course-dressing-fixture',
+        origin,
+        covered: () => true,
+        coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 8_500 }],
+        landUse: [],
+        buildings: [buildingBeside(STRAIGHT, origin, [rectangleBeside(1_000, 30, 13, 8)], 6)],
+        paths: [],
+        streets: [],
+      };
+      const [plan] = footprintPlans(corridor, landClassMask(corridor), STRAIGHT, origin).plans;
+      if (plan === undefined) throw new Error('the fixture has no plan');
+      return mappedBuildingsOf([
+        {
+          ...plan,
+          centroid: { ...plan.centroid, x, z },
+          footprint: Float32Array.of(x - 2, z - 2, x + 2, z - 2, x + 2, z + 2, x - 2, z + 2),
+          driveway: new Float32Array(0),
+          apron: new Float32Array(0),
+        },
+      ]);
+    };
+    const clear = (each: DressingPiece, buildings: MappedBuildings) =>
+      dressingClearOf(
+        [each],
+        [],
+        UNCACHED_SIDE_ROAD_CLEARANCE,
+        buildings,
+        [],
+        [],
+        BILLBOARD_FOOTPRINT,
+      );
+    // The flag inside the house is dropped, and an arch with a post inside one.
+    expect(clear(flag, houseAbout(flag.x, flag.z))).toEqual([]);
+    expect(clear(arch, houseAbout(post.x, post.z))).toEqual([]);
+    // THE CONTROL: the same house 40 m off leaves both standing.
+    expect(clear(flag, houseAbout(flag.x + 40, flag.z))).toEqual([flag]);
+    expect(clear(arch, houseAbout(post.x + 40, post.z))).toEqual([arch]);
+  });
+
+  it('gives the roadside’s marker posts way: none within its margin of a piece’s footprint, in a frame too', () => {
+    const pieces = everyPiece(STRAIGHT, 1);
+    const banner = pieces.find((each) => each.kind === 'banner');
+    if (banner === undefined) throw new Error('the fixture has no banner');
+    // Across the banner's face (its `+z`, `(sin, cos)` of its yaw), from its middle.
+    const before = (metresOff: number) => ({
+      x: banner.x + Math.sin(banner.rotation) * metresOff,
+      z: banner.z + Math.cos(banner.rotation) * metresOff,
+    });
+    const reach = DRESSING_FOOTPRINTS.banner.front + MARKER_POST_MARGIN_METRES;
+    const inside = before(reach - 0.01);
+    const outside = before(reach + 0.01);
+    expect(clearOfDressing([inside, outside], [banner])).toEqual([outside]);
+    // The same array where none gives way, and with no dressing at all.
+    const posts = [outside];
+    expect(clearOfDressing(posts, [banner])).toBe(posts);
+    expect(clearOfDressing([inside], [])).toEqual([inside]);
+    // And in the frame, where the posts stand 0.2 m nearer the road than the
+    // dressing: along 3 km, no marker post the frame carries meets a piece.
+    const origin = corridorOrigin(STRAIGHT);
+    const start = atStartLine(STRAIGHT);
+    let together = 0;
+    for (let distance = 0; distance <= 3_000; distance += 50) {
+      const frame = sceneFrame({
+        profile: STRAIGHT,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+      });
+      const dressing = frame.dressing ?? [];
+      const markers = frame.markerPosts ?? [];
+      if (dressing.length > 0 && markers.length > 0) together += 1;
+      expect(clearOfDressing(markers, dressing)).toBe(markers);
+    }
+    // Non-vacuity: frames with both dressing and marker posts were measured.
+    expect(together).toBeGreaterThan(5);
+  });
+
+  it('shares no face between two parts of different colours: nothing to shimmer on a moving camera', () => {
+    /** A part's box: least and most on each axis. */
+    const boxOf = (part: DecorationPart): readonly (readonly [number, number])[] =>
+      [0, 1, 2].map((axis): readonly [number, number] => [
+        (part.at[axis] as number) - (part.size[axis] as number) / 2,
+        (part.at[axis] as number) + (part.size[axis] as number) / 2,
+      ]);
+    const shared: string[] = [];
+    const kinds = new Set<string>();
+    for (const { piece } of everywhere()) {
+      const key = `${piece.kind} ${String(piece.palette)} ${String(piece.rank % 2)}`;
+      if (kinds.has(key)) continue;
+      kinds.add(key);
+      const parts = dressingParts(piece);
+      parts.forEach((one, at) => {
+        for (const other of parts.slice(at + 1)) {
+          if (one.colour === other.colour) continue;
+          const a = boxOf(one);
+          const b = boxOf(other);
+          for (const axis of [0, 1, 2]) {
+            // The same side of both boxes in one plane (a foot's underside is in the ground).
+            for (const end of axis === 1 ? [1] : [0, 1]) {
+              if (Math.abs((a[axis]?.[end] ?? 0) - (b[axis]?.[end] ?? 0)) > 1e-6) continue;
+              const area = [0, 1, 2]
+                .filter((each) => each !== axis)
+                .map((each) =>
+                  Math.max(
+                    0,
+                    Math.min(a[each]?.[1] ?? 0, b[each]?.[1] ?? 0) -
+                      Math.max(a[each]?.[0] ?? 0, b[each]?.[0] ?? 0),
+                  ),
+                )
+                .reduce((product, length) => product * length, 1);
+              if (area > 1e-9) shared.push(`${key}: axis ${String(axis)}, ${area.toFixed(4)} m²`);
+            }
+          }
+        }
+      });
+    }
+    expect(kinds.size).toBeGreaterThanOrEqual(6);
+    expect(shared).toEqual([]);
   });
 
   it('is in the scene frame, none on a rung with no structures or with the lever off, and the same objects frame to frame', () => {

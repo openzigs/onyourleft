@@ -113,6 +113,14 @@ export const STRUCTURE_MARGIN_METRES = 0.3;
 export const SIGN_MARGIN_METRES = 3;
 
 /**
+ * How far a roadside marker post must stay from a piece's footprint:
+ * **0.4 m** — the posts stand 4.3 m from the centreline
+ * (`roadside-safety.ts` §`MARKER_POST_LATERAL_METRES`) and the dressing 4.5 m,
+ * so one beside a banner would stand a hand's width in front of its panel.
+ */
+export const MARKER_POST_MARGIN_METRES = 0.4;
+
+/**
  * The most pieces one frame carries: **48**, the nearest to the rider — about
  * three whole stations, more than a frame's corridor holds (a station every
  * kilometre or so).
@@ -201,9 +209,20 @@ const ARCH_POST_FOOTPRINT: Footprint = {
 };
 
 /**
- * Every piece of dressing beside the road between two odometer readings, in
- * order along the road. Half-open, as `billboards.ts` §`billboardsAt` is, so
- * two adjacent spans are a partition.
+ * Every piece of dressing of every station whose MIDDLE is between two
+ * odometer readings, in order along the road. Half-open, as `billboards.ts`
+ * §`billboardsAt` is, so two adjacent spans are a partition.
+ *
+ * ⚠️ **A station whole, or none of it.** A frame asks for its corridor's
+ * span, and the decoration belt rebuilds its one mesh whenever the frame's
+ * set of pieces changes (`three-renderer.ts` §`DecorationBelt`). Taken piece
+ * by piece, a station came into a frame one row of flags at a time and left
+ * it the same way: 70 rebuilds in 6 km of a straight road, each of the whole
+ * belt. By its middle — its arch's place, and its last piece along the road —
+ * a station is one rebuild as it comes into reach and one as it leaves. It
+ * is whole on the frame's drawn ground when it arrives, because every piece
+ * stands before its middle; and its flags are still held, behind the rider,
+ * until its middle leaves the corridor's back edge.
  */
 export function courseDressingAt(
   profile: RouteProfile,
@@ -219,10 +238,11 @@ export function courseDressingAt(
   if (!anchored && sites < 2) return [];
   // A station reaches its jitter plus its farthest flag back from its middle,
   // and is kept where no village or farmstead can be (`billboards.ts`' bound).
+  // Its middle is at most its jitter from its boundary.
   const reach = FLAGS_FROM_METRES + (FLAGS_PER_SIDE.most - 1) * FLAG_SPACING_METRES;
   const jitter = Math.max(0, Math.min(STATION_JITTER_METRES, 0.3 * span - 120 - reach));
   const first = Math.floor((fromMetres - jitter + shift) / span);
-  const last = Math.min(Math.ceil((toMetres + jitter + reach + shift) / span), first + sites + 1);
+  const last = Math.min(Math.ceil((toMetres + jitter + shift) / span), first + sites + 1);
   const found: DressingPiece[] = [];
   for (let boundary = first; boundary <= last; boundary += 1) {
     if (!profile.loop && !anchored && (boundary <= 0 || boundary >= sites)) continue;
@@ -231,11 +251,12 @@ export function courseDressingAt(
     const hash = slotHash(seed, wrapped, DRESSING_KEY);
     if (uniformFrom(hash, STREAM_CHANCE) >= STATION_CHANCE) continue;
     const middle = boundary * span - shift + (2 * uniformFrom(hash, STREAM_JITTER) - 1) * jitter;
-    for (const piece of stationOnce(profile, origin, seed, land, boundary, () =>
-      station(profile, origin, seed, land, middle, hash),
-    )) {
-      if (piece.along >= fromMetres && piece.along < toMetres) found.push(piece);
-    }
+    if (middle < fromMetres || middle >= toMetres) continue;
+    found.push(
+      ...stationOnce(profile, origin, seed, land, boundary, () =>
+        station(profile, origin, seed, land, middle, hash),
+      ),
+    );
   }
   return found.sort((one, other) => one.along - other.along);
 }
@@ -454,9 +475,15 @@ export function nearestDressing(
 
 /**
  * `pieces`, less every one a frame's own scenery leaves no room for: on a
- * side road in view or a mapped driveway, within {@link SIGN_MARGIN_METRES}
- * of a road sign's post, or meeting a billboard's footprint. An arch is
- * measured by its posts.
+ * side road in view, on a mapped building or its driveway or apron, within
+ * {@link SIGN_MARGIN_METRES} of a road sign's post, or meeting a billboard's
+ * footprint. An arch is measured by its posts.
+ *
+ * ⚠️ **On the building too, not its driveway alone** (`onDriveway`'s last
+ * argument): the land-class check in {@link courseDressingAt} keeps a piece
+ * off land the map marks as built-up, and a mapped house often has no such
+ * land drawn round it. Without this a flag stood inside a house whose wall is
+ * within {@link DRESSING_LATERAL_METRES} of the road.
  */
 export function dressingClearOf(
   pieces: readonly DressingPiece[],
@@ -474,12 +501,44 @@ export function dressingClearOf(
         boardsClearOfSideRoads([at], sideRoads, footprint, clearance).length === 1 &&
         (buildings === undefined ||
           buildings.plans.length === 0 ||
-          !onDriveway(buildings, at, footprint, STRUCTURE_MARGIN_METRES)) &&
+          !onDriveway(buildings, at, footprint, STRUCTURE_MARGIN_METRES, true)) &&
         signs.every((sign) => Math.hypot(sign.x - at.x, sign.z - at.z) >= SIGN_MARGIN_METRES) &&
         boards.every((board) => !footprintsMeet(at, footprint, board, boardFootprint, 0)),
     ),
   );
   return kept.length === pieces.length ? pieces : kept;
+}
+
+/** A point: what a marker post is measured as. */
+const POINT_FOOTPRINT: Footprint = { x: 0, back: 0, front: 0 };
+
+/**
+ * `items`, less every one standing within {@link MARKER_POST_MARGIN_METRES}
+ * of a piece's footprint — the roadside's marker posts, which give way to
+ * the dressing and not the other way round: a post is drawn 150 m ahead and
+ * a station from the corridor's far edge, so a post that gave way is never
+ * drawn at all, where a piece that gave way would be drawn and then go. The
+ * same array where none is dropped.
+ */
+export function clearOfDressing<T extends { readonly x: number; readonly z: number }>(
+  items: readonly T[],
+  pieces: readonly DressingPiece[],
+): readonly T[] {
+  if (items.length === 0 || pieces.length === 0) return items;
+  const footings = pieces.flatMap(footingsOf);
+  const kept = items.filter((item) =>
+    footings.every(
+      ({ at, footprint }) =>
+        !footprintsMeet(
+          at,
+          footprint,
+          { x: item.x, z: item.z, rotation: 0 },
+          POINT_FOOTPRINT,
+          MARKER_POST_MARGIN_METRES,
+        ),
+    ),
+  );
+  return kept.length === items.length ? items : kept;
 }
 
 /** Where a piece meets the ground: a verge piece's footprint, or an arch's two posts. */
@@ -518,13 +577,22 @@ export function dressingParts(piece: DressingPiece): readonly DecorationPart[] {
   }
 }
 
+/**
+ * ⚠️ **No two parts of a piece share a face** — `course-dressing.test.ts`
+ * §"shares no face". Two boxes of different colours with a face in the same
+ * plane are drawn at the same depth, and which one a pixel takes changes with
+ * the camera: a shimmer on a moving ride. So an arch's posts stop under its
+ * beam, a banner's posts stand a little over its panel, and its trim is a
+ * little wider than the cloth it lies on.
+ */
 function archParts(height: number, palette: DressingPalette): readonly DecorationPart[] {
   const across = 2 * DRESSING_LATERAL_METRES;
   const beamMiddle = height - ARCH_BEAM_METRES / 2;
   const cloth = { size: [across - ARCH_POST_METRES, ARCH_BEAM_METRES * 0.6, 0.06] as const };
+  const under = height - ARCH_BEAM_METRES;
   return [
-    post(-DRESSING_LATERAL_METRES, height, palette.post),
-    post(DRESSING_LATERAL_METRES, height, palette.post),
+    post(-DRESSING_LATERAL_METRES, under, palette.post),
+    post(DRESSING_LATERAL_METRES, under, palette.post),
     {
       size: [across + ARCH_POST_METRES, ARCH_BEAM_METRES, 0.5],
       at: [0, beamMiddle, 0],
@@ -547,7 +615,8 @@ function post(x: number, height: number, colour: number): DecorationPart {
 }
 
 function bannerParts(palette: DressingPalette): readonly DecorationPart[] {
-  const top = BANNER_PANEL.foot + BANNER_PANEL.high;
+  // Its posts 4 cm over its panel's top.
+  const top = BANNER_PANEL.foot + BANNER_PANEL.high + 0.04;
   const half = BANNER_PANEL.wide / 2 - 0.05;
   return [
     { size: [0.08, top, 0.08], at: [-half, top / 2, 0], colour: palette.post, glows: false },
@@ -559,7 +628,7 @@ function bannerParts(palette: DressingPalette): readonly DecorationPart[] {
       glows: false,
     },
     {
-      size: [BANNER_PANEL.wide, BANNER_PANEL.high * 0.22, 0.05],
+      size: [BANNER_PANEL.wide + 0.02, BANNER_PANEL.high * 0.22, 0.05],
       at: [0, BANNER_PANEL.foot + BANNER_PANEL.high * 0.7, 0.06],
       colour: palette.trim,
       glows: false,

@@ -3547,7 +3547,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         tight bend, every structure and built-up, bare or wet
                         mapped land; an arch's beam 4.6 m clear of the road and
                         never over another stretch of it; `scene.ts` clears the
-                        frame's side roads, driveways, signs and billboards.
+                        frame's side roads, mapped buildings and their
+                        driveways, signs and billboards, and the roadside's
+                        marker posts give way to it (`clearOfDressing`).
+                        ⚠️ **A frame holds a station WHOLE, by its middle**
+                        (`courseDressingAt`): piece by piece the belt below
+                        rebuilt 70 times in 6 km, now once as a station comes
+                        into reach and once as it leaves. ⚠️ No two parts of a
+                        piece share a face in two colours (it shimmers): an
+                        arch's posts stop under its beam.
                         Boxes from numbers, coloured by vertex, so no
                         ASSETS.toml row. ⚠️ **Drawn INSIDE the decoration
                         belt's one call** (`three-renderer.ts`
