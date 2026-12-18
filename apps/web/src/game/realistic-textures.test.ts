@@ -148,8 +148,10 @@ import {
   REALISTIC_VEGETATION,
   REALISTIC_VEGETATION_KINDS,
   realisticVegetation,
+  grownMapFiles,
   type RealisticTrees,
 } from './realistic-assets';
+import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
 import { GROWN_SPECIES, growTree } from './grown-trees';
 import {
   accessorValues,
@@ -430,6 +432,9 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       REALISTIC_RIDER_MAP_NAMES.length +
       // #966: the wordmark; #3279: the road signs' atlas.
       2 +
+      // #3322: the grown species' leaf atlas and barks, each ONCE: six species
+      // read the one atlas through six textures over one image.
+      grownMapFiles().length +
       REALISTIC_VEGETATION_KINDS.flatMap((kind) => REALISTIC_VEGETATION[kind]).reduce(
         (sum, model) =>
           sum +
@@ -477,6 +482,14 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         .filter((each) => each.role === 'signs')
         .map((each) => [each.format, each.width, each.height]),
     ).toEqual([['ETC2 RGBA', 512, 512]]);
+    // #3322: the grown species' leaf atlas is a cut-out too, held once, and
+    // its normal map is data. No other model's map is that shape.
+    const sized = (width: number, height: number): string[] =>
+      worn
+        .filter((each) => each.role === 'model' && each.width === width && each.height === height)
+        .map((each) => each.format);
+    expect(sized(1024, 512)).toEqual(['ETC2 RGBA']);
+    expect(sized(512, 256)).toEqual(['ASTC 4x4']);
     for (const texture of worn) {
       expect(['ASTC 4x4', 'ETC2 RGB', 'ETC2 RGBA'], JSON.stringify(texture)).toContain(
         texture.format,
@@ -3718,6 +3731,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
       const loadedNames = new Set(
         REALISTIC_VEGETATION_KINDS.flatMap((kind) => expected[kind].map((model) => model.name)),
       );
+      const barks = new Set<object>();
       for (const kind of REALISTIC_VEGETATION_KINDS) {
         const grown = GROWN_SPECIES.filter(
           (species) => species.kind === kind && loadedNames.has(species.host),
@@ -3732,9 +3746,66 @@ describe('the generated trees, loaded and drawn through the product’s own path
           expect((meshes[0]?.geometry.index?.count ?? 0) / 3, species.id).toBe(
             growTree(species).full.triangles,
           );
+          // #3322, read back off what the GPU is handed: every leaf card's
+          // coordinates lie in the species' own cell of the atlas and reach
+          // its four edges, and the wood's layer reads the species' bark.
+          const wear = GROWN_WEAR[species.id];
+          if (wear === undefined) throw new Error(`${species.id}: wears nothing`);
+          const { offset, repeat } = leafCellTransform(wear.leaf);
+          const drawn = meshes[0] as unknown as {
+            readonly geometry: {
+              readonly getAttribute: (name: string) => { readonly array: ArrayLike<number> };
+            };
+            readonly material: {
+              readonly map: {
+                readonly source: object;
+                readonly wrapS: number;
+                readonly image: { readonly width: number };
+              };
+            };
+          };
+          const uv = drawn.geometry.getAttribute('uv').array;
+          const layer = drawn.geometry.getAttribute('oylLayer').array;
+          const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let vertex = 0; vertex < layer.length; vertex += 1) {
+            if (layer[vertex] !== 1) continue;
+            const [u, v] = [uv[vertex * 2] as number, uv[vertex * 2 + 1] as number];
+            bounds[0] = Math.min(bounds[0] as number, u);
+            bounds[1] = Math.min(bounds[1] as number, v);
+            bounds[2] = Math.max(bounds[2] as number, u);
+            bounds[3] = Math.max(bounds[3] as number, v);
+          }
+          [offset[0], offset[1], offset[0] + repeat[0], offset[1] + repeat[1]].forEach(
+            (edge, which) => {
+              expect(bounds[which], `${species.id} edge ${String(which)}`).toBeCloseTo(edge, 6);
+            },
+          );
+          const hostKind = REALISTIC_VEGETATION_KINDS.find((each) =>
+            expected[each].some((model) => model.name === species.host),
+          );
+          if (hostKind === undefined) throw new Error(`${species.id}: no host`);
+          const hostFull = belt.levelsOf(hostKind).full as unknown as readonly (readonly {
+            readonly material: { readonly map: { readonly source: object } };
+          }[])[];
+          const hostBark =
+            hostFull[expected[hostKind].findIndex((model) => model.name === species.host)]?.[0]
+              ?.material.map.source;
+          expect(hostBark, species.id).toBeDefined();
+          if (wear.bark === undefined) {
+            // A bush keeps its host's bark: the same image, uploaded once.
+            expect(drawn.material.map.source, species.id).toBe(hostBark);
+          } else {
+            expect(drawn.material.map.source, species.id).not.toBe(hostBark);
+            expect(drawn.material.map.image.width, species.id).toBe(GROWN_BARK_PIXELS);
+            // …and it repeats round the stem: 1000 is three's RepeatWrapping.
+            expect(drawn.material.map.wrapS, species.id).toBe(1000);
+            barks.add(drawn.material.map.source);
+          }
         });
       }
       if (set === undefined || set === 'generated') {
+        // #3322: four grown trees, four barks.
+        expect(barks.size).toBe(GROWN_BARK_NAMES.length);
         expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(7);
         expect(belt.levelsOf('tree-conifer').full).toHaveLength(3);
         expect(belt.levelsOf('shrub').full).toHaveLength(4);

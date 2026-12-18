@@ -17,9 +17,15 @@
  * measurement first. So a new species cannot be a new file. It is NUMBERS:
  * {@link GROWN_SPECIES} is every parameter of each, {@link growTree} makes
  * its wood and leaf cards from them and a seed, and `three-renderer.ts`
- * §`grownShapeOf` dresses the result in the bark and the leaf card of a
- * committed tree that is already loaded — its {@link GrownSpecies.host}. No
- * file, no texture and no byte is added to the build.
+ * §`grownShapeOf` dresses the result after a committed tree that is already
+ * loaded — its {@link GrownSpecies.host}. No model file is added to the
+ * build.
+ *
+ * Since #3322 each species wears leaves of its own, and each tree a bark of
+ * its own: small maps drawn from arithmetic (`grown-maps.ts`,
+ * `tools/realistic/draw-grown-maps.ts`), 0.5 MB of build for all six, which
+ * the ceiling has had room for since the owner raised it to 100 MiB (#3339).
+ * A bush still wears its host's bark.
  *
  * ## The generator is this repository's own
  *
@@ -40,8 +46,9 @@
  *   levels, so the middle level's stem and limbs are the full level's, and
  *   the hand-over (`tree-levels.ts`) dithers one shape into itself.
  * - **far** — its host's impostor, drawn at this tree's height
- *   (`three-renderer.ts` §`RealisticShape.far`): the same leaves and bark in
- *   the same light, in the host's outline. It is in the host's own instanced
+ *   (`three-renderer.ts` §`RealisticShape.far`): the host's leaves and bark
+ *   in the same light, in the host's outline, which is why a species' own
+ *   leaves are drawn near its host's greens (#3322). It is in the host's own instanced
  *   mesh, so a grown tree adds no far draw call.
  *
  * A bush has one level, as every shrub does.
