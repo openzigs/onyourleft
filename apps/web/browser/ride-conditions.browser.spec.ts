@@ -946,8 +946,9 @@ test.describe('#1441 — the ride’s controls are clear of the gesture bar', ()
  * and the ride so far gives way to them, as it does in a room's lap race on
  * every tablet; both rooms here are races. Since #3295 a room's lap race with
  * *Report*'s reasons open and sounds on is held in those windows too, where
- * the standings give way to the sound row and what gave way for them still
- * does.
+ * the standings give way to the sound row, the ride so far gives way, and the
+ * pacer, the ghost and the wind give way at 1366×657 only: #2318 keeps them
+ * wherever they fit.
  */
 /** A room with *Report*'s reasons open, sounds on and a side camera filming. */
 const SIDE_CAMERA_ROOM = '?room=report&sounds=on&side=filming';
@@ -979,8 +980,9 @@ for (const viewport of LAPTOP_VIEWPORTS) {
     // ON AND A SIDE CAMERA, IN A WINDOW UNDER 40 REM TALL").
     SIDE_CAMERA_ROOM,
     // #3295: a room's lap race with *Report*'s reasons open and sounds on,
-    // where the tier gives way as for the standings (`theme.css` §"A ROOM
-    // RACE'S STANDINGS IN A LAPTOP'S WINDOW"). Not under 40 rem tall
+    // where the ride so far gives way, and the pacer, the ghost and the wind
+    // only at 1366×657 (`theme.css` §"A ROOM RACE'S STANDINGS IN A LAPTOP'S
+    // WINDOW"). Not under 40 rem tall
     // (1024×600), which that section does not reach: #4519.
     ...(viewport.height >= 640 ? [LAP_RACE_SOUNDS_ROOM] : []),
   ]) {
@@ -1033,11 +1035,13 @@ for (const viewport of LAPTOP_VIEWPORTS) {
           .map((each) => each.name);
         // In a room the pacer, the ghost and the wind give way only where
         // they do not fit: under 40 rem tall, and under 45 rem with a side
-        // camera's row (1366×657).
+        // camera's row (1366×657). In a room's lap race with the sound row the
+        // standings give way instead, so they stay where they fit (#2318) and
+        // give way only under 45 rem with *Report*'s reasons open (#3295).
         const givesWay =
           (query === '?room=following' && roomGivesWay(viewport)) ||
           (query === SIDE_CAMERA_ROOM && viewport.height < 720) ||
-          compactStandings;
+          (query === LAP_RACE_SOUNDS_ROOM ? viewport.height < 720 : compactStandings);
         // #2284: and under 40 rem tall, with a side camera's row and the
         // sound row in a room, the trainer line too.
         const trainerLineGivesWay = query === SIDE_CAMERA_ROOM && viewport.height < 640;

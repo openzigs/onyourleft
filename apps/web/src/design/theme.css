@@ -11872,15 +11872,17 @@ html:has(.oyl-open-world__go) {
  * - **in a room's lap race while the sound row is in the actions panel**:
  *   with *Use item*, the room's row and the sound row the summary ran 16 to
  *   20 px into the actions panel at 1366×657. The tier's *Place* still says
- *   where the rider is. **What gave way for the standings still gives way
- *   there — #3295**: with the pacer, the ghost, the wind and the ride so far
- *   drawn, the tier ran to 384 px down and the actions panel from 400 to 772,
- *   off a 720 px stage by 52 px and a 657 px one by 115, taking *Mute
- *   sounds*, the volume and *Report*'s reasons with it. With them given way
- *   the tier ends at 244 and the actions panel ends at the HUD's padding at
- *   both windows (from 340 at 1280×720 and 277 at 1366×657, on a Mac). No
- *   control moves out of its panel. `ride-conditions.browser.spec.ts`
- *   §"#2034" holds it.
+ *   where the rider is. **The ride so far gives way there — #3295**: with
+ *   the pacer, the ghost, the wind and the ride so far drawn, the tier ran to
+ *   384 px down and the actions panel from 400 to 772, off a 720 px stage by
+ *   52 px and a 657 px one by 115, taking *Mute sounds*, the volume and
+ *   *Report*'s reasons with it. The pacer's and the ghost's gaps and the wind
+ *   stay wherever they fit (#2318's promise, at every text size): at 1280×720,
+ *   and at 1366×657 with *Report* closed. At 1366×657 with *Report*'s reasons
+ *   open they give way too (the rule after this block), where with them drawn
+ *   the actions panel still ran 35 px off the stage. No control moves out of
+ *   its panel. `ride-conditions.browser.spec.ts` §"#2034" and
+ *   `ride-hud-layout.browser.spec.ts` §"#2318" hold it.
  * - **and the swap to a loop's lap splits**, which is drawn on a tablet only,
  *   as before.
  * No ride-time control moves: the panel sits in the room's own `beside` area,
@@ -11927,9 +11929,17 @@ html:has(.oyl-open-world__go) {
   }
 
   .oyl-game--riding
-    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings)
+    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings):not(
+      :has(.oyl-hud__field--lap-race):has(> .oyl-hud__actions > .oyl-sound)
+    )
     .oyl-hud__fields--secondary
-    > :is(.oyl-hud__field--gives-way, .oyl-hud__field--total) {
+    > :is(.oyl-hud__field--gives-way, .oyl-hud__field--total),
+  .oyl-game--riding
+    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings):has(
+      .oyl-hud__field--lap-race
+    ):has(> .oyl-hud__actions > .oyl-sound)
+    .oyl-hud__fields--secondary
+    > .oyl-hud__field--total {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -11946,6 +11956,31 @@ html:has(.oyl-open-world__go) {
     > .oyl-hud__standings
     .oyl-hud__standings-line--leader-only {
     display: grid;
+  }
+}
+
+/* #3295, and #2318's promise kept: in a room's lap race with the sound row,
+   the pacer's and the ghost's gaps and the wind give way only under 45 rem
+   tall (1366×657) and only while *Report*'s reasons are open, as for a side
+   camera's row (§"What gives way"). There the actions panel ran 35 px off the
+   stage with them drawn; at 1280×720, and with *Report* closed, they fit and
+   stay. */
+@media (min-width: 51rem) and (min-height: 40rem) and (height < 45rem) {
+  .oyl-game--riding
+    .oyl-hud:has(.oyl-hud__field--room):has(> .oyl-hud__standings):has(
+      .oyl-hud__field--lap-race
+    ):has(> .oyl-hud__actions > .oyl-sound):has(.oyl-hud__report-reasons)
+    .oyl-hud__fields--secondary
+    > .oyl-hud__field--gives-way {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 }
 

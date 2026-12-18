@@ -1767,8 +1767,9 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
       browser,
     }) => {
       const page = await sharedRide(browser, viewport, '?room=lap-race-report&sounds=on');
-      // #3295: what gives way for the standings still gives way here, so the
-      // actions panel fits the stage (115 px off it at 1366×657 before);
+      // #3295: the ride so far gives way here (and at 1366×657 the pacer,
+      // the ghost and the wind), so the actions panel fits the stage (115 px
+      // off it at 1366×657 before);
       // `ride-conditions.browser.spec.ts` §"#2034" holds the ride's invariants.
       for (const [how, seen] of await bothWays(page)) {
         expect(laptopFaults(seen, viewport), how).toEqual([]);
