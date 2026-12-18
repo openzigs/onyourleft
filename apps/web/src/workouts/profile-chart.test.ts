@@ -7,6 +7,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { seconds, thresholdShare } from '@onyourleft/domain';
+
 import { CHART_HEIGHT } from './block-chart';
 import {
   PROFILE_MAX_TICKS,
@@ -18,10 +20,10 @@ import {
 
 /** One steady stretch at `share` for `minutes`. */
 const steady = (minutes: number, share: number, startsAt = 0) => ({
-  startsAt,
-  endsAt: startsAt + minutes * 60,
-  from: share,
-  to: share,
+  startsAt: seconds(startsAt),
+  endsAt: seconds(startsAt + minutes * 60),
+  from: thresholdShare(share),
+  to: thresholdShare(share),
 });
 
 /** The y of a path `M0 yL1000 y`, as a fraction of the box from the ground. */
@@ -45,7 +47,8 @@ describe('the top of the scale — #3666', () => {
   it('is never under 125 %, even with no target at all', () => {
     expect(profileTopShare(undefined)).toBe(1.25);
     expect(
-      profileChart([{ startsAt: 0, endsAt: 600, from: undefined, to: undefined }]).topShare,
+      profileChart([{ startsAt: seconds(0), endsAt: seconds(600), from: undefined, to: undefined }])
+        .topShare,
     ).toBe(1.25);
   });
 
