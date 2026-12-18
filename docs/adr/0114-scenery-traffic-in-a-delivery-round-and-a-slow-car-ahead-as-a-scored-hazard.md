@@ -1,9 +1,11 @@
-# ADR 0114: Driving traffic in a Delivery round is scenery the rider is drawn clear of, never a hazard
+# ADR 0114: Scenery traffic in a Delivery round, which the rider is drawn clear of, and a slow car ahead as a scored hazard
 
-- **Status**: **Proposed, 2026-12-17**, for the owner. No code is written until the owner accepts
-  it or changes it (#2971's first acceptance criterion). D-9 lists the questions
+- **Status**: **Accepted, 2026-12-17**, by the owner, who answered every D-9 question on
+  2026-12-17: Q1, Q3, Q4, Q5, Q6 and Q7 as recommended, and Q2 **a scored slow car ahead** in place
+  of the recommended "leave it out". D-10 records the slow car, written after that answer. It was
+  **Proposed, 2026-12-17**, earlier the same day
 - **Date**: 2026-12-17
-- **Deciders**: **the owner**, who answers D-9. **The author** wrote the wording, the rules and
+- **Deciders**: **the owner**, who answered D-9. **The author** wrote the wording, the rules and
   every number no ruling states, and marks each one as *the author's proposal*
 - **Issue**: [#2971](https://github.com/openzigs/onyourleft/issues/2971), under the Delivery levels
   epic [#2359](https://github.com/openzigs/onyourleft/issues/2359). Refs
@@ -17,8 +19,11 @@
   `docs/architecture.md`) give 0114 as the next free number. **0111 is claimed** by the open pull
   request [#4323](https://github.com/openzigs/onyourleft/pull/4323). No open issue or pull request
   names 0114
-- **Supersedes**: nothing. Driving traffic is scenery, so it joins no roster, scores nothing and is
-  read by nothing that decides the round
+- **Supersedes, in part**: [ADR 0065](0065-built-in-delivery-levels-shipped-in-the-app-under-odbl.md)
+  **D-10.2**, only to add a fourth moving hazard, the slow car ahead (D-10), to its *"dogs, cars
+  pulling out and other riders"*. ADR 0065 gains one dated `## Amendments` pointer. The scenery
+  traffic of D-1 to D-9 supersedes nothing: it joins no roster, scores nothing and is read by nothing
+  that decides the round
 - **Rests on, unchanged**: [ADR 0059](0059-delivery-a-parcel-round-game-mode.md) D-2 (no game event
   reaches the trainer), D-3 (Delivery's own draw-call ceiling) and D-4 (the round's seed is never
   kept); [ADR 0065](0065-built-in-delivery-levels-shipped-in-the-app-under-odbl.md) D-2.2 (a level
@@ -63,7 +68,8 @@ drawn distance:
   rider is `JUNCTION_CLEAR_METRES` (40 m) short of the junction.
 
 The model has **no same-direction car**. Nothing in it overtakes the rider or is caught by them.
-The owner's ruling of 2026-12-17 names "same-direction" traffic; D-2.4 and Q2 take that up.
+The owner's ruling of 2026-12-17 names "same-direction" traffic. The owner's answer to Q2 makes it
+a scored slow car ahead, decided in D-10.
 
 At most `MOVING_CARS_MAX` (3) cars are drawn, nearest first. They are drawn in the parked cars'
 belt (`three-renderer.ts` §`ParkedCarBelt`), in its one call, inside
@@ -118,10 +124,11 @@ the ordinary ride's way would add one call to a Delivery frame.
 1. **It never scores and is never a hazard.** `stepObstacles` never meets it, no crash follows
    from it, no word announces it, and no sound warns of it. The round's changes, score, crashes and
    outcome are the same with traffic on and off, and so is everything the trainer is sent.
-2. **The scored hazards are unchanged.** The roster stays ADR 0065 D-10's: the car pulling out is
-   still the only car that can cost a point, with its own placement, warning, sound and fairness
-   sweep. **A car that indicates and is announced is a hazard. A car that does neither is
-   scenery.** No scenery car ever lights an indicator.
+2. **The scored hazards are unchanged, plus one.** The roster stays ADR 0065 D-10's. The car
+   pulling out keeps its own placement, warning, sound and fairness sweep. The one new car hazard is
+   the slow car ahead of D-10, which the owner added on 2026-12-17 (Q2). **A car that shows lights
+   and is announced is a hazard. A car that does neither is scenery.** The car pulling out flashes
+   its indicator and the slow car its hazard lights. No scenery car ever lights either.
 3. **A rider who steers into an oncoming car's lane is drawn clear of it.** As an oncoming car comes
    within reach of a rider in the left lane, the rider's *drawn* lateral eases to the middle lane
    (0 m) and holds there until the car's back has passed the camera's eye. Then it eases back to
@@ -147,7 +154,7 @@ every fairness sweep as they are.
 | **A** (recommended) | Scenery; the rider is drawn clear (D-1.3) | The model as adopted; nothing scored changes; no pop; no refused press | The rider is moved for a moment without asking. It is a drawing, but a rider who steered left on purpose sees themselves edge back to the middle while a car passes |
 | **B** | Scenery; a car that will meet the rider is **hidden** first, as #4363's last resort hides one beside the pacer | Simplest; the rider is never moved | A car that is in view and coming down the road vanishes. #4363 accepted that only for riders the plan cannot see coming. Here the rider is the one steering, so it would happen on any press to the left |
 | **C** | Scenery; the **left lane is closed** to steering while a car is within reach | The rider is never moved and no car vanishes | It refuses an input with no score attached, which is hard to explain to a rider and to a switch or screen-reader user (ADR 0065 D-10.9: no warning is carried by sight alone). It also takes away the left lane as a way round a hazard just when a car is near |
-| **D** | **Driving cars are hazards**: an oncoming car (and a slow car ahead, D-2.4) is a new roster kind that costs `CRASH_SCORE_DELTA` and stops the drawn rider (ADR 0094) | Closest to the owner's words of 2026-11-20, *"have to dodge them"* | It is not the adopted scenery model. A hazard must be placed on the round's seed and stepped on the tick, announced, heard and swept for fairness (ADR 0065 D-10.8 and D-10.9), so it cannot be distance-driven. Every level's hazard count and difficulty change. It needs its own amendment of ADR 0065 D-10 and fresh fairness sweeps, and it would make the scenery traffic a second, separate system |
+| **D** | **Driving cars are hazards**: an oncoming car (and a slow car ahead, D-2.4) is a new roster kind that costs `CRASH_SCORE_DELTA` and stops the drawn rider (ADR 0094) | Closest to the owner's words of 2026-11-20, *"have to dodge them"* | It is not the adopted scenery model. A hazard must be placed on the round's seed, announced, heard and swept for fairness (ADR 0065 D-10.8 and D-10.9). Every level's hazard count and difficulty change. It needs its own amendment of ADR 0065 D-10 and fresh fairness sweeps, and it would make the scenery traffic a second, separate system |
 
 ### D-2 — Where a car may be in a round
 
@@ -179,11 +186,10 @@ model already drops cars.
    distance a marker shows from in rain or at dusk.* A **crossing** car is not placed at a junction
    that lies within any house's window or lead, on either side. A house on the rider's side is not
    hidden by an oncoming car, which is in the other half, so it needs no rule.
-4. **No same-direction car in this ADR.** The adopted model has none. A slower car ahead of the
-   rider is in the rider's half by its nature, so the rider has to steer round it. That makes it a
-   hazard (option D), not scenery. A faster car overtaking in the other half would come from behind
-   the chase camera and pass through the eye of a rider in the left lane. Neither is built under
-   this ADR. Q2 asks the owner which, if either, they meant, and each is its own follow-up.
+4. **No same-direction scenery car.** A slower car ahead of the rider is in the rider's half by its
+   nature, so the rider has to steer round it. That makes it a hazard, and the owner chose it as
+   one (Q2, 2026-12-17): D-10. A faster car overtaking in the other half would come from behind the
+   chase camera and pass through the eye of a rider in the left lane, so it is not built.
 5. **The camera's eye is kept clear of a moving car** as it is of a parked one. `camera-clear.ts`
    §`eyeLateralBesideParkedCars` also holds the eye `CAMERA_CAR_CLEARANCE_METRES` (1 m) inside the
    road side of any moving car it is alongside, so the near plane never cuts into a car passing the
@@ -315,20 +321,128 @@ crossing car, on a round with mapped cross streets.
       an obstacle's stretch.
 - [ ] The owner's look on a town route with a crossroads.
 
-**Only if the owner asks (Q2, Q5):** a same-direction car (a scored slow car ahead under its own
-amendment of ADR 0065 D-10, or an overtaking scenery car under its own rules), and a pass-by sound.
+**Phase 4 — the slow car ahead (D-10).** A fourth moving hazard in `obstacles.ts`, placed, met,
+announced and drawn as D-10 says. It does not depend on phases 1 to 3. Whichever of phase 1 and
+phase 4 merges second carries D-10.7's test.
 
-### D-9 — What the owner is asked to rule on
+- [ ] Its place is a function of the drawn distance alone: the same seed and presses give the same
+      car, forward, backward and shuffled, and a rider at speed nought holds it where it is.
+- [ ] It waits off the kerb and is never in a lane before it is set going. Control: start it in its
+      lane and the sweep goes red.
+- [ ] At every speed from 3 to 12 m/s, a rider who moves to the middle or left lane when it is
+      announced never meets it, and one who stays in the right lane always does (ADR 0065 D-10.8).
+- [ ] It is announced in words and sounds `hazard-car` as it is set going, at least
+      `MOVING_HAZARD_WARNING_SECONDS` before it can touch the rider at 12 m/s. Control: set it going
+      30 m ahead in place of 90 m and the warning-time sweep goes red.
+- [ ] A contact costs `CRASH_SCORE_DELTA` once and stops the drawn rider (ADR 0094). After it the
+      rider is drawn at the car's road side while beside it, and a second contact never counts.
+      Staying behind it costs nothing.
+- [ ] Its reach lies inside its own stretch, where no other obstacle is, so no distance has two
+      lanes blocked; a slot in a stretch under 180 m draws another kind. Control: drop the stretch
+      rule and the sweep goes red.
+- [ ] No scenery car is on its stretch from its sight distance until it is passed (D-10.7).
+      Control: drop the rule and the sweep goes red.
+- [ ] The eye is held 1 m inside it while alongside (D-10.8).
+- [ ] The assist's `'fewer'` and `'none'` settings cover it.
+- [ ] Every shipped level's real rounds pass the fairness sweeps with it in the mix, each level's
+      hazard count is unchanged, and the pull request reports how many slow cars each level draws.
+      The level-frame browser case still reads 49 calls and at most twenty obstacle instances.
+- [ ] The owner's tablet check: a level round with a slow car passed, and one hit.
 
-| # | Question | Recommended | Rests on |
-|---|---|---|---|
-| **Q1** | Driving cars in a round are scenery the rider is drawn clear of (A), hidden before they meet the rider (B), kept out of a lane closed to steering (C), or scored hazards (D) | **A** | D-1 |
-| **Q2** | "Same-direction" traffic: the adopted model has none. Leave it out (recommended), add a **slow car ahead** as a scored hazard (its own ADR 0065 D-10 amendment), or add an **overtaking scenery car** in the other half (its own rules for the camera) | **Leave it out for now** | D-2.4 |
-| **Q3** | The placement rules of D-2: off every obstacle's stretch within its sight distance, off a house on the oncoming side within its window and a 40 m lead, no crossing car at a junction near a house | **Yes, as written** | D-2 |
-| **Q4** | Draw the cars in the Delivery belt's obstacle call: no new call, at most twenty obstacle instances; or the parked cars' belt, one call over 49 | **The Delivery belt** | D-4 |
-| **Q5** | Scenery cars are silent, or make a quiet pass-by of their own | **Silent** | D-5 |
-| **Q6** | The ordinary ride's rates in a round, tuned together; oncoming cars only on a built-in level; and traffic holding still while the drawn rider is down after a crash | **Yes, all three** | D-2.6, D-2.7, D-3.5 |
-| **Q7** | Accept this ADR and file D-8's phases | **Yes** | all |
+**Not built:** an overtaking scenery car (D-2.4), and a sound for scenery cars (Q5, silent).
+
+### D-9 — What the owner was asked, and the answers (all 2026-12-17)
+
+| # | Question | Recommended | Answer, 2026-12-17 | Rests on |
+|---|---|---|---|---|
+| **Q1** | Driving cars in a round are scenery the rider is drawn clear of (A), hidden before they meet the rider (B), kept out of a lane closed to steering (C), or scored hazards (D) | **A** | **A** | D-1 |
+| **Q2** | "Same-direction" traffic: the adopted model has none. Leave it out, add a **slow car ahead** as a scored hazard, or add an **overtaking scenery car** in the other half | Leave it out for now | **A scored slow car ahead**, counted as a Delivery hazard (D-10) | D-2.4, D-10 |
+| **Q3** | The placement rules of D-2: off every obstacle's stretch within its sight distance, off a house on the oncoming side within its window and a 40 m lead, no crossing car at a junction near a house | **Yes, as written** | **Yes** | D-2 |
+| **Q4** | Draw the cars in the Delivery belt's obstacle call: no new call, at most twenty obstacle instances; or the parked cars' belt, one call over 49 | **The Delivery belt** | **The Delivery belt** | D-4 |
+| **Q5** | Scenery cars are silent, or make a quiet pass-by of their own | **Silent** | **Silent** | D-5 |
+| **Q6** | The ordinary ride's rates in a round, tuned together; oncoming cars only on a built-in level; and traffic holding still while the drawn rider is down after a crash | **Yes, all three** | **Yes** | D-2.6, D-2.7, D-3.5 |
+| **Q7** | Accept this ADR and file D-8's phases | **Yes** | **Yes** | all |
+
+### D-10 — The slow car ahead, a scored Delivery hazard (the owner's answer to Q2)
+
+A new obstacle kind, `slow-car`, the fourth moving hazard beside the dog, the car pulling out and
+the oncoming rider. It is a car driving the rider's way, slower than the rider, in the rider's own
+lane, which the rider steers round. Each number here is *the author's proposal*, to be tuned after
+a tablet ride, as the scenery rates are.
+
+1. **Placed from the round's seed, like every moving hazard.** `placeObstacles` gives it one of a
+   level's moving slots and a seeded *waiting place* `w` at least `MOVING_HAZARD_SIGHT_METRES`
+   (90 m) into its own stretch, off the right-hand kerb (the rider's side), as the car pulling out
+   waits off the kerb. Like the other moving hazards it **comes onto the carriageway from off it and
+   never appears in a lane**. It is out of sight at its stretch's start, and while it waits it is
+   drawn as the car pulling out is, with no lights.
+2. **Distance-driven, with no clock.** It is set going when the rider's drawn distance `r`
+   (ADR 0094 D-2) reaches `w − 90`, as every moving hazard is (`obstacleSightMetres`). From then its
+   place along the road is `w + k · (r − (w − 90))`, with a seeded pace share `k` from **0.3 to
+   0.45** of the rider's. Its lateral eases from its waiting place to its lane over the rider's first
+   **20 m** (`SLOW_CAR_PULL_OUT_METRES`) of drawn travel after it is set going, with rolling, steered
+   wheels (`DeliveryCarMotion`), and then holds its lane: its middle `MOVING_CAR_LANE_METRES`
+   (2.05 m) right of the centre line. Its place is a function of `r`, the seed and nothing else: no
+   tick, frame count or clock moves it. A rider who stops holds it where it is, as they hold the
+   scenery and as a crash stop holds the drawn rider (ADR 0094 D-3).
+3. **What scores: touching it, and nothing else.** Meeting it is `stepObstacles`' contact test, the
+   rider's box against the car's footprint (`footprintMeets`); that is the threshold, and there is no
+   near-miss score. A contact costs `CRASH_SCORE_DELTA` and stops the drawn rider as any crash does
+   (ADR 0094). It counts **once** for each car, as every obstacle counts. After a contact the rider
+   is drawn at the car's road side for as long as they are beside it, by `clearOfParkedCars`' rule,
+   so the stopped car and the stopped rider are never drawn one inside the other. Passing it scores
+   nothing. A rider in the middle lane is 1.05 m from its box, and one in the left lane further, so
+   either passes clean. Cutting back in before the rider's back has cleared its front is a contact,
+   and counts. **Staying behind it costs nothing** (recommended): it is slower at every speed, so a
+   rider who keeps pedalling always closes on it, and a round has no clock for waiting to spend.
+4. **Fair warning (ADR 0065 D-10.8 and D-10.9).** It is said in words as it is set going
+   (`hud/delivery-announce.ts`, *"Slow car ahead"*), 90 m ahead, as the other moving hazards are. The
+   rider closes the gap at `(1 − k)` of their own speed, so the earliest contact comes after at least
+   87 m ÷ 0.7, about 124 m, of the rider's travel: over 10 s at the fastest avoidable speed, 12 m/s,
+   against `MOVING_HAZARD_WARNING_SECONDS` (4 s). A lane change takes 0.4 s. From being set going
+   until passed it flashes its **hazard lights** (steady under reduced motion, as the car pulling
+   out's indicator is). So it is told apart from scenery by sight, by word and by sound.
+5. **Heard as a car hazard.** It sounds `hazard-car` as it is set going, and never `car-engine`,
+   which marks only the car pulling out driving off. Every car sound in a round still means a car
+   hazard, and scenery is silent (Q5). No new sound asset is needed.
+6. **Its stretch.** Its whole reach, from its waiting place to its front at the moment the rider's
+   back has cleared it by `MOVING_CAR_CLEAR_METRES`, lies inside its own stretch, where no other
+   obstacle stands. At `k` = 0.45 the car travels about 77 m in that time, so its reach is about
+   80 m past `w`, and a stretch must be at least **180 m** (`SLOW_CAR_STRETCH_METRES`: 90 m of sight
+   plus that reach, with margin) to hold one. A slot in a shorter stretch draws one of the other three
+   moving kinds instead, so a level's hazard count never changes. The rule that no distance has more
+   than one lane blocked holds unchanged.
+7. **Scenery keeps out of the overtake.** D-2.2 applies to it with that reach: no scenery car's box
+   is on the stretch from the eye to the far end of its reach while the rider is within its 90 m
+   sight distance or beside it. So no oncoming car is in the overtake window while it is being
+   passed, no crossing car is at a junction on it, D-1.3's ease never runs during a pass, and no
+   scenery car stands between the eye and the slow car. An oncoming car's box never enters the
+   middle lane anyway (its inner edge is 1.05 m left of the centre line).
+8. **Camera-clear.** `camera-clear.ts` §`eyeLateralBesideParkedCars` treats it as it treats a parked
+   car and the car pulling out: the eye is held `CAMERA_CAR_CLEARANCE_METRES` (1 m) inside its road
+   side while alongside, where it is at the drawn distance. A rider who cuts back in front of it
+   never puts the eye inside it.
+9. **The draw budget.** It is one obstacle instance in the Delivery belt's obstacle call, posed by
+   `DeliveryCarMotion` (rolling wheels, hazard lights) from the committed car bodies, with no new
+   model. It counts toward a level frame's five obstacles and D-4.2's twenty instances.
+   `DELIVERY_VILLAGE_DRAW_CALLS` stays **49**.
+10. **Where it appears: on, on built-in levels.** It joins `MOVING_HAZARD_KINDS`, so every level
+    whose moving density is above nought may draw it, in an equal share with the other three kinds
+    among the slots whose stretch can hold it (D-10.6). A level's hazard count is unchanged; its
+    seeded mix of kinds changes, so every shipped level's real rounds are swept again for fairness
+    (ADR 0065 D-10.8 and D-10.9) by `moving-hazards.test.ts` and `levels/level-obstacles.test.ts`.
+    The assist's `'fewer'` and `'none'` settings cover it (ADR 0065 D-10.10). On a rider's own route
+    it is not placed, as the other moving hazards are not.
+11. **The trainer.** It is an obstacle like the others, and D-6 holds for it.
+    `delivery-cannot-reach-trainer.test.ts` stays green unmodified.
+
+### Open for the owner (not blocking acceptance)
+
+- The pace share (0.3 to 0.45), the 20 m pull-out and the 180 m stretch: the author's numbers, to
+  tune after a tablet ride.
+- Its share of a level's moving slots. The author proposes an equal draw among the four kinds.
+- Whether the first level should keep its current mix and get no slow car.
+- Whether it should also appear on a rider's own route, where today no moving hazard does.
 
 ## Consequences
 
@@ -336,10 +450,10 @@ amendment of ADR 0065 D-10, or an overtaking scenery car under its own rules), a
 
 - A Delivery town has cars driving on its roads, as an ordinary ride's does, from one model with
   one set of rates.
-- The one car that can cost a point stays the one that indicates and is announced. A rider can
-  tell a hazard from traffic by sight, by word and by sound.
-- Nothing about a round's score, fairness or difficulty changes, so no level is rebalanced and no
-  fairness sweep is rerun.
+- The cars that can cost a point are the ones that show lights and are announced: the car pulling
+  out and the slow car ahead. A rider can tell a hazard from traffic by sight, by word and by sound.
+- The scenery traffic changes nothing about a round's score, fairness or difficulty. The slow car
+  changes which moving hazards a level draws, never how many, and phase 4 sweeps it for fairness.
 
 ### What this costs
 
@@ -366,3 +480,7 @@ amendment of ADR 0065 D-10, or an overtaking scenery car under its own rules), a
   to narrow, and that is a superseding ADR, not an edit.
 - If the tablet reading in phase 2 shows the extra instances cost frames, D-4 is revisited before
   merge, never by raising a ceiling without the owner.
+- If a tablet ride shows the slow car is caught too soon or too late to steer round at the pace and
+  warning of D-10.2 and D-10.4, those numbers are tuned; that is a change of constants, not of this
+  decision. Making it scenery again, or scoring something other than a contact, needs a superseding
+  ADR.

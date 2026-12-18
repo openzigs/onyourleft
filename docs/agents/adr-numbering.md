@@ -12,10 +12,11 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
-  ⚠️ **0114 is [ADR 0114](../adr/0114-driving-traffic-in-a-delivery-round-is-scenery-the-rider-is-drawn-clear-of.md)**,
+  ⚠️ **0114 is [ADR 0114](../adr/0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**,
   taken by [#2971](https://github.com/openzigs/onyourleft/issues/2971) on 2026-12-17 for driving
-  traffic in a Delivery round as scenery the rider is drawn clear of, never a hazard. **Proposed**,
-  for the owner. The next free number is **0115**.
+  traffic in a Delivery round as scenery the rider is drawn clear of, and a slow car ahead as a
+  scored hazard, superseding ADR 0065 D-10.2 in part. **Accepted** by the owner the same day; ADR
+  0065 gained its dated `## Amendments` pointer. The next free number is **0115**.
   ⚠️ **0113 is [ADR 0113](../adr/0113-the-animals-in-the-fields-may-stand-on-open-rural-ground-no-land-use-maps.md)**,
   taken by [#4366](https://github.com/openzigs/onyourleft/issues/4366) on 2026-12-14 for the animals
   in the fields standing on open rural ground no land use maps, and on mapped farmland, superseding
