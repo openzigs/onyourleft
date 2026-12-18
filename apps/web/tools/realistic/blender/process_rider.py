@@ -66,7 +66,8 @@ What it does:
    its `extras`. The female body (#2839) also has her figure's targets in
    step 2 and her hair in step 5's mesh.
 10. THE CRASH CLIP (#2493): read the GLB back, pose its skeleton at each of
-   `rider_crash.py`'s moments from the riding joints and #2475's timeline in
+   `rider_crash.py`'s moments -- since #3022 the fall AND the get-back-on --
+   from the riding joints and #2475's timeline in
    <crash.json> (`rider-crash.ts`), exactly as the pack's phases are posed, and
    write the poses into it as one animation, `crash` -- each kept bone's
    rotation and the root's position, in the file's own node frames.
@@ -88,7 +89,9 @@ foot from `legBones(crankAngle)`. One source for where a leg is, rather than a
 pose baked here that `bicycle.ts` could drift from; and the legs therefore turn
 exactly when the HUD shows a cadence, which is #349's rule.
 The crash clip (step 10) is the one pose made here, for a Delivery crash only,
-and it is made FROM those joints: it starts and ends on the riding pose.
+and it is made FROM those joints: it starts on the riding pose, and since
+#3022's get-back-on ends on it half a turn of the cranks on, where a bicycle
+that fell to the right holds them.
 
 ADR 0026 D-5: the inputs are pinned by `inputs.lock.json` (MakeHuman at one
 commit, MakeHuman's CC0 system assets pack by its archive's digest) and the
@@ -1115,6 +1118,17 @@ def two_bone_joint(root, target, upper, lower, pole):
     return root + upper * (cosine * along + sine * bend)
 
 
+def part_of(turn, share):
+    """`share` of the way along a turn, about its own axis (#3022)."""
+    angle = math.acos(min(1.0, max(-1.0, (np.trace(turn) - 1) / 2)))
+    if angle < 1e-9:
+        return np.eye(3)
+    axis = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]])
+    if np.linalg.norm(axis) < 1e-9:
+        raise RuntimeError("a foot asked to turn half way round")
+    return rotation(axis, share * angle)
+
+
 ACROSS = np.array([1.0, 0.0, 0.0])
 FORWARD = np.array([0.0, 0.0, 1.0])
 
@@ -1176,7 +1190,10 @@ class Poser:
     def span(self, a, b):
         return float(np.linalg.norm(self.at(a) - self.at(b)))
 
-    def pose(self, hips, shoulders, grip, foot, stance, nod, elbows=None, knees=None):
+    def pose(
+        self, hips, shoulders, grip, foot, stance, nod, elbows=None, knees=None, upright=0.0, planted=(0.0, 0.0),
+        hands=(None, None),
+    ):
         """Every bone posed onto the joints, as `RealisticRiderBelt` poses the
         rider: the hips on `hips`, the back at `shoulders`, the head turned by
         `nod` (half at the neck, half at the head), each hand's middle on its
@@ -1185,18 +1202,36 @@ class Poser:
 
         #2505: a crash moment may name the way each elbow and each knee bends
         (`elbows`, `knees`), which the riding stance's would otherwise decide
-        -- on a bicycle on its side, the stance's elbow bends into the road."""
+        -- on a bicycle on its side, the stance's elbow bends into the road.
+
+        #3022: a moment written above the road names how far the body is first
+        stood back up from the bicycle's lean (`upright`, radians), about the
+        bicycle's long axis at the hips, so that a body aimed upright or bent
+        forward beside a bicycle on its side faces along the road and is not
+        twisted round its spine by the shortest turn from lying on its side;
+        and how far each foot is `planted` on the road (left then right, a
+        share), turned that far towards flat on it as it stands in the rest
+        pose -- a foot otherwise keeps its rest turn from its shin, and a bent
+        knee points its toes into the road;
+        and, for a hand that holds the bicycle somewhere other than a grip, the
+        way it points from its wrist (`hands`, a direction or None for the
+        stance's own, along the grip)."""
         self.turns[:] = np.eye(3)
         self.shifts[:] = 0.0
         shortfall = 0.0
         # The whole body, moved so its hips sit on the saddle.
         self.shifts += hips - (self.at("upperleg01.L") + self.at("upperleg01.R")) / 2
+        # #3022: stood back up from the bicycle's lean, about the hips.
+        stood = rotation(FORWARD, -upright)
+        if upright != 0:
+            self.turn("root", stood, hips)
         # The back, from the hips towards the shoulders.
         self.aim("spine05", "neck01", shoulders - hips)
-        # The head, turned: half at the neck, half at the head.
+        # The head, turned: half at the neck, half at the head -- about the
+        # body's own across, stood up with it.
         if nod != 0:
             for name in ("neck01", "head"):
-                self.turn(name, rotation(ACROSS, nod), self.at(name))
+                self.turn(name, rotation(stood @ ACROSS, nod), self.at(name))
         for index, side in enumerate("LR"):
             sign = 1 if index == 0 else -1
             # The arm: shoulder to the wrist behind the grip, on the hand's line.
@@ -1204,6 +1239,8 @@ class Poser:
             upper = self.span(f"upperarm01.{side}", f"lowerarm01.{side}")
             fore = self.span(f"lowerarm01.{side}", f"wrist.{side}")
             along = np.array([0.0, -math.sin(stance["handDown"]), math.cos(stance["handDown"])])
+            if hands[index] is not None:
+                along = np.array(hands[index]) / np.linalg.norm(hands[index])
             wrist = grip[index] - along * self.hand_reach[index]
             out = stance["elbowOut"]
             pole = np.array([
@@ -1224,6 +1261,10 @@ class Poser:
             self.aim(f"upperleg01.{side}", f"lowerleg01.{side}", knee - hip)
             self.aim(f"lowerleg01.{side}", f"foot.{side}", foot[index] - knee)
             shortfall = max(shortfall, float(np.linalg.norm(self.at(f"foot.{side}") - foot[index])))
+            flat = planted[index]
+            if flat > 0:
+                ankle = self.at(f"foot.{side}")
+                self.turn(f"foot.{side}", part_of(stood @ self.turns[self.index[f"foot.{side}"]].T, flat), ankle)
         return shortfall
 
 
@@ -2042,18 +2083,30 @@ if rest_mismatch > 1e-4:
     raise RuntimeError(f"the file's skeleton is {rest_mismatch} m off the posed one")
 skeleton_node = parent_node[node_of["root"]]
 skeleton_turn, skeleton_move = rest_world(skeleton_node)
-ANCHORS = {"start": 0.0, "fall": CRASH["fall"], "riseAt": CRASH["riseAt"], "end": CRASH["end"]}
-FOLLOWING = {"start": "fall", "fall": "riseAt", "riseAt": "end", "end": "end"}
-riding = CRASH["riding"]
+# #3022: the get-back-on's moments are posed against the bicycle's own lean.
+if abs(CRASH["lean"] - CRASH_KIT.LEAN) > 1e-9:
+    raise RuntimeError(f"rider_crash.py lays the bicycle at {CRASH_KIT.LEAN}, the runtime at {CRASH['lean']}")
+ANCHORS = {
+    name: CRASH[name] for name in ("fall", "riseAt", "liftAt", "lifted", "seated", "end")
+}
+ANCHORS["start"] = 0.0
+FOLLOWING = {
+    "start": "fall", "fall": "riseAt", "riseAt": "liftAt", "liftAt": "lifted",
+    "lifted": "seated", "seated": "end", "end": "end",
+}
+POSES = {CRASH_KIT.RIDING: CRASH["riding"], CRASH_KIT.MOUNTED: CRASH["mounted"]}
 crash_times, crash_turns, crash_root, crash_shortfall = [], {name: [] for name in KEEP}, [], 0.0
 for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
     crash_times.append(ANCHORS[anchor] + share * (ANCHORS[FOLLOWING[anchor]] - ANCHORS[anchor]))
-    if moment == CRASH_KIT.RIDING:
+    riding = POSES.get(moment if isinstance(moment, str) else moment.get("on"))
+    if riding is not None:
+        # A riding pose; #3022: with any foot the moment moves off its pedal.
+        moved = (None, None) if isinstance(moment, str) else moment["feet"]
         joints = (
             point(riding["hips"]),
             point(riding["shoulders"]),
             [point(each) for each in riding["grip"]],
-            [point(each) for each in riding["foot"]],
+            [point(each) if at is None else np.array(at) for each, at in zip(riding["foot"], moved)],
             CRASH["stance"]["headPitch"] / 2,
         )
     else:
@@ -2064,7 +2117,13 @@ for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
             [np.array(each) for each in moment["feet"]],
             moment["nod"],
         )
-    bends = {} if moment == CRASH_KIT.RIDING else {key: moment.get(key) for key in ("elbows", "knees")}
+    bends = {} if riding is not None else {key: moment.get(key) for key in ("elbows", "knees")}
+    if riding is None and "upright" in moment:
+        bends["upright"] = moment["upright"] * CRASH["lean"]
+    if riding is None and "planted" in moment:
+        bends["planted"] = moment["planted"]
+    if riding is None and "along" in moment:
+        bends["hands"] = moment["along"]
     crash_shortfall = max(crash_shortfall, poser.pose(*joints[:4], CRASH["stance"], joints[4], **bends))
     for name in KEEP:
         index = poser.index[name]

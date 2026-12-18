@@ -20,8 +20,12 @@
  *   motion stopped. The bicycle lands with weight: it lifts a little way back
  *   off the road and settles ({@link crashRebound}), where it used to stop
  *   dead at the end of its fastest frame.
- * - **Back up** — the respawn — over {@link CRASH_RISE_SECONDS}: eased back to
- *   the ride's own lean, so the rider rejoins the ride with no jump.
+ * - **Back up** — the respawn — over {@link CRASH_RISE_SECONDS}: the bicycle
+ *   lies on until the rider lifts it ({@link CRASH_LIFT_AT_SECONDS}), and is
+ *   eased back onto its wheels by {@link CRASH_LIFTED_SECONDS}, so the rider
+ *   rejoins the ride with no jump. #3022 (ADR 0094 D-10.3) made this a real
+ *   get-back-on of about 3 s: it was 0.6 s, back on the bike with one foot
+ *   planted.
  *
  * ## Where: held where they fell, on the round's drawn distance (ADR 0094)
  *
@@ -47,7 +51,10 @@
  * clip in its own file (`realistic-assets.ts` §`REALISTIC_RIDER_CRASH_CLIP`,
  * made by `tools/realistic/blender/process_rider.py` on THIS file's times):
  * the hands off the bars and the feet off the pedals, the low arm out for the
- * road, lying along the bicycle, and one foot planted to get back on. The
+ * road, lying along the bicycle; and since #3022 getting back on: rolled and
+ * sat up off the road, crouched, stooped over the bicycle with a hand on its
+ * saddle and one on its stem, standing it up, a leg swung over the saddle, and
+ * the feet back on the pedals. The
  * body is blended toward it by {@link crashBodyShare}, so it starts and ends
  * on the riding pose. `GameView` hands the scene how long ago the
  * crash was only when motion is not reduced; under reduced motion the marker
@@ -63,15 +70,17 @@
  * tube. The clip's `thrown` moment ({@link CRASH_THROWN_SECONDS}) is the body
  * off the bicycle, so the body is wholly the clip's from there, and the
  * clip's own path from thrown to landed goes over the saddle, not through it.
- * Getting back up, it is wholly the clip's until the clip has it back over
- * the saddle (its `rising` moment, half way up), and only then eased onto the
+ * Getting back on, it is wholly the clip's until the clip has the rider back
+ * on the saddle ({@link CRASH_SEATED_SECONDS}), and only then eased onto the
  * ride's own pose.
  *
- * ⚠️ **The clip is played on its own times** ({@link crashClipSeconds}). It
- * was made on a rise of {@link CRASH_CLIP_RISE_SECONDS}, and the file is not
- * re-made to draw the rise slower: from lying on the road to riding in 0.3 s
- * read as a jump cut, so the rise is drawn over {@link CRASH_RISE_SECONDS}
- * and the clip's rise is played across it.
+ * ⚠️ **The bicycle is held still under a rider getting back on**
+ * ({@link crashHeldShare}): once it is on its wheels its roll is the ride's,
+ * but its cranks stay parked, its stroke stopped and its bars straight until
+ * the body is eased back onto the ride's, so the clip's feet find the parked
+ * pedals and its hands the bars. The clip is made on THIS file's times and
+ * played on them as drawn: #2993's clip, made on a 0.3 s rise and played
+ * across a 0.6 s one, is gone with that rise.
  *
  * ## A drawing, never physics
  *
@@ -87,25 +96,42 @@ export const CRASH_FALL_SECONDS = 0.45;
 export const CRASH_RISE_AT_SECONDS = 1.2;
 
 /**
- * How long getting back up takes, in seconds: **0.6**. It was 0.3 until the
- * review of 2026-11-21: nine frames from lying on the road to riding, a jump
- * cut. This project's own number.
+ * When the rider, up off the road and stooped over the bicycle, starts to lift
+ * it, in seconds after the crash: **1.9** — #3022. Until then the bicycle lies
+ * where it fell.
  */
-export const CRASH_RISE_SECONDS = 0.6;
-
-/** How long a crash is drawn, start to finish: **1.8 s**, inside the issue's "about 1–2 s". */
-export const CRASH_SECONDS = CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS;
+export const CRASH_LIFT_AT_SECONDS = 1.9;
 
 /**
- * How long getting back up takes IN THE CLIP `rider.glb` carries, in seconds:
- * **0.3**, what {@link CRASH_RISE_SECONDS} was when the clip was made
- * (`tools/realistic/rider-crash.ts`). {@link crashClipSeconds} plays it
- * across the drawn rise.
+ * How long lifting the bicycle back onto its wheels takes, in seconds: **0.5**
+ * — #3022. This project's own number.
  */
-export const CRASH_CLIP_RISE_SECONDS = 0.3;
+export const CRASH_LIFT_SECONDS = 0.5;
 
-/** How long the clip `rider.glb` carries is, in seconds: **1.5**. `tools/realistic/rider-crash.ts` makes it on this. */
-export const CRASH_CLIP_SECONDS = CRASH_RISE_AT_SECONDS + CRASH_CLIP_RISE_SECONDS;
+/** When the bicycle is back on its wheels, in seconds after the crash: **2.4**. */
+export const CRASH_LIFTED_SECONDS = CRASH_LIFT_AT_SECONDS + CRASH_LIFT_SECONDS;
+
+/**
+ * When the rider is back on the saddle, the swung leg's foot on its pedal and
+ * the other still on the road, in seconds after the crash: **2.8** — #3022.
+ * From here the body is eased onto the ride's own pose.
+ */
+export const CRASH_SEATED_SECONDS = 2.8;
+
+/**
+ * How long getting back on takes, in seconds, from lying on the road to riding:
+ * **1.8** — #3022 (ADR 0094 D-10.3): up off the road, the bicycle lifted, a
+ * leg swung over the saddle and the feet onto the pedals. It was 0.6 s, the
+ * rider back on the bike with one foot planted, until this clip.
+ */
+export const CRASH_RISE_SECONDS = 1.8;
+
+/**
+ * How long a crash is drawn, start to finish: **3 s** — ADR 0094 D-10.3's
+ * "about 3 s" get-back-on. `ride-round.ts` §`CRASH_STOP_SECONDS` is this, and
+ * the clip `rider.glb` carries is made on it and played on it as drawn.
+ */
+export const CRASH_SECONDS = CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS;
 
 /**
  * When the clip has the body thrown clear of the bicycle, in seconds after
@@ -114,36 +140,40 @@ export const CRASH_CLIP_SECONDS = CRASH_RISE_AT_SECONDS + CRASH_CLIP_RISE_SECOND
  */
 export const CRASH_THROWN_SECONDS = 0.55 * CRASH_FALL_SECONDS;
 
-/**
- * The crash clip's own time, `seconds` after a crash: the same until the rise
- * begins, and from there the clip's rise played across the drawn one. Held to
- * the clip's span.
- */
-export function crashClipSeconds(seconds: number): number {
-  if (!(seconds > 0)) return 0;
-  if (seconds <= CRASH_RISE_AT_SECONDS) return seconds;
-  const risen = (seconds - CRASH_RISE_AT_SECONDS) / CRASH_RISE_SECONDS;
-  return Math.min(CRASH_CLIP_SECONDS, CRASH_RISE_AT_SECONDS + risen * CRASH_CLIP_RISE_SECONDS);
+/** The smoothstep of `t`, held to `[0, 1]`: no jump where it starts or ends. */
+function eased(t: number): number {
+  const held = Math.min(1, Math.max(0, t));
+  return held * held * (3 - 2 * held);
 }
 
 /**
  * How far the realistic rider's BODY is blended from its riding pose toward
  * the crash clip's, `seconds` after a crash: 0 the ride's, 1 the clip's.
- * Eased up to 1 by {@link CRASH_THROWN_SECONDS}; 1 from there until half way
- * through the rise, where the clip has the body back over the saddle; and
- * eased back to 0 over the rise's second half. `undefined` when no crash is
- * drawn, as {@link crashShare}. @see the header for why it is not the roll's
+ * Eased up to 1 by {@link CRASH_THROWN_SECONDS}; 1 from there until the rider
+ * is back on the saddle ({@link CRASH_SEATED_SECONDS}), all through getting up,
+ * lifting the bicycle and swinging a leg over; and eased back to 0 from there
+ * to the crash's end, onto the ride's own pose at the ride's own crank.
+ * `undefined` when no crash is drawn, as {@link crashShare}. @see the header
+ * for why it is not the roll's
  */
 export function crashBodyShare(seconds: number): number | undefined {
   if (crashShare(seconds, false) === undefined) return undefined;
-  if (seconds < CRASH_THROWN_SECONDS) {
-    const thrown = seconds / CRASH_THROWN_SECONDS;
-    return thrown * thrown * (3 - 2 * thrown);
-  }
-  const risen = (seconds - CRASH_RISE_AT_SECONDS) / CRASH_RISE_SECONDS;
-  if (risen <= 0.5) return 1;
-  const back = 2 * risen - 1;
-  return 1 - back * back * (3 - 2 * back);
+  if (seconds < CRASH_THROWN_SECONDS) return eased(seconds / CRASH_THROWN_SECONDS);
+  return 1 - eased((seconds - CRASH_SEATED_SECONDS) / (CRASH_SECONDS - CRASH_SEATED_SECONDS));
+}
+
+/**
+ * How far the drawn BICYCLE is held out of the ride, `seconds` after a crash
+ * whose roll is at `share` ({@link crashShare}): its cranks parked, its stroke
+ * stopped and its bars straight. Through the fall and while it lies, the roll's
+ * share, as #2475 drew it; from the rise, the larger of that and the body's
+ * ({@link crashBodyShare}), so the bicycle stands still, its cranks where the
+ * clip's feet find them, under a rider getting back on — #3022. Under reduced
+ * motion (`seconds` undefined), the roll's share alone.
+ */
+export function crashHeldShare(seconds: number | undefined, share: number): number {
+  if (seconds === undefined || !(seconds >= CRASH_RISE_AT_SECONDS)) return share;
+  return Math.max(share, crashBodyShare(seconds) ?? 0);
 }
 
 /**
@@ -190,11 +220,15 @@ export function crashRebound(seconds: number): number {
 export const CRASH_LEAN_RADIANS = (75 * Math.PI) / 180;
 
 /**
- * How far into the crash pose the rider is drawn, `seconds` after a crash: 0
- * on the bike as the ride draws them, 1 on the ground. `undefined` before the
- * crash (a negative or non-finite time) and once {@link CRASH_SECONDS} have
- * passed — under reduced motion once {@link CRASH_RISE_AT_SECONDS} have: the
- * crash is over and the ride is drawn as it is.
+ * How far into the crash pose the rider's bicycle is drawn, `seconds` after a
+ * crash: 0 on its wheels as the ride draws it, 1 on its side. `undefined`
+ * before the crash (a negative or non-finite time) and once
+ * {@link CRASH_SECONDS} have passed — under reduced motion once
+ * {@link CRASH_RISE_AT_SECONDS} have: the crash is over and the ride is drawn
+ * as it is. #3022: the bicycle lies until the rider lifts it
+ * ({@link CRASH_LIFT_AT_SECONDS}), is back on its wheels by
+ * {@link CRASH_LIFTED_SECONDS}, and is 0 from there to the end while the
+ * rider gets back on.
  */
 export function crashShare(seconds: number, reducedMotion: boolean): number | undefined {
   if (!Number.isFinite(seconds) || seconds < 0 || seconds >= CRASH_SECONDS) return undefined;
@@ -202,10 +236,8 @@ export function crashShare(seconds: number, reducedMotion: boolean): number | un
   // pose until CRASH_SECONDS, so the HUD's "Crashed" ends as the rider is up.
   if (reducedMotion) return seconds < CRASH_RISE_AT_SECONDS ? 1 : undefined;
   if (seconds < CRASH_FALL_SECONDS) return (seconds / CRASH_FALL_SECONDS) ** 2;
-  if (seconds < CRASH_RISE_AT_SECONDS) return 1;
-  const risen = (seconds - CRASH_RISE_AT_SECONDS) / CRASH_RISE_SECONDS;
-  // Smoothstep down to nought: no jump as the rise starts or as it ends.
-  return 1 - risen * risen * (3 - 2 * risen);
+  // Smoothstep down to nought: no jump as the lift starts or as it ends.
+  return 1 - eased((seconds - CRASH_LIFT_AT_SECONDS) / CRASH_LIFT_SECONDS);
 }
 
 /** Which way a crashed rider falls: to the rider's right (`1`) or left (`-1`). */

@@ -76,8 +76,8 @@ import { poolsInView } from './mapped-pools';
 import { easedPlace, MAX_LAG_METRES, steadyTurnSpeed, type EasedPlace } from './bend-easing';
 import {
   crashBodyShare,
-  crashClipSeconds,
   crashedRoll,
+  crashHeldShare,
   crashRebound,
   type CrashSide,
 } from './delivery/crash-look';
@@ -4409,28 +4409,31 @@ function ridersOnTheRoad(
             crash.side,
             crash.seconds === undefined ? 0 : crashRebound(crash.seconds),
           );
+    // #3022: how far the bicycle is held out of the ride — the roll's share,
+    // and while a rider gets back on, the body's. @see crashHeldShare
+    const held = crash === undefined ? 0 : crashHeldShare(crash.seconds, crash.share);
     // #2494: the bars turned by the steer the drawn path's turn asks for —
     // #2493: and let go of as the rider falls, straight on the ground and back
     // as they rise, as the stroke is.
-    const steer = drawnSteer(rider, bend) * (1 - (crash?.share ?? 0));
+    const steer = drawnSteer(rider, bend) * (1 - held);
     const placed = markerAt(corridor, rider.distance, rider.kind, across, roll, line, {
       // #625: the stroke's motion, faded out as a bend parks the cranks.
-      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - (crash?.share ?? 0)) : 0,
+      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - held) : 0,
       rideSeconds: rideClock,
       riding: ridingOf(rider, input.profile),
     });
     // Under a millionth of a radian is straight: `leanAt` leaves 10⁻¹⁹ on a straight.
     const steered = Math.abs(steer) < 1e-6 ? placed : { ...placed, steer };
-    // #2493: and the body's own part of it, where motion is not reduced.
-    // The clip on its own times, and the body's own share of it, which is not
-    // the roll's. @see crashBodyShare
+    // #2493: and the body's own part of it, where motion is not reduced: the
+    // clip at the crash's own time, and the body's own share of it, which is
+    // not the roll's. @see crashBodyShare
     const marker =
       crash?.seconds === undefined
         ? steered
         : {
             ...steered,
             crash: {
-              seconds: crashClipSeconds(crash.seconds),
+              seconds: crash.seconds,
               side: crash.side,
               share: crashBodyShare(crash.seconds) ?? crash.share,
             },
@@ -4438,7 +4441,12 @@ function ridersOnTheRoad(
     // #546: in a bend tight enough for the inside pedal to strike, every
     // rider's cranks — the rider's own included, by the owner's ruling — are
     // DRAWN parked with the outside pedal down. @see drawnCrankAngle
-    const crankAngle = drawnCrankAngle(rider.crankAngle, roll.bicycle);
+    // #3022: and a crashed rider's stay parked until they are back on, by the
+    // held share, though the bicycle is already on its wheels.
+    const crankAngle = drawnCrankAngle(
+      rider.crankAngle,
+      crash === undefined ? roll.bicycle : crashedRoll(ridden, held, crash.side).bicycle,
+    );
     const turned = crankAngle === undefined ? marker : { ...marker, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.
     const hit = rider.hit === undefined ? turned : { ...turned, hit: rider.hit };

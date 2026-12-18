@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-The rider's fall and get-up in a Delivery crash -- every number the clip is
-posed from, in ONE file (#2493).
+The rider's fall and get-back-on in a Delivery crash -- every number the clip
+is posed from, in ONE file (#2493; the get-back-on #3022, ADR 0094 D-10.3).
 
 `process_rider.py` step 10 imports this, poses the MakeHuman rider's own
 skeleton onto each moment below exactly as `three-renderer.ts` section
@@ -31,9 +31,28 @@ bicycle's:
 - **down**, until the rise: settled (#2505) -- the torso lower and further
   out, the low arm stretched further ahead, the other hand dropped onto the
   hip, the top leg let down onto the low one, the head down.
-- **rising**, half way up: a hand back on its grip, the other pushing off the
-  road, the low foot planted, the other on its pedal.
-- **back on** at the end, the riding pose itself.
+- **rolling** and **sitting**, from the rise (#3022): rolled up off the low
+  side and sat up on the road beside the bicycle, propped on the low hand,
+  both feet drawn in -- four moments made by `sitting_up` between `LYING` and
+  `SITTING`, every joint moved above the road, so no limb swings through it.
+- **crouching**: up onto both feet, crouched beside the fallen bicycle.
+- **stooped**, as the lift starts: stooped over the bicycle, the near hand
+  on the top of its saddle and the far one on the bar beside the stem.
+- **lifting**, seven moments through the lift: the hands where they were on
+  saddle and bar, which the bicycle carries up, and the body standing as it
+  does, each foot stepping in towards the wheels in turn. Each is written
+  where the body is ABOVE THE ROAD and posed against the roll the runtime
+  draws at that moment (`beside`), so the feet stay on the road while the
+  bicycle turns under the hands.
+- **lifted**, as the bicycle is back on its wheels: standing beside it, on
+  the side it fell to, still holding it by saddle and bar; then **reaching**,
+  the hands brought forward towards the bars.
+- **swing** and **over**: the far leg swung up behind and over the saddle,
+  the body leant forward over the bars, the near foot on the road.
+- **seated**: on the saddle, the swung leg's foot on its pedal and the other
+  still on the road.
+- **back on** at the end, the riding pose with the cranks parked half a turn
+  on (`MOUNTED`), where the bicycle that fell to the right holds them.
 
 ## Units and frame
 
@@ -52,8 +71,9 @@ and it lay through the rear wheel, the seat tube and the saddle, with the low
 elbow 18 cm under the road.
 
 Each moment is `(name, when, joints)`: `when` names #2475's time it is at --
-`start`, `fall`, `riseAt` or `end`, in seconds from `crash-look.ts` -- and a
-share of the next stretch; `joints` is `RIDING` or the hips, the shoulders,
+`start`, `fall`, `riseAt`, `liftAt`, `lifted`, `seated` or `end`, in seconds
+from `crash-look.ts` -- and a share of the next stretch; `joints` is `RIDING`,
+`MOUNTED` or the hips, the shoulders,
 each hand's middle and each foot (index 0 the `+X`, left), and the head's
 nod in radians (down positive) -- and, if it names them, the way each elbow
 and each knee bends (`elbows`, `knees`, directions). Without them the riding
@@ -63,10 +83,15 @@ bicycle on its side.
 `realistic-textures.test.ts` section "#2505" reads the drawn body back and
 holds it 3 cm clear of every part of the bicycle, out of the road, with the
 low arm in sight from above, moving between landed and down, and the landed
-top thigh more than 50 degrees from straight up.
+top thigh more than 50 degrees from straight up; and section "#3022" the
+get-back-on, for both bodies.
 """
 
+import math
+
 RIDING = "riding"
+# #3022: the riding pose half a turn of the cranks on, where the clip ends.
+MOUNTED = "mounted"
 
 # The bicycle at #2475's 75 degrees on its right side: the road's up, and the
 # way along the road out from the wheels' line, in the bicycle's frame.
@@ -83,6 +108,231 @@ def on_road(up, out, forward):
         forward,
     )
 
+
+# --- #3022: getting back on ----------------------------------------------------
+# The bicycle's lean on its side, `crash-look.ts` section CRASH_LEAN_RADIANS;
+# `process_rider.py` refuses a run whose `rider-crash.ts` says otherwise.
+LEAN = math.radians(75)
+
+
+def eased(t):
+    """`crash-look.ts`' smoothstep, held to 0..1."""
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def beside(up, out, forward, share):
+    """The point -- or the direction -- `up` above the road, `out` along it from
+    the wheels' line towards the side the bicycle fell to, and `forward`, in the
+    bicycle's frame while it lies `share` of the way down (`crash-look.ts`
+    section crashShare): what a body standing on the road is, against a bicycle
+    that turns under it. At `share` 1 it is `on_road`, exactly."""
+    lean = share * LEAN
+    return (
+        round(up * math.sin(lean) - out * math.cos(lean), 4),
+        round(up * math.cos(lean) + out * math.sin(lean), 4),
+        forward,
+    )
+
+
+def lerp(a, b, t):
+    return tuple(round(p + (q - p) * t, 6) for p, q in zip(a, b))
+
+
+# Where the hands hold the bicycle, in its own frame: the low side's hood, the
+# bar's top either side of the stem, and the saddle's top. The lift is made by
+# the saddle and the bar on the low side, as a bicycle is wheeled from there.
+LOW_HOOD = (-0.20, 0.91, 0.417)
+BAR_TOP = (0.08, 0.91, 0.34)
+LOW_BAR_TOP = (-0.10, 0.91, 0.34)
+SADDLE_TOP = (0.0, 1.05, -0.26)
+# The hand on the saddle lies across its top from the side it is held from,
+# fingers towards the far side: the way it points from its wrist.
+ACROSS_SADDLE = (0.1, -1.0, 0.0)
+# Above the road: the elbow of the arm on the saddle, down, back and out from it.
+SADDLE_ELBOW = (-0.4, 0.7, -0.6)
+
+# Every moment written above the road: (up, out, forward), and the elbows'
+# and knees' bends as directions in the same terms. The elbows bend down and
+# out, the knees forward.
+ELBOWS = ((-0.75, -0.64, -0.13), (-0.75, 0.64, -0.13))
+KNEES = ((0.0, 0.0, 1.0), (0.0, 0.0, 1.0))
+
+# Stooped beside the fallen bicycle as the lift starts -- bent at the waist
+# over it, the knees a little bent -- and standing beside it as the lift ends,
+# leant over it, a hand on its saddle and one on its bar.
+STOOPED = {
+    "hips": (0.58, 1.40, -0.16),
+    "shoulders": (0.58, 1.00, 0.22),
+    "feet": ((0.10, 1.20, 0.0), (0.10, 1.52, -0.12)),
+    "nod": -0.6,
+}
+STANDING = {
+    "hips": (0.90, 0.46, -0.13),
+    "shoulders": (1.18, 0.34, 0.10),
+    "feet": ((0.10, 0.32, -0.06), (0.10, 0.60, -0.16)),
+    "nod": -0.1,
+}
+# How far a stepping foot is lifted off the road at the top of its step.
+STEP_UP = 0.10
+
+
+def above_road(joints, share, upright=None, planted=(1.0, 1.0)):
+    """A moment written above the road, posed against the bicycle `share` of
+    the way down: every point and direction through `beside`, and the body
+    stood back up from the lean first (`process_rider.py` section Poser.pose's
+    `upright`; all the way unless `upright` says how far), with the feet that
+    stand on the road `planted` flat on it (each foot's share of the way from
+    its rest turn to flat, left then right)."""
+    return {
+        "hips": beside(*joints["hips"], share),
+        "shoulders": beside(*joints["shoulders"], share),
+        "hands": tuple(beside(*hand, share) for hand in joints["hands"]),
+        "feet": tuple(beside(*foot, share) for foot in joints["feet"]),
+        "nod": joints["nod"],
+        "elbows": tuple(beside(*each, share) for each in joints.get("elbows", ELBOWS)),
+        "knees": tuple(beside(*each, share) for each in joints.get("knees", KNEES)),
+        "upright": round(share if upright is None else upright, 6),
+        "planted": planted,
+    }
+
+
+def stepped(index, done):
+    """A foot part of the way from crouched to standing: the high side's steps
+    first, over the first 60 % of the lift, and the other over the last."""
+    start = 0.0 if index == 0 else 0.4
+    t = min(1.0, max(0.0, (done - start) / 0.6))
+    up, out, forward = lerp(STOOPED["feet"][index], STANDING["feet"][index], eased(t))
+    return (round(up + STEP_UP * math.sin(math.pi * t), 4), out, forward)
+
+
+def lifting(share_of_lift):
+    """The moment `share_of_lift` through the lift: the bicycle `eased` of the
+    way up, as `crash-look.ts` turns it, the hands where they hold saddle and bar, and
+    the body as far from crouched to standing, posed against that roll."""
+    done = eased(share_of_lift)
+    roll = 1 - done
+    moment = above_road(
+        {
+            "hips": lerp(STOOPED["hips"], STANDING["hips"], done),
+            "shoulders": lerp(STOOPED["shoulders"], STANDING["shoulders"], done),
+            "hands": (),
+            "feet": (stepped(0, done), stepped(1, done)),
+            "nod": round(STOOPED["nod"] + (STANDING["nod"] - STOOPED["nod"]) * done, 4),
+            # The arm on the saddle bends back and away from it, not over it.
+            "elbows": (SADDLE_ELBOW, ELBOWS[1]),
+        },
+        roll,
+    )
+    # The bicycle carries the hands up, so they are in its frame.
+    moment["hands"] = (SADDLE_TOP, LOW_BAR_TOP)
+    moment["along"] = (ACROSS_SADDLE, None)
+    return moment
+
+
+# Lying on the road as `down` has it, above the road; and sat up on it,
+# propped on the low hand, both feet drawn in.
+LYING = {
+    "hips": (0.17, 1.35, -0.30),
+    "shoulders": (0.21, 1.45, 0.18),
+    "hands": ((0.30, 1.40, -0.20), (0.06, 1.68, 0.68)),
+    "feet": ((0.12, 1.40, -0.78), (0.06, 1.25, -0.80)),
+    "elbows": ((1.0, 0.0, -0.3), (0.5, 1.0, 0.0)),
+    "knees": ((0.3, -1.0, 0.3), (0.0, -1.0, 0.3)),
+    "nod": 0.1,
+}
+SITTING = {
+    "hips": (0.16, 1.48, -0.30),
+    "shoulders": (0.62, 1.52, -0.12),
+    "hands": ((0.45, 1.30, 0.10), (0.07, 1.78, -0.40)),
+    "feet": ((0.11, 1.32, 0.22), (0.11, 1.60, 0.18)),
+    "elbows": ELBOWS,
+    "knees": ((1.0, 0.0, 0.3), (1.0, 0.0, 0.3)),
+    "nod": 0.0,
+}
+
+
+def sitting_up(done):
+    """`done` of the way from lying to sat up: every joint and bend moved
+    between the two above the road, the body stood up from the lean and the
+    feet turned flat on the road by as much, so no limb swings through the
+    road on the way, as a turn between two far-apart poses would."""
+    joints = {
+        key: tuple(lerp(p, q, done) for p, q in zip(LYING[key], SITTING[key]))
+        for key in ("hands", "feet", "elbows", "knees")
+    }
+    joints["hips"] = lerp(LYING["hips"], SITTING["hips"], done)
+    joints["shoulders"] = lerp(LYING["shoulders"], SITTING["shoulders"], done)
+    joints["nod"] = round(LYING["nod"] + (SITTING["nod"] - LYING["nod"]) * done, 4)
+    # Drawn in off the road and away from the bicycle on the way, not along them.
+    lift = math.sin(math.pi * done)
+    joints["feet"] = tuple((round(up + 0.10 * lift, 4), out, fwd) for up, out, fwd in joints["feet"])
+    up, out, fwd = joints["hips"]
+    joints["hips"] = (round(up + 0.04 * lift, 4), round(out + 0.06 * lift, 4), fwd)
+    return above_road(joints, 1, upright=done, planted=(done, done))
+
+
+GETTING_UP = (
+    *(("rolling", ("riseAt", 0.3 * step / 4), sitting_up(step / 4)) for step in range(1, 4)),
+    ("sitting", ("riseAt", 0.3), sitting_up(1.0)),
+    (
+        # Squatting, the shins upright over the feet, the hands on the knees.
+        "crouching",
+        ("riseAt", 0.65),
+        above_road(
+            {
+                "hips": (0.56, 1.42, -0.36),
+                "shoulders": (0.98, 1.38, -0.02),
+                "hands": ((0.52, 1.26, 0.10), (0.52, 1.60, 0.06)),
+                "feet": ((0.09, 1.26, 0.08), (0.09, 1.58, 0.04)),
+                "nod": -0.1,
+            },
+            1,
+        ),
+    ),
+    ("stooped", ("liftAt", 0.0), lifting(0.0)),
+    *(("lifting", ("liftAt", step / 8), lifting(step / 8)) for step in range(1, 8)),
+    ("lifted", ("lifted", 0.0), lifting(1.0)),
+    (
+        # The hands lifted off the saddle and the bar, on their way to their grips.
+        "reaching",
+        ("lifted", 0.2),
+        {
+            **lifting(1.0),
+            "hands": ((0.05, 1.07, 0.06), (-0.17, 1.11, 0.43)),
+            "along": (None, None),
+        },
+    ),
+    (
+        "swing",
+        ("lifted", 0.5),
+        {
+            "hips": (-0.30, 0.97, -0.12),
+            "shoulders": (-0.03, 1.31, 0.06),
+            "hands": (BAR_TOP, LOW_HOOD),
+            "feet": ((-0.02, 1.30, -0.72), (-0.34, 0.10, -0.05)),
+            "nod": -0.15,
+            "knees": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+            "planted": (0.0, 1.0),
+        },
+    ),
+    (
+        "over",
+        ("lifted", 0.75),
+        {
+            "hips": (-0.18, 1.05, -0.14),
+            "shoulders": (-0.03, 1.32, 0.04),
+            "hands": (BAR_TOP, LOW_HOOD),
+            "feet": ((0.30, 1.28, -0.62), (-0.28, 0.17, -0.05)),
+            "nod": -0.15,
+            "knees": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        },
+    ),
+    # On the saddle in the riding pose the run is handed, but for the near
+    # foot, still on the road: a riding moment with that foot moved.
+    ("seated", ("seated", 0.0), {"on": MOUNTED, "feet": (None, (-0.24, 0.14, -0.05))}),
+    ("back on", ("end", 0.0), MOUNTED),
+)
 
 CRASH_MOMENTS = (
     ("start", ("start", 0.0), RIDING),
@@ -123,16 +373,5 @@ CRASH_MOMENTS = (
             "knees": (on_road(0.3, -1.0, 0.3), on_road(0.0, -1.0, 0.3)),
         },
     ),
-    (
-        "rising",
-        ("riseAt", 0.5),
-        {
-            "hips": (-0.03, 0.88, -0.27),
-            "shoulders": (-0.05, 1.28, -0.04),
-            "hands": ((0.20, 0.93, 0.40), (-0.30, 0.95, 0.30)),
-            "feet": ((0.09, 0.42, -0.06), (-0.28, 0.08, -0.02)),
-            "nod": -0.1,
-        },
-    ),
-    ("back on", ("end", 0.0), RIDING),
+    *GETTING_UP,
 )
