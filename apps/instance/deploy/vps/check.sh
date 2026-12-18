@@ -197,8 +197,10 @@ dmarc_tag() {
 # dmarc_doubled: true when the DMARC record on stdin writes any tag twice
 # (#3981). dmarc_tag reads the first, and a receiver may read another.
 dmarc_doubled() {
-  tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
-    | sed -n 's/^[[:space:]]*\([a-z0-9_]*\)[[:space:]]*=.*/\1/p' | sort | uniq -d | grep -q .
+  local doubled
+  doubled="$(tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -n 's/^[[:space:]]*\([a-z0-9_]*\)[[:space:]]*=.*/\1/p' | sort | uniq -d)"
+  [ -n "${doubled}" ]
 }
 
 # dmarc_records <name>: the DMARC records published for the name, one per line.
