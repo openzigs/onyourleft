@@ -3035,6 +3035,59 @@ test(`a paused hold’s three captions stay on one line each on wider fonts — 
 });
 
 /**
+ * #3661 — a qualified caption on wider fonts. Beside the key's sentence the
+ * last lane's caption says more than its two numbers in the eased, raised
+ * and refused states ("No target sent (plan asks 75 W) · You 147 W", the
+ * longest). On a Mac it fitted its column with 3 px to spare and was green;
+ * on the CI runner's wider fonts it took a third line, and the right-hand
+ * column ended 16.5 px under the plan's. The same search as above: the
+ * caption's letters spaced further apart, and at each width the column still
+ * ends where the plan's does.
+ *
+ * Measured on a Mac: it holds up to 0.08em and breaks at 0.14em; it broke at
+ * 0.08em before `theme.css` §"a qualified caption".
+ */
+for (const state of ['eased', 'raised', 'refused'] as const) {
+  test(`a qualified caption keeps the last lane’s column beside the plan’s on wider fonts — #3661 — ?workout=${state} — ${TABLET_IN_THE_SHELL.name}`, async ({
+    page,
+  }) => {
+    const viewport = TABLET_IN_THE_SHELL;
+    await open(page, viewport, `?workout=${state}`);
+    for (const spacing of [0, 0.04, 0.08]) {
+      await page.evaluate((em) => {
+        const id = 'oyl-test-wider-captions';
+        const style = document.getElementById(id) ?? document.createElement('style');
+        style.id = id;
+        style.textContent = `.oyl-workout-graph__caption { letter-spacing: ${String(em)}em; }`;
+        document.head.append(style);
+      }, spacing);
+      const seen = await graphOnTheRideScreen(page);
+      if (seen === undefined) throw new Error('no workout graph');
+      const plan = laneOf(seen, 'plan');
+      const trace = laneOf(seen, 'trace');
+      expect(trace.readings?.qualified, `${state} at ${String(spacing)}em`).toBe(true);
+      expect(trace.box.bottom, `${state} at ${String(spacing)}em`).toBeLessThanOrEqual(
+        plan.box.bottom + 1,
+      );
+      expect(trace.svg.height).toBeGreaterThanOrEqual(64 - SUBPIXEL_TOLERANCE);
+      // Broken between its units only: never "75" on one line and "W)" on the next.
+      const broken = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-oyl-lane="trace"] .oyl-workout-graph__unit')]
+          .filter((unit) => {
+            const range = document.createRange();
+            range.selectNodeContents(unit);
+            return (
+              new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1
+            );
+          })
+          .map((unit) => unit.textContent),
+      );
+      expect(broken, `${state} at ${String(spacing)}em`).toEqual([]);
+    }
+  });
+}
+
+/**
  * The same states at the 4:3 shell size this suite assumes (1024×720, fold
  * 688): published, not asserted. Under the fold there is accepted — the
  * owner's ruling is for 1280×800 — and this is here so that what "under the

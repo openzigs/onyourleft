@@ -4683,6 +4683,15 @@ a.oyl-button {
     grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
   }
 
+  /* #3661: and so when the last lane's caption says more than its two
+     numbers (§"a qualified caption"): beside the key's sentence, at 2/5, its
+     units took three lines on the CI runner's wider fonts and the column
+     ended 16.5 px under the plan's (measured). At 9/20 they take two up to
+     about 30 % wider letters than a Mac's. */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:has([data-oyl-qualified]) {
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+  }
+
   .oyl-ride__group--graph .oyl-workout-graph__svg--plan {
     height: 6rem;
   }
@@ -9052,6 +9061,24 @@ html:has(.oyl-open-world__go) {
 
 .oyl-workout-graph__readings > .oyl-workout-graph__separator {
   display: none;
+}
+
+/* #3661: a qualified caption is running text, broken only between its units
+   (`WorkoutGraph.tsx` §`unitsOf`), so it takes two lines at most. As flex
+   items its first part ("No target sent (plan asks 75 W)", 198 px of a
+   201 px column beside the key's sentence on a Mac) broke inside itself on
+   the CI runner's wider fonts: a third line, and the column ended 16.5 px
+   under the plan's (measured). */
+.oyl-workout-graph__readings[data-oyl-qualified] {
+  display: block;
+}
+
+.oyl-workout-graph__readings[data-oyl-qualified] > .oyl-workout-graph__separator {
+  display: inline;
+}
+
+.oyl-workout-graph__unit {
+  white-space: nowrap;
 }
 
 /* The lane's own bottom line. Nothing in the third lane is drawn ON it: its

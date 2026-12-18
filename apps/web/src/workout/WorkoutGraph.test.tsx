@@ -265,6 +265,17 @@ describe('the running workout’s graph — #1307', () => {
     // Its parts are readings, and not in the lead size or the metric type.
     expect(paused?.querySelectorAll('.oyl-workout-graph__reading')).toHaveLength(2);
     expect(paused?.querySelectorAll('.oyl-workout-graph__reading--lead')).toHaveLength(0);
+    // Each part in units a line never breaks inside: what the plan asks apart
+    // from the target, so "150" and "W)" stay together (theme.css).
+    const lower = readings(input({ holdingWatts: 100 }));
+    expect(lower?.textContent).toMatch(/^Target 100 W \(plan asks 150 W\) · You \d+ W$/);
+    expect(
+      [...(lower?.querySelectorAll('.oyl-workout-graph__unit') ?? [])].map(
+        (unit) => unit.textContent,
+      ),
+    ).toEqual(['Target 100 W', '(plan asks 150 W)', expect.stringMatching(/^You \d+ W$/)]);
+    // Two numbers alone are two lead readings, with no units.
+    expect(readings(input())?.querySelectorAll('.oyl-workout-graph__unit')).toHaveLength(0);
   });
 
   it('draws the newest reading as a dot over its casing, the casing first — #3661', () => {

@@ -176,7 +176,7 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
                     : 'oyl-workout-graph__reading oyl-workout-graph__reading--lead'
                 }
               >
-                {part}
+                {label.qualified === true ? unitsOf(part) : part}
               </span>
             </Fragment>
           ))}
@@ -184,6 +184,20 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
       )}
     </p>
   );
+}
+
+/**
+ * A qualified reading's units, each kept on one line — #3661: "No target
+ * sent" and "(plan asks 75 W)" break apart where the lane is narrow, never
+ * inside "75 W)". `theme.css` sets a qualified caption as running text.
+ */
+function unitsOf(part: string): JSX.Element[] {
+  return part.split(/ (?=\()/).map((unit, index) => (
+    <Fragment key={unit}>
+      {index === 0 ? null : ' '}
+      <span className="oyl-workout-graph__unit">{unit}</span>
+    </Fragment>
+  ));
 }
 
 function laneSvg(
