@@ -32,6 +32,13 @@
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
+import {
+  clearOfDressing,
+  courseDressingAt,
+  dressingClearOf,
+  nearestDressing,
+  type DressingPiece,
+} from './course-dressing';
 import type { FootprintPlan } from './footprint-buildings';
 import { lineStands, linesNear, type PlacedStand } from './gantry';
 import { clearOfTheRoadOn, drawnPastTheFinish } from './past-the-finish';
@@ -678,6 +685,12 @@ export interface SceneInput {
    * safe way round, for {@link centreline}'s reason.
    */
   readonly fieldLifeOff?: boolean | undefined;
+  /**
+   * #2389's course dressing left off the road (`course-dressing.ts`) — the
+   * realistic page's `-dressing` lever, and nothing else. Optional the safe
+   * way round, for {@link centreline}'s reason.
+   */
+  readonly dressingOff?: boolean | undefined;
   /**
    * Whether this ride may stand parked cars on its mapped driveways, aprons
    * and side streets — #3278 (`parked-cars.ts`): `GameView` says so on every
@@ -1343,6 +1356,34 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ),
     riderDistance,
   );
+  // #2389: the course dressing along this frame's road, none on a rung that
+  // draws no structures, and off its side roads, its mapped buildings and
+  // their driveways, its signs and its billboards. Drawn in the decoration
+  // belt's one call.
+  const dressing =
+    input.dressingOff === true || (input.structureItems ?? STRUCTURE_MAX_ITEMS) <= 0
+      ? NO_DRESSING
+      : nearestDressing(
+          dressingClearOf(
+            courseDressingAt(
+              input.profile,
+              input.origin,
+              seed,
+              (corridor.centre[0] as CorridorPoint).along,
+              (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+            sideRoads,
+            SCENERY_CLEARANCE,
+            input.mappedBuildings,
+            signs,
+            billboards,
+            BILLBOARD_FOOTPRINT,
+          ),
+          riderDistance,
+        );
+  // #2389's review: and the roadside's marker posts give way to it.
+  const markerPosts = clearOfDressing(roadside.posts, dressing);
   // #2099: and only where this frame's ground is drawn. The scenery is
   // placed from the route and the ground's reach is the frame's, which a
   // sharp bend tapers in before and after it. @see standingOnGround
@@ -1400,6 +1441,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
+    // #2389: and the course dressing in view.
+    dressing,
     // #3279: the road signs, worked out above for the lights to stand clear of.
     signs,
     // #4365: the traffic lights where the map has signals near the route,
@@ -1426,7 +1469,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
               {
                 signs,
                 streets,
-                markerPosts: roadside.posts,
+                markerPosts,
                 guardRails: roadside.rails,
                 parkedCars: parked?.cars,
                 scatter,
@@ -1465,7 +1508,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #3284: the guard rails and marker posts on the open road, broken at
     // every side road, footway and field gate, and none along a kerb.
     guardRails: roadside.rails,
-    markerPosts: roadside.posts,
+    markerPosts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.
@@ -2640,6 +2683,9 @@ function water(
  * sees, so a new route's first frame finds none to reuse.
  */
 const SCENERY_CLEARANCE = sideRoadClearance(onSideRoad);
+
+/** No course dressing: a frame on a rung that draws no structure, or with the lever off. */
+const NO_DRESSING: readonly DressingPiece[] = [];
 
 /**
  * How far off a side road's edge a tree, shrub or rock stands, in metres —

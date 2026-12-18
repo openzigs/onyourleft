@@ -36,6 +36,7 @@
  */
 
 import type { Billboard } from './billboards';
+import type { DressingPiece } from './course-dressing';
 import type { PlacedStand } from './gantry';
 import type { KitColour, RiderBody } from '@onyourleft/store';
 
@@ -501,6 +502,15 @@ export interface SceneFrame {
    * gate's wordmark board, by one instanced mesh.
    */
   readonly billboards: readonly Billboard[];
+  /**
+   * The course dressing in view — #2389 (`course-dressing.ts`): arches over
+   * the road, and banners and flags on its verges, at the boundaries between
+   * settlement sites. None on a rung that draws no structures. Drawn in both
+   * worlds inside the decoration belt's ONE call (`three-renderer.ts`
+   * §`DecorationBelt`), on a rung that draws the holiday's decorations.
+   * Absent, or empty, where none is in view.
+   */
+  readonly dressing?: readonly DressingPiece[] | undefined;
   /**
    * The road signs in reach — #3279 (`road-signs.ts`): a climb's, a
    * descent's, a bend's chevrons and a summit's board, placed from the route

@@ -441,6 +441,8 @@ declare global {
         readonly rebuilds: number;
         /** #1627: the village-square trees the belt draws. */
         readonly trees: number;
+        /** #2389: the pieces of course dressing the belt draws, in the same call. */
+        readonly dressing: number;
         /**
          * #1627: one tree's triangles, from the product's own count, so the
          * spec can hold the lights to their share beside the trees.
@@ -924,6 +926,8 @@ async function run(): Promise<void> {
       parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
       // #3286's pair: no cow, sheep or bale in the mapped fields.
       fieldLifeOff: config.leversOff.includes('field-life'),
+      // #2389's pair: no course dressing along the road.
+      dressingOff: config.leversOff.includes('dressing'),
       // #3283's pair: no pacer, and the free ride's moving cars in its place.
       pacerOff: config.leversOff.includes('pacer'),
       // #2973's pair: the mapped streets off the route undrawn.
@@ -996,6 +1000,7 @@ async function run(): Promise<void> {
               triangles: belt.triangles,
               rebuilds: belt.rebuilds,
               trees: belt.itemsDrawn(VILLAGE_TREE),
+              dressing: belt.dressingDrawn,
               treeTriangles: VILLAGE_TREE_TRIANGLES,
             };
       const villageHouses = villageHouseStatsOf(view);

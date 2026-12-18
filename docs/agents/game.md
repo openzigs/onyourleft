@@ -3609,6 +3609,38 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         their banner atlas would be a second texture), and
                         NOT the "to go" board before a line, which unlettered
                         would be a bare post
+    src/game/course-dressing.ts
+                        the course dressing (#2389) — an arch over the road, a
+                        banner on each verge and an avenue of flags, a
+                        STATION at a settlement-site boundary as a billboard
+                        is (where no village can be), from the route and the
+                        seed alone, each station placed once a ride. Every
+                        piece off every stretch of the road, the water, a
+                        tight bend, every structure and built-up, bare or wet
+                        mapped land; an arch's beam 4.6 m clear of the road and
+                        never over another stretch of it; `scene.ts` clears the
+                        frame's side roads, mapped buildings and their
+                        driveways, signs and billboards, and the roadside's
+                        marker posts give way to it (`clearOfDressing`).
+                        ⚠️ **A frame holds a station WHOLE, by its middle**
+                        (`courseDressingAt`): piece by piece the belt below
+                        rebuilt 70 times in 6 km, now once as a station comes
+                        into reach and once as it leaves. ⚠️ No two parts of a
+                        piece share a face in two colours (it shimmers): an
+                        arch's posts stop under its beam.
+                        Boxes from numbers, coloured by vertex, so no
+                        ASSETS.toml row. ⚠️ **Drawn INSIDE the decoration
+                        belt's one call** (`three-renderer.ts`
+                        §`DecorationBelt`), on the rungs that draw the
+                        holiday's, under its share
+                        `realistic-budget.ts` §`COURSE_DRESSING_TRIANGLES` of
+                        the belt's 12 000: no village frame's call count moves
+                        (each is measured on Halloween with that belt drawn),
+                        but a wooded frame with a station in view and no
+                        holiday draws the belt for it — the owner's page at
+                        `at=2550` makes 35 calls since, AT
+                        `REALISTIC_WOODED_DRAW_CALLS` (34 with
+                        `levers=-dressing`)
     src/game/seeded.ts  the hash every seeded, stateless placement draws from —
                         moved out of `scatter.ts` by #458, unchanged to the bit
     src/game/instance-tint.ts

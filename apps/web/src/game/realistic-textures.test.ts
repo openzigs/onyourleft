@@ -5693,4 +5693,50 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
       realistic.destroy();
     }
   });
+
+  it('draws the frame’s course dressing on a rung with the decorations, and none on a rung that sheds them — #2389', async () => {
+    const route = northRoute(8_000, () => 0);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    // Built by the same module graph as the renderer `loadedOn` imported fresh.
+    const scene = await import('./scene');
+    const framed = (distance: number): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+      });
+    const top = REALISTIC_LADDER[0];
+    const shed = REALISTIC_LADDER[2];
+    if (top === undefined || shed === undefined) throw new Error('no realistic rung');
+    expect(top.scenery.decorations).toBe(true);
+    expect(shed.scenery.decorations).toBe(false);
+    // The rung sheds the decorations and not the structures, so the frame still carries the pieces.
+    expect(shed.structureItems).toBeGreaterThan(0);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const realistic = renderer.threeGameRenderer.create(blindCanvas(), top);
+    try {
+      // The first frame along the road with a station in it.
+      let frame: ReturnType<typeof sceneFrame> | undefined;
+      for (let distance = 0; distance < 4_000 && frame === undefined; distance += 100) {
+        const each = framed(distance);
+        if ((each.dressing?.length ?? 0) > 0) frame = retainedFrame(each);
+      }
+      if (frame === undefined) throw new Error('the fixture has no dressing');
+      const pieces = frame.dressing?.length ?? 0;
+      realistic.render(frame);
+      expect(renderer.decorationBeltOf(realistic)?.dressingDrawn).toBe(pieces);
+      // The rung that sheds the decorations sheds the dressing with them.
+      realistic.setQuality(shed);
+      realistic.render(frame);
+      expect(renderer.decorationBeltOf(realistic)?.dressingDrawn).toBe(0);
+      realistic.setQuality(top);
+      realistic.render(frame);
+      expect(renderer.decorationBeltOf(realistic)?.dressingDrawn).toBe(pieces);
+    } finally {
+      realistic.destroy();
+    }
+  });
 });
