@@ -1060,6 +1060,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
           ? { segment: segment?.startsAt, start: confirmed, from: now, step: undefined }
           : undefined;
     }
+    if (ergStep !== undefined && confirmed !== undefined && end <= confirmed) {
+      // A fall arrived mid-ramp: decreases are written at once, never stepped
+      // down from the climb's own height.
+      ergStep = undefined;
+    }
     if (ergStep === undefined) {
       return undefined;
     }

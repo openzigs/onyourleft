@@ -538,6 +538,40 @@ describe('a large rise in ERG target is ramped, not stepped — #4425', () => {
     expect(targetsWritten(trainer)).toStrictEqual([150, 200, 100]);
   });
 
+  it('writes a fall that arrives mid-ramp at once, never above the plan’s target', async () => {
+    // A 150 W block, then a steep falling ramp block that starts 200 W up and
+    // falls below the block the ramp began from.
+    const timeline = expandWorkout(workout([steady(6, 0.6), steady(30, 0.6)]));
+    const { trainer, session } = await loop(() => ({
+      ...timeline,
+      segments: timeline.segments.map((segment, index) =>
+        index === 1
+          ? {
+              ...segment,
+              endsAt: seconds(9),
+              from: 1.4 as ThresholdShare,
+              to: 0.1 as ThresholdShare,
+            }
+          : segment,
+      ),
+    }));
+    session.start(seconds(0));
+    await ride(session, 0, 5);
+    const overshoots: string[] = [];
+    for (let second = 6; second <= 8; second += 1) {
+      const before = trainer.wire.length;
+      session.tick(seconds(second));
+      await session.settled();
+      const intent = session.state().player.intent;
+      for (const written of targetsWritten(trainer, before)) {
+        if (intent.kind === 'write-target' && written > intent.watts) {
+          overshoots.push(`${second}s: wrote ${written} for a plan of ${intent.watts}`);
+        }
+      }
+    }
+    expect(overshoots).toStrictEqual([]);
+  });
+
   it('starts from the target the trainer confirmed, not from anything this workout offered', async () => {
     const { trainer, session } = await loop(() => expandWorkout(workout([steady(30, 0.8)])));
     // A target set on the trainer before the workout, through the same client.
