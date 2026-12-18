@@ -188,6 +188,13 @@ export const ROADSIDE_DRAW_BEHIND_METRES = 40;
 export interface ParapetSpan {
   readonly from: number;
   readonly to: number;
+  /**
+   * #4451: true of a mapped span's parapets (`mapped-spans.ts`), which stand
+   * on road with the ground beside it: no rail is wanted on the approach to
+   * one, as it is on a stream bridge's causeway. A rail that runs up to it
+   * for a fall of its own still ends at the parapet, and none runs along it.
+   */
+  readonly level?: boolean;
 }
 
 /** What {@link roadsidePlacement} reads the road from. @see the header */
@@ -239,8 +246,9 @@ export function roadsidePlacement(site: RoadsideSite): RoadsidePlacement {
   const onApproach = (along: number): boolean =>
     site.bridges.some(
       (span) =>
-        (along > span.to && along <= span.to + RAIL_APPROACH_METRES) ||
-        (along < span.from && along >= span.from - RAIL_APPROACH_METRES),
+        span.level !== true &&
+        ((along > span.to && along <= span.to + RAIL_APPROACH_METRES) ||
+          (along < span.from && along >= span.from - RAIL_APPROACH_METRES)),
     );
   const railWanted = (along: number, side: RoadSide): boolean => {
     if (onBridge(along) || site.kerbedAt(along)) return false;

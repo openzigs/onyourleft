@@ -59,6 +59,8 @@ import {
   type HostedTestResult,
 } from './hosted-consent';
 import type {
+  HostedAllowance,
+  HostedAllowanceCount,
   HostedKeyAnswers,
   HostedSettings,
   HostedSettingsOutcome,
@@ -161,8 +163,16 @@ function noteHostedOffer(
  */
 export function hostedSettingsFrom(body: unknown): HostedSettings | undefined {
   if (body === null || typeof body !== 'object') return undefined;
-  const { key, consent } = body as { key?: unknown; consent?: unknown };
+  const { key, consent, allowance } = body as {
+    key?: unknown;
+    consent?: unknown;
+    allowance?: unknown;
+  };
   if (key === undefined || consent === undefined) return undefined;
+  // #4319: `null` or absent is nothing to show; anything else must be the whole shape.
+  const left =
+    allowance === undefined || allowance === null ? null : hostedAllowanceFrom(allowance);
+  if (left === undefined) return undefined;
   let heldKey: HostedSettings['key'] = null;
   if (key !== null) {
     if (typeof key !== 'object') return undefined;
@@ -189,7 +199,39 @@ export function hostedSettingsFrom(body: unknown): HostedSettings | undefined {
     if (typeof origin !== 'string' || httpsOrigin(origin)?.origin !== origin) return undefined;
     heldConsent = { origin };
   }
-  return { key: heldKey, consent: heldConsent };
+  return { key: heldKey, consent: heldConsent, ...(left === null ? {} : { allowance: left }) };
+}
+
+/** A counter the instance sent, or `undefined` unless both are whole numbers of zero or more. */
+function allowanceCountFrom(value: unknown): HostedAllowanceCount | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const { limit, used } = value as { limit?: unknown; used?: unknown };
+  const count = (each: unknown): each is number =>
+    typeof each === 'number' && Number.isSafeInteger(each) && each >= 0;
+  return count(limit) && count(used) ? { limit, used } : undefined;
+}
+
+/**
+ * The instance's `allowance` (#4319), or `undefined` when any part of it is
+ * not what `GET /v1/analysis/hosted` says (`apps/instance` §`AllowanceStatus`).
+ */
+function hostedAllowanceFrom(body: unknown): HostedAllowance | undefined {
+  if (body === null || typeof body !== 'object') return undefined;
+  const row = body as Record<string, unknown>;
+  const freeWriteUps = allowanceCountFrom(row.freeWriteUps);
+  const writeUps = row.writeUps === null ? null : allowanceCountFrom(row.writeUps);
+  const rePlans = allowanceCountFrom(row.rePlans);
+  const rideMinutes = allowanceCountFrom(row.rideMinutes);
+  if (
+    freeWriteUps === undefined ||
+    writeUps === undefined ||
+    rePlans === undefined ||
+    rideMinutes === undefined ||
+    typeof row.ceilingReached !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return { freeWriteUps, writeUps, rePlans, rideMinutes, ceilingReached: row.ceilingReached };
 }
 
 /** Visible ASCII and nothing else: a key is sent in a header, and a space is a paste gone wrong. */

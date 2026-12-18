@@ -61,6 +61,7 @@ import { JUNCTION_LOCKED_LINE, JUNCTION_TOO_CLOSE_LINE } from '../hud/junction-t
 import type { SceneInput } from '../scene';
 import {
   fixturePosition,
+  GRID_COLUMNS,
   MAIN_STREET_ROW,
   OPEN_WORLD_GRID_STREETS,
   START_COLUMN,
@@ -103,6 +104,21 @@ vi.mock('../scene', async (importOriginal) => {
 
 /** About how many metres a fixture pixel is: what a column is in ride metres east of the start. */
 const METRES_PER_PIXEL = 0.2335;
+
+/** The grid's first crossroads east of the start pin, at Oak Street: about 233 m from it. */
+const GRID_FIRST_COLUMN = GRID_COLUMNS[1] as number;
+
+/**
+ * #4508: where #3124's ride through a town of crossroads starts — 660 pixels,
+ * about 155 m, short of {@link GRID_FIRST_COLUMN}, not the start pin's whole
+ * block. Inside the prompt's 250 m from the first frame, and 55 m short of the
+ * lock's 100 m, so the first junction is still offered whole before its choice
+ * is final. ⚠️ A U-turn takes effect at the next 10 m sample, so how far the
+ * junction it rides back to is from where it was pressed hangs on where the
+ * frames fall, between 5 and 25 m more than how far down the street it was
+ * pressed. From here it is about 9 m more, as it was from the start pin.
+ */
+const CROSSROADS_START_COLUMN = GRID_FIRST_COLUMN - 660;
 
 /** The row the side streets of {@link LIMIT_STREETS} run south to. */
 const SOUTH_ROW = 3148;
@@ -255,9 +271,16 @@ describe('a town of crossroads: a turn at every junction, and after a U-turn the
   let uTurnAt = 0;
   /** The second junction, where the ride turns right. */
   let turnedAt = 0;
+  /**
+   * How far down the street turned into the U-turn is pressed (#4508: 200 m
+   * until then): past the lock's 100 m, and past it again by the U-turn's
+   * notice, about 20 m, and some frames more, so the junction ridden back to is
+   * offered whole before its choice is final.
+   */
+  const uTurnPast = 150;
 
   beforeAll(async () => {
-    ride = await startOfferedWaysRide(OPEN_WORLD_GRID_STREETS, START_COLUMN, START_ROW);
+    ride = await startOfferedWaysRide(OPEN_WORLD_GRID_STREETS, CROSSROADS_START_COLUMN, START_ROW);
     // Straight through the first junction, to inside the second's prompt.
     for (let frame = 0; frame < 400 && prompted(ride.frames).length < 2; frame += 1) {
       await ride.ridePumped(1, 500);
@@ -265,12 +288,13 @@ describe('a town of crossroads: a turn at every junction, and after a U-turn the
     turnedAt = prompted(ride.frames)[1] as number;
     await ride.rideTo(turnedAt - 115);
     await ride.press('ArrowRight');
-    // Turned round 200 m down the street turned into, past the lock's 100 m.
-    await ride.rideTo(turnedAt + 200);
+    // Turned round down the street turned into, past the lock's 100 m.
+    await ride.rideTo(turnedAt + uTurnPast);
     uTurnAt = ride.frames.at(-1)?.odometer ?? 0;
     await ride.press('ArrowDown');
-    // Back to the junction and through it.
-    await ride.rideTo(uTurnAt + 260);
+    // Back towards the junction, 20 m into its lock (#4508): the cases read
+    // only the frames before its choice is final.
+    await ride.rideTo(uTurnAt + uTurnPast - JUNCTION_LOCK_METRES + 20);
   });
   afterAll(() => {
     ride?.end();
@@ -281,8 +305,11 @@ describe('a town of crossroads: a turn at every junction, and after a U-turn the
     const frames = (ride as OfferedWaysRide).frames;
     const [first, second] = prompted(frames);
     if (first === undefined || second === undefined) throw new Error('two junctions not prompted');
-    // A fixture block apart, from the start pin.
-    expect(first).toBeGreaterThan(225);
+    // The grid's first crossroads, about 155 m from where the ride starts,
+    // and the next a fixture block after it.
+    expect(
+      Math.abs(first - (GRID_FIRST_COLUMN - CROSSROADS_START_COLUMN) * METRES_PER_PIXEL),
+    ).toBeLessThan(10);
     expect(second - first).toBeGreaterThan(225);
     expectEveryWayOffered(frames, first, 3);
     expectEveryWayOffered(frames, second, 3);
@@ -298,8 +325,8 @@ describe('a town of crossroads: a turn at every junction, and after a U-turn the
     // The first junction prompted after the U-turn: the one turned at, ridden back to.
     const back = prompted(frames.filter((frame) => frame.odometer > uTurnAt))[0];
     if (back === undefined) throw new Error('no junction after the U-turn');
-    expect(back - uTurnAt).toBeGreaterThan(190);
-    expect(back - uTurnAt).toBeLessThan(215);
+    expect(back - uTurnAt).toBeGreaterThan(uTurnPast - 10);
+    expect(back - uTurnAt).toBeLessThan(uTurnPast + 15);
     expectEveryWayOffered(frames, back, 3);
     const offered = promptsFor(frames, back).find((frame) => frame.offered.length === 3)?.offered;
     expect(offered?.filter((words) => words.includes('Main Street'))).toHaveLength(2);

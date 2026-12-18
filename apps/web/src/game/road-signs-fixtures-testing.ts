@@ -99,11 +99,16 @@ function localRoute(
   return routeProfile(points, { loop });
 }
 
+/** How high {@link switchbacks} starts when it descends, metres: 9 m over the 101 m it falls. */
+export const SWITCHBACKS_TOP_METRES = 110;
+
 /**
  * A mountain road of switchbacks: eight legs of 150 m east and west, joined
  * by half-circles of 20 m radius, climbing at 6 % all the way.
+ *
+ * `descending` is the same plan falling 6 % from {@link SWITCHBACKS_TOP_METRES}.
  */
-export function switchbacks(): RouteProfile {
+export function switchbacks(options: { readonly descending?: boolean } = {}): RouteProfile {
   const radius = 20;
   const leg = 150;
   const path: [number, number][] = [];
@@ -121,7 +126,10 @@ export function switchbacks(): RouteProfile {
     }
     north += 2 * radius;
   }
-  return localRoute(path, (along) => along * 0.06);
+  // #4357's review: descending, each leg just ridden is ABOVE the rider.
+  return localRoute(path, (along) =>
+    options.descending === true ? SWITCHBACKS_TOP_METRES - along * 0.06 : along * 0.06,
+  );
 }
 
 /**

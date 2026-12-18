@@ -28,7 +28,8 @@
  * {@link STREET_NAME_VIEW_METRES}, chosen again only each
  * {@link STREET_NAME_REFRESH_METRES} ridden, so the one mesh that draws them
  * (`three-renderer.ts` §`StreetNameBelt`) is rebuilt every so often and not
- * every frame. Each label is laid along its street, letters
+ * every frame — or sooner, when the road drawn under a chosen route name
+ * changes to another pass's (#3374). Each label is laid along its street, letters
  * {@link STREET_NAME_GLYPH_HEIGHT_METRES} tall across it and
  * {@link STREET_NAME_GLYPH_ADVANCE_METRES} apart along it, read from the side
  * the rider is on when it is chosen: the letters' tops away from the rider,
@@ -64,7 +65,13 @@
  */
 
 import { LANE_OFFSETS_METRES } from './lanes';
-import { CENTRE_LINE_WIDTH_METRES, EDGE_LINE_WIDTH_METRES, ROAD_WIDTH_METRES } from './terrain';
+import {
+  CENTRE_LINE_WIDTH_METRES,
+  EDGE_LINE_WIDTH_METRES,
+  RETRACE_OVERLAP_METRES,
+  ROAD_WIDTH_METRES,
+  type CorridorPoint,
+} from './terrain';
 
 /**
  * Every character the glyph atlas holds, in its cell order: printable ASCII,
@@ -452,6 +459,89 @@ export interface RouteLabelRoad {
   readonly heightAt: (metres: number) => number;
   /** How far apart two route distances are along the route, metres: round a loop's line the short way. */
   readonly gap: (from: number, to: number) => number;
+  /**
+   * The road this frame draws, and which of its points are not drawn — #3374
+   * (`terrain.ts` §`RoadCorridor.retraced`). A label that another pass's
+   * drawn road runs over is not drawn ({@link underAnotherPass}). Without
+   * it, only {@link STREET_NAME_PASS_SLACK_METRES} tells the passes apart.
+   */
+  readonly drawn?: DrawnRoad | undefined;
+}
+
+/**
+ * The road a frame draws, as {@link underAnotherPass} reads it: `terrain.ts`'s
+ * `RoadCorridor`. ⚠️ `retraced` is the corridor's own mask, from before
+ * `terrain.ts` §`roadToTheTurn` clears the row at a turn's tip, so the one
+ * stretch at the tip is drawn and read here as not. No label is laid that
+ * near a turn (`route-street-names.ts`), so no answer changes by it.
+ */
+export interface DrawnRoad {
+  readonly centre: readonly Pick<CorridorPoint, 'x' | 'z' | 'along'>[];
+  readonly retraced: Uint8Array;
+}
+
+/**
+ * How near a label's middle a drawn stretch of its own pass settles that the
+ * label is on its own road, metres: half a road — #3374's review.
+ * @see underAnotherPass
+ */
+const OWN_ROAD_METRES = RETRACE_OVERLAP_METRES / 2;
+
+/**
+ * Whether the road `drawn` draws over a route label's middle is another
+ * pass's than the label's — #3374. On an out-and-back only the pass nearer
+ * where the camera looks is drawn (`terrain.ts` §`retracedRows`), and round a
+ * one-point turnaround the route gap and the straight gap are nearly equal,
+ * so {@link STREET_NAME_PASS_SLACK_METRES} alone drew the way out's last
+ * label just past the turn, under the way back's road, recorded higher. A
+ * drawn stretch within {@link RETRACE_OVERLAP_METRES} of the label's middle
+ * whose route distance there is further from the label's than that slack
+ * allows is another pass's road.
+ *
+ * ⚠️ **Only where that road is NEARER than the label's own** — #3374's
+ * review. Both passes are drawn where the route crosses itself, and where two
+ * passes between half a road and a road apart differ in height by more than
+ * `terrain.ts` §`RETRACE_HEIGHT_METRES` (a tight switchback's legs): there the
+ * label is on its own road, and the first form of this refused it for the
+ * other pass beside it. A drawn stretch of its own pass within half a road
+ * settles it at once, because within half a road two passes are one road
+ * (`terrain.ts` §`RETRACE_HEIGHT_METRES`) — which is also what keeps this
+ * cheap: it is read for every drawn route label on every frame.
+ */
+function underAnotherPass(
+  label: StreetNameLabel,
+  drawn: DrawnRoad,
+  gap: (from: number, to: number) => number,
+): boolean {
+  const { centre, retraced } = drawn;
+  const along = label.along as number;
+  const { x, z } = label;
+  // The nearest drawn stretch of each, as squares: no root until one is within reach.
+  let own = Number.POSITIVE_INFINITY;
+  let other = Number.POSITIVE_INFINITY;
+  for (let row = 0; row + 1 < centre.length; row += 1) {
+    // A stretch with either end not drawn has no road (`terrain.ts` §`withoutRetraced`).
+    if (retraced[row] === 1 || retraced[row + 1] === 1) continue;
+    const a = centre[row] as DrawnRoad['centre'][number];
+    const b = centre[row + 1] as DrawnRoad['centre'][number];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const span = dx * dx + dz * dz;
+    const raw = span > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / span : 0;
+    const share = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    const offX = a.x + dx * share - x;
+    const offZ = a.z + dz * share - z;
+    const across = offX * offX + offZ * offZ;
+    if (!(across < RETRACE_OVERLAP_METRES * RETRACE_OVERLAP_METRES)) continue;
+    const there = a.along + (b.along - a.along) * share;
+    if (gap(there, along) > Math.sqrt(across) + STREET_NAME_PASS_SLACK_METRES) {
+      if (across < other) other = across;
+    } else {
+      if (across <= OWN_ROAD_METRES * OWN_ROAD_METRES) return false;
+      if (across < own) own = across;
+    }
+  }
+  return other < own;
 }
 
 /** A street as the labels read it: its line in local metres and its mapped name, if any. */
@@ -725,8 +815,16 @@ export function streetNamesInView(
 ): StreetNamesInView {
   if (labels.length === 0) return NO_STREET_NAMES;
   const at = Math.floor(riderMetres / STREET_NAME_REFRESH_METRES);
+  const drawnRoad = route?.drawn;
+  const otherPass = (label: StreetNameLabel): boolean =>
+    label.along !== undefined &&
+    route !== undefined &&
+    drawnRoad !== undefined &&
+    underAnotherPass(label, drawnRoad, route.gap);
   const last = chosen.get(labels);
-  if (last?.at === at) return last.view;
+  // #3374: the road drawn changes pass as the camera's target rounds a turn,
+  // which may be between two choices: a name chosen before it is not kept under the other pass.
+  if (last?.at === at && !last.view.labels.some(otherPass)) return last.view;
   const near: { label: StreetNameLabel; gap: number }[] = [];
   for (const label of labels) {
     const gap = Math.hypot(label.x - rider.x, label.z - rider.z);
@@ -739,6 +837,8 @@ export function streetNamesInView(
     ) {
       continue;
     }
+    // …nor one under another pass's road, drawn there in its stead (#3374).
+    if (otherPass(label)) continue;
     near.push({ label, gap });
   }
   near.sort((a, b) => a.gap - b.gap || (a.label.key < b.label.key ? -1 : 1));
