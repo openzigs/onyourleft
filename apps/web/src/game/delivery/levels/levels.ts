@@ -58,25 +58,6 @@ export function levelOfRouteId(routeId: string): string | undefined {
   return LEVEL_ID_PATTERN.test(level) ? level : undefined;
 }
 
-/**
- * Whether a setup's chosen card is the level's — #2362: the card the address
- * or a press picked, else the first, which is the level; and a pick that no
- * card is, as the chooser then shows its first. One helper since #2395, for
- * the chooser's own lists (`StageChooser.tsx`) and the subtitle the shell
- * shows (`GameView.tsx` §`levelPicked`), so the two cannot drift apart.
- * `cards` is every other card the setup offers.
- */
-export function levelCardChosen(
-  level: string | undefined,
-  picked: string | undefined,
-  cards: readonly { readonly id: string }[],
-): boolean {
-  return (
-    level !== undefined &&
-    (picked === undefined || picked === level || !cards.some((card) => card.id === picked))
-  );
-}
-
 /** A checked file, as a ridable route keyed `level:<id>`, a loop or point to point, with no attempts. */
 export function levelRoute(file: LevelFile): RidableRoute {
   return {

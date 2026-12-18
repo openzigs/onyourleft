@@ -108,7 +108,7 @@ import {
 import { RIDE_SKY_CHOICES, type RideSkyChoice } from './ride-sky';
 import { MAXIMUM_BEARING_DEGREES, type WindChoice, type WindProblemField } from './wind-choice';
 import { levelHousesText } from './delivery/levels/catalogue';
-import { levelCardChosen } from './delivery/levels/levels';
+import { levelCardChosen } from './delivery/levels/level-card-chosen';
 import { DAYS_IN_WEEK, FEWEST_DELIVERY_HOUSES, type WeekProgress } from './delivery/round';
 import {
   LEVEL_WEATHER_CHOICES,

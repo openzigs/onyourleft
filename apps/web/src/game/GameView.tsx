@@ -345,8 +345,8 @@ import { readDeliveryProgress } from './delivery/delivery-progress';
 import { countCourses } from './delivery/courses';
 import type { LevelFile } from './delivery/levels/level-file';
 import { chosenSky, type LevelWeatherChoice } from './delivery/levels/level-weather';
+import { levelCardChosen } from './delivery/levels/level-card-chosen';
 import {
-  levelCardChosen,
   levelCorridor,
   levelOfRouteId,
   levelRoute,
