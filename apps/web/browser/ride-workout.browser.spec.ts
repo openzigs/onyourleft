@@ -298,6 +298,15 @@ const GRAPH_VIEWPORTS: readonly (Viewport & {
     riderClear: true,
     stacked: true,
   },
+  {
+    // A landscape near-square window keeps #2070's 8 rem plan and one line.
+    name: '#3227’s landscape near-square window — 1000×850',
+    width: 1000,
+    height: 850,
+    unstagedFails: false,
+    riderClear: true,
+    stacked: false,
+  },
 ];
 
 /** `tokens.ts`: `hudInk`, `hudInkMuted`, `hudBorder` — in BOTH page themes, like `HUD_SURFACE`. */
