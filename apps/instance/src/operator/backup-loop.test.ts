@@ -1001,20 +1001,21 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
    * a copy. It starts the copy it was given, and writes its pid beside it, so
    * the test can see it is gone once the run ends.
    */
-  const HUNG = [
-    process.execPath,
-    '-e',
-    "const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);",
-  ];
+  const HUNG_SCRIPT =
+    "const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);";
+  const HUNG = [process.execPath, '-e', HUNG_SCRIPT];
   /**
-   * A hung copier that ignores SIGTERM, SIGINT and SIGHUP (#4296), as a copy
-   * stuck in a handler of its own would: only SIGKILL ends it. It ignores them
-   * before it writes its pid, so the watchdog's kill always finds them ignored.
+   * A hung copier that ignores every signal it can (#4296), as a copy stuck in
+   * a handler of its own would: only SIGKILL (and SIGSTOP, which pauses and
+   * does not end) cannot be caught, so only SIGKILL ends it. The signals Node
+   * refuses a listener for are skipped. It ignores them before it writes its
+   * pid, so the watchdog's kill always finds them ignored.
    */
   const DEAF = [
     process.execPath,
     '-e',
-    "for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {}); const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);",
+    "for (const s of Object.keys(require('node:os').constants.signals)) { if (s === 'SIGKILL' || s === 'SIGSTOP') continue; try { process.on(s, () => {}); } catch {} } " +
+      HUNG_SCRIPT,
   ];
   /**
    * The watchdog's timer for the hung copier (#4280): it fires once the
