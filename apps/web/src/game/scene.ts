@@ -245,6 +245,7 @@ import {
 } from './streets';
 import {
   bridgeParts,
+  bridgePiers,
   bridgeSpans,
   MAXIMUM_BRIDGE_PARTS,
   onOpenWater,
@@ -1061,7 +1062,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           MAXIMUM_BRIDGE_PARTS - waterBridges.length,
         );
   const streamBridges = spanParts.length === 0 ? waterBridges : [...waterBridges, ...spanParts];
-  const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
+  // #4452: and a long deck's piers, after both: a pier takes only the boxes
+  // the decks, their ends and the parapets beside the road have left.
+  const piers = bridgePiers(
+    input.profile,
+    input.origin,
+    corridor,
+    ways,
+    MAXIMUM_BRIDGE_PARTS - streamBridges.length,
+  );
+  const stoneBridges = piers.length === 0 ? streamBridges : [...streamBridges, ...piers];
+  const crossings = crossingsInView(input, corridor, seed, riderDistance, stoneBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
   // side roads too, so the same mesh draws them and the scenery keeps off them.
   const nearbyFound: NearbyStreets =
@@ -1459,7 +1470,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #2661: and the mapped streets crossing over or under the route, with them.
     // #2974: and the channels beside the road laid on this frame's ground,
     // and the mapped pools round the camera.
-    water: water(input, corridor, ways, streamBridges, crossings, nearby, ground, camera, seed),
+    water: water(input, corridor, ways, stoneBridges, crossings, nearby, ground, camera, seed),
     lines,
   };
 }

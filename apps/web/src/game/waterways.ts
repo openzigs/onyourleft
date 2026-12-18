@@ -2619,9 +2619,6 @@ export function bridgeParts(
           if (block !== undefined) parts.push(block);
         }
       }
-      // #4452: and piers under a long deck, down into the bed. After the
-      // deck and its ends, so they are what a full belt leaves out first.
-      deckPiers(profile, origin, corridor, centre - halfSpan, centre + halfSpan, bottom, parts);
       if (parts.length >= MAXIMUM_BRIDGE_PARTS) {
         return parts.slice(0, MAXIMUM_BRIDGE_PARTS);
       }
@@ -2647,7 +2644,8 @@ export const PIER_SPACING_METRES = 24;
 /**
  * The most piers under one deck: **12**. The longest deck is 60 boxes and its
  * ends 12 ({@link BRIDGE_MAX_PIECES}), so the longest bridge is 84 of the
- * belt's {@link MAXIMUM_BRIDGE_PARTS}; a deck too long for twelve at
+ * belt's {@link MAXIMUM_BRIDGE_PARTS} where the belt has the room
+ * ({@link bridgePiers}); a deck too long for twelve at
  * {@link PIER_SPACING_METRES} has its bays longer instead.
  */
 export const PIER_MAX = 12;
@@ -2662,11 +2660,58 @@ export const PIER_LENGTH_METRES = 1.4;
  */
 export const PIER_WIDTH_METRES = ROAD_WIDTH_METRES - 1;
 
+/** No piers: a view with no long deck. */
+const NO_PIERS: readonly BridgePart[] = [];
+
+/**
+ * The piers under the long decks among `ways`' crossings in `corridor`'s
+ * view — #4452, in at most `room` boxes: {@link deckPiers}, a crossing at a
+ * time in {@link bridgeParts}' order.
+ *
+ * ⚠️ **Apart from {@link bridgeParts}, and added to the belt after it and
+ * after the mapped spans' parapets** (`scene.ts`). On the first head each
+ * bridge's piers followed its own deck, so in a full belt the first bridge's
+ * piers, which a rider on the deck never sees, took boxes from the second
+ * bridge's deck and from the parapets beside the road. A pier takes only what
+ * those leave.
+ */
+export function bridgePiers(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  ways: Waterways,
+  room: number,
+): readonly BridgePart[] {
+  if (!(room > 0)) return NO_PIERS;
+  let parts: BridgePart[] | undefined;
+  const first = corridor.centre[0] as CorridorPoint;
+  const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
+  for (const crossing of ways.crossings) {
+    const widen = crossingWiden(crossing);
+    const halfSpan = BRIDGE_HALF_SPAN_METRES + widen;
+    if (!(halfSpan * 2 > PIER_FREE_DECK_METRES)) continue;
+    for (const centre of occurrences(
+      profile,
+      crossing.distance,
+      first.along,
+      last.along,
+      widen,
+    ).slice(0, 1)) {
+      const bottom = crossing.waterElevation - STREAM_DEPTH_METRES - origin.elevation - 1;
+      parts ??= [];
+      deckPiers(profile, origin, corridor, centre - halfSpan, centre + halfSpan, bottom, parts);
+      if (parts.length >= room) return parts.slice(0, room);
+    }
+  }
+  return parts ?? NO_PIERS;
+}
+
 /**
  * A long deck's piers from odometer `from` to `to`, pushed onto `parts` —
  * #4452: none under a deck of {@link PIER_FREE_DECK_METRES} or less, else one
  * at the end of each equal bay but the last, a box a pier, in the bridge's
  * own stone ({@link BridgePart.finish} absent), so the belt's one draw call.
+ * {@link bridgePiers} is what calls it.
  *
  * - **Under the slab, not under the road.** A slab is straight between its
  *   piece's two ends (`deckPieces`), and on a bend the road bows off it; a
@@ -2756,8 +2801,9 @@ export function bridgeSpans(
  * six pieces of {@link BRIDGE_PIECE_METRES}; a mapped river's is longer, and
  * past twelve pieces each piece is longer instead, so the longest bridge is
  * 60 boxes of the belt's {@link MAXIMUM_BRIDGE_PARTS}, and its abutments and
- * approaches (12 more), its piers (up to {@link PIER_MAX} more, #4452), the
- * rest of a mapped span's parapets and a side street's deck beside it still fit. A piece is then a straight chord of up
+ * approaches (12 more), the rest of a mapped span's parapets, its piers (up
+ * to {@link PIER_MAX}, #4452, {@link bridgePiers}) and a side street's deck
+ * beside it still fit. A piece is then a straight chord of up
  * to 25 m of a 300 m river's bridge: on a bridge that bends, its parapet
  * stands a few decimetres off the carriageway's edge at the chord's middle.
  */

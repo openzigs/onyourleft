@@ -34,6 +34,7 @@ import {
   STREAM_DEPTH_METRES,
   STREAM_HALF_WIDTH_METRES,
   bridgeParts,
+  bridgePiers,
   type BridgePart,
   type Waterways,
 } from './waterways';
@@ -59,12 +60,14 @@ function crossingOf(profile: RouteProfile, distance: number, deck: number): Wate
 
 function partsOf(profile: RouteProfile, distance: number, deck: number): readonly BridgePart[] {
   const origin = corridorOrigin(profile);
-  return bridgeParts(
-    profile,
-    origin,
-    roadCorridor(profile, origin, distance),
-    crossingOf(profile, distance, deck),
-  );
+  const corridor = roadCorridor(profile, origin, distance);
+  const ways = crossingOf(profile, distance, deck);
+  // As `scene.ts` lays the belt: the deck and its ends, then the piers in what is left.
+  const deckAndEnds = bridgeParts(profile, origin, corridor, ways);
+  return [
+    ...deckAndEnds,
+    ...bridgePiers(profile, origin, corridor, ways, MAXIMUM_BRIDGE_PARTS - deckAndEnds.length),
+  ];
 }
 
 const piersOf = (parts: readonly BridgePart[]): BridgePart[] =>
@@ -188,21 +191,32 @@ describe('a long mapped deck stands on piers — #4452', () => {
     }
   });
 
-  it('adds its piers after the deck and its ends, so a full belt leaves them out first', () => {
+  it('takes no box from a second long bridge’s deck: piers are apart from the decks, in the room given', () => {
     // Two long bridges in one view are more boxes than the belt has.
     const origin = corridorOrigin(LEVEL);
-    const near = crossingOf(LEVEL, 1_500, 274).crossings;
-    const far = crossingOf(LEVEL, 1_800, 274).crossings;
-    const parts = bridgeParts(LEVEL, origin, roadCorridor(LEVEL, origin, 1_500), {
-      crossings: [...near, ...far],
+    const corridor = roadCorridor(LEVEL, origin, 1_500);
+    const ways = {
+      crossings: [
+        ...crossingOf(LEVEL, 1_500, 274).crossings,
+        ...crossingOf(LEVEL, 1_800, 274).crossings,
+      ],
       lakes: [],
-    });
-    expect(parts).toHaveLength(MAXIMUM_BRIDGE_PARTS);
-    // The nearer bridge whole: its deck, its ends and its ten piers.
-    expect(piersOf(parts.slice(0, 82))).toHaveLength(10);
-    expect(piersOf(parts.slice(0, 72))).toStrictEqual([]);
-    // And of the further one the deck first: no pier of it fits.
-    expect(piersOf(parts.slice(82))).toStrictEqual([]);
+    };
+    const decks = bridgeParts(LEVEL, origin, corridor, ways);
+    // As before #4452: the first bridge's 72 boxes, and 56 of the second's.
+    expect(decks).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    expect(piersOf(decks)).toStrictEqual([]);
+    expect(slabsOf(decks)).toHaveLength(12 + 11);
+    // And no pier where the belt is full, the first few where it has a few
+    // boxes, and both bridges' where it has them all.
+    expect(bridgePiers(LEVEL, origin, corridor, ways, 0)).toStrictEqual([]);
+    expect(bridgePiers(LEVEL, origin, corridor, ways, -3)).toStrictEqual([]);
+    const some = bridgePiers(LEVEL, origin, corridor, ways, 13);
+    expect(some).toHaveLength(13);
+    expect(piersOf(some)).toHaveLength(13);
+    const every = bridgePiers(LEVEL, origin, corridor, ways, MAXIMUM_BRIDGE_PARTS);
+    expect(every).toHaveLength(20);
+    expect(every.slice(0, 13)).toStrictEqual(some);
   });
 
   for (const [name, profile, at] of [

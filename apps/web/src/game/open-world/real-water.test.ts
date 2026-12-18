@@ -1075,6 +1075,13 @@ describe('the budgets hold on a long bridge — #3105', () => {
       }
     }
     expect(seen.bridges.length).toBeLessThanOrEqual(MAXIMUM_BRIDGE_PARTS);
+    // After the deck and its ends (72 boxes) AND the mapped span's parapets
+    // beside the road: a pier takes only the boxes those leave.
+    const drawn = stone(seen.bridges);
+    const at = drawn.map((part, index) => (part.width === PIER_WIDTH_METRES ? index : -1));
+    const firstPier = at.find((index) => index >= 0) ?? -1;
+    expect(firstPier).toBeGreaterThan(72);
+    expect(piers(drawn.slice(firstPier, firstPier + found.length))).toHaveLength(found.length);
     // The 60 m river's deck is 76 m: two piers, a third of the way along each.
     expect(piers(see(world, 200).bridges)).toHaveLength(2);
     // A route ride crosses the same river at a stream's width: its 24 m bridge has none.
