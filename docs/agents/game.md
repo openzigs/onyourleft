@@ -2251,6 +2251,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
                         its water lines' alone, as before.
+                        Since #4452 a deck longer than
+                        `PIER_FREE_DECK_METRES` (40 m) stands on piers
+                        (`deckPiers`): one at the end of each equal bay of
+                        about `PIER_SPACING_METRES`, at most `PIER_MAX`,
+                        plumb under the slab's own straight piece, its top
+                        inside the slab and its foot in the bed. Boxes of
+                        the belt's stone, added after the deck and its
+                        ends, so the longest bridge is 84 of the belt's 128.
                         Since PR #4428 a parapet and its coping run on to
                         meet the next piece's round the OUTSIDE of a bend
                         (`deckPieces`, `joinReach`): square-ended boxes
