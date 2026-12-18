@@ -40,7 +40,14 @@ import {
   startObstacles,
   type Obstacle,
 } from './obstacles';
-import { LANE_CHANGE_SECONDS, LANE_OFFSETS_METRES, steerToward } from './steer';
+import {
+  LANE_CHANGE_SECONDS,
+  LANE_OFFSETS_METRES,
+  startSteer,
+  steerToLane,
+  steerToward,
+  stepSteer,
+} from './steer';
 import { CRASH_SECONDS } from './crash-look';
 import {
   CRASH_OFFSET_BOUND_METRES,
@@ -755,10 +762,12 @@ describe('a crash into a parked car is drawn as one — #2362, the owner’s rul
     // re-entered the car's own width, so its clearance had to be under that
     // step. #2396 holds by the car's width plus the clearance, so a gap wider
     // than one step holds steady rather than drifting out and snapping back.
-    const step =
-      (((LANE_OFFSETS_METRES[1] as number) - (LANE_OFFSETS_METRES[0] as number)) /
-        LANE_CHANGE_SECONDS) *
-      DELIVERY_TICK_SECONDS;
+    // #2395: a tick's step measured off `stepSteer` itself, from one lane toward the next.
+    const from = LANE_OFFSETS_METRES[1] as number;
+    const step = Math.abs(
+      stepSteer(steerToLane(startSteer(from), 0), DELIVERY_TICK_SECONDS).offset - from,
+    );
+    expect(step).toBeGreaterThan(0);
     expect(PARKED_CAR_CLEARANCE_METRES).toBeGreaterThan(step);
     const moved =
       parkedCarStands('right') -

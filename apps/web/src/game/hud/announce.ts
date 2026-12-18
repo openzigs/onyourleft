@@ -267,12 +267,20 @@
  * "owed" rule of #647 — `hud/delivery-announce.ts` holds it, one sentence per
  * kind at most, so what is owed never grows into a queue. ⚠️ **Not in
  * {@link ALWAYS_SPOKEN}**, none of the four: they follow the rider's
- * announcement setting, said only when announcements are on. ⚠️ **The
- * obstacle ahead IS in it** (#2362): the owner's ruling of 2026-11-08 on PR
- * #2378 says a hazard is always said, whatever the setting, because ADR 0065
- * D-10.9 allows no warning carried by sight alone. That is the
+ * announcement setting, said only when announcements are on. That is the
  * owner's ruling of 2026-10-28 on #1812 ("Only when announcements on"), which
  * reversed this PR's first cut. It decides nothing about #1316's `lap-ended`.
+ * ⚠️ **The obstacle ahead IS in it** (#2362): the owner's ruling of 2026-11-08
+ * on PR #2378 says a hazard is always said, whatever the setting, because ADR
+ * 0065 D-10.9 allows no warning carried by sight alone. ⚠️ **So with
+ * announcements off, a hazard sentence can hold the one window ahead of
+ * "Control lost"** (#2395): a safety sentence higher in {@link PRIORITY} still
+ * takes the slot from a hazard sentence that is waiting for it, because a
+ * waiting event gives way to any higher one, but a hazard sentence already
+ * said is not taken back, so "Control lost" can be up to
+ * {@link ANNOUNCE_WINDOW_SECONDS} late behind it. The same holds for the house
+ * to skip (#2365). Taking the window from a sentence already said would be
+ * two sentences at once, which is what #396 exists to prevent.
  *
  * ⚠️ **Rank 5h is #1904's**: a solo lap race (ADR 0060) — its finish, a hit
  * taken, a lap done, an item gained and a change of place, ranked in that
@@ -472,7 +480,7 @@ export const PRIORITY: readonly AnnouncementKind[] = [
 
 /**
  * The kinds said whether or not the rider turned announcements on — #445.
- * @see the module note §"Three kinds are spoken with announcements OFF"
+ * @see the module note §"Seven kinds are spoken with announcements OFF"
  */
 export const ALWAYS_SPOKEN: readonly AnnouncementKind[] = [
   'trainer-lost',

@@ -346,6 +346,7 @@ import { countCourses } from './delivery/courses';
 import type { LevelFile } from './delivery/levels/level-file';
 import { chosenSky, type LevelWeatherChoice } from './delivery/levels/level-weather';
 import {
+  levelCardChosen,
   levelCorridor,
   levelOfRouteId,
   levelRoute,
@@ -3358,8 +3359,26 @@ function GameScreen({
     | { readonly file: LevelFile; readonly route: RidableRoute; readonly corridor: WorldCorridor }
     | undefined
   >(undefined);
-  /** The address's route as the screen opened, which names the level to read. */
-  const openedOn = useRef(picked);
+  /**
+   * The address's route as the screen opened, which names the level to read —
+   * and since #2395 as the address last named it while choosing: a `route=`
+   * changed on the open screen (a hash change, no reload) re-reads the level
+   * and re-picks its card, as a link from the picker does.
+   */
+  const [openedOn, setOpenedOn] = useState(picked);
+  useEffect(() => {
+    if (phase !== 'choosing') return;
+    const onAddress = (): void => {
+      const named = gameRouteFromHash(globalThis.location.hash);
+      if (named === undefined) return;
+      setOpenedOn(named);
+      setPicked(named);
+    };
+    globalThis.addEventListener('hashchange', onAddress);
+    return () => {
+      globalThis.removeEventListener('hashchange', onAddress);
+    };
+  }, [phase]);
   /** #1546: what the ground is in {@link worldCorridorRef}, built once from it at the press. */
   const landClassRef = useRef<LandClassMask | undefined>(undefined);
   /** #1549: the buildings planned from {@link worldCorridorRef}'s footprints, once, at the press. */
@@ -3393,7 +3412,7 @@ function GameScreen({
     );
     // #2362: the level the Delivery picker opened this on, read with the
     // routes for the same reason, so its card is there when the chooser is.
-    const levelId = openedOn.current === undefined ? undefined : levelOfRouteId(openedOn.current);
+    const levelId = openedOn === undefined ? undefined : levelOfRouteId(openedOn);
     // #2363, ADR 0065 D-9.1: a level still locked on this device is not read,
     // so an address typed by hand rides no round the picker would not offer.
     const levelRead = (
@@ -3430,7 +3449,7 @@ function GameScreen({
     return () => {
       cancelled = true;
     };
-  }, [port]);
+  }, [port, openedOn]);
 
   // #2896: the open-world session, opened on the start the picker handed
   // over and stopped when this screen goes. Its first view becomes a card,
@@ -4967,12 +4986,12 @@ function GameScreen({
   // the card the address or a press picked, else the first, which is the level.
   const levelPicked =
     phase === 'choosing' &&
-    level !== undefined &&
-    (picked === undefined ||
-      picked === level.route.id ||
-      ![...openWorldRoutes, ...(routes ?? []), ...presetRoutes, ...circuits].some(
-        (route) => route.id === picked,
-      ));
+    levelCardChosen(level?.route.id, picked, [
+      ...openWorldRoutes,
+      ...(routes ?? []),
+      ...presetRoutes,
+      ...circuits,
+    ]);
   const onLevelChosen = props.onLevelChosen;
   useEffect(() => {
     if (onLevelChosen === undefined) return;
@@ -7050,6 +7069,9 @@ function GameScreen({
     setEndAsk(undefined);
     setEndAtFinish(false);
     // #2392's review: a ride ended while its town loaded has no round waiting.
+    // ⚠️ No test can see this line (#2395): the HUD's notice is its one reader,
+    // and it goes with the ride; the next press sets it afresh. A reader that
+    // outlives the ride needs a test that deletes this line and goes red.
     setTownLoading(false);
     setPhase('choosing');
     setChosen(undefined);
