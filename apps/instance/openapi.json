@@ -6004,7 +6004,7 @@
     "/v1/auth/session": {
       "post": {
         "operationId": "createSession",
-        "summary": "Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.",
+        "summary": "Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. With `renew: true` (#4514: a device renewing a sign-in it held) such a key registers nobody and is `unauthenticated`. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.",
         "x-oyl-sealed": "only",
         "requestBody": {
           "required": true,
@@ -6051,6 +6051,9 @@
                   },
                   "healthDataConsentVersion": {
                     "type": "string"
+                  },
+                  "renew": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -6120,7 +6123,7 @@
             "$ref": "#/components/responses/validation_failed"
           },
           "401": {
-            "description": "One of `wrong_purpose`, `wrong_instance`, `challenge_unknown`, `challenge_used`, `challenge_expired`, `bad_signature`, `key_revoked`, `code_unknown`, `code_used`, `code_expired`, in the one error shape.",
+            "description": "One of `unauthenticated`, `wrong_purpose`, `wrong_instance`, `challenge_unknown`, `challenge_used`, `challenge_expired`, `bad_signature`, `key_revoked`, `code_unknown`, `code_used`, `code_expired`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {

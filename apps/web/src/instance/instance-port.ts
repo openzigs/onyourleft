@@ -114,6 +114,7 @@ import {
   readInstanceAccount,
   recoverThisDevice,
   refuseUnconfirmedPin,
+  renewSession,
   signInToInstance,
   writeInstanceAccount,
   type InstanceAccount,
@@ -129,7 +130,9 @@ import {
 
 /**
  * Where this device keeps its session token for the instance it is connected
- * to — as `{ origin, token }`, never the token alone.
+ * to — as `{ origin, token, expiresAt }`, never the token alone. `expiresAt`
+ * is when the instance said the session ends (#4514), Unix seconds on its
+ * clock; a sign-in kept by a build before it has none.
  *
  * ⚠️ **The token carries the origin that issued it** (#892's review). The
  * address and the token are two writes — `sign-in.ts` writes the account, then
@@ -154,6 +157,45 @@ function sessionTokenFor(storage: InstanceStorage, origin: string): string | und
   return record.origin === origin && typeof record.token === 'string' && record.token !== ''
     ? record.token
     : undefined;
+}
+
+/** When the session this device holds for `origin` as `token` ends, or `undefined` (#4514). */
+function sessionExpiryFor(
+  storage: InstanceStorage,
+  origin: string,
+  token: string,
+): number | undefined {
+  try {
+    const record = JSON.parse(storage.getItem(INSTANCE_SESSION_STORAGE_KEY) ?? 'null') as Record<
+      string,
+      unknown
+    > | null;
+    const expiresAt = record?.expiresAt;
+    return record?.origin === origin &&
+      record.token === token &&
+      typeof expiresAt === 'number' &&
+      Number.isSafeInteger(expiresAt)
+      ? expiresAt
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keep the session a sign-in answered for `origin`: its token, and when it ends (#4514). */
+function keepSession(
+  storage: InstanceStorage,
+  origin: string,
+  session: { readonly sessionToken: string; readonly expiresAt?: number },
+): void {
+  storage.setItem(
+    INSTANCE_SESSION_STORAGE_KEY,
+    JSON.stringify({
+      origin,
+      token: session.sessionToken,
+      ...(session.expiresAt === undefined ? {} : { expiresAt: session.expiresAt }),
+    }),
+  );
 }
 
 /** One of this athlete's device keys on the instance (#773). */
@@ -1462,6 +1504,150 @@ function hybridSealingFor(
 }
 
 /**
+ * Each renewal of a lapsed sign-in (#4514), by the origin and the token it
+ * replaces — module-wide, so every port's calls that find the same token
+ * lapsed at once share ONE sign-in. A renewal the instance REFUSED stays here,
+ * answering `undefined`: that token is never renewed again in this tab, so a
+ * revoked key, a deleted account or a suspended one costs one sign-in, not one
+ * per call. One that worked, or that met no answer, is dropped.
+ */
+const renewals = new Map<string, Promise<string | undefined>>();
+
+/** Refusals that may pass (#4514): not remembered, so the next call renews again. */
+const PASSING_REFUSALS: ReadonlySet<string> = new Set(['rate_limited', 'unavailable', 'unknown']);
+
+/**
+ * The token to use in place of `lapsed`, this device's sign-in at `origin`
+ * (#4514), or `undefined` when there is none: signed in again with this
+ * device's key ({@link renewSession}) — the challenge in plaintext, as Connect
+ * sends it, and the sign-in sealed through `sealed`, sessionless — and kept.
+ * A token another call already renewed is answered with nothing sent. Throws
+ * when the instance did not answer, as a call does.
+ */
+async function renewedToken(
+  dependencies: SealingDependencies,
+  origin: string,
+  lapsed: string,
+  sealed: SealedInstance,
+): Promise<string | undefined> {
+  const { storage } = dependencies;
+  const holds = () =>
+    readInstanceAccount(storage)?.origin === origin ? sessionTokenFor(storage, origin) : undefined;
+  const held = holds();
+  // Disconnected meanwhile: nothing to renew. Renewed meanwhile: that one.
+  if (held === undefined || held !== lapsed) return held;
+  const key = `${origin} ${lapsed}`;
+  const known = renewals.get(key);
+  if (known !== undefined) return known;
+  const renewal = (async () => {
+    try {
+      const renewed = await renewSession({
+        origin,
+        transport: {
+          post: async (path, body) =>
+            instanceHttp(origin, dependencies.send).call('POST', path, { body }),
+        },
+        sealed: sealedTransport(sealed),
+        storage,
+        signingKey: dependencies.signingKey,
+        ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+      });
+      renewals.delete(key);
+      // Kept only in place of the token it renews: a disconnect, or a new
+      // sign-in, while it was under way wins, and its token is not used.
+      if (holds() !== lapsed) return undefined;
+      keepSession(storage, origin, renewed);
+      return renewed.sessionToken;
+    } catch (error) {
+      if (error instanceof InstanceSignInError && !PASSING_REFUSALS.has(error.code)) {
+        return undefined;
+      }
+      renewals.delete(key);
+      throw error;
+    }
+  })();
+  renewals.set(key, renewal);
+  return renewal;
+}
+
+/** Whether an answer is the instance refusing the session: `unauthenticated` (#4514). */
+function refusesSession(answer: { readonly status: number; readonly body: unknown }): boolean {
+  return (
+    answer.status === 401 &&
+    (answer.body as { error?: { code?: unknown } } | null)?.error?.code === 'unauthenticated'
+  );
+}
+
+/**
+ * `sealed`, for the sign-in `token` at `origin`, renewed when it lapses
+ * (#4514). A session lasts 30 days on the instance, and the device renews it
+ * with its own key — the same challenge and statement as Connect, with no
+ * rider action — when a call made with `token`:
+ *
+ * - **is refused `unauthenticated`**: renewed, and the call sent ONCE more
+ *   with the new token. This is the one rule that needs no clock: it renews a
+ *   sign-in kept by a build that kept no expiry, and one the instance ended
+ *   early, and costs nothing while the session is good.
+ * - **would go with a token whose kept expiry has passed**, by the instance's
+ *   clock as this device knows it (D-9's offset): renewed first, so a token
+ *   the device knows is dead is not sent across the edge again.
+ *
+ * At most one renewal a call either way, and a refused renewal is remembered
+ * ({@link renewals}): the call then answers the instance's refusal, as before,
+ * and the Instance screen says the instance no longer accepts this device's
+ * sign-in. Signing out (`DELETE /v1/auth/session`) is never renewed: a lapsed
+ * session has ended already. A call made with no token, or another, is
+ * `sealed`'s own.
+ */
+function renewing(
+  dependencies: SealingDependencies,
+  kit: SealingKit,
+  origin: string,
+  token: string,
+  sealed: SealedInstance,
+): SealedInstance {
+  async function withSession<T>(
+    send: (token: string) => Promise<T>,
+    lapsed: (answer: T) => boolean,
+  ): Promise<T> {
+    const expiry = sessionExpiryFor(dependencies.storage, origin, token);
+    const ended =
+      expiry !== undefined &&
+      Math.floor(kit.crypto.now() / 1000) + kit.clock.offsetSeconds(origin) >= expiry;
+    const first = ended ? await renewedToken(dependencies, origin, token, sealed) : undefined;
+    const answer = await send(first ?? token);
+    if (ended || !lapsed(answer)) return answer;
+    const renewed = await renewedToken(dependencies, origin, token, sealed);
+    return renewed === undefined ? answer : send(renewed);
+  }
+  return {
+    origin: sealed.origin,
+    call: (method, path, options = {}) =>
+      options.token !== token || (method === 'DELETE' && path === '/v1/auth/session')
+        ? sealed.call(method, path, options)
+        : withSession(
+            (each) => sealed.call(method, path, { ...options, token: each }),
+            refusesSession,
+          ),
+    bytes: (path, options = {}) =>
+      options.token !== token
+        ? sealed.bytes(path, options)
+        : withSession(
+            (each) => sealed.bytes(path, { ...options, token: each }),
+            (answer) => answer.status === 401,
+          ),
+    stream: (path, options) =>
+      options.token !== token
+        ? sealed.stream(path, options)
+        : withSession(
+            (each) => sealed.stream(path, { ...options, token: each }),
+            (result) => result.refused !== undefined && refusesSession(result.refused),
+          ),
+    probeNow: () => sealed.probeNow(),
+  };
+}
+
+/**
  * The instance this device is signed in to, as SEALED calls (#1192, ADR 0047
  * D-7, D-8, D-11): every phase-1 route goes through this and nothing else.
  * Closed — with the sentence to show — for a copy of the app loaded from a
@@ -1488,29 +1674,36 @@ async function sealedSessionOf(
   }
   return {
     kind: 'open',
-    sealed: sealedInstance(
+    // #4514: a lapsed sign-in is renewed with this device's key.
+    sealed: renewing(
+      dependencies,
+      kit,
       account.origin,
-      {
-        instanceKey: judged.instanceKey,
-        signingKey: await dependencies.signingKey(),
-        primitives: dependencies.primitives ?? webCryptoHpkePrimitives,
-        sha256: kit.crypto.sha256,
-        clock: kit.clock,
-        ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-        hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
-        // #2776: the instance refused the kept key — read the keys again, as this sign-in.
-        refreshKey: async (used) => {
-          const now = readInstanceAccount(dependencies.storage);
-          const signedIn = heldInstanceSession(dependencies.storage, dependencies.send);
-          if (now?.origin !== account.origin || now.pin === undefined || signedIn === undefined) {
-            return undefined;
-          }
-          // A new card awaited meanwhile is judged as one: no key, nothing sent (D-14 Q8).
-          return (await trustedKeyFor(dependencies, kit, now, now.pin, signedIn.token, used))
-            .instanceKey;
+      held.token,
+      sealedInstance(
+        account.origin,
+        {
+          instanceKey: judged.instanceKey,
+          signingKey: await dependencies.signingKey(),
+          primitives: dependencies.primitives ?? webCryptoHpkePrimitives,
+          sha256: kit.crypto.sha256,
+          clock: kit.clock,
+          ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+          hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
+          // #2776: the instance refused the kept key — read the keys again, as this sign-in.
+          refreshKey: async (used) => {
+            const now = readInstanceAccount(dependencies.storage);
+            const signedIn = heldInstanceSession(dependencies.storage, dependencies.send);
+            if (now?.origin !== account.origin || now.pin === undefined || signedIn === undefined) {
+              return undefined;
+            }
+            // A new card awaited meanwhile is judged as one: no key, nothing sent (D-14 Q8).
+            return (await trustedKeyFor(dependencies, kit, now, now.pin, signedIn.token, used))
+              .instanceKey;
+          },
         },
-      },
-      dependencies.send,
+        dependencies.send,
+      ),
     ),
     token: held.token,
     account,
@@ -1898,10 +2091,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       );
       // #3913: what was learnt before the pin was kept is kept with it now.
       keepLearnt(kit, storage);
-      storage.setItem(
-        INSTANCE_SESSION_STORAGE_KEY,
-        JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
-      );
+      keepSession(storage, decision.origin, signedIn);
       return {
         kind: 'connected',
         ...(signedIn.recoveryCodes === undefined ? {} : { recoveryCodes: signedIn.recoveryCodes }),
@@ -2106,10 +2296,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         );
         // #3913: what was learnt before the pin was kept is kept with it now.
         keepLearnt(kit, storage);
-        storage.setItem(
-          INSTANCE_SESSION_STORAGE_KEY,
-          JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
-        );
+        keepSession(storage, decision.origin, signedIn);
         return { kind: 'connected' };
       } catch (error) {
         return { kind: 'refused', text: refusalFor(error) };
@@ -2146,10 +2333,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           };
         }
         const { signedIn } = recovered;
-        storage.setItem(
-          INSTANCE_SESSION_STORAGE_KEY,
-          JSON.stringify({ origin, token: signedIn.sessionToken }),
-        );
+        keepSession(storage, origin, signedIn);
         return {
           kind: 'connected',
           ...(signedIn.recoveryCodes === undefined
