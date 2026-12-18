@@ -8012,14 +8012,22 @@ select.oyl-input {
   justify-items: start;
 }
 
-.oyl-workout-goals__fields {
+/*
+ * #3671: the same grid and the same label-over-box cell are `.oyl-form-grid`
+ * and `.oyl-form-grid__field`, so the workout builder's fields line up as the
+ * goals' do rather than in a third pattern. Columns as wide as the pane has
+ * room for, one on a phone and at twice the text size, by `minmax` alone.
+ */
+.oyl-workout-goals__fields,
+.oyl-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
   gap: var(--oyl-space-md);
   width: 100%;
 }
 
-.oyl-workout-goals__field {
+.oyl-workout-goals__field,
+.oyl-form-grid__field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--oyl-space-xs);
@@ -8027,12 +8035,163 @@ select.oyl-input {
   justify-items: start;
 }
 
-.oyl-workout-goals__field--wide {
+.oyl-workout-goals__field--wide,
+.oyl-form-grid__field--wide {
   grid-column: 1 / -1;
 }
 
 .oyl-workout-goals__field > .oyl-field-hint {
   margin: 0;
+}
+
+/*
+ * THE WORKOUT BUILDER (#3671) — `views/WorkoutsView.tsx`. A label is the
+ * app's field label, over its box; every box and select in the builder is the
+ * steppers' 44 px tall, so a row of fields has one height. A box the cell's
+ * width (`.oyl-input--block`) where it holds words, the stepper's own where
+ * it holds a number.
+ */
+.oyl-form-grid__field > label {
+  color: var(--oyl-color-ink);
+  font-weight: 600;
+}
+
+.oyl-form-grid .oyl-input,
+.oyl-builder-save .oyl-input {
+  block-size: 2.75rem;
+  padding-block: 0;
+}
+
+.oyl-form-grid {
+  /* 10rem, not the goals' 13rem: at 1280×800 the builder's column is 376 px
+     beside the import, which holds one 13rem column and two of 10rem. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  margin-block: var(--oyl-space-md);
+}
+
+/* One column on a phone, whatever the column's width. */
+@media (max-width: 30rem) {
+  .oyl-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A label that wraps to two lines keeps its box on the row's line: each cell
+   is as tall as its row, and its label and box sit at the cell's foot. */
+.oyl-form-grid__field {
+  align-content: end;
+}
+
+/* The name over its box, and *Save workout* on the box's row: wrapping under
+   it on a phone and at twice the text size. */
+.oyl-builder-save {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-builder-save__name {
+  flex: 1 1 13rem;
+  min-inline-size: 0;
+}
+
+/* "This workout" and "45 min · 3 blocks" on one line, the count at its end. */
+.oyl-builder-head {
+  align-items: baseline;
+  margin-block-start: var(--oyl-space-md);
+  column-gap: var(--oyl-space-md);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.oyl-builder-head > p {
+  margin: 0;
+}
+
+/*
+ * The profile's frame: always there, so the first block fills it rather than
+ * inserting it. The zone key and, before the first block, the sentence that
+ * says to add one take the same one-line slot under the drawing.
+ */
+.oyl-builder-profile {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-builder-profile .oyl-zone-key,
+.oyl-builder-profile__empty {
+  align-items: center;
+  margin: var(--oyl-space-sm) 0 0;
+  min-block-size: 2rem;
+}
+
+.oyl-builder-profile__empty {
+  display: flex;
+}
+
+/*
+ * The blocks as rows: number, kind, the block in words, and *Remove* at the
+ * row's end. The space keeps one row's height while the list is empty, so the
+ * first *Add block* moves nothing under the finger that pressed it.
+ */
+.oyl-builder-blocks {
+  --oyl-builder-row: calc(2.75rem + 2 * var(--oyl-space-xs) + 1px);
+
+  margin-block: var(--oyl-space-sm) var(--oyl-space-md);
+  min-block-size: var(--oyl-builder-row);
+}
+
+/* One set of columns for every row (`subgrid`), so a kind and its words
+   line up down the list whatever each row's kind is. */
+.oyl-builder-blocks__list {
+  column-gap: var(--oyl-space-sm);
+  display: grid;
+  grid-template-columns: 2ch auto minmax(0, 1fr) auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.oyl-builder-blocks__row {
+  align-items: center;
+  border-block-end: 1px solid var(--oyl-color-border);
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-block-size: var(--oyl-builder-row);
+  padding-block: var(--oyl-space-xs);
+}
+
+/* *Remove* at its 44 px target with no padding above and below, so a row is
+   exactly the height its space keeps while the list is empty. */
+.oyl-builder-blocks__row > .oyl-button {
+  padding-block: 0;
+}
+
+.oyl-builder-blocks__number {
+  color: var(--oyl-color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oyl-builder-blocks__kind {
+  font-weight: 600;
+}
+
+/* On a phone the words take the row under the number and kind, and *Remove*
+   keeps its end. */
+@media (max-width: 30rem) {
+  .oyl-builder-blocks__list {
+    grid-template-columns: 2ch minmax(0, 1fr) auto;
+  }
+
+  .oyl-builder-blocks__text {
+    grid-column: 2 / 3;
+    grid-row: 2;
+  }
 }
 
 .oyl-workout-goals__actions {

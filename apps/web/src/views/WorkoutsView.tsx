@@ -56,6 +56,7 @@ import {
   blockTableRow,
   blockText,
   durationReadings,
+  durationText,
   hardestFact,
   workoutRow,
   type WorkoutRow,
@@ -220,6 +221,50 @@ const WorkoutBlockChart = memo(function WorkoutBlockChart({
 });
 
 /**
+ * The builder's profile — #3671: ALWAYS drawn, in a frame of its own under
+ * "This workout", so the picture is there before the first block and adding
+ * one never inserts it above the form. Empty, it is the frame with its rules
+ * and axis, and the sentence that says to add a block sits inside it where
+ * the zone key will be. The same element holds the drawing once there is one.
+ */
+const BuilderProfile = memo(function BuilderProfile({
+  blocks,
+}: {
+  readonly blocks: Workout['blocks'];
+}): JSX.Element {
+  const timeline = useMemo((): WorkoutTimeline | undefined => {
+    if (blocks.length === 0) return undefined;
+    try {
+      return expandWorkout({ name: '', blocks });
+    } catch {
+      return undefined;
+    }
+  }, [blocks]);
+  return (
+    <div className="oyl-builder-profile" data-oyl-builder-profile="">
+      <ProfileChart segments={timeline?.segments ?? []} />
+      {blocks.length === 0 ? (
+        <p className="oyl-builder-profile__empty">No blocks yet. Add one below.</p>
+      ) : null}
+    </div>
+  );
+});
+
+/**
+ * "45 min · 3 blocks", beside "This workout" — #3671. The length is the
+ * domain's own words; a set of blocks that cannot be expanded says its count.
+ */
+function builderSummary(blocks: Workout['blocks']): string | undefined {
+  if (blocks.length === 0) return undefined;
+  const count = `${String(blocks.length)} ${blocks.length === 1 ? 'block' : 'blocks'}`;
+  try {
+    return `${durationText(expandWorkout({ name: '', blocks }).totalSeconds)} · ${count}`;
+  } catch {
+    return count;
+  }
+}
+
+/**
  * A saved workout's blocks as a table — #3666: one row per block as the rider
  * wrote it (`library.ts` §`blockTableRow`), so an intervals block is one row.
  * It is the profile's complete text alternative: every block, its length,
@@ -306,6 +351,8 @@ export function WorkoutsView({
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<BlockDraft>(EMPTY_DRAFT);
   const [blocks, setBlocks] = useState<readonly WorkoutBlock[]>([]);
+  // #3671: "45 min · 3 blocks" beside "This workout", once per change of the blocks.
+  const summary = useMemo(() => builderSummary(blocks), [blocks]);
   /*
    * ⚠️ In state rather than read off the form, since #670's second review: a
    * chosen workout takes the builder's place in the detail pane, so the name
@@ -826,10 +873,16 @@ export function WorkoutsView({
             fifth block would have spent (`controls-first.browser.spec.ts`
             §"#1050, #1087"). A rider names and saves what the list below holds.
           */}
-              <form aria-label="Save this workout" onSubmit={(event) => void onSave(event)}>
-                <p>
+              {/* #3671: the label over its box, and *Save workout* on the box's row. */}
+              <form
+                aria-label="Save this workout"
+                className="oyl-builder-save"
+                onSubmit={(event) => void onSave(event)}
+              >
+                <div className="oyl-form-grid__field oyl-builder-save__name">
                   <label htmlFor="workout-name">Name</label>
                   <input
+                    className="oyl-input oyl-input--block"
                     id="workout-name"
                     name="name"
                     type="text"
@@ -838,7 +891,7 @@ export function WorkoutsView({
                       setName(event.target.value);
                     }}
                   />
-                </p>
+                </div>
                 <Button type="submit">Save workout</Button>
               </form>
 
@@ -861,34 +914,49 @@ export function WorkoutsView({
                 </StatusMessage>
               )}
 
-              <h3>This workout</h3>
-              {blocks.length === 0 ? (
-                <p>No blocks yet. Add one below.</p>
-              ) : (
-                <ol>
-                  {blocks.map((block, index) => (
-                    <li key={`${block.kind}-${String(index)}`}>
-                      {blockText(block)}{' '}
-                      <Button
-                        variant="secondary"
-                        type="button"
-                        onClick={() => {
-                          onRemoveBlock(index);
-                        }}
-                      >
-                        Remove block {String(index + 1)}
-                      </Button>
-                    </li>
-                  ))}
-                </ol>
-              )}
+              <div className="oyl-builder-head">
+                <h3>This workout</h3>
+                {summary === undefined ? null : <p className="oyl-muted">{summary}</p>}
+              </div>
               {/*
             #1050: the chart goes BELOW *Save workout*, for the saved
             workout's reason above (#1043): drawn above the form it moved the
-            builder's one primary down by its 6rem. Since #1087 the form is
-            above the list too, and the chart follows the list it draws.
+            builder's one primary down by its 6rem. #3671: and it is always
+            there, so the first block fills a frame rather than inserting one.
           */}
-              <WorkoutBlockChart blocks={blocks} />
+              <BuilderProfile blocks={blocks} />
+              {/*
+            #3671: the blocks as rows: number, kind, the domain's own words for
+            the block, and *Remove* at the row's end. The space holds one row
+            while there are none, so the first *Add block* moves nothing below.
+          */}
+              <div className="oyl-builder-blocks">
+                {blocks.length === 0 ? null : (
+                  <ol className="oyl-builder-blocks__list">
+                    {blocks.map((block, index) => (
+                      <li
+                        key={`${block.kind}-${String(index)}`}
+                        className="oyl-builder-blocks__row"
+                      >
+                        <span className="oyl-builder-blocks__number">{String(index + 1)}</span>
+                        <span className="oyl-builder-blocks__kind">
+                          {BLOCK_KIND_WORDS[block.kind]}
+                        </span>
+                        <span className="oyl-builder-blocks__text">{blockText(block)}</span>
+                        <Button
+                          variant="secondary"
+                          type="button"
+                          onClick={() => {
+                            onRemoveBlock(index);
+                          }}
+                        >
+                          Remove block {String(index + 1)}
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
 
               {/*
             #670: the workout, its name and *Save workout* come BEFORE the
@@ -921,176 +989,197 @@ export function WorkoutsView({
                   Add a block
                 </SectionHeading>
                 <p>A free-ride block releases the trainer instead of holding a target.</p>
-                <p>
-                  <label htmlFor="block-kind">Kind</label>
-                  <select
-                    id="block-kind"
-                    name="kind"
-                    value={draft.kind}
-                    onChange={(event) =>
-                      setDraft({ ...draft, kind: event.target.value as BlockDraft['kind'] })
-                    }
-                  >
-                    {BLOCK_KINDS.map((entry) => (
-                      <option key={entry.kind} value={entry.kind}>
-                        {entry.label}
-                      </option>
-                    ))}
-                  </select>
-                </p>
-                <p>
-                  <label htmlFor="block-minutes">
-                    {draft.kind === 'intervals' ? 'Hard interval, minutes' : 'Minutes'}
-                  </label>
-                  <Stepper name="minutes" step={1} min={1}>
-                    <input
-                      id="block-minutes"
-                      name="minutes"
-                      type="text"
-                      inputMode="decimal"
-                      value={draft.minutes}
-                      onChange={(event) => setDraft({ ...draft, minutes: event.target.value })}
-                    />
-                  </Stepper>
-                </p>
-                {needsTarget ? (
-                  <p>
-                    <label htmlFor="block-percent">
-                      {draft.kind === 'ramp' || draft.kind === 'heart-rate-hold'
-                        ? 'Starting target, % of threshold'
-                        : draft.kind === 'intervals'
-                          ? 'Hard target, % of threshold'
-                          : 'Target, % of threshold'}
+                {/* #3671: the fields on one grid, each its label over its box, in
+                    DOM order, so reading and tab order are the visual order. */}
+                <div className="oyl-form-grid">
+                  <div className="oyl-form-grid__field">
+                    <label htmlFor="block-kind">Kind</label>
+                    <select
+                      className="oyl-input oyl-input--block"
+                      id="block-kind"
+                      name="kind"
+                      value={draft.kind}
+                      onChange={(event) =>
+                        setDraft({ ...draft, kind: event.target.value as BlockDraft['kind'] })
+                      }
+                    >
+                      {BLOCK_KINDS.map((entry) => (
+                        <option key={entry.kind} value={entry.kind}>
+                          {entry.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="oyl-form-grid__field">
+                    <label htmlFor="block-minutes">
+                      {draft.kind === 'intervals' ? 'Hard interval, minutes' : 'Minutes'}
                     </label>
-                    <Stepper name="target percentage" step={5} min={0}>
+                    <Stepper name="minutes" step={1} min={1}>
                       <input
-                        id="block-percent"
-                        name="percent"
+                        className="oyl-input"
+                        id="block-minutes"
+                        name="minutes"
                         type="text"
                         inputMode="decimal"
-                        value={draft.percent}
-                        onChange={(event) => setDraft({ ...draft, percent: event.target.value })}
+                        value={draft.minutes}
+                        onChange={(event) => setDraft({ ...draft, minutes: event.target.value })}
                       />
                     </Stepper>
-                  </p>
-                ) : null}
-                {draft.kind === 'ramp' ? (
-                  <p>
-                    <label htmlFor="block-to-percent">Finishing target, % of threshold</label>
-                    <Stepper name="finishing target percentage" step={5} min={0}>
-                      <input
-                        id="block-to-percent"
-                        name="toPercent"
-                        type="text"
-                        inputMode="decimal"
-                        value={draft.toPercent}
-                        onChange={(event) => setDraft({ ...draft, toPercent: event.target.value })}
-                      />
-                    </Stepper>
-                  </p>
-                ) : null}
-                {draft.kind === 'intervals' ? (
-                  <>
-                    <p>
-                      <label htmlFor="block-repeats">How many times</label>
-                      <Stepper name="number of repeats" step={1} min={1}>
+                  </div>
+                  {needsTarget ? (
+                    <div className="oyl-form-grid__field">
+                      <label htmlFor="block-percent">
+                        {draft.kind === 'ramp' || draft.kind === 'heart-rate-hold'
+                          ? 'Starting target, % of threshold'
+                          : draft.kind === 'intervals'
+                            ? 'Hard target, % of threshold'
+                            : 'Target, % of threshold'}
+                      </label>
+                      <Stepper name="target percentage" step={5} min={0}>
                         <input
-                          id="block-repeats"
-                          name="repeats"
-                          type="text"
-                          inputMode="numeric"
-                          value={draft.repeats}
-                          onChange={(event) => setDraft({ ...draft, repeats: event.target.value })}
-                        />
-                      </Stepper>
-                    </p>
-                    <p>
-                      <label htmlFor="block-easy-minutes">Recovery, minutes</label>
-                      <Stepper name="recovery minutes" step={1} min={1}>
-                        <input
-                          id="block-easy-minutes"
-                          name="easyMinutes"
+                          className="oyl-input"
+                          id="block-percent"
+                          name="percent"
                           type="text"
                           inputMode="decimal"
-                          value={draft.easyMinutes}
+                          value={draft.percent}
+                          onChange={(event) => setDraft({ ...draft, percent: event.target.value })}
+                        />
+                      </Stepper>
+                    </div>
+                  ) : null}
+                  {draft.kind === 'ramp' ? (
+                    <div className="oyl-form-grid__field">
+                      <label htmlFor="block-to-percent">Finishing target, % of threshold</label>
+                      <Stepper name="finishing target percentage" step={5} min={0}>
+                        <input
+                          className="oyl-input"
+                          id="block-to-percent"
+                          name="toPercent"
+                          type="text"
+                          inputMode="decimal"
+                          value={draft.toPercent}
                           onChange={(event) =>
-                            setDraft({ ...draft, easyMinutes: event.target.value })
+                            setDraft({ ...draft, toPercent: event.target.value })
                           }
                         />
                       </Stepper>
-                    </p>
-                    <p>
-                      <label htmlFor="block-easy-percent">Recovery target, % of threshold</label>
-                      <Stepper name="recovery target percentage" step={5} min={0}>
-                        <input
-                          id="block-easy-percent"
-                          name="easyPercent"
-                          type="text"
-                          inputMode="decimal"
-                          value={draft.easyPercent}
-                          onChange={(event) =>
-                            setDraft({ ...draft, easyPercent: event.target.value })
-                          }
-                        />
-                      </Stepper>
-                    </p>
-                  </>
-                ) : null}
-                {draft.kind === 'heart-rate-hold' ? (
-                  <>
-                    <p>
-                      <label htmlFor="block-ceiling-percent">Ceiling, % of threshold</label>
-                      <Stepper name="ceiling percentage" step={5} min={0}>
-                        <input
-                          id="block-ceiling-percent"
-                          name="ceilingPercent"
-                          type="text"
-                          inputMode="decimal"
-                          value={draft.ceilingPercent}
-                          onChange={(event) =>
-                            setDraft({ ...draft, ceilingPercent: event.target.value })
-                          }
-                        />
-                      </Stepper>
-                    </p>
-                    <p>
-                      <label htmlFor="block-low-bpm">Heart rate from, bpm</label>
-                      <Stepper name="bottom of the heart-rate range" step={1} min={0}>
-                        <input
-                          id="block-low-bpm"
-                          name="lowBpm"
-                          type="text"
-                          inputMode="numeric"
-                          value={draft.lowBpm}
-                          onChange={(event) => setDraft({ ...draft, lowBpm: event.target.value })}
-                        />
-                      </Stepper>
-                    </p>
-                    <p>
-                      <label htmlFor="block-high-bpm">Heart rate to, bpm</label>
-                      <Stepper name="top of the heart-rate range" step={1} min={0}>
-                        <input
-                          id="block-high-bpm"
-                          name="highBpm"
-                          type="text"
-                          inputMode="numeric"
-                          value={draft.highBpm}
-                          onChange={(event) => setDraft({ ...draft, highBpm: event.target.value })}
-                        />
-                      </Stepper>
-                    </p>
-                  </>
-                ) : null}
-                <p>
-                  <label htmlFor="block-label">Label, optional</label>
-                  <input
-                    id="block-label"
-                    name="label"
-                    type="text"
-                    value={draft.label}
-                    onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-                  />
-                </p>
+                    </div>
+                  ) : null}
+                  {draft.kind === 'intervals' ? (
+                    <>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-repeats">How many times</label>
+                        <Stepper name="number of repeats" step={1} min={1}>
+                          <input
+                            className="oyl-input"
+                            id="block-repeats"
+                            name="repeats"
+                            type="text"
+                            inputMode="numeric"
+                            value={draft.repeats}
+                            onChange={(event) =>
+                              setDraft({ ...draft, repeats: event.target.value })
+                            }
+                          />
+                        </Stepper>
+                      </div>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-easy-minutes">Recovery, minutes</label>
+                        <Stepper name="recovery minutes" step={1} min={1}>
+                          <input
+                            className="oyl-input"
+                            id="block-easy-minutes"
+                            name="easyMinutes"
+                            type="text"
+                            inputMode="decimal"
+                            value={draft.easyMinutes}
+                            onChange={(event) =>
+                              setDraft({ ...draft, easyMinutes: event.target.value })
+                            }
+                          />
+                        </Stepper>
+                      </div>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-easy-percent">Recovery target, % of threshold</label>
+                        <Stepper name="recovery target percentage" step={5} min={0}>
+                          <input
+                            className="oyl-input"
+                            id="block-easy-percent"
+                            name="easyPercent"
+                            type="text"
+                            inputMode="decimal"
+                            value={draft.easyPercent}
+                            onChange={(event) =>
+                              setDraft({ ...draft, easyPercent: event.target.value })
+                            }
+                          />
+                        </Stepper>
+                      </div>
+                    </>
+                  ) : null}
+                  {draft.kind === 'heart-rate-hold' ? (
+                    <>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-ceiling-percent">Ceiling, % of threshold</label>
+                        <Stepper name="ceiling percentage" step={5} min={0}>
+                          <input
+                            className="oyl-input"
+                            id="block-ceiling-percent"
+                            name="ceilingPercent"
+                            type="text"
+                            inputMode="decimal"
+                            value={draft.ceilingPercent}
+                            onChange={(event) =>
+                              setDraft({ ...draft, ceilingPercent: event.target.value })
+                            }
+                          />
+                        </Stepper>
+                      </div>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-low-bpm">Heart rate from, bpm</label>
+                        <Stepper name="bottom of the heart-rate range" step={1} min={0}>
+                          <input
+                            className="oyl-input"
+                            id="block-low-bpm"
+                            name="lowBpm"
+                            type="text"
+                            inputMode="numeric"
+                            value={draft.lowBpm}
+                            onChange={(event) => setDraft({ ...draft, lowBpm: event.target.value })}
+                          />
+                        </Stepper>
+                      </div>
+                      <div className="oyl-form-grid__field">
+                        <label htmlFor="block-high-bpm">Heart rate to, bpm</label>
+                        <Stepper name="top of the heart-rate range" step={1} min={0}>
+                          <input
+                            className="oyl-input"
+                            id="block-high-bpm"
+                            name="highBpm"
+                            type="text"
+                            inputMode="numeric"
+                            value={draft.highBpm}
+                            onChange={(event) =>
+                              setDraft({ ...draft, highBpm: event.target.value })
+                            }
+                          />
+                        </Stepper>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="oyl-form-grid__field oyl-form-grid__field--wide">
+                    <label htmlFor="block-label">Label, optional</label>
+                    <input
+                      className="oyl-input oyl-input--block"
+                      id="block-label"
+                      name="label"
+                      type="text"
+                      value={draft.label}
+                      onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+                    />
+                  </div>
+                </div>
                 {/* #1165: the refusal beside the button that was pressed. */}
                 {blockRefusal === undefined ? null : (
                   <StatusMessage tone="warning" live>

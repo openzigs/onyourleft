@@ -487,6 +487,84 @@ describe('deleting a workout asks first', () => {
   });
 });
 
+describe('#3671 — the builder on a grid, its profile always there', () => {
+  const frame = (root: ParentNode): HTMLElement | null =>
+    root.querySelector<HTMLElement>('[data-oyl-builder-profile]');
+  const rows = (root: ParentNode): HTMLElement[] =>
+    queryAll<HTMLElement>(root, '.oyl-builder-blocks__row');
+
+  async function addSteady(view: Mounted, minutes: string, percent: string): Promise<void> {
+    await typeInto(field(view.container, 'block-minutes'), minutes);
+    await typeInto(field(view.container, 'block-percent'), percent);
+    await activateWithKeyboard(buttonSaying(view.container, 'Add block') as HTMLElement);
+  }
+
+  it('draws the profile frame before the first block, holding the sentence; the same element then holds the drawing', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const before = frame(view.container);
+    expect(before).not.toBeNull();
+    expect(before?.textContent).toContain('No blocks yet. Add one below.');
+    expect(before?.querySelector('[data-oyl-profile-chart]')).not.toBeNull();
+
+    await addSteady(view, '10', '65');
+    const after = frame(view.container);
+    expect(after).toBe(before);
+    expect(after?.textContent).not.toContain('No blocks yet.');
+    expect(after?.querySelector('path.oyl-block-chart__band-endurance')).not.toBeNull();
+  });
+
+  it('lists each block as a row: number, kind, the domain’s words and Remove; removing the first renumbers the second', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    await addSteady(view, '10', '60');
+    await addSteady(view, '15', '50');
+    expect(rows(view.container).map((row) => row.textContent)).toEqual([
+      '1Steady10 min at 60%Remove block 1',
+      '2Steady15 min at 50%Remove block 2',
+    ]);
+    // Each row's control is a button named as it always was.
+    expect(rows(view.container).map((row) => row.querySelector('button')?.textContent)).toEqual([
+      'Remove block 1',
+      'Remove block 2',
+    ]);
+
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
+    expect(rows(view.container).map((row) => row.textContent)).toEqual([
+      '1Steady15 min at 50%Remove block 1',
+    ]);
+  });
+
+  it('says the workout’s length and block count beside “This workout”', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const head = (): string => view.container.querySelector('.oyl-builder-head')?.textContent ?? '';
+    expect(head()).toBe('This workout');
+    await addSteady(view, '10', '60');
+    expect(head()).toBe('This workout10 min · 1 block');
+    await addSteady(view, '35', '50');
+    expect(head()).toBe('This workout45 min · 2 blocks');
+  });
+
+  it('puts every field of Add a block in one grid, each its label over its box, in DOM order', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const grid = view.container.querySelector('form[aria-label="Add a block"] .oyl-form-grid');
+    expect(grid).not.toBeNull();
+    const cells = queryAll<HTMLElement>(grid as ParentNode, ':scope > .oyl-form-grid__field');
+    expect(cells.map((cell) => cell.querySelector('label')?.textContent)).toEqual([
+      'Kind',
+      'Minutes',
+      'Target, % of threshold',
+      'Label, optional',
+    ]);
+    for (const cell of cells) {
+      const label = cell.querySelector('label');
+      const control = cell.querySelector<HTMLElement>('input, select');
+      // A label first, naming its own box, never a placeholder.
+      expect(cell.firstElementChild).toBe(label);
+      expect(label?.htmlFor).toBe(control?.id);
+      expect(control?.getAttribute('placeholder')).toBeNull();
+    }
+  });
+});
+
 describe('#1043 — the block chart', () => {
   // The builder's chart, in the detail pane: the list's cards draw one too, and
   // since #2304 so do the built-ins' cards.
@@ -508,7 +586,9 @@ describe('#1043 — the block chart', () => {
 
   it('follows the builder as blocks are added and removed', async () => {
     const view = await render(workoutStub(ATHLETE));
-    expect(chart(view.container)).toBeNull();
+    // #3671: the empty frame is drawn before the first block, with no band in it.
+    expect(chart(view.container)).not.toBeNull();
+    expect(bandsDrawn(view.container)).toEqual([]);
 
     await addSteady(view, '10', '65');
     expect(bandsDrawn(view.container)).toEqual(['oyl-block-chart__band-endurance']);
@@ -523,7 +603,8 @@ describe('#1043 — the block chart', () => {
     expect(bandsDrawn(view.container)).toEqual(['oyl-block-chart__band-vo2']);
 
     await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
-    expect(chart(view.container)).toBeNull();
+    expect(chart(view.container)).not.toBeNull();
+    expect(bandsDrawn(view.container)).toEqual([]);
   });
 
   it('draws the builder’s chart below Save workout, so it pushes the primary down by nothing — #1050', async () => {

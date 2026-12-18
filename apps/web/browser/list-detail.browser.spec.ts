@@ -3233,3 +3233,117 @@ test.describe('#3666 — a saved workout’s detail', () => {
     });
   }
 });
+
+/**
+ * #3671 — the workout builder on a grid, measured: in "Add a block" every
+ * label's left edge is its control's, the controls of one grid row share a
+ * top, every box is the steppers' 44 px, and the profile's frame is there
+ * before the first block, so adding it does not move *Add block*. On a phone,
+ * and at twice the text size, the grid is one column and nothing scrolls
+ * sideways.
+ */
+async function builderForm(page: Page) {
+  return page.evaluate(() => {
+    const form = document.querySelector('form[aria-label="Add a block"]');
+    const cells = [...(form?.querySelectorAll<HTMLElement>('.oyl-form-grid__field') ?? [])].map(
+      (cell) => {
+        const label = cell.querySelector('label')?.getBoundingClientRect();
+        const control = cell.querySelector('.oyl-stepper, select, input')?.getBoundingClientRect();
+        const box = cell.getBoundingClientRect();
+        return {
+          text: cell.querySelector('label')?.textContent ?? '',
+          cellLeft: box.left,
+          cellTop: box.top,
+          labelLeft: label?.left ?? Number.NaN,
+          labelBottom: label?.bottom ?? Number.NaN,
+          controlLeft: control?.left ?? Number.NaN,
+          controlTop: control?.top ?? Number.NaN,
+        };
+      },
+    );
+    const boxes = [
+      ...document.querySelectorAll<HTMLElement>(
+        'form[aria-label="Save this workout"] input, form[aria-label="Add a block"] input, form[aria-label="Add a block"] select',
+      ),
+    ].map((each) => ({ id: each.id, height: each.getBoundingClientRect().height }));
+    const add = [...(form?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Add block',
+    );
+    return {
+      cells,
+      boxes,
+      // From the builder's own heading: the builder scrolls in a pane of its
+      // own (#2125), and pressing *Add block* may scroll it.
+      addBlockY:
+        (add?.getBoundingClientRect().top ?? Number.NaN) -
+        (document.querySelector('#oyl-create-heading')?.getBoundingClientRect().top ?? Number.NaN),
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
+
+test.describe('#3671 — the workout builder on a grid', () => {
+  const workouts = routeById('workouts');
+
+  test('at 1280×800 every label is over its control, a row shares a top, every box is 44 px, and the first block moves nothing', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefFor(workouts));
+    const before = await builderForm(page);
+    console.log(`[#3671] 1280×800: ${JSON.stringify(before)}`);
+    expect(before.cells.map(({ text }) => text)).toEqual([
+      'Kind',
+      'Minutes',
+      'Target, % of threshold',
+      'Label, optional',
+    ]);
+    for (const cell of before.cells) {
+      expect(Math.abs(cell.labelLeft - cell.controlLeft), cell.text).toBeLessThanOrEqual(1);
+      // Over it, not beside it.
+      expect(cell.controlTop, cell.text).toBeGreaterThanOrEqual(cell.labelBottom - 1);
+    }
+    // More than one cell on a row, or this measured a column.
+    const rows = new Map<number, number[]>();
+    for (const cell of before.cells) {
+      const row = rows.get(Math.round(cell.cellTop)) ?? [];
+      row.push(cell.controlTop);
+      rows.set(Math.round(cell.cellTop), row);
+    }
+    expect(Math.max(...[...rows.values()].map((row) => row.length))).toBeGreaterThan(1);
+    for (const row of rows.values()) {
+      expect(Math.max(...row) - Math.min(...row)).toBeLessThanOrEqual(1);
+    }
+    for (const { id, height } of before.boxes) {
+      expect(height, id).toBeGreaterThanOrEqual(44);
+    }
+
+    const form = page.locator('form[aria-label="Add a block"]');
+    await form.locator('#block-minutes').fill('10');
+    await form.locator('#block-percent').fill('60');
+    await form.getByRole('button', { name: 'Add block', exact: true }).click();
+    await page.locator('.oyl-builder-blocks__row').first().waitFor();
+    const after = await builderForm(page);
+    console.log(
+      `[#3671] 1280×800: Add block at y ${before.addBlockY.toFixed(1)} before the first block, ` +
+        `${after.addBlockY.toFixed(1)} after`,
+    );
+    expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+  });
+
+  for (const [name, large] of [
+    ['390×844', false],
+    ['390×844, text 200 %', true],
+  ] as const) {
+    test(`at ${name} the grid is one column and nothing scrolls sideways`, async ({ page }) => {
+      await open(page, PHONE);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const read = await builderForm(page);
+      expect(read.cells.length).toBeGreaterThan(3);
+      const lefts = new Set(read.cells.map(({ cellLeft }) => Math.round(cellLeft)));
+      expect(lefts.size).toBe(1);
+      expect(read.overflow).toBeLessThanOrEqual(0);
+    });
+  }
+});
