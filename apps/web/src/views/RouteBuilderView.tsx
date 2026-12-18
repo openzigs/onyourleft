@@ -508,11 +508,17 @@ export function RouteBuilderView({
     [provider, preferences],
   );
 
+  // A save message describes the draft that was saved, not the next one, so an
+  // EDIT clears it: `record`, `undo` and `redo` each make a new `past`. A
+  // routing answer is not an edit (#4029): `settle` replaces only `present` and
+  // keeps `past`, so the message stays when an answer lands after the save.
+  useEffect(() => {
+    setSaved(undefined);
+  }, [history.past]);
+
   // Keep the draft across a reload. Waypoints and leg modes only — see
   // `draft-storage.ts` on why the geometry is dropped.
   useEffect(() => {
-    // A save message describes the draft that was saved, not the next one.
-    setSaved(undefined);
     if (isEmpty(draft)) keep.current.forget();
     else keep.current.write(draft);
   }, [draft]);

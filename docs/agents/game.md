@@ -2251,6 +2251,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
                         its water lines' alone, as before.
+                        Since #4452 a deck longer than
+                        `PIER_FREE_DECK_METRES` (40 m) stands on piers
+                        (`deckPiers`): one at the end of each equal bay of
+                        about `PIER_SPACING_METRES`, at most `PIER_MAX`,
+                        plumb under the slab's own straight piece, its top
+                        inside the slab and its foot in the bed. Boxes of
+                        the belt's stone, but NOT in `bridgeParts`:
+                        `bridgePiers` hands them to `scene.ts` §`water`,
+                        which adds them LAST, after every deck, its ends,
+                        the mapped spans' parapets, the roads crossing
+                        over and under and the side streets' decks, in
+                        the boxes those leave.
                         Since PR #4428 a parapet and its coping run on to
                         meet the next piece's round the OUTSIDE of a bend
                         (`deckPieces`, `joinReach`): square-ended boxes
@@ -2268,9 +2280,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`sideDeckParts`). ⚠️ All in `BridgeBelt`'s 128
                         boxes, no mesh or draw call of its own; the deck is
                         the road at the road's level (flat until #2899), so a
-                        trainer's grade there is the route's. Open-world
-                        views only (`scene.ts` asks where the profile is
-                        anchored)
+                        trainer's grade there is the route's. Portals, side
+                        decks and the widened crossing are open-world only
+                        (`scene.ts` asks where the profile is anchored).
+                        Since #4451 a ROUTE ride draws its mapped bridges'
+                        parapets too, on the route's own heights
+                        (`routeBridgeSpans`: found a 1.28 km block at a time
+                        on the odometer, so a route of any length and a
+                        loop's every lap; bridges only, no portal). On every
+                        view a piece is cut in two or three where the road
+                        bows off its chord by over 0.1 m in plan or height
+                        (`SPAN_BOW_METRES`), its wall is carried 0.3 m into
+                        the ground (`SPAN_FOOT_METRES`), and the spans are
+                        handed to `roadside-safety.ts` (`withSpanParapets`,
+                        `ParapetSpan.level`): no guard rail or marker post
+                        along one, and no approach rail to one
+                        (`mapped-spans.route.test.ts`)
     src/game/open-world/water-mask.ts
                         an open-world ride's real water as the land mask the
                         scene reads water from (#3105), from the planned
@@ -3116,7 +3141,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         #1626 the winter lights wind lamp posts, string eaves
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
-                        calls), its gate control the `facade-wreath` lever
+                        calls), its gate control the `facade-wreath` lever.
+                        ⚠️ **Since #4357 no street reaching past the far end
+                        of the drawn road onto another pass's ground**
+                        (§`onTheDrawnRoad`, a whole street, so `PavementBelt`
+                        still rebuilds only when the set changes): on stacked
+                        hairpin legs a piece stood 27 m over it in view.
+                        Once taken off, off until the far end has passed it:
+                        read afresh each frame a piece was shown and taken
+                        off 11 times in 20 m. ⚠️ Behind the NEAR end a piece
+                        is kept (it holds the pavement beside the rider): under
+                        the ground on a climb, up to 14 m over it descending
+                        stacked hairpins — not fixed, its tail needs cutting
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard
@@ -3124,7 +3160,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         24 m of the edge (`terrainHeightAt`), on the outside of
                         a bend under 60 m radius over a 1 m fall, and 20 m along
                         each approach to a stream bridge from its parapet's end
-                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        (`waterways.ts` §`bridgeSpans`; since #4451 none on the
+                        approach to a mapped span, and none along one); a marker post every
                         50 m each side (25 m on a bend under 200 m) where no
                         rail runs. Neither across a side road's mouth or a
                         driveway (the frame's side roads, on their own side of
@@ -3292,6 +3329,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         scatter item, structure and billboard in view is kept
                         off it (`clearOfSideRoads`), and a village's pavement
                         is broken at its crossroads with dropped kerbs.
+                        ⚠️ **Since #4357 laid on THIS FRAME's drawn ground**
+                        (`nearby-streets.ts` §`layOnDrawnGround`), each vertex
+                        its share of it (`SideRoadLaying.shares`: 0 on the
+                        carriageway, 1 past the ramp), so the mouth still meets
+                        the road; and no junction past the far end of the road
+                        the frame draws (`sideRoadsAt`'s `ahead` 0): on a tight
+                        hairpin's stacked legs an arm stood up to 81 m off the
+                        ground, its mouth 34 m over another pass's. Behind the
+                        near end, and within 10 m of either end, a junction is
+                        taken off when its road holds it more than 1 m off the
+                        ground drawn under it (§`armsOnTheDrawnRoad`, off until
+                        its mouth is back on the drawn road): descending a
+                        hairpin the leg just ridden is above, and a mouth
+                        stood 10 m in the air, in view. ⚠️ The laying reads
+                        the ground under every arm vertex every frame: 0.8 ms
+                        of a 2.6 ms `sceneFrame` in a dense town on the
+                        development machine, not measured on a tablet.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253
@@ -3372,8 +3426,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`routeGround`), which may be a pass the frame does
                         not draw: between the two legs of a doubled-back
                         descent a street stood up to 270 m off the ground. A
-                        way out (`way-roads.ts`) too; a deck, a stub and the
-                        track keep the heights they were built at. A parked
+                        way out (`way-roads.ts`) too, and since #4357 a
+                        junction's stub, by its share of the ground; a deck
+                        and the track keep the heights they were built at. A parked
                         car, a crossing car and a street name read
                         §`drawnStreetGround`, the same ground. A vertex with
                         no ground under it (past the ground's ends, over the

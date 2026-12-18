@@ -463,6 +463,130 @@ describe('agreeing', () => {
   });
 });
 
+describe('what is left of the allowance on the instance’s own key (#4319)', () => {
+  const SHARED = { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' } as const;
+  const ALLOWANCE = {
+    freeWriteUps: { limit: 3, used: 1 },
+    writeUps: { limit: 20, used: 5 },
+    rePlans: { limit: 10, used: 10 },
+    rideMinutes: { limit: 120, used: 130 },
+    ceilingReached: false,
+  };
+  const heading = (): string | undefined =>
+    queryAll<HTMLElement>(panel()!, 'h3').find(
+      (each) => each.textContent === 'What you have left on your instance’s key',
+    )?.textContent ?? undefined;
+  const lines = (): string[] =>
+    queryAll<HTMLElement>(panel()!, 'li').map((each) => each.textContent ?? '');
+
+  // Literal on purpose: the wording is the owner's to approve, and this is what a rider reads.
+  it('shows each counter the instance gives, as what is left of it, and never below none', async () => {
+    await open(scriptedHostedSettings({ key: SHARED, consent: null, allowance: ALLOWANCE }));
+    expect(heading()).toBeDefined();
+    expect(lines()).toStrictEqual([
+      'Free write-ups, given once: 2 of 3 left.',
+      'Write-ups this month: 15 of 20 left.',
+      'Re-plans this month: 0 of 10 left.',
+      'Minutes of the AI pacer and AI bots this month: 0 of 120 left.',
+    ]);
+    expect(text()).not.toContain('spending limit');
+  });
+
+  it('leaves out a counter the instance does not give: no monthly write-ups, a limit of none', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: { ...ALLOWANCE, writeUps: null, rideMinutes: { limit: 0, used: 0 } },
+      }),
+    );
+    expect(lines()).toStrictEqual([
+      'Free write-ups, given once: 2 of 3 left.',
+      'Re-plans this month: 0 of 10 left.',
+    ]);
+  });
+
+  it('says the month’s spending limit is reached, beside what is left', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: { ...ALLOWANCE, ceilingReached: true },
+      }),
+    );
+    expect(lines()).toHaveLength(4);
+    expect(text()).toContain(
+      'This instance’s hosted model has reached its spending limit for this month. It is offered again next month, and a key of your own still works.',
+    );
+  });
+
+  it('says the limit is reached even where no counter is given', async () => {
+    const none = { limit: 0, used: 0 };
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: {
+          freeWriteUps: none,
+          writeUps: null,
+          rePlans: none,
+          rideMinutes: none,
+          ceilingReached: true,
+        },
+      }),
+    );
+    expect(heading()).toBeDefined();
+    expect(lines()).toStrictEqual([]);
+    expect(text()).toContain('reached its spending limit for this month');
+  });
+
+  it('shows nothing where the instance gives no counter and its limit has room', async () => {
+    const none = { limit: 0, used: 0 };
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: {
+          freeWriteUps: none,
+          writeUps: null,
+          rePlans: none,
+          rideMinutes: none,
+          ceilingReached: false,
+        },
+      }),
+    );
+    expect(heading()).toBeUndefined();
+  });
+
+  it.each([
+    ['no key', { key: null, consent: null }],
+    [
+      'a key of the rider’s own, agreed to',
+      { key: SCRIPTED_HOSTED_KEY, consent: { origin: ENDPOINT } },
+    ],
+    ['the instance’s own key', { key: SHARED, consent: null }],
+  ] as const)(
+    'shows nothing on a self-hosted instance that meters nothing: %s',
+    async (_name, held) => {
+      await open(scriptedHostedSettings(held));
+      expect(text()).toContain(HOSTED_PANEL_LEAD);
+      expect(heading()).toBeUndefined();
+      expect(lines()).toStrictEqual([]);
+      expect(text()).not.toContain('spending limit');
+    },
+  );
+
+  it('redraws from the instance’s answer: a key of the rider’s own is never counted', async () => {
+    const scripted = scriptedHostedSettings({ key: SHARED, consent: null, allowance: ALLOWANCE });
+    await open(scripted);
+    expect(lines()).toHaveLength(4);
+    await storeKey();
+    expect(scripted.presses).toStrictEqual(['read', 'store']);
+    expect(heading()).toBeUndefined();
+    expect(lines()).toStrictEqual([]);
+  });
+});
+
 describe('the test question', () => {
   const AGREED = { key: SCRIPTED_HOSTED_KEY, consent: { origin: ENDPOINT } };
 

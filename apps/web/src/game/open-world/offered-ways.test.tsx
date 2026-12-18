@@ -51,6 +51,7 @@ import {
   WAY_ROAD_STEP_METRES,
 } from '../way-roads';
 import {
+  DENSE_COLUMNS,
   fixturePosition,
   OPEN_WORLD_AWKWARD_STREETS,
   OPEN_WORLD_DENSE_STREETS,
@@ -109,12 +110,19 @@ vi.mock('../way-roads', async (importOriginal) => {
 
 let ride: OfferedWaysRide | undefined;
 
-/** Rides `streets` from the start pin to `metres`, once: the frames every case of a describe reads. */
-function ridden(streets: Parameters<typeof startOfferedWaysRide>[0], metres: number): void {
+/**
+ * Rides `streets` from the pin at `column`, the start pin's unless given, to
+ * `metres`, once: the frames every case of a describe reads.
+ */
+function ridden(
+  streets: Parameters<typeof startOfferedWaysRide>[0],
+  metres: number,
+  column = START_COLUMN,
+): void {
   beforeAll(async () => {
     wayRoadsHanded.length = 0;
     stationsAsked.length = 0;
-    ride = await startOfferedWaysRide(streets, START_COLUMN, START_ROW);
+    ride = await startOfferedWaysRide(streets, column, START_ROW);
     await ride.rideTo(metres);
   });
   afterAll(() => {
@@ -391,8 +399,19 @@ describe('a town of crossroads — #3106', () => {
   });
 });
 
+/**
+ * #4508: a pin 130 pixels, about 30 m, short of the first crossroads of
+ * {@link OPEN_WORLD_DENSE_STREETS} east of the start pin.
+ */
+const DENSE_START_COLUMN = (DENSE_COLUMNS[6] as number) - 130;
+
 describe('a town of short blocks, with more way in view than a frame reads — #3106', () => {
-  ridden(OPEN_WORLD_DENSE_STREETS, 300);
+  // #4508: only as far as the case reads, from a pin about 30 m short of the
+  // first crossroads. The pop-up is for the first junction past the lock's
+  // 100 m, about 110 m on at the start, and moves on a block each 40 m: to the
+  // bridge street's, the sixth crossroads, from about 90 m to 130 m, and to a
+  // sixth junction from about 170 m. 180 m is that and two frames.
+  ridden(OPEN_WORLD_DENSE_STREETS, 180, DENSE_START_COLUMN);
 
   it('draws every way the pop-up offers as road, the bridge street among them', () => {
     const frames = framesRidden();
