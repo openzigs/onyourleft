@@ -437,6 +437,34 @@ describe('the Delivery picker lists the built-in levels — #2362, ADR 0065 D-8.
     expect(read).toStrictEqual([FIRST.id, second.id]);
   });
 
+  it('re-picks the level over a saved route already pressed when the address names another level — #2395', async () => {
+    writeLevelProgress(localStorage, ALL_OPEN);
+    const second = SHIPPED_LEVELS.list()[1];
+    if (second === undefined) throw new Error('the app ships one level');
+    const routes: readonly RidableRoute[] = [
+      { id: 'saved-0', name: 'First road', profile: northRoute(1_500, () => 0), attempts: 0 },
+    ];
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)), { port: port(routes) });
+    await until(() => rideButton()?.textContent?.includes(FIRST.name) === true);
+    // Another card pressed first: the saved route is the pick, and Ride names it.
+    await click(allRideOptions());
+    const saved = (): HTMLInputElement | undefined =>
+      queryAll<HTMLInputElement>(document, '.oyl-chooser__card input[type="radio"]').find(
+        (each) => each.value === 'saved-0',
+      );
+    await until(() => saved() !== undefined);
+    await click(saved());
+    await until(() => rideButton()?.textContent === 'Ride First road');
+    // Then the address edited to name the second level.
+    await act(async () => {
+      globalThis.location.hash = hrefForGamePlay('delivery', levelRouteId(second.id));
+      globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+      await Promise.resolve();
+    });
+    await until(() => rideButton()?.textContent?.includes(second.name) === true);
+    expect(rideButton()?.textContent).not.toContain('First road');
+  });
+
   it('titles Delivery’s own setup on a saved route as Delivery’s, with no trainer game help, and the trainer game’s again on the whole setup — #2579', async () => {
     const routes: readonly RidableRoute[] = [
       { id: 'saved-0', name: 'First road', profile: northRoute(1_500, () => 0), attempts: 0 },
