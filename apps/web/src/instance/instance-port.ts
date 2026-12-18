@@ -1527,7 +1527,8 @@ const replaced = new Map<string, string>();
  * key revoked, its account deleted, suspended or refused. Only these are
  * remembered. Any other code — a challenge that expired while the app was in
  * the background, a stale request — says nothing about the device's standing:
- * the call reads unreachable, and the next one renews again.
+ * the call reads unreachable, and the next one renews again. Only the sealed
+ * sign-in's own answer is remembered: a plaintext one may not be the instance's.
  */
 const FINAL_REFUSALS: ReadonlySet<string> = new Set([
   'key_revoked',
@@ -1566,6 +1567,10 @@ async function renewedToken(
   const key = `${origin} ${lapsed}`;
   const known = renewals.get(key);
   if (known !== undefined) return known;
+  // Whether the sign-in itself was answered sealed: only the instance's own
+  // answer may end this device's sign-in. A refusal of the plaintext
+  // challenge, or a plaintext answer to the sign-in, passes.
+  let answeredSealed = false;
   const renewal = (async () => {
     try {
       const renewed = await renewSession({
@@ -1574,23 +1579,34 @@ async function renewedToken(
           post: async (path, body) =>
             instanceHttp(origin, dependencies.send).call('POST', path, { body }),
         },
-        sealed: sealedTransport(sealed),
+        sealed: {
+          post: async (path, body) => {
+            const answer = await sealed.call('POST', path, { body });
+            answeredSealed = answer.sealed === true;
+            return answer;
+          },
+        },
         storage,
         signingKey: dependencies.signingKey,
         ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
       });
       renewals.delete(key);
       // Kept only in place of the token it renews: a disconnect, or a new
-      // sign-in, while it was under way wins, and its token is not used.
-      if (holds() !== lapsed) return undefined;
+      // sign-in, while it was under way wins, and its token is not used. An
+      // answer naming the token it renews renewed nothing.
+      if (holds() !== lapsed || renewed.sessionToken === lapsed) return undefined;
       keepSession(storage, origin, renewed);
       replaced.set(key, renewed.sessionToken);
-      if (refused) {
-        await sealed.call('DELETE', '/v1/auth/session', { token: lapsed }).catch(() => undefined);
-      }
+      // Not awaited: the calls waiting on this renewal do not wait for it.
+      if (refused)
+        void sealed.call('DELETE', '/v1/auth/session', { token: lapsed }).catch(() => undefined);
       return renewed.sessionToken;
     } catch (error) {
-      if (error instanceof InstanceSignInError && FINAL_REFUSALS.has(error.code)) {
+      if (
+        error instanceof InstanceSignInError &&
+        answeredSealed &&
+        FINAL_REFUSALS.has(error.code)
+      ) {
         return undefined;
       }
       renewals.delete(key);
@@ -1651,10 +1667,16 @@ function renewing(
     lapsed: (answer: T) => boolean,
   ): Promise<T> {
     // A token already renewed is not sent again: the one that replaced it is.
+    // Each token at most once, so a chain that comes back to itself ends.
     let latest = token;
-    for (let next = replaced.get(`${origin} ${latest}`); next !== undefined;) {
+    const seen = new Set([latest]);
+    for (
+      let next = replaced.get(`${origin} ${latest}`);
+      next !== undefined && !seen.has(next);
+      next = replaced.get(`${origin} ${latest}`)
+    ) {
       latest = next;
-      next = replaced.get(`${origin} ${latest}`);
+      seen.add(next);
     }
     const expiry = sessionExpiryFor(dependencies.storage, origin, latest);
     const ended =

@@ -222,8 +222,11 @@ describe('a sign-in past its 30 days is renewed with the device key (#4514)', ()
     const from = seen.length;
     expect(await ask(heldSealedSession(sealing))).toBe(200);
     // Refused once, signed in again once, the ended session signed out — it
-    // has ended, so that is refused too — and the call sent once more.
-    expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toHaveLength(2);
+    // has ended, so that is refused too — and the call sent once more. The
+    // sign-out is not awaited by the call, so it is waited for here.
+    await vi.waitFor(() =>
+      expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toHaveLength(2),
+    );
     expect(challenges(from)).toHaveLength(1);
     expect(held()?.token).not.toBe(before?.token);
     expect(held()?.expiresAt).toEqual(expect.any(Number));
@@ -320,7 +323,10 @@ describe('a session refused `unauthenticated` though it had not ended (#4514)', 
     expect(await ask(heldSealedSession(sealing))).toBe(200);
     expect(challenges()).toHaveLength(2);
     expect(held()?.token).not.toBe(before);
-    expect(await w.identity.authenticate(`Bearer ${before}`)).toBeUndefined();
+    // The sign-out is not awaited by the call, so it is waited for here.
+    await vi.waitFor(async () =>
+      expect(await w.identity.authenticate(`Bearer ${before}`)).toBeUndefined(),
+    );
     expect(await w.identity.authenticate(`Bearer ${held()?.token ?? ''}`)).toBeDefined();
   });
 
@@ -362,6 +368,46 @@ describe('a renewal refused with a code that does not end the sign-in (#4514)', 
       expect(challenges()).toHaveLength(3);
     },
   );
+});
+
+describe('a refusal that does not come from the sealed sign-in (#4514)', () => {
+  it.each(['key_revoked', 'account_suspended'])(
+    '`%s` answering the plaintext challenge is not remembered: unreachable, and the next read renews',
+    async (code) => {
+      const { instance, later, edge, challenges } = await signedIn();
+      await later(PAST_THE_LIFETIME_MS);
+      edge.challenge = () => Response.json({ error: { code } }, { status: 403 });
+      expect(await instance.current()).toMatchObject({ kind: 'unreachable' });
+      edge.challenge = undefined;
+      expect(await instance.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+      expect(challenges()).toHaveLength(3);
+    },
+  );
+});
+
+describe('a renewal answered with the token it renews (#4514)', () => {
+  it('renewed nothing: the call answers its refusal once, and nothing is kept or sent again', async () => {
+    const { w, held, later, seen, sealing } = await signedIn();
+    const before = held();
+    sealing.storage.setItem(
+      INSTANCE_SESSION_STORAGE_KEY,
+      JSON.stringify({ origin: before?.origin, token: before?.token }),
+    );
+    await later(PAST_THE_LIFETIME_MS);
+    const signIn = w.identity.signIn.bind(w.identity);
+    vi.spyOn(w.identity, 'signIn').mockImplementation(async (...args) => {
+      const answer = (await signIn(...args)) as { ok: boolean; value?: Record<string, unknown> };
+      return answer.ok
+        ? { ...answer, value: { ...answer.value, sessionToken: before?.token } }
+        : answer;
+    });
+    const from = seen.length;
+    expect(await ask(heldSealedSession(sealing))).toBe(401);
+    expect(await ask(heldSealedSession(sealing))).toBe(401);
+    // Each call: refused once, and not sent again with the same token.
+    expect(seen.slice(from).filter((each) => each.endsWith(' 401'))).toHaveLength(2);
+    expect(held()).toEqual({ origin: before?.origin, token: before?.token });
+  });
 });
 
 describe('disconnecting a lapsed sign-in (#4514)', () => {
