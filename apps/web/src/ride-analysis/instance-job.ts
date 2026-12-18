@@ -459,10 +459,10 @@ function partsOf(message: unknown): SentPart[] {
           const named =
             typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
           const tool = text(named.toolName);
-          if (tool === undefined) return [];
-          // Parsed from JSON, so it has no cycle and stringifies without throwing.
-          const input = named.input === undefined ? '' : JSON.stringify(named.input);
-          return [{ from: 'model', tool, text: input }];
+          // A call keeps its tool's name, or a marker for one the model
+          // invented, and never its arguments (#4193): there is nothing to show
+          // beyond the name.
+          return tool === undefined ? [] : [{ from: 'model', tool, text: '' }];
         }),
       ];
     }

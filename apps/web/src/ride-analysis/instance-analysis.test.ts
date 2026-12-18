@@ -1144,9 +1144,11 @@ describe('what the job sent, kept by its id and asked for by it — #1741', () =
               {
                 role: 'assistant',
                 text: '',
-                calls: [{ callId: 'c1', toolName: 'goals', input: { which: 'all' } }],
+                // An `input` is never stored now (#4193); one an older instance
+                // kept is not shown either.
+                calls: [{ callId: 'call-1', toolName: 'goals', input: { which: 'all' } }],
               },
-              { role: 'tool', results: [{ callId: 'c1', toolName: 'goals', text: 'Goal.' }] },
+              { role: 'tool', results: [{ callId: 'call-1', toolName: 'goals', text: 'Goal.' }] },
               // Not a message this build reads: left out, never shown raw.
               { role: 'system', text: 'Hidden.' },
               { role: 'tool', results: [{ callId: 'c2', text: 'No tool named.' }] },
@@ -1166,7 +1168,7 @@ describe('what the job sent, kept by its id and asked for by it — #1741', () =
           parts: [
             { from: 'instructions', text: 'The rules.' },
             { from: 'ride', text: 'The whole ride.' },
-            { from: 'model', tool: 'goals', text: '{"which":"all"}' },
+            { from: 'model', tool: 'goals', text: '' },
             { from: 'tool', tool: 'goals', text: 'Goal.' },
           ],
         },

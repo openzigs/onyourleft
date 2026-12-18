@@ -111,12 +111,18 @@ function operation(route: Route): Record<string, unknown> {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
           };
   }
-  const parameters = [...route.path.matchAll(/\{([A-Za-z]+)\}/g)].map((match) => ({
-    name: match[1],
-    in: 'path',
-    required: true,
-    schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
-  }));
+  const parameters: Record<string, unknown>[] = [
+    ...[...route.path.matchAll(/\{([A-Za-z]+)\}/g)].map((match) => ({
+      name: match[1],
+      in: 'path',
+      required: true,
+      schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
+    })),
+    // #4497: the query parameters the route reads, each optional.
+    ...Object.entries(
+      route.query !== undefined && 'properties' in route.query ? route.query.properties : {},
+    ).map(([name, schema]) => ({ name, in: 'query', required: false, schema })),
+  ];
   return {
     operationId: route.operationId,
     summary: route.summary,
