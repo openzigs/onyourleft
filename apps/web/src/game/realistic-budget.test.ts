@@ -1097,6 +1097,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       MAPPED_KIT_TRIANGLES: 'the wraps’ share, inside the structures’ term',
       REALISTIC_GANTRY_TRIANGLES: 'the gantries’ ceiling: the base reads them as built',
       REALISTIC_WINTER_LIGHTS_TRIANGLES: 'a share of the decorations’ term',
+      COURSE_DRESSING_TRIANGLES: 'a share of the decorations’ term (#2389)',
       REALISTIC_MOVING_CAR_TRIANGLES: 'inside the parked cars’ term, in their places',
       REALISTIC_STREET_TRIANGLES: 'outside, but its lamps and litter, which the base carries',
       REALISTIC_PEOPLE_TRIANGLES: 'outside, by the owner’s ruling of 2026-10-24',

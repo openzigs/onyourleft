@@ -744,6 +744,7 @@ import {
   MAPPED_BUILDING_TRIANGLES,
   MAPPED_KIT_NEAR_MAX,
   MAPPED_KIT_STRIDE_METRES,
+  COURSE_DRESSING_TRIANGLES,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
@@ -945,9 +946,11 @@ import {
   WREATH_GREEN,
   type DecorationItem,
   type DecorationKind,
+  type DecorationPart,
   type DecorationShape,
   type ItemTable,
 } from './decorations';
+import { dressingParts, type DressingPiece } from './course-dressing';
 
 /*
  * ⚠️ **The camera's four numbers lived here until #424 and do not any more** —
@@ -14498,6 +14501,20 @@ export function decorationKindTriangles(kind: DecorationKind): number {
 /** Reused by {@link decorationGeometry}, so a rebuild allocates no colour. */
 const DECORATION_SCRATCH = new Color();
 
+/** One thing the decoration belt draws: its parts, turned by `yaw` and stood at `(x, base, z)`. */
+interface DecorationPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly base: number;
+  readonly parts: readonly DecorationPart[];
+}
+
+/** The triangles a list of parts is. */
+function partsTriangles(parts: readonly DecorationPart[]): number {
+  return parts.reduce((sum, part) => sum + decorationShapeTriangles(part.shape), 0);
+}
+
 /**
  * Every item as one geometry — #1624: each item's boxes, turned by its
  * anchor's yaw and stood on its anchor, coloured by vertex, with the glow in
@@ -14506,15 +14523,22 @@ const DECORATION_SCRATCH = new Color();
  * `realistic-budget.ts` §`REALISTIC_DECORATION_TRIANGLES`: whole items only.
  * `counted`, where given, is cleared and left holding how many items of each
  * kind were kept — #1627.
+ *
+ * #2389: and after them the course dressing's pieces (`course-dressing.ts`
+ * §`dressingParts`), whole pieces only and in order, under their own
+ * share, `realistic-budget.ts` §`COURSE_DRESSING_TRIANGLES`, and never past
+ * the belt's whole {@link REALISTIC_DECORATION_TRIANGLES}. `counted` holds how many pieces
+ * were kept under {@link DRESSING_COUNTED}.
  */
 export function decorationGeometry(
   items: readonly DecorationItem[],
   kinds: readonly DecorationKind[],
   counted?: Map<string, number>,
+  dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
 ): BufferGeometry {
   counted?.clear();
   const byName = new Map(kinds.map((kind) => [kind.item, kind]));
-  const drawn: { readonly item: DecorationItem; readonly kind: DecorationKind }[] = [];
+  const drawn: DecorationPlacement[] = [];
   let triangles = 0;
   for (const item of items) {
     const kind = byName.get(item.item);
@@ -14522,22 +14546,40 @@ export function decorationGeometry(
     const adds = decorationKindTriangles(kind);
     if (triangles + adds > REALISTIC_DECORATION_TRIANGLES) continue;
     triangles += adds;
-    drawn.push({ item, kind });
+    // #1625: on its step's top where it stands on one, else on its anchor.
+    drawn.push({
+      x: item.anchor.x,
+      z: item.anchor.z,
+      yaw: item.anchor.yaw,
+      base: item.base,
+      parts: kind.parts,
+    });
     counted?.set(kind.item, (counted.get(kind.item) ?? 0) + 1);
   }
-  const vertices = triangles * 3;
+  let dressed = 0;
+  for (const piece of dressing) {
+    const parts = dressingParts(piece);
+    const adds = partsTriangles(parts);
+    if (
+      dressed + adds > COURSE_DRESSING_TRIANGLES ||
+      triangles + dressed + adds > REALISTIC_DECORATION_TRIANGLES
+    ) {
+      continue;
+    }
+    dressed += adds;
+    drawn.push({ x: piece.x, z: piece.z, yaw: piece.rotation, base: piece.y, parts });
+    counted?.set(DRESSING_COUNTED, (counted.get(DRESSING_COUNTED) ?? 0) + 1);
+  }
+  const vertices = (triangles + dressed) * 3;
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
   const colours = new Float32Array(vertices * 3);
   const glow = new Float32Array(vertices);
   let at = 0;
-  for (const { item, kind } of drawn) {
-    const { x, z, yaw } = item.anchor;
-    // #1625: on its step's top where it stands on one, else on its anchor.
-    const y = item.base;
+  for (const { x, z, yaw, base: y, parts } of drawn) {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
-    for (const part of kind.parts) {
+    for (const part of parts) {
       const box = DECORATION_TEMPLATES[part.shape ?? 'box'];
       DECORATION_SCRATCH.set(part.colour);
       const [width, height, depth] = part.size;
@@ -14587,6 +14629,15 @@ export function decorationGeometry(
 }
 
 /**
+ * The name {@link decorationGeometry} counts the course dressing's pieces
+ * under — #2389: no holiday item's, which are the table's own words.
+ */
+export const DRESSING_COUNTED = '#2389 course dressing';
+
+/** No course dressing: a frame with none in view, or a rung that does not draw it. */
+const NO_DRESSING_PIECES: readonly DressingPiece[] = [];
+
+/**
  * The holiday's decorations on every village in reach — #1624 (epic #1621):
  * **one merged, vertex-coloured mesh and ONE draw call** however many
  * villages and items, and none where there is no item (no holiday, the
@@ -14616,6 +14667,8 @@ export class DecorationBelt {
   #held: readonly VillageStreet[] = [];
   #heldHoliday: Holiday | undefined;
   #heldKinds: ItemTable | undefined;
+  /** The course dressing the mesh holds — #2389. */
+  #heldDressing: readonly DressingPiece[] = NO_DRESSING_PIECES;
   /** This frame's villages in reach — reused, so a frame allocates nothing. */
   readonly #reach: VillageStreet[] = [];
   #shown = true;
@@ -14662,6 +14715,18 @@ export class DecorationBelt {
     return this.#drawn.get(item) ?? 0;
   }
 
+  /**
+   * How many pieces of course dressing the mesh draws — #2389: nought where
+   * it is not drawn. Counted as {@link decorationGeometry} keeps them.
+   *
+   * @test-facing the owner's page publishes the dressing by it
+   * (`browser/realistic-harness.ts`)
+   */
+  get dressingDrawn(): number {
+    if (!this.#mesh.visible) return 0;
+    return this.#drawn.get(DRESSING_COUNTED) ?? 0;
+  }
+
   setShown(on: boolean): void {
     this.#shown = on;
     if (!on) this.#mesh.visible = false;
@@ -14672,31 +14737,43 @@ export class DecorationBelt {
     this.#mesh.material = this.#materials[shading];
   }
 
-  /** This frame's streets, where the camera is, the holiday on and what it places. */
+  /**
+   * This frame's streets, where the camera is, the holiday on and what it
+   * places — and, since #2389, the frame's course dressing
+   * (`port.ts` §`SceneFrame.dressing`), drawn in the same mesh and call.
+   * ⚠️ The dressing is rebuilt only when its SET changes: `course-dressing.ts`
+   * hands every frame the same piece objects for the same stations, so a
+   * frame whose pieces are the last frame's uploads nothing.
+   */
   update(
     streets: readonly VillageStreet[],
     camera: { readonly x: number; readonly z: number },
     holiday: Holiday | undefined,
     kinds: ItemTable,
+    dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
   ): void {
     const reach = this.#reach;
     reach.length = 0;
     if (this.#shown && holiday !== undefined) {
       for (const street of streets) if (inReach(street, camera)) reach.push(street);
     }
+    const dressed = this.#shown ? dressing : NO_DRESSING_PIECES;
     if (
       !sameStreets(reach, this.#held) ||
       holiday !== this.#heldHoliday ||
-      kinds !== this.#heldKinds
+      kinds !== this.#heldKinds ||
+      !samePieces(dressed, this.#heldDressing)
     ) {
       this.#held = reach.length === 0 ? NO_STREETS : [...reach];
       this.#heldHoliday = holiday;
       this.#heldKinds = kinds;
+      this.#heldDressing = dressed.length === 0 ? NO_DRESSING_PIECES : [...dressed];
       const items = decorationsFor(this.#held, holiday, kinds);
       const geometry = decorationGeometry(
         items,
         holiday === undefined ? NO_DECORATION_KINDS : (kinds[holiday] ?? NO_DECORATION_KINDS),
         this.#drawn,
+        this.#heldDressing,
       );
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
@@ -14818,6 +14895,13 @@ export function decorationCallsProbe(
 
 /** No kinds: what a holiday the table does not name places. */
 const NO_DECORATION_KINDS: readonly DecorationKind[] = [];
+
+/** Whether two lists hold the same pieces of dressing, by identity, in the same order — #2389. */
+function samePieces(one: readonly DressingPiece[], other: readonly DressingPiece[]): boolean {
+  if (one.length !== other.length) return false;
+  for (let at = 0; at < one.length; at += 1) if (one[at] !== other[at]) return false;
+  return true;
+}
 
 /** Whether any of a village's anchors is within `FURNITURE_DRAW_METRES` of the camera, in plan. */
 function inReach(
@@ -30711,12 +30795,14 @@ class RealisticDrawing {
     camera: { readonly x: number; readonly z: number },
     holiday: Holiday | undefined,
     kinds: ItemTable,
+    dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
   ): void {
     this.decorations.update(
       streets,
       camera,
       holiday,
       this.lampModelled ? onRealisticLampPosts(kinds) : kinds,
+      dressing,
     );
   }
 
@@ -32951,8 +33037,18 @@ class ThreeGameView implements GameView {
     // none with no holiday. The hidden world's draw nothing.
     // #3282: on a rung that draws them.
     const holiday = this.#quality.scenery.decorations ? this.#season.holiday : undefined;
-    this.#realistic?.updateDecorations(frame.streets, frame.camera, holiday, this.#decorationKinds);
-    this.#decorations.update(frame.streets, frame.camera, holiday, this.#decorationKinds);
+    // #2389: and the course dressing in the same call, on the same rungs.
+    const dressing = this.#quality.scenery.decorations
+      ? (frame.dressing ?? NO_DRESSING_PIECES)
+      : NO_DRESSING_PIECES;
+    this.#realistic?.updateDecorations(
+      frame.streets,
+      frame.camera,
+      holiday,
+      this.#decorationKinds,
+      dressing,
+    );
+    this.#decorations.update(frame.streets, frame.camera, holiday, this.#decorationKinds, dressing);
     // #1541: and who walks them, in the realistic world only.
     // #1835: and none the near plane would cut, at a frame wide enough to.
     this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);

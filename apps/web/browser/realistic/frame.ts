@@ -60,6 +60,8 @@ export function rideFrame(input: {
   readonly parkedCarsOff?: boolean;
   /** #3286's lever, `levers=-field-life`: no cow, sheep or bale in the mapped fields. */
   readonly fieldLifeOff?: boolean;
+  /** #2389's lever, `levers=-dressing`: no arch, banner or flag along the road. */
+  readonly dressingOff?: boolean;
   /**
    * #3283's lever, `levers=-pacer`: no pacer, and the moving cars a free ride
    * carries asked for, as `GameView` asks for them (`scene.ts`
@@ -128,6 +130,7 @@ export function rideFrame(input: {
     // #3278: as `GameView` passes it — every ride but a Delivery round.
     parkedCars: input.parkedCarsOff !== true,
     fieldLifeOff: input.fieldLifeOff,
+    dressingOff: input.dressingOff,
     nearbyStreetsOff: input.nearbyStreetsOff,
     footwaysOff: input.footwaysOff,
     ...(input.town === undefined

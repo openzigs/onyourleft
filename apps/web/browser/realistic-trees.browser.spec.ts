@@ -30,14 +30,20 @@ import {
   REALISTIC_CONIFERS,
   type RealisticModel,
 } from '../src/game/realistic-assets';
-import { REALISTIC_WOODED_DRAW_CALLS } from '../src/game/realistic-budget';
+import {
+  COURSE_DRESSING_TRIANGLES,
+  REALISTIC_WOODED_DRAW_CALLS,
+} from '../src/game/realistic-budget';
 
 import { NIGHTLY } from './nightly';
 import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from './realistic-ride';
 
 /**
  * The most draw calls the owner's page may REPORT held at `at=2550` with the
- * trees a ride draws: **34**, one under `REALISTIC_WOODED_DRAW_CALLS`.
+ * trees a ride draws: **35**, at `REALISTIC_WOODED_DRAW_CALLS` (34, one under
+ * it, until #2389's course dressing stood a station in view: its arch,
+ * banners and flags are the decoration belt's one call, drawn on this frame
+ * with no holiday where nothing drew that belt before).
  *
  * ⚠️ **#1294's criterion names 33** — "at or under 33 at `at=2550`", the
  * figure #1289 left it at — and a reviewer who remembers 33 is reading the
@@ -47,14 +53,14 @@ import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from '
  * page's own `drawCalls`, a mean over its window, and is asserted, as is the
  * frame's own count below.
  */
-const PAGE_DRAW_CALLS_AT_2550 = 34;
+const PAGE_DRAW_CALLS_AT_2550 = 35;
 
 /**
- * #1523: the same held frame with `levers=-fir-prepass`: **31**, the figure
- * #1294 measured — so the three calls above are the pre-passes and nothing
- * else.
+ * #1523: the same held frame with `levers=-fir-prepass`: **32**, the figure
+ * #1294 measured (31) and #2389's course dressing's one call — so the three
+ * calls above are the pre-passes and nothing else.
  */
-const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 31;
+const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 32;
 
 test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGHTLY }, () => {
   test('loads the generated trees, or with the fir’s lever off the scanned firs, and never both', async ({
@@ -137,7 +143,10 @@ test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGH
       expect(run.result.drawCalls).toBe(run.result.lastFrame.calls);
     }
     expect(scannedFirs.result.lastFrame.calls).toBeLessThanOrEqual(REALISTIC_WOODED_DRAW_CALLS);
-    expect(PAGE_DRAW_CALLS_AT_2550).toBeLessThan(REALISTIC_WOODED_DRAW_CALLS);
+    // #2389: AT the ceiling since the course dressing's call, which is the
+    // ceiling's own reading — the most calls the frame may make — now that
+    // #1294 made the page's mean the frame's count (asserted above).
+    expect(PAGE_DRAW_CALLS_AT_2550).toBeLessThanOrEqual(REALISTIC_WOODED_DRAW_CALLS);
     expect(generated.page.textures?.bytes ?? Infinity).toBeLessThan(
       scannedFirs.page.textures?.bytes ?? 0,
     );
@@ -159,6 +168,14 @@ test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGH
     // The lever takes the pre-passes out and nothing else: the frame #1294 drew.
     expect(off.result.lastFrame.calls).toBe(FRAME_DRAW_CALLS_WITHOUT_PREPASS);
     expect(drawn.result.lastFrame.calls).toBe(FRAME_DRAW_CALLS_AT_2550);
+    // #2389: a station of course dressing is in view on both, the decoration
+    // belt's one call, so the difference is still the pre-passes alone. Its
+    // own pair (`levers=-dressing`, 34 calls and 153 906 triangles against 35
+    // and 154 240, the belt's 334 exactly) was measured 2026-12-17 in the
+    // pinned Chromium; this shard has no load to spare for it (#1698).
+    expect(drawn.page.decorations?.dressing ?? 0).toBeGreaterThan(0);
+    expect(off.page.decorations?.dressing).toBe(drawn.page.decorations?.dressing);
+    expect(drawn.page.decorations?.triangles ?? 0).toBeLessThanOrEqual(COURSE_DRESSING_TRIANGLES);
     // At most one call for each fir mesh — two shapes at two levels — and the
     // triangles of the firs drawn twice.
     expect(drawn.result.lastFrame.calls - off.result.lastFrame.calls).toBeGreaterThan(0);

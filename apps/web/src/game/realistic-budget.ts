@@ -589,6 +589,13 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
  * wooded view makes **32** calls with it and 29 without; at most four are
  * added (two shapes, two levels). This ceiling was not raised.
  *
+ * ⚠️ **#2389 spends the last one where a station of course dressing is in
+ * view**: its arch, banners and flags are the decoration belt's one call
+ * ({@link COURSE_DRESSING_TRIANGLES}), which a wooded frame with no holiday
+ * did not draw before. The owner's page at `at=2550` has one in view and makes
+ * **35** calls, AT this ceiling (34 with `levers=-dressing`, measured
+ * 2026-12-17 in the pinned Chromium). This ceiling was not raised.
+ *
  * ⚠️ **A browser-gate figure, not a device measurement.** The call count does
  * not depend on the GPU, so SwiftShader counts what the tablet would; what the
  * calls COST there is validation 0002 Part AH's row, which is the owner's.
@@ -1724,6 +1731,26 @@ export const REALISTIC_STREET_TRIANGLES = 34_304;
  * owner's page against it.
  */
 export const REALISTIC_DECORATION_TRIANGLES = 12_000;
+
+/**
+ * The course dressing's share of {@link REALISTIC_DECORATION_TRIANGLES} —
+ * #2389 (`course-dressing.ts`): **3 000**. It is drawn inside the decoration
+ * belt's ONE call (`three-renderer.ts` §`decorationGeometry`), so it adds no
+ * draw call to any frame that already counts that belt — the village frames'
+ * ceilings ({@link REALISTIC_VILLAGE_DRAW_CALLS},
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS}) are measured on Halloween with it
+ * drawn — and no triangle to the frame's sum: the belt spends
+ * {@link REALISTIC_DECORATION_TRIANGLES} whole, holiday and dressing together.
+ *
+ * A frame carries at most `course-dressing.ts` §`DRESSING_PER_FRAME` (48)
+ * pieces and the heaviest, an arch, is 60 triangles: 2 880, rounded up. ⚠️
+ * **A hard bound, not an estimate**: the belt places no piece that would take
+ * it past this. Out of {@link REALISTIC_WINTER_LIGHTS_TRIANGLES}' 4 000 of
+ * headroom, which #1627's village-square trees take 544 of, so the heaviest
+ * holiday and the heaviest dressing fit the belt together and neither crowds
+ * the other out (`decoration-belt.test.ts` §"#2389").
+ */
+export const COURSE_DRESSING_TRIANGLES = 3_000;
 
 /**
  * The winter lights' share of {@link REALISTIC_DECORATION_TRIANGLES} — #1626:
