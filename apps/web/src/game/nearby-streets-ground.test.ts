@@ -666,7 +666,7 @@ describe('a side street follows the ground in place — #4349', () => {
     expect(positions[2 * 3 + 1] as number).toBeCloseTo((under[3] as number) + lift, 4);
   });
 
-  it('leaves a junction’s stubs, an overpass’s street and anything else not laid as it was built', () => {
+  it('leaves an overpass’s street and anything else not laid as it was built', () => {
     const bridge: StreetFeature = {
       kind: 'minor_road',
       kindDetail: 'residential',
@@ -684,9 +684,14 @@ describe('a side street follows the ground in place — #4349', () => {
       landClass: landClassMask(corridor),
     });
     const kept = frame.sideRoads.filter((road) => road.laid === undefined);
-    // The junction's stub and the overpass's street are both in it.
-    expect(kept.some((road) => road.junction.source === 'mapped')).toBe(true);
-    expect(kept.length).toBeGreaterThanOrEqual(2);
+    // The overpass's street is in it. Since #4357 a junction's stub is laid,
+    // a share of the ground at a time (`close-passes-ground.test.ts`).
+    expect(kept.length).toBeGreaterThanOrEqual(1);
+    expect(
+      frame.sideRoads.some(
+        (road) => road.junction.source === 'mapped' && road.laid?.shares !== undefined,
+      ),
+    ).toBe(true);
     const before = kept.map((road) => Float32Array.from(road.mesh.positions));
     layOnDrawnGround(frame.sideRoads, groundAbout(450, 5));
     kept.forEach((road, index) => expect(road.mesh.positions).toEqual(before[index]));
