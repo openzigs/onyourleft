@@ -67,6 +67,7 @@ import {
   BRIDGE_CLEARANCE_METRES,
   BRIDGE_HALF_SPAN_METRES,
   MAXIMUM_BRIDGE_PARTS,
+  PARAPET_HEIGHT_METRES,
   PARAPET_THICKNESS_METRES,
   PIER_SPACING_METRES,
   PIER_WIDTH_METRES,
@@ -1056,7 +1057,8 @@ describe('the budgets hold on a long bridge — #3105', () => {
     const deck = 2 * (BRIDGE_HALF_SPAN_METRES + (river?.halfWidth ?? 0) - STREAM_HALF_WIDTH_METRES);
     expect(deck).toBeGreaterThan(230);
     const bays = Math.round(deck / PIER_SPACING_METRES);
-    const seen = see(wide, 300);
+    // From the approach, where a rider sees them: the bank 300 m short of the river's middle.
+    const seen = see(wide, 0);
     const found = piers(seen.bridges).sort((a, b) => a.z - b.z);
     // One at the end of every bay but the last, less any where this road,
     // which climbs out of a valley across the river, is down at the water.
@@ -1075,15 +1077,36 @@ describe('the budgets hold on a long bridge — #3105', () => {
       }
     }
     expect(seen.bridges.length).toBeLessThanOrEqual(MAXIMUM_BRIDGE_PARTS);
-    // After the deck and its ends (72 boxes) AND the mapped span's parapets
-    // beside the road: a pier takes only the boxes those leave.
-    const drawn = stone(seen.bridges);
-    const at = drawn.map((part, index) => (part.width === PIER_WIDTH_METRES ? index : -1));
-    const firstPier = at.find((index) => index >= 0) ?? -1;
-    expect(firstPier).toBeGreaterThan(72);
-    expect(piers(drawn.slice(firstPier, firstPier + found.length))).toHaveLength(found.length);
-    // The 60 m river's deck is 76 m: two piers, a third of the way along each.
-    expect(piers(see(world, 200).bridges)).toHaveLength(2);
+    // LAST of all the belt's boxes: after the deck and its ends (72 boxes),
+    // the mapped span's parapets beside the road and the side streets'
+    // decks, so a pier takes only the boxes those leave.
+    const tail = seen.bridges.slice(seen.bridges.length - found.length);
+    expect(piers(tail)).toHaveLength(found.length);
+    expect(piers(seen.bridges.slice(0, seen.bridges.length - found.length))).toStrictEqual([]);
+    // Non-vacuity: a side street's deck is in this view, and the box before
+    // the first pier is its parapet (`sideDeckParts`: a wall of the bare height).
+    const before = seen.bridges[seen.bridges.length - found.length - 1];
+    expect(before?.width).toBe(PARAPET_THICKNESS_METRES);
+    expect(before?.height).toBe(PARAPET_HEIGHT_METRES);
+    // ⚠️ And on the deck, where the side street's deck beside it and the
+    // roads crossing fill the belt, those have every box and no pier has one:
+    // a rider on the deck cannot see a pier under it. Half-way on, the piers
+    // have the four boxes that are left.
+    const onDeck = see(wide, 300);
+    expect(onDeck.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    expect(piers(onDeck.bridges)).toStrictEqual([]);
+    const sideWalls = (parts: readonly BridgePart[]): number =>
+      parts.filter(
+        (part) => part.width === PARAPET_THICKNESS_METRES && part.height === PARAPET_HEIGHT_METRES,
+      ).length;
+    expect(sideWalls(onDeck.bridges)).toBeGreaterThan(0);
+    const partFull = see(wide, 100);
+    expect(partFull.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    expect(piers(partFull.bridges).length).toBeGreaterThan(0);
+    expect(piers(partFull.bridges).length).toBeLessThan(found.length);
+    // The 60 m river's deck is 76 m: two piers, a third of the way along
+    // each, seen from the approach.
+    expect(piers(see(world, 100).bridges)).toHaveLength(2);
     // A route ride crosses the same river at a stream's width: its 24 m bridge has none.
     const profile = { ...world.profile };
     drawProfileIn(profile, FRAME);

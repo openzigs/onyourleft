@@ -2258,9 +2258,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         plumb under the slab's own straight piece, its top
                         inside the slab and its foot in the bed. Boxes of
                         the belt's stone, but NOT in `bridgeParts`:
-                        `bridgePiers` hands them to `scene.ts`, which adds
-                        them after every deck, its ends and the mapped
-                        spans' parapets, in the boxes those leave.
+                        `bridgePiers` hands them to `scene.ts` §`water`,
+                        which adds them LAST, after every deck, its ends,
+                        the mapped spans' parapets, the roads crossing
+                        over and under and the side streets' decks, in
+                        the boxes those leave.
                         Since PR #4428 a parapet and its coping run on to
                         meet the next piece's round the OUTSIDE of a bend
                         (`deckPieces`, `joinReach`): square-ended boxes

@@ -2668,12 +2668,12 @@ const NO_PIERS: readonly BridgePart[] = [];
  * view — #4452, in at most `room` boxes: {@link deckPiers}, a crossing at a
  * time in {@link bridgeParts}' order.
  *
- * ⚠️ **Apart from {@link bridgeParts}, and added to the belt after it and
- * after the mapped spans' parapets** (`scene.ts`). On the first head each
- * bridge's piers followed its own deck, so in a full belt the first bridge's
- * piers, which a rider on the deck never sees, took boxes from the second
- * bridge's deck and from the parapets beside the road. A pier takes only what
- * those leave.
+ * ⚠️ **Apart from {@link bridgeParts}, and the LAST boxes added to the belt**
+ * (`scene.ts` §`water`): after every deck and its ends, the mapped spans'
+ * parapets, the mapped roads crossing over and under, and the side streets'
+ * decks. On the first head each bridge's piers followed its own deck, so in
+ * a full belt the first bridge's piers, which a rider on the deck never sees,
+ * took boxes from all of those. A pier takes only what they leave.
  */
 export function bridgePiers(
   profile: RouteProfile,
@@ -2801,9 +2801,9 @@ export function bridgeSpans(
  * six pieces of {@link BRIDGE_PIECE_METRES}; a mapped river's is longer, and
  * past twelve pieces each piece is longer instead, so the longest bridge is
  * 60 boxes of the belt's {@link MAXIMUM_BRIDGE_PARTS}, and its abutments and
- * approaches (12 more), the rest of a mapped span's parapets, its piers (up
- * to {@link PIER_MAX}, #4452, {@link bridgePiers}) and a side street's deck
- * beside it still fit. A piece is then a straight chord of up
+ * approaches (12 more), the rest of a mapped span's parapets, a side street's
+ * deck beside it and then its piers (up to {@link PIER_MAX}, #4452,
+ * {@link bridgePiers}) still fit. A piece is then a straight chord of up
  * to 25 m of a 300 m river's bridge: on a bridge that bends, its parapet
  * stands a few decimetres off the carriageway's edge at the chord's middle.
  */

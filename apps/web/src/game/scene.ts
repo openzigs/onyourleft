@@ -1062,17 +1062,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           MAXIMUM_BRIDGE_PARTS - waterBridges.length,
         );
   const streamBridges = spanParts.length === 0 ? waterBridges : [...waterBridges, ...spanParts];
-  // #4452: and a long deck's piers, after both: a pier takes only the boxes
-  // the decks, their ends and the parapets beside the road have left.
-  const piers = bridgePiers(
-    input.profile,
-    input.origin,
-    corridor,
-    ways,
-    MAXIMUM_BRIDGE_PARTS - streamBridges.length,
-  );
-  const stoneBridges = piers.length === 0 ? streamBridges : [...streamBridges, ...piers];
-  const crossings = crossingsInView(input, corridor, seed, riderDistance, stoneBridges.length);
+  const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
   // side roads too, so the same mesh draws them and the scenery keeps off them.
   const nearbyFound: NearbyStreets =
@@ -1470,7 +1460,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #2661: and the mapped streets crossing over or under the route, with them.
     // #2974: and the channels beside the road laid on this frame's ground,
     // and the mapped pools round the camera.
-    water: water(input, corridor, ways, stoneBridges, crossings, nearby, ground, camera, seed),
+    water: water(input, corridor, ways, streamBridges, crossings, nearby, ground, camera, seed),
     lines,
   };
 }
@@ -2564,9 +2554,21 @@ function water(
   // #3105: and the parapets of the side streets' decks in view, in what room
   // the belt has left. None but on an open-world ride (`nearby-streets.ts`).
   const decks = sideDeckParts(nearby, MAXIMUM_BRIDGE_PARTS - bridges.length);
+  const decked = decks.length === 0 ? bridges : [...bridges, ...decks];
+  // #4452: and a long deck's piers, LAST: under the ridden deck, they are
+  // what a rider sees least of. A pier takes only the boxes the decks, their
+  // ends, the mapped spans' parapets, the roads crossing over and under and
+  // the side streets' decks have left.
+  const piers = bridgePiers(
+    input.profile,
+    input.origin,
+    corridor,
+    ways,
+    MAXIMUM_BRIDGE_PARTS - decked.length,
+  );
   return {
     surface: waterSurface(input.profile, input.origin, corridor, ways, ground, pools),
-    bridges: decks.length === 0 ? bridges : [...bridges, ...decks],
+    bridges: piers.length === 0 ? decked : [...decked, ...piers],
     seconds: input.state.elapsed,
   };
 }
