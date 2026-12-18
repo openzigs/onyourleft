@@ -307,7 +307,7 @@ describe('signing in, and what is shown after a reload — #777', () => {
     expect(new Set(keys.flat()).size).toBe(3);
   });
 
-  it('says so when the instance no longer accepts the session', async () => {
+  it('signs in again when the instance ended the session but still holds the key (#4514)', async () => {
     const world = await instance();
     const { port, storage, dependencies } = device(wire(world));
     await port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
@@ -315,7 +315,10 @@ describe('signing in, and what is shown after a reload — #777', () => {
     // Signed out by the device's own key, sealed (#1210), as another of its screens could.
     const signer = { signingKey: await dependencies.signingKey() };
     expect((await world.call('DELETE', '/v1/auth/session', { token, signer })).status).toBe(204);
-    expect(await port.current()).toEqual({ kind: 'signed-out', origin: testing.TEST_ORIGIN });
+    // Only a refused sign-in is `signed-out` now (`session-renewal.test.ts`): the
+    // device key is still the athlete's, so the device signs in again with it.
+    expect(await port.current()).toMatchObject({ kind: 'connected', displayName: 'Anna' });
+    expect(heldToken(storage)).not.toBe(token);
   });
 
   it('says it cannot read the session when a keyless-looking instance demands a seal — #1210', async () => {

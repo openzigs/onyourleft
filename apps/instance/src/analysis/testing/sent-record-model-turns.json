@@ -1,0 +1,58 @@
+[
+  [],
+  [
+    {
+      "role": "assistant",
+      "text": "",
+      "calls": [
+        { "callId": "call-1", "toolName": "history_search" },
+        { "callId": "call-2", "toolName": "(not a tool offered; not kept in this record)" }
+      ]
+    },
+    {
+      "role": "tool",
+      "results": [
+        {
+          "callId": "call-1",
+          "toolName": "history_search",
+          "text": "[history-data-begin]\nThe cyclist’s history is not available for this write-up. Write it without it.\n[history-data-end]"
+        },
+        {
+          "callId": "call-2",
+          "toolName": "(not a tool offered; not kept in this record)",
+          "text": "Error: there is no such tool. The tools are ride_sections, recent_rides, goals, history_search, workouts."
+        }
+      ]
+    }
+  ],
+  [
+    {
+      "role": "assistant",
+      "text": "",
+      "calls": [
+        { "callId": "call-1", "toolName": "history_search" },
+        { "callId": "call-2", "toolName": "(not a tool offered; not kept in this record)" }
+      ]
+    },
+    {
+      "role": "tool",
+      "results": [
+        {
+          "callId": "call-1",
+          "toolName": "history_search",
+          "text": "[history-data-begin]\nThe cyclist’s history is not available for this write-up. Write it without it.\n[history-data-end]"
+        },
+        {
+          "callId": "call-2",
+          "toolName": "(not a tool offered; not kept in this record)",
+          "text": "Error: there is no such tool. The tools are ride_sections, recent_rides, goals, history_search, workouts."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "text": "(sent back to the model; not kept in this record)",
+      "calls": []
+    }
+  ]
+]

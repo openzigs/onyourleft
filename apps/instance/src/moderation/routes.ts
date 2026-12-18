@@ -15,7 +15,14 @@
 
 import { errorResponse } from '../errors.ts';
 import { pageResponse } from '../html.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  PAGE_QUERY,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { AthleteAction, Moderation, ModerationResult } from './moderation.ts';
 import { NOTICE_PAGE_PATH, noticePage } from './notices.ts';
 import { statementView as toStatementView } from './statements.ts';
@@ -906,6 +913,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/suspended',
     sealed: 'only',
     operationId: 'listSuspendedAthletes',
+    query: PAGE_QUERY,
     reaches: 'moderation',
     summary:
       'Every suspended account, most recently suspended first (#961): `?limit=` (1–200, default 50) and `?cursor=` from the page before.',
@@ -939,6 +947,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/log',
     sealed: 'only',
     operationId: 'getModerationLog',
+    query: PAGE_QUERY,
     reaches: 'moderation',
     summary:
       'Every moderator action, NEWEST first, a page at a time (#961): `?limit=` (1–200, default 50) and `?cursor=` from the page before, which reaches further back. Append-only.',

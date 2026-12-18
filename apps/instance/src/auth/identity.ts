@@ -735,6 +735,13 @@ export interface RegistrationFields {
    * beside a consent.
    */
   readonly healthDataConsentVersion?: unknown;
+  /**
+   * `true` when the device is renewing a sign-in it already held (#4514): a
+   * key the instance does not hold then registers NOBODY and is refused
+   * `unauthenticated`. An account deleted, or a key erased with it, would
+   * otherwise come back as a new, empty account the rider never asked for.
+   */
+  readonly renew?: unknown;
 }
 
 /** What a sign-in mail is asked for by (#3509): an address, or a username. */
@@ -1806,7 +1813,12 @@ export function createIdentity(options: IdentityOptions): Identity {
       const proof = await proven(statement, AUTH_PURPOSE);
       if (!proof.ok) return proof;
       const key = await store.findDeviceKey(proof.value);
-      if (key === undefined) return register(proof.value, fields, address);
+      if (key === undefined) {
+        // #4514: a renewal signs in a key that was held, and registers nobody.
+        return fields.renew === true
+          ? refuse('unauthenticated')
+          : register(proof.value, fields, address);
+      }
       if (key.revokedAt !== null) return refuse('key_revoked');
       const athlete = await store.getAthlete(key.athleteId);
       if (athlete === undefined) return refuse('unauthenticated');
