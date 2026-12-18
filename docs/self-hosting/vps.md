@@ -852,11 +852,12 @@ a hash of the `networks:` block, and when a tag's `compose.yaml` changes that bl
 gateway, `enable_ipv6`) it must remove the network and make it again, which means every container on
 it, Caddy too. Step 4 starts only the instance, while Caddy, the backup service and Alloy are still on
 the old network. With a recent Compose the network then cannot be removed: the instance is stopped,
-step 4 fails with `FAIL ready`. Where `.deployed` records a previous commit, the deploy then rolls
-back, but its rollback reads the same new `compose.yaml` and meets the same network, so it can end in
-`FAIL rollback` with the instance and the backup service stopped; bring the old stack up by hand as
-below. With another Compose version it
-may instead recreate every container on the network, so riders get no answer from Caddy through the
+step 4 fails with `FAIL ready`, and the deploy rolls back. Where `.deployed` records a previous commit,
+the rollback checks that commit out first and reads its `compose.yaml`, so it goes back as usual. On a
+box with no `.deployed` (a stack brought up by hand), the rollback has no commit to check out, reads the
+same new `compose.yaml` and meets the same network, so it can end in `FAIL rollback` with the instance
+and the backup service stopped; bring the old stack up by hand as below. With another Compose version
+it may instead recreate every container on the network, so riders get no answer from Caddy through the
 migration and the ready wait, not only for a reload. A `--rollback` across the same change does the
 same. Deploy such a tag with the stack down, when the rooms list is empty and at a quiet hour. Run
 every line below from `apps/instance/deploy/vps/` in the clone (both scripts find their own folder, and
@@ -870,7 +871,7 @@ sudo -g docker bash deploy.sh hosted-v<major>.<minor>.<patch>
 ```
 
 `restic.sh backup` sends the newest local snapshot off the box, so take a fresh one first if the
-newest is hours old, and it stops with `FAIL credentials` where the off-box backup is not set up: then
+newest is hours old ([Backup](../operating-an-instance.md#backup)), and it stops with `FAIL credentials` where the off-box backup is not set up: then
 keep a copy of the newest local snapshot somewhere else before going on.
 
 `down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
@@ -883,8 +884,8 @@ empty `env` override, which beats `.env` and makes `down` refuse.
 **With the stack down, the deploy takes no pre-deploy snapshot on a box with no `.deployed`.** The
 deploy finds the image to snapshot for from `.deployed`, or from a running instance, and a stack taken
 down has neither. Take the backup above before `down`, because the migration then runs with no
-pre-deploy snapshot (the local scheduled snapshots remain, but may be hours old), and a `FAIL ready` has no way back to restore: it only stops the new image, and `--rollback`
-has nothing to go back to. Going back is then a restore by hand
+pre-deploy snapshot (the local scheduled snapshots remain, but may be hours old), and a `FAIL ready`
+has no way back to restore: it only stops the new image, and `--rollback` has nothing to go back to. Going back is then a restore by hand
 ([Restore](../operating-an-instance.md#restore)). Where `.deployed` records an image, the deploy takes
 its snapshot and rolls back as usual, and brings everything up again in steps 4 and 5.
 
