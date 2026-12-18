@@ -852,17 +852,26 @@ a hash of the `networks:` block, and when a tag's `compose.yaml` changes that bl
 gateway, `enable_ipv6`) it must remove the network and make it again, which means every container on
 it, Caddy too. Step 4 starts only the instance, while Caddy, the backup service and Alloy are still on
 the old network. With a recent Compose the network then cannot be removed: the instance is stopped,
-step 4 fails with `FAIL ready`, and the deploy rolls back by itself. With another Compose version it
+step 4 fails with `FAIL ready`. Where `.deployed` records a previous commit, the deploy then rolls
+back, but its rollback reads the same new `compose.yaml` and meets the same network, so it can end in
+`FAIL rollback` with the instance and the backup service stopped; bring the old stack up by hand as
+below. With another Compose version it
 may instead recreate every container on the network, so riders get no answer from Caddy through the
 migration and the ready wait, not only for a reload. A `--rollback` across the same change does the
-same. Deploy such a tag with the stack down, when the rooms list is empty and at a quiet hour, in
-`apps/instance/deploy/vps/`:
+same. Deploy such a tag with the stack down, when the rooms list is empty and at a quiet hour. Run
+every line below from `apps/instance/deploy/vps/` in the clone (both scripts find their own folder, and
+`docker compose` needs to be in it), **one line at a time**, and stop if a line fails:
 
 ```bash
-sudo bash apps/instance/deploy/vps/restic.sh backup   # only on a box with no .deployed (see below)
-sudo docker compose down   # never -v
-sudo -g docker bash apps/instance/deploy/vps/deploy.sh hosted-v<major>.<minor>.<patch>
+cd apps/instance/deploy/vps            # from the clone's root
+sudo bash restic.sh backup             # only on a box with no .deployed (see below)
+sudo docker compose down               # never -v
+sudo -g docker bash deploy.sh hosted-v<major>.<minor>.<patch>
 ```
+
+`restic.sh backup` sends the newest local snapshot off the box, so take a fresh one first if the
+newest is hours old, and it stops with `FAIL credentials` where the off-box backup is not set up: then
+keep a copy of the newest local snapshot somewhere else before going on.
 
 `down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
 rooms list yourself first. On a box where `.deployed` records an image, `down` needs that image named,
@@ -873,17 +882,19 @@ empty `env` override, which beats `.env` and makes `down` refuse.
 
 **With the stack down, the deploy takes no pre-deploy snapshot on a box with no `.deployed`.** The
 deploy finds the image to snapshot for from `.deployed`, or from a running instance, and a stack taken
-down has neither. Take the backup above before `down`, because the migration then runs on the only copy
-of the data, and a `FAIL ready` has no way back to restore: it only stops the new image, and `--rollback`
+down has neither. Take the backup above before `down`, because the migration then runs with no
+pre-deploy snapshot (the local scheduled snapshots remain, but may be hours old), and a `FAIL ready` has no way back to restore: it only stops the new image, and `--rollback`
 has nothing to go back to. Going back is then a restore by hand
 ([Restore](../operating-an-instance.md#restore)). Where `.deployed` records an image, the deploy takes
 its snapshot and rolls back as usual, and brings everything up again in steps 4 and 5.
 
 **Taking the stack down gives up the deploy's guarantee that nothing stops before the new image
-starts.** A `FAIL` in the signature check, the preflight, the build or the CVE scan happens before the
-deploy touches anything, so it leaves the site down. The clone is back on the running commit after those,
-so bring the old stack up again with `sudo docker compose up -d` (with `OYL_INSTANCE_IMAGE` set as for
-`down` where `.deployed` records an image), then fix the cause and deploy again.
+starts.** A `FAIL` in the lock, the signature check, the way-back check, the preflight, the build,
+the image-layer check, the CVE scan or the snapshot happens before the deploy starts anything, so it
+leaves the site down. The clone is back on the running commit after those,
+so bring the old stack up again from `apps/instance/deploy/vps/` with `sudo docker compose up -d`
+(with `OYL_INSTANCE_IMAGE` set as for `down` where `.deployed` records an image), then fix the cause and
+deploy again.
 
 The fixed gateways added on 2026-12-10
 ([#4151](https://github.com/openzigs/onyourleft/pull/4151)) are such a change: a stack brought up by
@@ -925,7 +936,9 @@ again before the next deploy.
 A rollback to a tag whose `networks:` block differs from the running one's meets the same network
 change as a deploy: bring the stack down first, as section 6.2 says for a tag that changes the compose
 network. That brings the same two costs: the site is down if the rollback stops before it
-starts the previous image, and `docker compose up -d` brings the stack back up.
+starts the previous image, and `docker compose up -d`, run from `apps/instance/deploy/vps/` with
+`OYL_INSTANCE_IMAGE` set as for `down`, brings the stack back up. If the rollback fails in its checkout,
+the clone is left on the previous commit (above): check the running commit out again first.
 
 The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
 no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
