@@ -1192,7 +1192,7 @@ class Poser:
 
     def pose(
         self, hips, shoulders, grip, foot, stance, nod, elbows=None, knees=None, upright=0.0, planted=(0.0, 0.0),
-        hands=(None, None),
+        hands=(None, None), legs=(None, None),
     ):
         """Every bone posed onto the joints, as `RealisticRiderBelt` poses the
         rider: the hips on `hips`, the back at `shoulders`, the head turned by
@@ -1215,7 +1215,11 @@ class Poser:
         knee points its toes into the road;
         and, for a hand that holds the bicycle somewhere other than a grip, the
         way it points from its wrist (`hands`, a direction or None for the
-        stance's own, along the grip)."""
+        stance's own, along the grip);
+        and, for a leg that is not put on its foot, the way its thigh and its
+        shin point (`legs`, two directions or None): the knee and the foot are
+        where those put them, and `foot` is not read for it. A leg folded
+        until its foot is beside its hip has no steady knee to solve for."""
         self.turns[:] = np.eye(3)
         self.shifts[:] = 0.0
         shortfall = 0.0
@@ -1257,15 +1261,28 @@ class Poser:
             hip = self.at(f"upperleg01.{side}")
             thigh = self.span(f"upperleg01.{side}", f"lowerleg01.{side}")
             shin = self.span(f"lowerleg01.{side}", f"foot.{side}")
-            knee = two_bone_joint(hip, foot[index], thigh, shin, FORWARD if knees is None else np.array(knees[index]))
+            if legs[index] is None:
+                onto = foot[index]
+                knee = two_bone_joint(hip, onto, thigh, shin, FORWARD if knees is None else np.array(knees[index]))
+            else:
+                knee = hip + thigh * legs[index][0]
+                onto = knee + shin * legs[index][1]
             self.aim(f"upperleg01.{side}", f"lowerleg01.{side}", knee - hip)
-            self.aim(f"lowerleg01.{side}", f"foot.{side}", foot[index] - knee)
-            shortfall = max(shortfall, float(np.linalg.norm(self.at(f"foot.{side}") - foot[index])))
+            self.aim(f"lowerleg01.{side}", f"foot.{side}", onto - knee)
+            shortfall = max(shortfall, float(np.linalg.norm(self.at(f"foot.{side}") - onto)))
             flat = planted[index]
             if flat > 0:
                 ankle = self.at(f"foot.{side}")
                 self.turn(f"foot.{side}", part_of(stood @ self.turns[self.index[f"foot.{side}"]].T, flat), ankle)
         return shortfall
+
+    def legs(self):
+        """The way each leg's thigh and shin point as posed, left then right."""
+        ways = []
+        for side in "LR":
+            hip, knee, foot = (self.at(f"{name}.{side}") for name in ("upperleg01", "lowerleg01", "foot"))
+            ways.append(((knee - hip) / np.linalg.norm(knee - hip), (foot - knee) / np.linalg.norm(foot - knee)))
+        return ways
 
 
 def point(joint):
@@ -2103,11 +2120,16 @@ def resolved(moment):
     if riding is not None:
         # A riding pose; #3022: with any foot the moment moves off its pedal.
         moved = (None, None) if isinstance(moment, str) else moment["feet"]
+        # And any foot it holds a little above its pedal (`feet_raised`, metres).
+        raised = (0.0, 0.0) if isinstance(moment, str) else moment.get("feet_raised", (0.0, 0.0))
         return {
             "hips": point(riding["hips"]),
             "shoulders": point(riding["shoulders"]),
             "grip": [point(each) for each in riding["grip"]],
-            "foot": [point(each) if at is None else np.array(at) for each, at in zip(riding["foot"], moved)],
+            "foot": [
+                point(each) + np.array([0.0, up, 0.0]) if at is None else np.array(at)
+                for each, at, up in zip(riding["foot"], moved, raised)
+            ],
             "nod": CRASH["stance"]["headPitch"] / 2,
             "elbows": None,
             "knees": None,
@@ -2126,7 +2148,17 @@ def resolved(moment):
         "upright": moment.get("upright", 0.0) * CRASH["lean"],
         "planted": moment.get("planted", (0.0, 0.0)),
         "hands": moment.get("along", (None, None)),
+        "legs_of": moment.get("legs_of"),
+        "shins_by": moment.get("shins_by"),
     }
+
+
+def turned(a, b, t):
+    """The direction `t` of the way round from `a` to `b`, at one rate."""
+    angle = math.acos(min(1.0, max(-1.0, float(a @ b))))
+    if angle < 1e-6:
+        return a
+    return (math.sin((1 - t) * angle) * a + math.sin(t * angle) * b) / math.sin(angle)
 
 
 def part_way(a, b, t, round_by=(None, None)):
@@ -2191,7 +2223,8 @@ def part_way(a, b, t, round_by=(None, None)):
 
 
 # Every pose the clip is keyed at: `rider_crash.py`'s moments, and between a
-# moment and the one before it the `steps` it asks for.
+# moment and the one before it the `steps` it asks for, each as long as the
+# moment's `pace` makes it.
 crash_keys = []
 for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
     when = ANCHORS[anchor] + share * (ANCHORS[FOLLOWING[anchor]] - ANCHORS[anchor])
@@ -2200,26 +2233,61 @@ for _, (anchor, share), moment in CRASH_KIT.CRASH_MOMENTS:
     if steps > 1:
         before_when, before = crash_keys[-1]
         round_by = moment.get("knees_by", (None, None))
+        # How long each step takes beside the others (`pace`); the same, if unsaid.
+        pace = moment.get("pace", (1,) * steps)
+        if len(pace) != steps:
+            raise RuntimeError(f"a moment of {steps} steps is paced over {len(pace)}")
         for step in range(1, steps):
             crash_keys.append(
-                (before_when + (when - before_when) * step / steps, part_way(before, pose, step / steps, round_by))
+                (
+                    before_when + (when - before_when) * sum(pace[:step]) / sum(pace),
+                    part_way(before, pose, step / steps, round_by),
+                )
             )
     crash_keys.append((when, pose))
 for (earlier, _), (later, _) in zip(crash_keys, crash_keys[1:]):
     if not later > earlier:
         raise RuntimeError(f"rider_crash.py's moments are out of order at {later} s")
 
-crash_times, crash_turns, crash_root, crash_shortfall = [], {name: [] for name in KEEP}, [], 0.0
-for when, pose in crash_keys:
-    crash_times.append(when)
-    crash_shortfall = max(
-        crash_shortfall,
-        poser.pose(
-            pose["hips"], pose["shoulders"], pose["grip"], pose["foot"], CRASH["stance"], pose["nod"],
-            elbows=pose["elbows"], knees=pose["knees"], upright=pose["upright"], planted=pose["planted"],
-            hands=pose["hands"],
-        ),
+
+
+def posed(pose, legs=(None, None)):
+    """The skeleton put in one of the clip's poses; how far short a foot fell."""
+    return poser.pose(
+        pose["hips"], pose["shoulders"], pose["grip"], pose["foot"], CRASH["stance"], pose["nod"],
+        elbows=pose["elbows"], knees=pose["knees"], upright=pose["upright"], planted=pose["planted"],
+        hands=pose["hands"], legs=legs,
     )
+
+
+def legs_at(index):
+    """A key's legs. One that asks for them part of the way between the keys
+    either side of its run (`legs_of`, `rider_crash.py` section sitting_up) has
+    each thigh and each shin turned that far from the one to the other, and
+    names how far each shin is tipped from there (`shins_by`)."""
+    share = crash_keys[index][1].get("legs_of")
+    if share is None:
+        return (None, None)
+    ends = []
+    for step in (-1, 1):
+        end = index + step
+        while crash_keys[end][1].get("legs_of") is not None:
+            end += step
+        posed(crash_keys[end][1])
+        ends.append(poser.legs())
+    legs = []
+    for first, last, tip in zip(*ends, crash_keys[index][1]["shins_by"]):
+        thigh, shin = (turned(before, after, share) for before, after in zip(first, last))
+        # Tipped the way the key asks (`shins_by`, a share of the shin's length).
+        shin = shin + np.array(tip)
+        legs.append((thigh, shin / np.linalg.norm(shin)))
+    return legs
+
+
+crash_times, crash_turns, crash_root, crash_shortfall = [], {name: [] for name in KEEP}, [], 0.0
+for key, (when, pose) in enumerate(crash_keys):
+    crash_times.append(when)
+    crash_shortfall = max(crash_shortfall, posed(pose, legs_at(key)))
     for name in KEEP:
         index = poser.index[name]
         parent = parent_node[node_of[name]]

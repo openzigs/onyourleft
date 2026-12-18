@@ -3321,7 +3321,7 @@ describe('the realistic rider moves like a rider — #625', () => {
         const HOLDING_METRES = 0.02;
         /** Until the rider is over the saddle the body keeps clear of the bicycle; from there it sits on it. */
         const OVER_SECONDS =
-          CRASH_LIFTED_SECONDS + 0.645 * (CRASH_SEATED_SECONDS - CRASH_LIFTED_SECONDS);
+          CRASH_LIFTED_SECONDS + 0.64 * (CRASH_SEATED_SECONDS - CRASH_LIFTED_SECONDS);
 
         /** One belt for every case here, with both bodies in it. */
         let riders: Riders;
@@ -3610,12 +3610,16 @@ describe('the realistic rider moves like a rider — #625', () => {
           console.log(`#3022: a hand on the bicycle — ${lines.join('; ')}`);
         });
 
-        it('swings the leg over no faster than one and a half times the body’s fastest move before it — PR #4566', () => {
+        it('moves no joint of either body, getting up and back on, faster than one and a half times its fastest fifth of a second — PR #4566', () => {
           const lines: string[] = [];
           for (const body of BODIES) {
             /** The fastest any of `names` moves between two samples from `from` to `to`, in metres a second. */
-            const fastest = (from: number, to: number, names?: readonly string[]): number => {
-              let peak = 0;
+            const fastest = (
+              from: number,
+              to: number,
+              names?: readonly string[],
+            ): { speed: number; name: string; at: number } => {
+              let peak = { speed: 0, name: '', at: from };
               let before = drawn(riders, markerOf(from, 1, body)).pose;
               const steps = Math.round((to - from) / STEP_SECONDS);
               for (let step = 1; step <= steps; step += 1) {
@@ -3624,7 +3628,8 @@ describe('the realistic rider moves like a rider — #625', () => {
                 expect(crashBodyShare(Math.min(seconds, CRASH_SEATED_SECONDS))).toBe(1);
                 const now = drawn(riders, markerOf(seconds, 1, body)).pose;
                 for (const name of names ?? now.keys()) {
-                  peak = Math.max(peak, distance(at(now, name), at(before, name)) / STEP_SECONDS);
+                  const speed = distance(at(now, name), at(before, name)) / STEP_SECONDS;
+                  if (speed > peak.speed) peak = { speed, name, at: seconds };
                 }
                 before = now;
               }
@@ -3642,18 +3647,27 @@ describe('the realistic rider moves like a rider — #625', () => {
               }
               before = now;
             }
+            // Every joint, from the moment the rider starts to get up until
+            // they are seated: the fastest any goes between two hundredths, the
+            // harder measure of the two. A knee went 20 cm in one of them while
+            // the rider sat up, an elbow 10 cm while they stooped, and the
+            // swung leg's knee 10 cm, until the second review of PR #4566.
+            const whole = fastest(CRASH_RISE_AT_SECONDS, CRASH_SEATED_SECONDS);
             // And the far leg's foot — the left, in a fall to the right — off
-            // the road, over the saddle and down onto its pedal: the fastest
-            // it goes between two hundredths, the harder measure of the two.
+            // the road, over the saddle and down onto its pedal.
             const swing = fastest(CRASH_LIFTED_SECONDS, CRASH_SEATED_SECONDS, ['footL']);
             lines.push(
-              `${body} ${swing.toFixed(1)} m/s at its fastest over the saddle, ${earlier.toFixed(1)} m/s before`,
+              `${body} ${whole.speed.toFixed(1)} m/s at the fastest (${whole.name}, ${whole.at.toFixed(2)} s), the far foot ${swing.speed.toFixed(1)} m/s over the saddle, ${earlier.toFixed(1)} m/s a fifth of a second`,
             );
             expect(earlier, body).toBeGreaterThan(1);
-            expect(swing, body).toBeGreaterThan(1);
-            expect(swing, body).toBeLessThanOrEqual(1.5 * earlier);
+            expect(swing.speed, body).toBeGreaterThan(1);
+            expect(swing.speed, body).toBeLessThanOrEqual(1.5 * earlier);
+            expect(
+              whole.speed,
+              `${body} ${whole.name} ${whole.at.toFixed(2)} s`,
+            ).toBeLessThanOrEqual(1.5 * earlier);
           }
-          console.log(`#3022: the leg over the saddle — ${lines.join('; ')}`);
+          console.log(`#3022: the fastest a joint goes — ${lines.join('; ')}`);
         });
       });
     });

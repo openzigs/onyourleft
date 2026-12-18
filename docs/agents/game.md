@@ -958,7 +958,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the road made by `above_road`; a moment's `steps`
                         are in-between keys step 10 makes on a straight
                         line, since a limb turned between two far-apart
-                        keys leaves it) and
+                        keys leaves it, `pace` times them, and `legs_of`
+                        turns the legs bone by bone where a foot passes
+                        its hip) and
                         `realistic-textures.test.ts` holds the body 3 cm
                         off the bicycle, out of the road and moving all the
                         way, for both bodies. Reduced motion keeps D-7's
