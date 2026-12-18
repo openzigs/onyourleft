@@ -832,35 +832,36 @@ describe('free write-ups follow the confirmed address, not the account (#3987)',
     expect(await freeUsed(h, ATHLETE_D)).toBe(2);
   });
 
-  it('a release by another account lowers a count an erase carried onto the same address by 1 for each of its open free write-ups, and no more (accepted, #4299)', async () => {
+  it('a release by another account lowers a count an erase carried onto the same address, so a mailbox can win back all 3 of the hosted free write-ups (accepted, #4299)', async () => {
     // The accounting gap #4220's last review found, kept as accepted rather
     // than closed (`sql-store.ts` §`FreeWriteUpRaise`). One mailbox, two
-    // accounts in turn: D confirms it, opens two free write-ups and clears
-    // it; A gives it and uses all three before confirming it, so A's
-    // admissions raise only A's own count, and A's erase carries them over.
+    // accounts in turn: D confirms it, opens three free write-ups (the whole
+    // hosted allowance) and clears it; A gives it and uses all three before
+    // confirming it, so A's admissions raise only A's own count, and A's
+    // erase carries them over.
     harness = await createStoreHarness();
     const h = harness;
     await h.write((store) => registerConfirmed(store, ATHLETE_D, 'shared@example.org'));
-    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
-    expect(await take(h, ATHLETE_D, 'd-2')).toBe('reserved');
+    for (const id of ['d-1', 'd-2', 'd-3']) expect(await take(h, ATHLETE_D, id)).toBe('reserved');
     await h.write((store) => clear(store, ATHLETE_D, 'shared@example.org'));
-    expect(countOf(h, 'shared@example.org')).toBe(2);
+    expect(countOf(h, 'shared@example.org')).toBe(3);
     await h.write((store) => registerGiving(store, ATHLETE_A, 'shared@example.org'));
     for (const id of ['a-1', 'a-2', 'a-3']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
     await h.write((store) => confirm(store, ATHLETE_A));
     await h.write((store) => store.eraseAthlete(ATHLETE_A));
     expect(countOf(h, 'shared@example.org')).toBe(3);
-    // Each of D's releases reads the address past what it raised it to, takes
-    // the carried count for a later admission built on its own, and lowers it
-    // by 1. Exact accounting would leave A's 3; this leaves 1.
-    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-2', 'released'));
+    // D's first release finds the row exactly at its `to`, so it lowers the
+    // row by its whole amount; the later two read it past theirs and lower it
+    // by 1 each. Exact accounting would leave A's 3; this leaves none.
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-3', 'released'));
     expect(countOf(h, 'shared@example.org')).toBe(2);
-    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', 'released'));
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-2', 'released'));
     expect(countOf(h, 'shared@example.org')).toBe(1);
-    // So the next account to confirm the mailbox is offered 2 more rather than
-    // none: one for each of D's that was open, at most 2 of the 3.
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', 'released'));
+    expect(countOf(h, 'shared@example.org')).toBeUndefined();
+    // So the next account to confirm the mailbox is offered all 3 again.
     await h.write((store) => registerConfirmed(store, ATHLETE_E, 'shared@example.org'));
-    expect(await freeUsed(h, ATHLETE_E)).toBe(1);
+    expect(await freeUsed(h, ATHLETE_E)).toBe(0);
   });
 
   it('a release never takes a count below 0, whatever else lowered it first', async () => {

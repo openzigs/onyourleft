@@ -3852,12 +3852,14 @@ async function raiseFreeWriteUpAddresses(
  * so the inherited part stays (the Fable review of `b8bfa4059`, finding 2).
  *
  * ⚠️ **Accepted gap (#4299).** A count an erase carried onto the address
- * (`raiseFreeWriteUpAddresses`) also reads past `to`, and a release by
- * another account that held the same mailbox earlier takes it for a later
- * admission and lowers it by 1. So a mailbox can win back one free write-up
- * for each of that account's that was open at the erase: at most one fewer
- * than the limit, 2 of the hosted 3. It needs one mailbox confirmed by two
- * accounts in turn, the first's job released after the second's erase.
+ * (`raiseFreeWriteUpAddresses`) is held at or past the `to` of an earlier
+ * account's admission on that mailbox, and that account's releases then
+ * lower it: the first by its whole amount when the row still reads its `to`,
+ * the rest by 1 each. So a mailbox can win back the whole allowance, 3 of
+ * the hosted 3, when the earlier account had all three open at the erase
+ * and released them after. It needs one mailbox confirmed by two accounts in
+ * turn, the first's jobs released after the second's erase. That equals the
+ * three a second address already gains.
  * Closing it would mean recording which account raised each address row,
  * which puts an account beside the address's fingerprint, and the policy
  * says that row holds "not your account"; a carried floor without the
