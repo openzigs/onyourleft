@@ -474,7 +474,7 @@ export const REALISTIC_GROWN_TRIANGLES = {
  * with its alpha (a byte a texel, 0.67 MiB with its mipmaps) and its normal
  * map, 512 × 256 UASTC (0.17 MiB); and for each of the four grown trees a
  * 256 px bark, ETC1S (0.04 MiB) and its normal map, UASTC (0.08 MiB).
- * 1.33 MiB estimated and 541 435 bytes of files when they were added.
+ * 1.33 MiB estimated and 541 019 bytes of files when they were added.
  *
  * They add no draw call: a grown shape is still two materials, its wood's
  * and its leaves', merged into one a level (`three-renderer.ts`

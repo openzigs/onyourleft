@@ -15,9 +15,10 @@
  *   seeded hash. A bark is a height this file makes from lattice noise and
  *   cells. The species are described from general knowledge of what each
  *   looks like, and no other product's picture was looked at. The greens are
- *   set near the average colour of the committed generated trees' own leaf
- *   cards, measured, because a grown tree's far band is its host's impostor
- *   (`grown-maps.ts`); no texel of them is read or copied here. Dedicated
+ *   set so that each TREE's sprig averages the colour of its host's own
+ *   leaf card, measured, to three levels a channel — a grown tree's far band
+ *   is its host's impostor (`grown-maps.ts`), and `draw-grown-maps.test.ts`
+ *   holds the four to it; no texel of a card is read or copied here. Dedicated
  *   `CC0-1.0`, as the bicycle's drawn maps and the sign atlas are.
  * - **A pure function.** {@link drawGrownMap} reads no file, no clock and no
  *   random source, and uses only `+ − × ÷`, `Math.sqrt`, `Math.imul` and
@@ -277,7 +278,7 @@ interface SprigRecipe {
 const LEAF_RECIPES: Readonly<Record<Exclude<GrownLeaf, 'spruce'>, SprigRecipe>> = {
   lime: {
     seed: 3322,
-    leaf: [90, 130, 44],
+    leaf: [93, 134, 42],
     rib: [158, 176, 96],
     twig: [92, 78, 52],
     sideTwigs: 3,
@@ -292,7 +293,7 @@ const LEAF_RECIPES: Readonly<Record<Exclude<GrownLeaf, 'spruce'>, SprigRecipe>> 
   },
   'field-maple': {
     seed: 3323,
-    leaf: [86, 124, 40],
+    leaf: [92, 134, 36],
     rib: [150, 166, 88],
     twig: [98, 80, 54],
     sideTwigs: 3,
@@ -313,8 +314,8 @@ const LEAF_RECIPES: Readonly<Record<Exclude<GrownLeaf, 'spruce'>, SprigRecipe>> 
   },
   poplar: {
     seed: 3324,
-    leaf: [98, 134, 52],
-    rib: [170, 184, 110],
+    leaf: [92, 133, 38],
+    rib: [166, 184, 96],
     twig: [104, 100, 70],
     sideTwigs: 3,
     leaves: [13, 8],
@@ -543,8 +544,8 @@ function broadleafSprig(recipe: SprigRecipe): Sprig {
   return fitted({ twigs, blades, fill: recipe.leaf });
 }
 
-const SPRUCE_NEEDLE: Colour = [56, 80, 46];
-const SPRUCE_TIP: Colour = [84, 110, 58];
+const SPRUCE_NEEDLE: Colour = [74, 93, 45];
+const SPRUCE_TIP: Colour = [98, 120, 56];
 const SPRUCE_TWIG: Colour = [92, 72, 50];
 
 /** A spruce's frond: a twig up the cell, side twigs off it, and needles along every one. */

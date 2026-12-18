@@ -107,7 +107,7 @@ function grownMaps(): GrownMaps {
   const pair = () => ({ colour: aMap(), normal: aMap() });
   return {
     leaves: pair(),
-    bark: Object.fromEntries(GROWN_BARK_NAMES.map((bark) => [bark, pair()])),
+    bark: new Map(GROWN_BARK_NAMES.map((bark) => [bark, pair()])),
   } as unknown as GrownMaps;
 }
 
@@ -321,7 +321,7 @@ describe('a species grown in code, in bark and leaves of its own — #3322', () 
   type Worn = { readonly map: MapLike; readonly normalMap: MapLike };
   const maps = grownMaps() as unknown as {
     readonly leaves: { readonly colour: MapLike; readonly normal: MapLike };
-    readonly bark: Record<GrownBark, { readonly colour: MapLike; readonly normal: MapLike }>;
+    readonly bark: ReadonlyMap<GrownBark, { readonly colour: MapLike; readonly normal: MapLike }>;
   };
   const dressed = GROWN_SPECIES.map((species) => {
     const host = aShape(species.host, ['bark', 'leaves'], true);
@@ -376,11 +376,25 @@ describe('a species grown in code, in bark and leaves of its own — #3322', () 
   );
 
   it.each(dressed)(
-    '$id: its wood keeps the coordinates it was grown with',
-    ({ species, shape }) => {
-      // A bark repeats; only the leaf cards are taken into a cell.
-      const uv = shape.parts[0]?.geometry.getAttribute('uv');
-      expect(Array.from(uv?.array ?? [])).toEqual(Array.from(growTree(species).full.bark.uvs));
+    '$id: its wood reads a bark of its own by length, and its host’s as it always did',
+    ({ id, species, shape }) => {
+      // Only the leaf cards are taken into a cell. A tile of its own bark must
+      // not stretch (`grown-trees.ts` §`barkTiled`); a host's is read a ring a tile.
+      const grown = growTree(species);
+      const own = GROWN_WEAR[id]?.bark !== undefined;
+      const levels = [
+        [shape.parts, grown.full] as const,
+        ...(shape.middle === undefined || grown.middle === undefined
+          ? []
+          : [[shape.middle.parts, grown.middle] as const]),
+      ];
+      for (const [parts, level] of levels) {
+        const uv = parts[0]?.geometry.getAttribute('uv');
+        expect(Array.from(uv?.array ?? [])).toEqual(
+          Array.from(own ? level.barkTiled : level.bark.uvs),
+        );
+      }
+      expect(Array.from(grown.full.barkTiled)).not.toEqual(Array.from(grown.full.bark.uvs));
     },
   );
 
@@ -394,8 +408,8 @@ describe('a species grown in code, in bark and leaves of its own — #3322', () 
         expect(bark.normalMap).toBe(hosted[0].normalMap);
         return;
       }
-      expect(bark.map).toBe(maps.bark[own].colour);
-      expect(bark.normalMap).toBe(maps.bark[own].normal);
+      expect(bark.map).toBe(maps.bark.get(own)?.colour);
+      expect(bark.normalMap).toBe(maps.bark.get(own)?.normal);
       expect(bark.map).not.toBe(hosted[0].map);
     },
   );

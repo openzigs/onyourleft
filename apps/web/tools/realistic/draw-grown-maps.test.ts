@@ -15,7 +15,9 @@ import {
   GROWN_LEAF_ATLAS,
   GROWN_LEAF_CELLS,
   GROWN_LEAF_NAMES,
+  GROWN_WEAR,
 } from '../../src/game/grown-maps';
+import { GROWN_SPECIES } from '../../src/game/grown-trees';
 
 import {
   ALPHA_GAIN,
@@ -28,6 +30,19 @@ import {
 const { columns, rows, cellPixels, normalCellPixels } = GROWN_LEAF_ATLAS;
 const colour = drawGrownMap('leaves', 'colour');
 const normal = drawGrownMap('leaves', 'normal');
+
+/**
+ * The average colour of each host tree's own leaf card over the texels its
+ * cut keeps, in sRGB bytes — measured on 2026-12-18 from the committed files'
+ * embedded `leaves` image (`ktx extract`, alpha of 128 or more). A host's
+ * impostor is baked from this card. Measure again if a host's card is remade.
+ */
+const HOST_CARD_MEANS: Readonly<Record<string, readonly [number, number, number]>> = {
+  generated_hornbeam_a: [88.3, 124.0, 39.5],
+  generated_oak_a: [91.7, 129.0, 37.4],
+  generated_hornbeam_c: [88.3, 124.0, 39.5],
+  generated_fir_a: [72.6, 86.9, 42.7],
+};
 
 /** The renderer's cut: `three-renderer.ts` §`REALISTIC_ALPHA_CUTOFF`, as a byte. */
 const CUT = 128;
@@ -148,9 +163,47 @@ describe('the grown species’ leaf atlas — #3322', () => {
     const mean = sum.map((each) => each / covered) as [number, number, number];
     expect(mean[1]).toBeGreaterThan(mean[0]);
     expect(mean[0]).toBeGreaterThan(mean[2]);
-    // Near a host's own greens, whose impostor is the far band: 73 to 92 red, 87 to 129 green.
     expect(mean[1]).toBeGreaterThan(70);
     expect(mean[1]).toBeLessThan(140);
+  });
+
+  it.each(GROWN_SPECIES.filter((species) => species.kind !== 'shrub'))(
+    '$id: its sprig’s average colour is its host’s leaf card’s, to three levels a channel',
+    (species) => {
+      // A grown tree's far band is its host's impostor, a picture of the
+      // host's own leaf card in the same light. A sprig of another average
+      // colour is a step in colour where the tree hands over to it.
+      const host = HOST_CARD_MEANS[species.host];
+      const leaf = GROWN_WEAR[species.id]?.leaf;
+      if (host === undefined || leaf === undefined) throw new Error(`${species.id}: no host card`);
+      const cell = GROWN_LEAF_CELLS[leaf];
+      const channels = [0, 1, 2, 3].map((channel) =>
+        channelOf(colour, cell.column, cell.row, cellPixels, channel),
+      ) as [number[], number[], number[], number[]];
+      const sum = [0, 0, 0];
+      let covered = 0;
+      channels[3].forEach((alpha, at) => {
+        if (alpha < CUT) return;
+        covered += 1;
+        for (const channel of [0, 1, 2] as const) {
+          sum[channel] = (sum[channel] as number) + (channels[channel][at] as number);
+        }
+      });
+      for (const channel of [0, 1, 2] as const) {
+        expect(
+          Math.abs((sum[channel] as number) / covered - host[channel]),
+          `${species.id} channel ${String(channel)}`,
+        ).toBeLessThanOrEqual(3);
+      }
+    },
+  );
+
+  it('measures a host card for every grown tree', () => {
+    const hosts = GROWN_SPECIES.filter((species) => species.kind !== 'shrub').map(
+      (species) => species.host,
+    );
+    expect(hosts).toHaveLength(4);
+    for (const host of hosts) expect(HOST_CARD_MEANS[host], host).toBeDefined();
   });
 
   it('draws nothing in the two cells no species reads', () => {

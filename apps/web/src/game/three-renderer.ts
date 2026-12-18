@@ -767,7 +767,13 @@ import {
   TINT_CODEC_ZERO,
   type TintBound,
 } from './instance-tint';
-import { GROWN_SPECIES, growTree, type GrownMesh, type GrownSpecies } from './grown-trees';
+import {
+  GROWN_SPECIES,
+  growTree,
+  type GrownLevel,
+  type GrownMesh,
+  type GrownSpecies,
+} from './grown-trees';
 import { GROWN_BARK_NAMES, GROWN_WEAR, leafCellTransform, type GrownBark } from './grown-maps';
 import {
   drawnScale,
@@ -8908,16 +8914,25 @@ async function loadEveryRealisticFile(
     const wordmark = texture(() => loaders.texture(realisticUrl(REALISTIC_WORDMARK)));
     // #3279: the road signs' atlas, loaded and settled with everything else.
     const signAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_SIGN_ATLAS)));
-    // #3322: the grown species' own leaf atlas and barks.
+    // #3322: the grown species' own leaf atlas and barks — only the ones a
+    // species of THIS set's trees wears. A spruce is hosted by a generated
+    // fir, so a load of the scanned firs fetches no spruce bark.
     const grownPair = (files: { readonly colour: string; readonly normal: string }) => ({
       colour: texture(() => loaders.texture(realisticUrl(files.colour))),
       normal: texture(() => loaders.texture(realisticUrl(files.normal))),
     });
-    const grownLeaves = grownPair(REALISTIC_GROWN_LEAVES);
-    const grownBarks = GROWN_BARK_NAMES.map((bark) => ({
-      bark,
-      ...grownPair(REALISTIC_GROWN_BARK[bark]),
-    }));
+    const grownHosts = new Set(
+      REALISTIC_VEGETATION_KINDS.flatMap((kind) =>
+        realisticVegetation(realisticTrees)[kind].map((each) => each.name),
+      ),
+    );
+    const grownWorn = GROWN_SPECIES.filter((species) => grownHosts.has(species.host)).map(
+      (species) => GROWN_WEAR[species.id],
+    );
+    const grownLeaves = grownWorn.length === 0 ? undefined : grownPair(REALISTIC_GROWN_LEAVES);
+    const grownBarks = GROWN_BARK_NAMES.filter((bark) =>
+      grownWorn.some((wear) => wear?.bark === bark),
+    ).map((bark) => ({ bark, ...grownPair(REALISTIC_GROWN_BARK[bark]) }));
     // #623: the rider's three maps, loaded and settled with everything else.
     const riderMaps = REALISTIC_RIDER_MAP_NAMES.map((map) => ({
       map,
@@ -9025,8 +9040,8 @@ async function loadEveryRealisticFile(
       rider,
       wordmark,
       signAtlas,
-      grownLeaves.colour,
-      grownLeaves.normal,
+      grownLeaves?.colour,
+      grownLeaves?.normal,
       ...grownBarks.flatMap((each) => [each.colour, each.normal]),
       ...riderMaps.map((each) => each.texture),
       ...bicycleMaps.map((each) => each.texture),
@@ -9083,16 +9098,23 @@ async function loadEveryRealisticFile(
     // that hosts it and added to its kind's shapes, after the committed ones.
     // None where the trees are the scans, which host nothing. #3322: each in
     // its own leaves, and each tree in its own bark.
-    const grownMaps: GrownMaps = {
-      leaves: grownMapsOf(await grownLeaves.colour, await grownLeaves.normal, false),
-      bark: {} as Record<GrownBark, GrownMapPair>,
-    };
+    const grownBark = new Map<GrownBark, GrownMapPair>();
     for (const each of grownBarks) {
-      grownMaps.bark[each.bark] = grownMapsOf(await each.colour, await each.normal, true);
+      grownBark.set(each.bark, grownMapsOf(await each.colour, await each.normal, true));
     }
-    for (const species of GROWN_SPECIES) {
+    const grownMaps: GrownMaps | undefined =
+      grownLeaves === undefined
+        ? undefined
+        : {
+            leaves: grownMapsOf(await grownLeaves.colour, await grownLeaves.normal, false),
+            bark: grownBark,
+          };
+    for (const species of grownMaps === undefined ? [] : GROWN_SPECIES) {
       const host = hosts.get(species.host);
-      const grown = host === undefined ? undefined : grownShapeOf(species, host, grownMaps);
+      const grown =
+        host === undefined || grownMaps === undefined
+          ? undefined
+          : grownShapeOf(species, host, grownMaps);
       if (grown === undefined) continue;
       loaded.shapes.push(grown);
       const shape = realisticMaterialsMerged ? mergeShapeMaterials(grown, species.id) : grown;
@@ -9893,25 +9915,13 @@ export function prepareRealisticShape(
 export const GROWN_HOST_MATERIALS = { bark: 'bark', leaves: 'leaves' } as const;
 
 /**
- * A grown level's wood or leaves as a geometry: its arrays, as they are —
- * but for a species' leaf cards, whose coordinates are taken into its own
- * cell of the leaf atlas (#3322, `grown-maps.ts` §`leafCellTransform`). In
- * the coordinates and not in a texture's transform, so six species read ONE
- * texture over one image and no species needs a texture of its own.
+ * A grown level's wood or leaves as a geometry: its arrays, as they are, read
+ * at `uvs` — its own, unless {@link grownShapeOf} hands it others (#3322).
  */
-function grownGeometry(
-  mesh: GrownMesh,
-  cell?: ReturnType<typeof leafCellTransform>,
-): BufferGeometry {
+function grownGeometry(mesh: GrownMesh, uvs: Float32Array = mesh.uvs): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new BufferAttribute(mesh.normals, 3));
-  const uvs =
-    cell === undefined
-      ? mesh.uvs
-      : mesh.uvs.map(
-          (value, at) => (cell.offset[at % 2] as number) + value * (cell.repeat[at % 2] as number),
-        );
   geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new BufferAttribute(mesh.colours, 3));
   geometry.setIndex(new BufferAttribute(mesh.indices, 1));
@@ -9930,7 +9940,8 @@ export interface GrownMapPair {
  */
 export interface GrownMaps {
   readonly leaves: GrownMapPair;
-  readonly bark: Record<GrownBark, GrownMapPair>;
+  /** A bark for each grown tree the load's trees host; a tree with none here wears its host's. */
+  readonly bark: ReadonlyMap<GrownBark, GrownMapPair>;
 }
 
 /**
@@ -10010,14 +10021,26 @@ export function grownShapeOf(
   const grown = growTree(species);
   const wear = GROWN_WEAR[species.id];
   if (wear === undefined) return undefined;
+  // #3322: a species' leaf cards are taken into its own cell of the leaf
+  // atlas — in the coordinates and not in a texture's transform, so six
+  // species read ONE texture over one image.
   const cell = leafCellTransform(wear.leaf);
+  const inCell = (uvs: Float32Array): Float32Array =>
+    uvs.map(
+      (value, at) => (cell.offset[at % 2] as number) + value * (cell.repeat[at % 2] as number),
+    );
+  const ownBark = wear.bark === undefined ? undefined : maps.bark.get(wear.bark);
   const materials = {
-    bark: materialWearing(bark, wear.bark === undefined ? undefined : maps.bark[wear.bark]),
+    bark: materialWearing(bark, ownBark),
     leaves: materialWearing(leaves, maps.leaves),
   };
-  const partsOf = (level: { readonly bark: GrownMesh; readonly leaves: GrownMesh }) => [
-    { geometry: grownGeometry(level.bark), material: materials.bark },
-    { geometry: grownGeometry(level.leaves, cell), material: materials.leaves },
+  const partsOf = (level: GrownLevel) => [
+    {
+      // Its own bark is a tile that must not stretch; its host's is read as it was.
+      geometry: grownGeometry(level.bark, ownBark === undefined ? level.bark.uvs : level.barkTiled),
+      material: materials.bark,
+    },
+    { geometry: grownGeometry(level.leaves, inCell(level.leaves.uvs)), material: materials.leaves },
   ];
   const tree = species.kind !== 'shrub';
   const far =

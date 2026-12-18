@@ -149,6 +149,8 @@ import {
   REALISTIC_VEGETATION_KINDS,
   realisticVegetation,
   grownMapFiles,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   type RealisticTrees,
 } from './realistic-assets';
 import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
@@ -337,15 +339,22 @@ type Renderer = typeof import('./three-renderer');
  * A fresh renderer module — the world is module state — and the whole world
  * loaded on `offered`, with the product's trees or — #1283 — the set named.
  */
+/** Every texture the last {@link loadedOn} asked its loaders for, by address. */
+let texturesAsked: string[] = [];
+
 async function loadedOn(offered: readonly string[], trees?: RealisticTrees): Promise<Renderer> {
   vi.resetModules();
+  texturesAsked = [];
   const renderer = await import('./three-renderer');
   if (trees !== undefined) renderer.setRealisticTrees(trees);
   const inner = renderer.compressedRealisticLoaders(device(offered), `${ORIGIN}/basis/`);
   const at = (url: string): string => `${ORIGIN}${url}`;
   const outcome = await renderer.loadRealisticWorld({
     model: (url) => inner.model(at(url)),
-    texture: (url) => inner.texture(at(url)),
+    texture: (url) => {
+      texturesAsked.push(url);
+      return inner.texture(at(url));
+    },
     sky: (url) => inner.sky(at(url)),
     dispose: inner.dispose,
   });
@@ -3730,6 +3739,24 @@ describe('the generated trees, loaded and drawn through the product’s own path
       // loaded — none where that tree is a scan.
       const loadedNames = new Set(
         REALISTIC_VEGETATION_KINDS.flatMap((kind) => expected[kind].map((model) => model.name)),
+      );
+      // #3322: the grown species' maps are fetched only where a species of
+      // this set's trees wears them — the atlas always, a bark only with the
+      // tree it is for. A spruce is hosted by a generated fir.
+      const asked = grownMapFiles().filter((file) =>
+        texturesAsked.some((url) => url.endsWith(`/${file}`)),
+      );
+      const worn = GROWN_SPECIES.filter((species) => loadedNames.has(species.host)).flatMap(
+        (species) => {
+          const bark = GROWN_WEAR[species.id]?.bark;
+          return bark === undefined ? [] : Object.values(REALISTIC_GROWN_BARK[bark]);
+        },
+      );
+      expect([...asked].sort(), String(set)).toEqual(
+        [...Object.values(REALISTIC_GROWN_LEAVES), ...worn].sort(),
+      );
+      expect(asked.includes(REALISTIC_GROWN_BARK.spruce.colour), String(set)).toBe(
+        set !== 'scanned-conifers',
       );
       const barks = new Set<object>();
       for (const kind of REALISTIC_VEGETATION_KINDS) {

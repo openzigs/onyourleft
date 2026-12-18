@@ -19,7 +19,7 @@ import {
   GROWN_WEAR,
   leafCellTransform,
 } from './grown-maps';
-import { GROWN_SPECIES } from './grown-trees';
+import { GROWN_SPECIES, growTree, type GrownLevel } from './grown-trees';
 
 const atlas = drawGrownMap('leaves', 'colour');
 
@@ -90,5 +90,65 @@ describe('what each grown species wears — #3322', () => {
     for (const species of GROWN_SPECIES.filter((each) => each.kind === 'shrub')) {
       expect(GROWN_WEAR[species.id]?.bark, species.id).toBeUndefined();
     }
+  });
+});
+
+/**
+ * How much taller than wide a tile of bark is drawn on each face of a level's
+ * wood, read off the mesh: metres a tile along the branch over metres a tile
+ * round it. `[least, most]` over every face.
+ */
+function tileAspect(level: GrownLevel, uvs: Float32Array): [number, number] {
+  const { positions, indices } = level.bark;
+  const apart = (a: number, b: number): number =>
+    Math.hypot(
+      (positions[a * 3] as number) - (positions[b * 3] as number),
+      (positions[a * 3 + 1] as number) - (positions[b * 3 + 1] as number),
+      (positions[a * 3 + 2] as number) - (positions[b * 3 + 2] as number),
+    );
+  let [least, most] = [Infinity, 0];
+  // Two triangles a face, as `levelOf` winds them: a, a + 1, b; a + 1, b + 1, b.
+  for (let face = 0; face < indices.length; face += 6) {
+    const [a0, a1, b0, b1] = [0, 1, 2, 4].map((at) => indices[face + at] as number) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const round = (apart(a0, a1) + apart(b0, b1)) / 2;
+    const along = (apart(a0, b0) + apart(a1, b1)) / 2;
+    const tilesRound = (uvs[a1 * 2] as number) - (uvs[a0 * 2] as number);
+    const tilesAlong = (uvs[b0 * 2 + 1] as number) - (uvs[a0 * 2 + 1] as number);
+    const aspect = along / tilesAlong / (round / tilesRound);
+    least = Math.min(least, aspect);
+    most = Math.max(most, aspect);
+  }
+  return [least, most];
+}
+
+describe('a bark of its own is not stretched — #3322', () => {
+  const trees = GROWN_SPECIES.filter((species) => GROWN_WEAR[species.id]?.bark !== undefined).map(
+    (species) => ({ id: species.id, tree: growTree(species) }),
+  );
+
+  it('is every grown tree', () => {
+    expect(trees).toHaveLength(4);
+  });
+
+  it.each(trees)('$id: a tile is as tall as it is wide, to a fifth, on every face', ({ tree }) => {
+    for (const level of [tree.full, tree.middle]) {
+      if (level === undefined) throw new Error('a tree has a middle level');
+      expect(level.barkTiled).toHaveLength(level.bark.uvs.length);
+      const [least, most] = tileAspect(level, level.barkTiled);
+      expect(least).toBeGreaterThan(1 / 1.2);
+      expect(most).toBeLessThan(1.2);
+    }
+  });
+
+  it.each(trees)('$id: one tile a ring, as its host’s bark is read, is not', ({ tree }) => {
+    // The control: the same measure on the coordinates a host's bark reads
+    // finds the stretch the review of this change saw on the trunks.
+    const [, most] = tileAspect(tree.full, tree.full.bark.uvs);
+    expect(most).toBeGreaterThan(1.2);
   });
 });
