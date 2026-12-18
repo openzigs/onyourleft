@@ -524,9 +524,9 @@ export const HORIZON_SEA_STEP_METRES = 20;
  * tiles, in metres: **160**, eight steps; a shorter stretch runs on in
  * proportion ({@link horizonSea}).
  *
- * *This repository's choice*, between two pulls. The owner's coast has the sea
- * begin 60 to 180 m from the road and the tiles end 300 to 600 m out, so its
- * shortest stretch is about 120 m and a longer length leaves a low swell over
+ * *This repository's choice*, between two pulls. On a coast road where the sea
+ * begins 60 to 180 m from the road and the tiles end 300 to 600 m out, the
+ * shortest stretch is about 120 m, and a longer length leaves a low swell over
  * the sea there. A river at the tiles' edge is rarely 60 m across, and a
  * shorter length sinks more of the hill behind it, in bigger steps.
  */
