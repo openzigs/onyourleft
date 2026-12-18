@@ -156,7 +156,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     operationId: 'createSession',
     reaches: 'own',
     summary:
-      'Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.',
+      'Sign in with a signed `oyl-auth-v1` statement. A key the instance has not seen registers a new athlete as the registration mode allows — awaiting approval by default — and only then are the recovery codes in the answer. With `renew: true` (#4514: a device renewing a sign-in it held) such a key registers nobody and is `unauthenticated`. On an instance that holds keys, every key signs in and registers ONLY inside a sealed request, with no session (ADR 0047 D-8, D-9): in plaintext it is `sealed_required` and nothing is written. New registrations are rate-limited per client address.',
     identity: true,
     request: object(
       {
@@ -168,11 +168,13 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         username: string,
         consentsToHealthData: { type: 'boolean' },
         healthDataConsentVersion: string,
+        renew: { type: 'boolean' },
       },
       Object.keys(STATEMENT_PROPERTIES),
     ),
     errors: [
       ...STATEMENT_ERRORS,
+      'unauthenticated',
       'username_taken',
       'key_revoked',
       'registration_closed',
@@ -217,6 +219,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
             username: context.json.username,
             consentsToHealthData: context.json.consentsToHealthData,
             healthDataConsentVersion: context.json.healthDataConsentVersion,
+            renew: context.json.renew,
           },
           context.client.address,
         ),
