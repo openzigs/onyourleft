@@ -518,7 +518,9 @@ describe('the heart-rate hold, through the game — #1240', () => {
       'Heart rate: 128 bpm, with a chosen range of 130–140 bpm.',
     );
     expect(strip?.querySelector('.oyl-workout-strip__range')).not.toBeNull();
-    expect(strip?.querySelector('p')?.textContent).toBe('128 bpm, range 130–140 · Target 100 W');
+    // #3662: the target the hold set, as a reading, and the line names the next block.
+    expect(strip?.querySelector('dd')?.textContent).toBe('100 W');
+    expect(strip?.querySelector('p')?.textContent).toBe('Last block');
     expect(document.querySelector('[data-testid="oyl-hud-plan-here"]')).toBeNull();
     expect(formatViolations(auditAccessibility(document))).toBe('');
 

@@ -10,7 +10,7 @@
  * be counted.
  */
 
-import { Profiler } from 'react';
+import { Profiler, type JSX } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { expandWorkout, seconds, thresholdShare } from '@onyourleft/domain';
@@ -32,6 +32,9 @@ vi.mock('./workout-graph', async (importOriginal) => {
     ...original,
     workoutGraphPaths: vi.fn(original.workoutGraphPaths),
     workoutStripPaths: vi.fn(original.workoutStripPaths),
+    // Called once on every render of the graph or the strip (`useDrawnInput`):
+    // what #3662's render count reads.
+    workoutGraphMemoKey: vi.fn(original.workoutGraphMemoKey),
   };
 });
 
@@ -231,6 +234,70 @@ describe('the plan’s bands are not built again on a tick — #3660', () => {
     expect(ofThisPlan()).toBe(1);
     // One commit per handing-over, never more.
     expect(commits).toBeLessThanOrEqual(1 + 10 * 4);
+    mounted.unmount();
+  });
+});
+
+/**
+ * #3662: the HUD renders every animation frame, and hands the strip a new
+ * workout about once a second (`GameView` copies it out each second). The
+ * strip renders once a snapshot, never a frame, and its profile's zone paths
+ * are the same strings, by reference, for every tick of one plan.
+ */
+describe('the HUD strip renders once a snapshot and never a frame — #3662', () => {
+  it('600 HUD frames with one snapshot: one render; ten ticks: ten, the zones the same strings', async () => {
+    const timeline = expandWorkout({
+      name: 'frames',
+      blocks: [
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(1.1) },
+      ],
+    });
+    const at = (
+      elapsedSeconds: number,
+      trace: readonly graph.WorkoutTraceSample[],
+    ): graph.WorkoutGraphInput => ({
+      elapsedSeconds,
+      timeline,
+      holdingWatts: 150,
+      thresholdWatts: 250,
+      trace,
+      live: { power: 148, heartRate: undefined },
+    });
+    /** The HUD: a parent that renders on every frame. */
+    function Hud(props: {
+      readonly frame: number;
+      readonly workout: graph.WorkoutGraphInput;
+    }): JSX.Element {
+      return (
+        <div data-frame={props.frame}>
+          <WorkoutStrip workout={props.workout} />
+        </div>
+      );
+    }
+    const renders = vi.mocked(graph.workoutGraphMemoKey);
+    const built = vi.mocked(graph.workoutStripPaths);
+    let trace: readonly graph.WorkoutTraceSample[] = [{ ...SAMPLE, at: 300 }];
+    let workout = at(300, trace);
+    const before = renders.mock.calls.length;
+    const mounted = await mount(<Hud frame={0} workout={workout} />);
+    for (let frame = 1; frame < 600; frame += 1) {
+      await mounted.rerender(<Hud frame={frame} workout={workout} />);
+    }
+    expect(renders.mock.calls.length - before).toBe(1);
+    const first = built.mock.results.at(-1)?.value as graph.WorkoutStripPaths;
+    for (let tick = 1; tick <= 10; tick += 1) {
+      trace = graph.withTraceSample(trace, { ...SAMPLE, at: 300 + tick });
+      workout = at(300 + tick, trace);
+      // A second of frames on the one snapshot.
+      for (let frame = 0; frame < 5; frame += 1) {
+        await mounted.rerender(<Hud frame={600 + tick * 5 + frame} workout={workout} />);
+      }
+      const latest = built.mock.results.at(-1)?.value as graph.WorkoutStripPaths;
+      expect(latest.profile.nowFraction).toBeCloseTo((300 + tick) / 1200, 6);
+      expect(latest.profile.zones, `tick ${String(tick)}`).toBe(first.profile.zones);
+    }
+    expect(renders.mock.calls.length - before).toBe(11);
     mounted.unmount();
   });
 });
