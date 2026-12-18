@@ -236,6 +236,8 @@ export function crashShare(seconds: number, reducedMotion: boolean): number | un
   // pose until CRASH_SECONDS, so the HUD's "Crashed" ends as the rider is up.
   if (reducedMotion) return seconds < CRASH_RISE_AT_SECONDS ? 1 : undefined;
   if (seconds < CRASH_FALL_SECONDS) return (seconds / CRASH_FALL_SECONDS) ** 2;
+  // Back on its wheels from the lifted moment to the end.
+  if (seconds >= CRASH_LIFTED_SECONDS) return 0;
   // Smoothstep down to nought: no jump as the lift starts or as it ends.
   return 1 - eased((seconds - CRASH_LIFT_AT_SECONDS) / CRASH_LIFT_SECONDS);
 }
