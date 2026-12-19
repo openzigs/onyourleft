@@ -496,8 +496,10 @@ export function WorkoutsView({
         setAdded(undefined);
         return;
       }
-      setBlocks((current) => [...current, outcome.value]);
-      setAdded((last) => ({ position: blocks.length + 1, turn: (last?.turn ?? 0) + 1 }));
+      // N comes from the same list the blocks are set to, so the two cannot disagree.
+      const next = [...blocks, outcome.value];
+      setBlocks(next);
+      setAdded((last) => ({ position: next.length, turn: (last?.turn ?? 0) + 1 }));
       // The kind is kept and everything else cleared: a rider adding six
       // intervals blocks should not re-pick "Intervals" six times, and a rider
       // who wanted a different kind is one click from it.
@@ -506,7 +508,7 @@ export function WorkoutsView({
       setRefusal(undefined);
       setSaved(undefined);
     },
-    [blocks.length, draft],
+    [blocks, draft],
   );
 
   const onRemoveBlock = useCallback((index: number): void => {
@@ -1162,15 +1164,22 @@ export function WorkoutsView({
                   Add block
                 </Button>
                 {/* #4542: where the block went, AFTER the button so its line
-                    moves nothing above the finger that pressed it. Live, and
-                    mounted only while it has something to say, as this view's
-                    other messages are; keyed by the add, so each add is a new
-                    line and the same words are announced again. */}
-                {added === undefined ? null : (
-                  <p key={added.turn} className="oyl-muted" role="status" data-oyl-block-added="">
-                    Block {String(added.position)} added
-                  </p>
-                )}
+                    moves nothing above the finger that pressed it. The live
+                    region is mounted from load and empty, so it says and shows
+                    nothing until an add: an announcement is only guaranteed for
+                    a change INSIDE a region that already exists, and WebKit
+                    (VoiceOver) is the least forgiving of one inserted already
+                    holding its words. Only the line inside it is swapped, keyed
+                    by the add, so each add is a new node and the same words
+                    ("Block 2 added" after a removal and another add) are
+                    announced again. */}
+                <div role="status" data-oyl-block-added-region="">
+                  {added === undefined ? null : (
+                    <p key={added.turn} className="oyl-muted" data-oyl-block-added="">
+                      Block {String(added.position)} added
+                    </p>
+                  )}
+                </div>
               </form>
 
               {/*

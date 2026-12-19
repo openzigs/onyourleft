@@ -566,6 +566,74 @@ describe('#3671 — the builder on a grid, its profile always there', () => {
     expect(said()).not.toBe(first);
   });
 
+  it('keeps the “Block N added” region mounted and empty from load, swapping only the line inside it — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const region = (): Element | null => form.querySelector('[data-oyl-block-added-region]');
+    const atLoad = region();
+    // There from load, a polite live region, and saying and showing nothing.
+    expect(atLoad?.getAttribute('role')).toBe('status');
+    expect(atLoad?.textContent).toBe('');
+    expect(atLoad?.childElementCount).toBe(0);
+    await addSteady(view, '10', '60');
+    // The same region, now holding the line: the change is INSIDE it.
+    expect(region()).toBe(atLoad);
+    expect(atLoad?.textContent).toBe('Block 1 added');
+    // The line is not a live region of its own, so the words are said once.
+    expect(liveRegionsSaying(view.container, 'Block 1 added')).toBe(1);
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
+    expect(region()).toBe(atLoad);
+    expect(atLoad?.textContent).toBe('');
+  });
+
+  it('clears the “Block N added” line when a workout is saved — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    await typeInto(field(view.container, 'workout-name'), 'Tempo');
+    await activateWithKeyboard(buttonSaying(view.container, 'Save workout') as HTMLElement);
+    await settle();
+    expect(view.container.textContent).toContain('Saved “Tempo”.');
+    // The list is empty after a save, so no line may still name a block in it.
+    expect(said()).toBeNull();
+    expect(view.container.textContent).not.toContain('Block 1 added');
+  });
+
+  it('clears the “Block N added” line when an add is refused, so only the refusal speaks — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const said = (): Element | null => form.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    // Minutes left empty: the add is refused.
+    await typeInto(field(view.container, 'block-percent'), '70');
+    await activateWithKeyboard(buttonSaying(view.container, 'Add block') as HTMLElement);
+    const regions = queryAll(form, '[role="status"], [aria-live], [role="alert"]').filter(
+      (region) => (region.textContent ?? '') !== '',
+    );
+    expect(regions).toHaveLength(1);
+    expect(said()).toBeNull();
+    expect(form.textContent).not.toContain('Block 1 added');
+  });
+
+  it('clears the “Block N added” line when a workout is chosen, so coming back does not say it again — #4542', async () => {
+    const stub = workoutStub(ATHLETE, [workout()]);
+    const view = await render(stub);
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    await view.rerender(
+      <WorkoutsView port={stub} now={() => 1_700_000_500} selected="workout-1" />,
+    );
+    await settle();
+    await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);
+    await settle();
+    // The block is still in the builder; the line about adding it is not.
+    expect(buttonSaying(view.container, 'Remove block 1')).toBeDefined();
+    expect(said()).toBeNull();
+  });
+
   it('says the workout’s length and block count beside “This workout”', async () => {
     const view = await render(workoutStub(ATHLETE));
     const head = (): string => view.container.querySelector('.oyl-builder-head')?.textContent ?? '';
@@ -1001,7 +1069,13 @@ describe('#670 — a selected workout', () => {
     await settle();
     expect(view.container.textContent).not.toContain('Saved “Tempo”.');
     expect(view.container.textContent).not.toContain('Choose a workout file to import.');
-    expect(queryAll(view.container, '[role="status"], [aria-live]').length).toBe(0);
+    // #4542: the one region still mounted is the "Block N added" line's,
+    // which is there from load and says nothing until an add.
+    const regions = queryAll(view.container, '[role="status"], [aria-live]');
+    expect(regions.filter((region) => (region.textContent ?? '') !== '')).toEqual([]);
+    expect(regions.map((region) => region.hasAttribute('data-oyl-block-added-region'))).toEqual([
+      true,
+    ]);
   });
 
   it('does not carry one workout’s confirmation or export note to the next one chosen — #723', async () => {
