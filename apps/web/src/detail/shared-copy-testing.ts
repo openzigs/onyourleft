@@ -10,9 +10,7 @@
  * This waits for what the rider sees instead: the "working out" line going.
  */
 
-import { act } from 'react';
-
-import { activateWithKeyboard, queryAll } from '../testing/mount';
+import { activateWithKeyboard, queryAll, settledWhen } from '../testing/mount';
 import { SHARED_WORKING_TEXT } from '../views/ActivityDetailView';
 
 /** The button that opens the shared view, or a throw that says it is missing. */
@@ -30,18 +28,11 @@ export function sharedCopyPending(): boolean {
 }
 
 /**
- * Wait until the open shared view has stopped saying it is working, a bounded
- * number of turns on the real clock, and throw if it never does.
+ * Wait until the open shared view has stopped saying it is working, and throw
+ * if it never does.
  */
 export async function sharedCopyReady(): Promise<void> {
-  for (let turn = 0; turn < 400 && sharedCopyPending(); turn += 1) {
-    await act(async () => {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 10);
-      });
-    });
-  }
-  if (sharedCopyPending()) throw new Error('the shared copy never arrived');
+  await settledWhen(() => !sharedCopyPending(), 'the shared copy arriving');
 }
 
 /** Press the shared view's button as a rider does, and wait for its copy. */
