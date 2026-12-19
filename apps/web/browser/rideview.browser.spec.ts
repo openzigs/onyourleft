@@ -2495,6 +2495,21 @@ interface GraphLane {
   readonly caption: GraphBox;
   readonly captionText: readonly string[];
   readonly captionFontSize: number;
+  /** The caption's first part, the lane's title: its own line in the third lane (#3661). */
+  readonly title: GraphBox;
+  /**
+   * #3661: the third lane's two live numbers, on a line under its title at
+   * the `lead` size; `undefined` on a lane whose caption is one reading.
+   */
+  readonly readings:
+    | {
+        readonly box: GraphBox;
+        readonly fontSize: number;
+        readonly parts: readonly GraphBox[];
+        /** Says more than the two numbers, and keeps the caption's size (#3661). */
+        readonly qualified: boolean;
+      }
+    | undefined;
   readonly svg: GraphBox;
   readonly well: GraphBox;
   readonly marks: readonly {
@@ -2545,8 +2560,24 @@ async function graphOnTheRideScreen(page: Page) {
         name: lane.getAttribute('data-oyl-lane') ?? '',
         box: boxOf(lane),
         caption: boxOf(caption),
-        captionText: [...caption.querySelectorAll('span')].map((each) => each.textContent ?? ''),
+        captionText: [...caption.querySelectorAll(':scope > span')].map(
+          (each) => each.textContent ?? '',
+        ),
         captionFontSize: Number.parseFloat(getComputedStyle(caption).fontSize),
+        title: boxOf(caption.querySelector(':scope > span') ?? caption),
+        readings: (() => {
+          const readings = caption.querySelector('.oyl-workout-graph__readings');
+          const parts = [...caption.querySelectorAll('.oyl-workout-graph__reading')];
+          const first = parts[0];
+          return readings === null || first === undefined
+            ? undefined
+            : {
+                box: boxOf(readings),
+                fontSize: Number.parseFloat(getComputedStyle(first).fontSize),
+                parts: parts.map(boxOf),
+                qualified: readings.hasAttribute('data-oyl-qualified'),
+              };
+        })(),
         svg: boxOf(svg),
         well: boxOf(well),
         marks: [...svg.querySelectorAll('path')].map((path) => {
@@ -2557,15 +2588,18 @@ async function graphOnTheRideScreen(page: Page) {
             paint: style.stroke === 'none' ? style.fill : style.stroke,
           };
         }),
-        chips: [...well.querySelectorAll('.oyl-workout-graph__scale')].map((chip) => {
-          const style = getComputedStyle(chip);
-          return {
-            text: chip.textContent ?? '',
-            box: boxOf(chip),
-            fontSize: Number.parseFloat(style.fontSize),
-            colour: style.color,
-          };
-        }),
+        // Only the numbers drawn: #3661 hides the last lane's two ends in a hold.
+        chips: [...well.querySelectorAll('.oyl-workout-graph__scale')]
+          .filter((chip) => chip.getClientRects().length > 0)
+          .map((chip) => {
+            const style = getComputedStyle(chip);
+            return {
+              text: chip.textContent ?? '',
+              box: boxOf(chip),
+              fontSize: Number.parseFloat(style.fontSize),
+              colour: style.color,
+            };
+          }),
       };
     });
     const groupBox = boxOf(group);
@@ -2637,6 +2671,22 @@ async function graphOnTheRideScreen(page: Page) {
 }
 
 type GraphSeen = NonNullable<Awaited<ReturnType<typeof graphOnTheRideScreen>>>;
+
+/**
+ * Whether a lane's caption is as many lines as it may be. A caption of one
+ * reading: `lines` lines of its own size. The third lane's (#3661): its title
+ * on one line, and the whole caption — its title and its two live numbers,
+ * beside it or under it — `lines` lines of the larger of the two sizes.
+ */
+function captionFits(lane: GraphLane, lines = 1): boolean {
+  if (lane.readings === undefined) {
+    return lane.caption.height <= lines * 1.7 * lane.captionFontSize;
+  }
+  return (
+    lane.title.height <= 1.7 * lane.captionFontSize &&
+    lane.caption.height <= lines * 1.7 * Math.max(lane.captionFontSize, lane.readings.fontSize)
+  );
+}
 
 /** How tall `theme.css` makes each lane's drawing where the lanes are STACKED, in rem. */
 const LANE_REM: Readonly<Record<string, number>> = { plan: 4.5, 'heart-rate': 4, trace: 5.5 };
@@ -2820,7 +2870,7 @@ for (const viewport of EASED_VIEWPORTS) {
     const band = plan.marks.find((mark) => mark.name.startsWith('oyl-block-chart__band-'));
     expect(band?.box.height ?? 0).toBeGreaterThan(2);
     expect(markOf(plan, 'oyl-workout-graph__now').height).toBeGreaterThan(2);
-    expect(markOf(trace, 'oyl-workout-graph__target').height).toBeGreaterThan(2);
+    expect(markOf(trace, 'oyl-workout-graph__band').height).toBeGreaterThan(2);
     expect(markOf(trace, 'oyl-workout-graph__power').height).toBeGreaterThan(2);
     // #3660: the one block, 90 % of threshold, from the start of the lane —
     // ridden and to come alike — on a scale whose top is 125 %: 72 % of the lane.
@@ -2831,9 +2881,18 @@ for (const viewport of EASED_VIEWPORTS) {
     expect(plan.chips.map((chip) => chip.text)).toEqual(['50%', '100% · 250\u00a0W']);
     expect(namesOf(plan)).not.toContain('oyl-block-chart__rule');
     expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
-    // The scale's two ends are written beside the last lane, top above bottom.
-    expect(trace.chips.map((chip) => chip.text)).toEqual(['280 W', '170 W']);
-    expect(trace.chips[0]?.box.bottom ?? 0).toBeLessThan(trace.chips[1]?.box.top ?? 0);
+    // The scale's two ends are written beside the last lane, top above bottom,
+    // and #3661 the target held now between them, beside its line.
+    const ends = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
+    expect(ends[1]).toBe(225);
+    expect(ends[0] ?? 0).toBeGreaterThan(225);
+    expect(ends[2] ?? Infinity).toBeLessThan(225);
+    for (const [upper, lower] of [
+      [trace.chips[0], trace.chips[1]],
+      [trace.chips[1], trace.chips[2]],
+    ] as const) {
+      expect(upper?.box.bottom ?? 0).toBeLessThan(lower?.box.top ?? 0);
+    }
     console.log(
       `#1307 the workout graph — ${viewport.name}: ${seen.frame.width.toFixed(1)} × ${seen.frame.height.toFixed(1)} px at y = ${seen.frame.top.toFixed(1)}`,
     );
@@ -2889,10 +2948,19 @@ for (const state of LANDSCAPE_STATES) {
         // #3660: but for the last lane's beside the zone key, which may take
         // two — its column is the plan lane's height whatever it wraps to.
         const lines = lane.name === 'trace' && seen.lanes.length === 2 ? 2 : 1;
-        expect(lane.caption.height, `${lane.name} caption`).toBeLessThanOrEqual(
-          lines * 1.7 * lane.captionFontSize,
-        );
+        expect(captionFits(lane, lines), `${lane.name} caption`).toBe(true);
       }
+    }
+    // #3661: the last lane's two live numbers at the `lead` step at least,
+    // and its drawing at least 64 px tall — but in a hold, where it shares
+    // the column with the heart-rate lane at #3660's 2.5rem each.
+    const trace = laneOf(seen, 'trace');
+    const hold = seen.lanes.some((lane) => lane.name === 'heart-rate');
+    if (trace.readings?.qualified === false && !hold) {
+      expect(trace.readings.fontSize).toBeGreaterThanOrEqual(1.25 * seen.rem - 0.01);
+    }
+    if (!hold) {
+      expect(trace.svg.height).toBeGreaterThanOrEqual(64 - SUBPIXEL_TOLERANCE);
     }
     // Larger than it was in the trainer's 360 px column.
     expect(seen.group.width).toBeGreaterThan(700);
@@ -2947,7 +3015,7 @@ test(`a paused hold’s three captions stay on one line each on wider fonts — 
     const seen = await graphOnTheRideScreen(page);
     if (seen === undefined) throw new Error('no workout graph');
     expect(seen.lanes).toHaveLength(3);
-    if (seen.lanes.some((lane) => lane.caption.height > 1.7 * lane.captionFontSize)) {
+    if (seen.lanes.some((lane) => !captionFits(lane))) {
       break;
     }
     fitted.push(spacing);
@@ -2965,6 +3033,59 @@ test(`a paused hold’s three captions stay on one line each on wider fonts — 
     `#1307 a paused hold’s captions — ${viewport.name}: one line each up to ${String(fitted.at(-1))}em of letter-spacing; narrowest drawing ${narrowest.toFixed(1)} px`,
   );
 });
+
+/**
+ * #3661 — a qualified caption on wider fonts. Beside the key's sentence the
+ * last lane's caption says more than its two numbers in the eased, raised
+ * and refused states ("No target sent (plan asks 75 W) · You 147 W", the
+ * longest). On a Mac it fitted its column with 3 px to spare and was green;
+ * on the CI runner's wider fonts it took a third line, and the right-hand
+ * column ended 16.5 px under the plan's. The same search as above: the
+ * caption's letters spaced further apart, and at each width the column still
+ * ends where the plan's does.
+ *
+ * Measured on a Mac: it holds up to 0.08em and breaks at 0.14em; it broke at
+ * 0.08em before `theme.css` §"a qualified caption".
+ */
+for (const state of ['eased', 'raised', 'refused'] as const) {
+  test(`a qualified caption keeps the last lane’s column beside the plan’s on wider fonts — #3661 — ?workout=${state} — ${TABLET_IN_THE_SHELL.name}`, async ({
+    page,
+  }) => {
+    const viewport = TABLET_IN_THE_SHELL;
+    await open(page, viewport, `?workout=${state}`);
+    for (const spacing of [0, 0.04, 0.08]) {
+      await page.evaluate((em) => {
+        const id = 'oyl-test-wider-captions';
+        const style = document.getElementById(id) ?? document.createElement('style');
+        style.id = id;
+        style.textContent = `.oyl-workout-graph__caption { letter-spacing: ${String(em)}em; }`;
+        document.head.append(style);
+      }, spacing);
+      const seen = await graphOnTheRideScreen(page);
+      if (seen === undefined) throw new Error('no workout graph');
+      const plan = laneOf(seen, 'plan');
+      const trace = laneOf(seen, 'trace');
+      expect(trace.readings?.qualified, `${state} at ${String(spacing)}em`).toBe(true);
+      expect(trace.box.bottom, `${state} at ${String(spacing)}em`).toBeLessThanOrEqual(
+        plan.box.bottom + 1,
+      );
+      expect(trace.svg.height).toBeGreaterThanOrEqual(64 - SUBPIXEL_TOLERANCE);
+      // Broken between its units only: never "75" on one line and "W)" on the next.
+      const broken = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-oyl-lane="trace"] .oyl-workout-graph__unit')]
+          .filter((unit) => {
+            const range = document.createRange();
+            range.selectNodeContents(unit);
+            return (
+              new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1
+            );
+          })
+          .map((unit) => unit.textContent),
+      );
+      expect(broken, `${state} at ${String(spacing)}em`).toEqual([]);
+    }
+  });
+}
 
 /**
  * The same states at the 4:3 shell size this suite assumes (1024×720, fold
@@ -3056,11 +3177,11 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       // At 0 W there is no step to shade.
       expect(namesOf(plan).filter((name) => name.includes('held'))).toEqual([]);
       // The 0 W target is a step with a height, its edge clear of the lane's bottom line.
-      const edge = markOf(trace, 'oyl-workout-graph__target-edge');
+      const edge = markOf(trace, 'oyl-workout-graph__band-centre');
       expect(trace.well.bottom - edge.bottom).toBeGreaterThanOrEqual(4);
-      expect(markOf(trace, 'oyl-workout-graph__target').height).toBeGreaterThanOrEqual(4);
+      expect(markOf(trace, 'oyl-workout-graph__band').height).toBeGreaterThanOrEqual(4);
       expect(trace.captionText[1]).toMatch(/^Target 0 W \(plan asks 225 W\) · You \d+ W$/);
-      expect(trace.chips.at(-1)?.text).toBe('0 W');
+      expect(trace.chips.at(-1)?.text).toBe('0');
       // The one sentence under the graph, and nothing else.
       expect(seen.keyText).toBe(
         'At the line, the dashed outline is what the plan asks for now, 225\u00a0W. The trainer confirmed 0\u00a0W instead, so nothing is shaded.',
@@ -3109,18 +3230,23 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       const seen = await openGraph(page, viewport, 'stepped');
       expectGraphLaidOut(seen, viewport);
       const trace = laneOf(seen, 'trace');
-      // 138 W and 263 W inside the window: the target's edge spans most of the lane.
-      const edge = markOf(trace, 'oyl-workout-graph__target-edge');
-      expect(edge.height / trace.svg.height).toBeGreaterThan(0.5);
+      // 138 W and 263 W inside the window: the target's line spans much of the
+      // lane, which #3661 stretches below so that 263 W is in its middle third.
+      const edge = markOf(trace, 'oyl-workout-graph__band-centre');
+      expect(edge.height / trace.svg.height).toBeGreaterThan(0.3);
       expect(edge.width).toBeGreaterThan(trace.svg.width * 0.95);
       expect(markOf(trace, 'oyl-workout-graph__power').height / trace.svg.height).toBeGreaterThan(
-        0.5,
+        0.3,
       );
       expect(trace.captionText[1]).toMatch(/^Target 263 W · You \d+ W$/);
-      const [top, bottom] = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
-      expect(top ?? 0).toBeGreaterThanOrEqual(263);
-      expect(bottom ?? Infinity).toBeLessThanOrEqual(138);
-      expect(bottom ?? 0).toBeGreaterThan(90);
+      const [top, target, bottom] = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
+      expect(top ?? 0).toBeGreaterThanOrEqual(276);
+      expect(target).toBe(263);
+      expect(bottom ?? Infinity).toBeLessThanOrEqual(131);
+      // #3661: 263 W held now stands in the lane's middle third.
+      const share = (263 - (bottom ?? 0)) / ((top ?? 0) - (bottom ?? 0));
+      expect(share).toBeGreaterThanOrEqual(1 / 3);
+      expect(share).toBeLessThanOrEqual(2 / 3);
       // An ordinary block: nothing is marked as held instead, and nothing is said.
       const plan = laneOf(seen, 'plan');
       expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
@@ -3158,7 +3284,7 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(seen.name).toMatch(/Heart rate: 1[34]\d bpm, with a chosen range of 130–140 bpm\./);
       // The target the hold set, easing in the lane underneath.
       expect(
-        markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__target-edge').height,
+        markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__band-centre').height,
       ).toBeGreaterThan(4);
       // ⚠️ The owner's ruling. The hold holds 119 W where the block started at
       // 125 W: that is the workout doing what it was asked. No dashed outline,
@@ -3180,7 +3306,7 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(laneOf(seen, 'trace').captionText[1]).toBe('Paused · Target 50 W · You 0 W');
       // ⚠️ Not the newest sample's 225 W, which is what is still DRAWN.
       expect(seen.groupText).not.toContain('225');
-      expect(markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__target').height).toBeGreaterThan(2);
+      expect(markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__band').height).toBeGreaterThan(2);
       expect(seen.name).toContain('Workout graph. Paused.');
       expect(seen.name).toContain('Target the trainer last confirmed: 50 W.');
       expect(seen.name).not.toContain('asks for');
@@ -3264,7 +3390,11 @@ test('the running workout’s graph in the dark theme: the frame, the numbers an
   );
   expect(paints.get('oyl-workout-graph__now')).toBe(INK);
   expect(paints.get('oyl-workout-graph__heart-rate')).toBe(INK);
-  expect(paints.get('oyl-workout-graph__target-edge')).toBe(INK);
+  expect(paints.get('oyl-workout-graph__band-centre')).toBe(INK);
+  expect(paints.get('oyl-workout-graph__band-edge')).toBe(INK);
+  // #3661: the newest reading, cased in the frame's own surface.
+  expect(paints.get('oyl-workout-graph__newest')).toBe('rgb(175, 241, 60)');
+  expect(paints.get('oyl-workout-graph__newest-casing')).toBe(SURFACE);
   expect(paints.get('oyl-workout-graph__range-edge')).toBe(INK_MUTED);
   // #3660: the cased marks — ink over the frame's own surface — and the rail.
   expect(paints.get('oyl-workout-graph__now-casing')).toBe(SURFACE);
@@ -4485,6 +4615,129 @@ test.describe('a threshold test’s cue line — #3685', () => {
     });
   }
 });
+
+/**
+ * #3661 — the last lane, the live power against the band to ride in.
+ *
+ * The fold, the captions and the lane's height are held in §"the whole graph
+ * is on screen" above, in every state. Here: no band is drawn where no target
+ * was confirmed (control lost, a target not sent); the newest reading's dot
+ * is cased in the well's own `surface`, read by pixel in both palettes; and
+ * at 390×844 at twice the text size nothing spills and no two numbers on the
+ * lane — its scale and its time axis — overlap.
+ */
+async function traceLaneOf(page: Page) {
+  return page.evaluate(() => {
+    const lane = document.querySelector('[data-oyl-workout-graph="panel"] [data-oyl-lane="trace"]');
+    const svg = lane?.querySelector('svg');
+    if (!lane || !svg) throw new Error('no trace lane');
+    const box = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    };
+    const band = lane.querySelector('.oyl-workout-graph__band');
+    const newest = lane.querySelector('.oyl-workout-graph__newest');
+    const frame = document.querySelector('[data-oyl-workout-graph="panel"] [role="img"]');
+    return {
+      svg: box(svg),
+      band: band === null ? undefined : box(band),
+      newest: newest === null ? undefined : box(newest),
+      numbers: [...lane.querySelectorAll('.oyl-workout-graph__scale, .oyl-workout-graph__tick')]
+        .filter((each) => each.getClientRects().length > 0)
+        .map((each) => ({ text: each.textContent ?? '', box: box(each) })),
+      frameOverflow: frame === null ? 0 : frame.scrollWidth - frame.clientWidth,
+    };
+  });
+}
+
+for (const state of ['lost', 'refused'] as const) {
+  test(`#3661 — no band is drawn where no target was confirmed — ?workout=${state} — ${TABLET_IN_THE_SHELL.name}`, async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL, `?workout=${state}`);
+    const seen = await traceLaneOf(page);
+    // Lost: the band ends where control went, well before now. Refused: the
+    // block's target was never sent, and nothing in the window was confirmed.
+    if (state === 'lost') {
+      expect(seen.band).toBeDefined();
+      expect(seen.band?.right ?? Infinity).toBeLessThan(seen.svg.right - 10);
+    } else {
+      expect(seen.band?.right ?? -Infinity).toBeLessThan(seen.svg.right - 10);
+    }
+  });
+}
+
+for (const theme of THEMES) {
+  test(`#3661 — the newest reading is a dot cased in the well's surface, by pixel — ${theme} — ${TABLET.name}`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page, TABLET, '?workout=stepped');
+    const seen = await traceLaneOf(page);
+    if (seen.newest === undefined) throw new Error('no newest reading drawn');
+    const x = (seen.newest.left + seen.newest.right) / 2;
+    const y = Math.round((seen.newest.top + seen.newest.bottom) / 2);
+    const left = Math.floor(x) - 10;
+    const file = testInfo.outputPath(`newest-${theme}.png`);
+    await page.screenshot({ path: file, clip: { x: left, y, width: 20, height: 1 } });
+    const png = decodePng(file);
+    // Device pixels per CSS pixel, from the screenshot itself.
+    const scale = png.width / 20;
+    const at = (css: number): string => {
+      const offset = Math.floor((css - left) * scale) * 4;
+      return `#${[0, 1, 2]
+        .map((channel) => (png.data[offset + channel] ?? 0).toString(16).padStart(2, '0'))
+        .join('')}`;
+    };
+    const colours = paletteColours(theme);
+    const near = (found: string, expected: string): boolean =>
+      contrastRatio(found, expected) < 1.05;
+    // The dot (6 px across) on BOTH sides of its centre — the right half
+    // too, past the drawing's edge, which a clipping drawing cut off — and
+    // its casing (10 px across) between it and the band and the line under it.
+    for (const dot of [at(x - 2), at(x), at(x + 2)]) {
+      expect(near(dot, colours.accentText), `the dot is ${dot}`).toBe(true);
+    }
+    for (const casing of [at(x - 4), at(x + 4)]) {
+      expect(near(casing, colours.surface), `the casing is ${casing}`).toBe(true);
+    }
+    expect(contrastRatio(colours.accentText, colours.surface)).toBeGreaterThanOrEqual(3);
+  });
+}
+
+for (const theme of THEMES) {
+  test(`#3661 — at twice the text size nothing spills and the last lane's numbers overlap nothing — ${theme} — ${PHONE_UPRIGHT.name}`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page, PHONE_UPRIGHT, '?workout=stepped');
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await traceLaneOf(page);
+    const note = seen.numbers
+      .map((each) => `${each.text} ${each.box.left.toFixed(0)}–${each.box.right.toFixed(0)}`)
+      .join(', ');
+    testInfo.annotations.push({
+      type: `#3661 the last lane at 200 % — ${theme}`,
+      description: note,
+    });
+    expect(seen.frameOverflow, note).toBeLessThanOrEqual(0);
+    // The time axis thinned to its two ends; the target's number kept.
+    expect(seen.numbers.map((each) => each.text)).toEqual(
+      expect.arrayContaining(['-5 min', 'now', '263']),
+    );
+    expect(seen.numbers.map((each) => each.text)).not.toContain('-3');
+    seen.numbers.forEach((one, index) => {
+      for (const other of seen.numbers.slice(index + 1)) {
+        const apart =
+          one.box.right <= other.box.left + 0.5 ||
+          other.box.right <= one.box.left + 0.5 ||
+          one.box.bottom <= other.box.top + 0.5 ||
+          other.box.bottom <= one.box.top + 0.5;
+        expect(apart, `${one.text} overlaps ${other.text} — ${note}`).toBe(true);
+      }
+    });
+  });
+}
 
 /**
  * #3659 — the target gauge (`workout/TargetBand.tsx`), redrawn to read at a

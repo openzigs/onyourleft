@@ -13322,7 +13322,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
     expect(asRunning.kind === 'heart-rate' ? asRunning.range : '').not.toBe('');
     expect(workoutStripName(paused)).toMatch(/Heart rate: \d+ bpm\./);
     expect(workoutStripName(paused)).not.toContain('chosen range');
-    expect(strip.progress.done).not.toBe('');
+    expect(strip.profile.ridden).not.toBe('');
 
     // And everything is back on resume, through the same controller.
     await rig.controller.resume();

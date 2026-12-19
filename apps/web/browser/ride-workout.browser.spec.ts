@@ -73,7 +73,24 @@ interface GraphSight {
   readonly stacked: boolean;
   readonly route: Box | undefined;
   readonly laneBox: Box | undefined;
-  readonly progressBox: Box | undefined;
+  /** #3662: the workout's profile, where the progress bar was. */
+  readonly profileBox: Box | undefined;
+  /** #3662: the two readings, their digits' size, and how far they overrun their boxes. */
+  readonly readings: {
+    readonly box: Box;
+    readonly labels: readonly string[];
+    readonly values: readonly string[];
+    readonly fontSize: number;
+    readonly overflow: number;
+  };
+  /** The size of the HUD's own *To go* reading's digits, beside the strip. */
+  readonly toGoFontSize: number | undefined;
+  /** Every element of the strip, itself included. */
+  readonly nodes: number;
+  /** How far the strip's content overruns its own box, downwards. */
+  readonly overflow: number;
+  /** Whether the "Next" line is laid out: a short strip drops it first. */
+  readonly textShown: boolean;
   readonly text: {
     readonly box: Box;
     readonly content: string;
@@ -110,9 +127,15 @@ async function graphOnTheHud(page: Page): Promise<GraphSight | undefined> {
     const route = document.querySelector('.oyl-hud__route');
     const text = strip.querySelector('p');
     const lane = strip.querySelector('.oyl-workout-strip__lane');
-    const progress = strip.querySelector('.oyl-workout-strip__progress');
+    const profile = strip.querySelector('.oyl-workout-strip__profile');
+    const readings = strip.querySelector('.oyl-workout-strip__readings');
     if (text === null) throw new Error('the strip has no line of text');
+    if (readings === null) throw new Error('the strip has no readings');
     const textStyle = getComputedStyle(text);
+    const values = [...readings.querySelectorAll('dd')];
+    const toGo = [...document.querySelectorAll('.oyl-hud__field')]
+      .find((field) => field.querySelector('.oyl-hud__label')?.textContent === 'To go')
+      ?.querySelector('.oyl-hud__value');
     return {
       role: strip.getAttribute('role'),
       name: strip.getAttribute('aria-label') ?? '',
@@ -123,7 +146,23 @@ async function graphOnTheHud(page: Page): Promise<GraphSight | undefined> {
       ),
       route: route === null ? undefined : boxOf(route),
       laneBox: lane === null ? undefined : boxOf(lane),
-      progressBox: progress === null ? undefined : boxOf(progress),
+      profileBox: profile === null ? undefined : boxOf(profile),
+      readings: {
+        box: boxOf(readings),
+        labels: [...readings.querySelectorAll('dt')].map((each) => each.textContent ?? ''),
+        values: values.map((each) => each.textContent ?? ''),
+        fontSize: Math.min(
+          ...values.map((each) => Number.parseFloat(getComputedStyle(each).fontSize)),
+        ),
+        overflow: Math.max(...values.map((each) => each.scrollWidth - each.clientWidth)),
+      },
+      toGoFontSize:
+        toGo === undefined || toGo === null
+          ? undefined
+          : Number.parseFloat(getComputedStyle(toGo).fontSize),
+      nodes: strip.querySelectorAll('*').length + 1,
+      overflow: strip.scrollHeight - strip.clientHeight,
+      textShown: textStyle.display !== 'none',
       text: {
         box: boxOf(text),
         content: text.textContent ?? '',
@@ -323,49 +362,51 @@ const STRIP_FIXTURES = [
     graph: 'hold',
     paused: false,
     lane: 'heart-rate',
-    // The owner's ruling: in a hold the line gives the target the hold set too.
-    text: '140 bpm, range 130–140 · Target 167 W',
+    // #3662: the target the hold set, and the time left in the block.
+    readings: ['167 W', '15:00'],
+    line: 'Next 10 min ramping 70% to 40%',
     named: 'with a chosen range of 130–140 bpm',
     // Dashed: what is asked. Solid: what the rider is doing.
     asked: 'oyl-workout-strip__range',
     doing: 'oyl-workout-strip__heart-rate',
-    absent: /target|power/,
+    absent: /band|power|newest/,
   },
   {
-    // A strap gone quiet: no line to draw. ⚠️ "— bpm", not "No heart rate":
-    // that form measured 271.5 px in this 270 px strip, which is why it is
-    // not what the strip writes.
+    // A strap gone quiet: no line to draw.
     graph: 'hold-silent',
     paused: false,
     lane: 'heart-rate',
-    text: '— bpm, range 130–140 · Target 167 W',
+    readings: ['167 W', '15:00'],
+    line: 'Next 10 min ramping 70% to 40%',
     named: 'No heart rate, with a chosen range of 130–140 bpm',
     asked: 'oyl-workout-strip__range',
     doing: undefined,
-    absent: /target|power|strip__heart-rate/,
+    absent: /band|power|newest|strip__heart-rate/,
   },
   {
     graph: 'plain',
     paused: false,
     lane: 'power',
-    text: 'Target 175 W · 15:00 left in block',
+    readings: ['175 W', '15:00'],
+    line: 'Next 10 min ramping 70% to 40%',
     named: 'Target the trainer last confirmed: 175 W.',
-    asked: 'oyl-workout-strip__target',
+    asked: 'oyl-workout-strip__band',
     doing: 'oyl-workout-strip__power',
     absent: /range|heart-rate/,
   },
   {
-    // Paused: the trainer was eased to its 50 W minimum. The line says THAT.
+    // Paused: the trainer was eased to its 50 W minimum. The reading says THAT.
     // #1313 (the owner's ruling of 2026-11-05): through a pause the stale
-    // dashed target is not drawn, and the power already ridden is.
+    // dashed band is not drawn, and the power already ridden is.
     graph: 'paused',
     paused: true,
     lane: 'power',
-    text: 'Paused · Target 50 W',
+    readings: ['50 W', '15:00'],
+    line: 'Paused',
     named: 'Workout graph. Paused.',
     asked: undefined,
     doing: 'oyl-workout-strip__power',
-    absent: /target|range|heart-rate/,
+    absent: /band|range|heart-rate/,
   },
   {
     // #1313: the same in a heart-rate hold. The lane is the heart-rate one
@@ -374,19 +415,36 @@ const STRIP_FIXTURES = [
     graph: 'paused-hold',
     paused: true,
     lane: 'heart-rate',
-    text: 'Paused · Target 50 W',
+    readings: ['50 W', '15:00'],
+    line: 'Paused',
     named: 'Workout graph. Paused.',
     asked: undefined,
     doing: 'oyl-workout-strip__heart-rate',
-    absent: /target|power|range/,
+    absent: /band|power|newest|range/,
   },
 ] as const;
 
-/** What the strip must be for a rider to read it, whichever lane it drew. */
+/** `tokens.ts` §`hudZone1` … `hudZone7`, the profile's blocks — #3662. */
+const HUD_ZONES = new Set([
+  'rgb(148, 154, 161)',
+  'rgb(45, 116, 202)',
+  'rgb(95, 195, 114)',
+  'rgb(249, 223, 93)',
+  'rgb(245, 148, 65)',
+  'rgb(203, 87, 77)',
+  'rgb(207, 145, 243)',
+]);
+
+/**
+ * What the strip must be for a rider to read it, whichever lane it drew —
+ * #3662's strip: two readings at the HUD's own *To go* size, a lane where
+ * there is room for one, the workout's profile in the HUD's zone colours and
+ * a line naming the next block where there is room for that too.
+ */
 function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)[number]): void {
-  const { laneBox, progressBox } = graph;
-  if (laneBox === undefined || progressBox === undefined) {
-    throw new Error('the strip is missing its lane or its bar');
+  const { laneBox, profileBox, readings } = graph;
+  if (laneBox === undefined || profileBox === undefined) {
+    throw new Error('the strip is missing its lane or its profile');
   }
   // An image with a name.
   expect(graph.role).toBe('img');
@@ -396,7 +454,15 @@ function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)
   // is behind it is the HUD panel's dark surface, and its inks are the HUD's.
   expect(new Set(graph.backgrounds)).toEqual(new Set([PAINTS_NOTHING]));
   expect(graph.routeBackground).toBe(HUD_SURFACE);
-  expect(graph.text.colour).toBe(HUD_INK);
+  // At most 24 elements, and nothing spills out of the box it has (#1169).
+  expect(graph.nodes).toBeLessThanOrEqual(24);
+  expect(graph.overflow).toBeLessThanOrEqual(0);
+  // The two readings, whole, and at least the size of the HUD's *To go*.
+  expect(readings.labels).toEqual(['Target', 'Left']);
+  expect(readings.values).toEqual([...fixture.readings]);
+  expect(readings.overflow).toBeLessThanOrEqual(0);
+  expect(graph.toGoFontSize).toBeDefined();
+  expect(readings.fontSize).toBeGreaterThanOrEqual((graph.toGoFontSize ?? Infinity) - 0.01);
   const mark = (name: string) => {
     const found = graph.marks.find((each) => each.name === name);
     if (found === undefined) {
@@ -404,10 +470,9 @@ function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)
     }
     return found;
   };
-  // ONE lane, chosen by what is running, and tall enough to read.
+  // ONE lane, chosen by what is running.
   expect(graph.lane).toBe(fixture.lane);
   expect(graph.marks.filter((each) => fixture.absent.test(each.name))).toEqual([]);
-  expect(laneBox.height).toBeGreaterThanOrEqual(36);
   if (fixture.asked !== undefined) {
     expect(mark(fixture.asked).paint).toBe(HUD_INK_MUTED);
   }
@@ -416,57 +481,70 @@ function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)
   }
   // By what the fixture IS, not by its name (#1331's review). #1313: the
   // name says the lane's reading now, as it does running, and no range, as
-  // the strip draws none. (The paused hold's strap has no reading now: "No
-  // heart rate.", which the Ride screen's graph says of it too.)
+  // the strip draws none.
   if (fixture.paused) {
     expect(graph.name).not.toContain('chosen range');
     expect(graph.name).toMatch(
       fixture.lane === 'power' ? /Your power: \d+ W\./ : /(Heart rate: \d+ bpm|No heart rate)\./,
     );
   }
-  for (const name of [
-    ...(fixture.asked === undefined ? [] : [fixture.asked]),
-    ...(fixture.doing === undefined ? [] : [fixture.doing]),
-  ]) {
-    const { box } = mark(name);
-    // Each uses a real share of the lane, across nearly all of its width.
-    expect(box.height, name).toBeGreaterThanOrEqual(10);
-    expect(box.width, name).toBeGreaterThan(laneBox.width * 0.9);
-    expect(box.left, name).toBeGreaterThanOrEqual(laneBox.left - 2);
-    expect(box.right, name).toBeLessThanOrEqual(laneBox.right + 2);
-    expect(box.top, name).toBeGreaterThanOrEqual(laneBox.top - 2);
-    expect(box.bottom, name).toBeLessThanOrEqual(laneBox.bottom + 2);
+  // The lane, where the strip has the room: at least 96 px tall, it is drawn
+  // and is a lane to read; shorter (a tablet upright), it gives way first
+  // after the line, and the readings and the profile stay.
+  if (graph.strip.height >= 96 - SUBPIXEL_TOLERANCE) {
+    expect(laneBox.height).toBeGreaterThanOrEqual(24);
+    expect(laneBox.top).toBeGreaterThanOrEqual(readings.box.bottom - SUBPIXEL_TOLERANCE);
+    expect(profileBox.top).toBeGreaterThanOrEqual(laneBox.bottom - SUBPIXEL_TOLERANCE);
+    for (const name of [
+      ...(fixture.asked === undefined ? [] : [fixture.asked]),
+      ...(fixture.doing === undefined ? [] : [fixture.doing]),
+    ]) {
+      const { box } = mark(name);
+      // Each across nearly all of the lane, and inside it.
+      expect(box.width, name).toBeGreaterThan(laneBox.width * 0.9);
+      expect(box.left, name).toBeGreaterThanOrEqual(laneBox.left - 2);
+      expect(box.right, name).toBeLessThanOrEqual(laneBox.right + 2);
+      expect(box.top, name).toBeGreaterThanOrEqual(laneBox.top - 2);
+      expect(box.bottom, name).toBeLessThanOrEqual(laneBox.bottom + 2);
+    }
+  } else {
+    expect(laneBox.height).toBe(0);
   }
-  // The bar: as wide as the strip, thin, with now 900 s into a 2400 s plan.
-  expect(mark('oyl-workout-strip__track').paint).toBe(HUD_BORDER);
-  expect(mark('oyl-workout-strip__done').paint).toBe(HUD_INK_MUTED);
+  // The profile: 20 px, as wide as the strip, under the readings, each block
+  // in a HUD zone colour, with the now tick 900 s into a 2400 s plan.
+  expect(Math.abs(profileBox.height - 20)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(profileBox.width - graph.strip.width)).toBeLessThanOrEqual(1);
+  expect(profileBox.top).toBeGreaterThanOrEqual(readings.box.bottom - SUBPIXEL_TOLERANCE);
+  const zones = graph.marks.filter((each) => each.name.includes('__zone--'));
+  expect(zones.length).toBeGreaterThan(0);
+  for (const zone of zones) {
+    expect(HUD_ZONES.has(zone.paint), `${zone.name} ${zone.paint}`).toBe(true);
+  }
   expect(mark('oyl-workout-strip__now').paint).toBe(HUD_INK);
-  expect(progressBox.height).toBeGreaterThanOrEqual(6);
-  expect(progressBox.height).toBeLessThanOrEqual(10);
-  expect(Math.abs(progressBox.width - graph.strip.width)).toBeLessThanOrEqual(1);
+  expect(mark('oyl-workout-strip__now-casing').paint).toBe(HUD_SURFACE);
+  expect(mark('oyl-workout-strip__ridden').paint).toBe(HUD_INK);
   const now = mark('oyl-workout-strip__now').box;
-  const along = ((now.left + now.right) / 2 - progressBox.left) / progressBox.width;
+  const along = ((now.left + now.right) / 2 - profileBox.left) / profileBox.width;
   expect(along).toBeGreaterThan(0.36);
   expect(along).toBeLessThan(0.39);
-  const done = mark('oyl-workout-strip__done').box;
-  expect(Math.abs(done.right - (now.left + now.right) / 2)).toBeLessThanOrEqual(2);
-  // The now mark stands out of the bar, and stays inside the strip.
-  expect(now.height).toBeGreaterThan(progressBox.height + 2);
-  expect(now.top).toBeGreaterThanOrEqual(laneBox.bottom - 1);
-  expect(now.bottom).toBeLessThanOrEqual(graph.text.box.top + 1);
-  // One line of text, whole, at a size the rest of the HUD's small text is.
-  expect(graph.text.content).toBe(fixture.text);
-  expect(graph.text.overflow).toBeLessThanOrEqual(0);
-  // Measured, not assumed: the text itself against the box it is in.
-  expect(graph.text.inkWidth).toBeLessThanOrEqual(graph.text.boxWidth);
-  expect(graph.text.fontSize).toBeGreaterThanOrEqual(12);
-  // One line of text, or two where the parts are stacked (a line is 16 px).
-  expect(graph.text.box.height).toBeLessThanOrEqual(graph.stacked ? 36 : 20);
-  // In order, and none over another: the lane, the bar, the line.
-  expect(laneBox.top).toBeGreaterThanOrEqual(graph.strip.top - SUBPIXEL_TOLERANCE);
-  expect(progressBox.top).toBeGreaterThanOrEqual(laneBox.bottom);
-  expect(graph.text.box.top).toBeGreaterThanOrEqual(progressBox.bottom);
-  expect(graph.text.box.bottom).toBeLessThanOrEqual(graph.strip.bottom + SUBPIXEL_TOLERANCE);
+  const ridden = mark('oyl-workout-strip__ridden').box;
+  expect(Math.abs(ridden.right - (now.left + now.right) / 2)).toBeLessThanOrEqual(2);
+  expect(Math.abs(ridden.left - profileBox.left)).toBeLessThanOrEqual(2);
+  // The line, where there is room for it (128 px: a landscape tablet): whole,
+  // at the HUD's small text size, under the profile and inside the strip.
+  if (graph.strip.height >= 120) {
+    expect(graph.textShown).toBe(true);
+    expect(graph.text.content).toBe(fixture.line);
+    expect(graph.text.colour).toBe(HUD_INK_MUTED);
+    expect(graph.text.overflow).toBeLessThanOrEqual(0);
+    expect(graph.text.inkWidth).toBeLessThanOrEqual(graph.text.boxWidth);
+    expect(graph.text.fontSize).toBeGreaterThanOrEqual(12);
+    expect(graph.text.box.top).toBeGreaterThanOrEqual(profileBox.bottom - SUBPIXEL_TOLERANCE);
+    expect(graph.text.box.bottom).toBeLessThanOrEqual(graph.strip.bottom + SUBPIXEL_TOLERANCE);
+  } else {
+    expect(graph.textShown).toBe(false);
+  }
+  expect(profileBox.bottom).toBeLessThanOrEqual(graph.strip.bottom + SUBPIXEL_TOLERANCE);
 }
 
 test.describe('a running workout drawn on the HUD — #1307', () => {
@@ -561,6 +639,108 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
 });
 
 /**
+ * #3662 — what the strip costs the frame, in CI's browser.
+ *
+ * The HUD strip is the one workout graph that shares a frame with the 3D
+ * world, and a ride-screen change that looked harmless has taken a moving
+ * ride on the tablet to about 5 fps before. So the same 1280 × 800 ride is
+ * run for twenty seconds twice: once with the strip, its workout moving on a
+ * second every second (`ride-harness.tsx` §`&tick`), and once with no
+ * workout drawn (no `?graph=`), the route plan in its place. Each run counts
+ * the frames rendered (`requestAnimationFrame`) and the long tasks over
+ * 50 ms (`ride-harness.tsx` §`oylLongTasks`) and prints both.
+ *
+ * ⚠️ CI's software renderer is not the tablet: these figures guard against a
+ * regression only. The device check on the issue is the real gate.
+ *
+ * Serial, so the two runs are one worker's, one after the other, and the last
+ * case compares them.
+ */
+const FRAME_RUN_SECONDS = 20;
+
+interface FrameRun {
+  readonly frames: number;
+  readonly longTasks: number;
+  readonly longest: number;
+  /** The strip's now tick before and after: that the workout moved. */
+  readonly from: number | undefined;
+  readonly to: number | undefined;
+}
+
+async function rideForTwentySeconds(page: Page): Promise<FrameRun> {
+  return page.evaluate(async (seconds) => {
+    const fraction = (): number | undefined => {
+      const value = document
+        .querySelector('.oyl-workout-strip__now')
+        ?.getAttribute('data-fraction');
+      return value === undefined || value === null ? undefined : Number(value);
+    };
+    const tasks = (window as unknown as { oylLongTasks?: number[] }).oylLongTasks ?? [];
+    const from = fraction();
+    const before = tasks.length;
+    let frames = 0;
+    let running = true;
+    const count = (): void => {
+      if (!running) return;
+      frames += 1;
+      requestAnimationFrame(count);
+    };
+    requestAnimationFrame(count);
+    await new Promise((resolve) => window.setTimeout(resolve, seconds * 1000));
+    running = false;
+    const during = tasks.slice(before);
+    return {
+      frames,
+      longTasks: during.length,
+      longest: Math.max(0, ...during),
+      from,
+      to: fraction(),
+    };
+  }, FRAME_RUN_SECONDS);
+}
+
+test.describe('what the HUD strip costs a frame — #3662', () => {
+  test.describe.configure({ mode: 'serial' });
+  const runs = new Map<'strip' | 'control', FrameRun>();
+  const viewport = GRAPH_VIEWPORTS[0];
+
+  for (const [name, query] of [
+    ['control', '?trainer=workout'],
+    ['strip', '?trainer=workout&graph=plain&tick'],
+  ] as const) {
+    test(`rides ${String(FRAME_RUN_SECONDS)} s ${name === 'strip' ? 'with the strip ticking' : 'with no workout drawn'}, counting frames and long tasks`, async ({
+      page,
+    }) => {
+      if (viewport === undefined) throw new Error('no viewport');
+      await openRide(page, viewport, query);
+      await expect(page.locator('.oyl-hud__route .oyl-workout-strip')).toHaveCount(
+        name === 'strip' ? 1 : 0,
+      );
+      const run = await rideForTwentySeconds(page);
+      runs.set(name, run);
+      console.log(
+        `#3662 frames — ${name}, ${viewport.name}: ${String(run.frames)} frames in ${String(FRAME_RUN_SECONDS)} s (${(run.frames / FRAME_RUN_SECONDS).toFixed(1)} a second), ${String(run.longTasks)} long tasks, the longest ${run.longest.toFixed(0)} ms${run.from === undefined ? '' : `; the now tick from ${run.from.toFixed(4)} to ${(run.to ?? Number.NaN).toFixed(4)}`}`,
+      );
+      expect(run.frames).toBeGreaterThan(0);
+      if (name === 'strip') {
+        // The workout moved: about one second in 2400 for every second ridden.
+        expect(run.to ?? 0).toBeGreaterThan((run.from ?? 1) + 10 / 2400);
+      }
+    });
+  }
+
+  test('has no more long tasks with the strip than without it', () => {
+    const strip = runs.get('strip');
+    const control = runs.get('control');
+    if (strip === undefined || control === undefined) throw new Error('a run did not report');
+    console.log(
+      `#3662 frames — the strip ${String(strip.frames)} frames and ${String(strip.longTasks)} long tasks; with no workout drawn ${String(control.frames)} and ${String(control.longTasks)}`,
+    );
+    expect(strip.longTasks).toBeLessThanOrEqual(control.longTasks);
+  });
+});
+
+/**
  * #1313 — the strip on a phone, which #1307 never measured.
  *
  * Measured before this: upright, the strip had the route panel's narrow
@@ -570,6 +750,11 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
  * where it read as the bar's caption. `theme.css` §"THE WORKOUT'S STRIP ON A
  * PHONE" is the fix: two lines, a strip one line taller, the wide column
  * upright, and a hairline between the route's lines and the strip.
+ *
+ * #3662: the strip is two readings, a lane and the workout's profile. A
+ * phone's strip is 96 px, which has no room left for the "Next" line: it is
+ * the first thing the strip drops (the issue's order), then the lane, never
+ * the readings. So here the readings are what is read back whole.
  *
  * The standing trainer notice takes the route panel's cell on a phone for its
  * first 15 s; each load puts it away with its own control first, as a rider
@@ -586,7 +771,13 @@ interface StripOnAPhone {
   readonly route: Box;
   /** Each part of the line: how wide its text is, and the box it has. */
   readonly parts: readonly { readonly ink: number; readonly room: number; readonly text: string }[];
-  readonly text: string;
+  /** Whether the "Next" line is laid out — #3662. */
+  readonly textShown: boolean;
+  /** The two readings, and how far either overruns its box — #3662. */
+  readonly readings: readonly string[];
+  readonly readingsOverflow: number;
+  readonly nodes: number;
+  readonly overflow: number;
   readonly border: {
     readonly top: { readonly width: number; readonly colour: string };
     readonly left: { readonly width: number; readonly colour: string };
@@ -632,7 +823,19 @@ async function stripOnAPhone(page: Page): Promise<StripOnAPhone> {
         const room = part.parentElement?.getBoundingClientRect().right ?? 0;
         return { ink, room, text: part.textContent ?? '' };
       }),
-      text: strip.querySelector('.oyl-workout-strip__text')?.textContent ?? '',
+      textShown:
+        getComputedStyle(strip.querySelector('.oyl-workout-strip__text') ?? strip).display !==
+        'none',
+      readings: [...strip.querySelectorAll('.oyl-workout-strip__readings dd')].map(
+        (each) => each.textContent ?? '',
+      ),
+      readingsOverflow: Math.max(
+        ...[...strip.querySelectorAll('.oyl-workout-strip__readings dd')].map(
+          (each) => each.scrollWidth - each.clientWidth,
+        ),
+      ),
+      nodes: strip.querySelectorAll('*').length + 1,
+      overflow: strip.scrollHeight - strip.clientHeight,
       border: {
         top: { width: Number.parseFloat(style.borderTopWidth), colour: style.borderTopColor },
         left: { width: Number.parseFloat(style.borderLeftWidth), colour: style.borderLeftColor },
@@ -642,31 +845,35 @@ async function stripOnAPhone(page: Page): Promise<StripOnAPhone> {
 }
 
 const PHONE_STRIPS = [
-  { graph: 'plain', text: 'Target 175 W · 15:00 left in block' },
-  { graph: 'hold', text: '140 bpm, range 130–140 · Target 167 W' },
-  { graph: 'paused-hold', text: 'Paused · Target 50 W' },
+  { graph: 'plain', readings: ['175 W', '15:00'] },
+  { graph: 'hold', readings: ['167 W', '15:00'] },
+  { graph: 'paused-hold', readings: ['50 W', '15:00'] },
 ] as const;
 
 test.describe('the workout strip on a phone — #1313', () => {
   for (const viewport of PHONE_VIEWPORTS) {
-    test(`writes its line whole, keeps its lane, is set apart from the route’s line and lies over no rider — ${viewport.name}`, async ({
+    test(`writes its readings whole, keeps its lane, is set apart from the route’s line and lies over no rider — ${viewport.name}`, async ({
       page,
     }) => {
       for (const fixture of PHONE_STRIPS) {
         await openRide(page, viewport, `?trainer=workout&graph=${fixture.graph}`);
         const seen = await stripOnAPhone(page);
         console.log(
-          `#1313 the strip on a phone (${fixture.graph}) — ${viewport.name}: ${seen.strip.width.toFixed(1)} × ${seen.strip.height.toFixed(1)} px, its lane ${seen.lane.height.toFixed(1)} px tall; ${seen.parts.map((part) => `“${part.text}” ends at ${part.ink.toFixed(1)} of ${part.room.toFixed(1)}`).join(', ')}${viewport.height > viewport.width ? `; the route panel ends ${(riderBox(viewport).top - seen.route.bottom).toFixed(1)} px above the rider's box` : ''}`,
+          `#1313 the strip on a phone (${fixture.graph}) — ${viewport.name}: ${seen.strip.width.toFixed(1)} × ${seen.strip.height.toFixed(1)} px, ${String(seen.nodes)} elements, its lane ${seen.lane.height.toFixed(1)} px tall; readings ${seen.readings.join(', ')} (overrun ${seen.readingsOverflow.toFixed(1)}); the line ${seen.textShown ? seen.parts.map((part) => `“${part.text}” ends at ${part.ink.toFixed(1)} of ${part.room.toFixed(1)}`).join(', ') : 'dropped'}${viewport.height > viewport.width ? `; the route panel ends ${(riderBox(viewport).top - seen.route.bottom).toFixed(1)} px above the rider's box` : ''}`,
         );
-        // The same words as on a tablet, every one on screen: the line is
-        // two parts, and each ends inside the strip.
-        expect(seen.text.replace(/\s+/g, ' ')).toBe(fixture.text);
-        expect(seen.parts.length).toBe(2);
-        for (const part of seen.parts) {
+        // #3662: the same readings as on a tablet, whole, and nothing spills
+        // out of the strip's box.
+        expect(seen.readings).toEqual([...fixture.readings]);
+        expect(seen.readingsOverflow).toBeLessThanOrEqual(0);
+        expect(seen.overflow).toBeLessThanOrEqual(0);
+        expect(seen.nodes).toBeLessThanOrEqual(24);
+        // The line, where laid out, ends inside the strip.
+        for (const part of seen.textShown ? seen.parts : []) {
           expect(part.ink, part.text).toBeLessThanOrEqual(part.room + SUBPIXEL_TOLERANCE);
         }
-        // The lane as tall as on a tablet, or near it.
-        expect(seen.lane.height).toBeGreaterThanOrEqual(40);
+        // The lane kept: a lane to read, though shorter than the old 40 px
+        // one, because the readings are above it now.
+        expect(seen.lane.height).toBeGreaterThanOrEqual(24);
         // A hairline in the HUD's border token between the route's own line
         // ("0% complete") and the strip, on the side the line is.
         const above = seen.profileText.bottom <= seen.strip.top + SUBPIXEL_TOLERANCE;

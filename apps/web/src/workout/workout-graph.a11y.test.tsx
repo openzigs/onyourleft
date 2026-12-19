@@ -44,7 +44,12 @@ import { mount, settle, type Mounted } from '../testing/mount';
 import { workoutStub } from '../workouts/testing';
 
 import { HOLD_LABEL, holdSentence, type WorkoutHold } from './hold-text';
-import { workoutGraphText, workoutStripName, type WorkoutTraceSample } from './workout-graph';
+import {
+  workoutGraphText,
+  workoutStripName,
+  type WorkoutGraphInput,
+  type WorkoutTraceSample,
+} from './workout-graph';
 import { WORKOUT_GRAPH_PAINTS, WORKOUT_STRIP_PAINTS } from './WorkoutGraph';
 
 const ATHLETE = athleteId('athlete-a');
@@ -207,12 +212,18 @@ describe.each([
     const named = images().map((image) => image.getAttribute('aria-label'));
     // The strip's name: the graph's, without the plan's scale it does not draw (#3660).
     expect(named).toContain(workoutStripName(workout(held)));
-    // The strip's one line is inside the image, and the image's name says its numbers.
+    // The strip's readings and its one line are inside the image, hidden, and
+    // the image's name says the same (#3662): a second set of live numbers
+    // would be read twice beside the HUD's own tiles.
     const strip = document.querySelector('[data-oyl-workout-graph="hud"]');
     expect(strip?.querySelector('p')?.getAttribute('aria-hidden')).toBe('true');
-    expect(strip?.querySelector('p')?.textContent).toBe(
-      held ? '142 bpm, range 130–140 · Target 142 W' : 'Target 150 W · 5:00 left in block',
-    );
+    expect(strip?.querySelector('dl')?.getAttribute('aria-hidden')).toBe('true');
+    expect(strip?.querySelector('p')?.textContent).toBe('Next 2 min free riding');
+    expect(workoutStripName(workout(held))).toContain('Next: 2 min free riding.');
+    expect([...(strip?.querySelectorAll('dd') ?? [])].map((each) => each.textContent)).toEqual([
+      held ? '142 W' : '150 W',
+      '5:00',
+    ]);
     // Every image on the HUD has a name, and no two share one.
     expect(named.every((name) => name !== null && name !== '')).toBe(true);
     expect(new Set(named).size).toBe(named.length);
@@ -240,8 +251,13 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
     'oyl-workout-graph__now-cap': ['surface'],
     'oyl-workout-graph__range-edge': ['surface'],
     'oyl-workout-graph__heart-rate': ['surface', 'surfaceRaised'],
-    'oyl-workout-graph__target-edge': ['surface'],
+    // #3661: the band's edges and its centre line bound and cross the band's
+    // shading; the power line and its dot cross it too. The dot's casing is
+    // `surface`, which a mark is never checked against itself.
+    'oyl-workout-graph__band-edge': ['surface', 'surfaceRaised'],
+    'oyl-workout-graph__band-centre': ['surfaceRaised'],
     'oyl-workout-graph__power': ['surface', 'surfaceRaised'],
+    'oyl-workout-graph__newest': ['surface'],
   };
 
   it('says what every mark that is not a shaded area or a casing is drawn over', () => {
@@ -330,9 +346,16 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
     });
   }
 
-  // The HUD's strip draws on the HUD panel's own surface, and no mark of it
-  // is a filled area another crosses.
+  // The HUD's strip draws on the HUD panel's own surface. A casing IS that
+  // surface (#3662): it holds nothing against it, and keeps the mark it
+  // cases off the zone fills under it.
   for (const { className, token } of WORKOUT_STRIP_PAINTS) {
+    if (className.endsWith('-casing')) {
+      it(`${className}: is the HUD panel's own surface`, () => {
+        expect(token).toBe('hudSurface');
+      });
+      continue;
+    }
     it(`${className}: ${token} on hudSurface is a pair the contrast gate walks`, () => {
       expect(token.startsWith('hud')).toBe(true);
       expect(
@@ -342,4 +365,111 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
       ).toBe(true);
     });
   }
+});
+
+/**
+ * #3662 — the HUD strip: its name says the target, the time left and the
+ * next block; every zone of its profile holds 3:1 on the panel, computed from
+ * `tokens.ts`; and the tick is cased because `hudInk` on a zone would not.
+ */
+describe('the HUD strip’s profile and name — #3662', () => {
+  const hud = paletteColours('dark');
+  const zones = WORKOUT_STRIP_PAINTS.filter((each) => each.className.includes('__zone--'));
+
+  it('names the target, the time left in the block and the next block', () => {
+    const workout = {
+      elapsedSeconds: 450,
+      timeline: expandWorkout({
+        name: 'named',
+        blocks: [
+          { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+          { kind: 'steady', seconds: seconds(120), target: thresholdShare(0.55) },
+        ],
+      }),
+      holdingWatts: 150,
+      thresholdWatts: 250,
+      trace: [],
+    } satisfies WorkoutGraphInput;
+    const name = workoutStripName(workout);
+    expect(name).toContain('Target the trainer last confirmed: 150 W.');
+    expect(name).toContain('2:30 left in this block.');
+    expect(name).toContain('Next: 2 min at 55%.');
+  });
+
+  it('draws all seven zones in the HUD’s zone colours', () => {
+    expect(zones.map((each) => each.token)).toEqual([
+      'hudZone1',
+      'hudZone2',
+      'hudZone3',
+      'hudZone4',
+      'hudZone5',
+      'hudZone6',
+      'hudZone7',
+    ]);
+  });
+
+  for (const { className, token } of zones) {
+    it(`${className}: ${token} on hudSurface at ${contrastRatio(hud[token], hud.hudSurface).toFixed(2)}:1`, () => {
+      expect(contrastRatio(hud[token], hud.hudSurface)).toBeGreaterThanOrEqual(
+        AA_LARGE_TEXT_OR_NON_TEXT,
+      );
+    });
+  }
+
+  it('cases the tick and the dot: uncased, hudInk on some zone is under 3:1', () => {
+    const lowest = Math.min(...zones.map(({ token }) => contrastRatio(hud.hudInk, hud[token])));
+    expect(lowest).toBeLessThan(AA_LARGE_TEXT_OR_NON_TEXT);
+    expect(contrastRatio(hud.hudInk, hud.hudSurface)).toBeGreaterThanOrEqual(
+      AA_LARGE_TEXT_OR_NON_TEXT,
+    );
+  });
+});
+
+/**
+ * #3661 — the last lane's band to ride in: the graph's name says it, and
+ * every mark that tells in from out (the band's edges, its centre, the power
+ * line and its newest dot) holds 3:1 against each surface it touches, in
+ * both palettes — computed from `tokens.ts`, because jsdom resolves no
+ * custom property.
+ */
+describe('the band to ride in on the last lane — #3661', () => {
+  it('is said in the name: the target and the band around it', () => {
+    const name = workoutGraphText(workout(false));
+    expect(name).toContain('Target the trainer last confirmed: 150 W. Ride 142–158 W.');
+  });
+
+  it('is not said in the HUD strip’s name, which draws no band', () => {
+    expect(workoutStripName(workout(false))).not.toContain('Ride ');
+  });
+
+  const MARKS: readonly {
+    readonly className: string;
+    readonly on: readonly ('surface' | 'surfaceRaised')[];
+  }[] = [
+    { className: 'oyl-workout-graph__band-edge', on: ['surface', 'surfaceRaised'] },
+    { className: 'oyl-workout-graph__band-centre', on: ['surfaceRaised'] },
+    { className: 'oyl-workout-graph__power', on: ['surface', 'surfaceRaised'] },
+    // Cased: the dot touches only its `surface` casing.
+    { className: 'oyl-workout-graph__newest', on: ['surface'] },
+  ];
+
+  for (const theme of THEMES) {
+    const colours = paletteColours(theme);
+    for (const { className, on } of MARKS) {
+      const token = WORKOUT_GRAPH_PAINTS.find((each) => each.className === className)?.token;
+      for (const background of on) {
+        const ratio = token === undefined ? 0 : contrastRatio(colours[token], colours[background]);
+        it(`${theme}: .${className} (${String(token)}) on ${background} is ${ratio.toFixed(2)}:1, at least 3:1`, () => {
+          expect(ratio).toBeGreaterThanOrEqual(AA_LARGE_TEXT_OR_NON_TEXT);
+        });
+      }
+    }
+  }
+
+  it('cases the newest dot in the well’s own surface', () => {
+    expect(
+      WORKOUT_GRAPH_PAINTS.find((each) => each.className === 'oyl-workout-graph__newest-casing')
+        ?.token,
+    ).toBe('surface');
+  });
 });
