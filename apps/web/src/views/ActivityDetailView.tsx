@@ -932,7 +932,11 @@ export function ActivityDetailView({
 
   return (
     <>
-      {embedded ? null : <h2>{title}</h2>}
+      {/*
+        #3670: a ride's name may break inside a word (`theme.css`
+        §`.oyl-ride-title`), or one long word pushes the page sideways.
+      */}
+      {embedded ? null : <h2 className="oyl-ride-title">{title}</h2>}
 
       {/* #4009: the ride's own Export and Delete, before its figures. */}
       <RideActions

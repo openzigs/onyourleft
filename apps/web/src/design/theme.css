@@ -6570,6 +6570,16 @@ select.oyl-input {
 }
 
 /*
+ * The same name as the ride's own page's heading (#3670's browser gate): at
+ * 390 px with the text twice its size, "extraordinarily" in the populated
+ * fixture's name was 414 px wide on the CI runner's fonts and the page 446 px
+ * wide (`zones.browser.spec.ts` §"#3670"). It breaks where it must.
+ */
+.oyl-ride-title {
+  overflow-wrap: anywhere;
+}
+
+/*
  * The library — every ride a card, at every width (#1041; until then #660's
  * cards were the narrow-width fallback for a table). A grid of cards: one
  * column where the pane is narrower than two cards — a phone, and the list
