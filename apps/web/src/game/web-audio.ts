@@ -148,6 +148,13 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 587.33, at: 0, seconds: 0.12 },
     { hz: 880, at: 0.15, seconds: 0.16 },
   ],
+  // #3664: one note at 3, 2 and 1 s before a block changes. Lower and
+  // shorter than either of `interval`'s, so three of them and then the two
+  // rising notes read as "three, two, one, change". ⚠️ B4, not the issue's
+  // 660 Hz: that is above `interval`'s first note, which the issue's own
+  // sentence and test rule out, and is the menus' `select` note (659.25 Hz)
+  // a hertz away.
+  countdown: [{ hz: 493.88, at: 0, seconds: 0.08 }],
   distance: [{ hz: 330, at: 0, seconds: 0.2 }],
   // #946: the menus' sounds. Each is over within MENU_CUE_SECONDS, from its
   // first note's start to its last note's end, so a press is never followed
@@ -285,6 +292,7 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
 /** Which bus each short sound plays on: the menus' on effects, the ride's on cues, the games' on game. */
 const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues' | 'game'>> = {
   interval: 'cues',
+  countdown: 'cues',
   distance: 'cues',
   'group-next-up': 'cues',
   'group-your-pull': 'cues',

@@ -235,6 +235,13 @@ cannot destroy their display name. ⚠️ **It replaces both, and `undefined` me
 than "leave alone"** — with the other reading there would be no way to clear a threshold at all, and
 a rider who set one by mistake could never get back to the default.
 
+Since [#3689](https://github.com/openzigs/onyourleft/issues/3689) it also takes an optional
+`setBy` (`{ how, at }`: typed, a ramp test, a 20-minute test or from rides), stored as the optional
+`AthleteRecord.thresholdPowerSetBy`, on this device only. ⚠️ **It never outlives the power it
+describes**: given, it is stored with the power; not given, it stays only where the power is the one
+already stored (a heart-rate-only save); a power cleared clears it. `at` comes from the caller's
+clock, since this package reads none. `activity-store.threshold-set-by.test.ts` holds each rule.
+
 `setAthleteMass(id, mass)` ([#325](https://github.com/openzigs/onyourleft/issues/325)) is the third
 narrow athlete write, and it arrived a long way after the field it writes. `AthleteRecord.mass` has
 been on this row since **schema 6**; the segment matcher froze it onto an effort and the account
@@ -1015,6 +1022,26 @@ and `apps/web/src/privacy/world-corridor-never-sent.test.ts` hold that. **It is 
 dropped**, which is also the rollback: export → downgrade → re-import keeps every other table,
 `worldCorridors` included and read back, and leaves version 23 with an empty `riddenBlocks`. That is
 run by `migrations.test.ts` §"version 23 rolls back".
+
+## The privacy-zone trim key — #4449, ADR 0004 B
+
+Schema version 24, additive: a new store, `trimKeys`, and no existing record changes shape. ADR 0004 B
+draws a shared copy's trim radius deterministically from (activity id, zone id) and asks for a
+**keyed** derivation. Until #4449 the app drew it from an unkeyed FNV-1a hash, so anybody who knew the
+two ids could compute the radius. The key is HMAC-SHA-256, one per athlete on this device, made with
+`extractable: false`, so it signs and cannot be read out, like `deviceKeys`' private half.
+
+`ensureTrimKey(storage, owner)` (`web-crypto.ts`) returns the stored key, or makes one on first use.
+`putTrimKey` is **write-once**: a second key would draw a second radius for a ride already shared,
+which hands an observer two constraints. Two tabs that both make the first key race as the device
+keystore does, and the loser adopts the winner's. `getTrimKey(owner)` is a point lookup on the
+athlete, and `activity-store.scoping.test.ts` probes it. `deleteAthlete` removes the row with the
+device key. `trim-key-store.test.ts` covers all of this through a fresh connection.
+
+⚠️ **The key does not survive a rollback or a second device.** It cannot be exported, so export →
+downgrade → re-import (`migrations.test.ts` §"version 24 rolls back") comes back without it. A second
+device makes its own key too. Either way, a copy shared after that is trimmed at new edges. No trimmed
+copy is shared anywhere today (#4449's own note), so nothing published moves.
 
 ## Not in this package
 

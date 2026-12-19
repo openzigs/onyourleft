@@ -503,6 +503,21 @@ test.describe('Delivery’s belt — #1814', () => {
     expect(shot.byteLength).toBeGreaterThan(5000);
   });
 
+  test('draws two parked cars in two paints, read off the screen — #2395', async ({ page }) => {
+    await open(page);
+    const read = await page.evaluate(() => window.__oylDelivery?.carPaints());
+    expect(read).toHaveLength(2);
+    const [first, second] = read ?? [];
+    // Each on the car's body, not the background's magenta.
+    for (const each of [first, second]) expect(each).not.toEqual([0xff, 0x00, 0xff]);
+    // And not one paint for both: the instances' own colours reach the screen.
+    const apart = [0, 1, 2].reduce(
+      (sum, channel) => sum + Math.abs((first?.[channel] ?? 0) - (second?.[channel] ?? 0)),
+      0,
+    );
+    expect(apart).toBeGreaterThan(30);
+  });
+
   test('photographs the parked cars for the owner — #2362, round 5', async ({ page }, testInfo) => {
     await open(page);
     await page.evaluate(() => window.__oylDelivery?.carsShowcase());

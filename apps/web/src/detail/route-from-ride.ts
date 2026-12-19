@@ -66,10 +66,12 @@ import type {
   RouteRecord,
   Samples,
   StreamChannel,
+  TrimKeyRecord,
 } from '@onyourleft/store';
 
 import { MAXIMUM_ROUTE_NAME_LENGTH } from '../routes/save';
 import { ROUTE_SHARE_FAULT_TEXT, routeShare } from '../routes/share';
+import { trimKeyFor } from './trim-key';
 
 /** Douglas–Peucker's tolerance across the line, in metres. See the module comment. */
 export const THINNING_ACROSS_METRES = 5;
@@ -87,6 +89,9 @@ export interface RouteFromRideStore {
   ): Promise<Samples<C> | undefined>;
   listPrivacyZones(owner: AthleteId): Promise<PrivacyZoneRecord[]>;
   putRoute(record: RouteRecord): Promise<RouteId>;
+  /** This device's trim key (#4449), read or made only when the rider has a zone. */
+  getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined>;
+  putTrimKey(record: TrimKeyRecord): Promise<void>;
 }
 
 export interface RouteFromRideOptions {
@@ -252,6 +257,7 @@ export async function routeFromRide(options: RouteFromRideOptions): Promise<Rout
   let longitude: Samples<'longitude'> | undefined;
   let altitude: Samples<'altitude'> | undefined;
   let zones: PrivacyZoneRecord[];
+  let trimKey: CryptoKey | undefined;
   try {
     activity = await store.getActivity(owner, rideId);
     if (activity === undefined) return { status: 'refused', message: NO_SUCH_RIDE_TEXT };
@@ -259,6 +265,7 @@ export async function routeFromRide(options: RouteFromRideOptions): Promise<Rout
     longitude = await store.getStreamChannel(owner, rideId, 'longitude');
     altitude = await store.getStreamChannel(owner, rideId, 'altitude');
     zones = await store.listPrivacyZones(owner);
+    trimKey = await trimKeyFor(store, owner, zones);
   } catch {
     return { status: 'refused', message: NO_SUCH_RIDE_TEXT };
   }
@@ -300,7 +307,9 @@ export async function routeFromRide(options: RouteFromRideOptions): Promise<Rout
     return { status: 'refused', message: ROUTE_NOT_STORED_TEXT };
   }
 
-  const warnings = routeShare(record, zones).faults.map((fault) => ROUTE_SHARE_FAULT_TEXT[fault]);
+  const warnings = (await routeShare(record, zones, trimKey)).faults.map(
+    (fault) => ROUTE_SHARE_FAULT_TEXT[fault],
+  );
   if (flat) warnings.push(FLAT_RIDE_ROUTE_TEXT);
   return { status: 'saved', record, warnings, kept: kept.length };
 }

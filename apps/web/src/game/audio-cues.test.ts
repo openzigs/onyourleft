@@ -261,6 +261,24 @@ describe('each sound’s own switch — #3663', () => {
     ]);
   });
 
+  it('plays the countdown note with its switch on and not off; the block notes’ switch is another — #3664', () => {
+    const played = (preference: CuePreference): readonly string[] => {
+      const { output, cues } = begun(preference);
+      cues.cue('countdown');
+      cues.cue('interval');
+      return output.calls.flatMap((call) => (call.kind === 'playCue' ? [call.cue] : []));
+    };
+    expect(DEFAULT_CUES.countdown).toBe(true);
+    expect(played({ ...MASTER_ONLY, countdown: true })).toEqual(['countdown', 'interval']);
+    expect(played({ ...MASTER_ONLY, countdown: false })).toEqual(['interval']);
+    // The block notes off do not silence the countdown, nor the reverse.
+    expect(played({ ...MASTER_ONLY, blockNotes: false })).toEqual(['countdown']);
+    expect(played({ ...MASTER_ONLY, blockNotes: false, countdown: false })).toEqual([]);
+    // Under the master and the mute like every cue.
+    expect(played({ ...DEFAULT_CUES, countdown: true })).toEqual([]);
+    expect(played({ ...MASTER_ONLY, muted: true })).toEqual([]);
+  });
+
   it('gates neither the distance note nor a group ride cue on the tone’s switch', () => {
     const { output, cues } = begun({ ...MASTER_ONLY, tone: false, blockNotes: false });
     cues.cue('distance');

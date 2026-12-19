@@ -1755,6 +1755,15 @@ below 0055. **Migration 0059's `down` does the same** for which wording of that 
 agreed to (#3515): back up and keep the backup before anything migrates below 0059. **So does
 0066's** for each consent a rider gave before agreeing again to a later wording (#3982).
 
+⚠️ **A database migrated by a build of an unmerged branch can hold its migrations out of order**, and
+then no build of `main` migrates it, up or down: `migrate` stops at once with *"corrupted migrations:
+expected previously executed migration … to be at index …"* and changes nothing. A release never
+does this; a test build of a pull request can. The known case is a build of #4220's branch from
+before `main` gained migration 0064, which recorded 0065 with no 0064 (#4299). On such an instance,
+**with that branch's build**, copy the database file and run `node tools/migrate.ts <database file>
+down`, which undoes 0065 and drops every free write-up count it kept; then deploy `main`, whose
+`migrate` applies 0064 to 0067 in order.
+
 ## Shutting down, sleeping and rebooting
 
 `docker compose stop` sends SIGTERM: every room socket is closed `1001 server-stopping`, every result

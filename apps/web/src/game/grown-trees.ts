@@ -17,9 +17,15 @@
  * measurement first. So a new species cannot be a new file. It is NUMBERS:
  * {@link GROWN_SPECIES} is every parameter of each, {@link growTree} makes
  * its wood and leaf cards from them and a seed, and `three-renderer.ts`
- * §`grownShapeOf` dresses the result in the bark and the leaf card of a
- * committed tree that is already loaded — its {@link GrownSpecies.host}. No
- * file, no texture and no byte is added to the build.
+ * §`grownShapeOf` dresses the result after a committed tree that is already
+ * loaded — its {@link GrownSpecies.host}. No model file is added to the
+ * build.
+ *
+ * Since #3322 each species wears leaves of its own, and each tree a bark of
+ * its own: small maps drawn from arithmetic (`grown-maps.ts`,
+ * `tools/realistic/draw-grown-maps.ts`), 0.5 MB of build for all six, which
+ * the ceiling has had room for since the owner raised it to 100 MiB (#3339).
+ * A bush still wears its host's bark.
  *
  * ## The generator is this repository's own
  *
@@ -40,8 +46,9 @@
  *   levels, so the middle level's stem and limbs are the full level's, and
  *   the hand-over (`tree-levels.ts`) dithers one shape into itself.
  * - **far** — its host's impostor, drawn at this tree's height
- *   (`three-renderer.ts` §`RealisticShape.far`): the same leaves and bark in
- *   the same light, in the host's outline. It is in the host's own instanced
+ *   (`three-renderer.ts` §`RealisticShape.far`): the host's leaves and bark
+ *   in the same light, in the host's outline, which is why a species' own
+ *   leaves are drawn near its host's greens (#3322). It is in the host's own instanced
  *   mesh, so a grown tree adds no far draw call.
  *
  * A bush has one level, as every shrub does.
@@ -296,6 +303,16 @@ export interface GrownMesh {
 /** One level of a grown tree: its wood and its leaf cards. */
 export interface GrownLevel {
   readonly bark: GrownMesh;
+  /**
+   * The wood's coordinates for a bark that must not stretch — #3322: `u` as
+   * {@link GrownMesh.uvs} has it, and `v` the length along the branch over
+   * its girth as this level meshes it, so a tile stays square as the branch
+   * tapers. `bark.uvs`
+   * advances one tile a ring instead, which draws a tile up to twice as tall
+   * as it is wide on a stem; a species in its host's bark still reads those,
+   * and is the mesh it was.
+   */
+  readonly barkTiled: Float32Array;
   readonly leaves: GrownMesh;
   readonly triangles: number;
 }
@@ -570,12 +587,27 @@ function levelOf(species: GrownSpecies, skeleton: Skeleton, plan: GrownLevelPlan
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
+  const tiled: number[] = [];
   const colours: number[] = [];
   const indices: number[] = [];
   for (const branch of skeleton.branches) {
     if (branch.level > plan.deepestWood) continue;
     const sides = plan.sides[branch.level] as number;
     const last = branch.points.length - 1;
+    // How many tiles of bark lie along the branch as far as each ring: a
+    // tile is as long as it is wide, and it is a share of the girth wide —
+    // the girth as it is meshed, `sides` flat faces round, which is a sixth
+    // less than the circle's on a three-sided twig.
+    const round = 2 * sides * Math.sin(Math.PI / sides);
+    const along = [0];
+    for (let ring = 1; ring <= last; ring += 1) {
+      const from = branch.points[ring - 1] as Vec;
+      const to = branch.points[ring] as Vec;
+      const girth =
+        (round * ((branch.radii[ring - 1] as number) + (branch.radii[ring] as number))) / 2;
+      const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+      along.push((along[ring - 1] as number) + (length * species.barkRepeat[0]) / girth);
+    }
     const kept: number[] = [];
     for (let ring = 0; ring < last; ring += plan.ringEvery) kept.push(ring);
     kept.push(last);
@@ -599,6 +631,7 @@ function levelOf(species: GrownSpecies, skeleton: Skeleton, plan: GrownLevelPlan
         );
         normals.push(out[0], out[1], out[2]);
         uvs.push((side / sides) * species.barkRepeat[0], ring * species.barkRepeat[1]);
+        tiled.push((side / sides) * species.barkRepeat[0], along[ring] as number);
         colours.push(shade, shade, shade);
       }
       if (row === 0) return;
@@ -676,7 +709,12 @@ function levelOf(species: GrownSpecies, skeleton: Skeleton, plan: GrownLevelPlan
     if (species.leaves.crossed) quad(cross(card.up, card.right));
   });
   const leaves = meshOf(leafPositions, leafNormals, leafUvs, leafColours, leafIndices);
-  return { bark, leaves, triangles: (bark.indices.length + leaves.indices.length) / 3 };
+  return {
+    bark,
+    barkTiled: Float32Array.from(tiled),
+    leaves,
+    triangles: (bark.indices.length + leaves.indices.length) / 3,
+  };
 }
 
 /**

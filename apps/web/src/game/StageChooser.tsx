@@ -108,6 +108,7 @@ import {
 import { RIDE_SKY_CHOICES, type RideSkyChoice } from './ride-sky';
 import { MAXIMUM_BEARING_DEGREES, type WindChoice, type WindProblemField } from './wind-choice';
 import { levelHousesText } from './delivery/levels/catalogue';
+import { levelCardChosen } from './delivery/levels/level-card-chosen';
 import { DAYS_IN_WEEK, FEWEST_DELIVERY_HOUSES, type WeekProgress } from './delivery/round';
 import {
   LEVEL_WEATHER_CHOICES,
@@ -1026,15 +1027,11 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // #2362: and none while a built-in level's card is chosen, which is
   // Delivery's; a saved route chosen on the same setup offers them as any
   // setup does (review of PR #2378, rounds 3 and 4).
-  const levelChosen =
-    props.level !== undefined &&
-    (props.picked === undefined ||
-      props.picked === props.level.routeId ||
-      ![
-        ...props.routes,
-        ...(props.circuits?.circuits ?? []),
-        ...(props.presets?.presets ?? []).map((card) => card.route),
-      ].some((route) => route.id === props.picked));
+  const levelChosen = levelCardChosen(props.level?.routeId, props.picked, [
+    ...props.routes,
+    ...(props.circuits?.circuits ?? []),
+    ...(props.presets?.presets ?? []).map((card) => card.route),
+  ]);
   const circuits =
     props.lapRace === undefined || props.circuits === undefined || levelChosen
       ? []

@@ -40,6 +40,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { NO_LAND_CLASS, type LandClassMask } from '../land-class';
+import { HORIZON_SEGMENTS } from '../landform';
 import { NEARBY_STREETS_PER_FRAME } from '../nearby-streets';
 import {
   PORTAL_CLEAR_METRES,
@@ -1137,3 +1138,39 @@ describe('the budgets hold on a long bridge — #3105', () => {
 function drawnRoadHeight(profile: RouteProfile, along: number): number {
   return elevationAt(profile, along);
 }
+
+describe('an open-world ride’s river is no sea on its horizon — #4065', () => {
+  /** The horizon's sea shares with the rider `north`, read off the frame the scene builds. */
+  function seaAt(world: World, north: number): number[] {
+    const { profile } = world;
+    const start = atStartLine(profile);
+    const frame = sceneFrame({
+      profile,
+      origin: corridorOrigin(profile),
+      state: { ...start, ride: { ...start.ride, distance: metres(alongOf(north)) } },
+      worldCorridor: world.corridor,
+      landClass: world.land,
+      structureItems: REALISTIC_STRUCTURE_ITEMS,
+    });
+    return [...frame.terrain.horizon.sea];
+  }
+
+  it('keeps the hills past a river 60 m across, whose far bank this mask calls unknown', () => {
+    const world = worldOf();
+    // The rider 300 m short of the river: every line north crosses it, and
+    // the land past it reads `unknown` on an open-world ride's mask.
+    const shares = seaAt(world, 0);
+    expect(shares).toHaveLength(HORIZON_SEGMENTS);
+    // A line that crosses 60 m of river at a slant, past the ground's edge,
+    // holds six points of it in 35 at the most.
+    expect(Math.max(...shares)).toBeLessThan(0.25);
+  });
+
+  it('still counts the water its tiles hold: a river 700 m across is open water to the north', () => {
+    const world = worldOf({ riverNorth: RIVER.south + 700 });
+    const shares = seaAt(world, 0);
+    expect(Math.max(...shares)).toBeGreaterThan(0.5);
+    // And none of it behind the rider, where there is no water at all.
+    expect(Math.min(...shares)).toBe(0);
+  });
+});

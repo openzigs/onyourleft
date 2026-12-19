@@ -32,6 +32,13 @@
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
+import {
+  clearOfDressing,
+  courseDressingAt,
+  dressingClearOf,
+  nearestDressing,
+  type DressingPiece,
+} from './course-dressing';
 import type { FootprintPlan } from './footprint-buildings';
 import { lineStands, linesNear, type PlacedStand } from './gantry';
 import { clearOfTheRoadOn, drawnPastTheFinish } from './past-the-finish';
@@ -51,6 +58,7 @@ import {
   RIDER_HALF_WIDTH_METRES,
   bicycleRoll,
   drawnCrankAngle,
+  heldCrankAngle,
   pedallingShare,
   simulatedCrankAngle,
   steerAngle,
@@ -76,8 +84,8 @@ import { poolsInView } from './mapped-pools';
 import { easedPlace, MAX_LAG_METRES, steadyTurnSpeed, type EasedPlace } from './bend-easing';
 import {
   crashBodyShare,
-  crashClipSeconds,
   crashedRoll,
+  crashHeldShare,
   crashRebound,
   type CrashSide,
 } from './delivery/crash-look';
@@ -678,6 +686,12 @@ export interface SceneInput {
    * safe way round, for {@link centreline}'s reason.
    */
   readonly fieldLifeOff?: boolean | undefined;
+  /**
+   * #2389's course dressing left off the road (`course-dressing.ts`) — the
+   * realistic page's `-dressing` lever, and nothing else. Optional the safe
+   * way round, for {@link centreline}'s reason.
+   */
+  readonly dressingOff?: boolean | undefined;
   /**
    * Whether this ride may stand parked cars on its mapped driveways, aprons
    * and side streets — #3278 (`parked-cars.ts`): `GameView` says so on every
@@ -1343,6 +1357,34 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ),
     riderDistance,
   );
+  // #2389: the course dressing along this frame's road, none on a rung that
+  // draws no structures, and off its side roads, its mapped buildings and
+  // their driveways, its signs and its billboards. Drawn in the decoration
+  // belt's one call.
+  const dressing =
+    input.dressingOff === true || (input.structureItems ?? STRUCTURE_MAX_ITEMS) <= 0
+      ? NO_DRESSING
+      : nearestDressing(
+          dressingClearOf(
+            courseDressingAt(
+              input.profile,
+              input.origin,
+              seed,
+              (corridor.centre[0] as CorridorPoint).along,
+              (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+            sideRoads,
+            SCENERY_CLEARANCE,
+            input.mappedBuildings,
+            signs,
+            billboards,
+            BILLBOARD_FOOTPRINT,
+          ),
+          riderDistance,
+        );
+  // #2389's review: and the roadside's marker posts give way to it.
+  const markerPosts = clearOfDressing(roadside.posts, dressing);
   // #2099: and only where this frame's ground is drawn. The scenery is
   // placed from the route and the ground's reach is the frame's, which a
   // sharp bend tapers in before and after it. @see standingOnGround
@@ -1400,6 +1442,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
+    // #2389: and the course dressing in view.
+    dressing,
     // #3279: the road signs, worked out above for the lights to stand clear of.
     signs,
     // #4365: the traffic lights where the map has signals near the route,
@@ -1426,7 +1470,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
               {
                 signs,
                 streets,
-                markerPosts: roadside.posts,
+                markerPosts,
                 guardRails: roadside.rails,
                 parkedCars: parked?.cars,
                 scatter,
@@ -1465,7 +1509,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #3284: the guard rails and marker posts on the open road, broken at
     // every side road, footway and field gate, and none along a kerb.
     guardRails: roadside.rails,
-    markerPosts: roadside.posts,
+    markerPosts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.
@@ -1493,7 +1537,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...cyclistsOf(cyclists),
     terrain: {
       mesh: ground,
-      horizon: horizonRelief(input.profile, input.origin, seed),
+      // #4065: and no hill where the map's open water runs on past the ground.
+      horizon: horizonRelief(
+        input.profile,
+        input.origin,
+        seed,
+        input.landClass ?? NO_LAND_CLASS,
+        camera,
+      ),
       // #2699: and each overpass's embankment, in the ground's own material.
       embankments: crossings.embankments,
     },
@@ -1861,9 +1912,22 @@ function fieldLife(
  * Each animal's stride stood on the frame's ground too — #4388: the drawn
  * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
  * {@link FieldLife.rise} above the ground under it, so an animal that steps
- * on a slope keeps its hooves on it. An animal whose stride ends where this
- * frame draws no ground steps nowhere. Exported for
- * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ * on a slope keeps its hooves on it. Exported for `field-life-scene.test.ts`,
+ * which asks it of a stride off the mesh's edge.
+ *
+ * ⚠️ **An animal whose stride ends where this frame draws no ground is not
+ * drawn at all — #4413**, as one whose middle stands on none is not
+ * (`landform.ts` §`standingOnGround`). It used to be kept with its stride
+ * dropped, and that made the stride depend on which frame planned it: the
+ * drawn ground moves with the rider, so a re-plan at the next cell
+ * (`fieldLife`) could drop the stride of an animal the last plan let step,
+ * and one standing at the far end of its step jumped back a whole stride.
+ * Now a drawn animal's stride is always the one `field-life.ts` granted, a
+ * function of the map and its hash alone, and a re-plan moves it only as far
+ * as the drawn ground under it moves: the same as any animal standing still.
+ * What it costs is an animal at the very edge of the drawn ground, facing
+ * off it, gone a step sooner than its middle would take it: behind the rider
+ * as the ground behind them is let go, or on the far edge of the world.
  */
 export function withStrideRise(
   pieces: readonly FieldLife[],
@@ -1884,10 +1948,10 @@ export function withStrideRise(
   );
   if (ends.length === 0) return pieces;
   const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
-  return pieces.map((piece) => {
-    if ((piece.stride ?? 0) <= 0) return piece;
+  return pieces.flatMap((piece) => {
+    if ((piece.stride ?? 0) <= 0) return [piece];
     const end = stoodEnds.get(piece);
-    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+    return end === undefined ? [] : [{ ...piece, rise: end - piece.y }];
   });
 }
 
@@ -2620,6 +2684,9 @@ function water(
  * sees, so a new route's first frame finds none to reuse.
  */
 const SCENERY_CLEARANCE = sideRoadClearance(onSideRoad);
+
+/** No course dressing: a frame on a rung that draws no structure, or with the lever off. */
+const NO_DRESSING: readonly DressingPiece[] = [];
 
 /**
  * How far off a side road's edge a tree, shrub or rock stands, in metres —
@@ -4463,28 +4530,31 @@ function ridersOnTheRoad(
             crash.side,
             crash.seconds === undefined ? 0 : crashRebound(crash.seconds),
           );
+    // #3022: how far the bicycle is held out of the ride — the roll's share,
+    // and while a rider gets back on, the body's. @see crashHeldShare
+    const held = crash === undefined ? 0 : crashHeldShare(crash.seconds, crash.share);
     // #2494: the bars turned by the steer the drawn path's turn asks for —
     // #2493: and let go of as the rider falls, straight on the ground and back
     // as they rise, as the stroke is.
-    const steer = drawnSteer(rider, bend) * (1 - (crash?.share ?? 0));
+    const steer = drawnSteer(rider, bend) * (1 - held);
     const placed = markerAt(corridor, rider.distance, rider.kind, across, roll, line, {
       // #625: the stroke's motion, faded out as a bend parks the cranks.
-      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - (crash?.share ?? 0)) : 0,
+      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - held) : 0,
       rideSeconds: rideClock,
       riding: ridingOf(rider, input.profile),
     });
     // Under a millionth of a radian is straight: `leanAt` leaves 10⁻¹⁹ on a straight.
     const steered = Math.abs(steer) < 1e-6 ? placed : { ...placed, steer };
-    // #2493: and the body's own part of it, where motion is not reduced.
-    // The clip on its own times, and the body's own share of it, which is not
-    // the roll's. @see crashBodyShare
+    // #2493: and the body's own part of it, where motion is not reduced: the
+    // clip at the crash's own time, and the body's own share of it, which is
+    // not the roll's. @see crashBodyShare
     const marker =
       crash?.seconds === undefined
         ? steered
         : {
             ...steered,
             crash: {
-              seconds: crashClipSeconds(crash.seconds),
+              seconds: crash.seconds,
               side: crash.side,
               share: crashBodyShare(crash.seconds) ?? crash.share,
             },
@@ -4492,7 +4562,18 @@ function ridersOnTheRoad(
     // #546: in a bend tight enough for the inside pedal to strike, every
     // rider's cranks — the rider's own included, by the owner's ruling — are
     // DRAWN parked with the outside pedal down. @see drawnCrankAngle
-    const crankAngle = drawnCrankAngle(rider.crankAngle, roll.bicycle);
+    // #3022: and a crashed rider's stay parked until they are back on, though
+    // the bicycle is already on its wheels: turned to parked by what of the
+    // held share is not the roll's, which the lean above has already parked
+    // them by. @see heldCrankAngle for why it is not a lean made from the share
+    const crankAngle =
+      crash === undefined
+        ? drawnCrankAngle(rider.crankAngle, roll.bicycle)
+        : heldCrankAngle(
+            drawnCrankAngle(rider.crankAngle, roll.bicycle),
+            crash.side,
+            held > crash.share ? held : 0,
+          );
     const turned = crankAngle === undefined ? marker : { ...marker, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.
     const hit = rider.hit === undefined ? turned : { ...turned, hit: rider.hit };

@@ -50,13 +50,14 @@ export type GroupRideCueName =
   | 'group-correction';
 
 /**
- * The ride's short sounds: the interval and distance sounds (#400) and the
- * group ride's (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
+ * The ride's short sounds: the interval and distance sounds (#400), the
+ * countdown's one note before a block changes (#3664) and the group ride's
+ * (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
  * A Delivery parcel's landing has none here: it is heard once, as the game
  * bus's `delivery-delivered` or `delivery-missed` (#3012), the owner's ruling
  * of 2026-12-09 on #4038.
  */
-export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
+export type RideCueName = 'interval' | 'countdown' | 'distance' | GroupRideCueName;
 
 /**
  * The menus' three short sounds — #946: a soft *select*, a *confirm* and a

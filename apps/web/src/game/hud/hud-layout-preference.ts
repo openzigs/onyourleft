@@ -7,10 +7,12 @@
  *
  * ## What may be hidden, and what may not
  *
- * Five panels, by name ({@link HUD_PANELS}): the **secondary readings**, the
+ * Six panels, by name ({@link HUD_PANELS}): the **secondary readings**, the
  * **route panel** (the elevation strip and the plan), the **recent graph**
  * (#2078), a race's **standings** and, since #2263, a loop's **lap splits**
- * (#2080), which share the standings' place and are turned off on their own. ⚠️ **Never the notices**, and there is
+ * (#2080), which share the standings' place and are turned off on their own,
+ * and, since #2386, a free ride's **riders near you** (`nearby-riders.ts`),
+ * which take that place where there is no race. ⚠️ **Never the notices**, and there is
  * no key here that could name them: the notices cell is where the HUD's safety
  * sentences stand (an eased workout target, a recording that may stop with the
  * screen off — `a11y/kept-visible.a11y.test.tsx` §`GAME_RIDING_KEPT_VISIBLE`),
@@ -99,7 +101,7 @@
 import type { PreferenceStorage } from './announce-preference';
 
 /** The panels a rider may hide. @see the module note on what may not be. */
-export const HUD_PANELS = ['readings', 'route', 'graph', 'standings', 'laps'] as const;
+export const HUD_PANELS = ['readings', 'route', 'graph', 'standings', 'laps', 'nearby'] as const;
 
 /** One of {@link HUD_PANELS}. */
 export type HudPanelId = (typeof HUD_PANELS)[number];

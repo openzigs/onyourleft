@@ -238,7 +238,8 @@ describe('the effort ends: the trainer is released at once — D1, #3833', () =>
 
   it('the 20-minute test: the effort ridden in full, then no target at all', async () => {
     const on = await riding('twenty-minute-test');
-    const effortEndsAt = 600 + 360 + 300 + 1200;
+    // #3686: the warm-up, the openers, easy, five hard minutes and easy again.
+    const effortEndsAt = 600 + 360 + 300 + 300 + 600 + 1200;
     await rideTo(on, effortEndsAt - 5);
     const mark = on.written.length;
     await rideTo(on, effortEndsAt + 120);

@@ -103,6 +103,7 @@ import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-word
 
 import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
 import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
+import { drawGrownMap, grownMapDigest } from './draw-grown-maps';
 import { encodeKtx2, pinnedImageEncoder, requirePinnedKtx, withKtx2Images } from './encode-ktx2';
 import { loadEzTree, stageGeneratedLevel, type EzTreeModule } from './ez-tree';
 import { LOCK, RAW } from './fetch-assets';
@@ -254,6 +255,14 @@ function make(
     writeFileSync(picture, encodeRgbaPng(atlas));
     encodeKtx2(recipe.ktx2, picture, join(into, output.file));
     return { pixels: signAtlasDigest(atlas) };
+  }
+  if (recipe.how === 'grown') {
+    // #3322: a map the grown species wear, the drawn maps' shape, in RGBA.
+    const drawn = drawGrownMap(recipe.subject, recipe.map);
+    const picture = join(stage, `${output.file}.png`);
+    writeFileSync(picture, encodeRgbaPng(drawn));
+    encodeKtx2(recipe.ktx2, picture, join(into, output.file));
+    return { pixels: grownMapDigest(drawn) };
   }
   if (recipe.how === 'modelled') {
     // #4387: modelled from the script's own numbers, so no input directory.

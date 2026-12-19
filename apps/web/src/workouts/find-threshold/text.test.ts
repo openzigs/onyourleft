@@ -33,7 +33,7 @@ function strings(value: unknown): string[] {
 const ALL = [
   ...Object.values(TEXT).flatMap(strings),
   TEXT.testTitle('ramp', 30),
-  TEXT.otherTitle('twenty-minute', 50),
+  TEXT.otherTitle('twenty-minute', 65),
 ];
 const MARKS = /\b(?:NP|TSS|IF|CTL|ATL|TSB|FTP)\b/;
 
@@ -41,7 +41,7 @@ describe('the Find your threshold wording — #3683', () => {
   it('reads every string, functions included', () => {
     expect(ALL.length).toBeGreaterThan(30);
     expect(ALL).toContain('Set 228 W as my threshold');
-    expect(ALL).toContain('Or: 20-minute test · about 50 minutes');
+    expect(ALL).toContain('Or: 20-minute test · about 65 minutes');
   });
 
   it.each(ALL)('“%s” carries no mark, banned word or claim', (text) => {

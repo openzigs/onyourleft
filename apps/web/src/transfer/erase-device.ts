@@ -100,6 +100,9 @@ export const ERASE_REMOVES: readonly string[] = [
   'your segments and every effort on them',
   'your thresholds',
   "this device's signing key",
+  // #4449. The trim key keeps a shared copy's zone edges unknowable to anyone
+  // without this device; `deleteAthlete` removes it with the signing key.
+  "this device's key for where your privacy zones' edges fall on a shared copy",
   // ⚠️ Not a store row. `routing/draft-storage.ts` keeps a half-drawn route in
   // `localStorage`, and its waypoints are raw coordinates — usually starting
   // at the rider's front door. `deleteAthlete` cannot see it, so an erase that

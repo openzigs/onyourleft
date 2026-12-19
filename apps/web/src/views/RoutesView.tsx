@@ -57,6 +57,7 @@ import { platformCapacitor, shellKind } from '../support/capacitor';
 import { fileOnlyAccept } from '../support/file-accept';
 import { useUnits } from '../units/context';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
+import { trimKeyFor } from '../detail/trim-key';
 
 /**
  * Routes (#73) — the ones this device holds, and importing one from a file.
@@ -355,11 +356,12 @@ export function RoutesView({
         return;
       }
       const zones = await port.store.listPrivacyZones(port.athleteId);
-      const outcome = editRoute(
+      const outcome = await editRoute(
         stored,
         { name, visibility, readAt: route.updatedAt },
         unixSeconds(Math.floor(clock())),
         zones,
+        await trimKeyFor(port.store, port.athleteId, zones),
       );
       if (outcome.status === 'refused') {
         setRefusal(outcome.refusal);

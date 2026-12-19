@@ -202,6 +202,19 @@ export function formatRideDay(startedAt: UnixSeconds, timeZone: string): string 
 }
 
 /**
+ * A day as a sentence names it with its year — `3 December 2026` — in this
+ * device's own zone: when something was done here, which is not a ride with a
+ * zone of its own (#3689, a threshold's "set on").
+ */
+export function formatCalendarDay(at: UnixSeconds): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(at * 1000));
+}
+
+/**
  * A count and its noun, singular for exactly one — #4010: Analysis said
  * "None of the 1 rides". `pluralCount(1, 'ride')` is `1 ride`, `pluralCount(0,
  * 'ride')` is `0 rides`; a noun whose plural is not an added `s` names it.

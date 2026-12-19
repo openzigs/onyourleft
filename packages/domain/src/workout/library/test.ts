@@ -13,10 +13,10 @@
  * - {@link RAMP_TEST}: a warm-up, then one-minute steps rising by
  *   {@link RAMP_STEP_SHARE} of threshold until the rider cannot hold the
  *   target. `analysis/threshold-estimate.ts` takes 0.75 of the best minute.
- * - {@link TWENTY_MINUTE_TEST}: a warm-up and openers, then twenty minutes
- *   ridden as a **free-ride block** — rider-paced, the trainer eased off (a
- *   flat road where it takes simulation, its ERG floor where not) — and
- *   0.95 of its average.
+ * - {@link TWENTY_MINUTE_TEST}: a warm-up with openers and five hard
+ *   minutes, then twenty minutes ridden as a **free-ride block** — rider-paced,
+ *   the trainer holding no target (a flat road, #3619) — and 0.95 of its
+ *   average (#3686). {@link twentyMinuteTest} makes its two variants.
  *
  * Both are `scaling: 'fixed'` and offer no intensity offset, so
  * `tailorWorkout` refuses a length, a repeat count and an intensity for them:
@@ -124,25 +124,31 @@ export const RAMP_TEST: ThresholdTest = {
   },
 };
 
-/** The twenty-minute test. */
-export const TWENTY_MINUTE_TEST: ThresholdTest = {
-  kind: 'twenty-minute',
-  template: {
-    id: 'twenty-minute-test',
-    name: '20-minute test',
-    summary:
-      'A warm-up and three openers, then twenty minutes as hard as you can hold them with the ' +
-      'trainer eased off; your threshold estimate is 95 % of that average.',
-    category: 'test',
-    warmUp: [
-      {
-        kind: 'ramp',
-        seconds: seconds(600),
-        from: thresholdShare(0.45),
-        to: thresholdShare(0.65),
-        label: 'Warm-up',
-      },
-      {
+/**
+ * How the 20-minute test's openers are ridden — #3686.
+ *
+ * - `'erg'`: three one-minute efforts at 1.05 of threshold, each followed by
+ *   a minute at 0.50, held by the trainer. Ridden against the rider's OWN
+ *   threshold only.
+ * - `'self-paced'`: the same six minutes as one free ride, "three fast spins,
+ *   at your own effort". Ridden from a STARTING POINT: an ERG target at 1.05 of
+ *   a guess can be far above what the rider can do, so no ERG block above
+ *   {@link TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT} is written from one.
+ *
+ * Both are ONE block of the warm-up, so every variant has the same number of
+ * warm-up, main-set and cool-down blocks: the estimate finds the effort by
+ * counting blocks back from the end (`threshold-test-result.ts`
+ * §`estimateFromRide`), and the test player by counting them forward.
+ */
+export type TwentyMinuteOpeners = 'erg' | 'self-paced';
+
+/** The highest ERG target, as a share, the self-paced variant writes: its warm-up's top. */
+export const TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT = 0.65;
+
+/** The openers as one block, by {@link TwentyMinuteOpeners}. */
+function twentyMinuteOpeners(openers: TwentyMinuteOpeners): WorkoutBlock {
+  return openers === 'erg'
+    ? {
         kind: 'intervals',
         repeats: 3,
         hardSeconds: seconds(60),
@@ -150,23 +156,81 @@ export const TWENTY_MINUTE_TEST: ThresholdTest = {
         easySeconds: seconds(60),
         easyTarget: thresholdShare(0.5),
         label: 'Openers',
-      },
-      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5), label: 'Easy' },
-    ],
-    mainSet: {
-      scaling: 'fixed',
-      blocks: [
-        { kind: 'free-ride', seconds: seconds(1200), label: 'Twenty minutes, as hard as you can' },
+      }
+    : { kind: 'free-ride', seconds: seconds(360), label: 'Three fast spins, at your own effort' };
+}
+
+/**
+ * The twenty-minute test, its openers ridden as `openers` says — #3686.
+ *
+ * The published protocol (#3675's research, sources 4 and 6): a warm-up with
+ * five hard minutes in it, then twenty minutes at the rider's own pace, and
+ * 0.95 of that average. Without the five hard minutes 0.95 reads high.
+ *
+ * ⚠️ **Every effort is a free ride**: the five hard minutes, the twenty and
+ * the cool-down. In ERG the trainer holds the number set before the test, so
+ * the result would be that number. A free ride is ridden as a flat road where
+ * the trainer takes simulation parameters (#3619), and the 20-minute test is
+ * not offered on a trainer that does not (`ride/WorkoutPanel.tsx`).
+ */
+export function twentyMinuteTest(options: {
+  readonly openers: TwentyMinuteOpeners;
+}): ThresholdTest {
+  return {
+    kind: 'twenty-minute',
+    template: {
+      id: 'twenty-minute-test',
+      name: '20-minute test',
+      summary:
+        'A warm-up with five hard minutes in it, then twenty minutes as hard as you can hold ' +
+        'them at your own pace; your threshold estimate is 95 % of that average.',
+      category: 'test',
+      warmUp: [
+        {
+          kind: 'ramp',
+          seconds: seconds(600),
+          from: thresholdShare(0.45),
+          to: thresholdShare(0.65),
+          label: 'Warm-up',
+        },
+        twentyMinuteOpeners(options.openers),
+        { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5), label: 'Easy' },
+        { kind: 'free-ride', seconds: seconds(300), label: 'Five minutes hard' },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.5), label: 'Easy' },
       ],
+      mainSet: {
+        scaling: 'fixed',
+        blocks: [
+          {
+            kind: 'free-ride',
+            seconds: seconds(1200),
+            label: 'Twenty minutes, as hard as you can',
+          },
+        ],
+      },
+      // Owner decision D1 (#3833): a free ride, as the ramp's. However the
+      // effort ends, the trainer is released at once and nothing after it
+      // asks the trainer for a target.
+      coolDown: [
+        { kind: 'free-ride', seconds: seconds(600), label: 'Cool-down, at your own pace' },
+      ],
+      parameters: { intensityPercent: { minimum: 0, maximum: 0 } },
     },
-    // Owner decision D1 (#3833): a free ride, as the ramp's. However the
-    // effort ends, the trainer is released at once and nothing after it asks
-    // the trainer for a target — the cool-down row of #3686, and one rule for
-    // both tests rather than a second one for this.
-    coolDown: [{ kind: 'free-ride', seconds: seconds(600), label: 'Cool-down, at your own pace' }],
-    parameters: { intensityPercent: { minimum: 0, maximum: 0 } },
-  },
-};
+  };
+}
+
+/** The twenty-minute test, ridden against the rider's own threshold: its openers in ERG. */
+export const TWENTY_MINUTE_TEST: ThresholdTest = twentyMinuteTest({ openers: 'erg' });
+
+/**
+ * The twenty-minute test ridden from a starting point — #3686: its openers
+ * self-paced, so nothing above {@link TWENTY_MINUTE_HIGHEST_ERG_FROM_STARTING_POINT}
+ * of a guessed number is written. Same id as {@link TWENTY_MINUTE_TEST}: it is
+ * the same test, and its estimate is worked out the same way.
+ */
+export const TWENTY_MINUTE_TEST_SELF_PACED: ThresholdTest = twentyMinuteTest({
+  openers: 'self-paced',
+});
 
 /**
  * The ramp in watts, for a rider ridden against `against` — #3681: what a

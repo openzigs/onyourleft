@@ -75,6 +75,7 @@ import {
 } from '../game/world-data/corridor';
 import { circuitRoute, northRoute } from '../game/route-fixtures-testing';
 import { insideZone, type CoordinateAt } from '../privacy/boundaries';
+import { testTrimKey } from '../detail/trim-key-testing';
 import {
   buildArchive,
   countingSource,
@@ -754,12 +755,13 @@ describe('#1789 building fields: through the real store and back, and a row with
     expect(fieldsHandedToThePlan(state).length).toBeGreaterThan(0);
   });
 
-  it('changes no Dexie schema: the store is at version 23, and worldCorridors and its keys are as #1545 declared them', () => {
+  it('changes no Dexie schema: the store is at version 24, and worldCorridors and its keys are as #1545 declared them', () => {
     // 21 since #1063, which re-declares cameraFrames alone, 22 since #2710,
     // which declares no store, and 23 since #2891, which adds riddenBlocks
-    // beside it; worldCorridors is still as version 20 (#1545) declared it.
-    expect(SCHEMA_VERSION).toBe(23);
-    expect(SCHEMA_VERSIONS).toHaveLength(23);
+    // beside it, and 24 since #4449, which adds trimKeys; worldCorridors is
+    // still as version 20 (#1545) declared it.
+    expect(SCHEMA_VERSION).toBe(24);
+    expect(SCHEMA_VERSIONS).toHaveLength(24);
     expect(
       SCHEMA_VERSIONS.findLast((stores) => TABLE.worldCorridors in stores)?.[TABLE.worldCorridors],
     ).toBe('[owner+routeId], owner');
@@ -911,11 +913,13 @@ describe('privacy zones (ADR 0054 D-6.3) — a departing boundary', () => {
     expect(requested.length).toBeGreaterThan(0);
     // The walk is not blind: the cover DID have tiles touching the zone.
     const cover = corridorTileCover(route.profile.positions, CORRIDOR_HALF_WIDTH_METRES, 600);
-    expect(cover.some((tile) => insideZone(edgePoints(tile), zone, route.id).length > 0)).toBe(
-      true,
+    const key = await testTrimKey();
+    const inside = await Promise.all(
+      cover.map(async (tile) => (await insideZone(edgePoints(tile), zone, route.id, key)).length),
     );
+    expect(inside.some((count) => count > 0)).toBe(true);
     for (const tile of requested) {
-      expect(insideZone(edgePoints(tile), zone, route.id)).toStrictEqual([]);
+      expect(await insideZone(edgePoints(tile), zone, route.id, key)).toStrictEqual([]);
     }
     const kept = await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id));
     expect(kept?.tiles.some((tile) => tile.state === 'privacy-zone')).toBe(true);

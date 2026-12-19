@@ -323,6 +323,8 @@ function AnnouncementIntervals({
 
 /** #3663: the words of the two workout sound switches. */
 export const BLOCK_NOTES_LABEL = 'Two notes when a workout block changes';
+/** #3664: the countdown notes' switch, under the block notes'. ⚠️ Draft wording for the owner. */
+export const COUNTDOWN_LABEL = 'Three short notes before a block changes';
 export const TONE_LABEL = 'Steady power tone during a workout';
 export const TONE_DESCRIPTION =
   'A continuous tone that rises when your power is over the target and falls when it is ' +
@@ -332,7 +334,8 @@ export const TONE_DESCRIPTION =
  * Advanced (`aria-describedby`), so it names both sounds rather than "These".
  */
 export const SOUND_SWITCHES_NEED_MASTER =
-  'The block-change notes and the steady power tone play only while Play sounds during a ride is on.';
+  'The block-change notes, the countdown notes and the steady power tone play only while Play ' +
+  'sounds during a ride is on.';
 /**
  * #3765: the ride sounds' ⓘ says where the tone's switch is, since #3663 put
  * it first in the group's Advanced disclosure. ⚠️ Draft wording for the owner.
@@ -357,7 +360,8 @@ export const TONE_HELP =
  * ## Each workout sound its own switch — #3663
  *
  * Under the master, the block-change notes (on by default) and the steady
- * power tone (off by default) each have a switch. Both are ALWAYS drawn and
+ * power tone (off by default) each have a switch — and since #3664 the
+ * countdown notes (on by default), whose switch is under the block notes'. Both are ALWAYS drawn and
  * always operable, whatever the master says — a control that appears under a
  * finger is worse than one that stays put — and with the master off one
  * sentence under them says when they play. That sentence and the tone's own
@@ -388,13 +392,14 @@ function SoundsPanel({
           // #3765: where each switch really is — the block notes' under the
           // master, the tone's in the group's Advanced disclosure (#3663).
           <p className="oyl-muted">
-            Three sounds during a ride, as well as anything your screen reader says. All three play
-            only while Play sounds during a ride is on, and two have a switch of their own. Two
+            Four sounds during a ride, as well as anything your screen reader says. All four play
+            only while Play sounds during a ride is on, and three have a switch of their own. Two
             rising notes when a workout block changes, on unless you turn them off with their switch
-            below. {TONE_HELP} And one low note as each distance-to-go mark passes in the game. That
-            note plays only with its spoken sentence, so it needs announcements turned on above,
-            with &ldquo;Say the distance to go&rdquo; set to a distance. The tone is silent whenever
-            there is no power reading.
+            below. Three short notes in the last three seconds of a workout block, on unless you
+            turn them off with their switch below. {TONE_HELP} And one low note as each
+            distance-to-go mark passes in the game. That note plays only with its spoken sentence,
+            so it needs announcements turned on above, with &ldquo;Say the distance to go&rdquo; set
+            to a distance. The tone is silent whenever there is no power reading.
           </p>
         }
       >
@@ -444,6 +449,19 @@ function SoundsPanel({
             }}
           />{' '}
           {BLOCK_NOTES_LABEL}
+        </label>
+        {/* #3664: directly under the block notes', and like it always drawn. */}
+        <label className="oyl-announce__switch oyl-sounds__switch oyl-sounds__switch--under">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={preference.countdown}
+            aria-describedby={preference.enabled ? undefined : 'oyl-sounds-need-master'}
+            onChange={(event) => {
+              save({ ...preference, countdown: event.currentTarget.checked });
+            }}
+          />{' '}
+          {COUNTDOWN_LABEL}
         </label>
         {preference.enabled ? null : (
           <p id="oyl-sounds-need-master" className="oyl-muted">

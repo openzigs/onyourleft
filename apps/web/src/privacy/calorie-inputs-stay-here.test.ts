@@ -17,6 +17,11 @@
  * `riderBody` only, in the change that sends it — `calorieSex` and `birthYear`
  * stay admitted nowhere.
  *
+ * **And how and when the threshold power was set (`thresholdPowerSetBy`,
+ * #3689)**: on this device only, as the calorie inputs are, so the same scan
+ * holds it to the same roots. The threshold itself does leave, as the
+ * Analysis screen says; how it was set does not.
+ *
  * Two halves, each with its limit stated:
  *
  * - **By behaviour**: the ride-analysis input, which an instance's write-up
@@ -44,7 +49,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { unixSeconds } from '@onyourleft/domain';
+import { unixSeconds, watts } from '@onyourleft/domain';
 import {
   ATHLETE_A,
   createStoreHarness,
@@ -90,6 +95,28 @@ describe('the calorie inputs stay on the device (#2432)', () => {
     expect(sent).not.toContain('1985');
   });
 
+  it('how the threshold was set is in no ride-analysis input, though the threshold is — #3689', async () => {
+    const ride = rideFor(ATHLETE_A, { startedAt: unixSeconds(1_700_000_000) });
+    await harness.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
+      await store.setAthleteThresholds(ATHLETE_A, {
+        thresholdPower: watts(247),
+        setBy: { how: 'twenty-minute-test', at: unixSeconds(1_796_299_200) },
+      });
+    });
+
+    const input = await harness.read(async (store) =>
+      readRideInput(store, ATHLETE_A, ride.id, { templateVersion: 't', cameraConsented: true }),
+    );
+    const sent = JSON.stringify(input);
+    // The control: the threshold itself is there, so the input was read with it.
+    expect(sent).toContain('247');
+    expect(sent).not.toContain('thresholdPowerSetBy');
+    expect(sent).not.toContain('twenty-minute-test');
+    expect(sent).not.toContain('1796299200');
+  });
+
   it('are named by no module that builds a body for an instance, a room or a model', () => {
     const offenders: string[] = [];
     for (const root of [...BODY_ROOTS, ...PASS_THROUGH.map((name) => join(HERE, '..', name))]) {
@@ -130,14 +157,18 @@ describe('the calorie inputs stay on the device (#2432)', () => {
     expect(FIELDS.test('const body = { riderBody: athlete.riderBody };')).toBe(true);
     expect(FIELDS.test('const body = { calorieSex };')).toBe(true);
     expect(FIELDS.test('const body = { birthYear };')).toBe(true);
+    expect(FIELDS.test('const body = { setBy: athlete.thresholdPowerSetBy };')).toBe(true);
     expect(FIELDS.test('const body = { kitColour };')).toBe(false);
   });
 });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** The three fields, which are one health input since 2026-11-20. */
-const FIELDS = /\b(calorieSex|birthYear|riderBody)\b/;
+/**
+ * The three fields, which are one health input since 2026-11-20, and how the
+ * threshold power was set (#3689), on this device only for the same reason.
+ */
+const FIELDS = /\b(calorieSex|birthYear|riderBody|thresholdPowerSetBy)\b/;
 
 /** Where a body bound for an instance, a room or a model is built. */
 const BODY_ROOTS = [
