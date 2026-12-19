@@ -915,8 +915,9 @@ export function WorkoutsView({
               )}
 
               {/*
-            #670: the workout, its name and *Save workout* come BEFORE the
-            form that adds a block, so the pane's one primary is on screen on
+            #670: the workout's name and *Save workout* come BEFORE the
+            form that adds a block (the workout itself follows that form
+            since #4542), so the pane's one primary is on screen on
             arrival on a landscape tablet — below the block form it was 72 px
             under the fold there. The sentence about targets goes with the
             form whose boxes take them, and not above the name box: on a

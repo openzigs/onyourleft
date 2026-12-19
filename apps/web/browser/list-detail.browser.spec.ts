@@ -3335,13 +3335,16 @@ test.describe('#3671 — the workout builder on a grid', () => {
   // wrapped under "This workout" or a zone key taller than the empty sentence
   // moved *Add block* by up to 252 px, and cutting the words to make a row fit
   // hid them. The list is under the form now: nothing moves, nothing is cut.
-  for (const [name, viewport, large, kind] of [
-    ['1280×800, an intervals block', TABLET_IN_THE_SHELL, false, 'intervals'],
-    ['1280×800, a ramp block', TABLET_IN_THE_SHELL, false, 'ramp'],
-    ['390×844, a steady block', PHONE, false, 'steady'],
-    ['390×844, an intervals block', PHONE, false, 'intervals'],
-    ['390×844 at text 200 %, an intervals block', PHONE, true, 'intervals'],
-    ['390×844 at text 200 %, a ramp block', PHONE, true, 'ramp'],
+  // `long`: "10 × 1 h 30 min at 110%, 1 h 30 min at 50%", which takes at least
+  // three lines at 200 % on a phone, so a two-line clamp would cut it.
+  for (const [name, viewport, large, kind, long] of [
+    ['1280×800, an intervals block', TABLET_IN_THE_SHELL, false, 'intervals', false],
+    ['1280×800, a ramp block', TABLET_IN_THE_SHELL, false, 'ramp', false],
+    ['390×844, a steady block', PHONE, false, 'steady', false],
+    ['390×844, an intervals block', PHONE, false, 'intervals', false],
+    ['390×844 at text 200 %, an intervals block', PHONE, true, 'intervals', false],
+    ['390×844 at text 200 %, a ramp block', PHONE, true, 'ramp', false],
+    ['390×844 at text 200 %, a long intervals block', PHONE, true, 'intervals', true],
   ] as const) {
     test(`at ${name}, the first block moves nothing and every word of it shows`, async ({
       page,
@@ -3351,12 +3354,12 @@ test.describe('#3671 — the workout builder on a grid', () => {
       await visit(page, workouts, hrefFor(workouts));
       const form = page.locator('form[aria-label="Add a block"]');
       await form.locator('#block-kind').selectOption(kind);
-      await form.locator('#block-minutes').fill(kind === 'intervals' ? '3' : '10');
+      await form.locator('#block-minutes').fill(long ? '90' : kind === 'intervals' ? '3' : '10');
       await form.locator('#block-percent').fill(kind === 'intervals' ? '110' : '60');
       if (kind === 'ramp') await form.locator('#block-to-percent').fill('90');
       if (kind === 'intervals') {
-        await form.locator('#block-repeats').fill('5');
-        await form.locator('#block-easy-minutes').fill('2');
+        await form.locator('#block-repeats').fill(long ? '10' : '5');
+        await form.locator('#block-easy-minutes').fill(long ? '90' : '2');
         await form.locator('#block-easy-percent').fill('50');
       }
       const before = await builderForm(page);
@@ -3381,6 +3384,10 @@ test.describe('#3671 — the workout builder on a grid', () => {
             list: element.getBoundingClientRect().width,
             kind: size('.oyl-builder-blocks__kind'),
             words: size('.oyl-builder-blocks__text'),
+            line: parseFloat(
+              getComputedStyle(element.querySelector('.oyl-builder-blocks__text') ?? element)
+                .lineHeight,
+            ),
           };
         });
       console.log(
@@ -3396,6 +3403,8 @@ test.describe('#3671 — the workout builder on a grid', () => {
         expect(part.scrollHeight, part.text).toBeLessThanOrEqual(part.height);
         expect(part.scrollWidth, part.text).toBeLessThanOrEqual(part.width);
       }
+      // The case a two-line clamp would cut really needs three lines.
+      if (long) expect(row.words.scrollHeight).toBeGreaterThan(row.line * 2.5);
       // The words keep most of the row, whatever the text size.
       expect(row.words.width).toBeGreaterThanOrEqual(row.list * 0.75);
       expect(after.overflow).toBeLessThanOrEqual(0);
