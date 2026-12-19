@@ -26,8 +26,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubAnalysis } from '../analysis/testing';
 import type * as ZoneChartModule from '../analysis/ZoneChart';
 import type * as WeekChartModule from '../home/WeekChart';
+import type * as WorkoutBlocksChartModule from '../detail/WorkoutBlocksChart';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
+import { ActivityDetailView } from '../views/ActivityDetailView';
 import { ChartSlot } from '../design/ChartSlot';
-import { stubActivity } from '../detail/testing';
+import { stubActivity, stubDetail } from '../detail/testing';
 import { AnalysisView } from '../views/AnalysisView';
 import { stubLibrary } from '../library/testing';
 import { AppShell } from '../shell/AppShell';
@@ -68,6 +71,21 @@ vi.mock('../home/WeekChart', async (importOriginal) => {
         throw new Error('the week chart failed to draw');
       }
       return real.WeekChart(props);
+    },
+  };
+});
+
+/** #3670: a ride's workout-blocks chart, made to throw on demand, as the zone chart above. */
+const blocksChartFails = vi.hoisted(() => ({ now: false }));
+vi.mock('../detail/WorkoutBlocksChart', async (importOriginal) => {
+  const real = await importOriginal<typeof WorkoutBlocksChartModule>();
+  return {
+    ...real,
+    default: (props: WorkoutBlocksChartModule.WorkoutBlocksChartProps) => {
+      if (blocksChartFails.now) {
+        throw new Error('the workout blocks chart failed to draw');
+      }
+      return real.default(props);
     },
   };
 });
@@ -347,5 +365,76 @@ describe('with Home’s week chart throwing while rendering — #2049', () => {
     const table = weekTable();
     expect(table?.querySelectorAll('tbody tr')).toHaveLength(7);
     expect(table?.closest('details')).not.toBeNull();
+  });
+});
+
+describe('with a ride’s workout-blocks chart throwing while rendering — #3670', () => {
+  afterEach(() => {
+    blocksChartFails.now = false;
+  });
+
+  async function rideWithAWorkout(): Promise<Mounted> {
+    const port = stubDetail(athleteId('athlete-a'), {
+      activity: stubActivity({
+        id: activityId('ride-1'),
+        rideFacts: { workoutBlocks: SEVEN_BLOCKS, workoutThreshold: FIXTURE_WORKOUT_THRESHOLD },
+      }),
+      channels: {},
+      laps: [],
+    });
+    await import('../detail/WorkoutBlocksChart');
+    const result = await mount(
+      <div>
+        <nav aria-label="Primary">
+          <ul>
+            <li>
+              <a href={hrefFor(routeById('about'))}>About</a>
+            </li>
+          </ul>
+        </nav>
+        <main>
+          <ActivityDetailView port={port} activityId={activityId('ride-1')} />
+        </main>
+      </div>,
+    );
+    for (let turn = 0; turn < 20; turn += 1) {
+      const tables = [...document.querySelectorAll('table caption')].map((c) => c.textContent);
+      if (tables.some((caption) => caption?.startsWith('Workout blocks'))) break;
+      await settle();
+    }
+    await settle();
+    return result;
+  }
+
+  const blocksTable = (): HTMLTableElement | undefined =>
+    [...document.querySelectorAll('table')].find((each) =>
+      (each.querySelector('caption')?.textContent ?? '').startsWith('Workout blocks'),
+    );
+
+  it('leaves the blocks table, every row, and the page around it', async () => {
+    blocksChartFails.now = true;
+    mounted = await rideWithAWorkout();
+
+    expect(mounted.caughtErrors.map((error) => error.message)).toContain(
+      'the workout blocks chart failed to draw',
+    );
+    expect(document.querySelector('[data-oyl-workout-blocks-chart]')).toBeNull();
+    expect(blocksTable()?.querySelectorAll('tbody tr')).toHaveLength(SEVEN_BLOCKS.length);
+    const link = document.querySelector<HTMLAnchorElement>('nav a');
+    expect(tabbableElements(document)).toContain(link);
+    expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toContain(
+      'Workout blocks',
+    );
+  });
+
+  it('draws the chart above the same table when nothing throws — the control', async () => {
+    mounted = await rideWithAWorkout();
+    for (let turn = 0; turn < 20; turn += 1) {
+      if (document.querySelector('[data-oyl-workout-blocks-chart]') !== null) break;
+      await settle();
+    }
+    expect(mounted.caughtErrors).toEqual([]);
+    expect(document.querySelector('[data-oyl-workout-blocks-chart]')).not.toBeNull();
+    expect(blocksTable()).toBeDefined();
   });
 });

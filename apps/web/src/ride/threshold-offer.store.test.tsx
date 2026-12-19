@@ -698,14 +698,22 @@ describe('nothing is written except by Set — #3687', () => {
     }
   }
 
-  /** Every key of a saved ride, its facts' too, that could hold an estimate. */
-  function estimateKeys(record: unknown): string[] {
+  /**
+   * Every key of a saved ride, its facts' too, that could hold an estimate.
+   *
+   * `ridAgainst` is the athlete's threshold before the ride. #3670 keeps the
+   * threshold a workout was ridden against on the ride (`workoutThreshold`),
+   * which is that threshold as it was and not an estimate, so it is let pass
+   * only while it equals it: an estimate written there is still caught.
+   */
+  function estimateKeys(record: unknown, ridAgainst: number | undefined): string[] {
     const keys: string[] = [];
     const walk = (value: unknown, path: string): void => {
       if (typeof value !== 'object' || value === null) return;
       for (const [key, inner] of Object.entries(value)) {
         // `calories.basis` is how the calorie figure was made (#2433), not a test.
-        if (/estimate|basis|threshold(?!Share)/i.test(key) && path !== 'calories.') {
+        const asRidden = key === 'workoutThreshold' && inner === ridAgainst;
+        if (/estimate|basis|threshold(?!Share)/i.test(key) && path !== 'calories.' && !asRidden) {
           keys.push(`${path}${key}`);
         }
         walk(inner, `${path}${key}.`);
@@ -747,12 +755,15 @@ describe('nothing is written except by Set — #3687', () => {
       controller.dispose();
 
       expect(await thresholdFields()).toBe(before);
+      const ridAgainst = (JSON.parse(before) as { readonly thresholdPower?: number })
+        .thresholdPower;
+      expect(ridAgainst).toBeDefined();
       const activity = await freshStore().getActivity(ATHLETE_A, saved?.activityId as never);
       expect(activity).toBeDefined();
-      expect(estimateKeys(activity)).toEqual([]);
+      expect(estimateKeys(activity, ridAgainst)).toEqual([]);
       const row = await rawActivityRow(String(saved?.activityId));
       expect(row).toBeDefined();
-      expect(estimateKeys(row)).toEqual([]);
+      expect(estimateKeys(row, ridAgainst)).toEqual([]);
     },
   );
 

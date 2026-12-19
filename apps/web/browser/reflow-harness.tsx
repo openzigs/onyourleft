@@ -742,6 +742,12 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
   if (failedRead !== null && failedRead !== 'power') {
     throw new Error(`reflow harness: ?failread must be "power", not ${failedRead}`);
   }
+  // #3670: `?rideworkout=blocks`, the ride carrying a seven-block workout and
+  // its threshold, so its page draws the blocks chart (`zones.browser.spec.ts`).
+  const rideWorkout = new URLSearchParams(window.location.search).get('rideworkout');
+  if (rideWorkout !== null && rideWorkout !== 'blocks') {
+    throw new Error(`reflow harness: ?rideworkout must be "blocks", not ${rideWorkout}`);
+  }
   // #3665: `?threshold=230`, a rider whose threshold power is set, so
   // Workouts is laid out with #3838's "Test my threshold" card in its header.
   const threshold = new URLSearchParams(window.location.search).get('threshold');
@@ -766,6 +772,7 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
       {...(release === 'refused' ? { gameTrainer: REFUSED_RELEASE } : {})}
       {...(openWorld === 'port' ? { openWorld: OPEN_WORLD_PORT } : {})}
       {...(failedRead === 'power' ? { failedRead } : {})}
+      {...(rideWorkout === 'blocks' ? { rideWorkout: true } : {})}
       {...(thresholdPower === undefined ? {} : { thresholdPower: watts(thresholdPower) })}
       {...(setBy === 'stale' ? { thresholdPowerSetBy: STALE_SET_BY } : {})}
       transfer={transfer}

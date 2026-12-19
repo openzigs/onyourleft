@@ -67,6 +67,7 @@ import {
   type ReplanRecord,
   type Seconds,
   type UnixSeconds,
+  type Watts,
 } from '@onyourleft/domain';
 import type {
   ActivityId,
@@ -156,6 +157,12 @@ export interface RideToSaveInput {
    * §`RideFacts.workoutBlocks`). Absent or empty for a ride with no workout.
    */
   readonly workoutBlocks?: readonly RecordedWorkoutBlock[] | undefined;
+  /**
+   * The threshold the ride's workout was ridden against — #3670, the
+   * recording's own (`Recorder.workoutThreshold`), kept with the ride beside
+   * its blocks (`packages/store` §`RideFacts.workoutThreshold`).
+   */
+  readonly workoutThreshold?: Watts | undefined;
   /**
    * The checkpoint this ride was recorded into — #1326. The store sets its
    * `savedAs` in the same transaction as the ride, so a crash after the save
@@ -289,6 +296,12 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
         : {
             workoutBlocks: workoutBlocksToSave(input.workoutBlocks, series, input.movingTime),
           }),
+      // #3670: only beside the blocks it is the threshold of.
+      ...(input.workoutThreshold === undefined ||
+      input.workoutBlocks === undefined ||
+      input.workoutBlocks.length === 0
+        ? {}
+        : { workoutThreshold: input.workoutThreshold }),
       // #2451: known only to the ride that rode it, like the blocks above.
       ...(input.draft?.drafted === true ? { drafted: true } : {}),
       ...(input.draft?.draftSpans === undefined || input.draft.draftSpans.length === 0
