@@ -201,7 +201,7 @@ import { formatDuration } from '../format';
 import { createGradientSession } from '../game/gradient';
 import { TargetHeldBack } from './held-back';
 import {
-  HELD_GRACE_SECONDS,
+  BLOCK_START_GRACE_SECONDS,
   heldInstead,
   TRACE_MAX_SAMPLES,
   workoutGraphKey,
@@ -217,6 +217,7 @@ import {
 import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
 import {
+  ERG_STEP_RAMP_SECONDS,
   FLOOR_EASE_CEILING,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
@@ -1635,7 +1636,11 @@ describe('#14 — riding a saved workout on this screen', () => {
       THRESHOLD,
     );
 
-    while ((rig.controller.getSnapshot().workout?.elapsedSeconds ?? 0) < 32) {
+    // #4425: and on through the ramp the 100 W rise into it is written as.
+    while (
+      (rig.controller.getSnapshot().workout?.elapsedSeconds ?? 0) <
+      30 + ERG_STEP_RAMP_SECONDS + 2
+    ) {
       await ride(rig, 1);
       await flushMicrotasks();
     }
@@ -8244,18 +8249,21 @@ describe('#3620 — a trainer gone quiet mid-workout, with no cadence, is eased 
     expect(rig.controller.getSnapshot().phase).toBe('paused');
     expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
 
-    // Readings return: the ride wakes, and the target steps back up through
-    // the relief, never straight to the full target, and never above it.
+    // Readings return: the ride wakes, and the target steps back up — since
+    // #4425 by the ramp from the floor, which starts under the relief — never
+    // straight to the full target, and never above it.
     await ride(rig, DROPOUT_SECONDS);
     await flushMicrotasks(20);
     expect(rig.controller.getSnapshot().phase).toBe('recording');
     const after = rig.written.slice(before);
     expect(after.every((write) => write[0] === SET_TARGET_POWER)).toBe(true);
-    expect(after.map(targetOf)).toStrictEqual([
-      FLOOR,
-      Math.round(OWN_TARGET * RELIEF_SHARE),
-      OWN_TARGET,
-    ]);
+    const up = after.map(targetOf);
+    expect(up[0]).toBe(FLOOR);
+    expect(up.length).toBeGreaterThan(2);
+    expect(up[1]).toBeLessThan(Math.round(OWN_TARGET * RELIEF_SHARE));
+    expect(up).toStrictEqual([...up].sort((a, b) => a - b));
+    expect(up.at(-1)).toBe(OWN_TARGET);
+    expect(Math.max(...up)).toBe(OWN_TARGET);
     expect(rig.controller.getSnapshot().workout?.rescue).toBeUndefined();
     rig.controller.dispose();
   });
@@ -13661,7 +13669,7 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     await ride(rig, 1);
     const workout = rig.controller.getSnapshot().workout;
     if (workout === undefined) throw new Error('no workout');
-    expect(workout.elapsedSeconds).toBeGreaterThanOrEqual(6 + HELD_GRACE_SECONDS);
+    expect(workout.elapsedSeconds).toBeGreaterThanOrEqual(6 + BLOCK_START_GRACE_SECONDS);
     expect(heldInstead(workout)).toEqual({
       heldWatts: 100,
       plannedWatts: 75,

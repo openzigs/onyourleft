@@ -148,6 +148,7 @@ import { formatDuration } from '../format';
 import { durationText } from '../workouts/library';
 
 import { nowNext, plannedElapsed } from './now-next';
+import { ERG_STEP_RAMP_SECONDS } from './session';
 
 /** How far back the third lane reaches: five minutes. */
 export const TRACE_WINDOW_SECONDS = 300;
@@ -230,6 +231,19 @@ export const TRACE_LANE_INSET = 10;
  * the real controller and reads every tick.
  */
 export const HELD_GRACE_SECONDS = 3;
+
+/**
+ * How long after a block starts the graph waits before it calls a confirmed
+ * target that is not the block's a different target — #4425:
+ * {@link HELD_GRACE_SECONDS} after the last step of the ramp a large rise is
+ * written as (`session.ts` §`ERG_STEP_RAMP_SECONDS`), which is written on the
+ * ramp's last tick. Until then the trainer truthfully holds a step of the
+ * ramp: a write on its way, as in the second after any block change, and not
+ * a clamp, a refusal or an ease. ⚠️ Only for the start of a block: a hold
+ * stuck on a target ({@link holdMismatchHasLasted}) is still told after
+ * {@link HELD_GRACE_SECONDS}, because a hold's own changes are not ramped.
+ */
+export const BLOCK_START_GRACE_SECONDS = HELD_GRACE_SECONDS + ERG_STEP_RAMP_SECONDS - 1;
 
 /**
  * How far the confirmed target may be from the plan's before the block is
@@ -673,9 +687,10 @@ function holdMismatchHasLasted(input: WorkoutGraphInput, holdingWatts: number): 
  *    it, so a ramp is judged against its whole span rather than this
  *    instant: only a target OUTSIDE what the ramp ever asks is a different
  *    target. (A clamp INSIDE the span is rule 3's.)
- *    ⚠️ And not in the first {@link HELD_GRACE_SECONDS} seconds of a block,
- *    when the trainer still holds the block before because the new write has
- *    not been acknowledged yet.
+ *    ⚠️ And not in the first {@link BLOCK_START_GRACE_SECONDS} seconds of a
+ *    block, when the trainer still holds the block before because the new
+ *    write has not been acknowledged yet, or a step of the ramp a large rise
+ *    is written as (#4425).
  *
  * ## ⚠️ A heart-rate hold's own target is not "held instead"
  *
@@ -735,7 +750,7 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
     }
     const asked = input.hold.target;
     if (
-      at - segment.startsAt < HELD_GRACE_SECONDS ||
+      at - segment.startsAt < BLOCK_START_GRACE_SECONDS ||
       !Number.isFinite(asked) ||
       Math.abs(held - asked) <= HELD_TOLERANCE_WATTS ||
       !holdMismatchHasLasted(input, held)
@@ -752,8 +767,9 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
       why: 'different',
     };
   }
-  if (at - segment.startsAt < HELD_GRACE_SECONDS) {
-    // The write for this block may still be on its way. @see HELD_GRACE_SECONDS
+  if (at - segment.startsAt < BLOCK_START_GRACE_SECONDS) {
+    // The write for this block may still be on its way, or on its ramp.
+    // @see BLOCK_START_GRACE_SECONDS
     return undefined;
   }
   const low = Math.min(segment.from, segment.to) * thresholdWatts;
