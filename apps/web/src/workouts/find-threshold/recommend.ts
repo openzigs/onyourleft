@@ -36,9 +36,24 @@ import {
 export interface Context {
   /**
    * Whether the 20-minute test can be ridden with the trainer holding no
-   * target during the effort. `false` until #3686 makes it so.
+   * target during the effort — since #3686, {@link selfPacedRideable} of the
+   * paired trainer.
    */
   readonly selfPacedRideable: boolean;
+}
+
+/**
+ * Whether the 20-minute test can be ridden on this trainer — #3686: its
+ * efforts are free rides, ridden as a flat road (#3619), so the trainer must
+ * take simulation parameters (FTMS Target Setting bit 13). `false` only where
+ * a trainer this app can control said it cannot; with none paired it is not
+ * known yet, and the Ride screen asks again once one is.
+ */
+export function selfPacedRideable(trainer: {
+  readonly controllable: boolean;
+  readonly canSimulate: boolean;
+}): boolean {
+  return !trainer.controllable || trainer.canSimulate;
 }
 
 export interface Recommendation {

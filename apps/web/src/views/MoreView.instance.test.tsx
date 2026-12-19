@@ -66,6 +66,7 @@ function json(body: unknown, status = 200): Response {
 function realPort(
   signedIn: boolean,
   sessionStatus = 200,
+  sessionBody: unknown = {},
 ): {
   port: InstancePort;
   reads: Promise<unknown>[];
@@ -81,7 +82,7 @@ function realPort(
       const path = new URL(url).pathname;
       if (path === '/v1/auth/session') {
         return Promise.resolve(
-          sessionStatus === 200 ? json({ displayName: RIDER }) : json({}, sessionStatus),
+          sessionStatus === 200 ? json({ displayName: RIDER }) : json(sessionBody, sessionStatus),
         );
       }
       if (path === '/instance') return Promise.resolve(json({ name: 'Lanes' }));
@@ -123,8 +124,24 @@ describe('#2859 — the More menu’s Instance line says whether this device is 
     expect(instanceLine()).not.toContain('Sign in to an instance');
   });
 
-  it('with a stored session the instance no longer accepts, says it is not answering', async () => {
+  it('with a stored session the instance no longer accepts, says it refused the sign-in (#4537)', async () => {
     const { port, reads } = realPort(true, 401);
+    mounted = await mount(<MoreView instance={port} />);
+    await readsDone(reads);
+    expect(instanceLine()).toBe(
+      `Your server at ${ORIGIN} no longer accepts this device’s sign-in.`,
+    );
+  });
+
+  it('with an instance that cannot be reached, says it is not answering', async () => {
+    const { port, reads } = realPort(true, 500);
+    mounted = await mount(<MoreView instance={port} />);
+    await readsDone(reads);
+    expect(instanceLine()).toBe(`Your server at ${ORIGIN} is not answering right now.`);
+  });
+
+  it('with a sign-in this device cannot read, says it is not answering', async () => {
+    const { port, reads } = realPort(true, 403, { error: { code: 'sealed_required' } });
     mounted = await mount(<MoreView instance={port} />);
     await readsDone(reads);
     expect(instanceLine()).toBe(`Your server at ${ORIGIN} is not answering right now.`);

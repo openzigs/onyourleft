@@ -15,6 +15,7 @@ import {
   type WorkoutBlock,
 } from '@onyourleft/domain';
 
+import { formatDuration } from '../format';
 import { blockChartPaths, CHART_WIDTH } from '../workouts/block-chart';
 
 import {
@@ -24,6 +25,7 @@ import {
   blockNumber,
   GRAPH_KEY_REPLACED,
   graphKeyHeld,
+  graphKeySkipped,
   HEART_RATE_LANE_HEIGHT,
   BLOCK_START_GRACE_SECONDS,
   HELD_GRACE_SECONDS,
@@ -32,6 +34,7 @@ import {
   PLAN_LANE_HEIGHT,
   planTopShare,
   RAIL_HEIGHT,
+  skippedByTest,
   STRIP_PROGRESS_HEIGHT,
   TRACE_LANE_HEIGHT,
   TRACE_LANE_INSET,
@@ -1573,5 +1576,128 @@ describe('the HUD’s strip: one lane, a bar and a line of text — #1307', () =
       } as Partial<WorkoutGraphInput>),
     );
     expect(JSON.stringify(paths)).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+/**
+ * A test in miniature — #3845, as `now-next.test.ts` has it for #3832: a
+ * 300 s warm-up, a "ramp" of five 60 s steps (blocks 2 to 6) and a 120 s
+ * free-ride cool-down written at 600 s; 720 s in all.
+ */
+const MINI_TEST = expandWorkout({
+  name: 'mini test',
+  blocks: [
+    steady(300, 0.5),
+    ...[0.6, 0.7, 0.8, 0.9, 1].map((share) => steady(60, share)),
+    { kind: 'free-ride', seconds: seconds(120) },
+  ],
+});
+
+/** The effort ended at `endsAt` on the ride's clock; the cool-down is written at 600 s. */
+const coolDown = (endsAt: number) =>
+  ({ stage: 'cool-down', effort: { endsAt }, coolDownStartsAt: 600 }) as const;
+
+/** The effort ended at 390 s, on step 2; 20 s into the cool-down the clock says 410 s. */
+const stalled = (overrides: Partial<WorkoutGraphInput> = {}): WorkoutGraphInput =>
+  input({
+    elapsedSeconds: 410,
+    timeline: MINI_TEST,
+    holdingWatts: undefined,
+    test: coolDown(390),
+    trace: [
+      sample(380, { target: 200, power: 120 }),
+      sample(395, { target: undefined, power: 90 }),
+      sample(410, { target: undefined, power: 85 }),
+    ],
+    ...overrides,
+  });
+
+/** Each closed bar a rail path draws, as its left and right x. */
+const bars = (d: string): readonly (readonly [number, number])[] =>
+  [...d.matchAll(/M(-?[\d.]+) 0H(-?[\d.]+)V/g)].map(([, from, to]) => [Number(from), Number(to)]);
+
+const across = (at: number): number => Math.round((at / 720) * CHART_WIDTH * 100) / 100;
+
+describe('after a test’s effort ends early, the plan lane is in the cool-down — #3845', () => {
+  it('the caption names the cool-down’s block, not the ramp step the clock has reached', () => {
+    expect(blockNumber(stalled())).toEqual({ number: 7, of: 7 });
+    expect(workoutGraphLabels(stalled()).plan.reading).toBe(
+      `${formatDuration(410)} of ${formatDuration(720)} · block 7 of 7`,
+    );
+    // The control: the same second with no stage is step 2, block 3.
+    expect(blockNumber(stalled({ test: undefined }))).toEqual({ number: 3, of: 7 });
+  });
+
+  it('draws the line and the outline in the cool-down, 20 s in', () => {
+    const { plan } = workoutGraphPaths(stalled());
+    expect(plan.nowFraction).toBeCloseTo(620 / 720, 6);
+    expect(Math.min(...xs(plan.current))).toBe(across(600));
+    expect(Math.max(...xs(plan.current))).toBe(CHART_WIDTH);
+    // The clock beside the line is the ride's: what was ridden.
+    expect(plan.elapsed.text).toBe(formatDuration(410));
+  });
+
+  it('fills the rail to where the effort ended and from the cool-down, never over the skipped steps', () => {
+    const { plan } = workoutGraphPaths(stalled());
+    expect(bars(plan.railFill)).toEqual([
+      [0, across(390)],
+      [across(600), across(620)],
+    ]);
+    const strip = workoutStripPaths(stalled());
+    expect(strip.progress.nowFraction).toBeCloseTo(620 / 720, 6);
+    expect(bars(strip.progress.done)).toEqual([
+      [0, across(390)],
+      [across(600), across(620)],
+    ]);
+  });
+
+  it('says why the line has jumped, under the graph and in its name', () => {
+    expect(skippedByTest(stalled())).toEqual({ from: 390, to: 600 });
+    const sentence = graphKeySkipped({ from: 390 });
+    expect(sentence).toBe(
+      `The effort ended at ${formatDuration(390)}. The steps written after it are not ridden, so the line has moved on to the cool-down.`,
+    );
+    expect(workoutGraphKey(stalled())).toBe(sentence);
+    expect(workoutGraphText(stalled())).toContain(`${sentence} Riding block 7 of 7.`);
+  });
+
+  it('the trainer at its floor in the cool-down is not held instead of a skipped step', () => {
+    // Eased to its floor for the free-ride cool-down (#441): the step the
+    // clock has reached asked 175 W, and nothing asks it now.
+    const eased = stalled({ holdingWatts: 50 });
+    expect(heldInstead(eased)).toBeUndefined();
+    expect(workoutGraphKey(eased)).not.toMatch(/asks for now/);
+    // The control: on the ride's clock it was a step the trainer did not hold.
+    expect(heldInstead({ ...eased, test: undefined })).toMatchObject({
+      plannedWatts: 175,
+      heldWatts: 50,
+    });
+  });
+
+  it('the last two lanes stay on the ride’s clock: they draw what was ridden', () => {
+    const withStage = workoutGraphPaths(stalled());
+    const without = workoutGraphPaths(stalled({ test: undefined }));
+    expect(withStage.trace).toEqual(without.trace);
+    expect(withStage.heartRate).toEqual(without.heartRate);
+    expect(withStage.trace.power).not.toBe('');
+  });
+
+  it('a test that ran its course is drawn and said as before: nothing was skipped', () => {
+    const ranItsCourse = stalled({ elapsedSeconds: 610, test: coolDown(600) });
+    expect(skippedByTest(ranItsCourse)).toBeUndefined();
+    expect(workoutGraphPaths(ranItsCourse)).toEqual(
+      workoutGraphPaths({ ...ranItsCourse, test: undefined }),
+    );
+    expect(workoutGraphText(ranItsCourse)).toBe(
+      workoutGraphText({ ...ranItsCourse, test: undefined }),
+    );
+    expect(workoutGraphKey(ranItsCourse)).toBe('');
+  });
+
+  it('before the effort ends nothing is skipped, and the line is on the clock', () => {
+    const inEffort = stalled({ elapsedSeconds: 380, test: { stage: 'effort' } });
+    expect(skippedByTest(inEffort)).toBeUndefined();
+    expect(workoutGraphPaths(inEffort).plan.nowFraction).toBeCloseTo(380 / 720, 6);
+    expect(bars(workoutGraphPaths(inEffort).plan.railFill)).toEqual([[0, across(380)]]);
   });
 });

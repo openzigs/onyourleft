@@ -234,6 +234,7 @@ const NOT_AN_ATHLETE_FIELD: Readonly<Record<string, string>> = {
     'the CALLER’s own username, or the one a sign-in mail is asked for by, answered the same whether or not it exists (#3509)',
   consentsToHealthData: 'the CALLER’s own consent to health data (#3509, ADR 0105 D-4.5)',
   healthDataConsentVersion: 'which wording of the CALLER’s own consent they were shown (#3515)',
+  renew: 'whether the caller renews their own sign-in, so an unknown key registers nobody (#4514)',
   declaredMassKilograms: 'the CALLER’s own declared mass, for a room’s physics',
   recoveryCode: 'one of the CALLER’s own recovery codes',
   through: 'the last of the CALLER’s own account changes they have read',

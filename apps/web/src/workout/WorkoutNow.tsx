@@ -12,6 +12,7 @@ import { NO_READING } from '../game/hud/fields';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { durationText } from '../workouts/library';
 
+import { countdown } from './countdown';
 import { ON_A_FLAT_ROAD } from './erg-switch-text';
 import { nowNext, stepSentence, type StepView } from './now-next';
 import { protocolSentence } from './test-protocol-text';
@@ -73,6 +74,10 @@ export const LEFT_LABEL = 'Left in this block';
 /** #3766: the 20-minute effort's one clock, in the Target slot (the words #3685 gave it). */
 export const LEFT_IN_TEST_LABEL = 'Left in the test';
 const NEXT_LABEL = 'Next';
+/** #3664: the Next line's label in a block's last ten seconds. ⚠️ Draft wording for the owner. */
+export const NEXT_IN_LABEL = 'Next in';
+/** #3664: …and in the workout's last ten seconds, where nothing comes next. */
+export const ENDS_IN_LABEL = 'Ends in';
 
 /** What follows the last block, after {@link NEXT_LABEL}. */
 const WORKOUT_ENDS = 'the workout ends';
@@ -166,6 +171,48 @@ function nextText(next: StepView | undefined, thresholdWatts: number | undefined
  * blank the whole card behind its `RenderBoundary`; a threshold of 0 W would
  * word the ramp as "+0 W each minute", which is not what the trainer does.
  */
+/**
+ * The card's Next line — #3664: in a block's last ten seconds
+ * (`countdown.ts`), "Next in 0:07" and the step, or "Ends in 0:07" where the
+ * workout ends. The label changes and the seconds are drawn at the `lead`
+ * size; nothing flashes, moves or changes colour (SC 2.3.1, 2.3.3), and the
+ * line keeps its height (`theme.css` §"#3664"). Ordinary text, never a live
+ * region: a screen reader is told the block ahead the rider's own way
+ * (`ride/lookahead.ts`), and a second voice is what #445 removed.
+ */
+function NextLine({
+  workout,
+  next,
+}: {
+  readonly workout: RideWorkoutSnapshot;
+  readonly next: StepView | undefined;
+}): JSX.Element {
+  const counting = countdown(workout);
+  if (counting === undefined) {
+    return (
+      <p className="oyl-workout-now__next">
+        <span className="oyl-metric__label">{NEXT_LABEL}</span>
+        <VisuallyHidden>:</VisuallyHidden> <strong>{nextText(next, workout.thresholdWatts)}</strong>
+      </p>
+    );
+  }
+  const ends = counting.next === undefined;
+  return (
+    <p className="oyl-workout-now__next" data-oyl-countdown="">
+      <span className="oyl-metric__label">{ends ? ENDS_IN_LABEL : NEXT_IN_LABEL}</span>{' '}
+      <span className="oyl-workout-now__countdown">
+        <Reading value={formatDuration(counting.secondsLeft)} unit={undefined} />
+      </span>
+      {ends ? null : (
+        <>
+          <VisuallyHidden>:</VisuallyHidden>{' '}
+          <strong>{nextText(next, workout.thresholdWatts)}</strong>
+        </>
+      )}
+    </p>
+  );
+}
+
 function protocolThreshold(thresholdWatts: number | undefined): Watts | undefined {
   return thresholdWatts !== undefined && Number.isFinite(thresholdWatts) && thresholdWatts > 0
     ? watts(thresholdWatts)
@@ -322,11 +369,7 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
       {now}
       {cadence}
       {holding}
-      <p className="oyl-workout-now__next">
-        <span className="oyl-metric__label">{NEXT_LABEL}</span>
-        <VisuallyHidden>:</VisuallyHidden>{' '}
-        <strong>{nextText(step.next, workout.thresholdWatts)}</strong>
-      </p>
+      <NextLine workout={workout} next={step.next} />
       <p className="oyl-workout-now__status">{statusLine(workout)}</p>
     </div>
   );

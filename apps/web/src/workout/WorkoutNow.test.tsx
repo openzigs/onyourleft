@@ -229,6 +229,38 @@ describe('what comes next — #3658', () => {
   });
 });
 
+describe('the last ten seconds of a block — #3664', () => {
+  const next = (root: ParentNode): Element | null => root.querySelector('.oyl-workout-now__next');
+
+  it('at 7 s left: "Next in 0:07" and the step, the seconds at the lead size', async () => {
+    // The third effort ends at 900: 893 is 7 s before.
+    const root = await render(snapshot({ elapsedSeconds: 893 }));
+    expect(next(root)?.textContent).toBe('Next in 0:07: 2 min at 55% · 138 W');
+    expect(next(root)?.hasAttribute('data-oyl-countdown')).toBe(true);
+    expect(
+      next(root)?.querySelector('.oyl-workout-now__countdown .oyl-reading__value')?.textContent,
+    ).toBe('0:07');
+    // "Left in this block" above it is unchanged: the same number.
+    expect(reading(root, LEFT_LABEL).value).toBe('0:07');
+  });
+
+  it('at 11 s left, the Next line as before', async () => {
+    const root = await render(snapshot({ elapsedSeconds: 889 }));
+    expect(next(root)?.textContent).toBe('Next: 2 min at 55% · 138 W');
+    expect(next(root)?.hasAttribute('data-oyl-countdown')).toBe(false);
+  });
+
+  it('in the last block: "Ends in 0:07"', async () => {
+    const root = await render(snapshot({ elapsedSeconds: 1793, nowRiding: '5 min at 50%' }));
+    expect(next(root)?.textContent).toBe('Ends in 0:07');
+  });
+
+  it('not while paused: the clock has stopped, and so has the countdown', async () => {
+    const root = await render(snapshot({ elapsedSeconds: 893, status: 'paused' }));
+    expect(next(root)?.textContent).toBe('Next: 2 min at 55% · 138 W');
+  });
+});
+
 describe('what the card is not — #3658', () => {
   it('finished: no card, and the lines the section always showed, as they were', async () => {
     const root = await render(snapshot({ status: 'finished', elapsedSeconds: 1800 }));

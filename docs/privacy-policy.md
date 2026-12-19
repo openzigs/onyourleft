@@ -476,8 +476,8 @@ key of yours it holds, your agreement to a service, your words to mask and your 
 rooms you made or joined, ending every room you made and deleting its route; and your race results,
 which the other riders in those races then see as "a rider". It keeps its moderation log, the record
 of what its moderators did and to whom, and, on an instance that offers free write-ups, the
-fingerprint of an email address described under **How long it keeps things** below, if your account used any of a new
-account's free write-ups. The app asks with a statement signed just then by this
+fingerprint of an email address described under **How long it keeps things** below, if your account
+used any of a new account's free write-ups. The app asks with a statement signed just then by this
 device's key, as well as its sign-in, so a sign-in taken from this device is not enough to erase
 your account. Erasing cannot reach a copy anybody already saved, or another instance. **Nothing on
 this device is deleted**: every ride stays here, and this device forgets the instance's address and

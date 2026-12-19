@@ -18,12 +18,12 @@
  * 14 or 15 W apart. A sentence that says "+14 W" says "about" unless every
  * step is the same.
  *
- * ## What the sentences do not say yet
+ * ## The trainer in the 20-minute test
  *
- * - **Nothing about the trainer in the 20-minute test.** Until #3686 makes
- *   its effort a true free ride, the trainer holds its lowest target in it
- *   (#441), so a clause saying "the trainer holds no target" would be false.
- *   #3686 adds it.
+ * Since #3686 its effort is a free ride ridden as a flat road (#3619), and
+ * the test is not offered on a trainer that cannot be released into one, so
+ * both its sentences say the trainer holds no target. Before, it held its
+ * lowest target there (#441), and the clause would have been false.
  */
 
 import { rampInWatts, type ThresholdTestKind, type Watts } from '@onyourleft/domain';
@@ -75,14 +75,26 @@ function twentyMinuteSentence(stage: TestStage): string {
     case 'cool-down':
       return 'The 20 minutes are over. Spin easy.';
     case 'effort':
-      return '20 minutes, your pace: as hard as you can hold to the end.';
+      return '20 minutes, your pace: as hard as you can hold to the end. The trainer holds no target.';
     default:
       return (
         '20-minute test: after the warm-up, ride 20 minutes as hard as you can hold for all of ' +
-        'them. You set the pace.'
+        'them. You set the pace: the trainer holds no target.'
       );
   }
 }
+
+/**
+ * Said where the 20-minute test's *Ride* would be on a trainer that cannot be
+ * released into a free ride — #3686. ⚠️ DRAFT wording for the owner. Kept
+ * visible: it says why the control is not there.
+ */
+export const TWENTY_MINUTE_NEEDS_FREE_RIDE =
+  'The 20-minute test needs the trainer to hold no target during the effort, and this trainer ' +
+  'cannot be asked to do that.';
+
+/** The link after {@link TWENTY_MINUTE_NEEDS_FREE_RIDE}, to the ramp test. ⚠️ DRAFT wording. */
+export const RIDE_THE_RAMP_INSTEAD = 'Ride the ramp test instead';
 
 /**
  * The one sentence for `test` at `stage`, with the watts it is ridden

@@ -1717,7 +1717,7 @@ function frameWithScatter(): SceneFrame {
           7,
           NO_LAND_CLASS,
         ),
-        horizon: horizonRelief(profile, origin, 7),
+        horizon: horizonRelief(profile, origin, 7, NO_LAND_CLASS, { x: 0, z: 0 }),
         embankments: [],
       };
     })(),

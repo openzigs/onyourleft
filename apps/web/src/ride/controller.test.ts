@@ -341,6 +341,12 @@ interface Bench {
    * does from the start — #4297: another app that keeps the machine.
    */
   readonly anotherAppKeepsControl: (keeps: boolean) => void;
+  /**
+   * From now on, hold (or stop holding) the machine's answer to a Request
+   * Control, as {@link BenchOptions.holdControlAnswer} does from the start —
+   * #4361: a Request Control on the wire when a ride starts.
+   */
+  readonly holdControlAnswers: (hold: boolean) => void;
 }
 
 interface BenchOptions {
@@ -488,6 +494,7 @@ function benchWith(options: BenchOptions = {}): Bench {
   const heldControlAnswers: Array<() => void> = [];
   let requestControlRefused = false;
   let heldByAnotherApp = options.controlHeldByAnotherApp === true;
+  let holdControlAnswer = options.holdControlAnswer === true;
   const indicationListeners: Array<(value: DataView) => void> = [];
 
   let heldOpenTrainer: (() => void) | undefined;
@@ -548,7 +555,7 @@ function benchWith(options: BenchOptions = {}): Bench {
                 });
                 return;
               }
-              if (options.holdControlAnswer === true && octets.getUint8(1) === 0x00) {
+              if (holdControlAnswer && octets.getUint8(1) === 0x00) {
                 heldControlAnswers.push(() => {
                   listener(octets);
                 });
@@ -718,6 +725,9 @@ function benchWith(options: BenchOptions = {}): Bench {
     },
     anotherAppKeepsControl: (keeps) => {
       heldByAnotherApp = keeps;
+    },
+    holdControlAnswers: (hold) => {
+      holdControlAnswer = hold;
     },
   };
 }
@@ -6612,6 +6622,58 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
     rig.controller.dispose();
   });
 
+  /**
+   * #4361: a Stop owed by the last ride, another app's 300 W target on the
+   * machine, and the trainer paired again — its Request Control is on the wire,
+   * the machine's answer held back.
+   */
+  async function owedStopBeingPaid(): Promise<Bench> {
+    const rig = await rideWithTheAllowanceSpent();
+    rig.anotherAppKeepsControl(true);
+    await endTheRide(rig);
+    rig.anotherAppKeepsControl(false);
+    // Another app sets the machine a target, straight onto the machine.
+    const machine = rig.bench.device(TRAINER).controlPoint;
+    for (const octets of [Uint8Array.of(REQUEST_CONTROL), Uint8Array.of(0x05, ...int16(300))]) {
+      expect(machine?.write(requestFromOctets(octets))).toEqual({ kind: 'accepted' });
+      rig.bench.advance(seconds(1));
+    }
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(300);
+    await rig.controller.unpair(TRAINER);
+
+    rig.holdControlAnswers(true);
+    rig.written.length = 0;
+    await rig.controller.pair('trainer');
+    await flushMicrotasks(40);
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+    return rig;
+  }
+
+  it('completes an owed Stop whose Request Control was on the wire when the next ride started — #4361', async () => {
+    const rig = await owedStopBeingPaid();
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+
+    rig.deliverHeldControlAnswer();
+    await flushMicrotasks(40);
+
+    // The grant was for the Stop, and the Stop follows it: the machine is not
+    // left holding the other app's target under this app's control.
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+    expect(rig.targetOnTheTrainer()).toBeUndefined();
+    // And the debt is gone with it: nothing more is asked for in the ride.
+    rig.holdControlAnswers(false);
+    rig.written.length = 0;
+    await rig.controller.unpair(TRAINER);
+    await rig.controller.pair('trainer');
+    await ride(rig, 2);
+    await flushMicrotasks(40);
+    expect(opcodes(rig)).not.toContain(REQUEST_CONTROL);
+    rig.controller.dispose();
+  });
+
   it('asks for nothing at the end of a ride whose trainer the rider never took control of', async () => {
     // Without `reacquireControl`, so that the client does not take the
     // machine by itself on the `0xFF` and end the ride holding it.
@@ -6694,6 +6756,79 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
     expect(opcodes(rig)).toEqual([]);
     expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
     rig.controller.dispose();
+  });
+
+  // #4317: a game ride with no recording under it does not pass through
+  // `start`, so it is the game ride's own opening that keeps the debt unpaid.
+  describe('while a game ride is open — #4317', () => {
+    const SIMULATION = 0x11;
+    const CLIMB = { grade: gradePercent(6) };
+
+    /** A Stop owed, the other app gone, and a game ride open over the real port. */
+    async function owedWithAGameRideOpen(): Promise<{
+      readonly rig: Bench;
+      readonly port: ReturnType<typeof gameTrainerPortOver>;
+    }> {
+      const rig = await rideWithTheAllowanceSpent();
+      rig.anotherAppKeepsControl(true);
+      await endTheRide(rig);
+      rig.anotherAppKeepsControl(false);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      return { rig, port };
+    }
+
+    it('asks a trainer paired again for nothing, and its gradients wait for the rider', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      rig.written.length = 0;
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+
+      // No Request Control, so no control held: the game's handle is refused.
+      expect(opcodes(rig)).toEqual([]);
+      expect(rig.trainerControl()?.hasControl()).toBe(false);
+      expect(port.readTrainer().kind).toBe('no-control');
+      const handle = rig.controller.simulationControl();
+      await expect(handle?.setSimulationParameters(CLIMB)).rejects.toThrow();
+      expect(opcodes(rig)).not.toContain(SIMULATION);
+      // The rider is told the machine may still hold the last ride's resistance.
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+
+      // Until the rider asks: then the same handle's gradient reaches it.
+      await port.askForControlOnRide();
+      await handle?.setSimulationParameters(CLIMB);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, SIMULATION]);
+      rig.controller.dispose();
+    });
+
+    it('drops the debt: the trainer paired again after the game ride is asked for nothing', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      port.gameRideEnded(undefined);
+
+      rig.written.length = 0;
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      expect(opcodes(rig)).toEqual([]);
+      rig.controller.dispose();
+    });
+
+    it('pays it as before once the game ride has ended, the trainer away throughout', async () => {
+      const { rig, port } = await owedWithAGameRideOpen();
+      await rig.controller.unpair(TRAINER);
+      port.gameRideEnded(undefined);
+
+      rig.written.length = 0;
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+      rig.controller.dispose();
+    });
   });
 
   it('sends the Stop when a discarded ride ends too', async () => {
@@ -7707,6 +7842,39 @@ describe('a ride the tab died in the middle of is offered back — #212', () => 
       await flushMicrotasks(20);
       expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
       expect(rig.trainerControl()?.hasControl()).toBe(true);
+      rig.controller.dispose();
+    });
+
+    it('completes an owed Stop whose Request Control was on the wire when it carried on — #4361', async () => {
+      const id = await leaveAnInterruptedRide();
+      const rig = benchWith({ reacquireControl: true });
+      await rig.controller.pair('trainer');
+      await rig.controller.requestTrainerControl();
+      await rig.controller.start();
+      for (let grab = 0; grab < 3; grab += 1) {
+        rig.permissionLost();
+        await flushMicrotasks(20);
+      }
+      rig.anotherAppKeepsControl(true);
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      await flushMicrotasks(20);
+      rig.anotherAppKeepsControl(false);
+      // The trainer comes back and its Request Control is on the wire.
+      rig.holdControlAnswers(true);
+      await rig.controller.unpair(TRAINER);
+      rig.written.length = 0;
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+
+      expect(await rig.controller.startNewRide()).toBe(true);
+      expect(await rig.controller.continueRecovered(recordingSessionId(id))).toBe(true);
+      await rig.controller.resume();
+      rig.deliverHeldControlAnswer();
+      await flushMicrotasks(40);
+
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, 0x08]);
       rig.controller.dispose();
     });
 

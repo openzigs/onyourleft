@@ -86,9 +86,12 @@ function lakesOf(view: OpenWorldRoadView): RideLake[] {
 /** `view`'s horizon tops, in metres above sea level rather than the view's own frame. */
 function topsOf(view: OpenWorldRoadView): number[] {
   const origin = corridorOrigin(view.profile);
-  return [...horizonRelief(view.profile, origin, scatterSeed(view.profile)).tops].map(
-    (top) => top + origin.elevation,
-  );
+  return [
+    ...horizonRelief(view.profile, origin, scatterSeed(view.profile), NO_LAND_CLASS, {
+      x: 0,
+      z: 0,
+    }).tops,
+  ].map((top) => top + origin.elevation);
 }
 
 /**

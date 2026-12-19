@@ -220,6 +220,11 @@ export interface SignInDependencies {
 
 export interface SignedIn {
   readonly sessionToken: string;
+  /**
+   * When the instance said the session ends, Unix seconds on the instance's
+   * clock (#4514), or absent when it named no time this build can read.
+   */
+  readonly expiresAt?: number;
   readonly instanceAthleteId: string;
   readonly registered: boolean;
   /** Only on the sign-in that registered: the rider must be shown these once. */
@@ -241,7 +246,7 @@ const fieldOf = (body: unknown): string | undefined => {
 
 /** A challenge from the instance, signed for `purpose` by this device's key. */
 async function signedStatement(
-  dependencies: SignInDependencies,
+  dependencies: Pick<SignInDependencies, 'transport' | 'origin' | 'now'>,
   key: SigningKey,
   purpose: DevicePurpose,
 ): Promise<Record<string, string | number>> {
@@ -355,12 +360,54 @@ export async function signInToInstance(
   });
   return {
     sessionToken: body.sessionToken,
+    ...expiryOf(body),
     instanceAthleteId: body.athleteId,
     registered: body.registered === true,
     ...(Array.isArray(body.recoveryCodes)
       ? { recoveryCodes: body.recoveryCodes.filter((code) => typeof code === 'string') }
       : {}),
   };
+}
+
+/** The `expiresAt` an answer names, when it is whole seconds (#4514). */
+function expiryOf(body: Partial<Record<string, unknown>>): { readonly expiresAt?: number } {
+  return isWholeSeconds(body.expiresAt) ? { expiresAt: body.expiresAt } : {};
+}
+
+/** What renewing a sign-in needs: no athlete is made and no pin is given (#4514). */
+export type RenewDependencies = Pick<
+  SignInDependencies,
+  'origin' | 'transport' | 'storage' | 'signingKey' | 'now'
+> & { readonly sealed: InstanceTransport };
+
+/**
+ * Sign this device in AGAIN to the instance it holds an account on (#4514),
+ * when the session it held has lapsed: the challenge and the signed
+ * `oyl-auth-v1` statement {@link signInToInstance} sends, sealed, and
+ * `renew: true` — which carries nothing about the rider — so that a key the
+ * instance no longer holds (the account deleted) registers nobody and is
+ * refused. Nothing else is sent: no name, no invite, no sign-up field.
+ *
+ * Throws {@link InstanceSignInError} with the instance's code when it refuses
+ * (`key_revoked`, `account_suspended`, `unauthenticated`), and
+ * `unauthenticated` when it answers another athlete than the one this device
+ * holds — an older instance, which does not read `renew`, registering the key
+ * again. Writes nothing: the caller keeps the token it answers.
+ */
+export async function renewSession(
+  dependencies: RenewDependencies,
+): Promise<{ readonly sessionToken: string; readonly expiresAt?: number }> {
+  const held = readInstanceAccount(dependencies.storage);
+  if (held?.origin !== dependencies.origin) throw new InstanceSignInError('unauthenticated');
+  const key = await dependencies.signingKey();
+  const statement = await signedStatement(dependencies, key, AUTH_PURPOSE);
+  const answer = await dependencies.sealed.post('/v1/auth/session', { ...statement, renew: true });
+  const body = answer.body as Partial<Record<string, unknown>> | null;
+  if (answer.status !== 200 || typeof body?.sessionToken !== 'string') {
+    throw new InstanceSignInError(codeOf(answer.body));
+  }
+  if (body.athleteId !== held.instanceAthleteId) throw new InstanceSignInError('unauthenticated');
+  return { sessionToken: body.sessionToken, ...expiryOf(body) };
 }
 
 /**

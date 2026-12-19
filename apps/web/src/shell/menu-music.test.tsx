@@ -15,6 +15,7 @@
  * `browser/shell.browser.spec.ts` §"#2058", in Chromium.
  */
 
+import { expandWorkout, seconds } from '@onyourleft/domain';
 import { act } from 'react';
 import { capacitorAutoplayAllowed } from '@onyourleft/mobile';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1581,9 +1582,20 @@ describe('in the Android app the menus’ music starts with no press — #2357',
   });
 });
 
-/** A workout at `status`, as far as the menus' music reads one: its status. */
+/**
+ * A workout at `status`, as far as the menus' music reads one: its status —
+ * and a one-block plan, because the Ride screen it is drawn on reads the plan
+ * wherever a workout is (#3664's countdown, in `WorkoutPanel`).
+ */
 function workoutAt(status: RideWorkoutSnapshot['status']): RideWorkoutSnapshot {
-  return { status } as RideWorkoutSnapshot;
+  return {
+    status,
+    elapsedSeconds: 0,
+    timeline: expandWorkout({
+      name: 'menu',
+      blocks: [{ kind: 'free-ride', seconds: seconds(600) }],
+    }),
+  } as RideWorkoutSnapshot;
 }
 
 /**

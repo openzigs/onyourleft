@@ -445,10 +445,11 @@ export const REALISTIC_BICYCLE_TRIANGLES = 12_000;
  * (ADR 0099 D-4 item 4). A bush is a quarter of {@link REALISTIC_TRIANGLES}'
  * `shrub`, which the scanned shrubs fill.
  *
- * What a grown species costs beyond its triangles: no file, no texture and
- * no byte of {@link REALISTIC_BUILD_BYTES} — it wears a committed tree's
- * maps — and no far draw call, because its far band is its host's impostor
- * in the host's own mesh. It costs the time to grow it when the world loads,
+ * What a grown species costs beyond its triangles: no model file, and no far
+ * draw call, because its far band is its host's impostor in the host's own
+ * mesh. Since #3322 the six wear maps of their own, which are
+ * {@link REALISTIC_GROWN_MAPS}' to count; until then they wore a committed
+ * tree's. It costs the time to grow it when the world loads,
  * about 40 ms for all six on a laptop, which nothing here bounds, and its
  * geometry's bytes on the GPU.
  *
@@ -460,6 +461,35 @@ export const REALISTIC_GROWN_TRIANGLES = {
   'tree-broadleaf': { full: 6_700, middle: 2_300 },
   'tree-conifer': { full: 4_800, middle: 900 },
   shrub: { full: 1_650 },
+} as const;
+
+/**
+ * What the grown species' own maps may add — #3322's own ceiling, inside
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} and {@link REALISTIC_BUILD_BYTES}:
+ * **1.5 MiB** of texture memory as the tablet is handed it, and **768 KiB**
+ * of build, for all six species together.
+ *
+ * Ten files (`realistic-assets.ts` §`REALISTIC_GROWN_LEAVES`,
+ * §`REALISTIC_GROWN_BARK`): one leaf atlas of six sprigs, 1024 × 512 ETC1S
+ * with its alpha (a byte a texel, 0.67 MiB with its mipmaps) and its normal
+ * map, 512 × 256 UASTC (0.17 MiB); and for each of the four grown trees a
+ * 256 px bark, ETC1S (0.04 MiB) and its normal map, UASTC (0.08 MiB).
+ * 1.33 MiB estimated and 541 019 bytes of files when they were added.
+ *
+ * They add no draw call: a grown shape is still two materials, its wood's
+ * and its leaves', merged into one a level (`three-renderer.ts`
+ * §`grownShapeOf`, §`mergeShapeMaterials`). The sizes are the ones a
+ * committed generated tree's own leaf card and bark have, so the lowest
+ * quality rung samples nothing larger than it did.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which reads the ten
+ * committed files back off disk against it and counts them in the frame's
+ * sum against {@link REALISTIC_TEXTURE_MEMORY_BYTES}; the renderer spends it
+ * only on the realistic path
+ */
+export const REALISTIC_GROWN_MAPS = {
+  textureBytes: 1.5 * MEBIBYTE,
+  buildBytes: 768 * 1024,
 } as const;
 
 /**
@@ -589,6 +619,13 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
  * wooded view makes **32** calls with it and 29 without; at most four are
  * added (two shapes, two levels). This ceiling was not raised.
  *
+ * ⚠️ **#2389 spends the last one where a station of course dressing is in
+ * view**: its arch, banners and flags are the decoration belt's one call
+ * ({@link COURSE_DRESSING_TRIANGLES}), which a wooded frame with no holiday
+ * did not draw before. The owner's page at `at=2550` has one in view and makes
+ * **35** calls, AT this ceiling (34 with `levers=-dressing`, measured
+ * 2026-12-17 in the pinned Chromium). This ceiling was not raised.
+ *
  * ⚠️ **A browser-gate figure, not a device measurement.** The call count does
  * not depend on the GPU, so SwiftShader counts what the tablet would; what the
  * calls COST there is validation 0002 Part AH's row, which is the owner's.
@@ -709,8 +746,13 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
  * 201 356 triangles (the level frame, `town=level`, 181 615). Round 5's three
  * whole cars made it 261 436, within 2 % of the frame #1523 measured on the
  * tablet with its GPU at the ceiling (266 739); #1815 recorded 171 874 before
- * any car. The 2 % margin is for nothing but run-to-run noise: a change past it
- * goes to the owner and the tablet list (#733). #2576: a level frame's corridor
+ * any car. ⚠️ **The 2 % between that measurement and this ceiling is not
+ * noise** (#2395): the frozen frame draws the same triangles on every run. It
+ * is headroom for scenery growth, and only the nightly browser run checks it
+ * (`browser/nightly.ts` lists `realistic-delivery.browser.spec.ts`), so a
+ * scenery change that adds triangles to this frame re-measures it and says
+ * the new count here. A change past the ceiling goes to the owner and the
+ * tablet list (#733). #2576: a level frame's corridor
  * holds at most five obstacles at any density a level may ask for, a quarter of
  * that frame's twenty (`delivery/levels/level-frame-obstacles.test.ts`).
  *
@@ -1724,6 +1766,26 @@ export const REALISTIC_STREET_TRIANGLES = 34_304;
  * owner's page against it.
  */
 export const REALISTIC_DECORATION_TRIANGLES = 12_000;
+
+/**
+ * The course dressing's share of {@link REALISTIC_DECORATION_TRIANGLES} —
+ * #2389 (`course-dressing.ts`): **3 000**. It is drawn inside the decoration
+ * belt's ONE call (`three-renderer.ts` §`decorationGeometry`), so it adds no
+ * draw call to any frame that already counts that belt — the village frames'
+ * ceilings ({@link REALISTIC_VILLAGE_DRAW_CALLS},
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS}) are measured on Halloween with it
+ * drawn — and no triangle to the frame's sum: the belt spends
+ * {@link REALISTIC_DECORATION_TRIANGLES} whole, holiday and dressing together.
+ *
+ * A frame carries at most `course-dressing.ts` §`DRESSING_PER_FRAME` (48)
+ * pieces and the heaviest, an arch, is 60 triangles: 2 880, rounded up. ⚠️
+ * **A hard bound, not an estimate**: the belt places no piece that would take
+ * it past this. Out of {@link REALISTIC_WINTER_LIGHTS_TRIANGLES}' 4 000 of
+ * headroom, which #1627's village-square trees take 544 of, so the heaviest
+ * holiday and the heaviest dressing fit the belt together and neither crowds
+ * the other out (`decoration-belt.test.ts` §"#2389").
+ */
+export const COURSE_DRESSING_TRIANGLES = 3_000;
 
 /**
  * The winter lights' share of {@link REALISTIC_DECORATION_TRIANGLES} — #1626:

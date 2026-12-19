@@ -67,6 +67,8 @@ export interface RecordedCalls {
   confirmStop: number;
   /** #1042 — the latched outcomes the game handed over, in order. */
   readonly noteGameRideEnded: (string | undefined)[];
+  /** #4317 — how many game rides the game said began. */
+  noteGameRideBegan: number;
   /** #785 — a room ride asked for a recording, and the races noted. */
   recordForRoom: number;
   readonly noteRoomRace: unknown[];
@@ -234,6 +236,7 @@ export function stubRideController(
     unlockTouch: 0,
     confirmStop: 0,
     noteGameRideEnded: [],
+    noteGameRideBegan: 0,
     recordForRoom: 0,
     noteRoomRace: [],
     noteLapRace: [],
@@ -332,6 +335,9 @@ export function stubRideController(
     notePosition: () => undefined,
     noteGameRideEnded: (outcome) => {
       calls.noteGameRideEnded.push(outcome);
+    },
+    noteGameRideBegan: () => {
+      calls.noteGameRideBegan += 1;
     },
     recordForRoom: () => {
       calls.recordForRoom += 1;

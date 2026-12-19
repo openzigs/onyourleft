@@ -30,6 +30,7 @@ import {
   kilograms,
   toHex,
   unixSeconds,
+  watts,
   type ActivityClaims,
   type SigningKey,
   type WorkoutGoals,
@@ -2841,6 +2842,11 @@ describe('the calorie inputs never leave the device through a sync (#2432)', () 
     await on.harness.write(async (store) => {
       await store.setAthleteRider(LOCAL_ATHLETE, 'female');
       await store.setAthleteBirthYear(LOCAL_ATHLETE, 1985);
+      // #3689: how the threshold was set is on this device only, as these are.
+      await store.setAthleteThresholds(LOCAL_ATHLETE, {
+        thresholdPower: watts(247),
+        setBy: { how: 'twenty-minute-test', at: unixSeconds(1_796_299_200) },
+      });
     });
 
     // Every body this device sends the instance, on every transport it has.
@@ -2883,5 +2889,7 @@ describe('the calorie inputs never leave the device through a sync (#2432)', () 
     // The rider drawn is the same word as the sex since 2026-11-20, so it stays too.
     expect(everything).not.toContain('riderBody');
     expect(everything).not.toContain('"female"');
+    expect(everything).not.toContain('thresholdPowerSetBy');
+    expect(everything).not.toContain('twenty-minute-test');
   }, 60_000);
 });

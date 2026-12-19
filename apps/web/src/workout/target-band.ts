@@ -51,9 +51,21 @@ export const BAND_SHARE = 0.05;
 /** The least half-width, in watts, so a low target still has a band to ride in. */
 export const BAND_MINIMUM_WATTS = 5;
 
-/** How far the drawn scale reaches either side of the target: half of it, at least 50 W. */
-const SCALE_SHARE = 0.5;
-const SCALE_MINIMUM_WATTS = 50;
+/**
+ * How far the drawn scale reaches either side of the target, in band
+ * half-widths — #3659: three, so the band is a third of the bar whatever the
+ * target, and "in" and "out" are a third of the bar apart rather than the
+ * tenth they were (the scale was ±50 % of the target, at least 50 W).
+ *
+ * ⚠️ **Not ±25 %.** #3659's design text asked for the tone's span
+ * (`game/audio-cues.ts` §`TONE_FULL_SCALE`), and in the same breath for a
+ * band "roughly a third of the bar" and, in its acceptance criteria, "at
+ * least a quarter". At the ±5 % band ({@link BAND_SHARE}) a ±25 % bar draws
+ * the band at a fifth, so the three cannot all hold; the measured criterion
+ * is kept. A power the bar cannot reach pins to its end with an arrowhead
+ * ({@link TargetBand.beyond}), so nothing past the end is hidden.
+ */
+export const SCALE_HALF_WIDTHS = 3;
 
 /**
  * Under this cadence, with a target held and no relief yet, the rider is
@@ -69,6 +81,9 @@ export const CADENCE_CUE_RPM = (STALLING_CADENCE as number) + COLLAPSE_RPM;
 
 /** Where the 3 s power is against the band. */
 export type BandStanding = 'in' | 'under' | 'over';
+
+/** Which end of the bar a power past it is pinned to. */
+export type BandBeyond = 'under' | 'over';
 
 /** What `RideWorkoutSnapshot` carries that the band reads beyond the graph's input. */
 export interface TargetBandInput extends WorkoutGraphInput {
@@ -99,8 +114,17 @@ export interface TargetBand {
   readonly left: string | undefined;
   /** The rider's cadence, when it is low enough to warn about. */
   readonly lowCadence: number | undefined;
+  /** The bar's two ends, in whole watts — #3659. */
+  readonly bottom: number;
+  readonly top: number;
+  /**
+   * Where the 3 s power is past an end of the bar, and is drawn pinned to it
+   * with an arrowhead — #3659; `undefined` on the bar or with no reading.
+   */
+  readonly beyond: BandBeyond | undefined;
   /** Each mark's place, 0–100 along the scale. */
   readonly at: {
+    readonly target: number;
     readonly low: number;
     readonly high: number;
     readonly smoothed: number | undefined;
@@ -162,9 +186,8 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
   const half = Math.max(BAND_MINIMUM_WATTS, Math.round(target * BAND_SHARE));
   const low = Math.max(0, target - half);
   const high = target + half;
-  const reach = Math.max(SCALE_MINIMUM_WATTS, target * SCALE_SHARE);
-  const bottom = Math.max(0, target - reach);
-  const top = target + reach;
+  const bottom = Math.max(0, target - SCALE_HALF_WIDTHS * half);
+  const top = target + SCALE_HALF_WIDTHS * half;
   const place = (watts: number): number =>
     Math.min(100, Math.max(0, ((watts - bottom) / (top - bottom)) * 100));
   const smoothed = smoothedPower(input);
@@ -186,7 +209,18 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
     standing: standingOf(smoothed, low, high),
     left: now.leftInStepSeconds === undefined ? undefined : formatDuration(now.leftInStepSeconds),
     lowCadence,
+    bottom,
+    top,
+    beyond:
+      smoothed === undefined
+        ? undefined
+        : smoothed < bottom
+          ? 'under'
+          : smoothed > top
+            ? 'over'
+            : undefined,
     at: {
+      target: place(target),
       low: place(low),
       high: place(high),
       smoothed: smoothed === undefined ? undefined : place(smoothed),
@@ -194,6 +228,70 @@ export function targetBand(input: TargetBandInput): TargetBand | undefined {
     },
   };
 }
+
+/**
+ * Whether two bands draw the same picture and say the same words — #3659:
+ * the gauge's memo (`TargetBand.tsx`) re-renders only when this is false, so
+ * a snapshot that moved nothing the band reads (several a second) costs it
+ * nothing.
+ */
+export function sameBand(a: TargetBand, b: TargetBand): boolean {
+  return (
+    a.target === b.target &&
+    a.low === b.low &&
+    a.high === b.high &&
+    a.smoothed === b.smoothed &&
+    a.average === b.average &&
+    a.standing === b.standing &&
+    a.left === b.left &&
+    a.lowCadence === b.lowCadence &&
+    a.bottom === b.bottom &&
+    a.top === b.top &&
+    a.beyond === b.beyond &&
+    a.at.target === b.at.target &&
+    a.at.low === b.at.low &&
+    a.at.high === b.at.high &&
+    a.at.smoothed === b.at.smoothed &&
+    a.at.average === b.at.average
+  );
+}
+
+/**
+ * One number on the gauge's scale — #3659. `end` is either end of the bar,
+ * `edge` either edge of the band, `target` the target in its middle.
+ */
+export interface TargetBandLabel {
+  readonly kind: 'end' | 'edge' | 'target';
+  readonly watts: number;
+  /** Where it stands, 0–100 along the bar. */
+  readonly at: number;
+}
+
+/**
+ * The scale's five numbers, left to right — #3659: the bar's two ends, the
+ * band's two edges and the target.
+ *
+ * ⚠️ **Where they would collide, the two `edge` numbers go** and the ends and
+ * the target stay; the band's words above the gauge still state the range.
+ * That is `theme.css`'s container query on the gauge (§"THE BLOCK'S TARGET
+ * BAND"), because only the layout knows how wide the bar is at this text
+ * size; {@link TARGET_BAND_NARROW_KEEPS} names which survive it.
+ */
+export function targetBandLabels(band: TargetBand): readonly TargetBandLabel[] {
+  return [
+    { kind: 'end', watts: band.bottom, at: 0 },
+    { kind: 'edge', watts: band.low, at: band.at.low },
+    { kind: 'target', watts: band.target, at: band.at.target },
+    { kind: 'edge', watts: band.high, at: band.at.high },
+    { kind: 'end', watts: band.top, at: 100 },
+  ];
+}
+
+/** The labels a narrow gauge keeps — #3659: the ends and the target, never the band's edges. */
+export const TARGET_BAND_NARROW_KEEPS: ReadonlySet<TargetBandLabel['kind']> = new Set([
+  'end',
+  'target',
+]);
 
 /** The early cadence warning's label. */
 export const LOW_CADENCE_LABEL = 'Low cadence';
@@ -243,6 +341,8 @@ export function targetBandWords(band: TargetBand): TargetBandWords {
         'the pedals heavier, and the target will be eased if it keeps falling.';
   const name = [
     `Target band ${range}, around the ${String(band.target)} W the trainer confirmed.`,
+    // #3659: the gauge's scale is drawn, so it is said.
+    `Scale ${String(band.bottom)}–${String(band.top)} W.`,
     `${standing}.`,
     ...readings.map((part) => `${part}.`),
     ...(left === undefined ? [] : [`${left}.`]),

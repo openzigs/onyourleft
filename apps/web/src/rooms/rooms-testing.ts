@@ -63,7 +63,7 @@ export function northProfile(length: number, every = 20): RouteProfile {
 export async function roomRoute(
   length = 2_000,
 ): Promise<{ readonly gpx: string; readonly sha256: string }> {
-  const shared = sharedRoomRoute({ id: 'fixture', profile: northProfile(length) }, []);
+  const shared = await sharedRoomRoute({ id: 'fixture', profile: northProfile(length) }, []);
   if (shared.kind !== 'shared') throw new Error('the fixture route was refused');
   return { gpx: shared.gpx, sha256: await routeDigest(shared.gpx) };
 }

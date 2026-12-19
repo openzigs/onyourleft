@@ -939,14 +939,32 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`crashRebound`, through `crashedRoll`).
                         ⚠️ **That share is the BODY's, not the roll's**
                         (`crashBodyShare`: wholly the clip's from its
-                        `thrown` moment until half way back up; by the
+                        `thrown` moment until back on the saddle; by the
                         roll's share the rider fell through the top tube),
-                        the clip is played on its OWN times
-                        (`crashClipSeconds`: made on a 0.3 s rise, drawn
-                        across 0.6 s, so `CRASH_SECONDS` is 1.8 and the file
-                        is not re-made), and the bicycle lands with a
-                        rebound (`crashRebound`) that reduced motion never
-                        draws.
+                        and the bicycle lands with a rebound
+                        (`crashRebound`) that reduced motion never draws.
+                        ⚠️ **Since #3022 the clip GETS BACK ON over the
+                        whole 3 s stop** (ADR 0094 D-10.3, so `CRASH_SECONDS`
+                        is `CRASH_STOP_SECONDS` and B is 40 m by D-2.5): up
+                        off the road, the bicycle lifted by saddle and bar
+                        (`crashShare` is the LIFT from 1.65 s, at nought
+                        from 2.15 s while the rider gets on), a leg over,
+                        seated. The bicycle is held still under the rider
+                        getting on (`crashHeldShare`: no stroke, bars
+                        straight, and cranks turned to parked by
+                        `heldCrankAngle` — never `drawnCrankAngle` at a
+                        made-up lean, which let them go in one frame).
+                        Its moments are in `rider_crash.py` (positions above
+                        the road made by `above_road`; a moment's `steps`
+                        are in-between keys step 10 makes on a straight
+                        line, since a limb turned between two far-apart
+                        keys leaves it, `pace` times them, and `legs_of`
+                        turns the legs bone by bone where a foot passes
+                        its hip) and
+                        `realistic-textures.test.ts` holds the body 3 cm
+                        off the bicycle, out of the road and moving all the
+                        way, for both bodies. Reduced motion keeps D-7's
+                        still pose.
                         ⚠️ **Since #2839 the HANDS ARE CLOSED round the
                         hoods** (every body, and the pack's rider): step 9
                         bends MakeHuman's own finger bones in the rest pose
@@ -2184,6 +2202,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         on one point (`closeFans`): within the clear band
                         only, and in the band just past each row's end, which
                         every quality rung draws
+                        ⚠️ Since #4065 a horizon segment is lowered to the
+                        sea's level, and its ridge hazed to the horizon's
+                        colour, by the share of its line past the ground that
+                        the mask calls open water (`horizonSea`), so the
+                        map's sea runs to the horizon, not to a hill. Past
+                        its tiles' end open water runs on by the stretch of
+                        it held before them, whole at 160 m; an open-world
+                        mask's `unknown` inside its `covered` buffer is land
+                        (its far banks ran every river on); and the lines are
+                        walked once a 5 m place of the camera, not a frame. `horizonRelief` takes the
+                        mask and the camera, and `horizonTop` is the one crest
+                        the ring draws and the browser probe aims at. The
+                        realistic crest floor (#544) still holds it at 5°
     src/game/waterways.ts
                         water and bridges (#459) — a stream at every valley
                         floor of the route's own elevation, a lake beside a
@@ -2251,6 +2282,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `crossingWiden` further out, and a deck is at most
                         `BRIDGE_MAX_PIECES` pieces. A route's crossings are
                         its water lines' alone, as before.
+                        Since #4452 a deck longer than
+                        `PIER_FREE_DECK_METRES` (40 m) stands on piers
+                        (`deckPiers`): one at the end of each equal bay of
+                        about `PIER_SPACING_METRES`, at most `PIER_MAX`,
+                        plumb under the slab's own straight piece, its top
+                        inside the slab and its foot in the bed. Boxes of
+                        the belt's stone, but NOT in `bridgeParts`:
+                        `bridgePiers` hands them to `scene.ts` §`water`,
+                        which adds them LAST, after every deck, its ends,
+                        the mapped spans' parapets, the roads crossing
+                        over and under and the side streets' decks, in
+                        the boxes those leave.
                         Since PR #4428 a parapet and its coping run on to
                         meet the next piece's round the OUTSIDE of a bend
                         (`deckPieces`, `joinReach`): square-ended boxes
@@ -2268,9 +2311,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`sideDeckParts`). ⚠️ All in `BridgeBelt`'s 128
                         boxes, no mesh or draw call of its own; the deck is
                         the road at the road's level (flat until #2899), so a
-                        trainer's grade there is the route's. Open-world
-                        views only (`scene.ts` asks where the profile is
-                        anchored)
+                        trainer's grade there is the route's. Portals, side
+                        decks and the widened crossing are open-world only
+                        (`scene.ts` asks where the profile is anchored).
+                        Since #4451 a ROUTE ride draws its mapped bridges'
+                        parapets too, on the route's own heights
+                        (`routeBridgeSpans`: found a 1.28 km block at a time
+                        on the odometer, so a route of any length and a
+                        loop's every lap; bridges only, no portal). On every
+                        view a piece is cut in two or three where the road
+                        bows off its chord by over 0.1 m in plan or height
+                        (`SPAN_BOW_METRES`), its wall is carried 0.3 m into
+                        the ground (`SPAN_FOOT_METRES`), and the spans are
+                        handed to `roadside-safety.ts` (`withSpanParapets`,
+                        `ParapetSpan.level`): no guard rail or marker post
+                        along one, and no approach rail to one
+                        (`mapped-spans.route.test.ts`)
     src/game/open-world/water-mask.ts
                         an open-world ride's real water as the land mask the
                         scene reads water from (#3105), from the planned
@@ -2565,7 +2621,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         among those a frame draws is asked at all (`Herd`).
                         `field-life-motion.test.ts` counts the asks.
                         `scene.ts` §`withStrideRise` stands the stride's end
-                        on the frame's ground. **Drawn by bones, still ONE
+                        on the frame's ground, and since #4413 draws no
+                        animal whose stride ends where the frame draws none
+                        (it was kept with its stride dropped, which a re-plan
+                        could grant back: a jump of a whole stride). **Drawn
+                        by bones, still ONE
                         merged mesh and one call**: `FieldLifeBelt` is a
                         skinned mesh of 91 bones where the shapes carry a rig;
                         a corner is baked where the still animal has it and
@@ -3116,7 +3176,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         #1626 the winter lights wind lamp posts, string eaves
                         and wreathe village doors in the belt; a MAPPED door's
                         wreath is the facade's `WREATH_GLSL` (`oylWreath`, 0
-                        calls), its gate control the `facade-wreath` lever
+                        calls), its gate control the `facade-wreath` lever.
+                        ⚠️ **Since #4357 no street reaching past the far end
+                        of the drawn road onto another pass's ground**
+                        (§`onTheDrawnRoad`, a whole street, so `PavementBelt`
+                        still rebuilds only when the set changes): on stacked
+                        hairpin legs a piece stood 27 m over it in view.
+                        Once taken off, off until the far end has passed it:
+                        read afresh each frame a piece was shown and taken
+                        off 11 times in 20 m. ⚠️ Behind the NEAR end a piece
+                        is kept (it holds the pavement beside the rider): under
+                        the ground on a climb, up to 14 m over it descending
+                        stacked hairpins — not fixed, its tail needs cutting
     src/game/roadside-safety.ts
                         the open road's own safety furniture (#3284), placed by
                         rule because no map carries it: a steel W-beam guard
@@ -3124,7 +3195,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         24 m of the edge (`terrainHeightAt`), on the outside of
                         a bend under 60 m radius over a 1 m fall, and 20 m along
                         each approach to a stream bridge from its parapet's end
-                        (`waterways.ts` §`bridgeSpans`); a marker post every
+                        (`waterways.ts` §`bridgeSpans`; since #4451 none on the
+                        approach to a mapped span, and none along one); a marker post every
                         50 m each side (25 m on a bend under 200 m) where no
                         rail runs. Neither across a side road's mouth or a
                         driveway (the frame's side roads, on their own side of
@@ -3292,6 +3364,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         scatter item, structure and billboard in view is kept
                         off it (`clearOfSideRoads`), and a village's pavement
                         is broken at its crossroads with dropped kerbs.
+                        ⚠️ **Since #4357 laid on THIS FRAME's drawn ground**
+                        (`nearby-streets.ts` §`layOnDrawnGround`), each vertex
+                        its share of it (`SideRoadLaying.shares`: 0 on the
+                        carriageway, 1 past the ramp), so the mouth still meets
+                        the road; and no junction past the far end of the road
+                        the frame draws (`sideRoadsAt`'s `ahead` 0): on a tight
+                        hairpin's stacked legs an arm stood up to 81 m off the
+                        ground, its mouth 34 m over another pass's. Behind the
+                        near end, and within 10 m of either end, a junction is
+                        taken off when its road holds it more than 1 m off the
+                        ground drawn under it (§`armsOnTheDrawnRoad`, off until
+                        its mouth is back on the drawn road): descending a
+                        hairpin the leg just ridden is above, and a mouth
+                        stood 10 m in the air, in view. ⚠️ The laying reads
+                        the ground under every arm vertex every frame: 0.8 ms
+                        of a 2.6 ms `sceneFrame` in a dense town on the
+                        development machine, not measured on a tablet.
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253
@@ -3372,8 +3461,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`routeGround`), which may be a pass the frame does
                         not draw: between the two legs of a doubled-back
                         descent a street stood up to 270 m off the ground. A
-                        way out (`way-roads.ts`) too; a deck, a stub and the
-                        track keep the heights they were built at. A parked
+                        way out (`way-roads.ts`) too, and since #4357 a
+                        junction's stub, by its share of the ground; a deck
+                        and the track keep the heights they were built at. A parked
                         car, a crossing car and a street name read
                         §`drawnStreetGround`, the same ground. A vertex with
                         no ground under it (past the ground's ends, over the
@@ -3537,6 +3627,38 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         their banner atlas would be a second texture), and
                         NOT the "to go" board before a line, which unlettered
                         would be a bare post
+    src/game/course-dressing.ts
+                        the course dressing (#2389) — an arch over the road, a
+                        banner on each verge and an avenue of flags, a
+                        STATION at a settlement-site boundary as a billboard
+                        is (where no village can be), from the route and the
+                        seed alone, each station placed once a ride. Every
+                        piece off every stretch of the road, the water, a
+                        tight bend, every structure and built-up, bare or wet
+                        mapped land; an arch's beam 4.6 m clear of the road and
+                        never over another stretch of it; `scene.ts` clears the
+                        frame's side roads, mapped buildings and their
+                        driveways, signs and billboards, and the roadside's
+                        marker posts give way to it (`clearOfDressing`).
+                        ⚠️ **A frame holds a station WHOLE, by its middle**
+                        (`courseDressingAt`): piece by piece the belt below
+                        rebuilt 70 times in 6 km, now once as a station comes
+                        into reach and once as it leaves. ⚠️ No two parts of a
+                        piece share a face in two colours (it shimmers): an
+                        arch's posts stop under its beam.
+                        Boxes from numbers, coloured by vertex, so no
+                        ASSETS.toml row. ⚠️ **Drawn INSIDE the decoration
+                        belt's one call** (`three-renderer.ts`
+                        §`DecorationBelt`), on the rungs that draw the
+                        holiday's, under its share
+                        `realistic-budget.ts` §`COURSE_DRESSING_TRIANGLES` of
+                        the belt's 12 000: no village frame's call count moves
+                        (each is measured on Halloween with that belt drawn),
+                        but a wooded frame with a station in view and no
+                        holiday draws the belt for it — the owner's page at
+                        `at=2550` makes 35 calls since, AT
+                        `REALISTIC_WOODED_DRAW_CALLS` (34 with
+                        `levers=-dressing`)
     src/game/seeded.ts  the hash every seeded, stateless placement draws from —
                         moved out of `scatter.ts` by #458, unchanged to the bit
     src/game/instance-tint.ts

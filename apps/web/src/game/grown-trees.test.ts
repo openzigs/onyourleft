@@ -51,8 +51,8 @@ const RECORDED: Readonly<Record<string, string>> = {
   grown_field_maple: 'e2dcc7ecf353ebce1a9c1b096441b51a65533cdbe91d20b668f447018d69cbed',
   grown_poplar: '02528cc57ed2b7231c2cedfcc0db6170a7a9980e680011a23ef5bb147327f306',
   grown_spruce: '3af8722839816f6a8b17484e00e52bed6a28f8c364a81e190f79c8caf47bc125',
-  grown_thorn: 'f0adc72034f9cd38d95a574493a05164d02278fc068012d89bbe15dd126534b9',
-  grown_laurel: '23a1e9299f0e40992130b47c621d28325a733c42c201fd1ed2a4256203a1a787',
+  grown_thorn: '5d7583d8e03ebb43805c732574545f588fb32b16eaf79d214c0987afaefaafa1',
+  grown_laurel: 'd4f95c80d91790af02c512a8fab30f1a032e4ec74b065a91c1555fafc6b22884',
 };
 
 const GROWN = GROWN_SPECIES.map((species) => ({ species, tree: growTree(species) }));
@@ -110,6 +110,31 @@ describe('each grown species is inside its budget, at every level — #3252, ADR
     }
     expect(REALISTIC_GROWN_TRIANGLES.shrub.full).toBeLessThanOrEqual(REALISTIC_TRIANGLES.shrub / 3);
   });
+});
+
+describe('a bush is foliage to the ground, at the triangles it had — #4457', () => {
+  const bushes = GROWN.filter(({ species }) => species.kind === 'shrub');
+
+  it('is the laurel and the thorn', () => {
+    expect(bushes.map(({ species }) => species.id).sort()).toEqual(['grown_laurel', 'grown_thorn']);
+  });
+
+  it.each(bushes)('$species.id: the 1 410 triangles it had before its cards grew', ({ tree }) => {
+    // 60 twigs of three crossed cards: 360 faces. The wood is 690.
+    expect(trianglesOf(tree.full.leaves)).toBe(720);
+    expect(trianglesOf(tree.full.bark)).toBe(690);
+    expect(tree.full.triangles).toBe(1410);
+  });
+
+  it.each(bushes)(
+    '$species.id: a card’s side is 0.15 of the bush’s largest extent, or more',
+    ({ species, tree }) => {
+      // The belt fits a bush to one size by its largest extent, so this share
+      // is what a rider sees. It was 0.10 for both, which read as twigs.
+      const extent = Math.max(tree.heightMetres, tree.widthMetres);
+      expect(species.leaves.size / extent).toBeGreaterThanOrEqual(0.15);
+    },
+  );
 });
 
 describe('what a grown level hands the renderer — #3252', () => {

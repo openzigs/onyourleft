@@ -110,6 +110,17 @@
  * the rider is making now. Nothing is marked as held instead: the plan asks
  * for nothing while its clock is stopped.
  *
+ * ## After a threshold test's effort ends early — #3845
+ *
+ * A stall or *Stop the test* sends the rider straight to the cool-down, on
+ * the same clock. The plan lane then reads the cool-down's place on the
+ * written timeline ({@link planElapsed}): the caption's block, the block
+ * outlined and the now line are the cool-down's, and the rail is filled up
+ * to where the effort ended and again from the cool-down's start, never over
+ * the steps between ({@link skippedByTest}). The sentence under the graph
+ * says why the line has jumped. The clock written beside the line, and the
+ * last two lanes, stay on the ride's clock: they are what was ridden.
+ *
  * ## Room for a re-plan — #1244
  *
  * {@link WorkoutGraphInput.replaced} is what the plan was before a re-plan
@@ -136,7 +147,7 @@ import {
 import { formatDuration } from '../format';
 import { durationText } from '../workouts/library';
 
-import { nowNext } from './now-next';
+import { nowNext, plannedElapsed } from './now-next';
 import { ERG_STEP_RAMP_SECONDS } from './session';
 
 /** How far back the third lane reaches: five minutes. */
@@ -504,6 +515,65 @@ function segmentNow(
   return segments.find((segment) => segment.startsAt <= elapsed && elapsed < segment.endsAt);
 }
 
+/**
+ * Where the plan lane's marks stand on the WRITTEN timeline — #3845: the
+ * ride's clock, except in a threshold test's cool-down after an effort that
+ * ended early, where it is the cool-down's own place (`now-next.ts`
+ * §`plannedElapsed`, the one rule). The block number, the block outlined,
+ * the now line and the ridden rail read it, so after a stall on a ramp step
+ * they are in the cool-down and not on the step the clock has reached.
+ *
+ * ⚠️ The plan lane only. The last two lanes are drawn on the ride's clock,
+ * which is what their samples carry: they show what was ridden, second by
+ * second, and a test's early end does not move them.
+ */
+function planElapsed(input: WorkoutGraphInput): number {
+  return plannedElapsed(input.elapsedSeconds, input.test);
+}
+
+/**
+ * The stretch of the written timeline a threshold test left unridden — #3845:
+ * from where its effort ended early to the written cool-down. `undefined`
+ * outside a test's cool-down, and for a test that ran its course (its effort
+ * ended where it is written, so nothing was skipped).
+ */
+export function skippedByTest(
+  input: WorkoutGraphInput,
+): { readonly from: number; readonly to: number } | undefined {
+  const from = input.test?.effort?.endsAt;
+  if (from === undefined || !Number.isFinite(from)) {
+    return undefined;
+  }
+  // The effort's end on the written timeline: the cool-down's start once it
+  // is over, the clock itself otherwise.
+  const to = plannedElapsed(from, input.test);
+  return to > from ? { from, to } : undefined;
+}
+
+/**
+ * The part of a bar already ridden, as closed bars from the start to `at`
+ * across `span` seconds — #3845: two of them when a test skipped a stretch,
+ * so the steps it never rode are not filled as ridden. Empty at the start.
+ */
+function riddenBars(
+  at: number,
+  skipped: { readonly from: number; readonly to: number } | undefined,
+  span: number,
+  height: number,
+): string {
+  if (!(span > 0) || !(at > 0) || !Number.isFinite(at / span)) {
+    return '';
+  }
+  const x = (seconds: number): string =>
+    coordinate((Math.min(Math.max(0, seconds), span) / span) * CHART_WIDTH);
+  const bar = (from: number, to: number): string =>
+    `M${x(from)} 0H${x(to)}V${coordinate(height)}H${x(from)}Z`;
+  if (skipped === undefined || at <= skipped.from) {
+    return bar(0, at);
+  }
+  return bar(0, skipped.from) + (at > skipped.to ? bar(skipped.to, at) : '');
+}
+
 /** What the plan asks for at a moment inside a segment, as a share of threshold. */
 function shareAt(segment: { from: number; to: number } & BlockChartSegment, at: number): number {
   const length = segment.endsAt - segment.startsAt;
@@ -660,12 +730,14 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
   ) {
     return undefined;
   }
-  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
+  // #3845: the block on the written timeline, as the plan lane draws it.
+  const at = planElapsed(input);
+  const segment = segmentNow(input.timeline.segments, at);
   if (segment === undefined || !targeted(segment)) {
     return undefined;
   }
   const held = heldNow(input);
-  const asksNow = Math.round(shareAt(segment, input.elapsedSeconds) * thresholdWatts);
+  const asksNow = Math.round(shareAt(segment, at) * thresholdWatts);
   if (input.refused === true) {
     return { heldWatts: held, plannedWatts: asksNow, by: 'plan', why: 'not-sent' };
   }
@@ -678,7 +750,7 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
     }
     const asked = input.hold.target;
     if (
-      input.elapsedSeconds - segment.startsAt < BLOCK_START_GRACE_SECONDS ||
+      at - segment.startsAt < BLOCK_START_GRACE_SECONDS ||
       !Number.isFinite(asked) ||
       Math.abs(held - asked) <= HELD_TOLERANCE_WATTS ||
       !holdMismatchHasLasted(input, held)
@@ -695,7 +767,7 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
       why: 'different',
     };
   }
-  if (input.elapsedSeconds - segment.startsAt < BLOCK_START_GRACE_SECONDS) {
+  if (at - segment.startsAt < BLOCK_START_GRACE_SECONDS) {
     // The write for this block may still be on its way, or on its ramp.
     // @see BLOCK_START_GRACE_SECONDS
     return undefined;
@@ -739,7 +811,10 @@ function outlineOf(paths: BlockChartPaths): string {
 
 function planLane(input: WorkoutGraphInput): PlanLanePaths {
   const total = input.timeline.totalSeconds;
-  const elapsed = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
+  // #3845: where the marks stand is the written timeline's place; the clock
+  // written beside the line is the ride's own.
+  const elapsed = Math.min(Math.max(0, planElapsed(input)), Math.max(0, total));
+  const clock = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
   const held = heldInstead(input);
   // ⚠️ No step for a target that was NOT SENT: whatever the trainer holds
   // then is from before this block, and a step here would draw it as this
@@ -843,8 +918,8 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
     )} ${coordinate(CAP_HEIGHT)}Z`,
     nowFraction: fraction,
     railTrack: `M0 0H${coordinate(CHART_WIDTH)}V${coordinate(RAIL_HEIGHT)}H0Z`,
-    railFill: fraction > 0 ? `M0 0H${coordinate(x)}V${coordinate(RAIL_HEIGHT)}H0Z` : '',
-    ...timeAxis(span, fraction, elapsed),
+    railFill: fraction > 0 ? riddenBars(elapsed, skippedByTest(input), span, RAIL_HEIGHT) : '',
+    ...timeAxis(span, fraction, clock),
   };
 }
 
@@ -981,7 +1056,7 @@ function currentOutline(
   span: number,
   y: (share: number) => number,
 ): string {
-  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
+  const segment = segmentNow(input.timeline.segments, planElapsed(input));
   if (segment === undefined || !(span > 0)) {
     return '';
   }
@@ -1312,7 +1387,8 @@ export interface WorkoutStripPaths {
 export function workoutStripPaths(input: WorkoutGraphInput): WorkoutStripPaths {
   const samples = windowed(input);
   const total = input.timeline.totalSeconds;
-  const elapsed = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
+  // #3845: the bar is the plan's, so it stands where the plan lane's line does.
+  const elapsed = Math.min(Math.max(0, planElapsed(input)), Math.max(0, total));
   const fraction = total > 0 && Number.isFinite(elapsed / total) ? elapsed / total : 0;
   const x = coordinate(fraction * CHART_WIDTH);
   const heartRate =
@@ -1339,7 +1415,8 @@ export function workoutStripPaths(input: WorkoutGraphInput): WorkoutStripPaths {
           },
     laneHeight: heartRate !== undefined ? HEART_RATE_LANE_HEIGHT : TRACE_LANE_HEIGHT,
     progress: {
-      done: fraction > 0 ? `M0 0H${x}V${coordinate(STRIP_PROGRESS_HEIGHT)}H0Z` : '',
+      done:
+        fraction > 0 ? riddenBars(elapsed, skippedByTest(input), total, STRIP_PROGRESS_HEIGHT) : '',
       now: `M${x} ${coordinate(-STRIP_NOW_OVERHANG)}V${coordinate(
         STRIP_PROGRESS_HEIGHT + STRIP_NOW_OVERHANG,
       )}`,
@@ -1389,10 +1466,22 @@ export function graphKeyHeld(held: HeldInstead): string {
     : `${asked} The trainer confirmed ${watts(held.heldWatts)} instead, so nothing is shaded.`;
 }
 
+/**
+ * Why the line has jumped past steps that were written — #3845: a threshold
+ * test whose effort ended early goes straight to its cool-down, so the line
+ * stands there and the rail is not filled over the steps in between. DRAFT
+ * wording for the owner.
+ */
+export function graphKeySkipped(skipped: { readonly from: number }): string {
+  return `The effort ended at ${formatDuration(skipped.from)}. The steps written after it are not ridden, so the line has moved on to the cool-down.`;
+}
+
 /** Everything said under the graph, or an empty string when there is nothing to explain. */
 export function workoutGraphKey(input: WorkoutGraphInput): string {
   const held = heldInstead(input);
+  const skipped = skippedByTest(input);
   return [
+    ...(skipped === undefined ? [] : [graphKeySkipped(skipped)]),
     ...(held === undefined ? [] : [graphKeyHeld(held)]),
     ...((input.replaced ?? []).length > 0 ? [GRAPH_KEY_REPLACED] : []),
   ].join(' ');
@@ -1487,7 +1576,9 @@ export function blockNumber(
   input: WorkoutGraphInput,
 ): { readonly number: number; readonly of: number } | undefined {
   const segments = input.timeline.segments;
-  const segment = segmentNow(segments, input.elapsedSeconds);
+  // #3845: in a test's cool-down, the cool-down's block and not the ramp
+  // step the clock has reached.
+  const segment = segmentNow(segments, planElapsed(input));
   return segment === undefined
     ? undefined
     : { number: segments.indexOf(segment) + 1, of: segments.length };
@@ -1641,6 +1732,10 @@ export function workoutGraphText(
       Math.max(0, input.elapsedSeconds),
     )} of ${durationText(input.timeline.totalSeconds)} ridden.`,
   ];
+  const skipped = skippedByTest(input);
+  if (skipped !== undefined) {
+    parts.push(graphKeySkipped(skipped));
+  }
   const block = blockNumber(input);
   if (block !== undefined) {
     parts.push(`Riding block ${String(block.number)} of ${String(block.of)}.`);

@@ -18,6 +18,8 @@ import { athleteId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { AA_LARGE_TEXT_OR_NON_TEXT, contrastRatio } from '../design/contrast';
+import { paletteColours, THEMES, type ColourToken } from '../design/tokens';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import { RideView } from '../views/RideView';
@@ -25,6 +27,7 @@ import { mount, settle, type Mounted } from '../testing/mount';
 import { workoutStub } from '../workouts/testing';
 
 import { ERG_CUE, targetBand, targetBandWords } from './target-band';
+import { TARGET_BAND_PAINTS } from './TargetBand';
 
 const ATHLETE = athleteId('athlete-a');
 
@@ -115,4 +118,62 @@ describe.each([
     expect(text).toContain('Now: 10 min at 60%');
     expect(text).toContain('Holding 150 W.');
   });
+});
+
+/**
+ * #3659: the gauge's name says its scale as well as its band and its power,
+ * and every mark that tells in from out holds 3:1 against each surface it
+ * touches (SC 1.4.11) — computed from `tokens.ts` in both palettes, because
+ * jsdom resolves no custom property.
+ */
+describe('the gauge’s scale and its marks — #3659', () => {
+  it('is named with both ends of the bar, the band and the 3 s power', () => {
+    const band = targetBand(workout(90));
+    if (band === undefined) throw new Error('no band');
+    const name = targetBandWords(band).name;
+    expect(name).toContain(`Scale ${String(band.bottom)}–${String(band.top)} W.`);
+    expect(name).toContain(`Target band ${String(band.low)}–${String(band.high)} W`);
+    expect(name).toContain('3 s power 140 W');
+    expect(name).toBe(
+      'Target band 142–158 W, around the 150 W the trainer confirmed. Scale 126–174 W. ' +
+        '2 W under the band. 3 s power 140 W. Block average 147 W. 5:00 left in this block.',
+    );
+  });
+
+  /** Each mark that tells in from out, and every surface it is drawn on. */
+  const MARKS: readonly {
+    readonly className: string;
+    readonly on: readonly ColourToken[];
+  }[] = [
+    // The band's edges stand on the well and bound the band's shading.
+    { className: 'oyl-target-band__band', on: ['surface', 'surfaceRaised'] },
+    // The power bar and the average ring cross the band.
+    { className: 'oyl-target-band__power', on: ['surface', 'surfaceRaised'] },
+    { className: 'oyl-target-band__average', on: ['surface', 'surfaceRaised'] },
+    // The standing's shape is beside its word, on the well.
+    { className: 'oyl-target-band__way', on: ['surface'] },
+  ];
+
+  const markToken = (className: string): ColourToken => {
+    const paint = TARGET_BAND_PAINTS.find(
+      (each) =>
+        each.className === className &&
+        (className === 'oyl-target-band__power' || each.property === 'border-color'),
+    );
+    if (paint === undefined) throw new Error(`${className} is not in TARGET_BAND_PAINTS`);
+    return paint.token;
+  };
+
+  for (const theme of THEMES) {
+    const colours = paletteColours(theme);
+    for (const { className, on } of MARKS) {
+      for (const surface of on) {
+        const token = markToken(className);
+        const ratio = contrastRatio(colours[token], colours[surface]);
+        it(`${theme}: .${className} (${token}) on ${surface} is ${ratio.toFixed(2)}:1, at least 3:1`, () => {
+          expect(ratio).toBeGreaterThanOrEqual(AA_LARGE_TEXT_OR_NON_TEXT);
+        });
+      }
+    }
+  }
 });

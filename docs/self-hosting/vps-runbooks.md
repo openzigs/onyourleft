@@ -291,7 +291,8 @@ pull request or your private notes; never the raw output.
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
       read back, and the first real mail read (the code as typed text, no link, SPF, DKIM and DMARC
-      passing, and in its raw source the text and code unchanged and no rewritten link).
+      passing, and in its raw source, **decoded** as step 6 says (the body is base64), the text and
+      code unchanged and no rewritten link).
 - [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
       step 7), so the first rider invited gives the health-data consent and its date.
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console

@@ -58,6 +58,7 @@ import {
 import { gameSensors } from './game/sensors';
 import { fastestAttempt, ghostFromSpeed } from './game/ghost-source';
 import { ownThresholdHeartRateFrom, ownThresholdPowerFrom } from './game/own-threshold';
+import { rideStreakFrom } from './game/ride-streak';
 import { bluetoothShell, isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
 import { documentInForeground, trainerForShell } from './ride/foreground-trainer';
 import { platformServiceWorkerContainer, registerServiceWorker } from './offline/register';
@@ -911,6 +912,10 @@ function buildGamePort(
     // heart-rate zone — the local athlete's row, and only theirs.
     // `game/own-threshold.test.ts` reads it through a real store.
     ownThresholdHeartRate: ownThresholdHeartRateFrom(store),
+    // #2388: the riding streak, for a light ride notice — the local athlete's
+    // rides on this device, and only theirs. `game/ride-streak.test.ts` reads
+    // it through a real store; dropping this line is a red `check:wiring`.
+    rideStreak: rideStreakFrom(store),
     // #3423: the group ride's suggested speed, from the local athlete's own
     // recent solo rides on this device, and only theirs. ⚠️ An optional
     // member; only this line imports `suggest-port.ts`, so dropping it is a
