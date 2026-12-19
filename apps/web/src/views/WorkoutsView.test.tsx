@@ -533,6 +533,39 @@ describe('#3671 — the builder on a grid, its profile always there', () => {
     ]);
   });
 
+  it('says “Block N added” in one polite live region after each add, N the new block’s place — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const line = (): string | undefined =>
+      form.querySelector('[data-oyl-block-added]')?.textContent;
+    expect(line()).toBeUndefined();
+    await addSteady(view, '10', '60');
+    expect(line()).toBe('Block 1 added');
+    await addSteady(view, '15', '50');
+    expect(line()).toBe('Block 2 added');
+    expect(timesSaid(view.container, 'Block 2 added')).toBe(1);
+    expect(liveRegionsSaying(view.container, 'Block 2 added')).toBe(1);
+    // Focus is not moved off the button that was pressed.
+    expect(document.activeElement?.textContent).toBe('Add block');
+  });
+
+  it('replaces the “Block N added” line on the next add, so the same words are announced again — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    const one = said();
+    await addSteady(view, '15', '50');
+    // A new line, not the old one's words changed.
+    expect(said()).not.toBe(one);
+    const first = said();
+    expect(first?.textContent).toBe('Block 2 added');
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 2') as HTMLElement);
+    expect(said()).toBeNull();
+    await addSteady(view, '20', '55');
+    expect(said()?.textContent).toBe('Block 2 added');
+    expect(said()).not.toBe(first);
+  });
+
   it('says the workout’s length and block count beside “This workout”', async () => {
     const view = await render(workoutStub(ATHLETE));
     const head = (): string => view.container.querySelector('.oyl-builder-head')?.textContent ?? '';

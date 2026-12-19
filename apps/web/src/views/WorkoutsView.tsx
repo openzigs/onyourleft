@@ -351,6 +351,15 @@ export function WorkoutsView({
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<BlockDraft>(EMPTY_DRAFT);
   const [blocks, setBlocks] = useState<readonly WorkoutBlock[]>([]);
+  /*
+   * #4542: "Block N added", after *Add block*, since the block list is now
+   * below the form and may be under the fold. `turn` counts every add, so the
+   * line is a NEW node each time and "Block 2 added" after a removal and a
+   * second add is announced again. Nothing scrolls and focus stays put.
+   */
+  const [added, setAdded] = useState<
+    { readonly position: number; readonly turn: number } | undefined
+  >(undefined);
   // #3671: "45 min · 3 blocks" beside "This workout", once per change of the blocks.
   const summary = useMemo(() => builderSummary(blocks), [blocks]);
   /*
@@ -422,6 +431,7 @@ export function WorkoutsView({
     setSaved(undefined);
     setRefusal(undefined);
     setBlockRefusal(undefined);
+    setAdded(undefined);
     setFileNote(undefined);
     setFileFault(undefined);
   }, [selected]);
@@ -483,9 +493,11 @@ export function WorkoutsView({
         setBlockRefusal(outcome.refusal);
         setRefusal(undefined);
         setSaved(undefined);
+        setAdded(undefined);
         return;
       }
       setBlocks((current) => [...current, outcome.value]);
+      setAdded((last) => ({ position: blocks.length + 1, turn: (last?.turn ?? 0) + 1 }));
       // The kind is kept and everything else cleared: a rider adding six
       // intervals blocks should not re-pick "Intervals" six times, and a rider
       // who wanted a different kind is one click from it.
@@ -494,12 +506,14 @@ export function WorkoutsView({
       setRefusal(undefined);
       setSaved(undefined);
     },
-    [draft],
+    [blocks.length, draft],
   );
 
   const onRemoveBlock = useCallback((index: number): void => {
     setBlocks((current) => current.filter((_, at) => at !== index));
     setSaved(undefined);
+    // A number that no longer names the block it named is not left saying it.
+    setAdded(undefined);
   }, []);
 
   const onSave = useCallback(
@@ -522,6 +536,7 @@ export function WorkoutsView({
       }
       await port.store.putWorkout(outcome.value);
       setRefusal(undefined);
+      setAdded(undefined);
       setSaved(`Saved “${outcome.value.name}”.`);
       setBlocks([]);
       setDraft(EMPTY_DRAFT);
@@ -1146,6 +1161,16 @@ export function WorkoutsView({
                 <Button variant="secondary" type="submit">
                   Add block
                 </Button>
+                {/* #4542: where the block went, AFTER the button so its line
+                    moves nothing above the finger that pressed it. Live, and
+                    mounted only while it has something to say, as this view's
+                    other messages are; keyed by the add, so each add is a new
+                    line and the same words are announced again. */}
+                {added === undefined ? null : (
+                  <p key={added.turn} className="oyl-muted" role="status" data-oyl-block-added="">
+                    Block {String(added.position)} added
+                  </p>
+                )}
               </form>
 
               {/*
