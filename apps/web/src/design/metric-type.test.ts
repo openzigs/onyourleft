@@ -93,6 +93,7 @@ describe('the metric type — #2041, ADR 0063 D-5', () => {
     ['design/Reading.tsx', '.oyl-reading__value'],
     ['game/hud/HudCore.tsx', '.oyl-hud__value'],
     ['views/AnalysisView.tsx', '.oyl-metric__value'],
+    ['workout/WorkoutGraph.tsx', '.oyl-workout-graph__reading--lead'],
   ])('%s sets its numbers in %s', (path, selector) => {
     // The class as a whole token, in code: not in a comment, not a prefix of another class.
     const code = SOURCE(path).replaceAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
