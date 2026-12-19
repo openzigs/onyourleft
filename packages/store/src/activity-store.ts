@@ -4058,7 +4058,15 @@ export class ActivityStore {
         if (existing === undefined) {
           return false;
         }
-        await this.#recordingChunks.where(INDEX.recordingChunkBySession).equals(id).delete();
+        // A range on the primary key `[sessionId+seq]`, not the `sessionId`
+        // index: the same rows, but Dexie deletes a primary-key range as one
+        // request, where an index match is a cursor and a delete per chunk.
+        // In fake-indexeddb each of those per-chunk deletes scans every index
+        // whole, so a long ride's ~500 chunks took a second to delete (#4578).
+        await this.#recordingChunks
+          .where(':id')
+          .between([id, Dexie.minKey], [id, Dexie.maxKey], true, true)
+          .delete();
         await this.#recordingSessions.delete(id);
         return true;
       },
