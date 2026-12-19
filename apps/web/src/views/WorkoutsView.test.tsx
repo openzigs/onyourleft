@@ -503,7 +503,7 @@ describe('#3671 — the builder on a grid, its profile always there', () => {
     const view = await render(workoutStub(ATHLETE));
     const before = frame(view.container);
     expect(before).not.toBeNull();
-    expect(before?.textContent).toContain('No blocks yet. Add one below.');
+    expect(before?.textContent).toContain('No blocks yet. Add one above.');
     expect(before?.querySelector('[data-oyl-profile-chart]')).not.toBeNull();
 
     await addSteady(view, '10', '65');

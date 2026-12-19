@@ -3331,35 +3331,76 @@ test.describe('#3671 — the workout builder on a grid', () => {
     expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
   });
 
-  // #4542: beside *Remove* the words of an intervals block wrap on every
-  // font, and on the CI runner's even a steady block's did, so a row sized
-  // for *Remove* alone grew under the first block and moved the form 5.6 px.
-  test('at 1280×800 a first block whose words wrap moves nothing either', async ({ page }) => {
-    await open(page, TABLET_IN_THE_SHELL);
-    await visit(page, workouts, hrefFor(workouts));
-    const form = page.locator('form[aria-label="Add a block"]');
-    await form.locator('#block-kind').selectOption('intervals');
-    await form.locator('#block-repeats').fill('5');
-    await form.locator('#block-minutes').fill('3');
-    await form.locator('#block-percent').fill('110');
-    await form.locator('#block-easy-minutes').fill('2');
-    await form.locator('#block-easy-percent').fill('50');
-    const before = await builderForm(page);
-    await form.getByRole('button', { name: 'Add block', exact: true }).click();
-    const words = page.locator('.oyl-builder-blocks__text').first();
-    await words.waitFor();
-    // The case this guards: the words take more than one line.
-    const wrapped = await words.evaluate(
-      (element) => element.scrollHeight > parseFloat(getComputedStyle(element).lineHeight) * 1.5,
-    );
-    expect(wrapped).toBe(true);
-    const after = await builderForm(page);
-    console.log(
-      `[#4542] 1280×800: Add block at y ${before.addBlockY.toFixed(1)} before an intervals block, ` +
-        `${after.addBlockY.toFixed(1)} after`,
-    );
-    expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
-  });
+  // #4542: above the form, a block's words that wrapped, a summary that
+  // wrapped under "This workout" or a zone key taller than the empty sentence
+  // moved *Add block* by up to 252 px, and cutting the words to make a row fit
+  // hid them. The list is under the form now: nothing moves, nothing is cut.
+  for (const [name, viewport, large, kind] of [
+    ['1280×800, an intervals block', TABLET_IN_THE_SHELL, false, 'intervals'],
+    ['1280×800, a ramp block', TABLET_IN_THE_SHELL, false, 'ramp'],
+    ['390×844, a steady block', PHONE, false, 'steady'],
+    ['390×844, an intervals block', PHONE, false, 'intervals'],
+    ['390×844 at text 200 %, an intervals block', PHONE, true, 'intervals'],
+    ['390×844 at text 200 %, a ramp block', PHONE, true, 'ramp'],
+  ] as const) {
+    test(`at ${name}, the first block moves nothing and every word of it shows`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const form = page.locator('form[aria-label="Add a block"]');
+      await form.locator('#block-kind').selectOption(kind);
+      await form.locator('#block-minutes').fill(kind === 'intervals' ? '3' : '10');
+      await form.locator('#block-percent').fill(kind === 'intervals' ? '110' : '60');
+      if (kind === 'ramp') await form.locator('#block-to-percent').fill('90');
+      if (kind === 'intervals') {
+        await form.locator('#block-repeats').fill('5');
+        await form.locator('#block-easy-minutes').fill('2');
+        await form.locator('#block-easy-percent').fill('50');
+      }
+      const before = await builderForm(page);
+      await form.getByRole('button', { name: 'Add block', exact: true }).click();
+      await page.locator('.oyl-builder-blocks__row').first().waitFor();
+      const after = await builderForm(page);
+      const row = await page
+        .locator('.oyl-builder-blocks__row')
+        .first()
+        .evaluate((element) => {
+          const size = (selector: string) => {
+            const each = element.querySelector<HTMLElement>(selector);
+            return {
+              text: each?.textContent ?? '',
+              width: each?.clientWidth ?? 0,
+              height: each?.clientHeight ?? 0,
+              scrollWidth: each?.scrollWidth ?? Number.NaN,
+              scrollHeight: each?.scrollHeight ?? Number.NaN,
+            };
+          };
+          return {
+            list: element.getBoundingClientRect().width,
+            kind: size('.oyl-builder-blocks__kind'),
+            words: size('.oyl-builder-blocks__text'),
+          };
+        });
+      console.log(
+        `[#4542] ${name}: Add block at y ${before.addBlockY.toFixed(1)} before, ` +
+          `${after.addBlockY.toFixed(1)} after; words ${String(row.words.width)}×` +
+          `${String(row.words.height)} of a ${row.list.toFixed(0)} px row, kind ${String(row.kind.width)} px`,
+      );
+      expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+      for (const part of [row.words, row.kind]) {
+        expect(part.text.length, part.text).toBeGreaterThan(0);
+        expect(part.width, part.text).toBeGreaterThan(0);
+        // Nothing cut: the whole text is inside the box it shows in.
+        expect(part.scrollHeight, part.text).toBeLessThanOrEqual(part.height);
+        expect(part.scrollWidth, part.text).toBeLessThanOrEqual(part.width);
+      }
+      // The words keep most of the row, whatever the text size.
+      expect(row.words.width).toBeGreaterThanOrEqual(row.list * 0.75);
+      expect(after.overflow).toBeLessThanOrEqual(0);
+    });
+  }
 
   for (const [name, large] of [
     ['390×844', false],

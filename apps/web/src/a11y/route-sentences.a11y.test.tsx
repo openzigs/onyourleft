@@ -406,6 +406,12 @@
  * are collected after "This workout". "No blocks yet." and "Add one below."
  * still render, inside that frame. On the selected workout's walk the same
  * scale and "min" already were, so the reader no longer collects them twice.
+ *
+ * ⚠️ **Edited by #4542**, one sentence, in both walks that draw the builder:
+ * "Add one below." is "Add one above." again, because "This workout", its
+ * profile and its block list now follow the form that adds a block. The six
+ * sentences from "This workout" to it are collected after that form's, so the
+ * record was re-recorded: those twelve lines moved, and nothing else changed.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

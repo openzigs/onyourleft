@@ -244,7 +244,7 @@ const BuilderProfile = memo(function BuilderProfile({
     <div className="oyl-builder-profile" data-oyl-builder-profile="">
       <ProfileChart segments={timeline?.segments ?? []} />
       {blocks.length === 0 ? (
-        <p className="oyl-builder-profile__empty">No blocks yet. Add one below.</p>
+        <p className="oyl-builder-profile__empty">No blocks yet. Add one above.</p>
       ) : null}
     </div>
   );
@@ -914,50 +914,6 @@ export function WorkoutsView({
                 </StatusMessage>
               )}
 
-              <div className="oyl-builder-head">
-                <h3>This workout</h3>
-                {summary === undefined ? null : <p className="oyl-muted">{summary}</p>}
-              </div>
-              {/*
-            #1050: the chart goes BELOW *Save workout*, for the saved
-            workout's reason above (#1043): drawn above the form it moved the
-            builder's one primary down by its 6rem. #3671: and it is always
-            there, so the first block fills a frame rather than inserting one.
-          */}
-              <BuilderProfile blocks={blocks} />
-              {/*
-            #3671: the blocks as rows: number, kind, the domain's own words for
-            the block, and *Remove* at the row's end. The space holds one row
-            while there are none, so the first *Add block* moves nothing below.
-          */}
-              <div className="oyl-builder-blocks">
-                {blocks.length === 0 ? null : (
-                  <ol className="oyl-builder-blocks__list">
-                    {blocks.map((block, index) => (
-                      <li
-                        key={`${block.kind}-${String(index)}`}
-                        className="oyl-builder-blocks__row"
-                      >
-                        <span className="oyl-builder-blocks__number">{String(index + 1)}</span>
-                        <span className="oyl-builder-blocks__kind">
-                          {BLOCK_KIND_WORDS[block.kind]}
-                        </span>
-                        <span className="oyl-builder-blocks__text">{blockText(block)}</span>
-                        <Button
-                          variant="secondary"
-                          type="button"
-                          onClick={() => {
-                            onRemoveBlock(index);
-                          }}
-                        >
-                          Remove block {String(index + 1)}
-                        </Button>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-
               {/*
             #670: the workout, its name and *Save workout* come BEFORE the
             form that adds a block, so the pane's one primary is on screen on
@@ -1190,6 +1146,59 @@ export function WorkoutsView({
                   Add block
                 </Button>
               </form>
+
+              {/*
+            #4542: "This workout", its profile and its block list come AFTER
+            the form that adds a block, so nothing a block changes is above
+            *Add block*: the first block (and every later one) moves nothing
+            under the finger that pressed it, whatever the block's words, the
+            width or the text size. Above the form, a row's words that wrapped,
+            a summary that wrapped under the heading or a zone key taller than
+            the empty sentence each moved the form, up to 252 px at 200 % text.
+          */}
+              <div className="oyl-builder-head">
+                <h3>This workout</h3>
+                {summary === undefined ? null : <p className="oyl-muted">{summary}</p>}
+              </div>
+              {/*
+            #1050: the chart goes BELOW *Save workout*, for the saved
+            workout's reason above (#1043): drawn above the form it moved the
+            builder's one primary down by its 6rem. #3671: and it is always
+            there, so the first block fills a frame rather than inserting one.
+          */}
+              <BuilderProfile blocks={blocks} />
+              {/*
+            #3671: the blocks as rows: number, kind, the domain's own words for
+            the block, and *Remove*. The words are never cut (#4542): they
+            take the row's second line wherever the list is narrow.
+          */}
+              <div className="oyl-builder-blocks">
+                {blocks.length === 0 ? null : (
+                  <ol className="oyl-builder-blocks__list">
+                    {blocks.map((block, index) => (
+                      <li
+                        key={`${block.kind}-${String(index)}`}
+                        className="oyl-builder-blocks__row"
+                      >
+                        <span className="oyl-builder-blocks__number">{String(index + 1)}</span>
+                        <span className="oyl-builder-blocks__kind">
+                          {BLOCK_KIND_WORDS[block.kind]}
+                        </span>
+                        <span className="oyl-builder-blocks__text">{blockText(block)}</span>
+                        <Button
+                          variant="secondary"
+                          type="button"
+                          onClick={() => {
+                            onRemoveBlock(index);
+                          }}
+                        >
+                          Remove block {String(index + 1)}
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
             </div>
 
             {/*
