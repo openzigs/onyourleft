@@ -399,6 +399,19 @@
  * "Delete …". "Shape" and its sentence still render, as the blocks table's
  * summary. Added: the Blocks fact, the profile's scale and minutes, and the
  * blocks table's caption, headers and cells.
+ *
+ * ⚠️ **Re-recorded by #3671**, on the two walks that draw the workout builder.
+ * Nothing is reworded and none is lost: the builder's profile is now drawn
+ * before its first block, so its scale and minutes ("50%100%", "min", "0")
+ * are collected after "This workout". "No blocks yet." and "Add one below."
+ * still render, inside that frame. On the selected workout's walk the same
+ * scale and "min" already were, so the reader no longer collects them twice.
+ *
+ * ⚠️ **Edited by #4542**, one sentence, in both walks that draw the builder:
+ * "Add one below." is "Add one above." again, because "This workout", its
+ * profile and its block list now follow the form that adds a block. The six
+ * sentences from "This workout" to it are collected after that form's, so the
+ * record was re-recorded: those twelve lines moved, and nothing else changed.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
