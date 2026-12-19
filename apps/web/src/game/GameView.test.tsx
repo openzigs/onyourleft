@@ -2522,6 +2522,55 @@ describe('the touch lock on the HUD — #1482', () => {
 });
 
 /**
+ * #4317 — the ride controller is told a game ride is open, so that a Stop an
+ * earlier ride owes is dropped rather than paid under this ride's gradient
+ * handle. Every beginning must be paired with an end, or the controller would
+ * drop every later debt too.
+ */
+describe('a game ride says when it begins as well as when it ends — #4317', () => {
+  function journal(events: string[]): GameTrainerPort {
+    return {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideBegan: () => {
+        events.push('began');
+      },
+      gameRideEnded: () => {
+        events.push('ended');
+      },
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+    };
+  }
+
+  it('begins each ride once, and ends it once, by End ride or by leaving', async () => {
+    const events: string[] = [];
+    mounted = await mount(
+      <GameView port={pedallingPort(testRoute())} trainer={journal(events)} now={() => nowMs} />,
+    );
+    await settle();
+    // Entering the game screen opens no ride.
+    expect(events).toEqual([]);
+
+    await clickThrough(rideButton());
+    await pump(4);
+    expect(events).toEqual(['began']);
+    await endTheRide();
+    pending = [];
+    expect(events).toEqual(['began', 'ended']);
+
+    // A second ride, left by leaving the screen rather than by End ride.
+    await clickThrough(rideButton());
+    await pump(4);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(events).toEqual(['began', 'ended', 'began', 'ended']);
+  });
+});
+
+/**
  * #2349 — *End ride* asks first: *Keep riding*, *Save ride* or *Discard ride*,
  * and a discard is asked once more. Read off the HUD and the trainer port, as
  * the rider and the ride controller see them.
