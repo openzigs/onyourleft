@@ -151,10 +151,8 @@ export interface RidingInputs {
 /** A crash being drawn on a rider — #2493. @see RiderMarker.crash */
 export interface RiderCrashLook {
   /**
-   * Where in the crash clip the body is, in the clip's own seconds
-   * (`delivery/crash-look.ts` §`crashClipSeconds`): the time since the crash
-   * until the rider starts back up, and the clip's rise played across the
-   * drawn one from there.
+   * Where in the crash clip the body is: the seconds since the crash, which
+   * the clip is made on and played on as drawn (#3022; `delivery/crash-look.ts`).
    */
   readonly seconds: number;
   /** Which way they fall: the rider's right (`1`) or left (`-1`). */

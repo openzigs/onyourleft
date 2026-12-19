@@ -939,14 +939,32 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`crashRebound`, through `crashedRoll`).
                         ⚠️ **That share is the BODY's, not the roll's**
                         (`crashBodyShare`: wholly the clip's from its
-                        `thrown` moment until half way back up; by the
+                        `thrown` moment until back on the saddle; by the
                         roll's share the rider fell through the top tube),
-                        the clip is played on its OWN times
-                        (`crashClipSeconds`: made on a 0.3 s rise, drawn
-                        across 0.6 s, so `CRASH_SECONDS` is 1.8 and the file
-                        is not re-made), and the bicycle lands with a
-                        rebound (`crashRebound`) that reduced motion never
-                        draws.
+                        and the bicycle lands with a rebound
+                        (`crashRebound`) that reduced motion never draws.
+                        ⚠️ **Since #3022 the clip GETS BACK ON over the
+                        whole 3 s stop** (ADR 0094 D-10.3, so `CRASH_SECONDS`
+                        is `CRASH_STOP_SECONDS` and B is 40 m by D-2.5): up
+                        off the road, the bicycle lifted by saddle and bar
+                        (`crashShare` is the LIFT from 1.65 s, at nought
+                        from 2.15 s while the rider gets on), a leg over,
+                        seated. The bicycle is held still under the rider
+                        getting on (`crashHeldShare`: no stroke, bars
+                        straight, and cranks turned to parked by
+                        `heldCrankAngle` — never `drawnCrankAngle` at a
+                        made-up lean, which let them go in one frame).
+                        Its moments are in `rider_crash.py` (positions above
+                        the road made by `above_road`; a moment's `steps`
+                        are in-between keys step 10 makes on a straight
+                        line, since a limb turned between two far-apart
+                        keys leaves it, `pace` times them, and `legs_of`
+                        turns the legs bone by bone where a foot passes
+                        its hip) and
+                        `realistic-textures.test.ts` holds the body 3 cm
+                        off the bicycle, out of the road and moving all the
+                        way, for both bodies. Reduced motion keeps D-7's
+                        still pose.
                         ⚠️ **Since #2839 the HANDS ARE CLOSED round the
                         hoods** (every body, and the pack's rider): step 9
                         bends MakeHuman's own finger bones in the rest pose
