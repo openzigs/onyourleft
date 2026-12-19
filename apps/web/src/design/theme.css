@@ -9429,6 +9429,16 @@ html:has(.oyl-open-world__go) {
  * the block's average a ring. Three shapes, so in, under and over are read
  * without the colour (SC 1.4.1); the line under the gauge says it in words.
  * `left` (and the band's `width`) are set inline, from `target-band.ts`.
+ *
+ * #3659: the bar spans three band half-widths either side of the target, so
+ * the band is a third of it; the bar is at least 3rem (48 px) tall and grows
+ * with the text; the power bar is 10 px with a cap, which becomes an
+ * arrowhead where the power is past an end; five numbers under the bar (its
+ * ends, the band's edges, the target), of which the band's edges go when the
+ * gauge is too narrow for five at this text size (the container query, in
+ * rem so it moves with the text); and beside the standing's word a shape — a
+ * chevron up or down the way to go, a diamond in the band. No transition on
+ * any of it: a mark that glides is motion without meaning.
  */
 .oyl-target-band {
   background: var(--oyl-color-surface);
@@ -9452,10 +9462,14 @@ html:has(.oyl-open-world__go) {
   font-weight: 600;
 }
 
+.oyl-target-band__figure {
+  container: oyl-target-band / inline-size;
+  margin: var(--oyl-space-sm) var(--oyl-space-xs) var(--oyl-space-xs);
+}
+
 .oyl-target-band__gauge {
   border-bottom: 1px solid var(--oyl-color-border);
-  height: 2rem;
-  margin: var(--oyl-space-sm) 0 var(--oyl-space-xs);
+  min-block-size: 3rem;
   position: relative;
 }
 
@@ -9466,27 +9480,43 @@ html:has(.oyl-open-world__go) {
   border-width: 0 2px;
   bottom: 0;
   position: absolute;
-  top: 0.5rem;
+  top: 0.75rem;
 }
 
 .oyl-target-band__power {
   background-color: var(--oyl-color-accent-text);
   bottom: 0;
-  margin-left: -2px;
+  margin-left: -5px;
   position: absolute;
   top: 0;
-  width: 4px;
+  width: 10px;
 }
 
 /* The bar's cap: a wider block at its top, so the bar is not a band edge. */
 .oyl-target-band__power::before {
   background-color: inherit;
   content: '';
-  height: 6px;
+  height: 8px;
   left: -4px;
   position: absolute;
   top: 0;
-  width: 12px;
+  width: 18px;
+}
+
+/* Past an end of the bar: pinned to it, its cap an arrowhead pointing out. */
+.oyl-target-band__power[data-oyl-beyond]::before {
+  height: 18px;
+  width: 14px;
+}
+
+.oyl-target-band__power[data-oyl-beyond='over']::before {
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  left: 0;
+}
+
+.oyl-target-band__power[data-oyl-beyond='under']::before {
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  left: -4px;
 }
 
 .oyl-target-band__average {
@@ -9499,8 +9529,71 @@ html:has(.oyl-open-world__go) {
   width: 1rem;
 }
 
-.oyl-target-band__cue {
+.oyl-target-band__scale {
   font-size: var(--oyl-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  height: 1.5em;
+  margin-top: var(--oyl-space-xs);
+  position: relative;
+}
+
+.oyl-target-band__label {
+  line-height: 1.5;
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.oyl-target-band__label[data-oyl-label='end']:first-child {
+  left: 0;
+  transform: none;
+}
+
+.oyl-target-band__label[data-oyl-label='end']:last-child {
+  right: 0;
+  transform: none;
+}
+
+@container oyl-target-band (max-width: 16rem) {
+  .oyl-target-band__label[data-oyl-label='edge'] {
+    display: none;
+  }
+}
+
+/* Under, in or over: a word at the lead step with a shape before it. */
+.oyl-target-band__word {
+  align-items: center;
+  display: inline-flex;
+  font-size: var(--oyl-font-size-lg);
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-target-band__way {
+  block-size: 0.6em;
+  border-color: var(--oyl-color-ink);
+  border-style: solid;
+  border-width: 0.2em 0 0 0.2em;
+  flex: none;
+  inline-size: 0.6em;
+  margin-inline: 0.15em;
+  transform: rotate(45deg);
+}
+
+.oyl-target-band__way[data-oyl-way='up'] {
+  margin-top: 0.3em;
+}
+
+.oyl-target-band__way[data-oyl-way='down'] {
+  margin-bottom: 0.3em;
+  transform: rotate(225deg);
+}
+
+.oyl-target-band__way[data-oyl-way='hold'] {
+  border-width: 0.15em;
+}
+
+.oyl-target-band__cue {
   margin: var(--oyl-space-xs) 0 0;
 }
 

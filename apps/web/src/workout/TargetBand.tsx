@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { JSX } from 'react';
+import { memo, type JSX } from 'react';
 
 import { RenderBoundary } from '../design/ChartSlot';
 import { StatusMessage } from '../design/StatusMessage';
@@ -9,9 +9,12 @@ import type { ColourToken } from '../design/tokens';
 import {
   ERG_CUE,
   LOW_CADENCE_LABEL,
+  sameBand,
   smoothedPower,
   targetBand,
+  targetBandLabels,
   targetBandWords,
+  type TargetBand as Band,
   type TargetBandInput,
 } from './target-band';
 import { paceGuideWords, type PaceGuide } from './test-guidance';
@@ -37,6 +40,9 @@ export const TARGET_BAND_PAINTS: readonly {
   { className: 'oyl-target-band__band', token: 'ink', property: 'border-color' },
   { className: 'oyl-target-band__power', token: 'accentText', property: 'background-color' },
   { className: 'oyl-target-band__average', token: 'ink', property: 'border-color' },
+  // #3659: the shape beside the standing's word — a chevron the way to go,
+  // or a diamond in the band — drawn in borders only.
+  { className: 'oyl-target-band__way', token: 'ink', property: 'border-color' },
 ];
 
 export interface TargetBandProps {
@@ -96,28 +102,31 @@ function PaceDrawn({ workout, pace }: TargetBandProps & { readonly pace: PaceGui
       <p className="oyl-target-band__heading">
         <span className="oyl-target-band__reading">{words.line}</span>
       </p>
-      <div className="oyl-target-band__gauge" role="img" aria-label={`${words.line}.`}>
-        <span
-          className="oyl-target-band__band"
-          style={{
-            left: percent(place(pace.low)),
-            width: percent(place(pace.high) - place(pace.low)),
-          }}
-        />
-        {pace.averageSoFar === undefined ? null : (
+      {/* #3659: the figure carries the gauge's margins, as the block's band does. */}
+      <div className="oyl-target-band__figure">
+        <div className="oyl-target-band__gauge" role="img" aria-label={`${words.line}.`}>
           <span
-            className="oyl-target-band__average"
-            data-oyl-mark="average"
-            style={{ left: percent(place(pace.averageSoFar)) }}
+            className="oyl-target-band__band"
+            style={{
+              left: percent(place(pace.low)),
+              width: percent(place(pace.high) - place(pace.low)),
+            }}
           />
-        )}
-        {smoothed === undefined ? null : (
-          <span
-            className="oyl-target-band__power"
-            data-oyl-mark="power"
-            style={{ left: percent(place(smoothed)) }}
-          />
-        )}
+          {pace.averageSoFar === undefined ? null : (
+            <span
+              className="oyl-target-band__average"
+              data-oyl-mark="average"
+              style={{ left: percent(place(pace.averageSoFar)) }}
+            />
+          )}
+          {smoothed === undefined ? null : (
+            <span
+              className="oyl-target-band__power"
+              data-oyl-mark="power"
+              style={{ left: percent(place(smoothed)) }}
+            />
+          )}
+        </div>
       </div>
       <p className="oyl-target-band__cue">{words.under}</p>
     </div>
@@ -132,46 +141,90 @@ function Drawn({ workout, mode, pace }: TargetBandProps): JSX.Element | null {
   if (band === undefined) {
     return null;
   }
-  const words = targetBandWords(band);
-  return (
-    <div className="oyl-target-band" data-oyl-target-band={band.standing ?? 'none'}>
-      {/*
-        #3658: the range only. The target is the Now card's large reading
-        above, and the time left its other one, so neither is said again here.
-      */}
-      <p className="oyl-target-band__heading">
-        <span className="oyl-target-band__reading">{words.band}</span>
-      </p>
-      <div className="oyl-target-band__gauge" role="img" aria-label={words.name}>
-        <span
-          className="oyl-target-band__band"
-          style={{ left: percent(band.at.low), width: percent(band.at.high - band.at.low) }}
-        />
-        {band.at.average === undefined ? null : (
-          <span
-            className="oyl-target-band__average"
-            data-oyl-mark="average"
-            style={{ left: percent(band.at.average) }}
-          />
-        )}
-        {band.at.smoothed === undefined ? null : (
-          <span
-            className="oyl-target-band__power"
-            data-oyl-mark="power"
-            style={{ left: percent(band.at.smoothed) }}
-          />
+  return <BandDrawn band={band} />;
+}
+
+/** Which way the standing's shape points — #3659: up for more power, down for less. */
+const WAY = { under: 'up', over: 'down', in: 'hold' } as const;
+
+/**
+ * The block's band, drawn — #3659: memoised on the band's numbers
+ * (`target-band.ts` §`sameBand`), so the snapshot's several notifications a
+ * second re-render it only when the 3 s power, the average, the target or
+ * the time left has moved: about once a second.
+ */
+const BandDrawn = memo(
+  function BandDrawn({ band }: { readonly band: Band }): JSX.Element {
+    const words = targetBandWords(band);
+    return (
+      <div className="oyl-target-band" data-oyl-target-band={band.standing ?? 'none'}>
+        {/*
+          #3658: the range only. The target is the Now card's large reading
+          above, and the time left its other one, so neither is said again here.
+        */}
+        <p className="oyl-target-band__heading">
+          <span className="oyl-target-band__reading">{words.band}</span>
+        </p>
+        {/*
+          #3659: the bar and its scale are ONE image, named with every number,
+          so the scale's numbers (HTML, never SVG text) are hidden with it.
+        */}
+        <div className="oyl-target-band__figure" role="img" aria-label={words.name}>
+          <div className="oyl-target-band__gauge">
+            <span
+              className="oyl-target-band__band"
+              style={{ left: percent(band.at.low), width: percent(band.at.high - band.at.low) }}
+            />
+            {band.at.average === undefined ? null : (
+              <span
+                className="oyl-target-band__average"
+                data-oyl-mark="average"
+                style={{ left: percent(band.at.average) }}
+              />
+            )}
+            {band.at.smoothed === undefined ? null : (
+              <span
+                className="oyl-target-band__power"
+                data-oyl-mark="power"
+                data-oyl-beyond={band.beyond}
+                style={{ left: percent(band.at.smoothed) }}
+              />
+            )}
+          </div>
+          <div className="oyl-target-band__scale" aria-hidden="true">
+            {targetBandLabels(band).map((label, index) => (
+              <span
+                key={index}
+                className="oyl-target-band__label"
+                data-oyl-label={label.kind}
+                style={label.kind === 'end' ? undefined : { left: percent(label.at) }}
+              >
+                {label.watts}
+              </span>
+            ))}
+          </div>
+        </div>
+        <p className="oyl-target-band__standing">
+          <span className="oyl-target-band__reading oyl-target-band__word">
+            {band.standing === undefined ? null : (
+              <span
+                className="oyl-target-band__way"
+                data-oyl-way={WAY[band.standing]}
+                aria-hidden="true"
+              />
+            )}
+            {words.standing}
+          </span>
+          {words.readings === '' ? null : <span>{words.readings}</span>}
+        </p>
+        <p className="oyl-target-band__cue">{ERG_CUE}</p>
+        {words.cadence === undefined ? null : (
+          <StatusMessage tone="warning" label={LOW_CADENCE_LABEL}>
+            {words.cadence}
+          </StatusMessage>
         )}
       </div>
-      <p className="oyl-target-band__standing">
-        <span className="oyl-target-band__reading">{words.standing}</span>
-        {words.readings === '' ? null : <span>{words.readings}</span>}
-      </p>
-      <p className="oyl-target-band__cue">{ERG_CUE}</p>
-      {words.cadence === undefined ? null : (
-        <StatusMessage tone="warning" label={LOW_CADENCE_LABEL}>
-          {words.cadence}
-        </StatusMessage>
-      )}
-    </div>
-  );
-}
+    );
+  },
+  (before, after) => sameBand(before.band, after.band),
+);

@@ -524,6 +524,14 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
   },
 };
 
+/**
+ * `rideview.html?workout=…&power=N` — #3659: the rider's last three seconds
+ * at N W, so the target gauge can be drawn under, in, over and past either
+ * end of its bar from one fixture. Absent, the fixture's own power.
+ */
+const POWER_PARAMETER = new URLSearchParams(window.location.search).get('power');
+const POWER_NOW = POWER_PARAMETER === null ? undefined : Number(POWER_PARAMETER);
+
 function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workout']> {
   const timeline = expandWorkout({ name: fixture.name, blocks: fixture.blocks });
   const from = Math.max(1, fixture.elapsedSeconds - 299);
@@ -545,6 +553,12 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
       // A hold that is running asked for exactly what the trainer confirmed.
       asked: range === undefined ? undefined : target,
     });
+  }
+  if (POWER_NOW !== undefined && Number.isFinite(POWER_NOW)) {
+    for (const index of [trace.length - 3, trace.length - 2, trace.length - 1]) {
+      const sample = trace[index];
+      if (sample !== undefined) trace[index] = { ...sample, power: POWER_NOW };
+    }
   }
   const last = trace.at(-1);
   return {
