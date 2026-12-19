@@ -448,13 +448,13 @@ describe('building a workout', () => {
 describe('deleting a workout asks first', () => {
   it('names the workout in the confirmation', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.body.textContent).toContain('Delete “Sweet spot”?');
   });
 
   it('puts the safe answer first, filled and focused, and the delete as danger (#1002)', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
     const keep = buttonSaying(document.body, 'Keep it') as HTMLElement;
     const remove = buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement;
@@ -466,7 +466,7 @@ describe('deleting a workout asks first', () => {
   it('keeps it when the rider says so', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Keep it') as HTMLElement);
     await settle();
     expect(stub.rows()).toHaveLength(1);
@@ -475,7 +475,7 @@ describe('deleting a workout asks first', () => {
   it('deletes it on the second press, and the row goes', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     expect(stub.rows()).toEqual([]);
@@ -539,7 +539,7 @@ describe('#1043 — the block chart', () => {
     ).toBeTruthy();
   });
 
-  it('draws a saved workout below its own controls, hidden from assistive technology', async () => {
+  it('draws a saved workout above its blocks table and its actions, hidden from assistive technology — #3666', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
     // The chosen workout's own chart, in the detail: since the owner's ruling
     // of 2026-11-04 on #2125 its card in the list draws the same chart too.
@@ -547,17 +547,123 @@ describe('#1043 — the block chart', () => {
     if (detail === null) throw new Error('no chosen workout in the detail');
     const drawn = chart(detail);
     expect(drawn).not.toBeNull();
-    expect(drawn?.getAttribute('aria-hidden')).toBe('true');
+    expect(drawn?.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(drawn?.textContent).toBe('');
     expect(bandsDrawn(detail)).toEqual(['oyl-block-chart__band-endurance']);
     // The words it repeats are on the page beside it.
     expect(view.container.textContent).toContain('10 min at 60%');
-    const remove = buttonSaying(view.container, 'Delete Sweet spot');
-    expect(remove).toBeDefined();
-    expect(
-      (remove as HTMLElement).compareDocumentPosition(drawn as Element) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // #3666's order: facts, profile, zone key, blocks table, then the actions.
+    const order = [
+      detail.querySelector('dl'),
+      detail.querySelector('[data-oyl-profile-chart]'),
+      detail.querySelector('[data-oyl-zone-key]'),
+      detail.querySelector('[role="region"] table'),
+      buttonSaying(detail, 'Delete'),
+    ];
+    expect(order.every((element) => element !== null && element !== undefined)).toBe(true);
+    for (let index = 0; index + 1 < order.length; index += 1) {
+      expect(
+        (order[index] as Element).compareDocumentPosition(order[index + 1] as Element) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        `element ${String(index)} comes before element ${String(index + 1)}`,
+      ).toBeTruthy();
+    }
+  });
+});
+
+describe('#3666 — a saved workout’s blocks as a table', () => {
+  const INTERVALS: WorkoutBlock = {
+    kind: 'intervals',
+    repeats: 5,
+    hardSeconds: seconds(120),
+    hardTarget: thresholdShare(1.05),
+    easySeconds: seconds(120),
+    easyTarget: thresholdShare(0.55),
+  };
+  const BLOCKS: readonly WorkoutBlock[] = [
+    { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6), label: 'Warm-up' },
+    INTERVALS,
+    { kind: 'ramp', seconds: seconds(300), from: thresholdShare(0.9), to: thresholdShare(0.5) },
+    { kind: 'free-ride', seconds: seconds(120) },
+  ];
+
+  async function table(): Promise<HTMLTableElement> {
+    const view = await render(
+      workoutStub(ATHLETE, [workout({ workout: { name: 'Sweet spot', blocks: BLOCKS } })]),
+      undefined,
+      'workout-1',
+    );
+    const found = view.container.querySelector<HTMLTableElement>('.oyl-selected table');
+    if (found === null) throw new Error('no blocks table');
+    return found;
+  }
+
+  const cells = (row: Element): string[] =>
+    [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? '');
+
+  it('has one row per block as written, in order — an intervals block is one row', async () => {
+    const rows = [...(await table()).querySelectorAll('tbody tr')].map(cells);
+    expect(rows).toEqual([
+      ['1', 'Steady: Warm-up', '10 min', '60% of threshold', '2 Endurance'],
+      [
+        '2',
+        'Intervals',
+        '20 min',
+        '5 × 2 min at 105%, 2 min at 55%',
+        '4 Threshold, then 1 Recovery',
+      ],
+      ['3', 'Ramp', '5 min', '90% to 50% of threshold', '3 Tempo to 1 Recovery'],
+      ['4', 'Free ride', '2 min', 'None: the trainer is released', 'None'],
+    ]);
+  });
+
+  it('is captioned, has column headers, and sits in a named, focusable scroll region', async () => {
+    const found = await table();
+    expect(found.caption?.textContent).toBe('Blocks, in order');
+    expect([...found.querySelectorAll('thead th')].map((th) => th.getAttribute('scope'))).toEqual([
+      'col',
+      'col',
+      'col',
+      'col',
+      'col',
+    ]);
+    const region = found.parentElement;
+    expect(region?.getAttribute('role')).toBe('region');
+    expect(region?.getAttribute('aria-labelledby')).toBe(found.caption?.id);
+    expect(region?.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('keeps the shape sentence on the route, as the summary ahead of the table', async () => {
+    const found = await table();
+    const summary = found.closest('.oyl-selected')?.querySelector('.oyl-blocks-summary');
+    expect(summary?.textContent).toBe(
+      'Shape10 min at 60%, 5 × 2 min at 105%, 2 min at 55%, 5 min ramping 90% to 50%, 2 min free riding',
+    );
+  });
+});
+
+describe('#3666 — Export and Delete, short and on one row', () => {
+  it('says one word each, and keeps the workout’s name in the accessible name after it', async () => {
+    const saved: DownloadableFile[] = [];
+    const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), saved);
+    const row = view.container.querySelector('.oyl-workout-actions');
+    const buttons = queryAll<HTMLButtonElement>(row ?? view.container, 'button');
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Export: Sweet spot',
+      'Delete: Sweet spot',
+    ]);
+    for (const [button, word] of [
+      [buttons[0], 'Export'],
+      [buttons[1], 'Delete'],
+    ] as const) {
+      const hidden = button?.querySelector('.oyl-visually-hidden');
+      expect(hidden?.textContent).toBe(': Sweet spot');
+      // The visible label starts the name (SC 2.5.3): only the hidden part follows it.
+      expect(button?.textContent?.startsWith(word)).toBe(true);
+      expect(button?.firstChild?.textContent).toBe(word);
+    }
+    // Delete last, and both in the one row after the table.
+    expect(buttons[1]?.className).toContain('oyl-workout-actions__delete');
   });
 });
 
@@ -577,7 +683,7 @@ describe('a workout can leave as a file and come back — #202, ADR 0017', () =>
   it('hands the browser a file named after the workout', async () => {
     const saved: DownloadableFile[] = [];
     const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), saved);
-    const button = buttonSaying(view.container, 'Export Sweet spot');
+    const button = buttonSaying(view.container, 'Export: Sweet spot');
     expect(button).toBeDefined();
     await activateWithKeyboard(button!);
     expect(saved).toHaveLength(1);
@@ -588,8 +694,8 @@ describe('a workout can leave as a file and come back — #202, ADR 0017', () =>
     // Offered and inert is worse than absent: a rider presses it, nothing
     // happens, and there is nothing on the screen that says why.
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    expect(buttonSaying(view.container, 'Export Sweet spot')).toBeUndefined();
-    expect(buttonSaying(view.container, 'Delete Sweet spot')).toBeDefined();
+    expect(buttonSaying(view.container, 'Export: Sweet spot')).toBeUndefined();
+    expect(buttonSaying(view.container, 'Delete: Sweet spot')).toBeDefined();
   });
 
   it('asks for a file rather than doing nothing when none was chosen', async () => {
@@ -797,8 +903,8 @@ describe('#670 — a selected workout', () => {
       files.push(file);
     };
     const view = await renderWithSave(stub, files);
-    await activateWithKeyboard(buttonSaying(view.container, 'Export Sweet spot') as HTMLElement);
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Export: Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.body.textContent).toContain('Delete “Sweet spot”?');
     expect(view.container.textContent).toContain('Sweet spot.oylworkout.json is ready');
 
@@ -873,7 +979,7 @@ describe('#670 — a selected workout', () => {
     globalThis.location.hash = '#/workouts/selected/workout-1';
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     expect(globalThis.location.hash).toBe('#/workouts');
@@ -894,7 +1000,7 @@ describe('each message is said once, in one live region', () => {
   it('after a delete', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);

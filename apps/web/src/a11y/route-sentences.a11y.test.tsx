@@ -391,6 +391,14 @@
  * this app" line and its path. The cows and sheep in `field_life.glb` are
  * now modelled by this repository's pipeline, and the screen credits only
  * files of somebody else's. Nothing is reworded or added.
+ *
+ * ⚠️ **Re-recorded by #3666**, on the selected workout's walk only. Two lines
+ * change and none is lost: *Export* and *Delete* say one word each, with the
+ * workout's name kept after it in their accessible names, so the reader
+ * collects "Export: …" and "Delete: …" where it collected "Export …" and
+ * "Delete …". "Shape" and its sentence still render, as the blocks table's
+ * summary. Added: the Blocks fact, the profile's scale and minutes, and the
+ * blocks table's caption, headers and cells.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

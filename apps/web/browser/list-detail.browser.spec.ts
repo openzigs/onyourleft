@@ -3139,3 +3139,97 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
     });
   }
 });
+
+/**
+ * #3666 — a saved workout's detail, measured: the profile first and large,
+ * and *Export* and *Delete* short, on one row.
+ *
+ * - **At 1280×800 the profile is at least 160 px tall** (96 before) and its
+ *   top is in the top half of the screen, above y = 400.
+ * - **Both actions on one row, each under 200 px wide** (about 555 px each
+ *   before, when their labels repeated the workout's long name).
+ * - **At 390×844 and at twice the text size** nothing scrolls sideways, the
+ *   profile keeps at least 120 px, and no two of its labels overlap.
+ */
+async function workoutDetail(page: Page) {
+  return page.evaluate(() => {
+    const detail = document.querySelector('main .oyl-selected');
+    const plot = detail?.querySelector<HTMLElement>('.oyl-profile-chart__plot');
+    const buttons = [
+      ...(detail?.querySelectorAll<HTMLElement>('.oyl-workout-actions button') ?? []),
+    ].map((button) => {
+      const box = button.getBoundingClientRect();
+      return { text: button.textContent ?? '', top: box.top, width: box.width, height: box.height };
+    });
+    const boxes = (selector: string) =>
+      [...(detail?.querySelectorAll<HTMLElement>(selector) ?? [])].map((label) => {
+        const box = label.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      });
+    const overlapping = (list: ReturnType<typeof boxes>): number =>
+      list.filter((a, index) =>
+        list
+          .slice(index + 1)
+          .some(
+            (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+          ),
+      ).length;
+    const box = plot?.getBoundingClientRect();
+    return {
+      plotTop: box?.top ?? Number.NaN,
+      plotHeight: box?.height ?? Number.NaN,
+      buttons,
+      overlaps:
+        overlapping(boxes('.oyl-profile-chart__scale > .oyl-profile-chart__label')) +
+        overlapping(boxes('.oyl-profile-chart__axis > .oyl-profile-chart__label')),
+      labels: detail?.querySelectorAll('.oyl-profile-chart__label').length ?? 0,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+test.describe('#3666 — a saved workout’s detail', () => {
+  const workouts = routeById('workouts');
+
+  test('at 1280×800 the profile is at least 160 px tall in the top half, and the actions are short, on one row', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+    const read = await workoutDetail(page);
+    console.log(
+      `[#3666] 1280×800: profile ${read.plotHeight.toFixed(0)} px tall (96 before) at y ` +
+        `${read.plotTop.toFixed(0)}; actions ${read.buttons
+          .map(({ width }) => `${width.toFixed(0)} px`)
+          .join(' and ')} wide (about 555 px each before)`,
+    );
+    expect(read.plotHeight).toBeGreaterThanOrEqual(160);
+    expect(read.plotTop).toBeLessThan(400);
+    expect(read.buttons.map(({ text }) => text.split(':')[0])).toEqual(['Export', 'Delete']);
+    expect(
+      Math.abs((read.buttons[0]?.top ?? 0) - (read.buttons[1]?.top ?? Number.NaN)),
+    ).toBeLessThanOrEqual(1);
+    for (const { width, height } of read.buttons) {
+      expect(width).toBeLessThan(200);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  for (const [name, large] of [
+    ['390×844', false],
+    ['390×844, text 200 %', true],
+  ] as const) {
+    test(`at ${name} nothing scrolls sideways and no profile label overlaps another`, async ({
+      page,
+    }) => {
+      await open(page, PHONE);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+      const read = await workoutDetail(page);
+      expect(read.labels).toBeGreaterThan(3);
+      expect(read.overflow).toBeLessThanOrEqual(0);
+      expect(read.overlaps).toBe(0);
+      expect(read.plotHeight).toBeGreaterThanOrEqual(120);
+    });
+  }
+});
