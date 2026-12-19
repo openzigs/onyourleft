@@ -449,13 +449,15 @@ export interface RouteEdit {
  * @param stored what a **fresh** read returned, not what the form was opened
  * with. Handing this the editor's own copy would compare a value with itself
  * and the guard would never fire.
+ * @param trimKey this device's trim key (#4449), needed only when there is a zone.
  */
-export function editRoute(
+export async function editRoute(
   stored: RouteRecord,
   edit: RouteEdit,
   now: UnixSeconds,
   zones: readonly PrivacyZoneRecord[] = [],
-): SaveOutcome {
+  trimKey?: CryptoKey,
+): Promise<SaveOutcome> {
   const nameFault = checkName(edit.name);
   if (nameFault !== undefined) return { status: 'refused', refusal: nameFault };
 
@@ -471,7 +473,7 @@ export function editRoute(
     // Checked at the moment of *widening*, not on every save: a route that is
     // already shared and is being renamed does not need the question asked
     // again, and asking it would train a rider to click past it.
-    const share = routeShare(stored, zones);
+    const share = await routeShare(stored, zones, trimKey);
     const fault = share.faults[0];
     if (fault !== undefined) {
       return refuse('cannot-be-shared', ROUTE_SHARE_FAULT_TEXT[fault]);

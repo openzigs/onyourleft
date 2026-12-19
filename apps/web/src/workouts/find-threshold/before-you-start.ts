@@ -50,9 +50,15 @@ function blockSeconds(block: TemplateBlock): number {
     : block.seconds;
 }
 
-/** How much of one block is at or above threshold, in seconds. */
+/**
+ * How much of one warm-up block is at or above threshold, in seconds. A free
+ * ride in a test's warm-up is ridden hard: the 20-minute test's five hard
+ * minutes (#3686), at the rider's own effort with no target.
+ */
 function hardSeconds(block: TemplateBlock): number {
   switch (block.kind) {
+    case 'free-ride':
+      return block.seconds;
     case 'steady':
       return block.target >= 1 ? block.seconds : 0;
     case 'intervals':

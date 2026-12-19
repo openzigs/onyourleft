@@ -2284,6 +2284,35 @@ export function drawnCrankAngle(
   return wrapped(turned + share * difference);
 }
 
+/**
+ * The crank angle to DRAW under a rider getting back on after a Delivery
+ * crash — #3022: `crankAngle` ({@link drawnCrankAngle}'s, for the lean the
+ * bicycle is drawn at) turned `held` of the way to parked for a fall to
+ * `side` — the outside pedal down, as a bicycle lying on that side has it —
+ * the shorter way round. `held` is `delivery/crash-look.ts` §`crashHeldShare`
+ * less the roll's own share: 1 while the rider lifts the bicycle and swings a
+ * leg over, eased to 0 as the body is eased back onto the ride's.
+ *
+ * ⚠️ **It is a turn by the share, not {@link drawnCrankAngle} at a lean made
+ * from the share** (the review of PR #4566). That function parks above a
+ * lean and swings in a narrow band below it, which is right for a bicycle
+ * that is really leaning; handed a made-up lean that eased from 75° to
+ * nought in a fifth of a second, the band went by between two frames and the
+ * cranks, and the legs on them, jumped up to half a turn in one.
+ */
+export function heldCrankAngle(
+  crankAngle: number | undefined,
+  side: 1 | -1,
+  held: number,
+): number | undefined {
+  if (!(held > 0)) return crankAngle;
+  const parked = side > 0 ? Math.PI : 0;
+  if (held >= 1) return parked;
+  const turned = crankAngle ?? RESTING_CRANK_ANGLE;
+  const difference = wrapped(parked - turned + Math.PI) - Math.PI;
+  return wrapped(turned + held * difference);
+}
+
 // ---------------------------------------------------------------------------
 // #625 — a rider who moves like a rider
 // ---------------------------------------------------------------------------

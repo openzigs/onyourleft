@@ -492,6 +492,7 @@ import {
   HORIZON_RADIUS_METRES,
   HORIZON_SEGMENTS,
   TERRAIN_BANDS,
+  horizonTop,
   terrainMeshIsCurrent,
   type HorizonRelief,
   type TerrainMesh,
@@ -544,6 +545,8 @@ import {
   REALISTIC_RIDER_CRASH_CLIP,
   REALISTIC_WORDMARK,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
   REALISTIC_DOWNTOWN_KIT,
@@ -744,6 +747,7 @@ import {
   MAPPED_BUILDING_TRIANGLES,
   MAPPED_KIT_NEAR_MAX,
   MAPPED_KIT_STRIDE_METRES,
+  COURSE_DRESSING_TRIANGLES,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
@@ -765,7 +769,14 @@ import {
   TINT_CODEC_ZERO,
   type TintBound,
 } from './instance-tint';
-import { GROWN_SPECIES, growTree, type GrownMesh, type GrownSpecies } from './grown-trees';
+import {
+  GROWN_SPECIES,
+  growTree,
+  type GrownLevel,
+  type GrownMesh,
+  type GrownSpecies,
+} from './grown-trees';
+import { GROWN_BARK_NAMES, GROWN_WEAR, leafCellTransform, type GrownBark } from './grown-maps';
 import {
   drawnScale,
   fenceFoldOf,
@@ -945,9 +956,11 @@ import {
   WREATH_GREEN,
   type DecorationItem,
   type DecorationKind,
+  type DecorationPart,
   type DecorationShape,
   type ItemTable,
 } from './decorations';
+import { dressingParts, type DressingPiece } from './course-dressing';
 
 /*
  * ⚠️ **The camera's four numbers lived here until #424 and do not any more** —
@@ -6391,6 +6404,8 @@ export class HorizonRing {
   readonly #positions = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #colours = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #haze = new Color();
+  /** #4065: one segment's ridge, its haze leaned toward the horizon by its sea. */
+  readonly #ridge = new Color();
   readonly #horizon = new Color();
   /** #622: one segment's foot, while its colours are written. */
   readonly #footColour = new Color();
@@ -6538,7 +6553,8 @@ export class HorizonRing {
         const angle = (segment / HORIZON_SEGMENTS) * Math.PI * 2;
         const x = Math.cos(angle) * HORIZON_RADIUS_METRES;
         const z = Math.sin(angle) * HORIZON_RADIUS_METRES;
-        const top = (relief.tops[segment % HORIZON_SEGMENTS] as number) + lift;
+        // #4065: lowered to the sea where the map's open water runs on.
+        const top = horizonTop(relief, segment, lift, crestFloor);
         const heights = [relief.base, relief.foot, top];
         for (let row = 0; row < 3; row += 1) {
           const at = (segment * 3 + row) * 3;
@@ -6553,8 +6569,12 @@ export class HorizonRing {
     if (air === undefined) {
       this.#haze.setHex(ground).lerp(this.#horizon, hazeShare);
       for (let segment = 0; segment <= HORIZON_SEGMENTS; segment += 1) {
+        // #4065: a sea's ridge is the horizon's colour, not a hill's.
+        this.#ridge
+          .copy(this.#haze)
+          .lerp(this.#horizon, relief.sea[segment % HORIZON_SEGMENTS] as number);
         for (let row = 0; row < 3; row += 1) {
-          const colour = row === 2 ? this.#haze : this.#horizon;
+          const colour = row === 2 ? this.#ridge : this.#horizon;
           const at = (segment * 3 + row) * 3;
           this.#colours[at] = colour.r;
           this.#colours[at + 1] = colour.g;
@@ -6575,6 +6595,8 @@ export class HorizonRing {
           this.#foots[foot + 2] as number,
         );
         this.#haze.setHex(ground).lerp(this.#footColour, hazeShare);
+        // #4065: a sea's ridge is the fog's colour in its direction, not a hill's.
+        this.#haze.lerp(this.#footColour, relief.sea[segment % HORIZON_SEGMENTS] as number);
         for (let row = 0; row < 3; row += 1) {
           const colour = row === 2 ? this.#haze : this.#footColour;
           const at = (segment * 3 + row) * 3;
@@ -8905,6 +8927,25 @@ async function loadEveryRealisticFile(
     const wordmark = texture(() => loaders.texture(realisticUrl(REALISTIC_WORDMARK)));
     // #3279: the road signs' atlas, loaded and settled with everything else.
     const signAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_SIGN_ATLAS)));
+    // #3322: the grown species' own leaf atlas and barks — only the ones a
+    // species of THIS set's trees wears. A spruce is hosted by a generated
+    // fir, so a load of the scanned firs fetches no spruce bark.
+    const grownPair = (files: { readonly colour: string; readonly normal: string }) => ({
+      colour: texture(() => loaders.texture(realisticUrl(files.colour))),
+      normal: texture(() => loaders.texture(realisticUrl(files.normal))),
+    });
+    const grownHosts = new Set(
+      REALISTIC_VEGETATION_KINDS.flatMap((kind) =>
+        realisticVegetation(realisticTrees)[kind].map((each) => each.name),
+      ),
+    );
+    const grownWorn = GROWN_SPECIES.filter((species) => grownHosts.has(species.host)).map(
+      (species) => GROWN_WEAR[species.id],
+    );
+    const grownLeaves = grownWorn.length === 0 ? undefined : grownPair(REALISTIC_GROWN_LEAVES);
+    const grownBarks = GROWN_BARK_NAMES.filter((bark) =>
+      grownWorn.some((wear) => wear?.bark === bark),
+    ).map((bark) => ({ bark, ...grownPair(REALISTIC_GROWN_BARK[bark]) }));
     // #623: the rider's three maps, loaded and settled with everything else.
     const riderMaps = REALISTIC_RIDER_MAP_NAMES.map((map) => ({
       map,
@@ -9012,6 +9053,9 @@ async function loadEveryRealisticFile(
       rider,
       wordmark,
       signAtlas,
+      grownLeaves?.colour,
+      grownLeaves?.normal,
+      ...grownBarks.flatMap((each) => [each.colour, each.normal]),
       ...riderMaps.map((each) => each.texture),
       ...bicycleMaps.map((each) => each.texture),
       ...houseScenes,
@@ -9065,10 +9109,25 @@ async function loadEveryRealisticFile(
     }
     // #3252: the species grown in code, each dressed as the committed tree
     // that hosts it and added to its kind's shapes, after the committed ones.
-    // None where the trees are the scans, which host nothing.
-    for (const species of GROWN_SPECIES) {
+    // None where the trees are the scans, which host nothing. #3322: each in
+    // its own leaves, and each tree in its own bark.
+    const grownBark = new Map<GrownBark, GrownMapPair>();
+    for (const each of grownBarks) {
+      grownBark.set(each.bark, grownMapsOf(await each.colour, await each.normal, true));
+    }
+    const grownMaps: GrownMaps | undefined =
+      grownLeaves === undefined
+        ? undefined
+        : {
+            leaves: grownMapsOf(await grownLeaves.colour, await grownLeaves.normal, false),
+            bark: grownBark,
+          };
+    for (const species of grownMaps === undefined ? [] : GROWN_SPECIES) {
       const host = hosts.get(species.host);
-      const grown = host === undefined ? undefined : grownShapeOf(species, host);
+      const grown =
+        host === undefined || grownMaps === undefined
+          ? undefined
+          : grownShapeOf(species, host, grownMaps);
       if (grown === undefined) continue;
       loaded.shapes.push(grown);
       const shape = realisticMaterialsMerged ? mergeShapeMaterials(grown, species.id) : grown;
@@ -9868,24 +9927,61 @@ export function prepareRealisticShape(
  */
 export const GROWN_HOST_MATERIALS = { bark: 'bark', leaves: 'leaves' } as const;
 
-/** A grown level's wood or leaves as a geometry: its arrays, as they are. */
-function grownGeometry(mesh: GrownMesh): BufferGeometry {
+/**
+ * A grown level's wood or leaves as a geometry: its arrays, as they are, read
+ * at `uvs` — its own, unless {@link grownShapeOf} hands it others (#3322).
+ */
+function grownGeometry(mesh: GrownMesh, uvs: Float32Array = mesh.uvs): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new BufferAttribute(mesh.normals, 3));
-  geometry.setAttribute('uv', new BufferAttribute(mesh.uvs, 2));
+  geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new BufferAttribute(mesh.colours, 3));
   geometry.setIndex(new BufferAttribute(mesh.indices, 1));
   return geometry;
 }
 
-/** A material of this file's own that reads the maps `host` reads, cut where it is cut. */
-function materialWearing(host: MeshStandardMaterial): MeshStandardMaterial {
+/** One of the grown species' maps and its normal map — #3322. */
+export interface GrownMapPair {
+  readonly colour: Texture;
+  readonly normal: Texture;
+}
+
+/**
+ * The maps the species grown in code wear of their own — #3322, `grown-maps.ts`:
+ * the one leaf atlas, and a bark for each grown tree.
+ */
+export interface GrownMaps {
+  readonly leaves: GrownMapPair;
+  /** A bark for each grown tree the load's trees host; a tree with none here wears its host's. */
+  readonly bark: ReadonlyMap<GrownBark, GrownMapPair>;
+}
+
+/**
+ * A loaded pair of the grown species' maps, set to be read as it was drawn:
+ * a bark tile repeats round a stem and along it; the leaf atlas is read by
+ * cell and never repeated. Trilinear, as every map of the world is.
+ */
+function grownMapsOf(colour: Texture, normal: Texture, repeats: boolean): GrownMapPair {
+  for (const map of [colour, normal]) {
+    map.wrapS = repeats ? RepeatWrapping : ClampToEdgeWrapping;
+    map.wrapT = repeats ? RepeatWrapping : ClampToEdgeWrapping;
+    map.minFilter = LinearMipmapLinearFilter;
+  }
+  colour.colorSpace = SRGBColorSpace;
+  return { colour, normal };
+}
+
+/**
+ * A material of this file's own that reads the maps `host` reads, cut where
+ * it is cut — or, since #3322, reads `own` in their place.
+ */
+function materialWearing(host: MeshStandardMaterial, own?: GrownMapPair): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
       color: host.color.clone(),
-      map: host.map,
-      normalMap: host.normalMap,
+      map: own?.colour ?? host.map,
+      normalMap: own?.normal ?? host.normalMap,
       normalScale: host.normalScale.clone(),
       // A grown level always carries its crown's shade. @see grown-trees.ts
       vertexColors: true,
@@ -9904,22 +10000,29 @@ function materialWearing(host: MeshStandardMaterial): MeshStandardMaterial {
 
 /**
  * A tree or a bush grown in code, as a shape to instance — #3252,
- * `grown-trees.ts`: {@link growTree}'s wood and leaf cards, dressed in the
- * bark and the leaf card of `host`, a committed generated tree as
- * {@link prepareRealisticShape} and {@link prepareMiddleLevel} left it and
- * BEFORE {@link mergeShapeMaterials} merged it. Its materials are its own,
- * over the host's own maps, so it adds no texture and no image; a tree's
- * middle level is grown from the same skeleton, and its far band is the
- * host's impostor ({@link RealisticShape.far}).
+ * `grown-trees.ts`: {@link growTree}'s wood and leaf cards, dressed after
+ * `host`, a committed generated tree as {@link prepareRealisticShape} and
+ * {@link prepareMiddleLevel} left it and BEFORE {@link mergeShapeMaterials}
+ * merged it. Its materials are its own; a tree's middle level is grown from
+ * the same skeleton, and its far band is the host's impostor
+ * ({@link RealisticShape.far}).
+ *
+ * Since #3322 it wears `maps`: its own sprig, a cell of the one leaf atlas
+ * that its cards' coordinates name ({@link grownGeometry}), and — a tree —
+ * its own bark (`grown-maps.ts` §`GROWN_WEAR`). A bush keeps
+ * the host's bark. Still two materials, so still one draw call a level once
+ * merged.
  *
  * `undefined` when `host` is not such a tree — a scan, or a test's fixture
- * with other materials — and then the species is not drawn and
+ * with other materials — or `grown-maps.ts` §`GROWN_WEAR` names no leaves for
+ * the species, and then the species is not drawn and
  * `scenery-plan.ts` §`slotTable` leaves every setting that names it to the
  * shapes there are.
  */
 export function grownShapeOf(
   species: GrownSpecies,
   host: RealisticShape,
+  maps: GrownMaps,
 ): RealisticShape | undefined {
   const wears = (name: string): MeshStandardMaterial | undefined =>
     host.parts.find((part) => part.material.name === name)?.material;
@@ -9929,10 +10032,28 @@ export function grownShapeOf(
   if (bark.map === null || bark.normalMap === null) return undefined;
   if (leaves.map === null || leaves.normalMap === null) return undefined;
   const grown = growTree(species);
-  const materials = { bark: materialWearing(bark), leaves: materialWearing(leaves) };
-  const partsOf = (level: { readonly bark: GrownMesh; readonly leaves: GrownMesh }) => [
-    { geometry: grownGeometry(level.bark), material: materials.bark },
-    { geometry: grownGeometry(level.leaves), material: materials.leaves },
+  const wear = GROWN_WEAR[species.id];
+  if (wear === undefined) return undefined;
+  // #3322: a species' leaf cards are taken into its own cell of the leaf
+  // atlas — in the coordinates and not in a texture's transform, so six
+  // species read ONE texture over one image.
+  const cell = leafCellTransform(wear.leaf);
+  const inCell = (uvs: Float32Array): Float32Array =>
+    uvs.map(
+      (value, at) => (cell.offset[at % 2] as number) + value * (cell.repeat[at % 2] as number),
+    );
+  const ownBark = wear.bark === undefined ? undefined : maps.bark.get(wear.bark);
+  const materials = {
+    bark: materialWearing(bark, ownBark),
+    leaves: materialWearing(leaves, maps.leaves),
+  };
+  const partsOf = (level: GrownLevel) => [
+    {
+      // Its own bark is a tile that must not stretch; its host's is read as it was.
+      geometry: grownGeometry(level.bark, ownBark === undefined ? level.bark.uvs : level.barkTiled),
+      material: materials.bark,
+    },
+    { geometry: grownGeometry(level.leaves, inCell(level.leaves.uvs)), material: materials.leaves },
   ];
   const tree = species.kind !== 'shrub';
   const far =
@@ -14498,6 +14619,20 @@ export function decorationKindTriangles(kind: DecorationKind): number {
 /** Reused by {@link decorationGeometry}, so a rebuild allocates no colour. */
 const DECORATION_SCRATCH = new Color();
 
+/** One thing the decoration belt draws: its parts, turned by `yaw` and stood at `(x, base, z)`. */
+interface DecorationPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly base: number;
+  readonly parts: readonly DecorationPart[];
+}
+
+/** The triangles a list of parts is. */
+function partsTriangles(parts: readonly DecorationPart[]): number {
+  return parts.reduce((sum, part) => sum + decorationShapeTriangles(part.shape), 0);
+}
+
 /**
  * Every item as one geometry — #1624: each item's boxes, turned by its
  * anchor's yaw and stood on its anchor, coloured by vertex, with the glow in
@@ -14506,15 +14641,22 @@ const DECORATION_SCRATCH = new Color();
  * `realistic-budget.ts` §`REALISTIC_DECORATION_TRIANGLES`: whole items only.
  * `counted`, where given, is cleared and left holding how many items of each
  * kind were kept — #1627.
+ *
+ * #2389: and after them the course dressing's pieces (`course-dressing.ts`
+ * §`dressingParts`), whole pieces only and in order, under their own
+ * share, `realistic-budget.ts` §`COURSE_DRESSING_TRIANGLES`, and never past
+ * the belt's whole {@link REALISTIC_DECORATION_TRIANGLES}. `counted` holds how many pieces
+ * were kept under {@link DRESSING_COUNTED}.
  */
 export function decorationGeometry(
   items: readonly DecorationItem[],
   kinds: readonly DecorationKind[],
   counted?: Map<string, number>,
+  dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
 ): BufferGeometry {
   counted?.clear();
   const byName = new Map(kinds.map((kind) => [kind.item, kind]));
-  const drawn: { readonly item: DecorationItem; readonly kind: DecorationKind }[] = [];
+  const drawn: DecorationPlacement[] = [];
   let triangles = 0;
   for (const item of items) {
     const kind = byName.get(item.item);
@@ -14522,22 +14664,40 @@ export function decorationGeometry(
     const adds = decorationKindTriangles(kind);
     if (triangles + adds > REALISTIC_DECORATION_TRIANGLES) continue;
     triangles += adds;
-    drawn.push({ item, kind });
+    // #1625: on its step's top where it stands on one, else on its anchor.
+    drawn.push({
+      x: item.anchor.x,
+      z: item.anchor.z,
+      yaw: item.anchor.yaw,
+      base: item.base,
+      parts: kind.parts,
+    });
     counted?.set(kind.item, (counted.get(kind.item) ?? 0) + 1);
   }
-  const vertices = triangles * 3;
+  let dressed = 0;
+  for (const piece of dressing) {
+    const parts = dressingParts(piece);
+    const adds = partsTriangles(parts);
+    if (
+      dressed + adds > COURSE_DRESSING_TRIANGLES ||
+      triangles + dressed + adds > REALISTIC_DECORATION_TRIANGLES
+    ) {
+      continue;
+    }
+    dressed += adds;
+    drawn.push({ x: piece.x, z: piece.z, yaw: piece.rotation, base: piece.y, parts });
+    counted?.set(DRESSING_COUNTED, (counted.get(DRESSING_COUNTED) ?? 0) + 1);
+  }
+  const vertices = (triangles + dressed) * 3;
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
   const colours = new Float32Array(vertices * 3);
   const glow = new Float32Array(vertices);
   let at = 0;
-  for (const { item, kind } of drawn) {
-    const { x, z, yaw } = item.anchor;
-    // #1625: on its step's top where it stands on one, else on its anchor.
-    const y = item.base;
+  for (const { x, z, yaw, base: y, parts } of drawn) {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
-    for (const part of kind.parts) {
+    for (const part of parts) {
       const box = DECORATION_TEMPLATES[part.shape ?? 'box'];
       DECORATION_SCRATCH.set(part.colour);
       const [width, height, depth] = part.size;
@@ -14587,6 +14747,15 @@ export function decorationGeometry(
 }
 
 /**
+ * The name {@link decorationGeometry} counts the course dressing's pieces
+ * under — #2389: no holiday item's, which are the table's own words.
+ */
+export const DRESSING_COUNTED = '#2389 course dressing';
+
+/** No course dressing: a frame with none in view, or a rung that does not draw it. */
+const NO_DRESSING_PIECES: readonly DressingPiece[] = [];
+
+/**
  * The holiday's decorations on every village in reach — #1624 (epic #1621):
  * **one merged, vertex-coloured mesh and ONE draw call** however many
  * villages and items, and none where there is no item (no holiday, the
@@ -14616,6 +14785,8 @@ export class DecorationBelt {
   #held: readonly VillageStreet[] = [];
   #heldHoliday: Holiday | undefined;
   #heldKinds: ItemTable | undefined;
+  /** The course dressing the mesh holds — #2389. */
+  #heldDressing: readonly DressingPiece[] = NO_DRESSING_PIECES;
   /** This frame's villages in reach — reused, so a frame allocates nothing. */
   readonly #reach: VillageStreet[] = [];
   #shown = true;
@@ -14662,6 +14833,18 @@ export class DecorationBelt {
     return this.#drawn.get(item) ?? 0;
   }
 
+  /**
+   * How many pieces of course dressing the mesh draws — #2389: nought where
+   * it is not drawn. Counted as {@link decorationGeometry} keeps them.
+   *
+   * @test-facing the owner's page publishes the dressing by it
+   * (`browser/realistic-harness.ts`)
+   */
+  get dressingDrawn(): number {
+    if (!this.#mesh.visible) return 0;
+    return this.#drawn.get(DRESSING_COUNTED) ?? 0;
+  }
+
   setShown(on: boolean): void {
     this.#shown = on;
     if (!on) this.#mesh.visible = false;
@@ -14672,31 +14855,43 @@ export class DecorationBelt {
     this.#mesh.material = this.#materials[shading];
   }
 
-  /** This frame's streets, where the camera is, the holiday on and what it places. */
+  /**
+   * This frame's streets, where the camera is, the holiday on and what it
+   * places — and, since #2389, the frame's course dressing
+   * (`port.ts` §`SceneFrame.dressing`), drawn in the same mesh and call.
+   * ⚠️ The dressing is rebuilt only when its SET changes: `course-dressing.ts`
+   * hands every frame the same piece objects for the same stations, so a
+   * frame whose pieces are the last frame's uploads nothing.
+   */
   update(
     streets: readonly VillageStreet[],
     camera: { readonly x: number; readonly z: number },
     holiday: Holiday | undefined,
     kinds: ItemTable,
+    dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
   ): void {
     const reach = this.#reach;
     reach.length = 0;
     if (this.#shown && holiday !== undefined) {
       for (const street of streets) if (inReach(street, camera)) reach.push(street);
     }
+    const dressed = this.#shown ? dressing : NO_DRESSING_PIECES;
     if (
       !sameStreets(reach, this.#held) ||
       holiday !== this.#heldHoliday ||
-      kinds !== this.#heldKinds
+      kinds !== this.#heldKinds ||
+      !samePieces(dressed, this.#heldDressing)
     ) {
       this.#held = reach.length === 0 ? NO_STREETS : [...reach];
       this.#heldHoliday = holiday;
       this.#heldKinds = kinds;
+      this.#heldDressing = dressed.length === 0 ? NO_DRESSING_PIECES : [...dressed];
       const items = decorationsFor(this.#held, holiday, kinds);
       const geometry = decorationGeometry(
         items,
         holiday === undefined ? NO_DECORATION_KINDS : (kinds[holiday] ?? NO_DECORATION_KINDS),
         this.#drawn,
+        this.#heldDressing,
       );
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
@@ -14818,6 +15013,13 @@ export function decorationCallsProbe(
 
 /** No kinds: what a holiday the table does not name places. */
 const NO_DECORATION_KINDS: readonly DecorationKind[] = [];
+
+/** Whether two lists hold the same pieces of dressing, by identity, in the same order — #2389. */
+function samePieces(one: readonly DressingPiece[], other: readonly DressingPiece[]): boolean {
+  if (one.length !== other.length) return false;
+  for (let at = 0; at < one.length; at += 1) if (one[at] !== other[at]) return false;
+  return true;
+}
 
 /** Whether any of a village's anchors is within `FURNITURE_DRAW_METRES` of the camera, in plan. */
 function inReach(
@@ -18178,6 +18380,58 @@ export function deliveryKindProbe(
   belt.dispose();
   renderer.dispose();
   return painted;
+}
+
+/**
+ * A parked car at each place on the round in `indices`, seen as
+ * {@link deliveryKindProbe} sees one, and the colour read back at `point` on
+ * its body — #2395: the browser gate's proof that each car is drawn in its
+ * own paint ({@link PARKED_CAR_PAINTS}, the per-instance paint
+ * `DeliveryBelt.update` uploads), which `delivery-belt.test.ts` reads off the
+ * buffer and not off the screen.
+ *
+ * @test-facing read by `browser/delivery-harness.ts`; the product draws
+ * obstacles through {@link DeliveryBelt} only
+ */
+export function deliveryPaintProbe(
+  canvas: HTMLCanvasElement,
+  world: 'stylised' | 'realistic',
+  indices: readonly number[],
+  point: readonly [number, number],
+): readonly (readonly [number, number, number])[] {
+  const size = 256;
+  const renderer = new WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(size, size, false);
+  renderer.setClearColor(0xff00ff, 1);
+  const belt = new DeliveryBelt(world);
+  const scene = new Scene();
+  belt.addTo(scene);
+  const sun = new DirectionalLight(0xffffff, 1);
+  sun.position.set(0, 1, 1);
+  scene.add(sun);
+  const eye = new PerspectiveCamera(2, 1, 1, 200);
+  eye.position.set(0, 0.6, 50);
+  eye.lookAt(0, 0.6, 0);
+  eye.updateMatrixWorld();
+  const at = new Vector3(point[0], point[1], 0).project(eye);
+  const column = Math.round(((at.x + 1) / 2) * size);
+  const row = Math.round(((at.y + 1) / 2) * size);
+  const gl = renderer.getContext();
+  const pixel = new Uint8Array(4);
+  const colours = indices.map((index) => {
+    belt.update({
+      parcels: [],
+      markers: [],
+      obstacles: [{ x: 0, y: 0, z: 0, yaw: 0, kind: 'parked-car', index }],
+    });
+    renderer.render(scene, eye);
+    gl.readPixels(column, row, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return [pixel[0] as number, pixel[1] as number, pixel[2] as number] as const;
+  });
+  belt.dispose();
+  renderer.dispose();
+  return colours;
 }
 
 /**
@@ -22719,8 +22973,8 @@ export class RealisticRiderBelt {
   /**
    * The body's own fall and get-up in a Delivery crash — #2493: every bone
    * turned from the riding pose `#pose` left toward the crash clip's pose at
-   * `crash.seconds`, the clip's own time (`delivery/crash-look.ts`
-   * §`crashClipSeconds`), by `crash.share`, the body's own share
+   * `crash.seconds`, the crash's own time (since #3022 the clip is made on
+   * the drawn crash, get-back-on included), by `crash.share`, the body's own share
    * (§`crashBodyShare`, not the roll's §`crashShare`), and the skeleton's root
    * moved likewise. The clip falls to the rider's
    * right; a fall to the left reads each bone's mirror image (its other
@@ -30711,12 +30965,14 @@ class RealisticDrawing {
     camera: { readonly x: number; readonly z: number },
     holiday: Holiday | undefined,
     kinds: ItemTable,
+    dressing: readonly DressingPiece[] = NO_DRESSING_PIECES,
   ): void {
     this.decorations.update(
       streets,
       camera,
       holiday,
       this.lampModelled ? onRealisticLampPosts(kinds) : kinds,
+      dressing,
     );
   }
 
@@ -32951,8 +33207,18 @@ class ThreeGameView implements GameView {
     // none with no holiday. The hidden world's draw nothing.
     // #3282: on a rung that draws them.
     const holiday = this.#quality.scenery.decorations ? this.#season.holiday : undefined;
-    this.#realistic?.updateDecorations(frame.streets, frame.camera, holiday, this.#decorationKinds);
-    this.#decorations.update(frame.streets, frame.camera, holiday, this.#decorationKinds);
+    // #2389: and the course dressing in the same call, on the same rungs.
+    const dressing = this.#quality.scenery.decorations
+      ? (frame.dressing ?? NO_DRESSING_PIECES)
+      : NO_DRESSING_PIECES;
+    this.#realistic?.updateDecorations(
+      frame.streets,
+      frame.camera,
+      holiday,
+      this.#decorationKinds,
+      dressing,
+    );
+    this.#decorations.update(frame.streets, frame.camera, holiday, this.#decorationKinds, dressing);
     // #1541: and who walks them, in the realistic world only.
     // #1835: and none the near plane would cut, at a frame wide enough to.
     this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);

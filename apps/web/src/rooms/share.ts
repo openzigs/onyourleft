@@ -127,17 +127,21 @@ function profileOf(gpx: string, loop: boolean): RouteProfile | undefined {
  * The route a room is made with — or why not, having built nothing.
  *
  * @param zones the creator's privacy zones: a route inside any of them is refused.
+ * @param trimKey this device's trim key (#4449), which each zone's edge is
+ *   drawn under; needed only when there is a zone.
  */
-export function sharedRoomRoute(
+export async function sharedRoomRoute(
   route: RoomRouteSource,
   zones: readonly PrivacyZoneRecord[],
-): SharedRoomRouteAnswer {
+  trimKey?: CryptoKey,
+): Promise<SharedRoomRouteAnswer> {
   const positions = route.profile.positions;
-  const track = sharedTrack({
+  const track = await sharedTrack({
     activityId: route.id,
     latitude: positions.map((point) => point.latitude),
     longitude: positions.map((point) => point.longitude),
     zones,
+    ...(trimKey === undefined ? {} : { trimKey }),
   });
   const first = track.segments[0]?.points[0];
   const last = track.segments.at(-1)?.points.at(-1);

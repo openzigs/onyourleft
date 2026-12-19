@@ -34,7 +34,15 @@
  */
 
 import { errorResponse } from '../errors.ts';
-import { json, noContent, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import {
+  json,
+  noContent,
+  PAGE_QUERY,
+  queryOf,
+  type Route,
+  type RouteContext,
+  type Schema,
+} from '../route-kit.ts';
 import type { Outcome } from '../auth/identity.ts';
 import type { Sync } from './sync.ts';
 
@@ -211,6 +219,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/manifest',
     sealed: 'only',
     operationId: 'getSyncManifest',
+    query: PAGE_QUERY,
     reaches: 'own',
     summary:
       'Everything you have synced, tombstones included, in the order it arrived: `?limit=` (1–200) and `?cursor=`, a (receivedAt, id) position — so paging while other devices sync repeats nothing and skips nothing that was there.',
@@ -507,6 +516,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/activities',
     sealed: 'only',
     operationId: 'listActivities',
+    query: PAGE_QUERY,
     reaches: 'own',
     summary:
       'Your activities, newest first: `?limit=` (1–200, default 50) and `?cursor=` from the page before. One query a page, and stable while activities are added.',
@@ -544,6 +554,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/activities/{content}/streams',
     sealed: 'only',
     operationId: 'getActivityStreams',
+    query: queryOf({ points: { type: 'integer' } }),
     reaches: 'own',
     summary:
       'One of your activities’ samples — power, heart rate, cadence, speed, altitude and distance, never a position — in full, or at `?points=` (2–10 000) for a chart: each point the mean of its share of the ride, a gap left as `null`.',

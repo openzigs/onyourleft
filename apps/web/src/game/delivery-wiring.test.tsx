@@ -546,12 +546,12 @@ const COARSE_FRAMES = 5;
  * one at a time, or with `fine`, {@link COARSE_FRAMES} at once wherever none
  * of those is in it.
  */
-function frameSteps(fine: ReadonlySet<number> | undefined): readonly number[] {
+function frameSteps(fine: ReadonlySet<number> | undefined, frames = FRAMES): readonly number[] {
   const steps: number[] = [];
-  for (let index = 0; index < FRAMES;) {
+  for (let index = 0; index < frames;) {
     const step =
       fine !== undefined &&
-      index + COARSE_FRAMES <= FRAMES &&
+      index + COARSE_FRAMES <= frames &&
       Array.from({ length: COARSE_FRAMES }, (_, each) => index + each).every(
         (each) => !fine.has(each),
       )
@@ -1527,9 +1527,9 @@ describe('a crash drawn inside a game ride — #2454', () => {
     expect(round.scoreDetails.at(-1)).toMatch(/^Day \d of 7$/u);
     expect(plain.scoreDetails.every((detail) => detail === undefined)).toBe(true);
     // #2493: every frame drawn down hands the realistic rider its place in
-    // the crash clip, in the clip's own seconds (crashClipSeconds), and its
-    // side, inside the crash's CRASH_SECONDS (1.8 s); a ride with no round
-    // never does.
+    // the crash clip, in the seconds since the crash (#3022: the clip is made
+    // on them), and its side, inside the crash's CRASH_SECONDS (3 s); a ride
+    // with no round never does.
     const rider = (frame: SceneFrame): RiderMarker | undefined =>
       frame.markers.find((marker) => marker.kind === 'rider');
     const timed = round.drawn.flatMap((frame) => rider(frame)?.crash ?? []);
@@ -1670,15 +1670,15 @@ describe('a crash drawn inside a game ride — #2454', () => {
 
   it('keeps a rider who paused while down still down on resume, and gets them back up after', async () => {
     // A pause longer than a whole crash.
-    const { sights, alongs, resumedAt, up } = await pausedWhileDown(3_000);
+    const { sights, alongs, resumedAt, up } = await pausedWhileDown(4_000);
     const after = sights.slice(resumedAt);
     // Still down on the first frame after the pause, and "Crashed" says so…
     expect(after[0]?.lean).toBeGreaterThan(70);
     expect(after[0]?.detail).toBe('Crashed');
     // …then on the way up, still "Crashed", and back on the bike within the
-    // crash's CRASH_SECONDS (1.8 s), with "Crashed" gone.
+    // crash's CRASH_SECONDS (3 s since #3022: STOP_FRAMES), with "Crashed" gone.
     expect(up).toBeGreaterThan(1);
-    expect(up).toBeLessThanOrEqual(8);
+    expect(up).toBeLessThanOrEqual(STOP_FRAMES);
     expect(after.slice(1, up).some((sight) => sight.lean < 70)).toBe(true);
     expect(after[up]?.lean).toBeLessThan(45);
     expect(after[up]?.detail).toMatch(/^Day \d of 7$/u);
@@ -1689,12 +1689,12 @@ describe('a crash drawn inside a game ride — #2454', () => {
   });
 
   it('holds a rider who paused while down where they lay until they are back up, the resume frame’s catch-up spending none of the stop (#3076, D-3.4)', async () => {
-    // A pause whose catch-up, with the rest of the stop, keeps inside the 25 m bound.
+    // A pause whose catch-up, with the rest of the stop, keeps inside the 40 m bound.
     const { sights, alongs, resumedAt, up } = await pausedWhileDown(1_000);
     const heldAt = alongs[resumedAt - 1];
     expect(heldAt).toBeDefined();
     expect(sights[resumedAt]?.lean).toBeGreaterThan(70);
-    // Down for the rest of the crash on its own clock: more than half its 9 frames.
+    // Down for the rest of the crash on its own clock: more than a third of its 15 frames.
     expect(up).toBeGreaterThan(4);
     const whileDown = alongs.slice(resumedAt, resumedAt + up);
     expect(whileDown).toHaveLength(up);
@@ -1814,7 +1814,7 @@ function stopFrames(drawnAlong: ReadonlyMap<number, number | undefined>): number
   return longest;
 }
 
-/** The stop's length in this file's frames: 9, 1.8 s of 200 ms frames. */
+/** The stop's length in this file's frames: 15, 3 s of 200 ms frames (#3022). */
 const STOP_FRAMES = Math.round((CRASH_STOP_SECONDS * 1_000) / FRAME_MS);
 
 /**
@@ -1839,7 +1839,7 @@ describe('a crash stops the drawn rider, who gets back on and rides on — #3021
     const round = await withRound();
     const plain = await without();
     const stop = stopFrames(round.drawnAlong);
-    // 1.8 s of 200 ms frames: nine, give or take the frame the crash fell in.
+    // 3 s of 200 ms frames: fifteen, give or take the frame the crash fell in.
     expect(stop.length).toBeGreaterThanOrEqual(STOP_FRAMES - 1);
     expect(stop.length).toBeLessThanOrEqual(STOP_FRAMES);
     // The ride itself rode on through it, over a metre a frame (DL5's simulation).
@@ -1901,7 +1901,7 @@ describe('a crash stops the drawn rider, who gets back on and rides on — #3021
     const banked = offsets.get(last) ?? 0;
     // Banked: more than a metre behind, and never past the bound (D-2.2, D-2.5).
     expect(banked).toBeLessThan(-1);
-    expect(CRASH_OFFSET_BOUND_METRES).toBe(25);
+    expect(CRASH_OFFSET_BOUND_METRES).toBe(40);
     expect(Math.min(...offsets.values())).toBeGreaterThanOrEqual(-CRASH_OFFSET_BOUND_METRES);
     const moved = movedOn(round.drawnAlong);
     const ridden = movedOn(plain.drawnAlong);
@@ -1924,14 +1924,15 @@ describe('a crash stops the drawn rider, who gets back on and rides on — #3021
       expect(each).toBeCloseTo(expected, 1);
       expect(each).toBeLessThanOrEqual((AVOIDABLE_FASTEST_METRES_PER_SECOND * FRAME_MS) / 1_000);
     }
-    // Paid out in about CRASH_STOP_SECONDS / P, 7.2 s, as the speed varies.
+    // Paid out in about CRASH_STOP_SECONDS / P, 12 s since #3022, as the speed varies.
     expect(paidBy).toBeDefined();
     const seconds = (((paidBy ?? 0) - last) * FRAME_MS) / 1_000;
-    expect(seconds).toBeGreaterThan(6);
-    expect(seconds).toBeLessThan(8.5);
+    expect(seconds).toBeGreaterThan(10);
+    expect(seconds).toBeLessThan(14);
     // And level with the ride from there to the end: the round and the ride finish together.
+    // (#3022: the 12 s payout ends 8 frames before the trace does, not 10 and more.)
     const after = [...offsets].filter(([index]) => index >= (paidBy ?? Infinity));
-    expect(after.length).toBeGreaterThan(10);
+    expect(after.length).toBeGreaterThan(5);
     for (const [, offset] of after) expect(Math.abs(offset)).toBeLessThan(1e-6);
   });
 
@@ -3601,7 +3602,7 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     }
     if (frameMs === FRAME_MS) {
       let index = 0;
-      for (const step of frameSteps(fine)) {
+      for (const step of frameSteps(fine, frames)) {
         if (index >= frames) break;
         await pump(step * FRAME_MS);
         index += step;
@@ -3828,12 +3829,15 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
    * car to the ride's end, and {@link COARSE_FRAMES} at once before that. The
    * eye is moved off the car on two frames only, as the rider passes it after
    * the stop (frames 322 and 323 of 330, the crash on 311, when measured).
-   * Each case reads every frame built, however long.
+   * Each case reads every frame built, however long. #3022: the 3 s stop
+   * holds the rider six frames longer, past the 330th, so this ride runs on
+   * {@link LEVEL_ROUND_FRAMES}.
    */
+  const LEVEL_ROUND_FRAMES = FRAMES + 20;
   const levelRound = sharedRide(async () => {
     const crash = crashingRide(LEVEL, 'parked-car');
     const fine = new Set(
-      Array.from({ length: FRAMES }, (_, each) => each).filter(
+      Array.from({ length: LEVEL_ROUND_FRAMES }, (_, each) => each).filter(
         (each) => each >= crash.frame - FINE_AROUND,
       ),
     );
@@ -3841,7 +3845,15 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     cameraInputs.length = 0;
     parkedInputs.length = 0;
     movingInputs.length = 0;
-    const ridden = await rideLevel('normal', LEVEL, crash.seed, FRAMES, FRAME_MS, new Map(), fine);
+    const ridden = await rideLevel(
+      'normal',
+      LEVEL,
+      crash.seed,
+      LEVEL_ROUND_FRAMES,
+      FRAME_MS,
+      new Map(),
+      fine,
+    );
     return {
       offered: ridden.offered,
       steered: [...steeredInputs],

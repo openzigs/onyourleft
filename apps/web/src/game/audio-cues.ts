@@ -49,6 +49,9 @@
  * Under the master switch, **the tone** sounds only where the rider also
  * turned `tone` on (off by default: a continuous sound is the one that tires),
  * and **the interval sound** only where `blockNotes` is on (on by default).
+ * #3664's **countdown note** — one short note at 3, 2 and 1 s before a block
+ * changes, played by `ride/WorkoutPanel.tsx` — only where `countdown` is on
+ * (on by default), whatever `blockNotes` says, and the reverse.
  * Both are decided here, so no caller can forget one. The distance sound and
  * the group ride's cue sounds follow the master switch alone, as before.
  *
@@ -292,8 +295,10 @@ export class RideCues {
   /** One short sound — only alongside its sentence. @see the module note */
   cue(name: CueName): void {
     if (!this.#audible()) return;
-    // #3663: the block-change notes have their own switch; no other cue does.
+    // #3663: the block-change notes have their own switch, and #3664's
+    // countdown note its own; no other cue does. Neither silences the other.
     if (name === 'interval' && !this.#preference.blockNotes) return;
+    if (name === 'countdown' && !this.#preference.countdown) return;
     this.#output.playCue(name, RIDE_CUE_LEVEL);
   }
 

@@ -280,6 +280,8 @@ describe('read back from the real store (docs/agents/quality-gate.md §5)', () =
         getStreamChannel: async (owner, id, channel) => store.getStreamChannel(owner, id, channel),
         listLaps: async (owner, id) => store.listLaps(owner, id),
         listPrivacyZones: async (owner) => store.listPrivacyZones(owner),
+        getTrimKey: async (owner) => store.getTrimKey(owner),
+        putTrimKey: async (record) => store.putTrimKey(record),
         getSideCameraReport: async (owner, id) => {
           await new Promise<void>((resolve) => {
             setTimeout(resolve, SLOW_READ_MILLISECONDS);

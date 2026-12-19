@@ -70,6 +70,7 @@ import {
   THRESHOLD_TEST_RULES,
   THRESHOLD_TESTS,
   TWENTY_MINUTE_TEST,
+  TWENTY_MINUTE_TEST_SELF_PACED,
   watts,
   type EstimateCaveat,
   type ThresholdEstimate,
@@ -85,6 +86,27 @@ import { BUILT_IN_ID_PREFIX } from './built-in';
 /** The threshold test a workout's id names, or `undefined` for any other workout. */
 export function thresholdTestOf(workoutId: string): ThresholdTest | undefined {
   return THRESHOLD_TESTS.find((test) => `${BUILT_IN_ID_PREFIX}${test.template.id}` === workoutId);
+}
+
+/**
+ * The threshold test a workout's id names, as it is RIDDEN against `against`
+ * — #3686: the 20-minute test from a starting point is its self-paced
+ * variant, whose openers are a free ride, so no ERG target above 0.65 of a
+ * guessed number reaches the trainer. Every other test, and the 20-minute
+ * test against the rider's own threshold, is {@link thresholdTestOf}'s.
+ *
+ * ⚠️ Trainer safety: the test player rides THIS test's template, not the
+ * record's blocks (`@onyourleft/domain` §`createThresholdTestPlayer`), so the
+ * controller's start reads it here.
+ */
+export function thresholdTestRidden(
+  workoutId: string,
+  against: 'own' | 'starting-point',
+): ThresholdTest | undefined {
+  const test = thresholdTestOf(workoutId);
+  return test?.kind === 'twenty-minute' && against === 'starting-point'
+    ? TWENTY_MINUTE_TEST_SELF_PACED
+    : test;
 }
 
 /**

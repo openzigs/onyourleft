@@ -17,20 +17,22 @@ import { sceneFrame, type SceneInput } from '../scene';
 import { atStartLine } from '../simulation';
 import { corridorOrigin } from '../terrain';
 import {
-  CRASH_CLIP_RISE_SECONDS,
-  CRASH_CLIP_SECONDS,
   CRASH_FALL_SECONDS,
   CRASH_LEAN_RADIANS,
+  CRASH_LIFT_AT_SECONDS,
+  CRASH_LIFT_SECONDS,
+  CRASH_LIFTED_SECONDS,
   CRASH_REBOUND_BOUNCE_SECONDS,
   CRASH_REBOUND_BOUNCES,
   CRASH_REBOUND_RADIANS,
   CRASH_RISE_AT_SECONDS,
   CRASH_RISE_SECONDS,
+  CRASH_SEATED_SECONDS,
   CRASH_SECONDS,
   CRASH_THROWN_SECONDS,
   crashBodyShare,
-  crashClipSeconds,
   crashFrom,
+  crashHeldShare,
   crashRebound,
   crashShare,
   crashSideFor,
@@ -49,15 +51,20 @@ function timeline(reducedMotion: boolean): (number | undefined)[] {
 }
 
 describe('the crash’s timeline — crashShare', () => {
-  it('falls from the bike, lies, and gets back up within about one to two seconds', () => {
-    expect(CRASH_SECONDS).toBeGreaterThanOrEqual(1);
-    expect(CRASH_SECONDS).toBeLessThanOrEqual(2);
+  it('falls from the bike, lies, and gets back on in about 3 s — #3022, ADR 0094 D-10.3', () => {
+    expect(CRASH_SECONDS).toBeCloseTo(3, 12);
     expect(crashShare(0, false)).toBe(0);
     expect(crashShare(CRASH_FALL_SECONDS / 2, false)).toBeCloseTo(0.25, 12);
     expect(crashShare(CRASH_FALL_SECONDS, false)).toBe(1);
     expect(crashShare((CRASH_FALL_SECONDS + CRASH_RISE_AT_SECONDS) / 2, false)).toBe(1);
     expect(crashShare(CRASH_RISE_AT_SECONDS, false)).toBe(1);
-    expect(crashShare(CRASH_SECONDS - 1e-9, false)).toBeCloseTo(0, 6);
+    // The bicycle lies until the rider lifts it, half way up half way through the lift…
+    expect(crashShare(CRASH_LIFT_AT_SECONDS, false)).toBe(1);
+    expect(crashShare(CRASH_LIFT_AT_SECONDS + CRASH_LIFT_SECONDS / 2, false)).toBeCloseTo(0.5, 12);
+    // …and on its wheels from there while the rider gets back on: still a crash, at nought.
+    expect(crashShare(CRASH_LIFTED_SECONDS, false)).toBe(0);
+    expect(crashShare(CRASH_SEATED_SECONDS, false)).toBe(0);
+    expect(crashShare(CRASH_SECONDS - 1e-9, false)).toBe(0);
     // Over: the ride is drawn as it is.
     expect(crashShare(CRASH_SECONDS, false)).toBeUndefined();
     expect(crashShare(10, false)).toBeUndefined();
@@ -93,54 +100,35 @@ describe('the crash’s timeline — crashShare', () => {
   });
 });
 
-describe('getting back up is seen, and the clip is played across it — crashClipSeconds', () => {
-  it('takes the rider at least half a second to get back up: thirty frames, not nine', () => {
-    const rising = timeline(false).filter(
-      (share) => share !== undefined && share > 0.02 && share < 0.98,
+describe('getting back on takes its time — #3022', () => {
+  it('lifts the bicycle over thirty frames and more, the rider up off the road first and back on after', () => {
+    const lifting = timeline(false).filter(
+      (share, frame) =>
+        frame / FPS > CRASH_RISE_AT_SECONDS && share !== undefined && share > 0.02 && share < 0.98,
     );
-    const falling = Math.round(CRASH_FALL_SECONDS * FPS);
-    // The frames part of the way up, less the fall's own.
-    expect(rising.length - falling).toBeGreaterThanOrEqual(24);
+    expect(lifting.length).toBeGreaterThanOrEqual(24);
     expect(CRASH_SECONDS).toBeCloseTo(CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS, 12);
-  });
-
-  it('is the time since the crash until the rise, and the clip’s rise spread over the drawn one', () => {
-    for (const seconds of [0, 0.1, CRASH_THROWN_SECONDS, CRASH_FALL_SECONDS, 0.8]) {
-      expect(crashClipSeconds(seconds)).toBe(seconds);
-    }
-    expect(crashClipSeconds(CRASH_RISE_AT_SECONDS)).toBe(CRASH_RISE_AT_SECONDS);
-    expect(crashClipSeconds(CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS / 2)).toBeCloseTo(
-      CRASH_RISE_AT_SECONDS + CRASH_CLIP_RISE_SECONDS / 2,
-      12,
-    );
-    expect(crashClipSeconds(CRASH_SECONDS)).toBeCloseTo(CRASH_CLIP_SECONDS, 12);
-    // The two rises differ, or this test holds nothing.
-    expect(CRASH_RISE_SECONDS).toBeGreaterThan(CRASH_CLIP_RISE_SECONDS);
-    // Held to the clip's span, and never backwards.
-    expect(crashClipSeconds(CRASH_SECONDS + 5)).toBeCloseTo(CRASH_CLIP_SECONDS, 12);
-    expect(crashClipSeconds(-1)).toBe(0);
-    expect(crashClipSeconds(Number.NaN)).toBe(0);
-    let last = 0;
-    for (let frame = 0; frame <= CRASH_SECONDS * FPS; frame += 1) {
-      const now = crashClipSeconds(frame / FPS);
-      expect(now).toBeGreaterThanOrEqual(last);
-      last = now;
-    }
+    // Up off the road before the lift, and on the saddle after it, in that order.
+    expect(CRASH_RISE_AT_SECONDS).toBeLessThan(CRASH_LIFT_AT_SECONDS);
+    expect(CRASH_LIFTED_SECONDS).toBeLessThan(CRASH_SEATED_SECONDS);
+    expect(CRASH_SEATED_SECONDS).toBeLessThan(CRASH_SECONDS);
   });
 });
 
 describe('the body’s share of the clip is not the roll’s — crashBodyShare', () => {
-  it('is wholly the clip’s from the moment it is thrown until it is back over the saddle', () => {
+  it('is wholly the clip’s from the moment it is thrown until it is back on the saddle', () => {
     expect(crashBodyShare(0)).toBe(0);
     expect(crashBodyShare(CRASH_THROWN_SECONDS)).toBe(1);
     expect(crashBodyShare(CRASH_FALL_SECONDS)).toBe(1);
     expect(crashBodyShare(CRASH_RISE_AT_SECONDS)).toBe(1);
-    expect(crashBodyShare(CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS / 2)).toBe(1);
+    expect(crashBodyShare(CRASH_LIFT_AT_SECONDS)).toBe(1);
+    expect(crashBodyShare(CRASH_LIFTED_SECONDS)).toBe(1);
+    expect(crashBodyShare(CRASH_SEATED_SECONDS)).toBe(1);
     // Thrown, the bicycle is not a third of the way down: the roll's share would leave the
     // body two thirds on the saddle while the clip has it leaving.
     expect(crashShare(CRASH_THROWN_SECONDS, false)).toBeLessThan(0.31);
-    // Eased back onto the ride's pose over the second half of the rise.
-    expect(crashBodyShare(CRASH_RISE_AT_SECONDS + 0.75 * CRASH_RISE_SECONDS)).toBeCloseTo(0.5, 12);
+    // Eased back onto the ride's pose from the saddle to the end.
+    expect(crashBodyShare((CRASH_SEATED_SECONDS + CRASH_SECONDS) / 2)).toBeCloseTo(0.5, 12);
     expect(crashBodyShare(CRASH_SECONDS - 1e-9)).toBeCloseTo(0, 6);
   });
 
@@ -338,7 +326,7 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
     expect(still.lean).toBeCloseTo(-CRASH_LEAN_RADIANS, 12);
   });
 
-  it('hands the realistic rider the clip’s own time and the body’s own share, not the roll’s', () => {
+  it('hands the realistic rider the crash’s own time and the body’s own share, not the roll’s', () => {
     // Thrown: the bicycle under a third of the way down, the body wholly the clip's.
     const thrown = of(
       markers({
@@ -352,8 +340,8 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
     );
     expect(thrown.crash).toEqual({ seconds: CRASH_THROWN_SECONDS, side: 1, share: 1 });
     expect(thrown.lean).toBeLessThan(CRASH_LEAN_RADIANS / 3);
-    // Half way up: the bicycle half way, the body still the clip's, at the clip's own half-rise.
-    const halfUp = CRASH_RISE_AT_SECONDS + CRASH_RISE_SECONDS / 2;
+    // Half way through the lift: the bicycle half way, the body still the clip's, at the crash's own time.
+    const halfUp = CRASH_LIFT_AT_SECONDS + CRASH_LIFT_SECONDS / 2;
     const rising = of(
       markers({
         riderCrash: { share: crashShare(halfUp, false) ?? Number.NaN, side: 1, seconds: halfUp },
@@ -361,10 +349,7 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
       'rider',
     );
     expect(rising.crash?.share).toBe(1);
-    expect(rising.crash?.seconds).toBeCloseTo(
-      CRASH_RISE_AT_SECONDS + CRASH_CLIP_RISE_SECONDS / 2,
-      12,
-    );
+    expect(rising.crash?.seconds).toBe(halfUp);
     expect(rising.lean).toBeCloseTo(CRASH_LEAN_RADIANS / 2, 9);
   });
 
@@ -385,17 +370,85 @@ describe('a crash drawn on the road — scene.ts §SceneInput.riderCrash', () =>
     // The clip's marker is the steered still pose with the crash laid on it, nothing dropped.
     const still = of(markers({ ...steering, riderCrash: { share: 0.5, side: 1 } }), 'rider');
     expect({ ...half, crash: undefined }).toEqual({ ...still, crash: undefined });
-    // On the ground the bars point straight; getting up, they come back.
+    // On the ground the bars point straight; #3022: and they stay straight
+    // while the rider lifts the bicycle and gets back on, coming back only as
+    // the body is eased onto the ride's.
     const down = of(
       markers({ ...steering, riderCrash: { share: 1, side: 1, seconds: 0.8 } }),
       'rider',
     );
     expect(down.steer).toBeUndefined();
-    const rising = of(
-      markers({ ...steering, riderCrash: { share: 0.25, side: 1, seconds: 2 } }),
+    const lifting = of(
+      markers({ ...steering, riderCrash: { share: 0.25, side: 1, seconds: 2.05 } }),
       'rider',
     );
-    expect(rising.steer).toBeCloseTo(turned * 0.75, 12);
+    expect(lifting.steer).toBeUndefined();
+    const settling = (CRASH_SEATED_SECONDS + CRASH_SECONDS) / 2;
+    const back = of(
+      markers({ ...steering, riderCrash: { share: 0, side: 1, seconds: settling } }),
+      'rider',
+    );
+    expect(back.steer).toBeCloseTo(turned * 0.5, 12);
+    // Under reduced motion — no time — the roll's share alone, as before.
+    const unmoving = of(markers({ ...steering, riderCrash: { share: 0.25, side: 1 } }), 'rider');
+    expect(unmoving.steer).toBeCloseTo(turned * 0.75, 12);
+  });
+
+  it('#3022: holds the bicycle still under a rider getting back on: cranks parked, no stroke, until the body is back', () => {
+    // On its wheels and the rider swinging a leg over: the roll is the ride's…
+    const mounting = of(markers({ riderCrash: { share: 0, side: 1, seconds: 2.6 } }), 'rider');
+    expect(Math.abs(mounting.lean)).toBeLessThan(1e-9);
+    // …but the cranks are parked, outside pedal down, where the clip's feet find them, and the stroke stopped.
+    expect(mounting.crankAngle).toBeCloseTo(Math.PI, 12);
+    expect(mounting.pedalling).toBe(0);
+    // Falling the other way, parked the other way.
+    const left = of(markers({ riderCrash: { share: 0, side: -1, seconds: 2.6 } }), 'rider');
+    expect(left.crankAngle).toBeCloseTo(0, 12);
+    // The crash over, the ride's own crank and stroke.
+    const riding = of(markers({}), 'rider');
+    expect(riding.crankAngle).toBe(1);
+    expect(riding.pedalling).toBe(1);
+  });
+
+  it('#3022: lets the cranks go over a dozen frames as the body is eased back, never half a turn in one — PR #4566', () => {
+    // The ride's crank nearly half a turn from parked: the furthest it can have to go.
+    const ridden = 0.2;
+    const crankAt = (seconds: number): number => {
+      const share = crashShare(seconds, false);
+      const marker = of(
+        markers({
+          crankAngle: ridden,
+          ...(share === undefined ? {} : { riderCrash: { share, side: 1, seconds } }),
+        }),
+        'rider',
+      );
+      return marker.crankAngle ?? Number.NaN;
+    };
+    // Parked while the leg goes over, and the ride's own once the crash is over.
+    expect(crankAt(CRASH_SEATED_SECONDS)).toBeCloseTo(Math.PI, 12);
+    expect(crankAt(CRASH_SECONDS)).toBe(ridden);
+    let last = crankAt(CRASH_SEATED_SECONDS);
+    let largest = 0;
+    let between = 0;
+    for (let frame = 1; CRASH_SEATED_SECONDS + frame / FPS < CRASH_SECONDS + 1 / FPS; frame += 1) {
+      const now = crankAt(CRASH_SEATED_SECONDS + frame / FPS);
+      largest = Math.max(largest, Math.abs(now - last));
+      if (Math.abs(now - Math.PI) > 0.05 && Math.abs(now - ridden) > 0.05) between += 1;
+      last = now;
+    }
+    // On `main` the cranks swung back over three frames of a real roll; by a
+    // lean made from the held share they went 176° between two frames.
+    expect(between).toBeGreaterThanOrEqual(6);
+    expect(largest).toBeLessThan(0.5);
+  });
+
+  it('#3022: is the roll’s share through the fall and while lying, and the body’s while getting back on', () => {
+    expect(crashHeldShare(undefined, 0.3)).toBe(0.3);
+    expect(crashHeldShare(0.3, 0.44)).toBe(0.44);
+    expect(crashHeldShare(CRASH_RISE_AT_SECONDS, 1)).toBe(1);
+    expect(crashHeldShare(CRASH_LIFTED_SECONDS, 0)).toBe(1);
+    expect(crashHeldShare((CRASH_SEATED_SECONDS + CRASH_SECONDS) / 2, 0)).toBeCloseTo(0.5, 12);
+    expect(crashHeldShare(CRASH_SECONDS, 0)).toBe(0);
   });
 
   it('draws the ride as it was with no crash, or a crash at nought', () => {

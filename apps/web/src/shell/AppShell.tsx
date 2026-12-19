@@ -872,7 +872,14 @@ function viewFor(
       );
     case 'find-threshold':
       // #3683: the answers are the address; the rider's threshold and rides are read.
-      return <FindThresholdView analysis={props.analysis} query={match.query} />;
+      return (
+        <FindThresholdView
+          analysis={props.analysis}
+          query={match.query}
+          // #3686: whether the paired trainer can ride the 20-minute test.
+          trainer={props.rideController?.getSnapshot().trainer}
+        />
+      );
     case 'game':
       return (
         <GameView

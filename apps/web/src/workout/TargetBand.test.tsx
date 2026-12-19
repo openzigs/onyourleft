@@ -88,11 +88,64 @@ describe('the target band on the Ride screen — #1434', () => {
     const root = rendered(input(250));
     const style = (selector: string): string =>
       root.querySelector(selector)?.getAttribute('style') ?? '';
-    // A 100–300 W scale: the band 190–210, power 250, average 195.
-    expect(style('.oyl-target-band__band')).toContain('left:45.00%');
-    expect(style('.oyl-target-band__band')).toContain('width:10.00%');
-    expect(style('[data-oyl-mark="power"]')).toContain('left:75.00%');
-    expect(style('[data-oyl-mark="average"]')).toContain('left:47.50%');
+    // #3659: a 170–230 W scale: the band 190–210, power 250 past the top, average 195.
+    expect(style('.oyl-target-band__band')).toContain('left:33.33%');
+    expect(style('.oyl-target-band__band')).toContain('width:33.33%');
+    expect(style('[data-oyl-mark="power"]')).toContain('left:100.00%');
+    expect(style('[data-oyl-mark="average"]')).toContain('left:41.67%');
+  });
+
+  it('pins a power past an end to it with an arrowhead, and only then — #3659', () => {
+    const beyond = (power: number): string | null | undefined =>
+      rendered(input(power))
+        .querySelector('[data-oyl-mark="power"]')
+        ?.getAttribute('data-oyl-beyond');
+    expect(beyond(280)).toBe('over');
+    expect(beyond(120)).toBe('under');
+    expect(beyond(200)).toBeNull();
+    expect(beyond(230)).toBeNull();
+  });
+
+  it('numbers the bar’s ends, the band’s edges and the target, inside the image and hidden with it — #3659', () => {
+    const root = rendered(input(200));
+    const image = root.querySelector('[role="img"]');
+    const scale = image?.querySelector('.oyl-target-band__scale');
+    expect(scale?.getAttribute('aria-hidden')).toBe('true');
+    const labels = [...(scale?.querySelectorAll('.oyl-target-band__label') ?? [])];
+    expect(
+      labels.map(
+        (each) => `${each.getAttribute('data-oyl-label') ?? ''} ${each.textContent ?? ''}`,
+      ),
+    ).toEqual(['end 170', 'edge 190', 'target 200', 'edge 210', 'end 230']);
+    // The ends are placed by the stylesheet; the rest where the numbers put them.
+    expect(labels.map((each) => each.getAttribute('style'))).toEqual([
+      null,
+      'left:33.33%',
+      'left:50.00%',
+      'left:66.67%',
+      null,
+    ]);
+    expect(image?.getAttribute('aria-label')).toContain('Scale 170–230 W.');
+  });
+
+  it.each([
+    [200, 'hold', 'In the band'],
+    [170, 'up', '20 W under the band'],
+    [230, 'down', '20 W over the band'],
+  ] as const)(
+    'at %i W draws a %s shape beside the word, the way to go — #3659',
+    (power, way, words) => {
+      const word = rendered(input(power)).querySelector('.oyl-target-band__word');
+      const shape = word?.querySelector('.oyl-target-band__way');
+      expect(shape?.getAttribute('data-oyl-way')).toBe(way);
+      expect(shape?.getAttribute('aria-hidden')).toBe('true');
+      expect(word?.textContent).toBe(words);
+    },
+  );
+
+  it('draws no shape beside "No power reading" — #3659', () => {
+    const root = rendered(input(200, { live: { power: undefined, heartRate: undefined } }));
+    expect(root.querySelector('.oyl-target-band__way')).toBeNull();
   });
 
   it('draws no mark it has no number for', () => {

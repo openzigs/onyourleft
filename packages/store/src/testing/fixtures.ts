@@ -99,7 +99,7 @@ import {
   type RouteId,
   type SegmentId,
 } from '../ids';
-import type { DeviceKeyRecord, StoredActivityRecord } from '../identity';
+import type { DeviceKeyRecord, StoredActivityRecord, TrimKeyRecord } from '../identity';
 import type {
   AthleteRecord,
   CameraFrameRecord,
@@ -515,6 +515,15 @@ export async function extractableDeviceKey(owner: AthleteId): Promise<{
     createdAt: FIXTURE_EPOCH,
   };
   return { record, key: signingKeyFor(record), privateKeyHex: toHex(privateKey) };
+}
+
+/**
+ * A trim key (#4449) as `ensureTrimKey` makes one: HMAC-SHA-256, made with
+ * `extractable: false`, so it signs and cannot be read out.
+ */
+export async function trimKeyFor(owner: AthleteId): Promise<TrimKeyRecord> {
+  const key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return { athleteId: owner, key, createdAt: FIXTURE_EPOCH };
 }
 
 // --- Segments (#64) ----------------------------------------------------------

@@ -62,35 +62,6 @@ import type { PrivacyZoneRecord, Samples } from '@onyourleft/store';
  */
 export const TRIM_JITTER_FRACTION = 0.125;
 
-/** FNV-1a's 32-bit offset basis and prime. Published constants, not a choice made here. */
-const FNV_OFFSET_BASIS = 0x81_1c_9d_c5;
-const FNV_PRIME = 0x01_00_01_93;
-
-/**
- * A stable 32-bit hash of a string.
- *
- * FNV-1a because it is six lines and needs no dependency. **It is not a
- * cryptographic hash and nothing here needs one**: what the ADR requires of the
- * draw is that it be *deterministic in (activity id, zone id)* — re-emitting
- * the same activity twice with two different draws would hand an observer two
- * constraints instead of one, which is worse than no jitter — not that it be
- * unpredictable. An observer who already knows the activity id and the zone id
- * knows where the ride starts; the jitter defends against averaging, not
- * against inspection.
- */
-function hash32(text: string): number {
-  let value = FNV_OFFSET_BASIS;
-  for (let index = 0; index < text.length; index += 1) {
-    value ^= text.charCodeAt(index);
-    value = Math.imul(value, FNV_PRIME);
-  }
-  // `>>> 0` because `imul` returns a signed 32-bit result and the mapping below
-  // needs a non-negative one; without it half of all ids would produce a
-  // negative fraction and the jitter would be asymmetric in exactly the way the
-  // ADR rejects.
-  return value >>> 0;
-}
-
 /**
  * The radius this activity is trimmed at for this zone.
  *
@@ -99,16 +70,40 @@ function hash32(text: string): number {
  * the pair. Same ride and same zone, same radius, forever — which is the
  * property the ADR asks for and the one a fresh `Math.random()` would destroy.
  *
+ * ## Keyed, with a secret only this device holds (#4449)
+ *
+ * The draw is HMAC-SHA-256 of the pair under `key`, this device's trim key
+ * (`@onyourleft/store` §`ensureTrimKey`: made once per athlete, kept,
+ * non-extractable). ADR 0004 B asks for a *keyed* derivation, and until #4449
+ * this was an unkeyed FNV-1a hash: anybody who knew the activity id and the
+ * zone id could recompute the radius, and then the first emitted point said
+ * exactly how far the zone's centre was. With the key, the jitter is
+ * unknowable without this device, so the first point says only that the
+ * centre is within a band an eighth of the radius either side of it.
+ *
  * ⚠️ `Math.random` is not merely discouraged here; using it would make two
  * renders of the same preview disagree, and a rider watching the boundary move
- * would reasonably conclude the feature is broken.
+ * would reasonably conclude the feature is broken. A new key does the same, so
+ * the key is kept, and write-once.
  */
-export function trimRadius(radius: Metres, activityId: string, zoneId: string): Metres {
+export async function trimRadius(
+  radius: Metres,
+  activityId: string,
+  zoneId: string,
+  key: CryptoKey,
+): Promise<Metres> {
   // Separated, so that ("ab", "c") and ("a", "bc") are different keys and two
   // rides cannot share a draw by accident. Written as an escape rather than as
   // the character itself: #143 took an invisible C0 control out of a source file
   // in this repository once already.
-  const draw = hash32(`${activityId}\u001f${zoneId}`) / 2 ** 32;
+  const mac = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`${activityId}\u001f${zoneId}`),
+  );
+  // The first 32 bits, unsigned and big-endian, as a fraction of 2³²: in
+  // [0, 1), so the jitter is symmetric about zero as the ADR requires.
+  const draw = new DataView(mac).getUint32(0) / 2 ** 32;
   const jitter = (draw * 2 - 1) * TRIM_JITTER_FRACTION;
   return (radius * (1 + jitter)) as Metres;
 }
@@ -170,6 +165,13 @@ export interface SharedTrack {
 export interface SharedTrackInput {
   /** Keys the jitter with each zone id. The activity's own id. */
   readonly activityId: string;
+  /**
+   * This device's trim key (#4449), which the jitter is drawn under
+   * ({@link trimRadius}). Needed only when there is a zone, so a rider with
+   * none makes no key; with a zone and no key, {@link sharedTrack} throws
+   * rather than trim at a radius anybody could compute.
+   */
+  readonly trimKey?: CryptoKey;
   readonly latitude: Samples<'latitude'> | undefined;
   readonly longitude: Samples<'longitude'> | undefined;
   readonly zones: readonly PrivacyZoneRecord[];
@@ -190,16 +192,21 @@ export interface SharedTrackInput {
  * `privacy.test.ts` asserts by walking the whole structure rather than by
  * checking the segments it expects to find.
  */
-export function sharedTrack(input: SharedTrackInput): SharedTrack {
-  const { activityId, latitude, longitude, zones } = input;
+export async function sharedTrack(input: SharedTrackInput): Promise<SharedTrack> {
+  const { activityId, latitude, longitude, zones, trimKey } = input;
+  if (zones.length > 0 && trimKey === undefined) {
+    throw new Error('a privacy zone is trimmed under the trim key, and none was given');
+  }
   const length = Math.max(latitude?.length ?? 0, longitude?.length ?? 0);
 
-  // Radii resolved once rather than per sample: `trimRadius` hashes a string,
-  // and a four-hour ride would hash it 14 400 times per zone otherwise.
-  const discs = zones.map((zone) => ({
-    centre: zone.centre,
-    radius: trimRadius(zone.radius, activityId, zone.id),
-  }));
+  // Radii resolved once rather than per sample: `trimRadius` signs a string,
+  // and a four-hour ride would sign it 14 400 times per zone otherwise.
+  const discs = await Promise.all(
+    zones.map(async (zone) => ({
+      centre: zone.centre,
+      radius: await trimRadius(zone.radius, activityId, zone.id, trimKey as CryptoKey),
+    })),
+  );
 
   const segments: TrackSegment[] = [];
   let current: TrackPoint[] = [];

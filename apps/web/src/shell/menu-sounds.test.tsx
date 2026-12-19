@@ -225,6 +225,7 @@ describe('the menus’ sounds — #946', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     expect(readMenuSoundPreference(store)).toEqual({ enabled: true, volume: 0.3 });
     writeMenuSoundPreference(store, { enabled: false, volume: 0.3 });
@@ -235,6 +236,7 @@ describe('the menus’ sounds — #946', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     expect(values.has(MENU_SOUNDS_STORAGE_KEY)).toBe(true);
 

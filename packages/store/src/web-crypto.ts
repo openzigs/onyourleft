@@ -51,7 +51,7 @@ import {
 
 import { StoreValidationError } from './errors';
 import type { AthleteId } from './ids';
-import type { DeviceKeyRecord } from './identity';
+import type { DeviceKeyRecord, TrimKeyRecord } from './identity';
 
 /**
  * The HPKE primitives (#1188, ADR 0047 D-3), beside the Ed25519 ones. A file
@@ -271,4 +271,46 @@ export async function ensureDeviceSigningKey(
   options: WebCryptoKeystoreOptions = {},
 ): Promise<SigningKey> {
   return ensureSigningKey(createWebCryptoKeystore(storage, owner, options));
+}
+
+/**
+ * The two store methods {@link ensureTrimKey} needs, named for
+ * {@link DeviceKeyStorage}'s reason: the harness's store satisfies it too.
+ */
+export interface TrimKeyStorage {
+  getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined>;
+  putTrimKey(record: TrimKeyRecord): Promise<void>;
+}
+
+/** HMAC over SHA-256: the trim key's algorithm (#4449). */
+const TRIM_KEY_ALGORITHM = { name: 'HMAC', hash: 'SHA-256', length: 256 } as const;
+
+/**
+ * This device's privacy-zone trim key for an athlete (#4449, ADR 0004 B):
+ * the stored one, or a new one made and kept on first use.
+ *
+ * A new key is HMAC-SHA-256 of 256 bits from `crypto.subtle.generateKey`,
+ * `extractable: false` — it signs and can never be read out. Two tabs making
+ * the first one at once race exactly as {@link createWebCryptoKeystore}'s do:
+ * `putTrimKey` is write-once, so the loser re-reads and adopts the winner's,
+ * and both draw the same radius.
+ */
+export async function ensureTrimKey(
+  storage: TrimKeyStorage,
+  owner: AthleteId,
+  options: WebCryptoKeystoreOptions = {},
+): Promise<CryptoKey> {
+  const stored = await storage.getTrimKey(owner);
+  if (stored !== undefined) return stored.key;
+  const now = options.now ?? (() => unixSeconds(Math.floor(Date.now() / 1000)));
+  const key = await crypto.subtle.generateKey(TRIM_KEY_ALGORITHM, false, ['sign']);
+  try {
+    await storage.putTrimKey({ athleteId: owner, key, createdAt: now() });
+  } catch (error) {
+    if (!(error instanceof StoreValidationError)) throw error;
+    const winner = await storage.getTrimKey(owner);
+    if (winner === undefined) throw error;
+    return winner.key;
+  }
+  return key;
 }

@@ -21,7 +21,7 @@ import { PhysicsError } from './physics-error';
 import {
   airSpeedMetresPerSecond,
   effectiveMassKilograms,
-  resistiveForces,
+  resistiveForcesFilled,
   type ResistiveForces,
 } from './terms';
 
@@ -98,7 +98,7 @@ export interface PowerRequirement {
  */
 export function powerRequired(input: PowerRequirementInput): PowerRequirement {
   const coefficients = withDefaultCoefficients(input.coefficients);
-  const forces = resistiveForces(input);
+  const forces = resistiveForcesFilled(input, coefficients);
   const speed = input.groundSpeed;
 
   const aerodynamicWatts = forces.aerodynamicNewtons * speed;

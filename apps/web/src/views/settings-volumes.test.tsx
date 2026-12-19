@@ -153,6 +153,7 @@ describe('Settings — music, effects and cues, heard from the graph — #2056',
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     const { fake, output } = await settings(store);
     const cues = busOf(fake, output, 'interval');

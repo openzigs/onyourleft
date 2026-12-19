@@ -278,22 +278,23 @@ export interface ParcelLanded {
 
 /**
  * How long a crash stops the drawn rider, in seconds — ADR 0094 D-3.1: the
- * crash's drawn length, `crash-look.ts` §`CRASH_SECONDS` (**1.8 s**), so the
- * rider is held for as long as they are drawn down and getting back up.
+ * crash's drawn length, `crash-look.ts` §`CRASH_SECONDS` (**3 s** since
+ * #3022, ADR 0094 D-10.3), so the rider is held for as long as they are drawn
+ * down, getting up and getting back on.
  */
 export const CRASH_STOP_SECONDS = CRASH_SECONDS;
 
 /**
  * What is left of a stop below which it is over, seconds: a stop is spent a
- * share of a frame at a time, so 1.8 s less 36 ticks of 0.05 s is a rounding
- * error from nought, not a 37th tick down.
+ * share of a frame at a time, so 3 s less 60 ticks of 0.05 s is a rounding
+ * error from nought, not a 61st tick down.
  */
 const STOP_SPENT_SECONDS = 1e-9;
 
 /**
  * How far the drawn rider may fall behind the ride, metres — ADR 0094 D-2.5's
  * rule, not a free number: the fastest avoidable speed times the stop,
- * rounded up to the next 5 m. 12 × 1.8 = 21.6, so **25 m**.
+ * rounded up to the next 5 m. 12 × 3 = 36, so **40 m**.
  */
 export const CRASH_OFFSET_BOUND_METRES =
   Math.ceil((AVOIDABLE_FASTEST_METRES_PER_SECOND * CRASH_STOP_SECONDS) / 5) * 5;
@@ -301,7 +302,7 @@ export const CRASH_OFFSET_BOUND_METRES =
 /**
  * How much faster than the ride the drawn rider moves while the banked
  * distance is paid out — ADR 0094 D-4.1: **25 %** of the ride's speed, so a
- * payout below 9.6 m/s takes `CRASH_STOP_SECONDS / 0.25`, 7.2 s.
+ * payout below 9.6 m/s takes `CRASH_STOP_SECONDS / 0.25`, 12 s.
  */
 export const CRASH_PAYOUT_SHARE = 0.25;
 
