@@ -56,6 +56,7 @@ import { stubAnalysis, type StubAnalysis } from '../analysis/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { ActivityDetailView } from '../views/ActivityDetailView';
 
+import { showSharedCopy } from './shared-copy-testing';
 import { stubActivity, stubDetail, stubLap, type StubDetail } from './testing';
 
 const ATHLETE = athleteId('athlete-a');
@@ -200,11 +201,10 @@ describe('the ride detail view passes the audit in every state it renders', () =
 
   it('with the shared view open', async () => {
     await openDetail(busyRide());
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    await activateWithKeyboard(reveal as HTMLButtonElement);
-    await settle();
+    // #4572: audited once the shared copy is on the page, not while it is
+    // still being worked out.
+    await showSharedCopy();
+    expect(document.body.textContent).toContain('Positions withheld');
     expectClean('the detail view with the shared view open');
   });
 

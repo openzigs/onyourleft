@@ -1305,25 +1305,31 @@ export function ActivityDetailView({
               <RouteFromRideSection port={port} activityId={activity.id} />
 
               <h3>What a shared copy would contain</h3>
+              {/*
+            #4572. The shared copy is asynchronous: its trim key is made on
+            first use (#4449). Until it arrives the map above still holds the
+            rider's own whole track, so the sentence that says so stays until
+            the shared copy is the thing drawn.
+          */}
+              {showShared && shared !== undefined ? null : (
+                // #1013: what a published copy would hide is a privacy sentence,
+                // kept on the screen whole.
+                <p className="oyl-muted" data-oyl-kept-visible="">
+                  Your own view shows your own track, whole — this ride is yours. A copy published
+                  anywhere else would have your privacy zones applied to it first.
+                </p>
+              )}
               {showShared ? (
                 <SharedSummary track={shared} own={activity.distance} />
               ) : (
-                <>
-                  {/* #1013: what a published copy would hide is a privacy sentence,
-                kept on the screen whole. */}
-                  <p className="oyl-muted" data-oyl-kept-visible="">
-                    Your own view shows your own track, whole — this ride is yours. A copy published
-                    anywhere else would have your privacy zones applied to it first.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      void revealShared();
-                    }}
-                  >
-                    Show what a shared copy would contain
-                  </Button>
-                </>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    void revealShared();
+                  }}
+                >
+                  Show what a shared copy would contain
+                </Button>
               )}
             </>
           ) : undefined}
@@ -1685,6 +1691,9 @@ function TraceSlot({
   );
 }
 
+/** What the shared-view panel says until its track has been computed (#4572). */
+export const SHARED_WORKING_TEXT = 'Working out what a shared copy would contain…';
+
 /** The shared-view panel, once its track has been computed. */
 function SharedSummary({
   track,
@@ -1698,7 +1707,7 @@ function SharedSummary({
   if (track === undefined) {
     return (
       <p className="oyl-muted" role="status">
-        Working out what a shared copy would contain…
+        {SHARED_WORKING_TEXT}
       </p>
     );
   }
