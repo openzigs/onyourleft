@@ -1767,14 +1767,14 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
       browser,
     }) => {
       const page = await sharedRide(browser, viewport, '?room=lap-race-report&sounds=on');
-      // ⚠️ Not the ride's invariants: on `main` this state already runs the
-      // actions panel off both windows (115 px at 1366×657), with or without
-      // any standings, and that is a defect of its own (#3295).
+      // #3295: the ride so far gives way here (and at 1366×657 the pacer,
+      // the ghost and the wind), so the actions panel fits the stage (115 px
+      // off it at 1366×657 before);
+      // `ride-conditions.browser.spec.ts` §"#2034" holds the ride's invariants.
       for (const [how, seen] of await bothWays(page)) {
-        // The ride so far is drawn again: nothing gives way for a panel not drawn.
-        for (const name of ['reading: Distance', 'reading: Calories']) {
-          const reading = named(seen.items, name);
-          expect(reading.box.width * reading.box.height, `${how}: ${name}`).toBeGreaterThan(1);
+        expect(laptopFaults(seen, viewport), how).toEqual([]);
+        for (const name of RIDE_SO_FAR_NAMES) {
+          expect(seen.givenWay, `${how}: ${name}`).toContain(name);
         }
       }
       expect((await compactStandings(page)).panel.width).toBeLessThanOrEqual(1);
