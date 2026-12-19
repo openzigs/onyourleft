@@ -704,7 +704,12 @@ describe('nothing is written except by Set — #3687', () => {
    * `ridAgainst` is the athlete's threshold before the ride. #3670 keeps the
    * threshold a workout was ridden against on the ride (`workoutThreshold`),
    * which is that threshold as it was and not an estimate, so it is let pass
-   * only while it equals it: an estimate written there is still caught.
+   * only while it equals it, and only at `rideFacts.workoutThreshold`: an
+   * estimate written there, or a key of that name anywhere else, is still caught.
+   * The comparison holds because these cases ride the workout against the same
+   * threshold the athlete row holds (`rideBuiltIn` passes `THRESHOLD_NOW` to
+   * `startWorkout`); a case that rides against another value goes red here, which
+   * is the safe way round.
    */
   function estimateKeys(record: unknown, ridAgainst: number | undefined): string[] {
     const keys: string[] = [];
@@ -712,7 +717,8 @@ describe('nothing is written except by Set — #3687', () => {
       if (typeof value !== 'object' || value === null) return;
       for (const [key, inner] of Object.entries(value)) {
         // `calories.basis` is how the calorie figure was made (#2433), not a test.
-        const asRidden = key === 'workoutThreshold' && inner === ridAgainst;
+        const asRidden =
+          path === 'rideFacts.' && key === 'workoutThreshold' && inner === ridAgainst;
         if (/estimate|basis|threshold(?!Share)/i.test(key) && path !== 'calories.' && !asRidden) {
           keys.push(`${path}${key}`);
         }
