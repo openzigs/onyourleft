@@ -555,31 +555,41 @@ const LEVELLING_BYTES_PER_BUILD = 4 * 1024;
 /** What a levelled build may cost against the same build with nothing mapped. */
 const LEVELLING_COST_RATIO = 3;
 
+/** Consecutive windows of one kind the settled reading is a mean of. */
+const SETTLED_RUN = 5;
+
 /**
- * #4577: the settled heap growth a build of one kind — the mean of the second-
- * to the fifth-lowest of its ten windows.
+ * #4577: the settled heap growth a build of one kind — the lowest mean of any
+ * {@link SETTLED_RUN} consecutive windows, in the order they were taken.
  *
- * A window free of a collection cannot read LOW: nothing is freed in it. It
- * reads high for what else the process did inside it, and that is more than
- * one window in ten: a merge-queue runner read six levelled windows of ten at
- * 436–440 KB a build and then four at 409 KB, its unlevelled ones four at
- * 450–544 KB and then six at 423 KB. Those are the compiler's tiers arriving
- * late on a loaded runner (a cold build on the development machine reads 810,
- * 640, 499, 436 and then 423 KB, the less-optimised code allocating more),
- * and the two kinds reach the last tier at different times, so a mean or a
- * median of all ten compares one kind's earlier tier with the other's later
- * one. The lower half is the
- * code as it settles. The lowest of all is left out as well, so that one
- * window that does read low moves nothing.
+ * A window reads high for what else the process did inside it, and on a
+ * loaded runner that is more than one window in ten: a merge-queue runner read
+ * six levelled windows of ten at 436–440 KB a build and then four at 409 KB,
+ * its unlevelled ones four at 450–544 KB and then six at 423 KB. Those are the
+ * compiler's tiers arriving late (a cold build on the development machine
+ * reads 810, 640, 499, 436 and then 423 KB, the less-optimised code
+ * allocating more), and the two kinds reach the last tier at different times,
+ * so a mean or a median of all ten compares one kind's earlier tier with the
+ * other's later one. A late tier spoils the FIRST windows of a kind; five
+ * consecutive windows past it are the code as it settles.
  *
- * ⚠️ What it gives up: an allocation made in fewer than every tenth build is
- * not in every window of ten builds, so it may sit only in the windows left
- * out. An allocation made every build, or every tenth, is in every window and
- * is seen.
+ * An allocation the levelling makes on only some builds is spread THROUGH the
+ * windows instead: one made every 50th build or more often falls in every run
+ * of five windows of ten builds, so it is in whichever run is read, and it is
+ * seen — #3118's every 50th still fails.
+ *
+ * ⚠️ What it assumes and gives up: the last tier arrives within the first
+ * five windows of each kind. A later one on the levelled kind fails the case;
+ * on the unlevelled kind it widens the limit by what that tier costs. An
+ * allocation made less often than every 50th build may miss the run read.
  */
 function settledBytesPerBuild(windows: readonly number[]): number {
-  const kept = [...windows].sort((a, b) => a - b).slice(1, Math.floor(windows.length / 2));
-  return kept.reduce((sum, each) => sum + each, 0) / kept.length;
+  let lowest = Number.POSITIVE_INFINITY;
+  for (let first = 0; first + SETTLED_RUN <= windows.length; first += 1) {
+    const run = windows.slice(first, first + SETTLED_RUN);
+    lowest = Math.min(lowest, run.reduce((sum, each) => sum + each, 0) / SETTLED_RUN);
+  }
+  return lowest;
 }
 
 /** #4577: whether levelled windows allocate no more a build than unlevelled ones. */
@@ -623,6 +633,21 @@ describe('the levelling gate reads past a window spoiled by the runner — #4577
     expect(allocatesNoMore(RECORDED_LEVELLED, RECORDED_UNLEVELLED)).toBe(true);
   });
 
+  it('fails windows where the levelling allocates on only some builds', () => {
+    // Every 20th levelled build: the windows take turns, 411 and 459 KB a
+    // build (the every-20th run #4577's review read). No run of five windows
+    // is free of it.
+    const settledLevelled = Array.from({ length: 10 }, (_, at) =>
+      at % 2 === 0 ? 411_000 : 459_000,
+    );
+    const settledUnlevelled = Array.from({ length: 10 }, () => 425_600);
+    expect(allocatesNoMore(settledLevelled, settledUnlevelled)).toBe(false);
+    // Every 50th, after a late tier spoiled the first windows: one window in
+    // five carries 1.2 MB, 120 KB a build.
+    const late = RECORDED_LEVELLED.map((each, at) => (at % 5 === 2 ? each + 120_000 : each));
+    expect(allocatesNoMore(late, RECORDED_UNLEVELLED)).toBe(false);
+  });
+
   it('fails the same windows when the levelling allocates in every one of them', () => {
     // An array of 2,600 doubles a build: what the levelled kind already
     // allocates less than the unlevelled one (about 14 KB), and then the limit.
@@ -640,8 +665,9 @@ describe('the levelling gate reads past a window spoiled by the runner — #4577
 
   it('passes the recorded slow windows once a settled window of each kind follows', () => {
     // Four windows saw no settled levelled build, and the bound is not
-    // loosened to pass them: they still fail alone. Windows read on the
-    // development machine afterwards pass.
+    // loosened to pass them: they still fail alone. Followed by settled
+    // windows — these two of each are development-machine readings, not CI
+    // ones — they pass.
     expect(costsLittle(RECORDED_SLOW_LEVELLED, RECORDED_SLOW_UNLEVELLED)).toBe(false);
     expect(
       costsLittle(
@@ -683,26 +709,33 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
    */
   const BUILDS_A_WINDOW = 10;
   /**
-   * #4577: the heap and the memory outside it. A typed array longer than a
-   * few elements keeps its elements outside V8's heap, so a `Float64Array` of
-   * 3,000 made a build read as nothing on the heap alone.
+   * #4577: heap growth a build over a window, the heap and the memory outside
+   * it, or `undefined` if a collection fell in it or memory outside the heap
+   * was released in it.
+   *
+   * A typed array longer than a few elements keeps its elements outside V8's
+   * heap, so a `Float64Array` of 3,000 made a build read as nothing on the
+   * heap alone. That memory is released by a sweeper running after a
+   * collection, in a window no collection is reported in: one read 250 KB a
+   * build against 459 with a typed array made every 12th build. A window it
+   * fell in reads low, as a window a collection fell in does, and is not kept
+   * either.
    */
-  const heapNow = (): number => {
-    const heap = getHeapStatistics();
-    return heap.used_heap_size + heap.external_memory;
-  };
-  /** Heap growth a build over a window, or `undefined` if a collection fell in it. */
   const heapPerBuild = (land: LandClassMask): number | undefined => {
     const profiler = new GCProfiler();
     profiler.start();
-    const before = heapNow();
+    const before = getHeapStatistics();
     builds(land, BUILDS_A_WINDOW);
-    const after = heapNow();
-    return profiler.stop().statistics.length > 0 ? undefined : (after - before) / BUILDS_A_WINDOW;
+    const after = getHeapStatistics();
+    const collected = profiler.stop().statistics.length > 0;
+    if (collected || after.external_memory < before.external_memory) return undefined;
+    const grew =
+      after.used_heap_size + after.external_memory - before.used_heap_size - before.external_memory;
+    return grew / BUILDS_A_WINDOW;
   };
   /** Windows of each kind the settled reading is taken over. */
   const WINDOWS = 10;
-  /** Windows tried for them, the two kinds in turn; a window a collection fell in is not kept. */
+  /** Windows tried for them, the two kinds in turn; a window {@link heapPerBuild} does not read is not kept. */
   const ATTEMPTS = 80;
 
   it('allocates no more a build with the town levelled than with nothing mapped', () => {
@@ -711,23 +744,21 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     // it: one distance read a vertex, into the lent arrays, and nothing kept.
     builds(NO_LAND_CLASS, 300);
     builds(block.mask, 300);
-    // #3118: held as the mean of ten windows of each, the two kinds taken in
-    // turn, the largest and the smallest of each kind left out. A single window
-    // reads whatever else the process did inside it: a compiler's one-off made
-    // CI read 453 KB a build against 285 KB, and 494 against 450, with nothing
-    // changed — and code it drops reads as the heap shrinking, which could hide
-    // an allocation. One such window of ten is left out. Levelling that
-    // allocates a build is in every window, and one that allocates every 50th
-    // build is in two of them, so the second stays in the mean and it fails.
-    // ⚠️ What it gives up: an allocation made once in 100 builds or rarer is in
-    // one window at most, and is not seen. No window is measured again for
-    // reading high: that would stop at the first clean one, and a recurring
-    // allocation has clean windows.
-    // #4577: not the mean of eight windows any longer. On a loaded runner the
-    // compiler's last tier arrives late, and at different times for the two
-    // kinds, so more than one window of ten reads high; the reading is now the
-    // lower half of each kind (`settledBytesPerBuild`, which says what that
-    // gives up: an allocation made less often than every tenth build).
+    // #3118: held over ten windows of each, the two kinds taken in turn. A
+    // single window reads whatever else the process did inside it: a
+    // compiler's one-off made CI read 453 KB a build against 285 KB, and 494
+    // against 450, with nothing changed. A window a collection fell in is not
+    // kept: what a collection frees reads as the heap shrinking, which could
+    // hide an allocation. No window is measured again for reading high: that
+    // would stop at the first clean one, and a recurring allocation has clean
+    // windows.
+    // #4577: read as the lowest mean of five consecutive windows of each kind
+    // (`settledBytesPerBuild`, which says what it assumes and gives up), not
+    // the trimmed mean of all ten: a late tier spoiled six windows of ten.
+    // Since external memory is counted, a window with no collection could
+    // also read low for an array's store the sweeper released after an
+    // earlier one; none has been seen (the windows of a kind agree to about
+    // 1 KB), and one such window counts at a fifth in the run read.
     const unlevelled: number[] = [];
     const levelled: number[] = [];
     for (
