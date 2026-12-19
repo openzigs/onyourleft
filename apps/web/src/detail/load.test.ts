@@ -16,16 +16,27 @@
 
 import {
   beatsPerMinute,
+  degreesLatitude,
+  degreesLongitude,
+  distanceBetween,
+  geographicPosition,
   metres,
   metresPerSecond,
   seconds,
   unixSeconds,
   watts,
 } from '@onyourleft/domain';
-import { activityId, athleteId, type Samples } from '@onyourleft/store';
+import {
+  activityId,
+  athleteId,
+  privacyZoneId,
+  type PrivacyZoneRecord,
+  type Samples,
+} from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
 import { loadOverview, loadSharedTrack, loadTrace } from './load';
+import { trimRadius } from './privacy';
 import { CHART_POINTS } from './series';
 import { stubActivity, stubDetail, stubLap } from './testing';
 
@@ -296,6 +307,62 @@ describe('loadSharedTrack — the preview, and what it reads', () => {
     // other field and mean opposite things to a rider deciding whether to
     // publish.
     expect((await loadSharedTrack(port, RIDE))?.zonesApplied).toBe(0);
+  });
+});
+
+describe('loadSharedTrack — the trim key it draws a zone’s edge under (#4449)', () => {
+  const HOME = geographicPosition(degreesLatitude(51.5074), degreesLongitude(-0.1278));
+  /** One metre a sample, due north from home: the first emitted point says the radius to a metre. */
+  const north = (count: number) => ({
+    latitude: Array.from({ length: count }, (_unused, index) =>
+      degreesLatitude(HOME.latitude + index / 111_194.93),
+    ) as Samples<'latitude'>,
+    longitude: Array.from({ length: count }, () =>
+      degreesLongitude(HOME.longitude),
+    ) as Samples<'longitude'>,
+  });
+  const home: PrivacyZoneRecord = {
+    id: privacyZoneId('home'),
+    athleteId: ATHLETE,
+    centre: HOME,
+    radius: metres(500),
+    label: 'home',
+    createdAt: unixSeconds(1),
+  };
+  const zoned = (zones: readonly PrivacyZoneRecord[]) =>
+    stubDetail(
+      ATHLETE,
+      { activity: stubActivity({ hasPosition: true }), channels: north(800), laps: [] },
+      zones,
+    );
+
+  it('makes no key for an athlete with no zone', async () => {
+    const port = zoned([]);
+    await loadSharedTrack(port, RIDE);
+    await expect(port.store.getTrimKey(ATHLETE)).resolves.toBeUndefined();
+  });
+
+  it('makes the key on the first open, keeps it, and draws the same edge under it on the next', async () => {
+    const port = zoned([home]);
+    const first = await loadSharedTrack(port, RIDE);
+    const kept = (await port.store.getTrimKey(ATHLETE))?.key;
+    if (kept === undefined) throw new Error('the shared view made no trim key');
+    // The edge is the radius drawn under THAT key: the first emitted point is
+    // the first sample beyond it, to the metre.
+    const radius = await trimRadius(home.radius, RIDE, home.id, kept);
+    const { latitude, longitude } = north(800);
+    const beyond = latitude.findIndex(
+      (lat, index) =>
+        distanceBetween(
+          geographicPosition(lat ?? degreesLatitude(0), longitude[index] ?? degreesLongitude(0)),
+          HOME,
+        ) > radius,
+    );
+    expect(first?.startsAtIndex).toBe(beyond);
+    // And the next open draws it again under the same key, not a new one.
+    const second = await loadSharedTrack(port, RIDE);
+    expect(second?.startsAtIndex).toBe(first?.startsAtIndex);
+    expect((await port.store.getTrimKey(ATHLETE))?.key).toBe(kept);
   });
 });
 

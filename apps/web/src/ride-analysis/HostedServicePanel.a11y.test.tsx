@@ -105,8 +105,26 @@ describe('every state of the hosted-service section passes the audit (#1251)', (
       { key: SCRIPTED_HOSTED_KEY, consent: { origin: 'https://old.example' } },
     ],
     ['a consent and no key', { key: null, consent: { origin: 'https://old.example' } }],
+    // #4319: what is left on the instance's own key, and the month's limit reached —
+    // the operator's own account, whose jobs a metered instance counts too.
+    [
+      'the operator’s own key on a metered instance, with what is left and the limit reached',
+      {
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'operator-command' },
+        consent: { origin: SCRIPTED_HOSTED_KEY.origin },
+        allowance: {
+          freeWriteUps: { limit: 3, used: 1 },
+          writeUps: { limit: 20, used: 5 },
+          rePlans: { limit: 10, used: 10 },
+          rideMinutes: { limit: 120, used: 30 },
+          ceilingReached: true,
+        },
+      },
+    ],
   ] as const)('%s', async (what, held) => {
     await open(scriptedHostedSettings(held));
+    // The state audited is the state named: what is left is drawn where the instance sent it.
+    expect(queryAll(panel(), 'li'), what).toHaveLength('allowance' in held ? 4 : 0);
     expectClean(what);
     expectControls(what);
   });

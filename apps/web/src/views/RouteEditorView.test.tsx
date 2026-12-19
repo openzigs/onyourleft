@@ -38,6 +38,7 @@ import {
   mount,
   queryAll,
   settle,
+  settledWhen,
   submitForm,
   typeInto,
   type Mounted,
@@ -454,6 +455,11 @@ describe('saving', () => {
     await press(editor.view, 'Move the new start west');
     await press(editor.view, 'Change the start');
     await press(editor.view, 'Save over “Saturday”');
+    // #4572: the refusal waits on a trim key made on first use, not on turns.
+    await settledWhen(
+      () => editor.view.container.textContent.includes('starts inside one of your privacy zones'),
+      'the refusal to save over a shared route',
+    );
     expect(editor.view.container.textContent).toContain('starts inside one of your privacy zones');
     const read = await editor.routes.store.getRoute(ATHLETE, ID);
     expect(read?.profile).toEqual(saturday().profile);

@@ -31,6 +31,8 @@ import {
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
 
 const OWNER = athleteId('athlete-a');
+/** 3 December 2026, midday UTC: the clock a Set is dated by (#3689). */
+const SET_AT = unixSeconds(1_796_299_200);
 
 const ESTIMATE: TestRideEstimate = {
   test: 'ramp',
@@ -67,12 +69,16 @@ async function offer(
   given: TestRideEstimate,
   store = true,
 ): Promise<ReturnType<typeof stubAnalysis>> {
-  const analysis = stubAnalysis(OWNER, [], {
-    id: OWNER,
-    displayName: 'A',
-    createdAt: unixSeconds(1),
-    thresholdPower: watts(230),
-  });
+  const analysis = {
+    ...stubAnalysis(OWNER, [], {
+      id: OWNER,
+      displayName: 'A',
+      createdAt: unixSeconds(1),
+      thresholdPower: watts(230),
+    }),
+    // #3689: the clock a Set is dated by.
+    now: () => SET_AT,
+  };
   mounted = await mount(
     <main>
       <h1>Ride</h1>
@@ -181,6 +187,18 @@ describe('the threshold-estimate offer — #2307', () => {
     await settle();
     expect(analysis.thresholdWrites).toHaveLength(1);
   });
+
+  it.each([
+    ['ramp', 'ramp-test'],
+    ['twenty-minute', 'twenty-minute-test'],
+  ] as const)(
+    'Set stores which test the number came from, a %s test as %s, dated by the clock — #3689',
+    async (test, how) => {
+      const analysis = await offer({ ...ESTIMATE, test });
+      await press('Set my threshold to 247 W');
+      expect(analysis.thresholdWrites.map((each) => each.setBy)).toEqual([{ how, at: SET_AT }]);
+    },
+  );
 
   it('says the answer to Keep once, live, and writes nothing', async () => {
     const analysis = await offer(ESTIMATE);
@@ -299,7 +317,11 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(document.body.textContent).toContain(AT_LEAST_NEXT_TEXT);
     await press('Set my threshold to 225 W');
     expect(analysis.thresholdWrites).toEqual([
-      { thresholdPower: 225, thresholdHeartRate: undefined },
+      {
+        thresholdPower: 225,
+        thresholdHeartRate: undefined,
+        setBy: { how: 'ramp-test', at: SET_AT },
+      },
     ]);
     expect(audit()).toBe('');
   });

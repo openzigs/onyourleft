@@ -96,6 +96,7 @@ import {
   deliveryDrawnOf,
   deliveryWeatherOf,
   deliveryKindProbe,
+  deliveryPaintProbe,
   deliveryProgramsProbe,
   MARKER_DIAMOND_HEIGHTS,
   threeGameRenderer,
@@ -149,6 +150,7 @@ declare global {
       rideLookShowcase(look: RideLook): void;
       kinds(world: 'stylised' | 'realistic'): Readonly<Record<ProbedKind, readonly boolean[]>>;
       pullingOut(world: 'stylised' | 'realistic'): PullingOutReading;
+      carPaints(): readonly (readonly [number, number, number])[];
       showcase(): void;
       carsShowcase(): void;
       mailboxShowcase(): void;
@@ -619,6 +621,16 @@ function pullingOut(world: 'stylised' | 'realistic'): PullingOutReading {
     body: deliveryKindProbe(canvas(256, 256), world, 'car-pulling-out', KIND_POINTS),
     marker: { 'parked-car': marker('parked-car'), 'car-pulling-out': marker('car-pulling-out') },
   };
+}
+
+/** #2395: the body of a parked car first and of one second on the round, read off the screen. */
+function carPaints(): readonly (readonly [number, number, number])[] {
+  return deliveryPaintProbe(
+    canvas(256, 256),
+    'stylised',
+    [0, 1],
+    KIND_POINTS[0] as readonly [number, number],
+  );
 }
 
 function probeCalls(world: 'stylised' | 'realistic', count: number): DeliveryCalls {
@@ -1184,6 +1196,7 @@ window.__oylDelivery = {
   rideLookShowcase,
   kinds,
   pullingOut,
+  carPaints,
   showcase,
   inLane,
   inLaneShowcase,

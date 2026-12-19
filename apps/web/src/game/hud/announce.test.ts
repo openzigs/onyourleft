@@ -451,6 +451,43 @@ describe('an open-world ride’s next junction — #2898', () => {
   });
 });
 
+describe('a level’s hazard and "Control lost" with announcements off — #2395', () => {
+  const OFF: AnnouncementPreference = { ...ON, enabled: false };
+  const hazard = {
+    kind: 'delivery-obstacle-ahead',
+    text: 'A bin ahead, in the left lane.',
+  } as const;
+  const lost = { kind: 'trainer-lost', text: 'Control lost' } as const;
+
+  it('takes the slot from a hazard sentence still waiting for it', () => {
+    // A sentence said at 0 holds the window; the hazard waits, then "Control lost" comes.
+    const { said } = run(
+      [
+        { now: 0, events: [{ kind: 'interval-now', text: 'Interval now.' }] },
+        { now: 1, events: [hazard] },
+        { now: 2, events: [lost] },
+        { now: 3 },
+        { now: 6 },
+      ],
+      OFF,
+    );
+    expect(said).toEqual(['Interval now.', undefined, undefined, 'Control lost', undefined]);
+  });
+
+  it('says "Control lost" up to the window late behind a hazard sentence already said, as the rank 5g note states', () => {
+    const { said } = run(
+      [
+        { now: 0, events: [hazard] },
+        { now: 0.5, events: [lost] },
+        { now: 2.9 },
+        { now: ANNOUNCE_WINDOW_SECONDS },
+      ],
+      OFF,
+    );
+    expect(said).toEqual(['A bin ahead, in the left lane.', undefined, undefined, 'Control lost']);
+  });
+});
+
 describe('a lap of the course, as it ends — #1312', () => {
   const lap = { kind: 'lap-ended', text: 'Lap 2: 9 minutes 52 seconds.' } as const;
 

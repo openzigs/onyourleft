@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -26,6 +27,8 @@ import { ConfirmDialog } from '../design/ConfirmDialog';
 import { Button } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { FileDrop } from '../design/FileDrop';
+import { Reading } from '../design/Reading';
+import { ScrollTable } from '../design/ScrollTable';
 import { SectionHeading } from '../design/SectionHelp';
 // The part's own module, not the kit's index: this list reaches only what it draws (#941).
 import { StatusMessage } from '../design/StatusMessage';
@@ -40,7 +43,6 @@ import {
   type BuildRefusal,
 } from '../workouts/build';
 import { blockChartPaths, CARD_TOP_SHARE, type BlockChartPaths } from '../workouts/block-chart';
-import { BlockChart } from '../workouts/BlockChart';
 import {
   builtInFilterFromQuery,
   hrefForSavedWorkouts,
@@ -49,7 +51,16 @@ import {
   workoutsListOf,
   type WorkoutsList,
 } from '../workouts/built-in';
-import { blockText, hardestFact, workoutRow, type WorkoutRow } from '../workouts/library';
+import {
+  BLOCK_KIND_WORDS,
+  blockTableRow,
+  blockText,
+  durationReadings,
+  hardestFact,
+  workoutRow,
+  type WorkoutRow,
+} from '../workouts/library';
+import { ProfileChart } from '../workouts/ProfileChart';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 import { exportedWorkout, workoutFromFile } from '../workouts/transfer';
 import { WorkoutCard } from '../workouts/WorkoutCard';
@@ -102,15 +113,10 @@ import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWo
  * screen that starts it.
  */
 
-/** The words for a block kind, in the order the picker offers them. */
-const BLOCK_KINDS: readonly { readonly kind: BlockDraft['kind']; readonly label: string }[] = [
-  { kind: 'steady', label: 'Steady' },
-  { kind: 'intervals', label: 'Intervals' },
-  { kind: 'ramp', label: 'Ramp' },
-  { kind: 'free-ride', label: 'Free ride' },
-  // #1241: ADR 0048 D-12's name for it, and none of the names it rules out.
-  { kind: 'heart-rate-hold', label: 'Heart-rate hold' },
-];
+/** The words for a block kind, in the order the picker offers them (`library.ts` §`BLOCK_KIND_WORDS`). */
+const BLOCK_KINDS: readonly { readonly kind: BlockDraft['kind']; readonly label: string }[] = (
+  ['steady', 'intervals', 'ramp', 'free-ride', 'heart-rate-hold'] as const
+).map((kind) => ({ kind, label: BLOCK_KIND_WORDS[kind] }));
 
 export interface WorkoutsViewProps {
   /**
@@ -186,7 +192,8 @@ function zonesOnCards(entries: readonly ListedWorkout[]): readonly number[] {
 }
 
 /**
- * A workout's block chart — #1043 — or nothing, for one that cannot be expanded.
+ * A workout's profile — #1043, drawn with its scale and minutes since #3666
+ * (`workouts/ProfileChart.tsx`) — or nothing, for one that cannot be expanded.
  *
  * The builder hands it blocks that are each valid but may not yet make a
  * rideable workout (none at all, or more than `MAXIMUM_SEGMENTS` between them):
@@ -209,8 +216,54 @@ const WorkoutBlockChart = memo(function WorkoutBlockChart({
       return undefined;
     }
   }, [blocks]);
-  return timeline === undefined ? null : <BlockChart segments={timeline.segments} />;
+  return timeline === undefined ? null : <ProfileChart segments={timeline.segments} />;
 });
+
+/**
+ * A saved workout's blocks as a table — #3666: one row per block as the rider
+ * wrote it (`library.ts` §`blockTableRow`), so an intervals block is one row.
+ * It is the profile's complete text alternative: every block, its length,
+ * its target and its zone by name. The workout's shape sentence, which the
+ * detail said under "Shape" until then, is the summary line just ahead of it.
+ */
+function BlocksTable({ entry }: { readonly entry: WorkoutEntry }): JSX.Element {
+  return (
+    <>
+      {/* The shape sentence, as the table's summary just ahead of it: kept
+          out of the caption, which names the scroll region. */}
+      <dl className="oyl-blocks-summary">
+        <dt>Shape</dt>
+        <dd>{entry.row.shape}</dd>
+      </dl>
+      <ScrollTable className="oyl-table" caption="Blocks, in order">
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Block</th>
+            <th scope="col">Length</th>
+            <th scope="col">Target</th>
+            <th scope="col">Zone</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entry.record.workout.blocks.map((block, index) => {
+            const row = blockTableRow(block);
+            return (
+              // A block's place is its identity: the table is drawn whole.
+              <tr key={index} data-oyl-block-row="">
+                <td>{String(index + 1)}</td>
+                <td>{row.block}</td>
+                <td>{row.length}</td>
+                <td>{row.target}</td>
+                <td>{row.zone}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </ScrollTable>
+    </>
+  );
+}
 
 /**
  * A new workout's id: `workout-` and a random UUID, never the clock (#1100).
@@ -631,22 +684,46 @@ export function WorkoutsView({
         <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
           {shown.entry.row.name}
         </h2>
+        {/*
+          #3666: heading, facts, the profile with its scale, its zone key,
+          the blocks table, then the two occasional actions on one row. The
+          actions are not ride controls, so the picture rides above them
+          (until then it sat under them, #1043's "pushes none of them down").
+        */}
         <dl className="oyl-activity-card__facts">
           <div>
             <dt>Length</dt>
-            <dd>{shown.entry.row.duration}</dd>
+            <dd>
+              {durationReadings(shown.entry.row.totalSeconds).map(({ value, unit }, index) => (
+                // A pair's place is its identity: an hour's, then the minutes'.
+                <Fragment key={index}>
+                  {index === 0 ? null : ' '}
+                  <Reading value={value} unit={unit} />
+                </Fragment>
+              ))}
+            </dd>
           </div>
           <div>
             <dt>Hardest</dt>
-            <dd>{hardestText(shown.entry.row)}</dd>
+            <dd>
+              {shown.entry.row.hardestPercent === undefined ? (
+                hardestText(shown.entry.row)
+              ) : (
+                <Reading value={`${String(shown.entry.row.hardestPercent)}%`} unit="of threshold" />
+              )}
+            </dd>
           </div>
           <div>
-            <dt>Shape</dt>
-            <dd>{shown.entry.row.shape}</dd>
+            <dt>Blocks</dt>
+            <dd>
+              <Reading value={String(shown.entry.row.blockCount)} />
+            </dd>
           </div>
         </dl>
+        <WorkoutBlockChart blocks={shown.entry.record.workout.blocks} />
+        <BlocksTable entry={shown.entry} />
 
-        <p>
+        <p className="oyl-workout-actions">
           {save === undefined ? null : (
             <Button
               variant="secondary"
@@ -655,21 +732,21 @@ export function WorkoutsView({
                 onExport(shown.entry.record);
               }}
             >
-              Export {shown.entry.row.name}
+              Export<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
             </Button>
-          )}{' '}
+          )}
+          {/* #3666: the destructive one last, two spacing steps after the other. */}
           <Button
             variant="secondary"
             type="button"
+            className="oyl-workout-actions__delete"
             onClick={() => {
               setPendingDelete(shown.entry.row);
             }}
           >
-            Delete {shown.entry.row.name}
+            Delete<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
           </Button>
         </p>
-        {/* #1043: below the workout's own controls, so it pushes none of them down. */}
-        <WorkoutBlockChart blocks={shown.entry.record.workout.blocks} />
         {exported === undefined ? null : (
           <StatusMessage tone="success" live>
             {exported}

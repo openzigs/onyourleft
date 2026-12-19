@@ -29,10 +29,24 @@
  *   the entry's reason stays true, and the entry names the test that holds
  *   its own rule.
  *
+ * ## Ids in a body or a query (#4497)
+ *
+ * {@link FIELD_IDS} is every property of a route's `request` or `form`
+ * schema, at any depth, and every parameter of its `query` schema, whose name
+ * is an id's: one ending in `Id`, `Ids` or `Sha256`, or the name of a path
+ * parameter anywhere in the table (but `kind`, which names a kind of thing,
+ * not one). Each needs an entry in {@link FIELD_SWEEP}, and the first test
+ * fails until it has one: `hidden`, probed exactly as a path's id is, or
+ * `exempt`, saying why the id is not another rider's entity. A route that
+ * reads its query without declaring it fails here too, so a query id cannot
+ * be added out of the sweep's sight. A name that is no id's (`username`,
+ * `code`, `token`) is outside it: a credential, not a reference.
+ *
  * The probes run in three passes, in file order: B's calls about A's hidden
  * entities, while every entity is intact; B's by-design calls, some of which
  * change A's board; and the controls, which change A's own data, the
- * destructive ones last.
+ * destructive ones last. The body and query probes, and their controls, run
+ * between the second and the third.
  */
 
 import type { ScreenedWriteUp } from '@onyourleft/analysis';
@@ -50,7 +64,7 @@ import {
 } from './moderation/moderation-testing.ts';
 import { fakeRoomRouter } from './operate/rooms-testing.ts';
 import { assessReadiness } from './readiness.ts';
-import type { Route } from './route-kit.ts';
+import type { Route, Schema } from './route-kit.ts';
 import { madePublicRoom, madeRoom, PUBLIC_ROOMS_ON } from './rooms/rooms-testing.ts';
 import { ROUTES } from './routes.ts';
 import { definitionFixture, RIDE_STARTED_AT } from './segments/segments-testing.ts';
@@ -102,6 +116,10 @@ interface Fixtures {
   readonly noticeId: string;
   /** The race route A's ride is offered as a ghost on. */
   readonly raceRoute: string;
+  /** The synced id of A's ride, as a write-up or a history search names it (#1229). */
+  readonly rideId: string;
+  /** A second segment A published, with A's effort alone on it. */
+  readonly quietSegmentId: string;
 }
 
 /** The value of each path parameter that names A's entity. */
@@ -256,6 +274,112 @@ const SWEEP: Readonly<Record<string, Hidden | ByDesign>> = {
   },
 };
 
+/** A path parameter's name names an entity — but `kind`, which names a kind of thing. */
+const PATH_ID_NAMES = new Set(PATH_ROUTES.flatMap(paramsOf).filter((name) => name !== 'kind'));
+const isIdName = (name: string): boolean =>
+  /(?:Id|Ids|Sha256)$/.test(name) || PATH_ID_NAMES.has(name);
+
+/** Every property a schema names, at any depth. */
+const propertiesOf = (schema: Schema | undefined): string[] => {
+  if (schema === undefined) return [];
+  if ('$ref' in schema) throw new Error(`${schema.$ref}: the sweep cannot read a $ref yet`);
+  if ('items' in schema) return propertiesOf(schema.items);
+  if (!('properties' in schema)) return [];
+  return Object.entries(schema.properties).flatMap(([name, inner]) => [
+    name,
+    ...propertiesOf(inner),
+  ]);
+};
+
+/** `operationId body.name` or `operationId query.name`, for every id a route reads outside its path. */
+const fieldIdsOf = (route: Route): string[] => [
+  ...[...propertiesOf(route.request), ...propertiesOf(route.form)]
+    .filter(isIdName)
+    .map((name) => `${route.operationId} body.${name}`),
+  ...propertiesOf(route.query)
+    .filter(isIdName)
+    .map((name) => `${route.operationId} query.${name}`),
+];
+
+const FIELD_IDS = ROUTES.filter((route) => !isStaff(route)).flatMap(fieldIdsOf);
+
+interface FieldHidden {
+  readonly kind: 'hidden';
+  /** A's id, which B's call names. */
+  readonly id: (fx: Fixtures) => string;
+  /** The rest of the body, beside the id. */
+  readonly body?: Readonly<Record<string, unknown>>;
+  /**
+   * \`status\`: A's control must differ from A's call about nobody's id in its
+   * status — for a route whose answer carries a fresh id every time, so its
+   * text would differ whether or not the id reached anything.
+   */
+  readonly control?: 'status';
+}
+
+interface FieldExempt {
+  readonly kind: 'exempt';
+  /** Why the id is not another rider's entity, or is reached by design, and where that is held. */
+  readonly reason: string;
+}
+
+const exempt = (reason: string): FieldExempt => ({ kind: 'exempt', reason });
+
+/** The caller's own device key, which the statement it signs carries. */
+const OWN_SIGNING_KEY = exempt(
+  'the caller’s OWN device key, the one whose signature over the statement the route checks before it reads anything stored under it',
+);
+
+/** A seat of the room in the path, which {@link SWEEP}'s entry for the route sends. */
+const SEAT = exempt(
+  'a seat of the room in the path, never an athlete; swept with that path, whose SWEEP entry sends B’s call naming seat 1 of A’s room',
+);
+
+const FIELD_SWEEP: Readonly<Record<string, FieldHidden | FieldExempt>> = {
+  // #1229: a named ride must be one of the CALLER's live synced rides.
+  'searchHistory body.rideId': {
+    kind: 'hidden',
+    id: (fx) => fx.rideId,
+    body: { query: 'a steady ride', limit: 6, characters: 5_400 },
+  },
+  'startAnalysisJob body.rideId': {
+    kind: 'hidden',
+    id: (fx) => fx.rideId,
+    body: jobBody(),
+    control: 'status',
+  },
+  // #4473: the caller's own efforts, on one segment.
+  'listSharedSegmentEfforts query.segmentId': { kind: 'hidden', id: (fx) => fx.quietSegmentId },
+
+  'sealedRequest body.keyId': exempt(
+    'names one of the INSTANCE’s own keys, the one the envelope is sealed to; no rider holds one (sealed/sealed.test.ts)',
+  ),
+  'createChallenge body.publicKey': exempt(
+    'the device key the caller will sign with; a nonce is of use only to whoever holds its private key, and nothing stored under the key is answered (auth/sign-in.test.ts)',
+  ),
+  'createSession body.publicKey': OWN_SIGNING_KEY,
+  'createLeaveSession body.publicKey': OWN_SIGNING_KEY,
+  'linkDevice body.publicKey': OWN_SIGNING_KEY,
+  'recoverAccount body.publicKey': OWN_SIGNING_KEY,
+  'claimInstanceOwner body.publicKey': exempt(
+    'the key the owner’s claim code is redeemed for; the code is the one secret that admits it (auth/owner-claim.test.ts)',
+  ),
+  'reportAthlete body.athleteId': exempt(
+    'a report names another athlete by design and goes to the moderators, never to them; it answers 204 whether or not the athlete exists (moderation/choke-point.test.ts)',
+  ),
+  'setRaceRoute body.routeSha256': exempt(
+    'the SHA-256 of a route file, the address every rider racing that route names alike — not an entity anybody holds (sync/race-ghost.test.ts)',
+  ),
+  'reportInRoom body.riderId': SEAT,
+  'removeFromMyRoom body.riderId': SEAT,
+  'setHostedModelKey body.key': exempt(
+    'the rider’s own API key for their hosted model, a secret they supply: no id of anything stored (analysis/hosted-routes.test.ts)',
+  ),
+  'recordHostedConsent body.key': exempt(
+    '`own` or `shared`, which kind of key the consent is given to: an enum, no id of anything stored (analysis/hosted-routes.test.ts)',
+  ),
+};
+
 const pathOf = (route: Route, values: Readonly<Record<string, string>>): string =>
   route.path.replace(/\{([A-Za-z]+)\}/g, (_, name: string) => {
     const value = values[name];
@@ -277,6 +401,31 @@ describe('the sweep covers every route with a path parameter (#4448)', () => {
         .sort(),
     );
     expect(STAFF_ROUTES.length).toBeGreaterThan(0);
+  });
+
+  it('has an entry for every id a route reads from its body or its query (#4497)', () => {
+    expect(Object.keys(FIELD_SWEEP).sort()).toEqual([...FIELD_IDS].sort());
+    for (const [field, entry] of Object.entries(FIELD_SWEEP)) {
+      if (entry.kind === 'exempt') expect(entry.reason.length, field).toBeGreaterThan(40);
+    }
+  });
+
+  it('holds every staff route with an id in its body or query to the path sweep’s no-such-route check', () => {
+    // A staff route answers B as no route before it reads anything; the path
+    // sweep proves that of every staff route it calls, so one outside it would go unproved.
+    const unswept = ROUTES.filter(
+      (route) => isStaff(route) && fieldIdsOf(route).length > 0 && !STAFF_ROUTES.includes(route),
+    );
+    expect(unswept.map((route) => route.operationId)).toEqual([]);
+  });
+
+  it('knows every route that reads its query: the route declares it', () => {
+    for (const route of ROUTES) {
+      expect(
+        /searchParams|\.url\b/.test(route.handle.toString()),
+        `${route.operationId}: reads the query exactly when it declares \`query\``,
+      ).toBe(route.query !== undefined);
+    }
   });
 
   it('says why, for every route that reaches another rider’s entity by design', () => {
@@ -405,6 +554,10 @@ describe('rider B, calling every route with a path parameter with rider A’s id
     // A's sync item.
     const itemKey = 'note-of-rider-a';
     await ok(riderA, 'POST', `/v1/sync/items/note/${itemKey}`, { body: 'A’s own note' });
+    // A's write-up of that ride, which a history search naming it leaves out (#1229).
+    await ok(riderA, 'POST', '/v1/sync/items/write-up/ride-1', {
+      body: JSON.stringify({ text: 'A steady ride, the one being written about.' }),
+    });
 
     // A's analysis job, run to its end.
     const job = JSON.parse(await ok(riderA, 'POST', '/v1/analysis/jobs', jobBody())) as {
@@ -429,6 +582,13 @@ describe('rider B, calling every route with a path parameter with rider A’s id
     };
     const effortId = board.rows.find((row) => row.yours)?.effortId;
     if (effortId === undefined) throw new Error('A’s effort is not on the board');
+
+    // A second segment of A's, with A's effort alone on it: B's own efforts
+    // there are none, so B's list about it is B's list about none.
+    const quiet = JSON.parse(
+      await ok(riderA, 'POST', '/v1/segments', { segment: definitionFixture('Quiet segment') }),
+    ) as { segmentId: string };
+    await ok(riderA, 'POST', `/v1/segments/${quiet.segmentId}/efforts/${content}`, effort);
 
     // A's rooms: an open private one, a finished race with A's result, a public one.
     room = (await madeRoom(world, riderA.token)).roomId;
@@ -532,7 +692,10 @@ describe('rider B, calling every route with a path parameter with rider A’s id
       reportId: String(reports.reports[0]?.reportId),
       noticeId: String(notices.notices[0]?.noticeId),
       raceRoute,
+      rideId: 'ride-1',
+      quietSegmentId: quiet.segmentId,
     };
+    await world.history.idle();
   });
   afterAll(() => world.close());
 
@@ -596,6 +759,62 @@ describe('rider B, calling every route with a path parameter with rider A’s id
         entry.body,
       );
       expect(answer.status, answer.text).toBeLessThan(300);
+    });
+  });
+
+  const fieldEntries = Object.entries(FIELD_SWEEP).flatMap(([field, entry]) =>
+    entry.kind === 'hidden' ? [[field, entry] as const] : [],
+  );
+
+  /** The call about `id`: in the body beside the entry's, or in the query. */
+  const fieldCall = (field: string, entry: FieldHidden, id: string) => {
+    const [operationId = '', named = ''] = field.split(' ');
+    const [where, name = ''] = named.split('.');
+    const route = routeOf(operationId);
+    const path = pathOf(route, valuesOf(fx));
+    return where === 'query'
+      ? {
+          route,
+          path: `${path}?${new URLSearchParams({ [name]: id }).toString()}`,
+          body: undefined,
+        }
+      : { route, path, body: { ...entry.body, [name]: id } };
+  };
+
+  const fieldCalls = (field: string, entry: FieldHidden) => {
+    const name = field.split('.')[1] ?? '';
+    const id = entry.id(fx);
+    return {
+      real: fieldCall(field, entry, id),
+      absent: fieldCall(field, entry, absentLike(name, id, fx)),
+    };
+  };
+
+  describe('an id in a body or a query (#4497): B about A’s is answered as about one nobody holds', () => {
+    it.each(fieldEntries)('%s', async (field, entry) => {
+      const { real, absent } = fieldCalls(field, entry);
+      expect(absent.path + JSON.stringify(absent.body)).not.toBe(
+        real.path + JSON.stringify(real.body),
+      );
+      const before = await snapshotOfA();
+      const asB = await send(fx.b, real.route.method, real.path, real.body);
+      const nobody = await send(fx.b, absent.route.method, absent.path, absent.body);
+      expect(asB).toEqual(nobody);
+      expect(await snapshotOfA()).toEqual(before);
+    });
+  });
+
+  describe('an id in a body or a query: its control, made by A', () => {
+    it.each(fieldEntries)('%s', async (field, entry) => {
+      const { real, absent } = fieldCalls(field, entry);
+      const nobody = await send(fx.a, absent.route.method, absent.path, absent.body);
+      const answer = await send(fx.a, real.route.method, real.path, real.body);
+      await world.analysis?.idle();
+      expect(
+        answer.status !== nobody.status ||
+          (entry.control !== 'status' && answer.text !== nobody.text),
+        `${field}: ${String(answer.status)} ${answer.text.slice(0, 200)}`,
+      ).toBe(true);
     });
   });
 

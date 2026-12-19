@@ -69,7 +69,7 @@ describe('the step’s Time, from the template’s own seconds — #3684 rule 4'
     // stop after 12 to 15 of them, and the warm-up and cool-down are counted.
     expect(aboutMinutes('ramp', RAMP_TEST.template)).toBe(30);
     expect(aboutMinutes('ramp', rampWithWarmUp(10))).toBe(35);
-    expect(aboutMinutes('twenty-minute', TWENTY_MINUTE_TEST.template)).toBe(50);
+    expect(aboutMinutes('twenty-minute', TWENTY_MINUTE_TEST.template)).toBe(65);
     for (const [test, template] of [
       ['ramp', RAMP_TEST.template],
       ['ramp', rampWithWarmUp(10)],
@@ -82,11 +82,11 @@ describe('the step’s Time, from the template’s own seconds — #3684 rule 4'
   });
 
   it('says the 20-minute test’s hard minutes and effort from its blocks', () => {
-    // Today's template: a 21-minute warm-up with three one-minute openers at
-    // 105 %, the 20 minutes, a 10-minute cool-down. #3686 reshapes it, and the
-    // sentence follows.
+    // #3686's template: a 36-minute warm-up with three one-minute openers at
+    // 105 % and five hard minutes ridden free, the 20 minutes, a 10-minute
+    // cool-down: 66 minutes, about 65.
     expect(timeText('twenty-minute', TWENTY_MINUTE_TEST.template)).toBe(
-      'About 50 minutes: a warm-up with 3 hard minutes in it, 20 minutes at your own pace, then ' +
+      'About 65 minutes: a warm-up with 8 hard minutes in it, 20 minutes at your own pace, then ' +
         'a cool-down.',
     );
     const fiveHard: ThresholdTest['template'] = {
@@ -96,7 +96,7 @@ describe('the step’s Time, from the template’s own seconds — #3684 rule 4'
         { kind: 'steady', seconds: seconds(120), target: 1.1 as never, label: 'Hard' },
       ],
     };
-    expect(timeText('twenty-minute', fiveHard)).toContain('a warm-up with 5 hard minutes in it');
+    expect(timeText('twenty-minute', fiveHard)).toContain('a warm-up with 10 hard minutes in it');
   });
 });
 

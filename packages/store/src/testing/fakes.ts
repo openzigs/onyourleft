@@ -188,6 +188,8 @@ function bindStore(real: ActivityStore): PersistentStore {
     deleteRecordingSession: async (owner, id) => real.deleteRecordingSession(owner, id),
     putDeviceKey: async (record) => real.putDeviceKey(record),
     getDeviceKey: async (owner) => real.getDeviceKey(owner),
+    putTrimKey: async (record) => real.putTrimKey(record),
+    getTrimKey: async (owner) => real.getTrimKey(owner),
     putActivityRecord: async (row) => real.putActivityRecord(row),
     getActivityRecord: async (owner, id) => real.getActivityRecord(owner, id),
     putSegment: async (record) => real.putSegment(record),

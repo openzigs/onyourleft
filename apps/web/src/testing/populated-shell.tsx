@@ -96,7 +96,7 @@ import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
 import type { RiderTextPort } from '../rider-text/rider-text-port';
 import { memoryRiderText } from '../rider-text/testing';
 import type { WorkoutGoalsPort } from '../workout-goals/workout-goals-port';
-import type { WorkoutGoalsRecord } from '@onyourleft/store';
+import type { ThresholdPowerSetBy, WorkoutGoalsRecord } from '@onyourleft/store';
 import { workoutStub } from '../workouts/testing';
 import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 import { browserSecureWindow } from '../camera/secure-window-testing';
@@ -984,6 +984,16 @@ export type PopulatedShellExtras = Pick<
     >
   >;
 
+/**
+ * #3689: a threshold set by a 20-minute test ten weeks before the fixture's
+ * clock, so Analysis says when and that a fresh test keeps targets right — its
+ * longest line, for the browser gate to lay out.
+ */
+export const STALE_SET_BY: ThresholdPowerSetBy = {
+  how: 'twenty-minute-test',
+  at: unixSeconds(NOW - 70 * 86_400),
+};
+
 /** The real `AppShell` over the empty or the populated fixture. */
 export function PopulatedShell({
   populated,
@@ -991,6 +1001,7 @@ export function PopulatedShell({
   failedRead,
   rideWorkout = false,
   thresholdPower,
+  thresholdPowerSetBy,
   ...extras
 }: {
   readonly populated: boolean;
@@ -1004,6 +1015,11 @@ export function PopulatedShell({
    * threshold" (#3838) in both; a caller sets it for "Test my threshold".
    */
   readonly thresholdPower?: Watts | undefined;
+  /**
+   * #3689: how and when that threshold was set, so Analysis lays out the line
+   * under it. The analysis port's clock is the fixture's `NOW`.
+   */
+  readonly thresholdPowerSetBy?: ThresholdPowerSetBy | undefined;
 } & PopulatedShellExtras): JSX.Element {
   // Before anything below renders, so a route builder mounted in this same
   // render reads it; once, so a re-render never rewrites a rider's edits.
@@ -1049,38 +1065,48 @@ export function PopulatedShell({
       library={stubLibrary(ATHLETE, rides)}
       detail={detailPort(populated, failedRead, rideWorkout)}
       instanceAnalysis={instanceAnalysisPort(populated)}
-      analysis={stubAnalysis(
-        ATHLETE,
-        rides.map((activity) =>
-          activity.id === RIDE_ID
-            ? {
-                // #2069: the populated ride's own streams, so its page and
-                // Analysis both draw its time in zone (the reflow and look
-                // walks lay it out). At 21 s a sample they cover the whole of
-                // its 10:23:45 moving time, which Home's walk holds on one
-                // line: a ride whose sensors went quiet is
-                // `AnalysisView.test.tsx`'s case, not the walk's.
-                activity: {
-                  ...activity,
-                  effortWeightedPower: watts(210),
-                  loadCoveredTime: seconds(3600),
+      analysis={{
+        // #3689: the clock a threshold's "set on" is measured against.
+        now: () => unixSeconds(NOW),
+        ...stubAnalysis(
+          ATHLETE,
+          rides.map((activity) =>
+            activity.id === RIDE_ID
+              ? {
+                  // #2069: the populated ride's own streams, so its page and
+                  // Analysis both draw its time in zone (the reflow and look
+                  // walks lay it out). At 21 s a sample they cover the whole of
+                  // its 10:23:45 moving time, which Home's walk holds on one
+                  // line: a ride whose sensors went quiet is
+                  // `AnalysisView.test.tsx`'s case, not the walk's.
+                  activity: {
+                    ...activity,
+                    effortWeightedPower: watts(210),
+                    loadCoveredTime: seconds(3600),
+                  },
+                  power: POPULATED_POWER,
+                  heartRate: POPULATED_HEART_RATE,
+                  sampleInterval: 21,
+                }
+              : {
+                  activity: {
+                    ...activity,
+                    effortWeightedPower: watts(210),
+                    loadCoveredTime: seconds(3600),
+                  },
                 },
-                power: POPULATED_POWER,
-                heartRate: POPULATED_HEART_RATE,
-                sampleInterval: 21,
-              }
+          ),
+          thresholdPower === undefined
+            ? undefined
             : {
-                activity: {
-                  ...activity,
-                  effortWeightedPower: watts(210),
-                  loadCoveredTime: seconds(3600),
-                },
+                id: ATHLETE,
+                displayName: 'You',
+                createdAt: unixSeconds(NOW),
+                thresholdPower,
+                ...(thresholdPowerSetBy === undefined ? {} : { thresholdPowerSetBy }),
               },
         ),
-        thresholdPower === undefined
-          ? undefined
-          : { id: ATHLETE, displayName: 'You', createdAt: unixSeconds(NOW), thresholdPower },
-      )}
+      }}
       segments={stubSegments(
         ATHLETE,
         populated ? [{ activity: ride(0), track: segmentTrack }] : [],

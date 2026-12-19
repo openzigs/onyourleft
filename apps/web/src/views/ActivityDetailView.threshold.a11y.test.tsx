@@ -39,6 +39,8 @@ import { ActivityDetailView, READING_RIDE_TEXT } from './ActivityDetailView';
 const OWNER = athleteId('athlete-a');
 const STARTED = 1_760_000_000;
 const THRESHOLD_NOW = watts(230);
+/** 3 December 2026, midday UTC: the clock a Set is dated by (#3689). */
+const SET_AT = unixSeconds(1_796_299_200);
 /** Steps of the ramp ridden before the rider stopped. */
 const STEPS = 10;
 
@@ -95,12 +97,16 @@ async function page(test: boolean, steps = STEPS): Promise<ReturnType<typeof stu
     channels: { power },
     laps: [],
   });
-  const analysis = stubAnalysis(OWNER, [], {
-    id: OWNER,
-    displayName: 'A',
-    createdAt: unixSeconds(1),
-    thresholdPower: THRESHOLD_NOW,
-  });
+  const analysis = {
+    ...stubAnalysis(OWNER, [], {
+      id: OWNER,
+      displayName: 'A',
+      createdAt: unixSeconds(1),
+      thresholdPower: THRESHOLD_NOW,
+    }),
+    // #3689: the clock a Set is dated by.
+    now: () => SET_AT,
+  };
   mounted = await mount(
     <main>
       <h1>History</h1>
@@ -169,7 +175,9 @@ describe('a threshold test ride’s page — D2, #3834', () => {
     for (let turn = 0; turn < 20 && analysis.thresholdWrites.length === 0; turn += 1) {
       await settle();
     }
-    expect(analysis.thresholdWrites).toEqual([{ thresholdPower: estimate }]);
+    expect(analysis.thresholdWrites).toEqual([
+      { thresholdPower: estimate, setBy: { how: 'ramp-test', at: SET_AT } },
+    ]);
     expect(queryAll(document, '[role="status"]').map((each) => each.textContent)).toEqual([
       THRESHOLD_OFFER_TEXT.accepted(estimate),
     ]);

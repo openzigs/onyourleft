@@ -129,6 +129,7 @@ import {
   POPULATED,
   PopulatedShell,
   SELECTIONS,
+  STALE_SET_BY,
   fixtureRide,
   type EmptyStateExpectation,
   type PopulatedExpectation,
@@ -754,6 +755,12 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
   if (thresholdPower !== undefined && !(Number.isInteger(thresholdPower) && thresholdPower > 0)) {
     throw new Error(`reflow harness: ?threshold must be a whole number of watts, not ${threshold}`);
   }
+  // #3689: `&setby=stale`, that threshold set by a 20-minute test ten weeks
+  // before the fixture's clock, so Analysis lays out its longest line.
+  const setBy = new URLSearchParams(window.location.search).get('setby');
+  if (setBy !== null && (setBy !== 'stale' || thresholdPower === undefined)) {
+    throw new Error(`reflow harness: ?setby must be "stale", with a ?threshold, not ${setBy}`);
+  }
   return (
     <PopulatedShell
       populated={populated}
@@ -767,6 +774,7 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
       {...(failedRead === 'power' ? { failedRead } : {})}
       {...(rideWorkout === 'blocks' ? { rideWorkout: true } : {})}
       {...(thresholdPower === undefined ? {} : { thresholdPower: watts(thresholdPower) })}
+      {...(setBy === 'stale' ? { thresholdPowerSetBy: STALE_SET_BY } : {})}
       transfer={transfer}
       map={realMap}
       basemap={{

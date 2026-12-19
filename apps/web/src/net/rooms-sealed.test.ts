@@ -42,6 +42,7 @@ import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { northProfile } from '../rooms/rooms-testing';
 import { createRoomPort } from './room-port';
 import { createRoomsPort } from './rooms-port';
+import { testTrimKey } from '../detail/trim-key-testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
@@ -162,6 +163,7 @@ async function rider(w: IdentityInstance, send: InstanceSend, name: string) {
       signingKey: dependencies.signingKey,
       send,
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
     });
   return { storage, dependencies, port, rooms };
 }

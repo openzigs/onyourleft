@@ -24,6 +24,7 @@
  *   a later schema version and nothing here forecloses them.
  */
 
+import { unixSeconds } from '@onyourleft/domain';
 import type {
   BeatsPerMinute,
   CueCorrectionKind,
@@ -135,6 +136,43 @@ export function parseCalorieSex(value: unknown): CalorieSex | undefined {
 }
 
 /**
+ * How the rider's threshold power was last set — #3689: typed into the
+ * Analysis form, accepted from a ramp test's or a 20-minute test's estimate,
+ * or accepted from the estimate their recent rides give (#3683).
+ */
+export type ThresholdPowerSource = 'typed' | 'ramp-test' | 'twenty-minute-test' | 'from-rides';
+
+/** Every {@link ThresholdPowerSource}, in the order the type names them. */
+export const THRESHOLD_POWER_SOURCES: readonly ThresholdPowerSource[] = [
+  'typed',
+  'ramp-test',
+  'twenty-minute-test',
+  'from-rides',
+];
+
+/** How and when the rider's threshold power was set — #3689. */
+export interface ThresholdPowerSetBy {
+  readonly how: ThresholdPowerSource;
+  /** The instant it was written, from the caller's clock: this package reads none. */
+  readonly at: UnixSeconds;
+}
+
+/**
+ * The stored {@link ThresholdPowerSetBy}, or `undefined` for anything else
+ * (#3689). An unrecognised value on disk reads as unset rather than a
+ * `StoreDecodeError`, for {@link parseCalorieSex}' reason: it decides only
+ * whether the Analysis screen says when the threshold was set, which is not
+ * worth taking a rider's library away over, and unset says nothing.
+ */
+export function parseThresholdPowerSetBy(value: unknown): ThresholdPowerSetBy | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { how, at } = value as { readonly how?: unknown; readonly at?: unknown };
+  if (!THRESHOLD_POWER_SOURCES.includes(how as ThresholdPowerSource)) return undefined;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return undefined;
+  return { how: how as ThresholdPowerSource, at: unixSeconds(at) };
+}
+
+/**
  * Whether a value can be a stored {@link AthleteRecord.birthYear}: a whole
  * number (#2432). The plausible range — not in the future, not more than 120
  * years back — needs today's date, which this package does not read, so the
@@ -180,6 +218,25 @@ export interface AthleteRecord {
    * feature that only needs a number.
    */
   readonly thresholdPower?: Watts;
+
+  /**
+   * How and when {@link thresholdPower} was set (#3689): typed, from a test,
+   * or from the rider's rides, and the instant it was written. The Analysis
+   * screen says it under the threshold, and says once it is more than eight
+   * weeks old that a fresh test keeps workout targets right.
+   *
+   * Optional, so it stays off the migration path for the reason
+   * `thresholdPower` gives above: a row written before #3689 reads back with
+   * none, which is "not known", and nothing substitutes a default. Only
+   * `setAthleteThresholds` writes it, and it never describes a power other
+   * than the one beside it: a power changed without one clears it, and a
+   * power cleared clears it.
+   *
+   * ⚠️ **On this device only**, as {@link calorieSex} is: nothing that is
+   * sent to an instance or a model reads it; the one place it leaves is the
+   * rider's own account export.
+   */
+  readonly thresholdPowerSetBy?: ThresholdPowerSetBy;
 
   /** The athlete's threshold heart rate. Optional for the reason above. */
   readonly thresholdHeartRate?: BeatsPerMinute;

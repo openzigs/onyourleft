@@ -88,12 +88,16 @@ import { isCircuitRouteId, isLevelRouteId, isPresetRouteId } from './ids';
 import {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
+  fromPersistedTrimKey,
   toPersistedActivityRecord,
   toPersistedDeviceKey,
+  toPersistedTrimKey,
   type DeviceKeyRecord,
   type PersistedActivityRecord,
   type PersistedDeviceKey,
+  type PersistedTrimKey,
   type StoredActivityRecord,
+  type TrimKeyRecord,
 } from './identity';
 import {
   fromPersistedActivity,
@@ -142,6 +146,7 @@ import type {
   ActivitySummary,
   RideFacts,
   AthleteRecord,
+  ThresholdPowerSetBy,
   CameraFrameRecord,
   FramingReferenceRecord,
   SideCameraReportRecord,
@@ -605,6 +610,10 @@ export class ActivityStore {
     return this.#db.table<PersistedDeviceKey, string>(TABLE.deviceKeys);
   }
 
+  get #trimKeys(): Table<PersistedTrimKey, string> {
+    return this.#db.table<PersistedTrimKey, string>(TABLE.trimKeys);
+  }
+
   get #activityRecords(): Table<PersistedActivityRecord, string> {
     return this.#db.table<PersistedActivityRecord, string>(TABLE.activityRecords);
   }
@@ -748,6 +757,13 @@ export class ActivityStore {
    * already holds one is read back as it is — see `persisted.ts`
    * §`fromPersistedAthlete`.
    *
+   * `setBy` says how and when the power was set (#3689), and it never
+   * outlives the power it describes. Given, it is stored with the power. Not
+   * given, it stays only where the power is the one already stored (a write
+   * that changed the heart rate alone); a power changed without one clears
+   * it, so a typed number never reads "from a ramp test". A power cleared
+   * clears it, given or not.
+   *
    * @returns the stored record, or `undefined` if there is no such athlete —
    * which is not an error: a device whose athlete row has not been created yet
    * has no thresholds to set, and {@link ensureAthlete} is what creates it.
@@ -758,6 +774,7 @@ export class ActivityStore {
     thresholds: {
       readonly thresholdPower?: Watts | undefined;
       readonly thresholdHeartRate?: BeatsPerMinute | undefined;
+      readonly setBy?: ThresholdPowerSetBy | undefined;
     },
   ): Promise<AthleteRecord | undefined> {
     // Negated so that NaN is refused too: every comparison with NaN is false.
@@ -785,11 +802,19 @@ export class ActivityStore {
       // neighbouring field is gone. Spreading the decoded record and then
       // overriding is what makes a field added to `AthleteRecord` survive a
       // threshold save without anyone remembering to edit this line.
+      const setBy =
+        thresholds.thresholdPower === undefined
+          ? undefined
+          : (thresholds.setBy ??
+            (thresholds.thresholdPower === existing.thresholdPower
+              ? existing.thresholdPowerSetBy
+              : undefined));
       const updated: AthleteRecord = {
         ...withoutThresholds(existing),
         ...(thresholds.thresholdPower === undefined
           ? {}
           : { thresholdPower: thresholds.thresholdPower }),
+        ...(setBy === undefined ? {} : { thresholdPowerSetBy: setBy }),
         ...(thresholds.thresholdHeartRate === undefined
           ? {}
           : { thresholdHeartRate: thresholds.thresholdHeartRate }),
@@ -1165,6 +1190,7 @@ export class ActivityStore {
         this.#recentlyDeleted,
         this.#worldCorridors,
         this.#riddenBlocks,
+        this.#trimKeys,
       ],
       async () => {
         // The signed records and the device key go with the athlete. The key is
@@ -1174,6 +1200,9 @@ export class ActivityStore {
         // that can still *act* on their behalf.
         await this.#activityRecords.where(INDEX.activityRecordByAthlete).equals(id).delete();
         await this.#deviceKeys.delete(id);
+        // #4449. The trim key goes with them: it is what keeps a shared copy's
+        // edges unknowable, and a fresh athlete under the same id draws anew.
+        await this.#trimKeys.delete(id);
         await this.#streamBlobs.where(INDEX.streamBlobByAthlete).equals(id).delete();
         const streamSets = await this.#streamSets
           .where(INDEX.streamSetByAthlete)
@@ -4091,6 +4120,42 @@ export class ActivityStore {
   }
 
   /**
+   * Stores this device's privacy-zone trim key for an athlete (#4449).
+   * **Write-once**, for `putDeviceKey`'s reason: a second key would draw a
+   * second trim radius for every ride already shared, and two draws for one
+   * ride hand an observer two constraints (ADR 0004 B). A `CryptoKey` cannot
+   * be compared, so any second key is refused; `ensureTrimKey` in
+   * `web-crypto.ts` is written against this refusal and, on losing the
+   * two-tab race, re-reads and adopts the winner.
+   *
+   * @throws {StoreReferentialError} if `record.athleteId` names no athlete.
+   * @throws {StoreValidationError} if a key is already stored.
+   */
+  async putTrimKey(record: TrimKeyRecord): Promise<void> {
+    const row = toPersistedTrimKey(record);
+    await this.#db.transaction('rw', [this.#athletes, this.#trimKeys], async () => {
+      await this.#requireAthlete(record.athleteId);
+      if ((await this.#trimKeys.get(record.athleteId)) !== undefined) {
+        throw new StoreValidationError(
+          `athlete ${record.athleteId} already has a trim key; it is write-once, ` +
+            `because a second one would move the edges of every shared copy`,
+        );
+      }
+      await this.#trimKeys.put(row);
+    });
+  }
+
+  /**
+   * This device's privacy-zone trim key for an athlete (#4449), or
+   * `undefined` before the first is made. Scoped by construction: the
+   * athlete is the primary key.
+   */
+  async getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined> {
+    const row = await this.#trimKeys.get(owner);
+    return row === undefined ? undefined : fromPersistedTrimKey(row);
+  }
+
+  /**
    * Files a signed record against the ride it vouches for.
    *
    * Three refusals:
@@ -4662,7 +4727,7 @@ async function inflate(
 }
 
 /**
- * The athlete row with both threshold fields removed.
+ * The athlete row with both threshold fields, and how the power was set (#3689), removed.
  *
  * `delete` on a copy rather than a rest destructure, because
  * `exactOptionalPropertyTypes` makes `{ ...record, thresholdPower: undefined }`
@@ -4674,6 +4739,7 @@ async function inflate(
 function withoutThresholds(record: AthleteRecord): AthleteRecord {
   const copy: { -readonly [K in keyof AthleteRecord]?: AthleteRecord[K] } = { ...record };
   delete copy.thresholdPower;
+  delete copy.thresholdPowerSetBy;
   delete copy.thresholdHeartRate;
   return copy as AthleteRecord;
 }

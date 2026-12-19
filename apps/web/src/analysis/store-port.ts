@@ -23,7 +23,7 @@
  * setting**. One reader is how that stays true.
  */
 
-import type { BeatsPerMinute, Seconds, Watts } from '@onyourleft/domain';
+import type { BeatsPerMinute, Seconds, UnixSeconds, Watts } from '@onyourleft/domain';
 import type {
   ActivityId,
   ActivityRecord,
@@ -35,6 +35,7 @@ import type {
   Samples,
   StreamChannel,
   StreamSetSummary,
+  ThresholdPowerSetBy,
 } from '@onyourleft/store';
 
 export interface AnalysisStore {
@@ -53,6 +54,8 @@ export interface AnalysisStore {
     thresholds: {
       readonly thresholdPower?: Watts | undefined;
       readonly thresholdHeartRate?: BeatsPerMinute | undefined;
+      /** How and when the power was set — #3689, `packages/store` says when it is kept. */
+      readonly setBy?: ThresholdPowerSetBy | undefined;
     },
   ): Promise<AthleteRecord | undefined>;
   /**
@@ -92,4 +95,11 @@ export interface AnalysisStore {
 export interface AnalysisPort {
   readonly athleteId: AthleteId;
   readonly store: AnalysisStore;
+  /**
+   * The clock a threshold's "set on" is read from and its age measured
+   * against (#3689), injected so a test can say what day it is. Absent, the
+   * device's own: `set-threshold-power.ts` §`nowOf` is the one place that
+   * reads it.
+   */
+  readonly now?: (() => UnixSeconds) | undefined;
 }

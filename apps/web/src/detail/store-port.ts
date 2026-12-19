@@ -32,6 +32,7 @@ import type {
   SideCameraReportRecord,
   StreamChannel,
   StreamSetSummary,
+  TrimKeyRecord,
 } from '@onyourleft/store';
 
 export interface DetailStore {
@@ -53,6 +54,12 @@ export interface DetailStore {
    * `privacy.ts`.
    */
   listPrivacyZones(owner: AthleteId): Promise<PrivacyZoneRecord[]>;
+  /**
+   * This device's trim key for the shared view (#4449, `ensureTrimKey`): read,
+   * or made and kept on first use, only when the athlete has a zone.
+   */
+  getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined>;
+  putTrimKey(record: TrimKeyRecord): Promise<void>;
   /**
    * What the side camera's post-ride report said about this ride, or
    * `undefined` for a ride that was not filmed — #388. One point lookup of a

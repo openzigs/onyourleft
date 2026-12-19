@@ -62,7 +62,7 @@ import { metres, metresPerSecond } from '@onyourleft/domain';
 import type { PhysicsCoefficients } from './coefficients';
 import { drivetrainEfficiency, withDefaultCoefficients } from './coefficients';
 import { PhysicsError } from './physics-error';
-import { effectiveMassKilograms, resistiveForces } from './terms';
+import { effectiveMassKilograms, resistiveForcesFilled } from './terms';
 
 /**
  * The integration sub-step, in seconds: 10 ms.
@@ -230,7 +230,7 @@ export function advance(state: RideState, step: RideStep, conditions: RideCondit
    * both are assertions in `simulate.test.ts` rather than claims here.
    *
    * The extra half-step costs no force evaluation at all — the expensive part is
-   * {@link resistiveForces}, and it is still called twice, once for the midpoint
+   * {@link resistiveForcesFilled}, and it is still called twice, once for the midpoint
    * estimate and once for the step itself.
    */
   function subStep(from: number, elapsed: number): number {
@@ -247,14 +247,16 @@ export function advance(state: RideState, step: RideStep, conditions: RideCondit
 
   /** The resistance alone, in force: `v −= F(evaluateAt) Δt / m_eff`. */
   function resisted(from: number, elapsed: number, evaluateAt: number): number {
-    const resistiveNewtons = resistiveForces({
-      groundSpeed: metresPerSecond(evaluateAt),
-      headwindMetresPerSecond: conditions.headwindMetresPerSecond,
-      totalMass: conditions.totalMass,
-      grade: step.grade,
-      airDensityKilogramsPerCubicMetre: conditions.airDensityKilogramsPerCubicMetre,
+    const resistiveNewtons = resistiveForcesFilled(
+      {
+        groundSpeed: metresPerSecond(evaluateAt),
+        headwindMetresPerSecond: conditions.headwindMetresPerSecond,
+        totalMass: conditions.totalMass,
+        grade: step.grade,
+        airDensityKilogramsPerCubicMetre: conditions.airDensityKilogramsPerCubicMetre,
+      },
       coefficients,
-    }).totalNewtons;
+    ).totalNewtons;
 
     const next = from - (resistiveNewtons * elapsed) / effectiveMass;
 
