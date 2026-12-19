@@ -30,7 +30,9 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
 
 /**
  * What one held frame at `at=2550` makes, counted at the WebGL draw calls:
- * **34**, with the generated firs and with the scanned ones alike (two shapes
+ * **35** since #2389, whose course dressing stands a station in view there
+ * (nine pieces, in the decoration belt's one call: 34 with `levers=-dressing`,
+ * measured 2026-12-17 in the pinned Chromium). Before it **34**, with the generated firs and with the scanned ones alike (two shapes
  * stand where two stood, and they add no call), on a Mac, 2026-10-24 — 31,
  * on a Mac and on the CI runner on 2026-10-12, and three for #1523's fir
  * pre-passes (`realistic-trees.browser.spec.ts`
@@ -43,7 +45,7 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
  * now starts where the warm-up ends, so a held frame's mean IS its count, and
  * the tree levers' case holds the two equal.
  */
-export const FRAME_DRAW_CALLS_AT_2550 = 34;
+export const FRAME_DRAW_CALLS_AT_2550 = 35;
 
 /**
  * A sixteenth of the default 1280 × 720 page, and the same 16:9 shape — #1915,

@@ -117,17 +117,103 @@ function frameAt(
 }
 
 /**
- * The height of the highest triangle of `vertices` and `indices` over
- * `(x, z)`, or `NaN` where none is: what is drawn on top there.
+ * #3397: a surface's triangles, filed by the {@link CELL_METRES} squares of
+ * the plan their box (and a margin) overlaps, so a height read looks only at
+ * the triangles that can be over the point. {@link drawnTop} read every
+ * triangle of the ground and of the water for each point, and
+ * {@link raisedIn} reads some 14 000 points a frame: 5 of this file's 6.7 s
+ * on a laptop, and four of its cases past their 5 s under coverage on CI
+ * (nightly runs 50027648927 and 50039942605).
  */
-function drawnTop(
-  vertices: ArrayLike<number>,
-  indices: ArrayLike<number>,
-  x: number,
-  z: number,
-): number {
-  let top = Number.NaN;
+interface FiledSurface {
+  readonly vertices: ArrayLike<number>;
+  readonly indices: ArrayLike<number>;
+  /** Each square's triangles, as the index of their first corner in `indices`, by {@link cellKey}. */
+  readonly cells: ReadonlyMap<string, readonly number[]>;
+  /** Triangles whose box is not a finite number: read for every point. */
+  readonly everywhere: readonly number[];
+}
+
+/** The side of a {@link FiledSurface}'s squares, in metres. */
+const CELL_METRES = 4;
+
+const cellKey = (column: number, row: number): string => `${String(column)},${String(row)}`;
+
+/**
+ * Files `vertices` and `indices` by square. A triangle is filed in every
+ * square its box overlaps, widened by a hundred-thousandth of the box's
+ * longest side: {@link drawnTop} takes a point up to a millionth of a
+ * triangle's height outside it as inside, and no further, so no triangle it
+ * would have read is left out of the square the point is in.
+ */
+function filed(vertices: ArrayLike<number>, indices: ArrayLike<number>): FiledSurface {
+  const cells = new Map<string, number[]>();
+  const everywhere: number[] = [];
   for (let at = 0; at + 2 < indices.length; at += 3) {
+    const xs: number[] = [];
+    const zs: number[] = [];
+    for (const corner of [at, at + 1, at + 2]) {
+      const vertex = (indices[corner] as number) * 3;
+      xs.push(vertices[vertex] as number);
+      zs.push(vertices[vertex + 2] as number);
+    }
+    const [minX, maxX, minZ, maxZ] = [
+      Math.min(...xs),
+      Math.max(...xs),
+      Math.min(...zs),
+      Math.max(...zs),
+    ];
+    const margin = Math.max(maxX - minX, maxZ - minZ) * 1e-5 + 1e-9;
+    if (![minX, maxX, minZ, maxZ, margin].every(Number.isFinite)) {
+      everywhere.push(at);
+      continue;
+    }
+    for (
+      let column = Math.floor((minX - margin) / CELL_METRES);
+      column <= Math.floor((maxX + margin) / CELL_METRES);
+      column += 1
+    ) {
+      for (
+        let row = Math.floor((minZ - margin) / CELL_METRES);
+        row <= Math.floor((maxZ + margin) / CELL_METRES);
+        row += 1
+      ) {
+        const key = cellKey(column, row);
+        const filedHere = cells.get(key);
+        if (filedHere === undefined) cells.set(key, [at]);
+        else filedHere.push(at);
+      }
+    }
+  }
+  return { vertices, indices, cells, everywhere };
+}
+
+/**
+ * Each frame's ground and water, filed when a case first reads a height off
+ * it. A frame's buffers are lent (`frame-testing.ts`), so this is read only
+ * while the frame is the last one built, as every case here reads a frame.
+ */
+const filedFrames = new WeakMap<
+  ReturnType<typeof sceneFrame>,
+  { readonly water: FiledSurface; readonly ground: FiledSurface }
+>();
+
+/**
+ * The height of the highest triangle of `surface` over `(x, z)`, or `NaN`
+ * where none is: what is drawn on top there.
+ */
+function drawnTop(surface: FiledSurface, x: number, z: number): number {
+  const { vertices, indices } = surface;
+  let top = Number.NaN;
+  const near =
+    surface.cells.get(cellKey(Math.floor(x / CELL_METRES), Math.floor(z / CELL_METRES))) ?? [];
+  // In the order the triangles are drawn, as every triangle was read: only a
+  // height that is not a number makes the order matter.
+  const read =
+    surface.everywhere.length === 0
+      ? near
+      : [...near, ...surface.everywhere].sort((first, second) => first - second);
+  for (const at of read) {
     const a = (indices[at] as number) * 3;
     const b = (indices[at + 1] as number) * 3;
     const c = (indices[at + 2] as number) * 3;
@@ -161,11 +247,17 @@ function drawnAt(
   lateral: number,
 ): { readonly water: number; readonly ground: number } {
   const [x, z] = besideRoad(LEVEL, ORIGIN, along, lateral);
-  const { vertices, indices } = frame.water.surface;
-  const ground = frame.terrain.mesh;
+  let surfaces = filedFrames.get(frame);
+  if (surfaces === undefined) {
+    surfaces = {
+      water: filed(frame.water.surface.vertices, frame.water.surface.indices),
+      ground: filed(frame.terrain.mesh.vertices, frame.terrain.mesh.indices),
+    };
+    filedFrames.set(frame, surfaces);
+  }
   return {
-    water: drawnTop(vertices, indices, x, z),
-    ground: drawnTop(ground.vertices, ground.indices, x, z),
+    water: drawnTop(surfaces.water, x, z),
+    ground: drawnTop(surfaces.ground, x, z),
   };
 }
 

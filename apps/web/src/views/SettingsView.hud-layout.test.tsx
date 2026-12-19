@@ -111,12 +111,12 @@ describe('the Ride HUD panel in Settings — #2079', () => {
     const offered = queryAll(document, '.oyl-hud-layout__choice').map((each) =>
       (each.textContent ?? '').trim(),
     );
-    // Five panels (#2263: the lap splits), three sizes, (#2383) two arrangements, (#2385) two route
+    // Six panels (#2263: the lap splits; #2386: the riders near you), three sizes, (#2383) two arrangements, (#2385) two route
     // panels, (#2387) the strip, (#2420) two ways to show power and (#2514)
     // two Delivery layouts, (#2593) the climb callout — none of which hides it —
     // and (#2600) the ride controls' auto-hide, which only hides them until the
     // screen is touched.
-    expect(offered).toHaveLength(19);
+    expect(offered).toHaveLength(20);
     for (const word of ['Power', 'Pause', 'notice']) {
       expect(offered.some((each) => each.startsWith(word))).toBe(false);
     }

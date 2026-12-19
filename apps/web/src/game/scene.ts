@@ -32,6 +32,13 @@
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
 import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
+import {
+  clearOfDressing,
+  courseDressingAt,
+  dressingClearOf,
+  nearestDressing,
+  type DressingPiece,
+} from './course-dressing';
 import type { FootprintPlan } from './footprint-buildings';
 import { lineStands, linesNear, type PlacedStand } from './gantry';
 import { clearOfTheRoadOn, drawnPastTheFinish } from './past-the-finish';
@@ -51,6 +58,7 @@ import {
   RIDER_HALF_WIDTH_METRES,
   bicycleRoll,
   drawnCrankAngle,
+  heldCrankAngle,
   pedallingShare,
   simulatedCrankAngle,
   steerAngle,
@@ -76,8 +84,8 @@ import { poolsInView } from './mapped-pools';
 import { easedPlace, MAX_LAG_METRES, steadyTurnSpeed, type EasedPlace } from './bend-easing';
 import {
   crashBodyShare,
-  crashClipSeconds,
   crashedRoll,
+  crashHeldShare,
   crashRebound,
   type CrashSide,
 } from './delivery/crash-look';
@@ -163,6 +171,7 @@ import {
   type SettlementFootprint,
 } from './settlements';
 import {
+  armsOnTheDrawnRoad,
   boardsClearOfSideRoads,
   clearOfSideRoads,
   mappedJunctions,
@@ -177,7 +186,14 @@ import {
 } from './cross-streets';
 import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
-import { riddenSpanParts, riddenSpans, sideDeckParts } from './mapped-spans';
+import {
+  NO_RIDDEN_SPANS,
+  riddenSpanParts,
+  riddenSpans,
+  routeBridgeSpans,
+  sideDeckParts,
+  withSpanParapets,
+} from './mapped-spans';
 import {
   drawnStreetGround,
   layOnDrawnGround,
@@ -240,11 +256,13 @@ import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
   cityPavementOn,
+  onTheDrawnRoad,
   streetsAt,
   type VillageStreet,
 } from './streets';
 import {
   bridgeParts,
+  bridgePiers,
   bridgeSpans,
   MAXIMUM_BRIDGE_PARTS,
   onOpenWater,
@@ -669,6 +687,12 @@ export interface SceneInput {
    */
   readonly fieldLifeOff?: boolean | undefined;
   /**
+   * #2389's course dressing left off the road (`course-dressing.ts`) — the
+   * realistic page's `-dressing` lever, and nothing else. Optional the safe
+   * way round, for {@link centreline}'s reason.
+   */
+  readonly dressingOff?: boolean | undefined;
+  /**
    * Whether this ride may stand parked cars on its mapped driveways, aprons
    * and side streets — #3278 (`parked-cars.ts`): `GameView` says so on every
    * ride but a Delivery round, whose parked cars are obstacles it places by
@@ -1006,29 +1030,56 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // placed or not: a way the junction prompt offers is never a turn into a
   // hedge, and the way roads keep to their own bound a frame.
   const reachedRoads = input === handed ? reached : waysReached(handed, reachesTo);
-  const roadSideRoads = sideRoadsAt(
+  // #458. Built from the corridor just built, so the ground's innermost
+  // column is the road's outermost one — `landform.ts` says why that is the
+  // whole of the no-crack guarantee. Every band, whatever the rung: the
+  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
+  // the rung moves no vertex and the scenery stands on the same ground.
+  // #3319: built ahead of the scenery, which stands the street trees on it;
+  // #4357: and ahead of the junctions' arms and the streets, which are kept
+  // on it.
+  const ground = terrainCorridor(
     input.profile,
     input.origin,
+    corridor,
     seed,
+    input.landClass ?? NO_LAND_CLASS,
+  );
+  // #4357: no junction whose mouth is off the road this frame draws and over
+  // another pass's ground — behind the near end on a descending hairpin.
+  const roadSideRoads = armsOnTheDrawnRoad(
+    sideRoadsAt(
+      input.profile,
+      input.origin,
+      seed,
+      (corridor.centre[0] as CorridorPoint).along,
+      (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+      riderDistance,
+      input.worldCorridor === undefined
+        ? []
+        : joinedJunctions(
+            // #3253: a level crossing is no longer an arm of these. The railway
+            // is drawn along its whole line, the crossing with it (`railway` below).
+            junctions ?? [],
+            // #2695: and a mapped track or bridleway, drawn unpaved.
+            mappedTracks(
+              input.worldCorridor,
+              input.profile,
+              input.origin,
+              seed,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+          ),
+      input.landClass ?? NO_LAND_CLASS,
+      // #4357: none past the far end of the road this frame draws: the ground
+      // there may be another pass's, and an arm's mouth would stand on nothing
+      // at its own road's height.
+      0,
+    ),
+    input.profile,
     (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-    riderDistance,
-    input.worldCorridor === undefined
-      ? []
-      : joinedJunctions(
-          // #3253: a level crossing is no longer an arm of these. The railway
-          // is drawn along its whole line, the crossing with it (`railway` below).
-          junctions ?? [],
-          // #2695: and a mapped track or bridleway, drawn unpaved.
-          mappedTracks(
-            input.worldCorridor,
-            input.profile,
-            input.origin,
-            seed,
-            input.landClass ?? NO_LAND_CLASS,
-          ),
-        ),
-    input.landClass ?? NO_LAND_CLASS,
+    ground,
   );
   // #3095: and each village's crossroads along every way out, as the way's own
   // view lays it, so a choice moves none of them from one street to another.
@@ -1048,18 +1099,29 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3105: and, on an open-world view, the mapped bridges and tunnels the
   // ridden road itself is on (`mapped-spans.ts`): parapets along the whole
   // mapped span, a portal at each tunnel mouth, in the same belt's boxes.
-  const spanParts =
-    input.worldCorridor === undefined || sceneryAnchor(input.profile) === undefined
-      ? NO_BRIDGE_PARTS
-      : riddenSpanParts(
-          input.profile,
-          input.origin,
-          corridor,
-          riddenSpans(input.worldCorridor, input.profile, input.origin),
-          ways,
-          riderDistance,
-          MAXIMUM_BRIDGE_PARTS - waterBridges.length,
-        );
+  // #4451: and on a route ride its mapped bridges' parapets, on the route's
+  // own heights. No portal there: a route's tunnel has no hill drawn over it.
+  const mappedSpans =
+    input.worldCorridor === undefined
+      ? NO_RIDDEN_SPANS
+      : sceneryAnchor(input.profile) === undefined
+        ? routeBridgeSpans(
+            input.worldCorridor,
+            input.profile,
+            input.origin,
+            (corridor.centre[0] as CorridorPoint).along,
+            reachesTo,
+          )
+        : riddenSpans(input.worldCorridor, input.profile, input.origin);
+  const spanParts = riddenSpanParts(
+    input.profile,
+    input.origin,
+    corridor,
+    mappedSpans,
+    ways,
+    riderDistance,
+    MAXIMUM_BRIDGE_PARTS - waterBridges.length,
+  );
   const streamBridges = spanParts.length === 0 ? waterBridges : [...waterBridges, ...spanParts];
   const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
@@ -1136,25 +1198,32 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #1535: the village streets along exactly the stretch of road this frame
   // drew, for `scenery`'s reason — and outside the structures' budget,
   // because a street is one mesh rather than items a rung could thin.
-  const roadStreets = streetsAt(
+  // #4357: none reaching past the far end onto another pass's ground.
+  const roadStreets = onTheDrawnRoad(
+    streetsAt(
+      input.profile,
+      input.origin,
+      seed,
+      (corridor.centre[0] as CorridorPoint).along,
+      (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+      // #1551: built once a corridor, so this is a lookup on every later frame.
+      input.worldCorridor === undefined
+        ? NO_PAVEMENT_DATA
+        : pavementSides(input.worldCorridor, input.profile, input.origin),
+      input.landClass ?? NO_LAND_CLASS,
+      // #1637: and a city centre's street wherever the ride's urban class says
+      // so, broken over the mapped junctions' mouths — both fixed at the press,
+      // so this too is a lookup on every later frame. #3131: an open-world
+      // view's own class, kept for the view and the plans it was read from.
+      urbanOfTown(input.mappedTown, input.profile),
+      junctions,
+      // #3095: in pieces either side of every junction of the road in view.
+      junctionsOn(input.profile, input),
+    ),
     input.profile,
     input.origin,
-    seed,
-    (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-    // #1551: built once a corridor, so this is a lookup on every later frame.
-    input.worldCorridor === undefined
-      ? NO_PAVEMENT_DATA
-      : pavementSides(input.worldCorridor, input.profile, input.origin),
-    input.landClass ?? NO_LAND_CLASS,
-    // #1637: and a city centre's street wherever the ride's urban class says
-    // so, broken over the mapped junctions' mouths — both fixed at the press,
-    // so this too is a lookup on every later frame. #3131: an open-world
-    // view's own class, kept for the view and the plans it was read from.
-    urbanOfTown(input.mappedTown, input.profile),
-    junctions,
-    // #3095: in pieces either side of every junction of the road in view.
-    junctionsOn(input.profile, input),
+    ground,
   );
   // #3095: and each village's street along every way out, so its pavements,
   // and the people on them, stay where they were through a choice.
@@ -1163,19 +1232,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     reached,
     input,
     seed,
-  );
-  // #458. Built from the corridor just built, so the ground's innermost
-  // column is the road's outermost one — `landform.ts` says why that is the
-  // whole of the no-crack guarantee. Every band, whatever the rung: the
-  // renderer draws a prefix of them (`three-renderer.ts` §`TerrainBelt`), so
-  // the rung moves no vertex and the scenery stands on the same ground.
-  // #3319: built ahead of the scenery, which stands the street trees on it.
-  const ground = terrainCorridor(
-    input.profile,
-    input.origin,
-    corridor,
-    seed,
-    input.landClass ?? NO_LAND_CLASS,
   );
   // #4349: the side streets on the ground this frame draws, not on the
   // nearest stretch's, which may be another pass of the route.
@@ -1275,7 +1331,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     land: input.landClass ?? NO_LAND_CLASS,
     corridor,
     riderDistance,
-    bridges: bridgeSpans(input.profile, corridor, ways),
+    // #4451: and the mapped spans' parapets: a guard rail ran through them.
+    bridges: withSpanParapets(bridgeSpans(input.profile, corridor, ways), mappedSpans),
     sideRoads,
     footways,
     streets,
@@ -1300,6 +1357,34 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ),
     riderDistance,
   );
+  // #2389: the course dressing along this frame's road, none on a rung that
+  // draws no structures, and off its side roads, its mapped buildings and
+  // their driveways, its signs and its billboards. Drawn in the decoration
+  // belt's one call.
+  const dressing =
+    input.dressingOff === true || (input.structureItems ?? STRUCTURE_MAX_ITEMS) <= 0
+      ? NO_DRESSING
+      : nearestDressing(
+          dressingClearOf(
+            courseDressingAt(
+              input.profile,
+              input.origin,
+              seed,
+              (corridor.centre[0] as CorridorPoint).along,
+              (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+              input.landClass ?? NO_LAND_CLASS,
+            ),
+            sideRoads,
+            SCENERY_CLEARANCE,
+            input.mappedBuildings,
+            signs,
+            billboards,
+            BILLBOARD_FOOTPRINT,
+          ),
+          riderDistance,
+        );
+  // #2389's review: and the roadside's marker posts give way to it.
+  const markerPosts = clearOfDressing(roadside.posts, dressing);
   // #2099: and only where this frame's ground is drawn. The scenery is
   // placed from the route and the ground's reach is the frame's, which a
   // sharp bend tapers in before and after it. @see standingOnGround
@@ -1357,6 +1442,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
+    // #2389: and the course dressing in view.
+    dressing,
     // #3279: the road signs, worked out above for the lights to stand clear of.
     signs,
     // #4365: the traffic lights where the map has signals near the route,
@@ -1383,7 +1470,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
               {
                 signs,
                 streets,
-                markerPosts: roadside.posts,
+                markerPosts,
                 guardRails: roadside.rails,
                 parkedCars: parked?.cars,
                 scatter,
@@ -1412,7 +1499,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             // #3261's tablet checks: a route ride's labels drawn on the
             // rider's own pass only, on the road's own height at their route
             // distance, as a nearby street stands.
-            routeLabelRoad(input, seed),
+            // #3374: and none under another pass's road this frame draws.
+            routeLabelRoad(input, seed, corridor),
           ),
         }),
     // #2972: the corridor's mapped footways drawn as surfaces round the camera,
@@ -1421,7 +1509,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #3284: the guard rails and marker posts on the open road, broken at
     // every side road, footway and field gate, and none along a kerb.
     guardRails: roadside.rails,
-    markerPosts: roadside.posts,
+    markerPosts,
     // #1541: the people on those streets' pavements and the corridor's
     // footways, near the rider, at the ride's own clock.
     // #1619: and off the side roads, drawn or mapped, as off the road.
@@ -1449,7 +1537,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...cyclistsOf(cyclists),
     terrain: {
       mesh: ground,
-      horizon: horizonRelief(input.profile, input.origin, seed),
+      // #4065: and no hill where the map's open water runs on past the ground.
+      horizon: horizonRelief(
+        input.profile,
+        input.origin,
+        seed,
+        input.landClass ?? NO_LAND_CLASS,
+        camera,
+      ),
       // #2699: and each overpass's embankment, in the ground's own material.
       embankments: crossings.embankments,
     },
@@ -1463,9 +1558,6 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     lines,
   };
 }
-
-/** No boxes: a frame on no mapped bridge. */
-const NO_BRIDGE_PARTS: readonly BridgePart[] = [];
 
 /** No side roads: a frame with no nearby street. */
 const NO_SIDE_ROADS: readonly SideRoad[] = [];
@@ -1820,9 +1912,22 @@ function fieldLife(
  * Each animal's stride stood on the frame's ground too — #4388: the drawn
  * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
  * {@link FieldLife.rise} above the ground under it, so an animal that steps
- * on a slope keeps its hooves on it. An animal whose stride ends where this
- * frame draws no ground steps nowhere. Exported for
- * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ * on a slope keeps its hooves on it. Exported for `field-life-scene.test.ts`,
+ * which asks it of a stride off the mesh's edge.
+ *
+ * ⚠️ **An animal whose stride ends where this frame draws no ground is not
+ * drawn at all — #4413**, as one whose middle stands on none is not
+ * (`landform.ts` §`standingOnGround`). It used to be kept with its stride
+ * dropped, and that made the stride depend on which frame planned it: the
+ * drawn ground moves with the rider, so a re-plan at the next cell
+ * (`fieldLife`) could drop the stride of an animal the last plan let step,
+ * and one standing at the far end of its step jumped back a whole stride.
+ * Now a drawn animal's stride is always the one `field-life.ts` granted, a
+ * function of the map and its hash alone, and a re-plan moves it only as far
+ * as the drawn ground under it moves: the same as any animal standing still.
+ * What it costs is an animal at the very edge of the drawn ground, facing
+ * off it, gone a step sooner than its middle would take it: behind the rider
+ * as the ground behind them is let go, or on the far edge of the world.
  */
 export function withStrideRise(
   pieces: readonly FieldLife[],
@@ -1843,10 +1948,10 @@ export function withStrideRise(
   );
   if (ends.length === 0) return pieces;
   const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
-  return pieces.map((piece) => {
-    if ((piece.stride ?? 0) <= 0) return piece;
+  return pieces.flatMap((piece) => {
+    if ((piece.stride ?? 0) <= 0) return [piece];
     const end = stoodEnds.get(piece);
-    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+    return end === undefined ? [] : [{ ...piece, rise: end - piece.y }];
   });
 }
 
@@ -2553,9 +2658,21 @@ function water(
   // #3105: and the parapets of the side streets' decks in view, in what room
   // the belt has left. None but on an open-world ride (`nearby-streets.ts`).
   const decks = sideDeckParts(nearby, MAXIMUM_BRIDGE_PARTS - bridges.length);
+  const decked = decks.length === 0 ? bridges : [...bridges, ...decks];
+  // #4452: and a long deck's piers, LAST: under the ridden deck, they are
+  // what a rider sees least of. A pier takes only the boxes the decks, their
+  // ends, the mapped spans' parapets, the roads crossing over and under and
+  // the side streets' decks have left.
+  const piers = bridgePiers(
+    input.profile,
+    input.origin,
+    corridor,
+    ways,
+    MAXIMUM_BRIDGE_PARTS - decked.length,
+  );
   return {
     surface: waterSurface(input.profile, input.origin, corridor, ways, ground, pools),
-    bridges: decks.length === 0 ? bridges : [...bridges, ...decks],
+    bridges: piers.length === 0 ? decked : [...decked, ...piers],
     seconds: input.state.elapsed,
   };
 }
@@ -2567,6 +2684,9 @@ function water(
  * sees, so a new route's first frame finds none to reuse.
  */
 const SCENERY_CLEARANCE = sideRoadClearance(onSideRoad);
+
+/** No course dressing: a frame on a rung that draws no structure, or with the lever off. */
+const NO_DRESSING: readonly DressingPiece[] = [];
 
 /**
  * How far off a side road's edge a tree, shrub or rock stands, in metres —
@@ -4142,10 +4262,11 @@ function streetSurfaceAt(
 }
 
 /** A route ride's road as its street names are laid on it — #3261. @see RouteLabelRoad */
-function routeLabelRoad(input: SceneInput, seed: number): RouteLabelRoad {
+function routeLabelRoad(input: SceneInput, seed: number, drawn: RoadCorridor): RouteLabelRoad {
   const profile = input.profile;
   const land = input.landClass ?? NO_LAND_CLASS;
   return {
+    drawn,
     heightAt: (metres) =>
       terrainHeightAt(profile, input.origin, seed, metres, 0, land) + NEARBY_STREET_LIFT_METRES,
     // The rider's distance is an odometer, so on a loop it is read round the lap.
@@ -4409,28 +4530,31 @@ function ridersOnTheRoad(
             crash.side,
             crash.seconds === undefined ? 0 : crashRebound(crash.seconds),
           );
+    // #3022: how far the bicycle is held out of the ride — the roll's share,
+    // and while a rider gets back on, the body's. @see crashHeldShare
+    const held = crash === undefined ? 0 : crashHeldShare(crash.seconds, crash.share);
     // #2494: the bars turned by the steer the drawn path's turn asks for —
     // #2493: and let go of as the rider falls, straight on the ground and back
     // as they rise, as the stroke is.
-    const steer = drawnSteer(rider, bend) * (1 - (crash?.share ?? 0));
+    const steer = drawnSteer(rider, bend) * (1 - held);
     const placed = markerAt(corridor, rider.distance, rider.kind, across, roll, line, {
       // #625: the stroke's motion, faded out as a bend parks the cranks.
-      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - (crash?.share ?? 0)) : 0,
+      pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - held) : 0,
       rideSeconds: rideClock,
       riding: ridingOf(rider, input.profile),
     });
     // Under a millionth of a radian is straight: `leanAt` leaves 10⁻¹⁹ on a straight.
     const steered = Math.abs(steer) < 1e-6 ? placed : { ...placed, steer };
-    // #2493: and the body's own part of it, where motion is not reduced.
-    // The clip on its own times, and the body's own share of it, which is not
-    // the roll's. @see crashBodyShare
+    // #2493: and the body's own part of it, where motion is not reduced: the
+    // clip at the crash's own time, and the body's own share of it, which is
+    // not the roll's. @see crashBodyShare
     const marker =
       crash?.seconds === undefined
         ? steered
         : {
             ...steered,
             crash: {
-              seconds: crashClipSeconds(crash.seconds),
+              seconds: crash.seconds,
               side: crash.side,
               share: crashBodyShare(crash.seconds) ?? crash.share,
             },
@@ -4438,7 +4562,18 @@ function ridersOnTheRoad(
     // #546: in a bend tight enough for the inside pedal to strike, every
     // rider's cranks — the rider's own included, by the owner's ruling — are
     // DRAWN parked with the outside pedal down. @see drawnCrankAngle
-    const crankAngle = drawnCrankAngle(rider.crankAngle, roll.bicycle);
+    // #3022: and a crashed rider's stay parked until they are back on, though
+    // the bicycle is already on its wheels: turned to parked by what of the
+    // held share is not the roll's, which the lean above has already parked
+    // them by. @see heldCrankAngle for why it is not a lean made from the share
+    const crankAngle =
+      crash === undefined
+        ? drawnCrankAngle(rider.crankAngle, roll.bicycle)
+        : heldCrankAngle(
+            drawnCrankAngle(rider.crankAngle, roll.bicycle),
+            crash.side,
+            held > crash.share ? held : 0,
+          );
     const turned = crankAngle === undefined ? marker : { ...marker, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.
     const hit = rider.hit === undefined ? turned : { ...turned, hit: rider.hit };

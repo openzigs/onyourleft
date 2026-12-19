@@ -57,6 +57,7 @@ import {
 } from './remembered-sensors';
 import { createShellRideController } from './shell-ride-controller';
 import { openCapacitorTrainer } from './trainer';
+import { gameTrainerPortOver } from '../game/trainer-port';
 
 const KICKR = { deviceId: 'C4:7C:8D:6A:00:02', name: 'KICKR 1F2A' } as const;
 
@@ -797,6 +798,28 @@ describe('#4297 — a ride ended while its trainer is away sends its Stop when i
     await waitForTheNextTry(app);
     expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
     expect(app.controller.getSnapshot().trainer.hasControl).toBe(false);
+    app.controller.dispose();
+  });
+
+  it('asks the trainer for nothing when it is back during a game ride with no recording — #4317', async () => {
+    const app = openApp(deviceStorage(), { chooses: KICKR });
+    const { before, comeBack } = await rideEndedWhileAway(app);
+    const port = gameTrainerPortOver(app.controller);
+    port.gameRideBegan?.();
+
+    comeBack();
+    await waitForTheNextTry(app);
+
+    // No Request Control, so the game's gradient handle has nothing to write
+    // through until the rider asks.
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(false);
+    expect(port.readTrainer().kind).toBe('no-control');
+    await expect(
+      app.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(6) }),
+    ).rejects.toThrow();
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBe(RELEASE_INCOMPLETE);
     app.controller.dispose();
   });
 

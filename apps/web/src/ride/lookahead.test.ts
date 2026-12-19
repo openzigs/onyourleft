@@ -5,7 +5,14 @@
  * rider is told through the region is `workout-lookahead.a11y.test.tsx`.
  */
 
-import { expandWorkout, seconds, thresholdShare, type WorkoutBlock } from '@onyourleft/domain';
+import {
+  expandWorkout,
+  seconds,
+  tailorWorkout,
+  thresholdShare,
+  TWENTY_MINUTE_TEST,
+  type WorkoutBlock,
+} from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
 import { upcomingBlock } from './lookahead';
@@ -128,5 +135,58 @@ describe('after a test’s effort ends, nothing of the effort is said ahead — 
     expect(upcomingBlock(RAMP, 590, LEAD, 'own', { ...ended, stage: 'effort' })).toEqual(
       upcomingBlock(RAMP, 590, LEAD),
     );
+  });
+});
+
+describe('what the trainer will do at each change of mode — #3686', () => {
+  const twenty = expandWorkout(tailorWorkout(TWENTY_MINUTE_TEST.template, {}));
+  const flat = { flatRoad: true } as const;
+
+  it('before the five hard minutes: the trainer will stop holding a target', () => {
+    expect(upcomingBlock(twenty, 1260 - LEAD, LEAD, 'own', undefined, flat)?.sentence).toBe(
+      'In 10 seconds: the trainer will stop holding a target — 5 minutes of free riding, at ' +
+        'your own effort.',
+    );
+  });
+
+  it('before the easy block after them: it will hold a target again, the one the plan names', () => {
+    expect(upcomingBlock(twenty, 1560 - LEAD, LEAD, 'own', undefined, flat)?.sentence).toBe(
+      'In 10 seconds: the trainer will hold a target again — 10 minutes at 50 percent of your ' +
+        'threshold.',
+    );
+  });
+
+  it('before the twenty and the cool-down, as the plan has them', () => {
+    expect(upcomingBlock(twenty, 2160 - LEAD, LEAD, 'own', undefined, flat)?.sentence).toBe(
+      'In 10 seconds: the trainer will stop holding a target — 20 minutes of free riding, at ' +
+        'your own effort.',
+    );
+    // From one free ride to another, nothing changes for the trainer.
+    expect(upcomingBlock(twenty, 3360 - LEAD, LEAD, 'own', undefined, flat)?.sentence).toBe(
+      'In 10 seconds: easing off — 10 minutes of free riding, at your own effort.',
+    );
+  });
+
+  it('on a trainer with no flat road, and with ERG switched off, as before', () => {
+    const before = upcomingBlock(twenty, 1260 - LEAD, LEAD);
+    expect(before?.sentence).toBe(
+      'In 10 seconds: easing off — 5 minutes of free riding, with the trainer at its lightest.',
+    );
+    expect(upcomingBlock(twenty, 1560 - LEAD, LEAD)?.sentence).toBe(
+      'In 10 seconds: harder — 10 minutes at 50 percent of your threshold.',
+    );
+    // ERG off: no block holds a target, so no change of mode is said.
+    expect(
+      upcomingBlock(twenty, 1560 - LEAD, LEAD, 'own', undefined, { flatRoad: true, ergOff: true })
+        ?.sentence,
+    ).toBe('In 10 seconds: harder — 10 minutes at 50 percent of your threshold.');
+  });
+
+  it('names no watt figure in either sentence', () => {
+    for (const at of [1260, 1560, 2160]) {
+      expect(upcomingBlock(twenty, at - LEAD, LEAD, 'own', undefined, flat)?.sentence).not.toMatch(
+        /\bW\b|watt/i,
+      );
+    }
   });
 });

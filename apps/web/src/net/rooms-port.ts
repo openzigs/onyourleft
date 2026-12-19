@@ -296,6 +296,11 @@ export interface RoomsPortOptions {
   readonly signingKey: () => Promise<SigningKey>;
   /** The rider's privacy zones, read from this device's store. */
   readonly zones: () => Promise<readonly PrivacyZoneRecord[]>;
+  /**
+   * This device's trim key (#4449, `@onyourleft/store` §`ensureTrimKey`),
+   * asked for only when the rider has a zone.
+   */
+  readonly trimKey: () => Promise<CryptoKey>;
   /** Injected so a test needs no network. */
   readonly send?: InstanceSend | undefined;
 }
@@ -481,7 +486,12 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
   return {
     async create(request) {
       // First, before anything is sent: a route in a privacy zone never leaves.
-      const shared = sharedRoomRoute(request.route, await options.zones());
+      const zones = await options.zones();
+      const shared = await sharedRoomRoute(
+        request.route,
+        zones,
+        zones.length === 0 ? undefined : await options.trimKey(),
+      );
       if (shared.kind === 'refused') return shared;
       try {
         const session = await held();

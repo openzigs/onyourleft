@@ -23,10 +23,12 @@ import {
   type ItemTable,
 } from './decorations';
 import {
+  COURSE_DRESSING_TRIANGLES,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_WINTER_LIGHTS_TRIANGLES,
 } from './realistic-budget';
-import { plannerCornerRoute } from './route-fixtures-testing';
+import { courseDressingAt, dressingParts, type DressingPiece } from './course-dressing';
+import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { FURNITURE_DRAW_METRES, streetsAt, type VillageStreet } from './streets';
 import { corridorOrigin } from './terrain';
 import { PEAK_IRRADIANCE } from './world';
@@ -437,6 +439,161 @@ function toLinear(channel: number): number {
     : Math.pow(proportion * 0.9478672986 + 0.0521327014, 2.4);
 }
 
+/** A long straight's whole dressing, every kind and every palette among its seeds — #2389. */
+const DRESSING_ROUTE = northRoute(8_000, () => 0);
+const DRESSING: readonly DressingPiece[] = [1, 2, 3, 4, 5, 6].flatMap((seed) =>
+  courseDressingAt(
+    DRESSING_ROUTE,
+    corridorOrigin(DRESSING_ROUTE),
+    seed,
+    0,
+    DRESSING_ROUTE.totalDistance,
+  ),
+);
+
+/** The triangles a piece of dressing is, by its own parts. */
+function dressingTriangles(pieces: readonly DressingPiece[]): number {
+  return pieces.reduce(
+    (sum, piece) =>
+      sum +
+      dressingParts(piece).reduce((parts, part) => parts + decorationShapeTriangles(part.shape), 0),
+    0,
+  );
+}
+
+describe('the course dressing, in the belt’s one call — #2389', () => {
+  const pieces = DRESSING.slice(0, 20);
+  const away = { x: 1e6, z: 1e6 };
+
+  it('draws the dressing as the belt’s ONE mesh with no holiday at all, and is hidden with none', () => {
+    expect(new Set(DRESSING.map((piece) => piece.kind)).size).toBe(3);
+    expect(new Set(DRESSING.map((piece) => piece.palette)).size).toBeGreaterThan(1);
+    for (const world of ['stylised', 'realistic'] as const) {
+      const belt = new DecorationBelt(world);
+      belt.update([], away, undefined, TABLE, pieces);
+      expect(belt.mesh.visible).toBe(true);
+      expect(Array.isArray(belt.mesh.material)).toBe(false);
+      expect(belt.mesh.geometry.groups).toEqual([]);
+      expect(belt.triangles).toBe(dressingTriangles(pieces));
+      expect(belt.dressingDrawn).toBe(pieces.length);
+      belt.update([], away, undefined, TABLE, []);
+      expect(belt.mesh.visible).toBe(false);
+      expect(belt.dressingDrawn).toBe(0);
+      belt.dispose();
+    }
+  });
+
+  it('stands each piece where it is placed, turned by its yaw', () => {
+    const arch = DRESSING.find((piece) => piece.kind === 'arch');
+    if (arch === undefined) throw new Error('no arch');
+    const belt = new DecorationBelt('stylised');
+    belt.update([], away, undefined, TABLE, [arch]);
+    const position = belt.mesh.geometry.getAttribute('position');
+    let top = -Infinity;
+    let bottom = Infinity;
+    let across = 0;
+    for (let at = 0; at < position.count; at += 1) {
+      top = Math.max(top, position.getY(at));
+      bottom = Math.min(bottom, position.getY(at));
+      across = Math.max(across, Math.hypot(position.getX(at) - arch.x, position.getZ(at) - arch.z));
+    }
+    expect(bottom).toBeCloseTo(arch.y, 4);
+    expect(top).toBeCloseTo(arch.y + arch.height, 4);
+    // Its beam spans the road: its posts are 4.5 m either side of its middle.
+    expect(across).toBeGreaterThan(4.5);
+    expect(across).toBeLessThan(6);
+    belt.dispose();
+  });
+
+  it('adds the dressing to the holiday’s items in the same mesh', () => {
+    const camera = cameraWith(2);
+    const holiday = new DecorationBelt('stylised');
+    holiday.update(STREETS, camera, 'halloween', TABLE);
+    const both = new DecorationBelt('stylised');
+    both.update(STREETS, camera, 'halloween', TABLE, pieces);
+    expect(holiday.triangles).toBeGreaterThan(0);
+    expect(both.triangles).toBe(holiday.triangles + dressingTriangles(pieces));
+    expect(both.itemsDrawn('probe')).toBe(holiday.itemsDrawn('probe'));
+    expect(both.dressingDrawn).toBe(pieces.length);
+    holiday.dispose();
+    both.dispose();
+  });
+
+  it('uploads nothing while the frame carries the same pieces, and rebuilds once when they change', () => {
+    const belt = new DecorationBelt('stylised');
+    belt.update([], away, undefined, TABLE, pieces);
+    const rebuilds = belt.rebuilds;
+    const geometry = belt.mesh.geometry;
+    // Every frame a new list of the same pieces, as the scene hands it.
+    for (let frame = 0; frame < 50; frame += 1) {
+      belt.update([], away, undefined, TABLE, [...pieces]);
+    }
+    expect(belt.rebuilds).toBe(rebuilds);
+    expect(belt.mesh.geometry).toBe(geometry);
+    belt.update([], away, undefined, TABLE, pieces.slice(1));
+    expect(belt.rebuilds).toBe(rebuilds + 1);
+    expect(belt.dressingDrawn).toBe(pieces.length - 1);
+    belt.update([], away, undefined, TABLE, pieces.slice(1));
+    expect(belt.rebuilds).toBe(rebuilds + 1);
+    belt.dispose();
+  });
+
+  it('draws none with the world hidden', () => {
+    const belt = new DecorationBelt('stylised');
+    belt.setShown(false);
+    belt.update([], away, undefined, TABLE, pieces);
+    expect(belt.mesh.visible).toBe(false);
+    expect(belt.dressingDrawn).toBe(0);
+    belt.setShown(true);
+    belt.update([], away, undefined, TABLE, pieces);
+    expect(belt.dressingDrawn).toBe(pieces.length);
+    belt.dispose();
+  });
+
+  it('draws whole pieces only, never past COURSE_DRESSING_TRIANGLES nor the belt’s whole', () => {
+    const arch = DRESSING.find((piece) => piece.kind === 'arch');
+    if (arch === undefined) throw new Error('no arch');
+    const flood = Array.from({ length: 100 }, (_, at) => ({ ...arch, along: arch.along + at }));
+    const belt = new DecorationBelt('stylised');
+    belt.update([], away, undefined, TABLE, flood);
+    expect(belt.triangles).toBe(COURSE_DRESSING_TRIANGLES);
+    expect(belt.dressingDrawn).toBe(COURSE_DRESSING_TRIANGLES / 60);
+    // A holiday that fills the belt leaves no room past its whole.
+    const heavy: DecorationKind = {
+      ...PROBE,
+      parts: Array.from({ length: 100 }, () => PROBE.parts[0] as DecorationKind['parts'][number]),
+    };
+    belt.update(STREETS, cameraWith(2), 'halloween', { halloween: [heavy] }, flood);
+    expect(belt.triangles).toBeLessThanOrEqual(REALISTIC_DECORATION_TRIANGLES);
+    belt.dispose();
+  });
+
+  it('leaves the heaviest holiday and the heaviest dressing room in the belt together', () => {
+    // The winter lights' share, a village-square tree in each of two villages,
+    // and the dressing's share: the most the belt is ever asked for at once.
+    const tree = (HOLIDAY_DECORATIONS['winter-lights'] ?? []).find(
+      (kind) => kind.item === VILLAGE_TREE,
+    );
+    if (tree === undefined) throw new Error('no village-square tree');
+    expect(
+      REALISTIC_WINTER_LIGHTS_TRIANGLES +
+        2 * decorationKindTriangles(tree) +
+        COURSE_DRESSING_TRIANGLES,
+    ).toBeLessThanOrEqual(REALISTIC_DECORATION_TRIANGLES);
+    // And the product's own winter set beside a frame's worth of dressing keeps every piece.
+    const belt = new DecorationBelt('realistic');
+    belt.update(
+      STREETS,
+      cameraWith(2),
+      'winter-lights',
+      HOLIDAY_DECORATIONS,
+      DRESSING.slice(0, 48),
+    );
+    expect(belt.dressingDrawn).toBe(48);
+    belt.dispose();
+  });
+});
+
 describe('the decorations and “lights no colour past white” — #1624', () => {
   it('holds every LIT part to it, and leaves the glowing parts out of it', () => {
     // `three-renderer.test.ts` §"lights no colour past white" sweeps the
@@ -447,7 +604,11 @@ describe('the decorations and “lights no colour past white” — #1624', () =
     // white. The product's table is empty until #1625 to #1627, so the probe
     // is swept too, so the sweep is not vacuous.
     const kinds = [...Object.values(HOLIDAY_DECORATIONS).flatMap((each) => each ?? []), PROBE];
-    const lit = kinds.flatMap((kind) => kind.parts.filter((part) => !part.glows));
+    // #2389: and the course dressing's, every piece of every palette, in the same belt.
+    const lit = [
+      ...kinds.flatMap((kind) => kind.parts),
+      ...DRESSING.flatMap((piece) => dressingParts(piece)),
+    ].filter((part) => !part.glows);
     expect(lit.length).toBeGreaterThan(0);
     for (const part of lit) {
       for (const shift of [16, 8, 0]) {

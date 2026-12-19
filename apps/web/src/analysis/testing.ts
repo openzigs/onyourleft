@@ -27,6 +27,7 @@ import {
   type Samples,
   type StreamChannel,
   type StreamSetSummary,
+  type ThresholdPowerSetBy,
 } from '@onyourleft/store';
 
 import type { AnalysisPort, AnalysisStore } from './store-port';
@@ -57,6 +58,7 @@ export interface StubAnalysis extends AnalysisPort {
   readonly thresholdWrites: {
     readonly thresholdPower?: Watts;
     readonly thresholdHeartRate?: BeatsPerMinute;
+    readonly setBy?: ThresholdPowerSetBy;
   }[];
 }
 
@@ -80,6 +82,7 @@ export function stubAnalysis(
   const thresholdWrites: {
     readonly thresholdPower?: Watts;
     readonly thresholdHeartRate?: BeatsPerMinute;
+    readonly setBy?: ThresholdPowerSetBy;
   }[] = [];
 
   function rideFor(id: ActivityId): StubAnalysisRide | undefined {
@@ -118,12 +121,22 @@ export function stubAnalysis(
       if (stored === undefined || stored.id !== id) {
         return Promise.resolve(undefined);
       }
-      // Replaces both, like the real store: `undefined` means "not set".
+      // Replaces both, like the real store: `undefined` means "not set". How
+      // the power was set follows the real store's rule (#3689): given, it is
+      // kept; not given, it stays only beside the power it described.
+      const setBy =
+        next.thresholdPower === undefined
+          ? undefined
+          : (next.setBy ??
+            (next.thresholdPower === stored.thresholdPower
+              ? stored.thresholdPowerSetBy
+              : undefined));
       stored = {
         id: stored.id,
         displayName: stored.displayName,
         createdAt: stored.createdAt,
         ...(next.thresholdPower === undefined ? {} : { thresholdPower: next.thresholdPower }),
+        ...(setBy === undefined ? {} : { thresholdPowerSetBy: setBy }),
         ...(next.thresholdHeartRate === undefined
           ? {}
           : { thresholdHeartRate: next.thresholdHeartRate }),

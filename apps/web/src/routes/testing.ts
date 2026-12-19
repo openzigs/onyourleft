@@ -17,6 +17,7 @@
 import type { AthleteId, PrivacyZoneRecord, RouteId, RouteRecord } from '@onyourleft/store';
 
 import type { RoutePort, RouteStore } from './store-port';
+import { memoryTrimKeys } from '../detail/trim-key-testing';
 
 export interface RouteStub extends RoutePort {
   readonly store: RouteStore;
@@ -65,6 +66,8 @@ export function routeStub(owner: AthleteId, seed: readonly RouteRecord[] = []): 
       return Promise.resolve(true);
     },
     listPrivacyZones: () => Promise.resolve([...zones]),
+    // #4449: the trim key a share check draws each zone's edge under.
+    ...memoryTrimKeys(),
   };
 
   return {

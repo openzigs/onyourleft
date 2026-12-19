@@ -45,6 +45,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { coordinatesIn, insideZone } from '../privacy/boundaries';
+import { testTrimKey } from '../detail/trim-key-testing';
 
 import {
   ACCOUNT_EXPORT_FRAME_LIMIT,
@@ -258,7 +259,9 @@ describe('exporting everything', () => {
     }));
 
     expect(positions.length).toBeGreaterThan(0);
-    expect(insideZone(coordinatesIn(positions), zone, 'irrelevant').length).toBeGreaterThan(0);
+    expect(
+      (await insideZone(coordinatesIn(positions), zone, 'irrelevant', await testTrimKey())).length,
+    ).toBeGreaterThan(0);
   });
 
   it('reports a ride it could not write and carries on', async () => {

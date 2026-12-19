@@ -53,6 +53,7 @@ import {
   tailorOffer,
   type TailorDraft,
 } from './tailor';
+import { thresholdTestRidden } from './threshold-test-result';
 
 /** The id a ridden built-in carries: `built-in:sweet-spot-3x12`. */
 export const BUILT_IN_RIDE_PREFIX = BUILT_IN_ID_PREFIX;
@@ -171,7 +172,15 @@ export function offeredWorkout(
   if (from.kind === 'refused') {
     return { status: 'refused', name: ride.template.name, message: from.message };
   }
-  const outcome = tailorFromDraft(ride.template, ride.draft, thresholdHeartRate);
+  // #3686: a test ridden from a starting point is offered as it is ridden —
+  // the 20-minute test's openers self-paced — so the screen draws, and the
+  // ride records, the blocks the trainer is sent.
+  const template =
+    from.watts === undefined
+      ? ride.template
+      : (thresholdTestRidden(`${BUILT_IN_RIDE_PREFIX}${ride.template.id}`, 'starting-point')
+          ?.template ?? ride.template);
+  const outcome = tailorFromDraft(template, ride.draft, thresholdHeartRate);
   if (outcome.status === 'refused') {
     return { status: 'refused', name: ride.template.name, message: outcome.message };
   }

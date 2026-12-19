@@ -667,9 +667,20 @@ const HUD_TOTALS = new URLSearchParams(window.location.search).get('totals') ===
 const HUD_DELIVERY_EVERYTHING =
   new URLSearchParams(window.location.search).get('deliveryview') === 'everything';
 
-/** #2079: `?hide=readings,route`, the HUD's panels turned off. */
-const HUD_HIDDEN = HUD_PANELS.filter((panel) =>
-  (new URLSearchParams(window.location.search).get('hide') ?? '').split(',').includes(panel),
+/**
+ * #2386: `?nearby=on`, the riders-near-you panel drawn. Off otherwise: this
+ * fixture rides with the pacer, so every ride here would carry the panel, and
+ * every spec that counts the panels or the tabs measures the HUD as it was
+ * before #2386. `ride-hud-panels.browser.spec.ts` §"#2386" measures it with
+ * this on, and the default ride as its control.
+ */
+const NEARBY_SHOWN = new URLSearchParams(window.location.search).get('nearby') === 'on';
+
+/** #2079: `?hide=readings,route`, the HUD's panels turned off — and #2386's, unless asked for. */
+const HUD_HIDDEN = HUD_PANELS.filter(
+  (panel) =>
+    (new URLSearchParams(window.location.search).get('hide') ?? '').split(',').includes(panel) ||
+    (panel === 'nearby' && !NEARBY_SHOWN),
 );
 const DELIVERY_TOWN = DELIVERY ? deliveryTown('harness') : undefined;
 

@@ -57,6 +57,7 @@ import {
   type Stretch,
 } from '../routing/route-edit';
 import type { SaveRefusal } from '../routes/save';
+import { trimKeyFor } from '../detail/trim-key';
 import type { RoutePort } from '../routes/store-port';
 import { useOffered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
@@ -520,7 +521,15 @@ function Editor({
           return;
         }
         const zones = await routes.store.listPrivacyZones(routes.athleteId);
-        outcome = replaceRouteLine(stored, line, original.updatedAt, stamp, zones, opened);
+        outcome = await replaceRouteLine(
+          stored,
+          line,
+          original.updatedAt,
+          stamp,
+          zones,
+          opened,
+          await trimKeyFor(routes.store, routes.athleteId, zones),
+        );
       } else {
         const name = form === null ? null : new FormData(form).get('name');
         outcome = routeFromEdit(opened, line, {

@@ -142,10 +142,17 @@
  * location data, a cache that never leaves the device, so its rollback drops
  * it and loses nothing of the rider's.
  *
+ * ⚠️ **Version 24 is #4449's `trimKeys`** — this device's secret for the
+ * privacy-zone trim jitter (ADR 0004 B's keyed derivation), one row per
+ * athlete. Additive: a new store, and no existing record's shape changes. A
+ * non-extractable `CryptoKey`, like `deviceKeys`', so its rollback cannot
+ * carry it: a database taken back to 23 and up again draws a new secret, and
+ * a shared copy trimmed after that has new edges.
+ *
  * Bumping this for a change that *does* alter a record's shape means adding a
  * migration pair.
  */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /**
  * Dexie stores its schema version in IndexedDB multiplied by ten, leaving room
@@ -258,6 +265,12 @@ export const TABLE = {
    * 0054 D-3): never exported, synced or sent.
    */
   worldCorridors: 'worldCorridors',
+  /**
+   * #4449: this device's secret for the privacy-zone trim jitter (`records.ts`
+   * §`TrimKeyRecord`), one row per athlete, keyed BY the athlete. A
+   * non-extractable HMAC key: never exported, synced or sent.
+   */
+  trimKeys: 'trimKeys',
   /**
    * #2891: the map features of the blocks an open-world ride read
    * (`records.ts` §`RiddenBlockRecord`), one row per owner and block, keyed by
@@ -1055,6 +1068,25 @@ export const STORES_V23: Readonly<Record<string, string>> = {
   ].join(', '),
 };
 
+/**
+ * Version 24 — #4449's trim keys (ADR 0004 B), added beside the twenty-five
+ * stores that exist. Additive: a new store, no existing shape touched, so
+ * `SCHEMA_MIGRATIONS` gains nothing.
+ *
+ * Keyed on `athleteId` with **no secondary index**, for {@link STORES_V4}'s
+ * reason about `deviceKeys`: there is at most one per athlete, and every
+ * access is a point lookup on the scoping column.
+ *
+ * ⚠️ **It holds a `CryptoKey`, not bytes**, made with `extractable: false`
+ * (`web-crypto.ts` §`ensureTrimKey`), for `deviceKeys`' reason: the secret is
+ * worth something only while nobody else can compute the jitter, and a stored
+ * byte array is a secret any script on the page can read out.
+ */
+export const STORES_V24: Readonly<Record<string, string>> = {
+  // The twenty-five stores of versions 1 to 23 are inherited unchanged.
+  [TABLE.trimKeys]: 'athleteId',
+};
+
 export const SCHEMA_VERSIONS: readonly Readonly<Record<string, string>>[] = [
   STORES_V1,
   STORES_V2,
@@ -1079,4 +1111,5 @@ export const SCHEMA_VERSIONS: readonly Readonly<Record<string, string>>[] = [
   STORES_V21,
   STORES_V22,
   STORES_V23,
+  STORES_V24,
 ];

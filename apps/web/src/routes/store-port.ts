@@ -15,7 +15,13 @@
  * every single-athlete test in the suite".
  */
 
-import type { AthleteId, PrivacyZoneRecord, RouteId, RouteRecord } from '@onyourleft/store';
+import type {
+  AthleteId,
+  PrivacyZoneRecord,
+  RouteId,
+  RouteRecord,
+  TrimKeyRecord,
+} from '@onyourleft/store';
 
 export interface RouteStore {
   /**
@@ -40,6 +46,12 @@ export interface RouteStore {
    * them.
    */
   listPrivacyZones(owner: AthleteId): Promise<PrivacyZoneRecord[]>;
+  /**
+   * This device's trim key (#4449), read or made only when the athlete has a
+   * zone, for the share check the zones are read for.
+   */
+  getTrimKey(owner: AthleteId): Promise<TrimKeyRecord | undefined>;
+  putTrimKey(record: TrimKeyRecord): Promise<void>;
 }
 
 export interface RoutePort {

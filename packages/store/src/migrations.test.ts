@@ -30,6 +30,7 @@ import {
   metres,
   seconds,
   signActivityRecord,
+  toHex,
   unixSeconds,
   verifyRecordSignature,
   watts,
@@ -81,7 +82,12 @@ import {
   unpackWorldCorridorFeatures,
 } from './testing';
 import type { StoreHarness } from './testing';
-import { ensureDeviceSigningKey, webCryptoSha256, webCryptoVerifier } from './web-crypto';
+import {
+  ensureDeviceSigningKey,
+  ensureTrimKey,
+  webCryptoSha256,
+  webCryptoVerifier,
+} from './web-crypto';
 
 /**
  * A fixture migration. Not a production one — see `SCHEMA_MIGRATIONS`.
@@ -330,7 +336,8 @@ describe('the production registry', () => {
     // ⚠️ Version 22 (#2710) is the fourth: a ride's facts may carry its races
     // with AI bots, and the pair's `down` drops them (ADR 0071 D-4.4). Four.
     // Version 23 (#2891) adds `riddenBlocks`: a new store, nothing again.
-    expect(SCHEMA_VERSION).toBe(23);
+    // Version 24 (#4449) adds `trimKeys`: a new store, nothing again.
+    expect(SCHEMA_VERSION).toBe(24);
     expect(SCHEMA_MIGRATIONS).toStrictEqual([
       SIDE_REPORT_POSE_SUMMARY,
       ACTIVITY_MAY_BE_RACED,
@@ -1769,7 +1776,9 @@ describe('version 22 to version 23 — #2891’s ridden blocks', () => {
       const tablesAtTwentyTwo = await reimportAtTwentyTwo(harness.databaseName, dump);
       expect(tablesAtTwentyTwo).toStrictEqual(tablesOf(SCHEMA_VERSIONS.slice(0, 22)));
       expect(
-        tablesOf(SCHEMA_VERSIONS).filter((table) => !tablesAtTwentyTwo.includes(table)),
+        tablesOf(SCHEMA_VERSIONS.slice(0, 23)).filter(
+          (table) => !tablesAtTwentyTwo.includes(table),
+        ),
       ).toStrictEqual([TABLE.riddenBlocks]);
 
       // Upgrade again, on a fresh connection.
@@ -1818,6 +1827,93 @@ describe('version 22 to version 23 — #2891’s ridden blocks', () => {
       expect(read && (await unpackWorldCorridorFeatures(read.features))).toStrictEqual(
         await unpackWorldCorridorFeatures(again.features),
       );
+    } finally {
+      await harness.destroy();
+    }
+  });
+});
+
+describe('version 23 to version 24 — #4449’s trim keys', () => {
+  /**
+   * Additive: a new store, `trimKeys`, and nothing else changes. The rollback
+   * is version 23's, run against a database with rows in every table: export
+   * every table but the trim keys, open at 23, re-import, and upgrade again.
+   * ⚠️ The key cannot come back — it is a non-extractable `CryptoKey`, and a
+   * database at 23 has nowhere to put one — so the loss the rollback names is
+   * the key: the next `ensureTrimKey` makes a new one, and a copy shared after
+   * that has new edges (`schema.ts` §`SCHEMA_VERSION`).
+   */
+  const tablesOf = (versions: readonly Readonly<Record<string, string>>[]): string[] =>
+    [...new Set(versions.flatMap((stores) => Object.keys(stores)))].sort();
+
+  async function dumpEveryTable(name: string): Promise<Map<string, unknown[]>> {
+    const raw = new Dexie(name);
+    SCHEMA_VERSIONS.forEach((stores, index) => {
+      raw.version(index + 1).stores(stores);
+    });
+    try {
+      const dump = new Map<string, unknown[]>();
+      for (const table of tablesOf(SCHEMA_VERSIONS)) {
+        dump.set(table, await raw.table(table).toArray());
+      }
+      return dump;
+    } finally {
+      raw.close();
+    }
+  }
+
+  const signs = async (key: CryptoKey): Promise<string> =>
+    toHex(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('x'))));
+
+  it('version 24 rolls back: export → open at 23 → re-import keeps every other table, and a new key is made after', async () => {
+    const harness = createStoreHarness();
+    try {
+      await seedAthletes(harness);
+      for (const athlete of ATHLETES) await seedEveryTable(harness, athlete);
+      await harness.discard();
+      const dump = await dumpEveryTable(harness.databaseName);
+      expect(dump.get(TABLE.trimKeys)).toHaveLength(ATHLETES.length);
+
+      await deleteActivityStore(harness.databaseName);
+      const older = await openOlderSchema(harness.databaseName, 23);
+      let tablesAtTwentyThree: string[];
+      try {
+        expect(older.version).toBe(23);
+        for (const table of older.tables) {
+          for (const row of dump.get(table) ?? []) await older.put(table, row);
+        }
+        tablesAtTwentyThree = [...older.tables].sort();
+      } finally {
+        older.close();
+      }
+      expect(tablesAtTwentyThree).toStrictEqual(tablesOf(SCHEMA_VERSIONS.slice(0, 23)));
+      expect(
+        tablesOf(SCHEMA_VERSIONS).filter((table) => !tablesAtTwentyThree.includes(table)),
+      ).toStrictEqual([TABLE.trimKeys]);
+
+      // Upgrade again, on a fresh connection: no key, and every other row as it was.
+      const [owner] = ATHLETES;
+      if (owner === undefined) throw new Error('no athlete');
+      const store = openActivityStore(harness.databaseName);
+      const before = await store.getTrimKey(owner);
+      store.close();
+      const after = await dumpEveryTable(harness.databaseName);
+      for (const table of tablesAtTwentyThree) {
+        expect(after.get(table), `${table} lost rows in the rollback`).toStrictEqual(
+          dump.get(table),
+        );
+      }
+      expect(before).toBeUndefined();
+      expect(after.get(TABLE.trimKeys)).toStrictEqual([]);
+
+      // Usable at 24 again: a key made now is the one a fresh connection reads.
+      const writer = openActivityStore(harness.databaseName);
+      const made = await ensureTrimKey(writer, owner);
+      writer.close();
+      const reader = openActivityStore(harness.databaseName);
+      const read = await reader.getTrimKey(owner);
+      reader.close();
+      expect(read && (await signs(read.key))).toBe(await signs(made));
     } finally {
       await harness.destroy();
     }

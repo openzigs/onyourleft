@@ -692,7 +692,8 @@ wall), counting the minute it falls in once (migration 0062), and settled as soo
 Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
 instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
-anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+anybody else), which the app shows in the Instance screen's hosted section
+([#4319](https://github.com/openzigs/onyourleft/issues/4319)), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
 **What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
 ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
@@ -1753,6 +1754,15 @@ which the privacy policy may have to show. Take a backup first, and keep it, bef
 below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
 agreed to (#3515): back up and keep the backup before anything migrates below 0059. **So does
 0066's** for each consent a rider gave before agreeing again to a later wording (#3982).
+
+⚠️ **A database migrated by a build of an unmerged branch can hold its migrations out of order**, and
+then no build of `main` migrates it, up or down: `migrate` stops at once with *"corrupted migrations:
+expected previously executed migration … to be at index …"* and changes nothing. A release never
+does this; a test build of a pull request can. The known case is a build of #4220's branch from
+before `main` gained migration 0064, which recorded 0065 with no 0064 (#4299). On such an instance,
+**with that branch's build**, copy the database file and run `node tools/migrate.ts <database file>
+down`, which undoes 0065 and drops every free write-up count it kept; then deploy `main`, whose
+`migrate` applies 0064 to 0067 in order.
 
 ## Shutting down, sleeping and rebooting
 

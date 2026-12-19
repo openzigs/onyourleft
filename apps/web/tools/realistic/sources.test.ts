@@ -69,6 +69,7 @@ import {
 } from './generated-trees';
 import {
   REALISTIC_CHAIN_LINK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_PEOPLE,
   REALISTIC_RIDER,
@@ -365,6 +366,11 @@ describe('the pipeline’s own table', () => {
         expect(output.from, output.file).toBe(DRAWN_FROM);
         continue;
       }
+      // #3322: and so are the grown species' maps.
+      if (output.recipe.how === 'grown') {
+        expect(output.from, output.file).toBe(DRAWN_FROM);
+        continue;
+      }
       // #966: the wordmark is made from the owner's artwork, committed here.
       if (output.recipe.how === 'wordmark') {
         expect(output.from, output.file).toBe(WORDMARK_FROM);
@@ -397,6 +403,8 @@ describe('the pipeline’s own table', () => {
     expect(OUTPUTS.filter((output) => output.recipe.how === 'wordmark')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'modelled')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'signs')).toHaveLength(1);
+    // #3322: the leaf atlas's two maps and four barks' two each.
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'grown')).toHaveLength(10);
   });
 
   it('downloads nothing it does not use', () => {
@@ -574,6 +582,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       if (recipe.how === 'drawn') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       // #3279: and so is the signs' atlas, whose cells the shader reads by row from the top.
       if (recipe.how === 'signs') expect(recipe.ktx2.origin, output.file).toBe('top-left');
+      // #3322: and the grown species' maps, read from the top row by cell.
+      if (recipe.how === 'grown') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       if (recipe.how === 'blender') {
         // #1585: the house models' atlas is read at their GLBs' own texture
         // coordinates, which `GLTFLoader` never flips, and Blender writes it
@@ -633,7 +643,10 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       // #1274: the chain-link's wire opacity is data too, a number a texel.
       expect(step.encoding, output.file).toBe(
         // #3279: the signs' atlas is cut out by its alpha.
-        recipe.how === 'wordmark' || recipe.how === 'signs'
+        // #3322: and so is the grown species' leaf atlas.
+        recipe.how === 'wordmark' ||
+          recipe.how === 'signs' ||
+          output.file === REALISTIC_GROWN_LEAVES.colour
           ? 'colour-alpha'
           : output.file.includes('_nor_gl_')
             ? 'normal'

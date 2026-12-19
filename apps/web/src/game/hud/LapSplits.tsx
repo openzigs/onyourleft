@@ -37,6 +37,11 @@ export interface LapSplitsProps {
   readonly splits: LapSplitsView;
   /** The control that swaps this panel with a race's standings, in a race. */
   readonly swap?: ReactNode;
+  /**
+   * #2386: drawn behind the riders near you, as the splits a window under
+   * 47 rem tall falls back to where that panel is clipped (`theme.css`).
+   */
+  readonly behindNearby?: boolean;
 }
 
 /** A figure, with its column's heading said before it and not drawn. */
@@ -66,7 +71,10 @@ function Row(props: { readonly row: LapSplitRow }): JSX.Element {
 export function LapSplits(props: LapSplitsProps): JSX.Element {
   const { now, last, best } = props.splits;
   return (
-    <section className="oyl-hud__panel oyl-hud__laps" aria-label={LAP_SPLITS_TEXT.name}>
+    <section
+      className={`oyl-hud__panel oyl-hud__laps${props.behindNearby === true ? ' oyl-hud__laps--behind-nearby' : ''}`}
+      aria-label={LAP_SPLITS_TEXT.name}
+    >
       {/*
         In a race, the swap first, at the panel's top end — the same small
         button in the same corner as *Show laps* on the standings' summary

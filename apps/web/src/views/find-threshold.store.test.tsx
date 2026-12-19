@@ -153,6 +153,8 @@ describe('From your rides — #3683', () => {
     // Only the power changed: the threshold heart rate is the one set before.
     const athlete = await harness.read((store) => store.getAthlete(ATHLETE_A));
     expect(athlete?.thresholdHeartRate).toBe(170);
+    // #3689: stored as from the rider's rides, on the screen's clock.
+    expect(athlete?.thresholdPowerSetBy).toStrictEqual({ how: 'from-rides', at: NOW });
   });
 
   it('pressing nothing: the threshold is unchanged on a fresh store', async () => {

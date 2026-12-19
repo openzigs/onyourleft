@@ -82,6 +82,13 @@
  * the end of the workout all silence the tone. `game/audio-cues.ts` holds every
  * one of those rules; this panel only feeds it.
  *
+ * #3664: and one short note at 3, 2 and 1 seconds before a block changes
+ * (`workout/countdown.ts`), once each per boundary. ⚠️ **Played on the tick,
+ * never scheduled ahead**: a note decided from the snapshot cannot outlive a
+ * pause, an ended workout or a lost trainer, where three notes scheduled at
+ * 3 s could not be taken back. A tick missed (a hidden page) is skipped, never
+ * caught up on top of the next.
+ *
  * ## Re-plans during the ride — #1244, ADR 0048 D-7
  *
  * Two things, and both are the rider's own decision:
@@ -120,7 +127,7 @@
 
 import { useEffect, useRef, useState, type JSX } from 'react';
 
-import { lowerStartingPoint, watts, type Seconds, type Watts } from '@onyourleft/domain';
+import { lowerStartingPoint, RAMP_TEST, watts, type Seconds, type Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
 
 import type { SideControlState } from '../camera/side-pairing-port';
@@ -141,9 +148,15 @@ import {
   workoutRescueDetail,
   workoutRescueHeadline,
 } from '../workout/rescue-text';
+import { countdown, COUNTDOWN_NOTES } from '../workout/countdown';
 import { ERG_IS_OFF, ERG_OFF_BUTTON, ERG_ON_BUTTON } from '../workout/erg-switch-text';
 import { HOLD_LABEL, holdReading, holdSentence } from '../workout/hold-text';
-import { startingPointSentence, testControl } from '../workout/test-protocol-text';
+import {
+  RIDE_THE_RAMP_INSTEAD,
+  startingPointSentence,
+  testControl,
+  TWENTY_MINUTE_NEEDS_FREE_RIDE,
+} from '../workout/test-protocol-text';
 import { TargetBand } from '../workout/TargetBand';
 import { shownCue, TEST_CUES, testGuidance } from '../workout/test-guidance';
 import { WorkoutNow } from '../workout/WorkoutNow';
@@ -163,10 +176,12 @@ import {
   RIDE_WITH_REPLANS,
 } from '../workout/replan-text';
 import { hrefForWorkouts } from '../workouts/built-in';
-import type { OfferedWorkout } from '../workouts/built-in-ride';
+import { hrefForRidingBuiltIn, type OfferedWorkout } from '../workouts/built-in-ride';
+import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
+import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
@@ -508,6 +523,31 @@ export function WorkoutPanel({
   useEffect(() => {
     cues.tone({ watts: power, target: running ? holding : undefined });
   }, [cues, power, running, holding]);
+  // #3664: the countdown's note at 3, 2 and 1 s left, once each per
+  // boundary — snapshots arrive several times a second. Only while the
+  // workout runs AND this app holds the trainer: a pause, the end or a lost
+  // trainer plays nothing more. A later second already played for this
+  // boundary (resumed at "2" after "2" was heard) is not played again, and a
+  // second skipped over is not played late.
+  const counting = workout === undefined ? undefined : countdown(workout);
+  const noteAt =
+    counting !== undefined &&
+    trainer.hasControl &&
+    (COUNTDOWN_NOTES as readonly number[]).includes(counting.secondsLeft)
+      ? counting
+      : undefined;
+  const noteBoundary = noteAt?.boundary;
+  const noteSeconds = noteAt?.secondsLeft;
+  const noteHeard = useRef<{ boundary: number; secondsLeft: number } | undefined>(undefined);
+  useEffect(() => {
+    if (noteBoundary === undefined || noteSeconds === undefined) return;
+    const last = noteHeard.current;
+    if (last !== undefined && last.boundary === noteBoundary && last.secondsLeft <= noteSeconds) {
+      return;
+    }
+    noteHeard.current = { boundary: noteBoundary, secondsLeft: noteSeconds };
+    cues.cue('countdown');
+  }, [cues, noteBoundary, noteSeconds]);
   // ⚠️ Leaving the screen ends the sounds: a tone left playing after the panel
   // has gone is #372's shape — a trainer holding the last gradient — in a new
   // place. (The END of a workout needs no line of its own: the effect above
@@ -524,6 +564,9 @@ export function WorkoutPanel({
   useEffect(() => {
     if (wasActive.current && !active) cues.release();
     wasActive.current = active;
+    // A later workout in this mount hears its own countdown, even at a
+    // boundary the last one also had. A pause keeps `active` true.
+    if (!active) noteHeard.current = undefined;
   }, [cues, active]);
 
   /**
@@ -1055,6 +1098,32 @@ export function WorkoutPanel({
       // it is offered no other start: a control that would fail is
       // not offered (#48).
       const isTest = test !== undefined;
+      // #3686: the 20-minute test's efforts are free rides, and a trainer that
+      // cannot be released into one would hold a target through them. No
+      // *Ride*, then: why, where it would be, and the ramp after it.
+      if (test?.kind === 'twenty-minute' && !selfPacedRideable(trainer)) {
+        const line = `${row.name} — ${row.duration}`;
+        const notOffered = (
+          <>
+            <p data-oyl-kept-visible="" data-oyl-not-offered="">
+              {TWENTY_MINUTE_NEEDS_FREE_RIDE}
+            </p>
+            <a href={hrefForRidingBuiltIn(RAMP_TEST.template, EMPTY_TAILOR_DRAFT, point?.watts)}>
+              {RIDE_THE_RAMP_INSTEAD}
+            </a>
+          </>
+        );
+        return asCard ? (
+          <div key={record.id} className="oyl-ready">
+            <p className="oyl-ready__workout">{line}</p>
+            {notOffered}
+          </div>
+        ) : (
+          <li key={record.id}>
+            {line} {notOffered}
+          </li>
+        );
+      }
       const skip = isTest ? undefined : skipWarmUpAt(record.workout);
       if (asCard) {
         return (

@@ -329,6 +329,23 @@ const GRAPH_VIEWPORTS: readonly (Viewport & {
     riderClear: true,
     stacked: true,
   },
+  {
+    name: '#3227’s square corners window — 900×900',
+    width: 900,
+    height: 900,
+    unstagedFails: false,
+    riderClear: true,
+    stacked: true,
+  },
+  {
+    // A landscape near-square window keeps #2070's 8 rem plan and one line.
+    name: '#3227’s landscape near-square window — 1000×850',
+    width: 1000,
+    height: 850,
+    unstagedFails: false,
+    riderClear: true,
+    stacked: false,
+  },
 ];
 
 /** `tokens.ts`: `hudInk`, `hudInkMuted`, `hudBorder` — in BOTH page themes, like `HUD_SURFACE`. */
@@ -925,6 +942,18 @@ test.describe('the workout strip on a phone — #1313', () => {
  */
 const REPLAN_ON_THE_HUD = '?trainer=workout&graph=replan';
 
+/**
+ * #3227 — a square corners window, where the bottom row is beside the leaning
+ * rider rather than below it: held to the tablets' "no panel over the rider"
+ * with a re-plan waiting, the tallest the actions panel gets in a workout.
+ */
+const SQUARE_CORNERS: Viewport = {
+  name: 'a square corners window — 900×900',
+  width: 900,
+  height: 900,
+  unstagedFails: false,
+};
+
 const KEEP_THE_PLAN = 'control: Keep the plan';
 
 /** `ride-harness.tsx`'s item name for the sentence above it — #1324. */
@@ -939,8 +968,8 @@ test.describe('Keep the plan on the HUD while a re-plan waits — #1244', () => 
     ]);
   });
 
-  for (const viewport of OVERLAY_VIEWPORTS) {
-    const tablet = TABLET_VIEWPORTS.includes(viewport);
+  for (const viewport of [...OVERLAY_VIEWPORTS, SQUARE_CORNERS]) {
+    const tablet = TABLET_VIEWPORTS.includes(viewport) || viewport === SQUARE_CORNERS;
     test(`is on the stage, a ride-time control${tablet ? ', and no panel covers the rider' : ''} — ${viewport.name}`, async ({
       page,
     }) => {
@@ -1001,7 +1030,11 @@ test.describe('Keep the plan on the HUD while a re-plan waits — #1244', () => 
             throw new Error("no Lock or Trainer notice among the HUD's items");
           }
           expect(inside(lock.box, viewport) && lock.onTop, describeItem(lock)).toBe(true);
-          if (tablet) {
+          if (viewport === SQUARE_CORNERS) {
+            // #3227: at a square corners window it gives way too, to a panel
+            // narrowed to clear the rider (`theme.css` §"A SQUARE corners window").
+            expect(notice.box.height, describeItem(notice)).toBe(0);
+          } else if (tablet) {
             expect(inside(notice.box, viewport) && notice.onTop, describeItem(notice)).toBe(true);
           } else if (viewport.width >= 736 && viewport.height <= 480) {
             expect(notice.box.height, describeItem(notice)).toBe(0);
@@ -1628,27 +1661,17 @@ test.describe('the actions row at a short laptop window, in a workout with a tra
  * window snapped to half of a 1440p monitor (1200×1300), beside the upright
  * tablet. §"#2281"'s rules are `orientation: portrait` and 47 rem tall, so they
  * apply to both, and the row there is the tablet's. The control above turns
- * both red in a workout. At 900×900 the ROUTE panel lies over the leaning
- * rider's box (`[8,602 → 296,892]` on a Mac), on `main` as well and with or
- * without a notice, so the rider check leaves that one panel out there and
- * only there, under #3227; the actions panel and the moving time are held.
+ * both red in a workout. At 900×900 the ROUTE panel lay over the leaning
+ * rider's box (`[8,602 → 296,892]` on a Mac) until #3227 narrowed it
+ * (`theme.css` §"A SQUARE corners window"); every panel is held there now.
  */
-const UPRIGHT: readonly (Viewport & {
-  readonly scrolls?: true;
-  /**
-   * The open issue under which the route panel lies over the leaning rider
-   * here, on `main` as well: the one panel the rider check below leaves out at
-   * this viewport. Every other panel, and the moving time, is still held.
-   */
-  readonly routePanelOverRider?: number;
-})[] = [
+const UPRIGHT: readonly (Viewport & { readonly scrolls?: true })[] = [
   { name: 'a tablet upright — 800×1280', width: 800, height: 1280, unstagedFails: false },
   {
     name: 'a square corners window — 900×900',
     width: 900,
     height: 900,
     unstagedFails: false,
-    routePanelOverRider: 3227,
   },
   {
     name: 'a desktop window snapped to half a 1440p monitor — 1200×1300',
@@ -1777,11 +1800,6 @@ test.describe('the actions row upright, running and paused — #2281', () => {
               if (moving === undefined) throw new Error(`no moving time ${how}`);
               expect(
                 [...seen.panels.filter((each) => each.box.height > 0), moving]
-                  .filter(
-                    (each) =>
-                      viewport.routePanelOverRider === undefined ||
-                      !each.name.split(' ').includes('oyl-hud__route'),
-                  )
                   .filter((each) => overlap(each.box, rider))
                   .map(describeItem),
                 `over the leaning rider ${how}`,

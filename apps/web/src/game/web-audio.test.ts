@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { EVERY_BUS_ON } from './audio-testing';
+import { EVERY_BUS_ON, fakeAudioContext, notesOf } from './audio-testing';
 import { webAudioOutput, type AudioContextLike } from './web-audio';
 
 interface FakeOscillator {
@@ -282,5 +282,24 @@ describe('whether our own stream may be open, for a reading of the rider’s pla
     output.resume();
     await settled();
     expect(output.quietToken(), 'a wake between two readings went unseen').not.toBe(first);
+  });
+});
+
+describe('the countdown note — #3664', () => {
+  const notes = (cue: 'countdown' | 'interval') => {
+    const fake = fakeAudioContext();
+    const output = webAudioOutput(() => fake.context, EVERY_BUS_ON);
+    output.resume();
+    return notesOf(fake, output, cue);
+  };
+
+  it('is one note, over within 0.1 s, no higher than the block notes’ first', () => {
+    const countdown = notes('countdown');
+    const interval = notes('interval');
+    expect(countdown).toHaveLength(1);
+    // Its own ramp ends at 0.08 s; the oscillator stops 0.02 s after.
+    expect(countdown[0]?.until ?? Infinity).toBeLessThanOrEqual(0.1 + 1e-9);
+    expect(countdown[0]?.hz ?? Infinity).toBeLessThan(interval[0]?.hz ?? 0);
+    expect(countdown[0]?.hz ?? Infinity).toBeLessThan(interval[1]?.hz ?? 0);
   });
 });

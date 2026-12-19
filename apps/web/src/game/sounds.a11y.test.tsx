@@ -56,6 +56,7 @@ import {
 import { CUES_STORAGE_KEY, DEFAULT_CUES } from './cue-preference';
 import {
   BLOCK_NOTES_LABEL,
+  COUNTDOWN_LABEL,
   SettingsView,
   SOUND_SWITCHES_NEED_MASTER,
   TONE_DESCRIPTION,
@@ -956,6 +957,26 @@ describe('the workout sounds’ own switches on Settings — #3663', () => {
 
     await press(tone);
     expect(switchNamed(TONE_LABEL)?.checked).toBe(true);
+  });
+
+  it('draws the countdown notes’ switch directly under the block notes’, operable, and says when it plays — #3664', async () => {
+    await settings();
+    const notes = switchNamed(BLOCK_NOTES_LABEL);
+    const countdown = switchNamed(COUNTDOWN_LABEL);
+    expect(countdown?.type).toBe('checkbox');
+    expect(countdown !== undefined && drawn(countdown)).toBe(true);
+    expect(countdown?.disabled).toBe(false);
+    expect(countdown?.checked).toBe(true);
+    // Directly under: the next switch in the document after the block notes'.
+    const switches = queryAll<HTMLInputElement>(document.body, '.oyl-sounds input[role="switch"]');
+    expect(switches.indexOf(countdown as HTMLInputElement)).toBe(
+      switches.indexOf(notes as HTMLInputElement) + 1,
+    );
+    expect(countdown?.closest('label')?.className).toBe(notes?.closest('label')?.className);
+    expect(describedBy(countdown)).toEqual([SOUND_SWITCHES_NEED_MASTER]);
+    await press(countdown);
+    expect(switchNamed(COUNTDOWN_LABEL)?.checked).toBe(false);
+    expect(switchNamed(BLOCK_NOTES_LABEL)?.checked).toBe(true);
   });
 
   it('keeps both drawn with the master on, and drops only the sentence about the master', async () => {

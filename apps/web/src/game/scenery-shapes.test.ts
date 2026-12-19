@@ -17,6 +17,13 @@ import { describe, expect, it } from 'vitest';
 
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { GlslProgram } from './glsl-program-testing';
+import {
+  GROWN_BARK_NAMES,
+  GROWN_LEAF_ATLAS,
+  GROWN_WEAR,
+  leafCellTransform,
+  type GrownBark,
+} from './grown-maps';
 import { GROWN_SPECIES, growTree } from './grown-trees';
 import { readGlb } from './model-bytes-testing';
 import type { CameraPose } from './port';
@@ -58,6 +65,7 @@ import {
   STONE_WALL_COPES,
   stoneWallGeometry,
   treeCanBeSeen,
+  type GrownMaps,
   type RealisticShape,
 } from './three-renderer';
 import { GARDEN_SHRUB_SCALE } from './town-trees';
@@ -86,6 +94,24 @@ function aGeometry(): Geometry {
 
 const aTexture = (): never =>
   ({ image: { width: 512, height: 512 }, dispose: () => undefined }) as never;
+
+/** A texture as far as {@link grownShapeOf} reads one: a thing to tell from another. */
+interface MapLike {
+  readonly image: { readonly width: number; readonly height: number };
+}
+
+const aMap = (): MapLike => ({ image: { width: 512, height: 512 } });
+
+/** The grown species' own maps, as a load hands them over — #3322. */
+function grownMaps(): GrownMaps {
+  const pair = () => ({ colour: aMap(), normal: aMap() });
+  return {
+    leaves: pair(),
+    bark: new Map(GROWN_BARK_NAMES.map((bark) => [bark, pair()])),
+  } as unknown as GrownMaps;
+}
+
+const GROWN_MAPS = grownMaps();
 
 /** What `GLTFLoader` leaves on a mesh of a generated tree: a colour map and a normal map. */
 function loaderMaterial(name: string, transparent = false): Record<string, unknown> {
@@ -159,7 +185,7 @@ function aWorld(): Map<'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'rock', Rea
   }
   for (const species of GROWN_SPECIES) {
     const host = hosts.get(species.host);
-    const grown = host === undefined ? undefined : grownShapeOf(species, host);
+    const grown = host === undefined ? undefined : grownShapeOf(species, host, GROWN_MAPS);
     if (grown === undefined) throw new Error(`${species.id}: not grown`);
     world.get(species.kind)?.push(grown);
   }
@@ -221,9 +247,9 @@ describe('a species grown in code, dressed as its host — #3252', () => {
   const host = aShape('generated_hornbeam_a', ['bark', 'leaves'], true);
   const lime = GROWN_SPECIES.find((species) => species.id === 'grown_lime');
   if (lime === undefined) throw new Error('no lime');
-  const grown = grownShapeOf(lime, host);
+  const grown = grownShapeOf(lime, host, GROWN_MAPS);
 
-  it('is its own wood and leaf cards in the HOST’S own maps, at both levels', () => {
+  it('is its own wood and leaf cards, cut as the HOST’S are, at both levels', () => {
     if (grown === undefined) throw new Error('not grown');
     const tree = growTree(lime);
     expect(grown.name).toBe('grown_lime');
@@ -233,10 +259,8 @@ describe('a species grown in code, dressed as its host — #3252', () => {
     expect(grown.parts.map((part) => part.material.name)).toEqual(['bark', 'leaves']);
     for (const [index, part] of grown.parts.entries()) {
       const hosted = host.parts[index]?.material;
-      // The host's images, and a material of its own: nothing is loaded twice.
+      // A material of its own, cut where the host's is.
       expect(part.material).not.toBe(hosted);
-      expect(part.material.map).toBe(hosted?.map);
-      expect(part.material.normalMap).toBe(hosted?.normalMap);
       expect(part.material.alphaTest).toBe(hosted?.alphaTest);
       expect(part.material.vertexColors).toBe(true);
       expect(part.geometry.getAttribute('color').count).toBe(
@@ -263,15 +287,19 @@ describe('a species grown in code, dressed as its host — #3252', () => {
 
   it('is nothing for a host that is not a generated tree: a scan, or a shape with other materials', () => {
     expect(
-      grownShapeOf(lime, aShape('island_tree_02', ['branches', 'leaves'], true)),
+      grownShapeOf(lime, aShape('island_tree_02', ['branches', 'leaves'], true), GROWN_MAPS),
     ).toBeUndefined();
-    expect(grownShapeOf(lime, aShape('boulder_01', ['plant'], false))).toBeUndefined();
+    expect(grownShapeOf(lime, aShape('boulder_01', ['plant'], false), GROWN_MAPS)).toBeUndefined();
   });
 
   it('a bush is one level and no far band, as every shrub is', () => {
     const thorn = GROWN_SPECIES.find((species) => species.id === 'grown_thorn');
     if (thorn === undefined) throw new Error('no thorn');
-    const bush = grownShapeOf(thorn, aShape('generated_oak_c', ['bark', 'leaves'], true));
+    const bush = grownShapeOf(
+      thorn,
+      aShape('generated_oak_c', ['bark', 'leaves'], true),
+      GROWN_MAPS,
+    );
     expect(bush?.middle).toBeUndefined();
     expect(bush?.far).toBeUndefined();
     expect(bush?.triangles).toBeLessThanOrEqual(REALISTIC_GROWN_TRIANGLES.shrub.full);
@@ -286,6 +314,111 @@ describe('a species grown in code, dressed as its host — #3252', () => {
         [GROWN_HOST_MATERIALS.bark, GROWN_HOST_MATERIALS.leaves].sort(),
       );
     }
+  });
+});
+
+describe('a species grown in code, in bark and leaves of its own — #3322', () => {
+  type Worn = { readonly map: MapLike; readonly normalMap: MapLike };
+  const maps = grownMaps() as unknown as {
+    readonly leaves: { readonly colour: MapLike; readonly normal: MapLike };
+    readonly bark: ReadonlyMap<GrownBark, { readonly colour: MapLike; readonly normal: MapLike }>;
+  };
+  const dressed = GROWN_SPECIES.map((species) => {
+    const host = aShape(species.host, ['bark', 'leaves'], true);
+    const shape = grownShapeOf(species, host, maps as unknown as GrownMaps);
+    if (shape === undefined) throw new Error(`${species.id}: not grown`);
+    const [bark, leaves] = shape.parts.map((part) => part.material) as unknown as [Worn, Worn];
+    const hosted = host.parts.map((part) => part.material) as unknown as [Worn, Worn];
+    return { id: species.id, kind: species.kind, species, shape, bark, leaves, hosted };
+  });
+
+  /** The least and most of a level's leaf cards' coordinates: `[u0, v0, u1, v1]`. */
+  const cardBounds = (parts: RealisticShape['parts']): number[] => {
+    const uv = parts[1]?.geometry.getAttribute('uv');
+    if (uv === undefined) throw new Error('no leaf cards');
+    const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let vertex = 0; vertex < uv.count; vertex += 1) {
+      const [u, v] = [uv.array[vertex * 2] as number, uv.array[vertex * 2 + 1] as number];
+      bounds[0] = Math.min(bounds[0] as number, u);
+      bounds[1] = Math.min(bounds[1] as number, v);
+      bounds[2] = Math.max(bounds[2] as number, u);
+      bounds[3] = Math.max(bounds[3] as number, v);
+    }
+    return bounds;
+  };
+
+  it('dresses all six', () => {
+    expect(dressed).toHaveLength(6);
+  });
+
+  it.each(dressed)(
+    '$id: its leaf cards read its own cell of the ONE atlas, at every level',
+    ({ id, shape, leaves, hosted }) => {
+      const wear = GROWN_WEAR[id];
+      if (wear === undefined) throw new Error(`${id}: wears nothing`);
+      // The atlas itself, colour and normal: one texture, whoever reads it.
+      expect(leaves.map).toBe(maps.leaves.colour);
+      expect(leaves.normalMap).toBe(maps.leaves.normal);
+      expect(leaves.map).not.toBe(hosted[1].map);
+      // Every card spans its cell and none leaves it.
+      const { offset, repeat } = leafCellTransform(wear.leaf);
+      const cell = [offset[0], offset[1], offset[0] + repeat[0], offset[1] + repeat[1]];
+      for (const parts of [
+        shape.parts,
+        ...(shape.middle === undefined ? [] : [shape.middle.parts]),
+      ]) {
+        cardBounds(parts).forEach((edge, which) => {
+          expect(edge, `${id} edge ${String(which)}`).toBeCloseTo(cell[which] as number, 6);
+        });
+      }
+      expect(repeat).toEqual([1 / GROWN_LEAF_ATLAS.columns, 1 / GROWN_LEAF_ATLAS.rows]);
+    },
+  );
+
+  it.each(dressed)(
+    '$id: its wood reads a bark of its own by length, and its host’s as it always did',
+    ({ id, species, shape }) => {
+      // Only the leaf cards are taken into a cell. A tile of its own bark must
+      // not stretch (`grown-trees.ts` §`barkTiled`); a host's is read a ring a tile.
+      const grown = growTree(species);
+      const own = GROWN_WEAR[id]?.bark !== undefined;
+      const levels = [
+        [shape.parts, grown.full] as const,
+        ...(shape.middle === undefined || grown.middle === undefined
+          ? []
+          : [[shape.middle.parts, grown.middle] as const]),
+      ];
+      for (const [parts, level] of levels) {
+        const uv = parts[0]?.geometry.getAttribute('uv');
+        expect(Array.from(uv?.array ?? [])).toEqual(
+          Array.from(own ? level.barkTiled : level.bark.uvs),
+        );
+      }
+      expect(Array.from(grown.full.barkTiled)).not.toEqual(Array.from(grown.full.bark.uvs));
+    },
+  );
+
+  it.each(dressed)(
+    '$id: a tree wears a bark of its own, and a bush its host’s',
+    ({ id, kind, bark, hosted }) => {
+      const own = GROWN_WEAR[id]?.bark;
+      expect(own !== undefined).toBe(kind !== 'shrub');
+      if (own === undefined) {
+        expect(bark.map).toBe(hosted[0].map);
+        expect(bark.normalMap).toBe(hosted[0].normalMap);
+        return;
+      }
+      expect(bark.map).toBe(maps.bark.get(own)?.colour);
+      expect(bark.normalMap).toBe(maps.bark.get(own)?.normal);
+      expect(bark.map).not.toBe(hosted[0].map);
+    },
+  );
+
+  it.each(dressed)('$id: is still two materials, so one draw call a level once merged', (each) => {
+    expect(new Set(each.shape.parts.map((part) => part.material)).size).toBe(2);
+    expect(each.shape.middle?.parts.map((part) => part.material) ?? []).toEqual(
+      each.shape.middle === undefined ? [] : each.shape.parts.map((part) => part.material),
+    );
   });
 });
 

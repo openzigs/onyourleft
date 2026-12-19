@@ -70,6 +70,8 @@ const HUD_PANEL_LABELS: Readonly<Record<HudPanelId, string>> = {
   standings: 'A race’s standings',
   // #2263. ⚠️ New rider-facing words, for the owner's approval.
   laps: 'Lap splits on a loop: this lap, the last and the best',
+  // #2386. ⚠️ New rider-facing words, for the owner's approval.
+  nearby: 'Riders near you on a free ride, with their gap and W/kg',
 };
 
 /** #2383: what each arrangement is called here. */
@@ -496,7 +498,7 @@ const DEFAULT_READINGS = readRideReadings(undefined);
 /**
  * How many of the choices under the group's *Advanced* differ from their
  * defaults — #3643, 0 to 5: Power, a Delivery round and the route panel one
- * each; the seven *Show* boxes one between them, against
+ * each; the eight *Show* boxes one between them, against
  * `DEFAULT_HUD_LAYOUT`; and the readings one, for which are shown or their
  * order. The zoom is the Ride screen's own, not set here, and not counted.
  */

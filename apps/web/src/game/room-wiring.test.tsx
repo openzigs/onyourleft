@@ -280,6 +280,29 @@ describe('a ride in a room — #782, #783', () => {
     expect(queryAll(mounted?.container ?? document, 'ol')).toHaveLength(0);
   });
 
+  it('lists no room rider as near you, and keeps nothing of them: a group ride has no list — #2386, ADR 0051 D-3', async () => {
+    const room = new ScriptedRoom();
+    await rideInRoom(room);
+    room.accept();
+    room.welcome(0);
+    for (let tick = 1; tick <= 4; tick += 1) {
+      room.frame(tick, [frameRider(1, 30 + tick * 8), frameRider(2, 2 + tick * 8)]);
+      await pump(4);
+    }
+    // The room's riders are there, as #783's count…
+    expect(hudText()).toContain('Nearby2 riders');
+    // …and the panel a free ride lists its riders in is not drawn for them.
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    expect(hudText()).not.toMatch(/ahead of you, \d+ behind/);
+    // Nothing of them is kept on this device by the HUD.
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index) ?? '';
+      expect(`${key} ${localStorage.getItem(key) ?? ''}`).not.toMatch(/Rider [23]|nearbyRiders/);
+    }
+  });
+
   describe('other riders’ names on the road — #783', () => {
     // jsdom lays nothing out, so the world's canvas is given the size a
     // 16 : 9 stage would: the names are placed from it.
