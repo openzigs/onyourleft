@@ -48,7 +48,7 @@ import { PUBLIC_ROOMS_TEXT, publicRoomStartText } from './PublicRooms';
 import { LIST_ROOM_TEXT, ROOMS_REFUSAL_TEXT } from './RoomPanel';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
-import { mount, settle, submitForm, typeInto, type Mounted } from '../testing/mount';
+import { mount, settle, settledWhen, submitForm, typeInto, type Mounted } from '../testing/mount';
 import { testTrimKey } from '../detail/trim-key-testing';
 import {
   northProfile,
@@ -374,6 +374,14 @@ describe('making a room — #784', () => {
     const sockets = handPlayedSockets();
     await shell(instance, sockets, [zoneNorth(0)]);
     await press('Make a room');
+    // #4572: the refusal waits on the trim key, which WebCrypto answers.
+    await settledWhen(
+      () =>
+        (document.body.textContent ?? '').includes(
+          'This route starts inside one of your privacy zones.',
+        ),
+      'the refusal to make a room',
+    );
     expect(document.body.textContent).toContain(
       'This route starts inside one of your privacy zones.',
     );

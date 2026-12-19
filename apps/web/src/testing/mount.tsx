@@ -196,6 +196,28 @@ export async function settle(): Promise<void> {
 }
 
 /**
+ * Wait until `done`, on the real clock, and throw naming `what` if it never is
+ * (#4572).
+ *
+ * For an outcome that waits on work off the event loop, which no count of
+ * {@link settle} calls measures: a `crypto.subtle` answer, such as the trim key
+ * a privacy zone's edge is drawn under, made on first use (#4449). A loaded
+ * runner answered after the turns a case had counted, and the case read the
+ * page as it was before the outcome. Bounded in turns, not by a test timeout,
+ * and it returns on the turn the outcome is there.
+ */
+export async function settledWhen(done: () => boolean, what: string): Promise<void> {
+  for (let turn = 0; turn < 400 && !done(); turn += 1) {
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 10);
+      });
+    });
+  }
+  if (!done()) throw new Error(`never happened: ${what}`);
+}
+
+/**
  * Wait for every read a spied loader has started — a `vi.spyOn` that calls
  * through — and let React render what each resolved to (#1939).
  *

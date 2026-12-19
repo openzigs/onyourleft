@@ -62,6 +62,12 @@ import {
 } from '../detail/testing';
 import { CHART_POINTS } from '../detail/series';
 import {
+  sharedCopyButton,
+  sharedCopyPending,
+  sharedCopyReady,
+  showSharedCopy,
+} from '../detail/shared-copy-testing';
+import {
   OSM_ATTRIBUTION,
   styleOrigins,
   type BasemapConfig,
@@ -726,12 +732,7 @@ describe('criterion 5 — the shared view is trimmed in the data, not in the dra
     const port = outdoorRide([homeZone()]);
     mounted = await open(port);
 
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    expect(reveal).toBeDefined();
-    await activateWithKeyboard(reveal as HTMLButtonElement);
-    await settle();
+    await showSharedCopy();
 
     expect(document.body.textContent).toContain('Positions withheld');
     // No coordinate of any kind reaches the DOM — the shared view reports
@@ -744,11 +745,7 @@ describe('criterion 5 — the shared view is trimmed in the data, not in the dra
   it('says plainly that a zone is not anonymity — ADR 0004 decision B', async () => {
     const port = outdoorRide([homeZone()]);
     mounted = await open(port);
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    await activateWithKeyboard(reveal as HTMLButtonElement);
-    await settle();
+    await showSharedCopy();
     // "The UI must not describe a privacy zone as making a location private."
     expect(document.body.textContent).toContain('does not make where you live private');
   });
@@ -756,11 +753,7 @@ describe('criterion 5 — the shared view is trimmed in the data, not in the dra
   it('tells a rider with no zones that a shared copy would carry the whole track', async () => {
     const port = outdoorRide([]);
     mounted = await open(port);
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    await activateWithKeyboard(reveal as HTMLButtonElement);
-    await settle();
+    await showSharedCopy();
     expect(document.body.textContent).toContain('You have no privacy zones');
   });
 
@@ -819,12 +812,10 @@ describe('#63 — the map on the detail screen', () => {
     const map = stubMapPort();
     mounted = await open(port, RIDE, { map, basemap: BASEMAP });
 
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    await activateWithKeyboard(reveal as HTMLButtonElement);
-    await settle();
-    await settle();
+    // #4572: until the view's own "working out" line has gone, not for a count
+    // of turns. The trim key is made on first use, and until it is the map
+    // still holds the rider's own track, which is the next case.
+    await showSharedCopy();
 
     // What the map is showing *now*, not everything it has ever been given:
     // the owner's own whole track was on it a moment ago and correctly so.
@@ -845,6 +836,48 @@ describe('#63 — the map on the detail screen', () => {
         ),
       ).toBeGreaterThan(radius);
     }
+  });
+
+  it('keeps the track labelled as the rider’s own while the trim key is being made — #4572', async () => {
+    // The key's creation held open: the shared view has been asked for and its
+    // copy cannot arrive. What is on the map is still the rider's own whole
+    // track, so the page must still say so and must show no shared summary.
+    const base = outdoorRide([homeZone()]);
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const port: StubDetail = {
+      ...base,
+      store: {
+        ...base.store,
+        getTrimKey: async (owner) => {
+          await held;
+          return base.store.getTrimKey(owner);
+        },
+      },
+    };
+    const map = stubMapPort();
+    mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+
+    await activateWithKeyboard(sharedCopyButton());
+    await settle();
+    await settle();
+
+    expect(sharedCopyPending()).toBe(true);
+    expect(coordinatesNowOn(map.created[0] as never).length).toBe(300);
+    expect(document.body.textContent).toContain('Your own view shows your own track, whole');
+    expect(document.body.textContent).not.toContain('Positions withheld');
+    expect(document.body.textContent).not.toContain('Shared distance');
+
+    release?.();
+    await sharedCopyReady();
+
+    // The copy has arrived: the trimmed line is drawn and nothing calls it the
+    // rider's own any more.
+    expect(coordinatesNowOn(map.created[0] as never).length).toBeLessThan(300);
+    expect(document.body.textContent).toContain('Positions withheld');
+    expect(document.body.textContent).not.toContain('Your own view shows your own track, whole');
   });
 
   it('says no basemap is configured rather than drawing an empty grid', async () => {
@@ -2145,13 +2178,7 @@ describe('#2373 — a read that settles after the page has gone reaches no sette
     );
     await settle();
     await settle();
-    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
-      button.textContent?.includes('Show what a shared copy would contain'),
-    );
-    if (reveal === undefined) throw new Error('no shared-view button');
-    await activateWithKeyboard(reveal);
-    await settle();
-    await settle();
+    await showSharedCopy();
     expect(port.zoneReads.length, 'the shared copy was never read').toBeGreaterThan(0);
     expect(document.body.textContent).toContain('Positions withheld');
   });
