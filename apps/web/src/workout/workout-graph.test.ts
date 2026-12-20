@@ -18,6 +18,7 @@ import {
 import { formatDuration } from '../format';
 import { blockChartPaths, CHART_WIDTH } from '../workouts/block-chart';
 
+import { bandLimits } from './band-limits';
 import {
   AXIS_MAX_LABELS,
   AXIS_MAX_TICKS,
@@ -38,6 +39,7 @@ import {
   TRACE_LANE_HEIGHT,
   TRACE_LANE_INSET,
   TRACE_MAX_SAMPLES,
+  TRACE_MINIMUM_BAND_WIDTHS,
   TRACE_WINDOW_SECONDS,
   withTraceSample,
   workoutGraphKey,
@@ -485,6 +487,17 @@ describe('the lane of the last few minutes — #1307', () => {
     sample(300, { target: 200, power: 190 }),
   ];
 
+  /** Where `watts` is drawn on a lane from `bottom` to `top`, to two places. */
+  const yOn =
+    (bottom: number, top: number) =>
+    (watts: number): number =>
+      Math.round(
+        (TRACE_LANE_HEIGHT -
+          TRACE_LANE_INSET -
+          ((watts - bottom) / (top - bottom)) * (TRACE_LANE_HEIGHT - 2 * TRACE_LANE_INSET)) *
+          100,
+      ) / 100;
+
   it('puts now at the right-hand edge and the window’s start at the left', () => {
     const { trace: lane } = workoutGraphPaths(input({ trace }));
     expect(points(lane.power).map(([x]) => x)).toEqual(
@@ -496,33 +509,29 @@ describe('the lane of the last few minutes — #1307', () => {
     );
   });
 
-  it('draws the confirmed target as steps and power as a line, on one scale', () => {
+  it('draws the confirmed target as a step line and power as a line, on one scale', () => {
+    // #3661: the scale holds the bands 143–158 W and 190–210 W and the power
+    // 140–190 W, and reaches down so the 150 W held now is in its middle
+    // third: 100–220 W.
     const { trace: lane } = workoutGraphPaths(input({ trace }));
-    // 140 W to 200 W is 60 W, under the least span (40 % of 200 W, 80 W): 10 W
-    // is added either side to reach it and 4 W more to breathe.
-    expect([lane.bottomWatts, lane.topWatts]).toEqual([120, 220]);
-    // The scale's ends are drawn inset from the lane's edges.
-    const y = (watts: number): number =>
-      Math.round(
-        (TRACE_LANE_HEIGHT -
-          TRACE_LANE_INSET -
-          ((watts - 120) / 100) * (TRACE_LANE_HEIGHT - 2 * TRACE_LANE_INSET)) *
-          100,
-      ) / 100;
+    expect([lane.bottomWatts, lane.topWatts]).toEqual([100, 220]);
+    const y = yOn(100, 220);
     expect(points(lane.power).map(([, each]) => each)).toEqual([y(140), y(160), y(190)]);
-    // The edge starts at the first target and steps to the second.
+    // The centre line starts at the first target and steps to the second.
     expect(points(lane.targetEdge)[0]?.[1]).toBe(y(150));
     expect(points(lane.targetEdge).at(-1)?.[1]).toBe(y(200));
-    // The area is the edge, closed down to the ground.
-    expect(lane.targetArea.startsWith(lane.targetEdge)).toBe(true);
-    expect(lane.targetArea.endsWith('Z')).toBe(true);
-    expect(lane.targetArea).toContain(` ${String(TRACE_LANE_HEIGHT)}`);
+    // The band is closed, between the low and the high of each target.
+    expect(lane.bandArea.endsWith('Z')).toBe(true);
+    const band = points(lane.bandArea).map(([, each]) => each);
+    expect(Math.min(...band)).toBe(y(210));
+    expect(Math.max(...band)).toBe(y(142));
   });
 
   it('fits the lane to what is in it, so a few watts off the target can be seen', () => {
     // 225 W held, the rider 8 W either side: from zero that is 3 % of the lane.
     const { trace: lane } = workoutGraphPaths(
       input({
+        holdingWatts: 225,
         trace: [217, 233, 225].map((power, index) => sample(298 + index, { target: 225, power })),
       }),
     );
@@ -538,37 +547,44 @@ describe('the lane of the last few minutes — #1307', () => {
       }),
     );
     expect(lane.bottomWatts).toBe(0);
-    for (const [, y] of [...points(lane.power), ...points(lane.targetArea)]) {
+    for (const [, y] of [...points(lane.power), ...points(lane.bandArea)]) {
       expect(y).toBeLessThanOrEqual(TRACE_LANE_HEIGHT);
       expect(y).toBeGreaterThanOrEqual(0);
     }
   });
 
-  it('draws a 0 W target above the lane’s bottom line, as a step with a height', () => {
+  it('draws a 0 W target above the lane’s bottom line, inside a band with a height', () => {
     // An eased workout: the trainer confirmed 0 W and the rider has stopped.
     const { trace: lane } = workoutGraphPaths(
-      input({ trace: [298, 299, 300].map((at) => sample(at, { target: 0, power: 0 })) }),
+      input({
+        holdingWatts: 0,
+        trace: [298, 299, 300].map((at) => sample(at, { target: 0, power: 0 })),
+      }),
     );
     expect(lane.bottomWatts).toBe(0);
     // ⚠️ Literals, not the constant: 90 of the lane's 100 units, a tenth clear
     // of its floor. With no inset this is 100, the lane's own bottom line.
     const edge = points(lane.targetEdge).map(([, y]) => y);
     expect(new Set(edge)).toEqual(new Set([90]));
-    // The shaded step runs from that edge down to the lane's floor.
-    const area = points(lane.targetArea).map(([, y]) => y);
-    expect(Math.max(...area)).toBe(100);
-    expect(Math.min(...area)).toBe(90);
+    // The band runs from the 5 W minimum above it down to 0 W.
+    const area = points(lane.bandArea).map(([, y]) => y);
+    expect(Math.max(...area)).toBe(90);
+    expect(Math.min(...area)).toBeLessThan(90);
   });
 
   it('uses the lane when the window already spans a lot: intervals', () => {
-    // 138 W and 263 W: 125 W apart, more than the least span, so only the
-    // breathing room is added and the two targets sit near the lane's ends.
+    // 138 W and 263 W, and 263 W held now: the bands reach 131–276 W, and
+    // the lane is stretched below so that 263 W is in its middle third.
     const { trace: lane } = workoutGraphPaths(
       input({
+        holdingWatts: 263,
         trace: [sample(298, { target: 138, power: 138 }), sample(300, { target: 263, power: 263 })],
       }),
     );
-    expect([lane.bottomWatts, lane.topWatts]).toEqual([130, 270]);
+    expect([lane.bottomWatts, lane.topWatts]).toEqual([120, 360]);
+    const share = (263 - lane.bottomWatts) / (lane.topWatts - lane.bottomWatts);
+    expect(share).toBeGreaterThanOrEqual(1 / 3);
+    expect(share).toBeLessThanOrEqual(2 / 3);
   });
 
   it('writes a vertex only where the target changes, so a steady target is one line', () => {
@@ -576,6 +592,7 @@ describe('the lane of the last few minutes — #1307', () => {
       input({ trace: Array.from({ length: 300 }, (_, index) => sample(1 + index)) }),
     );
     expect(points(lane.targetEdge)).toHaveLength(2);
+    expect(points(lane.bandEdges)).toHaveLength(4);
   });
 
   it('ends the last step at the newest sample, and a step before a gap where the gap starts', () => {
@@ -601,8 +618,8 @@ describe('the lane of the last few minutes — #1307', () => {
     // The last run ends at the newest sample, which is now: nothing is known after it.
     expect(Math.max(...xs(`M${runs[1] ?? ''}`))).toBe(x(300));
     expect(Math.min(...xs(`M${runs[1] ?? ''}`))).toBe(x(295));
-    // And the shaded area ends where its edge does.
-    expect(Math.max(...xs(lane.targetArea))).toBe(x(300));
+    // And the band ends where its centre line does.
+    expect(Math.max(...xs(lane.bandArea))).toBe(x(300));
   });
 
   it('breaks the power line at a dropout rather than drawing through it or down to zero', () => {
@@ -628,7 +645,7 @@ describe('the lane of the last few minutes — #1307', () => {
       }),
     );
     expect(lane.targetEdge.match(/M/g)).toHaveLength(2);
-    expect(lane.targetArea.match(/Z/g)).toHaveLength(2);
+    expect(lane.bandArea.match(/Z/g)).toHaveLength(2);
   });
 
   it('ignores samples outside the window and after now', () => {
@@ -640,7 +657,13 @@ describe('the lane of the last few minutes — #1307', () => {
 
   it('draws nothing, and does not throw, with no samples', () => {
     const { trace: lane, heartRate } = workoutGraphPaths(input({ trace: undefined }));
-    expect(lane).toMatchObject({ targetArea: '', targetEdge: '', power: '' });
+    expect(lane).toMatchObject({
+      bandArea: '',
+      bandEdges: '',
+      targetEdge: '',
+      power: '',
+      newest: '',
+    });
     expect(heartRate).toBeUndefined();
   });
 
@@ -655,6 +678,188 @@ describe('the lane of the last few minutes — #1307', () => {
       } as Partial<WorkoutGraphInput>),
     );
     expect(JSON.stringify(paths)).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+/**
+ * #3661 — the target as the band to ride in, from the gauge's own numbers,
+ * with a scale that cannot magnify a steady rider into a wobble, the
+ * target's number on the scale, a time axis and the newest reading marked.
+ */
+describe('the band to ride in, on the last lane — #3661', () => {
+  /** A full window of a steady block at 200 W, the rider ±3 W. */
+  const steady200 = Array.from({ length: 300 }, (_, index) =>
+    sample(1 + index, { target: 200, power: 200 + Math.round(3 * Math.sin(index / 4)) }),
+  );
+
+  /** The y of each vertex of a path, in order. */
+  const ys = (d: string): readonly number[] => points(d).map(([, y]) => y);
+
+  it('is the gauge’s band at each second: band-limits.ts’s low and high for that target', () => {
+    const at = (watts: number, bottom: number, top: number): number =>
+      Math.round(
+        (TRACE_LANE_HEIGHT -
+          TRACE_LANE_INSET -
+          ((watts - bottom) / (top - bottom)) * (TRACE_LANE_HEIGHT - 2 * TRACE_LANE_INSET)) *
+          100,
+      ) / 100;
+    for (const target of [60, 138, 200, 263]) {
+      const { trace: lane } = workoutGraphPaths(
+        input({
+          holdingWatts: target,
+          trace: [298, 299, 300].map((second) => sample(second, { target, power: target })),
+        }),
+      );
+      const { low, high } = bandLimits(target);
+      const edges = new Set(ys(lane.bandEdges));
+      expect(edges, `${String(target)} W`).toEqual(
+        new Set([
+          at(high, lane.bottomWatts, lane.topWatts),
+          at(low, lane.bottomWatts, lane.topWatts),
+        ]),
+      );
+      expect(new Set(ys(lane.targetEdge)), `${String(target)} W`).toEqual(
+        new Set([at(target, lane.bottomWatts, lane.topWatts)]),
+      );
+    }
+  });
+
+  it('leaves a gap in the band and in its centre line for a second with no confirmed target', () => {
+    const { trace: lane } = workoutGraphPaths(
+      input({
+        trace: [
+          ...Array.from({ length: 10 }, (_, index) => sample(281 + index)),
+          sample(291, { target: undefined }),
+          sample(292, { target: undefined }),
+          ...Array.from({ length: 8 }, (_, index) => sample(293 + index)),
+        ],
+      }),
+    );
+    const x = (second: number): number =>
+      Math.round((second / TRACE_WINDOW_SECONDS) * CHART_WIDTH * 100) / 100;
+    for (const path of [lane.bandArea, lane.targetEdge]) {
+      // Two runs, and no vertex anywhere strictly inside the gap.
+      expect(path.match(/M/g)).toHaveLength(2);
+      for (const each of xs(path)) {
+        expect(each <= x(291) || each >= x(293), `${String(each)}`).toBe(true);
+      }
+    }
+  });
+
+  it('bounds its paths: the band by the changes of target, the power by the samples', () => {
+    // A full window with ten changes of target.
+    const changing = Array.from({ length: 300 }, (_, index) =>
+      sample(1 + index, {
+        target: 150 + 20 * Math.floor(index / 30),
+        power: 150 + 20 * Math.floor(index / 30) + (index % 7) - 3,
+      }),
+    );
+    const changes = 9;
+    const { trace: lane } = workoutGraphPaths(input({ trace: changing, holdingWatts: 330 }));
+    const line = 2 * (changes + 1) + 2;
+    expect(points(lane.targetEdge).length).toBeLessThanOrEqual(line);
+    expect(points(lane.bandEdges).length).toBeLessThanOrEqual(2 * line);
+    expect(points(lane.bandArea).length).toBeLessThanOrEqual(2 * line);
+    expect(points(lane.power).length).toBeLessThanOrEqual(TRACE_MAX_SAMPLES);
+  });
+
+  it('spans at least four band widths with the target in its middle third, for a steady block with a ±3 W wobble', () => {
+    const { trace: lane } = workoutGraphPaths(input({ holdingWatts: 200, trace: steady200 }));
+    const { low, high } = bandLimits(200);
+    expect(lane.topWatts - lane.bottomWatts).toBeGreaterThanOrEqual(
+      TRACE_MINIMUM_BAND_WIDTHS * (high - low),
+    );
+    const share = (200 - lane.bottomWatts) / (lane.topWatts - lane.bottomWatts);
+    expect(share).toBeGreaterThanOrEqual(1 / 3);
+    expect(share).toBeLessThanOrEqual(2 / 3);
+    // The wobble is a small part of the lane, not most of it.
+    const power = ys(lane.power);
+    expect(Math.max(...power) - Math.min(...power)).toBeLessThan(TRACE_LANE_HEIGHT * 0.1);
+  });
+
+  it('keeps the target held now in the middle third whatever else the window holds', () => {
+    for (const [held, other] of [
+      [263, 138],
+      [138, 263],
+      [400, 100],
+      [200, 420],
+    ] as const) {
+      const { trace: lane } = workoutGraphPaths(
+        input({
+          holdingWatts: held,
+          trace: [
+            ...Array.from({ length: 150 }, (_, index) =>
+              sample(1 + index, { target: other, power: other }),
+            ),
+            ...Array.from({ length: 150 }, (_, index) =>
+              sample(151 + index, { target: held, power: held }),
+            ),
+          ],
+        }),
+      );
+      const share = (held - lane.bottomWatts) / (lane.topWatts - lane.bottomWatts);
+      expect(share, `${String(held)} W after ${String(other)} W`).toBeGreaterThanOrEqual(1 / 3);
+      expect(share, `${String(held)} W after ${String(other)} W`).toBeLessThanOrEqual(2 / 3);
+    }
+  });
+
+  it('reaches 0 W and no lower, even where that leaves a low target under the middle third', () => {
+    const { trace: lane } = workoutGraphPaths(
+      input({
+        holdingWatts: 100,
+        trace: [sample(299, { target: 400, power: 400 }), sample(300, { target: 100, power: 100 })],
+      }),
+    );
+    expect(lane.bottomWatts).toBe(0);
+  });
+
+  it('writes the target held now on the scale, where it is drawn, and nothing with none held', () => {
+    const { trace: lane } = workoutGraphPaths(input({ holdingWatts: 200, trace: steady200 }));
+    const y = (watts: number): number =>
+      (TRACE_LANE_HEIGHT -
+        TRACE_LANE_INSET -
+        ((watts - lane.bottomWatts) / (lane.topWatts - lane.bottomWatts)) *
+          (TRACE_LANE_HEIGHT - 2 * TRACE_LANE_INSET)) /
+      TRACE_LANE_HEIGHT;
+    expect(lane.target?.watts).toBe(200);
+    expect(lane.target?.at).toBeCloseTo(y(200), 6);
+    const lost = workoutGraphPaths(input({ hasControl: false, trace: steady200 })).trace;
+    expect(lost.target).toBeUndefined();
+  });
+
+  it.each([
+    ['40 seconds', 40],
+    ['20 minutes', 1200],
+  ] as const)('runs its time axis from "-5 min" to "now" for a workout %s old', (_, elapsed) => {
+    const { trace: lane } = workoutGraphPaths(
+      input({
+        elapsedSeconds: elapsed,
+        trace: Array.from({ length: Math.min(elapsed, 300) }, (__, index) =>
+          sample(elapsed - Math.min(elapsed, 300) + 1 + index),
+        ),
+      }),
+    );
+    expect(lane.axis.map((label) => label.text)).toEqual(['-5 min', '-4', '-3', '-2', '-1', 'now']);
+    expect(lane.axis.map((label) => label.at)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+    // Thinned to its two ends where it must be.
+    expect(lane.axis.filter((label) => label.keep).map((label) => label.text)).toEqual([
+      '-5 min',
+      'now',
+    ]);
+    // The line starts where the ride did, not at the lane's left edge.
+    if (elapsed < TRACE_WINDOW_SECONDS) {
+      expect(Math.min(...xs(lane.power))).toBeGreaterThan(0);
+    }
+  });
+
+  it('marks the newest reading at the right-hand end of the power line, and nothing without one', () => {
+    const { trace: lane } = workoutGraphPaths(input({ trace: steady200 }));
+    const end = points(lane.power).at(-1);
+    expect(lane.newest).toBe(`M${String(end?.[0])} ${String(end?.[1])}h0`);
+    const silent = workoutGraphPaths(
+      input({ trace: [...steady200.slice(0, -1), sample(300, { power: undefined })] }),
+    ).trace;
+    expect(silent.newest).toBe('');
   });
 });
 
@@ -797,16 +1002,16 @@ describe('the graph in words — #1307', () => {
   it('says how far in, what is left of the block, the confirmed target and the rider’s power', () => {
     expect(workoutGraphText(input({ trace: [sample(300, { power: 147.6 })] }))).toBe(
       'Workout graph. 5 min of 30 min ridden. Riding block 1 of 3. 5:00 left in this block. ' +
-        'Target the trainer last confirmed: 150 W. Your power: 148 W. The plan is drawn as a ' +
-        'share of threshold, 250 W.',
+        'Target the trainer last confirmed: 150 W. Ride 142–158 W. Your power: 148 W. The plan ' +
+        'is drawn as a share of threshold, 250 W.',
     );
   });
 
   it('says both numbers when the trainer holds something the plan did not ask', () => {
     expect(workoutGraphText(input({ elapsedSeconds: 1500, holdingWatts: 140 }))).toBe(
       'Workout graph. 25 min of 30 min ridden. Riding block 3 of 3. 5:00 left in this block. ' +
-        'Target the trainer last confirmed: 140 W, where the plan asks for 125 W. The plan is ' +
-        'drawn as a share of threshold, 250 W.',
+        'Target the trainer last confirmed: 140 W, where the plan asks for 125 W. ' +
+        'Ride 133–147 W. The plan is drawn as a share of threshold, 250 W.',
     );
   });
 
@@ -880,8 +1085,59 @@ describe('the numbers written on the lanes — #1307', () => {
   it('writes the confirmed target and the rider’s power, in watts, on the last lane', () => {
     expect(
       workoutGraphLabels(input({ trace: [sample(300, { target: 150, power: 147.6 })] })).trace,
-    ).toEqual({ title: 'Last 5 min', reading: 'Target 150 W · You 148 W' });
+    ).toEqual({
+      title: 'Last 5 min',
+      reading: 'Target 150 W · You 148 W',
+      // #3661: the same two, apart, for the caption's lead size.
+      parts: ['Target 150 W', 'You 148 W'],
+      qualified: false,
+    });
   });
+
+  it.each([
+    ['two numbers', input({ trace: [sample(300, { target: 150, power: 147.6 })] }), false],
+    [
+      'paused',
+      input({
+        status: 'paused',
+        holdingWatts: 50,
+        trace: [sample(300, { target: 150, power: 0 })],
+      }),
+      true,
+    ],
+    [
+      'what the plan asks beside it',
+      input({
+        elapsedSeconds: 1500,
+        holdingWatts: 140,
+        trace: [sample(1500, { target: 140, power: 140 })],
+      }),
+      true,
+    ],
+    [
+      'no target',
+      input({
+        elapsedSeconds: 700,
+        hasControl: false,
+        live: { power: 148, heartRate: undefined },
+        trace: [sample(700, { target: undefined, power: 148 })],
+      }),
+      true,
+    ],
+    [
+      'no power reading',
+      input({
+        live: { power: undefined, heartRate: undefined },
+        trace: [sample(300, { target: 150, power: 147.6 })],
+      }),
+      true,
+    ],
+  ] as const)(
+    '#3661: says whether the last lane’s caption is more than its two numbers — %s',
+    (_, given, qualified) => {
+      expect(workoutGraphLabels(given).trace.qualified).toBe(qualified);
+    },
+  );
 
   it('writes what the plan asks beside the target when the trainer holds something else', () => {
     expect(
@@ -1464,12 +1720,19 @@ describe('the HUD’s strip: one lane, a bar and a line of text — #1307', () =
 
   it('draws power against the confirmed target outside a hold', () => {
     const strip = workoutStripPaths(input({ trace: plain }));
-    const graph = workoutGraphPaths(input({ trace: plain }));
+    // #3661 redrew the Ride screen's lane only: the strip draws what it drew
+    // before (#1307's paths for this window, as read on main), not the band's
+    // lane — the strip has its own issue, #3662.
     expect(strip.lane).toEqual({
       kind: 'power',
-      target: graph.trace.targetEdge,
-      power: graph.trace.power,
+      target: 'M966.67 66L1000 66L1000 26L1000 26',
+      power: 'M966.67 74L983.33 58L1000 34',
     });
+    expect(strip.lane).not.toEqual(
+      expect.objectContaining({
+        target: workoutGraphPaths(input({ trace: plain })).trace.targetEdge,
+      }),
+    );
     expect(strip.lane.kind === 'power' && strip.lane.target).not.toBe('');
     expect(strip.laneHeight).toBe(TRACE_LANE_HEIGHT);
   });

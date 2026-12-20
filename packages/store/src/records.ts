@@ -658,6 +658,18 @@ export interface RideFacts {
    */
   readonly workoutBlocks?: readonly WorkoutBlockFact[];
   /**
+   * The threshold power the ride's first workout was ridden against — #3670:
+   * the one the trainer was sent each block's share of, that day. A block's
+   * target is a share and its result is watts, and this is what joins them;
+   * the rider's threshold today is not it, since #76 it can change. Absent on
+   * every ride saved before it was kept, and on a ride with no workout.
+   *
+   * ⚠️ **Optional and tolerant, so not a migration**: anything but a finite,
+   * positive whole number of watts reads as absent, and never costs the ride
+   * or its {@link workoutBlocks}. @see workoutThresholdOf
+   */
+  readonly workoutThreshold?: Watts;
+  /**
    * The races with AI bots this ride was ridden in, in the order they ended —
    * #2710, ADR 0071 D-4.4: each one's seed, bot-code version, decision log and
    * the rider's own input at every race tick, so the race replays under the

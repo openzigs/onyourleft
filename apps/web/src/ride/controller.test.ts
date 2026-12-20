@@ -16726,6 +16726,100 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     ]);
     next.controller.dispose();
   });
+
+  describe('#3670 — the threshold the workout was ridden against is kept with the ride', () => {
+    /** Every Set Target Power written, in watts, in order (FTMS opcode 0x05). */
+    const targetsWritten = (rig: Bench): number[] =>
+      rig.written
+        .filter((octets) => octets[0] === 0x05)
+        .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
+    const savedThreshold = async (id = 'ride-1') =>
+      (await harness.read(async (store) => store.getActivity(ATHLETE_A, activityId(id))))?.rideFacts
+        ?.workoutThreshold;
+
+    it('a workout started under a recording at 250 W saves a ride whose facts carry 250, and the trainer is sent what it was', async () => {
+      const rig = benchWith({ rideSave: storeSavePort() });
+      await riding(rig);
+      await rideUntil(rig, 14);
+      await ride(rig, 2);
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      expect(await savedThreshold()).toBe(250);
+      // The wire traffic is the plan's shares of 250 W, as on main: noting the
+      // threshold is a write to the recording, never to the trainer.
+      // The 0 is the workout's end letting the trainer go, as on main.
+      expect([...new Set(targetsWritten(rig))]).toEqual([150, 250, 125, 0]);
+      rig.controller.dispose();
+    });
+
+    it('a ride recovered from its checkpoint keeps it', async () => {
+      const rig = benchWith();
+      await rig.controller.pair('trainer');
+      await rig.controller.requestTrainerControl();
+      await rig.controller.start();
+      const long: WorkoutRecord = {
+        ...threeBlocks,
+        workout: { name: 'Long', blocks: [WARM, steady(60, 1.0)] },
+      };
+      expect(rig.controller.startWorkout(long, THRESHOLD)).toBe(true);
+      // Long enough for a flush to carry the header.
+      await rideUntil(rig, 20);
+      expect(rig.controller.getSnapshot().storage).toBe('ok');
+      rig.controller.dispose();
+      const id = rig.sessionIds[0];
+      if (id === undefined) throw new Error('no recording was started');
+
+      const next = benchWith({ rideSave: storeSavePort() });
+      await next.controller.refreshRecoverable();
+      expect(await next.controller.saveRecovered(id)).toBe('saved');
+      expect(await savedThreshold()).toBe(250);
+      next.controller.dispose();
+    });
+
+    const withASecondWorkoutAt = async (second: Watts): Promise<void> => {
+      const rig = benchWith({ rideSave: storeSavePort() });
+      await riding(rig);
+      await rideUntil(rig, 6);
+      expect(
+        rig.controller.startWorkout(
+          {
+            ...threeBlocks,
+            id: workoutId('w-second'),
+            workout: { name: 'Second', blocks: [EASY] },
+          },
+          second,
+        ),
+      ).toBe(true);
+      await rideUntil(rig, 4);
+      await ride(rig, 2);
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      rig.controller.dispose();
+    };
+
+    it('a second workout at the same threshold keeps it', async () => {
+      await withASecondWorkoutAt(THRESHOLD);
+      expect(await savedThreshold()).toBe(250);
+    });
+
+    it('a second workout at another threshold keeps none, so no block is drawn against the wrong one', async () => {
+      await withASecondWorkoutAt(watts(260));
+      expect(await savedThreshold()).toBeUndefined();
+      // The blocks are kept all the same.
+      expect(await savedBlocks()).toHaveLength(4);
+    });
+
+    it('a ride with no workout keeps none', async () => {
+      const rig = benchWith({ rideSave: storeSavePort() });
+      await rig.controller.pair('trainer');
+      await rig.controller.start();
+      await ride(rig, 3);
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      expect(await savedThreshold()).toBeUndefined();
+      rig.controller.dispose();
+    });
+  });
 });
 
 // --- #1435: pairing and control failures a rider can act on ---------------

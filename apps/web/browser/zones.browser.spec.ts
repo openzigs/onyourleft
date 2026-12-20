@@ -34,6 +34,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { POWER_ZONE_NAMES } from '@onyourleft/domain';
 
 import { THEMES, type Theme } from '../src/design/tokens';
+import { decodePng } from '../src/game/model-bytes-testing';
 
 /** ADR 0063 D-4, zone 1 to 7, as Chromium reports a computed colour. */
 const ZONE_COLOURS: Readonly<Record<Theme, readonly string[]>> = {
@@ -190,4 +191,125 @@ for (const theme of THEMES) {
       expect(zoneFaults(theme, seen)).toEqual([]);
     });
   });
+}
+
+/**
+ * #3670: a ride's workout blocks, planned against ridden, on the ride's page.
+ *
+ * The chart must keep its height and stay inside its column at a phone's width
+ * and at 200 % text, and the plan's `ink` outline must stay legible where it
+ * crosses a zone-coloured bar. That last is a pixel claim: `ink` on the
+ * threshold zone's fill is as low as 1.15:1, so the outline is cased in a
+ * wider `surface` stroke, and the pixel just beside the outline, over the
+ * threshold-zone bar, has to read `surface`. Painting the casing `ink` turns
+ * that pixel `ink`, and this goes red.
+ */
+const BLOCKS_LAYOUTS = [
+  { name: '1280×800', width: 1280, height: 800, large: false },
+  { name: '390×844', width: 390, height: 844, large: false },
+  { name: '390×844, text 200 %', width: 390, height: 844, large: true },
+] as const;
+
+/** `rgb(r, g, b)` as three numbers. */
+function channels(rgb: string): readonly number[] {
+  return (rgb.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+}
+
+/** Whether two colours are within an anti-aliasing step of each other. */
+function near(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === 3 && a.every((value, index) => Math.abs(value - (b[index] ?? -999)) <= 12);
+}
+
+for (const theme of THEMES) {
+  for (const layout of BLOCKS_LAYOUTS) {
+    test.describe(`#3670 — a ride’s workout blocks (${theme}, ${layout.name})`, () => {
+      test.use({ colorScheme: theme, viewport: { width: layout.width, height: layout.height } });
+
+      test('the chart keeps its height, stays in its column, and its outline is cased in surface over a threshold-zone bar', async ({
+        page,
+      }, info) => {
+        await page.goto('/reflow.html?data=populated&rideworkout=blocks');
+        await page.waitForFunction(() => window.__oylReflow?.ready === true);
+        if (layout.large) {
+          await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+        }
+        await page.evaluate(async () => window.__oylReflow?.visit('#/activities/ride-0'));
+        const svg = page.locator('svg.oyl-blocks-chart__drawing');
+        await svg.waitFor();
+        await svg.scrollIntoViewIfNeeded();
+
+        const seen = await page.evaluate(() => {
+          const drawing = document.querySelector('svg.oyl-blocks-chart__drawing');
+          const box = drawing?.getBoundingClientRect();
+          const column = drawing?.closest('section, article, main')?.getBoundingClientRect();
+          const threshold = drawing?.querySelector('.oyl-block-chart__band-threshold');
+          // The cut-short block's bar: `M x0 ground L x0 top …`, in viewBox units.
+          const [x0, , , top] = (threshold?.getAttribute('d') ?? '').match(/-?[\d.]+/g) ?? [];
+          const viewBox = drawing?.getAttribute('viewBox')?.split(' ').map(Number) ?? [];
+          // The viewBox maps onto the content box, inside the well's border.
+          const style = drawing === null ? undefined : getComputedStyle(drawing);
+          const border = Number.parseFloat(style?.borderLeftWidth ?? '0');
+          const scaleX = ((box?.width ?? 0) - 2 * border) / (viewBox[2] ?? 1);
+          const scaleY = ((box?.height ?? 0) - 2 * border) / (viewBox[3] ?? 1);
+          const edge = (box?.left ?? 0) + border + Number(x0) * scaleX;
+          // Halfway down the bar, so the sample sits over its fill.
+          const middle =
+            (box?.top ?? 0) + border + ((Number(top) + (viewBox[3] ?? 0)) / 2) * scaleY;
+          return {
+            height: box?.height ?? 0,
+            left: box?.left ?? 0,
+            right: box?.right ?? 0,
+            columnLeft: column?.left ?? 0,
+            columnRight: column?.right ?? 0,
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+            // The well's own colour: `surface`, read off the well and never off
+            // the casing, so a casing painted anything else cannot agree with it.
+            surface: style?.backgroundColor ?? '',
+            ink: (() => {
+              const plan = drawing?.querySelector('.oyl-blocks-chart__plan');
+              return plan === null || plan === undefined ? '' : getComputedStyle(plan).stroke;
+            })(),
+            zoneFill:
+              threshold === null || threshold === undefined ? '' : getComputedStyle(threshold).fill,
+            edge,
+            middle,
+          };
+        });
+        console.log(`#3670 ${theme} ${layout.name}: ${JSON.stringify(seen)}`);
+        expect(seen.height).toBeGreaterThanOrEqual(120);
+        expect(seen.left).toBeGreaterThanOrEqual(seen.columnLeft - 0.5);
+        expect(seen.right).toBeLessThanOrEqual(seen.columnRight + 0.5);
+        expect(seen.overflow).toBeLessThanOrEqual(0);
+
+        // A strip across the outline's left side, over the threshold-zone bar.
+        const file = info.outputPath(`blocks-${theme}-${String(layout.width)}.png`);
+        const x = Math.round(seen.edge) - 8;
+        await page.screenshot({
+          path: file,
+          clip: { x, y: Math.round(seen.middle), width: 24, height: 1 },
+        });
+        const strip = decodePng(file);
+        const pixel = (column: number): readonly number[] =>
+          [0, 1, 2].map((channel) => strip.data[column * 4 + channel] ?? -1);
+        const surface = channels(seen.surface);
+        const zone = channels(seen.zoneFill);
+        // The outline's centre is the column nearest `ink`; two columns right
+        // of it is just inside the bar, past the 2 px outline and under the
+        // 6 px casing.
+        const ink = channels(seen.ink);
+        const distance = (column: number): number =>
+          pixel(column).reduce((sum, value, index) => sum + Math.abs(value - (ink[index] ?? 0)), 0);
+        const centre = [...Array(16).keys()].reduce((best, column) =>
+          distance(column) < distance(best) ? column : best,
+        );
+        const beside = centre + 2;
+        expect(near(pixel(beside), surface), `beside the outline: ${pixel(beside).join(',')}`).toBe(
+          true,
+        );
+        // …and the bar is there: further in, its own threshold-zone fill.
+        const inBar = [...Array(strip.width).keys()].filter((column) => column > beside + 2);
+        expect(inBar.some((column) => near(pixel(column), zone))).toBe(true);
+      });
+    });
+  }
 }

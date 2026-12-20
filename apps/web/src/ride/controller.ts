@@ -4412,6 +4412,10 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(current.lapRaces.length === 0 ? {} : { lapRaces: current.lapRaces }),
       // #1319: the recorder's own, so a recovered ride keeps them by this path.
       ...(current.workoutBlocks.length === 0 ? {} : { workoutBlocks: current.workoutBlocks }),
+      // #3670: and the threshold they were ridden against, by the same path.
+      ...(current.workoutThreshold === undefined
+        ? {}
+        : { workoutThreshold: current.workoutThreshold }),
       // #1326: the store marks this checkpoint saved in the ride's own
       // transaction, so a crash after the save cannot offer the ride again.
       recordingSession: current.sessionId,
@@ -4810,7 +4814,16 @@ export function createRideController(options: RideControllerOptions): RideContro
     if (!changedBlocks || recorder === undefined) {
       return;
     }
-    current.blocksAfter ??= recorder.workoutBlocks.length;
+    if (current.blocksAfter === undefined) {
+      current.blocksAfter = recorder.workoutBlocks.length;
+      // #3670: the workout's first blocks reach this recording, so does the
+      // threshold its targets are sent against. A write to the RECORDING,
+      // never to the trainer.
+      const threshold = Math.round(current.thresholdWatts);
+      if (Number.isSafeInteger(threshold) && threshold > 0) {
+        recorder.noteWorkoutThreshold(threshold as Watts);
+      }
+    }
     recorder.noteWorkoutBlocks([
       ...recorder.workoutBlocks.slice(0, current.blocksAfter),
       ...log.blocks,

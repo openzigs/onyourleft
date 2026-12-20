@@ -20,6 +20,7 @@ import {
   type ReplanRecord,
   type Seconds,
   type UnixSeconds,
+  type Watts,
 } from '@onyourleft/domain';
 
 import { StoreDecodeError } from './errors';
@@ -44,7 +45,7 @@ import {
 } from './recording';
 import type { RoomRaceFact } from './records';
 import type { ChannelEncoding } from './stream-codec';
-import { recordedWorkoutBlocksOf } from './workout-block-persisted';
+import { recordedWorkoutBlocksOf, workoutThresholdOf } from './workout-block-persisted';
 
 /** The small indexed row: one per recording. @see RecordingSessionRecord */
 export interface PersistedRecordingSession {
@@ -92,6 +93,12 @@ export interface PersistedRecordingSession {
    * way in and out: @see recordedWorkoutBlocksOf
    */
   workoutBlocks?: unknown[];
+  /**
+   * The first workout's threshold — #3670. Absent with none, and on every
+   * header written before the field existed. Optional and unindexed, so no
+   * schema version moved. Re-read on the way in and out: @see workoutThresholdOf
+   */
+  workoutThreshold?: unknown;
   /**
    * The re-plan decisions so far — #1328. Absent with none, and on every
    * header written before the field existed. Optional and unindexed, so no
@@ -195,6 +202,8 @@ export function toPersistedRecordingSession(
     // #1319: only a list that reads back is written, so one that does not is
     // left out and never refuses the header. @see recordedWorkoutBlocksOf
     ...workoutBlocksRow(record.workoutBlocks, record.startedAt, record.updatedAt),
+    // #3670: only a threshold that reads back is written. @see workoutThresholdOf
+    ...workoutThresholdRow(record.workoutThreshold),
     // #1328: only the records that read back are written, so one that does
     // not is left out and counted, and never refuses the header. @see replansOf
     ...replansRow(record.replans, record.replansDropped),
@@ -334,6 +343,8 @@ export function fromPersistedRecordingSession(
     ...roomRacesOut(row.roomRaces),
     // #1319: never a throw — @see recordedWorkoutBlocksOf
     ...workoutBlocksOut(row.workoutBlocks, startedAt, updatedAt),
+    // #3670: never a throw — @see workoutThresholdOf
+    ...workoutThresholdRow(row.workoutThreshold),
     // #1328: never a throw — @see replansOf
     ...replansOf(row.replans, row.replansDropped),
     // #3088: never a throw — anything but `true` is a recording with no mark.
@@ -353,6 +364,12 @@ function readOrUndefined<T>(read: () => T): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A header's workout threshold, both ways: `{}` for one that does not read. */
+function workoutThresholdRow(value: unknown): { workoutThreshold?: Watts } {
+  const threshold = workoutThresholdOf(value);
+  return threshold === undefined ? {} : { workoutThreshold: threshold };
 }
 
 function workoutBlocksOut(

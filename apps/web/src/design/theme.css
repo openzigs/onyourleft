@@ -3027,7 +3027,8 @@ ul.oyl-sections.oyl-game-courses__list {
  */
 .oyl-reading__value,
 .oyl-metric__value,
-.oyl-hud__value {
+.oyl-hud__value,
+.oyl-workout-graph__reading--lead {
   font-family: var(--oyl-font-family-display);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -4718,22 +4719,49 @@ a.oyl-button {
     grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
   }
 
-  .oyl-ride__group--graph .oyl-workout-graph__svg--plan,
-  .oyl-ride__group--graph .oyl-workout-graph__svg--trace {
+  /* #3661: and so when the last lane's caption says more than its two
+     numbers (§"a qualified caption"): beside the key's sentence, at 2/5, its
+     units took three lines on the CI runner's wider fonts and the column
+     ended 16.5 px under the plan's (measured). At 9/20 they take two up to
+     about 30 % wider letters than a Mac's. */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:has([data-oyl-qualified]) {
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+  }
+
+  .oyl-ride__group--graph .oyl-workout-graph__svg--plan {
     height: 6rem;
   }
 
+  /* #3661: the last lane's readings take a line of their own beside the
+     plan, and its time axis one under it: its drawing a step shorter, so the
+     column still ends where the plan's axis does. */
+  .oyl-ride__group--graph .oyl-workout-graph__svg--trace {
+    height: 5rem;
+  }
+
   /* In a hold the right-hand column holds two lanes beside the one plan:
-     shorter drawings, so the column ends where the plan's axis does. 2.5rem
-     keeps a 10 bpm range a band 12 px tall or more. */
+     shorter drawings, so the column ends near where the plan's axis does.
+     #3661: 2.25rem each (2.5rem until the last lane gained its time axis),
+     which still draws a 10 bpm range as a band about 11 px tall. */
   .oyl-ride__group--graph .oyl-workout-graph__svg--heart-rate {
-    height: 2.5rem;
+    height: 2.25rem;
   }
 
   .oyl-ride__group--graph
     .oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate'])
     .oyl-workout-graph__svg--trace {
-    height: 2.5rem;
+    height: 2.25rem;
+  }
+
+  /* #3661: and in a hold the last lane's readings keep the caption's size:
+     three lanes share the frame's height, and at the `lead` size the column
+     ended below the plan's (measured, 1280×800 in the shell). */
+  .oyl-ride__group--graph
+    .oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate'])
+    .oyl-workout-graph__readings
+    .oyl-workout-graph__reading--lead {
+    font-size: inherit;
+    line-height: inherit;
   }
 }
 
@@ -4824,7 +4852,7 @@ a.oyl-button {
   .oyl-ride__group--graph
     .oyl-workout-graph:has(.oyl-workout-graph__key)
     .oyl-workout-graph__svg--trace {
-    height: 5rem;
+    height: 4rem;
   }
 
   .oyl-ride__group--graph .oyl-workout-graph__timeline,
@@ -6566,6 +6594,16 @@ select.oyl-input {
  * is what lets the column give way instead of the table growing.
  */
 .oyl-library__name {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * The same name as the ride's own page's heading (#3670's browser gate): at
+ * 390 px with the text twice its size, "extraordinarily" in the populated
+ * fixture's name was 414 px wide on the CI runner's fonts and the page 446 px
+ * wide (`zones.browser.spec.ts` §"#3670"). It breaks where it must.
+ */
+.oyl-ride-title {
   overflow-wrap: anywhere;
 }
 
@@ -9271,6 +9309,150 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * A RIDE'S WORKOUT BLOCKS (#3670) — `detail/WorkoutBlocksChart.tsx`.
+ *
+ * Each block's plan as an `ink` outline, and the average power ridden in it
+ * as a bar in its zone's fill (the block chart's `oyl-block-chart__band-*`),
+ * on a `surface` well with rules at 50 % and 150 % in `border` and threshold's
+ * dashed `ink`. Every outline and chevron is CASED: a wider `surface` stroke
+ * drawn under it, because `ink` on a zone fill is as low as 1.15:1 and the
+ * casing is what keeps the outline at its contrast against the well wherever
+ * it crosses a bar (SC 1.4.11). Skipped is told by dashes, a hold by a dotted
+ * top, cut short by hatching and eased by a chevron, so no outcome is a
+ * colour alone (SC 1.4.1). `WORKOUT_BLOCKS_CHART_PAINTS` is the same table.
+ *
+ * 10rem tall, never under 120 px. On a narrow chart the block numbers thin to
+ * every other, then to every fifth.
+ */
+.oyl-blocks-chart {
+  margin-top: var(--oyl-space-sm);
+}
+
+.oyl-blocks-chart__frame {
+  column-gap: var(--oyl-space-xs);
+  display: grid;
+  grid-template-areas:
+    'scale drawing'
+    '. numbers';
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.oyl-blocks-chart__scale {
+  grid-area: scale;
+  min-inline-size: 2.5em;
+  position: relative;
+}
+
+.oyl-blocks-chart__drawing {
+  background: var(--oyl-color-surface);
+  block-size: 10rem;
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  display: block;
+  grid-area: drawing;
+  inline-size: 100%;
+  min-block-size: 120px;
+}
+
+.oyl-blocks-chart__numbers {
+  block-size: calc(var(--oyl-font-size-sm) + var(--oyl-space-xs));
+  container: oyl-blocks-numbers / inline-size;
+  grid-area: numbers;
+  position: relative;
+}
+
+.oyl-blocks-chart__label {
+  color: var(--oyl-color-ink-muted);
+  font-size: var(--oyl-font-size-sm);
+  line-height: 1;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.oyl-blocks-chart__scale > .oyl-blocks-chart__label {
+  inset-inline-end: 0;
+  transform: translateY(50%);
+}
+
+.oyl-blocks-chart__numbers > .oyl-blocks-chart__number {
+  inset-block-end: 0;
+  transform: translateX(-50%);
+}
+
+@container oyl-blocks-numbers (max-width: 30rem) {
+  .oyl-blocks-chart__number--even {
+    display: none;
+  }
+}
+
+@container oyl-blocks-numbers (max-width: 16rem) {
+  .oyl-blocks-chart__number--not-fifth {
+    display: none;
+  }
+}
+
+.oyl-blocks-chart__casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-linejoin: round;
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__plan {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__skipped {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 6 4;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__hold {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 1 4;
+  stroke-linecap: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__chevron {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__hatch {
+  fill: none;
+  stroke: var(--oyl-color-ink-muted);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__rule {
+  fill: none;
+  stroke: var(--oyl-color-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__threshold {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 6 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/*
  * THE RUNNING WORKOUT'S GRAPH (#1307), on the Ride screen.
  *
  * Three lanes, one above another (`workout/workout-graph.ts`): the plan, heart
@@ -9285,7 +9467,7 @@ html:has(.oyl-open-world__go) {
  *
  * Nothing is told by colour alone (SC 1.4.1): ridden and to come are told
  * apart by the rail under the plan, filled to now, and the cased line at now
- * (#3660) — every block keeps its zone's colour; the target is a shaded step and power a line; the range is a
+ * (#3660) — every block keeps its zone's colour; the target is the band to ride in (#3661) and power a line; the range is a
  * band with dashed edges and heart rate a line; what the plan asks where the
  * trainer holds something else is a dashed outline around a shaded step.
  *
@@ -9307,6 +9489,8 @@ html:has(.oyl-open-world__go) {
 }
 
 .oyl-workout-graph__caption {
+  /* #3661: on one baseline where a lead-size reading shares the title's line. */
+  align-items: baseline;
   color: var(--oyl-color-ink-muted);
   display: flex;
   flex-wrap: wrap;
@@ -9320,6 +9504,56 @@ html:has(.oyl-open-world__go) {
   color: var(--oyl-color-ink);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+/*
+ * #3661: the third lane's two live numbers, apart, at the `lead` size and in
+ * the metric type (§"THE METRIC TYPE": the bundled display face, so they are
+ * the same width on every platform — in `system-ui` they wrapped on CI's
+ * Linux font and not on a Mac's) — on
+ * the title's line where the lane is wide enough (in a hold, upright, on a
+ * phone), and on a line of their own under it beside the plan, where the
+ * lane is 200–250 px wide at 1280×800 in the shell and "Target 225 W" and
+ * "You 233 W" alone are 225 px. The " · " between them is not drawn; the gap
+ * is.
+ *
+ * ⚠️ A caption that says more than the two numbers (`data-oyl-qualified`:
+ * "Paused", "(plan asks 225 W)", "No target sent"; its parts have no `--lead`)
+ * keeps the caption's own size and face, measured: at the `lead` size it took two and three lines in that
+ * lane and put the graph under the fold in the eased, raised, refused and
+ * paused states.
+ */
+.oyl-workout-graph__readings {
+  column-gap: var(--oyl-space-sm);
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.oyl-workout-graph__reading--lead {
+  font-size: var(--oyl-font-size-lg);
+  line-height: 1.25;
+}
+
+.oyl-workout-graph__readings > .oyl-workout-graph__separator {
+  display: none;
+}
+
+/* #3661: a qualified caption is running text, broken only between its units
+   (`WorkoutGraph.tsx` §`unitsOf`), so it takes two lines at most. As flex
+   items its first part ("No target sent (plan asks 75 W)", 198 px of a
+   201 px column beside the key's sentence on a Mac) broke inside itself on
+   the CI runner's wider fonts: a third line, and the column ended 16.5 px
+   under the plan's (measured). */
+.oyl-workout-graph__readings[data-oyl-qualified] {
+  display: block;
+}
+
+.oyl-workout-graph__readings[data-oyl-qualified] > .oyl-workout-graph__separator {
+  display: inline;
+}
+
+.oyl-workout-graph__unit {
+  white-space: nowrap;
 }
 
 /* The lane's own bottom line. Nothing in the third lane is drawn ON it: its
@@ -9355,7 +9589,7 @@ html:has(.oyl-open-world__go) {
  * drawing keeps its width (`rideview.browser.spec.ts` §"#3660" holds it to
  * 240 px at 390 px and twice the text size).
  */
-[data-oyl-lane='plan'] {
+[data-oyl-lane] {
   container-type: inline-size;
 }
 
@@ -9428,9 +9662,10 @@ html:has(.oyl-open-world__go) {
   display: none;
 }
 
-/* 18rem: a lane under 288 px at the default text size — none this screen
-   lays out at — and every one at twice it. There the gutter is as wide as
-   "100%" and no wider. */
+/* 18rem: a lane under 288 px — the last lane beside the plan (#3661: 200–250
+   px at 1280×800), and every lane at twice the text size. There the gutter
+   is as wide as "100%" and no wider, and a time axis keeps its two ends:
+   "-5 min" and "now" on the last lane, where six labels overlap. */
 @container (max-width: 18rem) {
   .oyl-workout-graph__tick:not(.oyl-workout-graph__tick--keep),
   .oyl-workout-graph__tick--crowded,
@@ -9439,7 +9674,7 @@ html:has(.oyl-open-world__go) {
     display: none;
   }
 
-  [data-oyl-lane='plan'] .oyl-workout-graph__well,
+  .oyl-workout-graph__well,
   .oyl-workout-graph__timeline {
     padding-left: calc(var(--oyl-font-size-sm) * 3);
   }
@@ -9485,9 +9720,19 @@ html:has(.oyl-open-world__go) {
   transform: translateY(50%);
 }
 
-/* `top` is set inline, from where that edge of the range is drawn. */
-.oyl-workout-graph__scale--edge {
+/* `top` is set inline, from where that edge of the range is drawn — and,
+   #3661, where the third lane's target is. */
+.oyl-workout-graph__scale--edge,
+.oyl-workout-graph__scale--target {
   transform: translateY(-50%);
+}
+
+/* #3661: in a hold the two five-minute lanes are short; the third keeps the
+   target's number and drops its ends, which would meet it. */
+.oyl-workout-graph__lanes:has([data-oyl-lane='heart-rate'])
+  [data-oyl-lane='trace']
+  :is(.oyl-workout-graph__scale--top, .oyl-workout-graph__scale--bottom) {
+  display: none;
 }
 
 /* `balance`: where the sentence takes two lines they are two of a length, not
@@ -9637,15 +9882,29 @@ html:has(.oyl-open-world__go) {
   vector-effect: non-scaling-stroke;
 }
 
-.oyl-workout-graph__target {
+/*
+ * #3661: the last five minutes' target as the band to ride in — shaded
+ * `surfaceRaised` between two `ink` edges, with a 1 px `ink` centre line at
+ * the target itself — and the rider's power a 2 px `accentText` line over it,
+ * ending in a 6 px dot cased in the well's `surface` (a zero-length path
+ * with round caps: a circle whatever the drawing is stretched to). Over and
+ * under are a line outside a drawn band, never a red or a green.
+ */
+.oyl-workout-graph__band {
   fill: var(--oyl-color-surface-raised);
 }
 
-.oyl-workout-graph__target-edge {
+.oyl-workout-graph__band-edge {
   fill: none;
   stroke: var(--oyl-color-ink);
-  stroke-linecap: round;
-  stroke-width: 2.5;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__band-centre {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 
@@ -9654,7 +9913,34 @@ html:has(.oyl-open-world__go) {
   stroke: var(--oyl-color-accent-text);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.5;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+/*
+ * #3661: the newest reading, a dot cased in the well's own surface. It sits on
+ * the drawing's right edge (now), so the last lane's drawing does not clip:
+ * clipped, half the dot and its casing were cut off (measured by pixel in
+ * `rideview.browser.spec.ts`). The dot overruns by its casing's radius, 5 px,
+ * into the frame's own padding.
+ */
+.oyl-workout-graph__svg--trace {
+  overflow: visible;
+}
+
+.oyl-workout-graph__newest-casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-linecap: round;
+  stroke-width: 10;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-graph__newest {
+  fill: none;
+  stroke: var(--oyl-color-accent-text);
+  stroke-linecap: round;
+  stroke-width: 6;
   vector-effect: non-scaling-stroke;
 }
 
