@@ -616,11 +616,14 @@ async function buildOnWorkouts(): Promise<void> {
   }
   // `&blocks=nowrap` — #1087's reflow control: every block's line kept on one
   // line, which the reflow walk must find scrolling the page sideways at
-  // 320×256, or the walk never laid the block list out.
+  // 320×256, or the walk never laid the block list out. Since #3671 a block is
+  // a grid row whose words may shrink to nothing, so the row is also laid out
+  // in a line its parts cannot shrink in, as the sentence it was until then.
   if (query.get('blocks') === 'nowrap') {
     for (const item of form.closest('.oyl-sections')?.querySelectorAll<HTMLElement>('ol > li') ??
       []) {
       item.style.whiteSpace = 'nowrap';
+      item.style.display = 'flex';
     }
   }
 }
