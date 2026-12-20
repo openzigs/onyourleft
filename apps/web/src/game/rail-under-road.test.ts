@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { elevationAt, metres } from '@onyourleft/domain';
+import type { RouteProfile } from '@onyourleft/domain';
 import type { RailFeature, StreetFeature, StreetGrade } from '@onyourleft/map-features';
 
 import { BALLAST, levelCrossings, routeBridges } from './cross-streets';
@@ -28,7 +29,7 @@ import {
   RAIL_TRACK_STEP_METRES,
 } from './rail-track';
 import { nearestOnDrawnRoad } from './road-grid';
-import { northRoute } from './route-fixtures-testing';
+import { circuitRoute, northRoute, outAndBackRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
@@ -49,8 +50,8 @@ function rail(pairs: Pairs, grade: StreetGrade = 'ground'): RailFeature {
   return { kindDetail: 'rail', grade, line: ringBeside(HUMP, ORIGIN, pairs) };
 }
 
-function street(pairs: Pairs, grade: StreetGrade): StreetFeature {
-  return { kind: 'minor_road', kindDetail: '', grade, line: ringBeside(HUMP, ORIGIN, pairs) };
+function street(pairs: Pairs, grade: StreetGrade, kind = 'minor_road'): StreetFeature {
+  return { kind, kindDetail: '', grade, line: ringBeside(HUMP, ORIGIN, pairs) };
 }
 
 function corridorOf(rails: readonly RailFeature[], streets: readonly StreetFeature[] = []) {
@@ -104,11 +105,11 @@ const ROUTE_AT_GRADE = [
   ),
 ];
 
-/** A line at grade across the route at `AT`, square, or leaning `skew` metres along it each 200 m out. */
-const lineAcross = (skew = 0) =>
+/** A line at grade across the route at `at`, square, or leaning `skew` metres along it each 200 m out. */
+const lineAcross = (skew = 0, at = AT) =>
   rail([
-    [AT - skew, -200],
-    [AT + skew, 200],
+    [at - skew, -200],
+    [at + skew, 200],
   ]);
 
 interface Face {
@@ -116,13 +117,13 @@ interface Face {
   readonly corners: readonly { along: number; lateral: number; y: number }[];
 }
 
-/** Every quad of every side road a frame 30 m short of the crossing hands the renderer. */
-function facesOf(corridor: WorldCorridor): Face[] {
+/** Every quad of every side road a frame 30 m short of the crossing at `at` hands the renderer. */
+function facesOf(corridor: WorldCorridor, at = AT): Face[] {
   const start = atStartLine(HUMP);
   const frame = sceneFrame({
     profile: HUMP,
     origin: ORIGIN,
-    state: { ...start, ride: { ...start.ride, distance: metres(AT - 30) } },
+    state: { ...start, ride: { ...start.ride, distance: metres(at - 30) } },
     worldCorridor: corridor,
   });
   const faces: Face[] = [];
@@ -164,11 +165,11 @@ function roadAt(along: number): number {
   return elevationAt(HUMP, metres(along)) - ORIGIN.elevation;
 }
 
-/** A face over the carriageway within 20 m of the crossing: its centre on the road's width. */
-function onTheRoad(face: Face): boolean {
+/** A face over the carriageway within 20 m of the crossing at `at`: its centre on the road's width. */
+function onTheRoad(face: Face, at = AT): boolean {
   const mean = (pick: (corner: Face['corners'][number]) => number) =>
     face.corners.reduce((sum, corner) => sum + pick(corner), 0) / face.corners.length;
-  return Math.abs(mean((c) => c.lateral)) < HALF && Math.abs(mean((c) => c.along) - AT) < 20;
+  return Math.abs(mean((c) => c.lateral)) < HALF && Math.abs(mean((c) => c.along) - at) < 20;
 }
 
 /**
@@ -176,8 +177,8 @@ function onTheRoad(face: Face): boolean {
  * corner of the bed that a skew crossing brings a few centimetres under the
  * road's edge is beneath the road, as the track is, and is not a second surface.
  */
-function laidOnTheRoad(face: Face): boolean {
-  return onTheRoad(face) && face.corners.some((corner) => corner.y > roadAt(corner.along));
+function laidOnTheRoad(face: Face, at = AT): boolean {
+  return onTheRoad(face, at) && face.corners.some((corner) => corner.y > roadAt(corner.along));
 }
 
 describe('the route on its own mapped bridge over a railway — #4593', () => {
@@ -197,7 +198,7 @@ describe('the route on its own mapped bridge over a railway — #4593', () => {
 
       it('is ONE road surface at the crossing: nothing of the track is laid on the road', () => {
         expect(faces.filter(is(CROSSING_PANEL))).toEqual([]);
-        expect(faces.filter(laidOnTheRoad)).toEqual([]);
+        expect(faces.filter((face) => laidOnTheRoad(face))).toEqual([]);
       });
 
       it('still draws the track each side, to a step short of the road it passes under', () => {
@@ -214,6 +215,37 @@ describe('the route on its own mapped bridge over a railway — #4593', () => {
       });
     });
   }
+
+  it('keeps the scenery off the track’s line up to the road, where it is not drawn on it', () => {
+    const start = atStartLine(HUMP);
+    const frame = sceneFrame({
+      profile: HUMP,
+      origin: ORIGIN,
+      state: { ...start, ride: { ...start.ride, distance: metres(AT - 30) } },
+      worldCorridor: corridorOf([lineAcross()], ROUTE_ON_A_BRIDGE),
+    });
+    const ends = frame.sideRoads
+      .filter((road) => road.junction.source === 'rail')
+      .flatMap((road) =>
+        Array.from({ length: road.segments.length / 2 }, (_, at) => {
+          const near = nearestOnDrawnRoad(
+            HUMP,
+            ORIGIN,
+            road.segments[at * 2] as number,
+            road.segments[at * 2 + 1] as number,
+            1_000,
+          );
+          return near === undefined || Math.abs(near.along - AT) > 10 ? Infinity : near.lateral;
+        }),
+      );
+    for (const side of [-1, 1]) {
+      const nearest = Math.min(
+        ...ends.filter((lateral) => Math.sign(lateral) === side).map(Math.abs),
+      );
+      // To the carriageway's last row, a step nearer than the drawn track's end.
+      expect(nearest).toBeLessThan(HALF + 1);
+    }
+  });
 
   it('reads the route’s bridge from the street that runs WITH the route, and only there', () => {
     const spans = routeBridges(corridorOf([], ROUTE_ON_A_BRIDGE), HUMP, ORIGIN);
@@ -253,10 +285,10 @@ describe('a railway on its own mapped bridge over the route — #4593', () => {
   });
 
   it('is one deck at the bridge’s height: nothing of it within the clearance over the road', () => {
-    const girders = faces.filter(is(DECK_GIRDER)).filter(onTheRoad);
+    const girders = faces.filter(is(DECK_GIRDER)).filter((face) => onTheRoad(face));
     expect(girders.length).toBeGreaterThan(0);
     const clear = DECK_CLEARANCE_METRES - DECK_KERB_METRES - DECK_GIRDER_METRES;
-    for (const face of faces.filter(onTheRoad)) {
+    for (const face of faces.filter((face) => onTheRoad(face))) {
       for (const corner of face.corners) {
         expect(corner.y - roadAt(corner.along)).toBeGreaterThan(clear - 0.01);
       }
@@ -270,7 +302,9 @@ describe('a railway crossing the route at grade keeps its crossing — the contr
     expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toHaveLength(1);
     const faces = facesOf(corridor);
     expect(faces.filter(is(CROSSBUCK_WHITE))).toHaveLength(4);
-    expect(faces.filter(is(CROSSING_PANEL)).filter(laidOnTheRoad).length).toBeGreaterThan(0);
+    expect(
+      faces.filter(is(CROSSING_PANEL)).filter((face) => laidOnTheRoad(face)).length,
+    ).toBeGreaterThan(0);
   });
 
   it('beside a street that crosses OVER the route on a bridge: an overpass is not the route’s bridge', () => {
@@ -285,5 +319,180 @@ describe('a railway crossing the route at grade keeps its crossing — the contr
     expect(routeBridges(corridor, HUMP, ORIGIN)).toEqual([]);
     expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toHaveLength(1);
     expect(facesOf(corridor).filter(is(CROSSBUCK_WHITE))).toHaveLength(4);
+  });
+});
+
+describe('the route’s bridge is a bridge on its own stretch of the route only — #4593', () => {
+  it('a line at grade a few hundred metres on from the bridge keeps its crossing, signed and surfaced', () => {
+    const on = AT + 400;
+    const corridor = corridorOf(
+      [lineAcross(), lineAcross(0, on)],
+      [
+        ...ROUTE_ON_A_BRIDGE,
+        street(
+          [
+            [AT + 400, 0],
+            [AT + 800, 0],
+          ],
+          'ground',
+        ),
+      ],
+    );
+    const crossings = levelCrossings(corridor, HUMP, ORIGIN, SEED);
+    expect(crossings).toHaveLength(1);
+    expect(crossings[0]?.along).toBeCloseTo(on, -1);
+    const faces = facesOf(corridor, on);
+    expect(faces.filter(is(CROSSBUCK_WHITE))).toHaveLength(4);
+    expect(
+      faces.filter((face) => is(CROSSING_PANEL)(face) && laidOnTheRoad(face, on)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  /** One route's fixture: its own lines and streets, read by `levelCrossings` and `routeBridges`. */
+  function fixture(profile: RouteProfile) {
+    const origin = corridorOrigin(profile);
+    const seed = scatterSeed(profile);
+    const across = (at: number): RailFeature => ({
+      kindDetail: 'rail',
+      grade: 'ground',
+      line: ringBeside(profile, origin, [
+        [at, -100],
+        [at, 100],
+      ]),
+    });
+    const bridge = (pairs: Pairs): StreetFeature => ({
+      kind: 'minor_road',
+      kindDetail: '',
+      grade: 'bridge',
+      line: ringBeside(profile, origin, pairs),
+    });
+    const crossings = (rails: readonly RailFeature[], streets: readonly StreetFeature[]) => {
+      const corridor: WorldCorridor = {
+        routeId: 'rail-under-road-passes',
+        origin,
+        covered: () => true,
+        coveredBoxes: [],
+        landUse: [],
+        buildings: [],
+        paths: [],
+        streets,
+        rails,
+      };
+      return {
+        spans: routeBridges(corridor, profile, origin),
+        alongs: levelCrossings(corridor, profile, origin, seed).map((junction) => junction.along),
+      };
+    };
+    return { across, bridge, crossings };
+  }
+
+  it('out and back: under the bridge on both passes, and a crossing away from it kept on both', () => {
+    const route = outAndBackRoute();
+    const total: number = route.totalDistance;
+    const { across, bridge, crossings } = fixture(route);
+    const rails = [across(300), across(530), across(900)];
+    const without = crossings(rails, []).alongs;
+    // Each line crossed out and back.
+    expect(without).toHaveLength(6);
+    const { spans, alongs } = crossings(rails, [
+      bridge([
+        [500, 0],
+        [560, 0],
+      ]),
+    ]);
+    // The bridge, once each way, and nothing ridden between.
+    expect(spans).toHaveLength(2);
+    for (const [from, to] of spans) expect(to - from).toBeLessThan(80);
+    const near = (want: number) => alongs.some((along) => Math.abs(along - want) < 15);
+    expect(near(530)).toBe(false);
+    expect(near(total - 530)).toBe(false);
+    for (const kept of [300, 900, total - 900, total - 300]) expect(near(kept)).toBe(true);
+    expect(alongs).toHaveLength(4);
+  });
+
+  it('a loop with the bridge across its start line: the crossings round the lap are kept', () => {
+    const route = circuitRoute(300);
+    const total: number = route.totalDistance;
+    const { across, bridge, crossings } = fixture(route);
+    const quarter = total / 4;
+    const { spans, alongs } = crossings(
+      [across(quarter), across(2 * quarter), across(0)],
+      [
+        bridge([
+          [total - 30, 0],
+          [total - 15, 0],
+          [total - 2, 0],
+          [2, 0],
+          [15, 0],
+          [30, 0],
+        ]),
+      ],
+    );
+    // To the line's end and from its start, and no more.
+    const covered = spans.reduce((sum, [from, to]) => sum + to - from, 0);
+    expect(covered).toBeGreaterThan(40);
+    expect(covered).toBeLessThan(80);
+    const near = (want: number) => alongs.some((along) => Math.abs(along - want) < 15);
+    expect(near(quarter)).toBe(true);
+    expect(near(2 * quarter)).toBe(true);
+    // The line across the start line itself, under both ends of the bridge.
+    expect(near(0) || near(total)).toBe(false);
+  });
+
+  for (const [name, skew] of [
+    ['30 degrees', 350],
+    ['18 degrees', 600],
+  ] as const) {
+    it(`a bridge mapped 12 m long under a line at ${name}: nothing of the track laid on the road`, () => {
+      const corridor = corridorOf(
+        [lineAcross(skew)],
+        [
+          street(
+            [
+              [AT - 400, 0],
+              [AT - 6, 0],
+            ],
+            'ground',
+          ),
+          street(
+            [
+              [AT - 6, 0],
+              [AT + 6, 0],
+            ],
+            'bridge',
+          ),
+          street(
+            [
+              [AT + 6, 0],
+              [AT + 400, 0],
+            ],
+            'ground',
+          ),
+        ],
+      );
+      const faces = facesOf(corridor);
+      expect(faces.filter(is(CROSSING_PANEL))).toEqual([]);
+      expect(faces.filter((face) => laidOnTheRoad(face))).toEqual([]);
+      expect(faces.filter(is(CROSSBUCK_WHITE))).toEqual([]);
+    });
+  }
+
+  it('a bridge mapped beside the route, not carrying it, leaves the crossing alone', () => {
+    for (const [lateral, kind] of [
+      [6, 'highway'],
+      [7.5, 'major_road'],
+    ] as const) {
+      const viaduct = street(
+        [
+          [AT - 300, lateral],
+          [AT + 300, lateral],
+        ],
+        'bridge',
+        kind,
+      );
+      const corridor = corridorOf([lineAcross()], [...ROUTE_AT_GRADE, viaduct]);
+      expect(routeBridges(corridor, HUMP, ORIGIN)).toEqual([]);
+      expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toHaveLength(1);
+    }
   });
 });

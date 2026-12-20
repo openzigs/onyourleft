@@ -915,10 +915,11 @@ interface Row {
   /** On the carriageway: the road's surface, and no bed. */
   readonly onRoad: boolean;
   /**
-   * #4593: on the carriageway where the route is on its own mapped bridge:
-   * the track passes under the road there, and no step to or from this row is
-   * drawn, so nothing of it is laid on the road, even where a skew brings the
-   * bed's corner over the road's edge a step out.
+   * #4593: its crown on the carriageway, any part of it, where the track
+   * crosses the route on the route's own mapped bridge: it passes under the
+   * road there, and no step to or from this row is drawn, so nothing of it is
+   * laid on the road, even where a skew brings the bed's corner over the
+   * road's edge a step out.
    */
   readonly underRoad: boolean;
   /** Standing over the ground on a wall or a girder. */
@@ -1001,6 +1002,21 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
     const out =
       nearest === undefined || (row.x - nearest.x) * dx + (row.z - nearest.z) * dz >= 0 ? 1 : -1;
     return { x: row.x + (out * dx) / length, z: row.z + (out * dz) / length };
+  };
+  /**
+   * #4593: where on the route a track running `(dx, dz)` through `near`
+   * crosses the road's centreline. A skewed line's rows on the carriageway
+   * spread along the route either side of it, past the ends of a bridge
+   * mapped hardly longer than the track is wide, so whether a row is under
+   * the route's bridge is read at the crossing, not at the row.
+   */
+  const crossesAt = (near: NearestOnRoad, dx: number, dz: number): number => {
+    const frame = drawnRoadFrame(ground.profile, ground.origin, near.along);
+    if (frame === undefined) return near.along;
+    // The road's forward direction is its normal turned back a quarter (`terrain.ts` §`drawnRoadFrame`).
+    const forward = dx * frame.normalZ - dz * frame.normalX;
+    const across = dx * frame.normalX + dz * frame.normalZ;
+    return Math.abs(across) > 1e-6 ? near.along - (near.lateral * forward) / across : near.along;
   };
   /** How far off the road the last row's centre was, where it had one. */
   let lastDistance: number | undefined;
@@ -1117,8 +1133,10 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       underRoad:
         !piece.deck &&
         !lifted &&
-        centre.near.distance <= ON_CARRIAGEWAY_METRES &&
-        onRouteBridge(ground.bridges, centre.near.along),
+        // Its crown's edges too: a line at a shallow angle brings the bed's corner onto the road.
+        Math.min(centre.near.distance, l.stood.near.distance, r.stood.near.distance) <=
+          ON_CARRIAGEWAY_METRES &&
+        onRouteBridge(ground.bridges, crossesAt(centre.near, dx, dz)),
       lifted,
       distance: centre.near.distance,
       under: centre.y,
@@ -1192,10 +1210,21 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       edge(a, -DECK_RAILING_METRES, 0.05),
     );
   };
+  /** The scenery keeps off the bed from row `a` to row `b`, but nothing is kept off the carriageway for it. */
+  const keepOff = (a: Row, b: Row): void => {
+    if ((a.distance + b.distance) / 2 > ROAD_WIDTH_METRES / 2) {
+      segments.push(a.x, a.z, b.x, b.z);
+      halfWidths.push(Math.max(a.reach, b.reach));
+    }
+  };
   /** The track from row `a` to row `b`: `metres` of it, starting `from` along the mapped line. */
   const stretch = (a: Row, b: Row, from: number, metres: number): void => {
-    // #4593: under the route's own bridge the road is the one deck, and the track is beneath it.
-    if (a.underRoad || b.underRoad) return;
+    // #4593: under the route's own bridge the road is the one deck, and the track is not drawn
+    // there; the scenery still keeps off its line beside the road.
+    if (a.underRoad || b.underRoad) {
+      keepOff(a, b);
+      return;
+    }
     const paved = a.onRoad && b.onRoad;
     // A step from an open row to the bank is the bank's, up to the open row — unless that row's
     // bed is over the carriageway, when the step is span and the bank starts at its far row.
@@ -1283,11 +1312,7 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
         );
       }
     }
-    // The scenery keeps off the bed, but nothing is kept off the carriageway for it.
-    if ((a.distance + b.distance) / 2 > ROAD_WIDTH_METRES / 2) {
-      segments.push(a.x, a.z, b.x, b.z);
-      halfWidths.push(Math.max(a.reach, b.reach));
-    }
+    keepOff(a, b);
   };
   /**
    * A pier under an open span, `t` of the way from row `a` to row `b`: a

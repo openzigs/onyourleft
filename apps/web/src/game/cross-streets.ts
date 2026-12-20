@@ -124,6 +124,7 @@ import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import {
   nearestOnDrawnRoad,
+  passesOnDrawnRoad,
   roadNeighbourhood,
   type NearestOnRoad,
   type RoadNeighbourhood,
@@ -1056,17 +1057,35 @@ const routeBridgesFound = new WeakMap<
 >();
 
 /**
+ * How near the drawn road a bridge's point must be to carry the route's own
+ * street, in metres: **4.5**, the road's half-width and a metre. A bridge
+ * mapped beside the route farther out — a viaduct carried along over the
+ * street, the raised carriageway of a split road — is not the route's.
+ */
+export const ROUTE_BRIDGE_TOLERANCE_METRES = ROAD_HALF_WIDTH_METRES + 1;
+
+/**
  * Where the route itself is on a mapped bridge — #4593: the stretches, as
  * `[from, to]` route distances on the first lap in route order, along which a
  * street mapped on a bridge (`StreetFeature.grade`, the tile's `is_bridge`)
- * runs WITH the route — within {@link JUNCTION_TOLERANCE_METRES} of the drawn
- * road and within {@link JUNCTION_MIN_ANGLE_DEGREES} of its heading, either
- * way. That is the route's own street on its bridge; a bridge that crosses
- * the route is an overpass (`overpasses.ts`) and is none. A railway at grade
- * that crosses the route along one passes under the road: {@link levelCrossings}
- * reads no crossing there, and `rail-track.ts` lays no crossing's surface on
- * the road. The route's own heights are never read or changed. Built once per
- * corridor, the same array after.
+ * carries the route — within {@link ROUTE_BRIDGE_TOLERANCE_METRES} of the
+ * drawn road and within {@link JUNCTION_MIN_ANGLE_DEGREES} of its heading,
+ * either way. That is the route's own street on its bridge; a bridge that
+ * crosses the route is an overpass (`overpasses.ts`) and is none, and a
+ * bridge mapped beside the route farther out is not the route's. A railway at
+ * grade that crosses the route along one passes under the road:
+ * {@link levelCrossings} reads no crossing there, and `rail-track.ts` lays
+ * nothing of the track on the road.
+ *
+ * ⚠️ **Every pass, and only its own stretch**: each point is read on every
+ * pass of the road within reach (`road-grid.ts` §`passesOnDrawnRoad`), so an
+ * out-and-back's bridge is a bridge both ways; and two neighbouring points
+ * are one stretch only where their route distances are no farther apart than
+ * the step between them and the tolerance — so a point read on the way out
+ * and the next on the way back never mark everything ridden between. On a
+ * loop a pair astride the start line is two stretches, to the line's end and
+ * from its start. The route's own heights are never read or changed. Built
+ * once per corridor, the same array after.
  */
 export function routeBridges(
   corridor: WorldCorridor,
@@ -1076,26 +1095,40 @@ export function routeBridges(
   const cached = routeBridgesFound.get(corridor);
   if (cached?.profile === profile) return cached.spans;
   const found: [number, number][] = [];
+  const reach = ROUTE_BRIDGE_TOLERANCE_METRES;
   const budget = { metres: STREET_MAX_METRES };
   const along = Math.cos((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+  const total: number = profile.totalDistance;
+  let near: RoadNeighbourhood | undefined;
   for (const street of corridor.streets) {
     if (street.grade !== 'bridge') continue;
-    const points = resampled(street.line, budget);
-    let last: NearestOnRoad | undefined;
+    near ??= roadNeighbourhood(profile, origin, reach + SIDE_ROAD_STEP_METRES);
+    const points = resampled(street.line, budget, near);
+    let last: readonly NearestOnRoad[] = [];
     for (let index = 0; index * 2 + 1 < points.length; index += 1) {
       const x = points[index * 2] as number;
       const z = points[index * 2 + 1] as number;
-      const near = nearestOnDrawnRoad(profile, origin, x, z, JUNCTION_TOLERANCE_METRES);
-      if (near !== undefined && last !== undefined) {
+      const passes = passesOnDrawnRoad(profile, origin, x, z, reach);
+      if (passes.length > 0 && last.length > 0) {
         const dx = x - (points[index * 2 - 2] as number);
         const dz = z - (points[index * 2 - 1] as number);
         const length = Math.hypot(dx, dz);
-        const road = roadAt(profile, origin, near.along);
-        if (length > 0 && Math.abs(dx * road.forwardX + dz * road.forwardZ) / length >= along) {
-          found.push([Math.min(near.along, last.along), Math.max(near.along, last.along)]);
+        for (const pass of passes) {
+          const road = roadAt(profile, origin, pass.along);
+          if (!(length > 0) || Math.abs(dx * road.forwardX + dz * road.forwardZ) / length < along) {
+            continue;
+          }
+          for (const before of last) {
+            const lo = Math.min(pass.along, before.along);
+            const hi = Math.max(pass.along, before.along);
+            if (hi - lo <= length + reach) found.push([lo, hi]);
+            else if (profile.loop && total - (hi - lo) <= length + reach) {
+              found.push([hi, total], [0, lo]);
+            }
+          }
         }
       }
-      last = near;
+      last = passes;
     }
   }
   found.sort((p, q) => p[0] - q[0]);
