@@ -149,6 +149,35 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
 };
 
 /**
+ * A room's draft strength, in words — #4591, the owner's ruling of
+ * 2026-12-20: a race's maker sets it before the start, it is fixed for the
+ * race, every rider is told it before the start and the result shows it; in
+ * a group ride each rider moves their own while riding. ⚠️ Draft wording
+ * awaiting the owner's approval.
+ */
+export const ROOM_DRAFT_STRENGTH_TEXT = {
+  /** The creation form's slider, offered for a race with drafting on. */
+  choice: 'Draft strength for the race',
+  choiceDetail:
+    'How much of the draft every rider takes. It is fixed for the race, and every rider is ' +
+    'told it before the start.',
+  value: (percent: number): string => `${String(percent)} %`,
+  /** Said to every rider in a race's room, after the drafting sentence. */
+  race: (percent: number): string =>
+    `Draft strength is ${String(percent)} % for every rider, fixed for the race.`,
+  /** Said to every rider in a group ride's room that drafts. */
+  group: 'Each rider sets their own draft strength during the ride.',
+  /** On a race's result. */
+  result: (drafting: boolean, percent: number): string =>
+    drafting
+      ? `Drafting was on, at ${String(percent)} % strength for every rider.`
+      : 'Drafting was off.',
+} as const;
+
+/** How far one arrow key moves the creation form's strength slider, in percent. */
+export const ROOM_DRAFT_STRENGTH_STEP = 5;
+
+/**
  * A room's drafting, in words — #787, the owner's ruling of 2026-09-30: said
  * to every rider in the room before the start, and offered to the rider
  * making one. ⚠️ Draft wording awaiting the owner's approval.
@@ -252,6 +281,8 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
   const [items, setItems] = useState(true);
   // #787: on by default, the maker's to turn off, and fixed for the room.
   const [drafting, setDrafting] = useState(true);
+  // #4591: a race's draft strength, full unless its maker moves it.
+  const [draftStrength, setDraftStrength] = useState(100);
   // #788: private unless the maker lists it, and then from when it starts.
   const [listed, setListed] = useState(false);
   const [startsIn, setStartsIn] = useState(30);
@@ -321,6 +352,15 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
               : ' You start the race, from the ride, when your riders are on the line.'
             : ' Ride whenever you like; there is no leader and no result.'}{' '}
           {entered.drafting ? ROOM_DRAFTING_TEXT.on : ROOM_DRAFTING_TEXT.off}
+          {/* #4591: the strength, said before the start. Nothing where the
+              instance says none (a build before #4591). */}
+          {!entered.drafting
+            ? undefined
+            : entered.kind !== 'race'
+              ? ` ${ROOM_DRAFT_STRENGTH_TEXT.group}`
+              : entered.draftStrengthPercent === undefined
+                ? undefined
+                : ` ${ROOM_DRAFT_STRENGTH_TEXT.race(entered.draftStrengthPercent)}`}
         </StatusMessage>
         {/* 2026-12-15: the room's route in the words a route tile uses — its
             length, climb and steepest grade, and whether the trainer holds
@@ -524,6 +564,34 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
               {ROOM_DRAFTING_TEXT.choice}
               {ROOM_DRAFTING_TEXT.choiceDetail}
             </label>
+            {/* #4591: a race's strength, its maker's to set before the start.
+                Not offered for a group ride, where each rider has their own,
+                nor with drafting off (#787 stays the switch). */}
+            {kind === 'group' || !drafting ? undefined : (
+              <div className="oyl-rooms__strength">
+                <div className="oyl-volume-row">
+                  <label htmlFor="oyl-room-strength">{ROOM_DRAFT_STRENGTH_TEXT.choice}</label>
+                  <input
+                    id="oyl-room-strength"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={ROOM_DRAFT_STRENGTH_STEP}
+                    value={draftStrength}
+                    aria-valuetext={ROOM_DRAFT_STRENGTH_TEXT.value(draftStrength)}
+                    aria-describedby="oyl-room-strength-detail"
+                    onChange={(event) => {
+                      setDraftStrength(Number(event.target.value));
+                    }}
+                  />
+                  {/* The slider says its own value; this is the same figure in text. */}
+                  <span aria-hidden="true">{ROOM_DRAFT_STRENGTH_TEXT.value(draftStrength)}</span>
+                </div>
+                <p id="oyl-room-strength-detail" className="oyl-muted">
+                  {ROOM_DRAFT_STRENGTH_TEXT.choiceDetail}
+                </p>
+              </div>
+            )}
             {kind === 'lap-race' ? undefined : (
               <label>
                 <input
@@ -571,6 +639,10 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
                     kind: kind === 'group' ? 'group' : 'race',
                     ridingPosition: props.position,
                     drafting,
+                    // #4591: a race's, and only with drafting on.
+                    ...(kind !== 'group' && drafting
+                      ? { draftStrengthPercent: draftStrength }
+                      : {}),
                     route: chosen,
                     startsAt,
                     ...(lapRace ? { lapRace: { laps, items } } : {}),

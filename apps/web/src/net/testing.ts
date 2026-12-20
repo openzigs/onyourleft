@@ -220,6 +220,8 @@ export class ScriptedRoom {
     lapRace?: LapRaceConfig,
     /** The room's Discord voice link (#875), as a room with voice says it. */
     voiceInvite?: string,
+    /** The room's draft strength (#4591), as a version-7 room says it; absent, an earlier room. */
+    draftStrengthPercent?: number,
   ): void {
     this.send({
       type: 'welcome',
@@ -231,6 +233,7 @@ export class ScriptedRoom {
         reportIntervalMs: REPORT_INTERVAL_MS,
         frameIntervalMs: FRAME_INTERVAL_MS,
         drafting,
+        ...(draftStrengthPercent === undefined ? {} : { draftStrengthPercent }),
         ...(lapRace === undefined ? {} : { lapRace }),
       },
       ...(voiceInvite === undefined ? {} : { voiceInvite }),

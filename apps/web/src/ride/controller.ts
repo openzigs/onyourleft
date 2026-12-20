@@ -128,6 +128,7 @@ import type {
 import type {
   ActivityId,
   AthleteId,
+  DraftStrengthFact,
   LapId,
   GroupRideFact,
   PacerModelFact,
@@ -182,6 +183,7 @@ import {
 } from '../recording/laps';
 import type { GhostOutcome } from '../game/ghost-outcome-kind';
 import { statedAverageHeartRate, type SavedRide } from './ride-result';
+import { noteDraftStrength } from './room-draft-record';
 import {
   endSoloDraftRide,
   NO_SOLO_DRAFT,
@@ -1690,6 +1692,15 @@ export interface RideController {
    */
   noteRoute(route: RouteId): void;
   /**
+   * The game stepped a ride in a room that drafts — #4591, the owner's ruling
+   * of 2026-12-20: the draft strength the rider is being ridden at, in whole
+   * percent, told on every frame. The lowest and the highest told while a
+   * ride is recording are kept, and the saved ride carries them as
+   * `RideFacts.draftStrength` (`room-draft-record.ts`). Ignored unless a ride
+   * is recording. Decides no write to the trainer.
+   */
+  noteRoomDraftStrength(percent: number): void;
+  /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
    * marked here on the recorder's own clock, kept by the recorder (and so in
@@ -2106,6 +2117,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let groupRide: GroupRideFact | undefined;
   /** The route the game rode in the ride being recorded — #4351. @see RideController.noteRoute */
   let gameRoute: RouteId | undefined;
+  /** The draft strength ridden in a room on the ride being recorded — #4591. @see RideController.noteRoomDraftStrength */
+  let roomDraftStrength: DraftStrengthFact | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -4368,6 +4381,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     pacerModel?: PacerModelFact,
     group?: GroupRideFact,
     route?: RouteId,
+    draftStrength?: DraftStrengthFact,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -4411,6 +4425,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(group === undefined ? {} : { groupRide: group }),
       // #4351: and the route the game rode. A recovered ride passes none.
       ...(route === undefined ? {} : { routeId: route }),
+      // #4591: and the draft strength it was ridden at in a room. A recovered ride passes none.
+      ...(draftStrength === undefined ? {} : { draftStrength }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -4505,6 +4521,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
       gameRoute,
+      roomDraftStrength,
     );
     // #2307: a test's estimate, from the blocks and power this save writes —
     // since #3834 by the read the ride's page makes, from the fact the ride
@@ -5853,6 +5870,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       gameRoute = route;
     },
 
+    noteRoomDraftStrength(percent: number): void {
+      // #4591. Recording only: road ridden while paused is not the saved ride's.
+      if (phase !== 'recording') return;
+      roomDraftStrength = noteDraftStrength(roomDraftStrength, percent);
+    },
+
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
       // #1318: whether a course is under the ride, followed with or without a
       // recording: the game ride has left the line and not yet ended or
@@ -6144,6 +6167,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       groupRide = undefined;
       // #4351: and the route it rode.
       gameRoute = undefined;
+      // #4591: and the draft strength it was ridden at in a room.
+      roomDraftStrength = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;

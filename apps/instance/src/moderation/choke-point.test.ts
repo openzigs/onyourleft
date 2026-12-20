@@ -277,6 +277,7 @@ const NOT_AN_ATHLETE_FIELD: Readonly<Record<string, string>> = {
   kind: 'a room’s kind: a group ride or a race',
   ridingPosition: 'a room’s riding position setting',
   drafting: 'whether a room models drafting',
+  draftStrengthPercent: 'a race room’s draft strength, 0 to 100 (#4591)',
   loop: 'whether a room’s route loops',
   lengthMetres: 'a room’s route length',
   grades: 'a room’s route gradients',

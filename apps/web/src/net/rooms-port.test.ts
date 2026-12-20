@@ -519,3 +519,109 @@ describe('a private lap race — #1912', () => {
     }
   });
 });
+
+describe('a room’s draft strength over the rooms routes — #4591', () => {
+  const ROW = {
+    place: 1,
+    displayName: 'Ann',
+    you: false,
+    finishMs: 60_000,
+    wattsPerKilogram: 4.2,
+    flags: [],
+  } as const;
+
+  it('names a race’s strength in the create only when it is not full, and keeps it with the room entered', async () => {
+    for (const [asked, sent] of [
+      [50, 50],
+      [0, 0],
+      [100, undefined],
+      [undefined, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      const answer = await port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        ...(asked === undefined ? {} : { draftStrengthPercent: asked }),
+      });
+      const body = instance.seen[0]?.body as Record<string, unknown>;
+      // An instance before #4591 refuses a body naming the field, so full strength names none.
+      expect('draftStrengthPercent' in body, String(asked)).toBe(sent !== undefined);
+      expect(body.draftStrengthPercent, String(asked)).toBe(sent);
+      expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+        sent ?? 100,
+      );
+    }
+  });
+
+  it('never names a strength for a group ride, where each rider has their own', async () => {
+    const instance = new ScriptedInstance();
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      draftStrengthPercent: 50,
+      route: ROUTE,
+    });
+    expect(answer.kind).toBe('created');
+    expect(instance.seen[0]?.body).not.toHaveProperty('draftStrengthPercent');
+    expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+      undefined,
+    );
+  });
+
+  it('reads a joined room’s strength, and takes one that is not a whole percent from 0 to 100 as not said', async () => {
+    const { gpx, sha256 } = await roomRoute();
+    for (const [said, read] of [
+      [35, 35],
+      [0, 0],
+      [100, 100],
+      [undefined, undefined],
+      [101, undefined],
+      [-1, undefined],
+      [12.5, undefined],
+      ['50', undefined],
+      [null, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      instance.offer('room-xyz', 'race', gpx, sha256);
+      instance.joined = {
+        status: 200,
+        body: {
+          ...(instance.joined.body as object),
+          ...(said === undefined ? {} : { draftStrengthPercent: said }),
+        },
+      };
+      const answer = await port(instance).join('ABCDE-FGHJK-MNPQR');
+      expect(answer.kind, String(said)).toBe('joined');
+      expect(answer.kind === 'joined' ? answer.room.draftStrengthPercent : 'not joined').toBe(read);
+    }
+  });
+
+  it('reads how a race drafted off its result, and says nothing where the instance says nothing', async () => {
+    const instance = new ScriptedInstance();
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: true, draftStrengthPercent: 50 },
+    };
+    expect(await port(instance).results('room-xyz')).toEqual({
+      kind: 'result',
+      rows: [ROW],
+      draft: { drafting: true, strengthPercent: 50 },
+    });
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: false, draftStrengthPercent: 100 },
+    };
+    expect(await port(instance).results('room-xyz')).toMatchObject({
+      draft: { drafting: false, strengthPercent: 100 },
+    });
+    // A build before #4591, and a strength that does not read: the rows, and no draft.
+    for (const extra of [{}, { drafting: true }, { drafting: true, draftStrengthPercent: 250 }]) {
+      instance.results = { status: 200, body: { rows: [ROW], ...extra } };
+      const answer = await port(instance).results('room-xyz');
+      expect(answer).toEqual({ kind: 'result', rows: [ROW] });
+    }
+  });
+});

@@ -272,6 +272,7 @@ describe('the listing — #788, ADR 0028 D-7.1', () => {
     for (const room of rooms) {
       expect(Object.keys(room).sort()).toEqual([
         'climbMetres',
+        'draftStrengthPercent',
         'drafting',
         'kind',
         'lengthMetres',
@@ -347,6 +348,7 @@ describe('joining from the listing — #788', () => {
       kind: 'race',
       ridingPosition: 'hoods',
       drafting: true,
+      draftStrengthPercent: 100,
       loop: false,
       routeSha256: room.routeSha256,
       creator: false,

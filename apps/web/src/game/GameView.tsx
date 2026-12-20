@@ -71,6 +71,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { advanceCrank, cadenceTurns, turningCadence } from './bicycle';
 import { settleGhostOutcome, type GhostOutcome } from './ghost-outcome';
 import { gapAgainst, type ChasedGap, type TrainerLine } from './hud/fields';
+import { DraftStrengthControl } from './hud/DraftStrengthControl';
 import { HudPanel } from './hud/HudPanel';
 import { NO_SCREEN_LOCK, type ScreenLock, type ScreenLockSource } from './hud/wake-lock';
 import { DEFAULT_PACER_INTENSITY, pacerChoice } from './pacer-choice';
@@ -5409,6 +5410,14 @@ function GameScreen({
         roomRecordAskedRef.current = true;
         void trainerPortRef.current?.recordRoomRide?.();
       }
+      // #4591, the owner's ruling of 2026-12-20: the draft strength this
+      // frame is ridden at in a room that drafts, to the recording under the
+      // ride, so the saved ride says the strength ridden and its range.
+      // Nothing here reaches the gradient below or any trainer write.
+      const strengthRidden = room?.draftStrength();
+      if (strengthRidden !== undefined && !held) {
+        trainerPortRef.current?.roomDraftStepped?.(strengthRidden.percent);
+      }
       // #875: the room's voice link, from its welcome, and when it came — a
       // render scheduled whenever it changes (#876), held on the line or not.
       const voiceNow = voiceNoticeAfter(
@@ -8040,6 +8049,21 @@ function GameScreen({
                 target: { riderId, rider: chosen.label },
                 onReport: (seat: number, reason: RoomReportReason) => room.report(seat, reason),
               };
+        })()}
+        // #4591, the owner's ruling of 2026-12-20: the rider's own draft
+        // strength, on a group ride in a room that drafts — and only there:
+        // the session says whether it is the rider's to move.
+        draftStrength={(() => {
+          const room = roomRef.current;
+          const strength = room?.draftStrength();
+          return room === undefined || strength?.adjustable !== true ? undefined : (
+            <DraftStrengthControl
+              percent={strength.percent}
+              onChange={(percent) => {
+                room.setDraftStrength(percent);
+              }}
+            />
+          );
         })()}
         paused={phase === 'paused'}
         // #1244: *Keep the plan*, only while an accepted re-plan waits for

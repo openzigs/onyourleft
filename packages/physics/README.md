@@ -119,6 +119,11 @@ from distance along the route alone. The integrator does not call it, so with `k
 above is untouched and `martin-1998.test.ts` did not change. Only `+ − × ÷`: `draft.test.ts` reads
 the source and fails on any `Math` member or `**`.
 
+Since #4591 (ADR 0038's amendment of 2026-12-20) a draft has a **strength** `s` in `[0, 1]`:
+`draftAtStrength(k, s)` is `1 − s·(1 − k)`, so `s = 0` is no draft and `s = 1` returns `k` itself,
+bit for bit. The caller applies it after the model, as it applies `k`; no number below moved, so
+`PHYSICS_VERSION` did not change.
+
 | Coefficient | Value | Where it comes from |
 |---|---|---|
 | `k_behind`, depth 1, at 0.05 / 0.15 / 0.5 / 1 / 5 m | 0.641 / 0.644 / 0.652 / 0.665 / 0.709 | Blocken, Toparlar, van Druenen & Andrianne 2018, *Aerodynamic drag in cycling team time trials*, J. Wind Eng. Ind. Aerodyn. 182, 128–145, Figs. 9–13, 2-rider rows, rider 2. Read off the figures by ADR 0038's author, 2026-09-29 |

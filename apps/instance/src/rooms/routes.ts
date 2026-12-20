@@ -101,6 +101,8 @@ export const ROOM_ROUTES: readonly Route[] = [
         kind,
         ridingPosition: position,
         drafting: { type: 'boolean' },
+        // #4591: a race's draft strength, 0 to 100; absent is 100. Refused for a group ride.
+        draftStrengthPercent: { type: 'integer' },
         loop: { type: 'boolean' },
         lengthMetres: number,
         grades: { type: 'array', items: { type: 'array', items: number } },
@@ -154,6 +156,7 @@ export const ROOM_ROUTES: readonly Route[] = [
           kind,
           ridingPosition: position,
           drafting: { type: 'boolean' },
+          draftStrengthPercent: { type: 'integer' },
           loop: { type: 'boolean' },
           routeSha256: string,
           creator: { type: 'boolean' },
@@ -191,6 +194,7 @@ export const ROOM_ROUTES: readonly Route[] = [
             kind,
             ridingPosition: position,
             drafting: { type: 'boolean' },
+            draftStrengthPercent: { type: 'integer' },
             loop: { type: 'boolean' },
             startsAt: { type: 'integer' },
             lengthMetres: number,
@@ -225,6 +229,7 @@ export const ROOM_ROUTES: readonly Route[] = [
           kind,
           ridingPosition: position,
           drafting: { type: 'boolean' },
+          draftStrengthPercent: { type: 'integer' },
           loop: { type: 'boolean' },
           routeSha256: string,
           creator: { type: 'boolean' },
@@ -284,6 +289,9 @@ export const ROOM_ROUTES: readonly Route[] = [
             },
           }),
         },
+        // #4591: how the race drafted — whether, and at what strength, 0 to 100.
+        drafting: { type: 'boolean' },
+        draftStrengthPercent: { type: 'integer' },
       }),
     },
     handle: async (context) =>

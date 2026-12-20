@@ -373,6 +373,13 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         `k` from the distances the room holds, before the
                         tick re-simulates; a room's maker may turn it off
                         (migration 0024), and off is `k = 1` for everybody.
+                        ⚠️ **At a strength since #4591** (ADR 0038's
+                        2026-12-20 entry, protocol 7, migration 0068):
+                        `1 − s·(1 − k)`, the room's `s` in a race, set at
+                        creation and fixed; each seat's own in a group
+                        ride, from its `draft-strength` messages, which
+                        are untrusted — a whole percent, the sender's
+                        seat only, rate-limited, refused in a race.
                         ⚠️ **And runs a lap race with items since #1909**
                         (ADR 0060, protocol 3): settings' `lapRace` (laps,
                         items, the room's own seed) runs `@onyourleft/domain`'s

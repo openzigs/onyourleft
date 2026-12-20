@@ -522,6 +522,18 @@ export interface GameTrainerPort {
    */
   rodeRoute?(id: string): void;
   /**
+   * This frame was ridden in a room that drafts, at this draft strength —
+   * #4591, the owner's ruling of 2026-12-20: whole percent, the room's own in
+   * a race and the rider's in a group ride (`net/room-session.ts`
+   * §`draftStrength`). Told on every frame of a started ride in such a room,
+   * so the saved ride says the strength ridden, and its range if it changed
+   * (the ride controller's `noteRoomDraftStrength`). ⚠️ Not about the
+   * trainer, which no strength reaches: on this port for
+   * {@link gameRideEnded}'s reason. Optional, as {@link rodeRoute} is;
+   * `gameTrainerPortOver` always supplies it.
+   */
+  roomDraftStepped?(percent: number): void;
+  /**
    * Whether the recording under this ride is PAUSED by the rider — #1360's
    * review (N1): the game says so while it rides in a room, and resumes
    * nothing (#516). `false` with nothing recording. Read through
@@ -817,6 +829,8 @@ interface GameTrainerSource {
   noteGroupRide?(fact: GroupRideFact): void;
   /** #4351. @see GameTrainerPort.rodeRoute. Optional for a source with no recording. */
   noteRoute?(route: RouteId): void;
+  /** #4591. @see GameTrainerPort.roomDraftStepped. Optional for a source with no recording. */
+  noteRoomDraftStrength?(percent: number): void;
   /**
    * #2656. @see GameTrainerPort.pauseRecording, GameTrainerPort.resumeRecording.
    * Optional for {@link recordForRoom}'s reason; the ride controller has both.
@@ -1009,6 +1023,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     },
     rodeRoute: (id) => {
       controller?.noteRoute?.(ridableRouteId(id));
+    },
+    roomDraftStepped: (percent) => {
+      controller?.noteRoomDraftStrength?.(percent);
     },
     lapRaceEnded: (race) => {
       controller?.noteLapRace?.(race);

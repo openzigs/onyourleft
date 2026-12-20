@@ -85,6 +85,14 @@ export interface EnteredRoom {
    * rider before the start.
    */
   readonly drafting: boolean;
+  /**
+   * The room's draft strength, in whole percent — #4591, the owner's ruling
+   * of 2026-12-20: a race's maker's choice, fixed for the room, and said to
+   * every rider before the start. In a group ride each rider moves their own
+   * while riding. Absent where the instance does not say one (a build before
+   * #4591), which is full strength.
+   */
+  readonly draftStrengthPercent?: number | undefined;
   /** The code, for the rider who made the room to share. Absent for one who joined, and for a public room. */
   readonly code?: string | undefined;
   /**
@@ -182,6 +190,8 @@ export interface ListedRoom {
   readonly kind: 'group' | 'race';
   readonly ridingPosition: RoomRidingPosition;
   readonly drafting: boolean;
+  /** @see EnteredRoom.draftStrengthPercent */
+  readonly draftStrengthPercent?: number | undefined;
   readonly loop: boolean;
   /** Unix seconds. */
   readonly startsAt: number;
@@ -212,7 +222,16 @@ export interface RaceResultRow {
 }
 
 export type RaceResultAnswer =
-  | { readonly kind: 'result'; readonly rows: readonly RaceResultRow[] }
+  | {
+      readonly kind: 'result';
+      readonly rows: readonly RaceResultRow[];
+      /**
+       * How the race drafted — #4591: whether the room drafted, and the
+       * strength every rider was ridden at. Absent where the instance does
+       * not say (a build before #4591).
+       */
+      readonly draft?: RaceDraft | undefined;
+    }
   /**
    * The room is over and its race was never decided — a restart interrupted
    * it (#948 N-d): there is no result, and asking again will not make one.
@@ -220,6 +239,20 @@ export type RaceResultAnswer =
   | { readonly kind: 'no-result' }
   | { readonly kind: 'refused'; readonly reason: RoomsRefusal }
   | { readonly kind: 'unreachable' };
+
+/** How a race drafted, as its result says it (#4591). */
+export interface RaceDraft {
+  readonly drafting: boolean;
+  /** Whole percent, 0 to 100. */
+  readonly strengthPercent: number;
+}
+
+/** A draft strength as an instance may say it: a whole percent from 0 to 100, or nothing. */
+function draftStrengthOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100
+    ? value
+    : undefined;
+}
 
 /**
  * What became of a block made from a race's result — #1516: `blocked` (204),
@@ -253,6 +286,12 @@ export interface RoomsPort {
     readonly ridingPosition: RoomRidingPosition;
     /** On unless the rider making the room turns it off (#787). */
     readonly drafting: boolean;
+    /**
+     * A race's draft strength, in whole percent, 0 to 100 (#4591). Absent or
+     * 100 is full strength, and is not sent: an instance before #4591 refuses
+     * a body naming it. Never sent for a group ride.
+     */
+    readonly draftStrengthPercent?: number | undefined;
     readonly route: RoomRouteSource;
     /** #788: list it as a PUBLIC room starting then, in Unix seconds. Absent: a private room, by its code. */
     readonly startsAt?: number | undefined;
@@ -342,6 +381,8 @@ function isListedRoom(value: unknown): value is ListedRoom {
     (room.kind === 'group' || room.kind === 'race') &&
     POSITIONS.includes(room.ridingPosition as RoomRidingPosition) &&
     typeof room.drafting === 'boolean' &&
+    (room.draftStrengthPercent === undefined ||
+      draftStrengthOf(room.draftStrengthPercent) !== undefined) &&
     typeof room.loop === 'boolean' &&
     finite(room.startsAt) &&
     finite(room.lengthMetres) &&
@@ -436,6 +477,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
         kind?: unknown;
         ridingPosition?: unknown;
         drafting?: unknown;
+        draftStrengthPercent?: unknown;
         loop?: unknown;
         routeSha256?: unknown;
         creator?: unknown;
@@ -470,6 +512,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
           kind: room.kind,
           ridingPosition: room.ridingPosition as RoomRidingPosition,
           drafting: room.drafting,
+          draftStrengthPercent: draftStrengthOf(room.draftStrengthPercent),
           madeIt: room.creator === true,
           profile,
           // The route's bytes were just checked against this digest (`routeOf`).
@@ -493,6 +536,9 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
         zones.length === 0 ? undefined : await options.trimKey(),
       );
       if (shared.kind === 'refused') return shared;
+      // #4591: a race's strength, named only when it is not full.
+      const asked = draftStrengthOf(request.draftStrengthPercent);
+      const strength = request.kind === 'race' && asked !== 100 ? asked : undefined;
       try {
         const session = await held();
         if ('refused' in session) return { kind: 'refused', reason: session.refused };
@@ -502,6 +548,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
             kind: request.kind,
             ridingPosition: request.ridingPosition,
             drafting: request.drafting,
+            ...(strength === undefined ? {} : { draftStrengthPercent: strength }),
             loop: shared.loop,
             lengthMetres: shared.course.lengthMetres,
             grades: shared.course.grades,
@@ -533,6 +580,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
             kind: request.kind,
             ridingPosition: request.ridingPosition,
             drafting: request.drafting,
+            draftStrengthPercent: request.kind === 'race' ? (strength ?? 100) : undefined,
             madeIt: true,
             ...(request.startsAt === undefined
               ? { code: made.code as string }
@@ -612,7 +660,15 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
         if (!Array.isArray(rows) || !rows.every(isRow)) {
           return { kind: 'refused', reason: 'instance-refused' };
         }
-        return { kind: 'result', rows };
+        const said = answer.body as { drafting?: unknown; draftStrengthPercent?: unknown };
+        const strengthPercent = draftStrengthOf(said.draftStrengthPercent);
+        return {
+          kind: 'result',
+          rows,
+          ...(typeof said.drafting !== 'boolean' || strengthPercent === undefined
+            ? {}
+            : { draft: { drafting: said.drafting, strengthPercent } }),
+        };
       } catch {
         return { kind: 'unreachable' };
       }

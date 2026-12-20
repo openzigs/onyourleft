@@ -93,13 +93,27 @@
  * `ackSequence` past it says the room had the input before that tick.
  * A rejoin forgets the lap slots, as it forgets the standings: what the game
  * shows after one is the room's own word again, from its next frame.
+ *
+ * ## A draft strength — #4591, ADR 0038's amendment of 2026-12-20
+ *
+ * A welcome's `roomConfig.draftStrengthPercent` is the room's strength. In a
+ * race it is what every rider is ridden at, and this client only predicts
+ * with it. In a group ride that drafts the rider may move their own
+ * ({@link RoomSession.setDraftStrength}): the prediction uses it at once, and
+ * the room is told with the next report (a `draft-strength`) — so at most
+ * one a report interval, two a second, however fast a control is dragged, and
+ * always the value the control came to rest on. A rejoin says it again with
+ * its first report: the wish is the rider's, and a seat given up meanwhile
+ * starts at the room's. A room that says no strength (an instance before
+ * version 7) is sent none.
  */
 
-import { fieldDraftFactors } from '@onyourleft/physics';
+import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
 import {
   ACCEPTED_PROTOCOL_VERSIONS,
   decodeRoomMessage,
   encodeMessage,
+  MAXIMUM_DRAFT_STRENGTH_PERCENT,
   PROTOCOL_VERSION,
   type ClientMessage,
   type Finish,
@@ -346,6 +360,17 @@ export interface RoomLapFrame {
   readonly events: readonly ItemEvent[];
 }
 
+/**
+ * The draft strength this rider is ridden at, as far as this client knows
+ * (#4591). `adjustable` in a group ride that drafts, where the rider may move
+ * it; never in a race, whose strength is the room's and fixed.
+ */
+export interface RoomDraftStrength {
+  /** Whole percent, 0 to 100. */
+  readonly percent: number;
+  readonly adjustable: boolean;
+}
+
 /** A lap race as the room has said it (#1911): its settings, and its newest frame. */
 export interface RoomLapRace {
   readonly config: LapRaceConfig;
@@ -490,6 +515,10 @@ export class RoomSession {
   #lostAtWall: number | undefined;
   #silenceCheck: unknown;
   #returnCheck: unknown;
+  /** The strength the rider asked for in a group ride (#4591); `undefined` until they do. */
+  #draftStrength: number | undefined;
+  /** The strength last said on the current link; `undefined` on a new one. */
+  #draftStrengthSaid: number | undefined;
 
   constructor(options: RoomSessionOptions) {
     this.#options = options;
@@ -575,7 +604,39 @@ export class RoomSession {
     const riders = this.#snapshots?.newestRiders() ?? [];
     const index = riders.findIndex((rider) => rider.riderId === own);
     if (index === -1) return 1;
-    return fieldDraftFactors(riders.map((rider) => rider.distanceMetres))[index] as number;
+    const k = fieldDraftFactors(riders.map((rider) => rider.distanceMetres))[index] as number;
+    // #4591: at the strength the room rides this rider at — the same integer
+    // over 100, through the same function, as `apps/instance` §`draft`.
+    return draftAtStrength(k, (this.draftStrength()?.percent ?? 100) / 100);
+  }
+
+  /**
+   * The draft strength this rider is ridden at — #4591: the room's in a race,
+   * and in a group ride the rider's own once they have moved it, the room's
+   * until then. `undefined` while not joined, in a room with drafting off,
+   * and in a room that says no strength (an instance before version 7).
+   */
+  draftStrength(): RoomDraftStrength | undefined {
+    const status = this.#status;
+    if (status.kind !== 'joined' || status.config.drafting !== 'on') return undefined;
+    const rooms = status.config.draftStrengthPercent;
+    if (rooms === undefined) return undefined;
+    return status.config.kind === 'ride'
+      ? { percent: this.#draftStrength ?? rooms, adjustable: true }
+      : { percent: rooms, adjustable: false };
+  }
+
+  /**
+   * The rider moved their draft strength — #4591. Kept only where
+   * {@link draftStrength} is `adjustable`; a value that is not a whole percent
+   * from 0 to 100 changes nothing. The room is told with the next report.
+   */
+  setDraftStrength(percent: number): void {
+    if (this.draftStrength()?.adjustable !== true) return;
+    if (!Number.isInteger(percent) || percent < 0 || percent > MAXIMUM_DRAFT_STRENGTH_PERCENT) {
+      return;
+    }
+    this.#draftStrength = percent;
   }
 
   /**
@@ -772,6 +833,8 @@ export class RoomSession {
               lapRace === undefined
                 ? undefined
                 : { config: lapRace, frameIntervalMs: message.roomConfig.frameIntervalMs };
+            // #4591: a new link, and perhaps a new seat: the rider's strength is said again.
+            this.#draftStrengthSaid = undefined;
             this.#startReporting(message.roomConfig.reportIntervalMs);
             this.#setStatus({
               kind: 'joined',
@@ -1015,7 +1078,26 @@ export class RoomSession {
     this.#reporter = undefined;
   }
 
+  /**
+   * The rider's draft strength, said to the room when it is not what this link
+   * last said (#4591): before the report, on the report's own timer.
+   */
+  #sayDraftStrength(): void {
+    const wanted = this.#draftStrength;
+    if (wanted === undefined || wanted === this.#draftStrengthSaid) return;
+    if (this.draftStrength()?.adjustable !== true) return;
+    this.#sequence += 1;
+    const said = this.#send({
+      type: 'draft-strength',
+      sequence: this.#sequence,
+      atMs: Math.max(0, Math.round(this.#options.now())),
+      percent: wanted,
+    });
+    if (said) this.#draftStrengthSaid = wanted;
+  }
+
   #report(): void {
+    this.#sayDraftStrength();
     const sample = this.#options.sample();
     const power = sample.powerWatts;
     const cadence = sample.cadenceRpm;

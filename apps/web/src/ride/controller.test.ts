@@ -12679,6 +12679,47 @@ describe('#1042 — the saved ride the result card states, and the game’s outc
     rig.controller.dispose();
   });
 
+  it('saves the draft strength a ride in a room was ridden at, and its range, read back from the store — #4591', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const game = gameTrainerPortOver(rig.controller);
+    if (game.roomDraftStepped === undefined) throw new Error('the game port carries none');
+    await rig.controller.pair('trainer');
+    // A strength told before the recording began is not the saved ride's.
+    game.roomDraftStepped(20);
+    await rig.controller.start();
+    await ride(rig, 2);
+    game.roomDraftStepped(100);
+    await ride(rig, 1);
+    game.roomDraftStepped(45);
+    game.roomDraftStepped(70);
+    // Nor is one told while the recording is paused.
+    await rig.controller.pause();
+    game.roomDraftStepped(5);
+    await rig.controller.resume();
+    await ride(rig, 1);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const saved = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(saved).toBeDefined();
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, saved!));
+    expect(read?.rideFacts?.draftStrength).toStrictEqual({
+      minimumPercent: 45,
+      maximumPercent: 100,
+    });
+
+    // The next ride was in no room, and must not inherit it.
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    const next = rig.controller.getSnapshot().savedRide?.activityId;
+    expect(next).not.toBe(saved);
+    const after = await harness.read(async (store) => store.getActivity(ATHLETE_A, next!));
+    expect(after?.rideFacts?.draftStrength).toBeUndefined();
+    rig.controller.dispose();
+  });
+
   it('saves the group ride with the ride, and that it was drafted, read back from the store — #3303, ADR 0101', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');
