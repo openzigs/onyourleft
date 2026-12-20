@@ -595,7 +595,12 @@ export function createRooms(options: RoomsOptions): Rooms {
     const made = await store.getPrivateRoom(roomId);
     if (room === undefined || made === undefined || made.closedAt !== null) return false;
     const closed = await onRoute(room.routeSha256, async () => {
-      if ((await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0) {
+      // #4590: a room on a built-in course has no file, and its digest is its
+      // creator's word: it never reaches the blob store, to read or to delete.
+      if (
+        made.builtInCourse === null &&
+        (await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0
+      ) {
         await routes.delete(room.routeSha256);
       }
       return store.closePrivateRoom(roomId, seconds());
@@ -784,7 +789,11 @@ export function createRooms(options: RoomsOptions): Rooms {
           });
           if (written === 'rate-limited' || written === 'day-limit') {
             // Nothing was written: the route goes unless another open room rides it.
-            if ((await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0) {
+            // A room on a built-in course put no file, so it deletes none (#4590).
+            if (
+              bytes !== undefined &&
+              (await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0
+            ) {
               await routes.delete(routeSha256);
             }
             return refuse(written === 'day-limit' ? 'room_limit_reached' : 'rate_limited');
@@ -1006,7 +1015,11 @@ export function createRooms(options: RoomsOptions): Rooms {
       const made = await store.getPrivateRoom(roomId);
       if (room === undefined || made === undefined || made.closedAt !== null) return false;
       const closed = await onRoute(room.routeSha256, async () => {
-        if ((await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0) {
+        // #4590: as in `over`, a room on a built-in course deletes no file.
+        if (
+          made.builtInCourse === null &&
+          (await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0
+        ) {
           await routes.delete(room.routeSha256);
         }
         return record((inside) => inside.closePrivateRoom(roomId, seconds()));

@@ -651,8 +651,9 @@ export interface CircuitsOffer {
 /**
  * One card of the app's built-in preset routes on famous US roads — #4335,
  * [ADR 0112](../../../../docs/adr/0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md):
- * a whole route, or one of its trainer segments (D-3.2), ridden alone like
- * one of the rider's own routes (D-8.1) and never a room's course.
+ * a whole route, or one of its trainer segments (D-3.2), ridden alone here
+ * like one of the rider's own routes. A room may be made on one from the room
+ * panel, by its id (#4590, ADR 0115, which supersedes D-8.1's room clause).
  */
 export interface PresetCard {
   /** Its id in the `preset:` namespace (`@onyourleft/store` §`presetRouteId`). */
@@ -1100,8 +1101,9 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // #4335, ADR 0112 D-8: a preset is ridden alone, as the rider's own route
   // is, with the pacer, the ghost's switch, the wind and, on a loop, the race;
   // but it is not the rider's route, so no other rider's ghost, no preview,
-  // no Delivery round and no group (a group's road is the rider's own, and a
-  // preset is never a room's course).
+  // no Delivery round and no group here (this chooser's group rides the
+  // rider's own road; a room on a preset is made from the room panel, #4590,
+  // ADR 0115).
   const onPreset = presetRoutes.includes(chosen);
   // #2990: the open-world card is ridden alone (`GameView` §`start`, #2982):
   // no ghost, pacer, round or race is offered on it, and nor is a preview,

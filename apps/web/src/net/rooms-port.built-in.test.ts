@@ -179,7 +179,7 @@ describe('making a room on a built-in course — #4590, ADR 0115 D-3', () => {
       status: 400,
       body: {
         error: {
-          code: 'invalid_request',
+          code: 'validation_failed',
           message: 'Invalid.',
           fields: [{ field: 'course', problem: 'is not part of a room' }],
         },
@@ -190,10 +190,28 @@ describe('making a room on a built-in course — #4590, ADR 0115 D-3', () => {
       kind: 'refused',
       reason: 'instance-without-built-in-courses',
     });
+    // Whichever of the two fields it met first, and wherever the answer names
+    // it: this does not rest on the order the body was written in.
+    for (const fields of [
+      [{ field: 'routeSha256', problem: 'is not part of a room' }],
+      [
+        { field: 'grades', problem: 'x' },
+        { field: 'course', problem: 'is not part of a room' },
+      ],
+    ]) {
+      instance.created = {
+        status: 400,
+        body: { error: { code: 'validation_failed', message: 'Invalid.', fields } },
+      };
+      expect(await made(port, CIRCUIT.id, CIRCUIT.profile)).toStrictEqual({
+        kind: 'refused',
+        reason: 'instance-without-built-in-courses',
+      });
+    }
     // Any other field it names is an ordinary refusal.
     instance.created = {
       status: 400,
-      body: { error: { code: 'invalid_request', fields: [{ field: 'grades', problem: 'x' }] } },
+      body: { error: { code: 'validation_failed', fields: [{ field: 'grades', problem: 'x' }] } },
     };
     expect(await made(port, CIRCUIT.id, CIRCUIT.profile)).toStrictEqual({
       kind: 'refused',

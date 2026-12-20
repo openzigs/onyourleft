@@ -15,6 +15,8 @@ import {
   testDevice,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
+import type { BlobStore } from '../blob/blob-store.ts';
+import type { SqlStore } from '../store/sql-store.ts';
 import { madeRoom, riderIn, ROOM_GPX, roomBody } from './rooms-testing.ts';
 
 let world: IdentityInstance | undefined;
@@ -263,5 +265,64 @@ describe('a room on a built-in course is over like any other — #4590', () => {
     await w.freshRead(async (store) => {
       expect((await store.getPrivateRoom(room.roomId))?.closedAt).not.toBeNull();
     });
+  });
+});
+
+describe('a room that names a course never reaches the route store — #4590', () => {
+  /** A world whose room-route store records every digest it is asked to delete. */
+  async function watched(config?: { riderLimits: { roomsPerDay: number } }) {
+    const deleted: string[] = [];
+    let store: SqlStore | undefined;
+    world = await startIdentityInstance({
+      ...(config === undefined ? {} : { config }),
+      storeSeenBy: (seen) => {
+        store = seen;
+        return seen;
+      },
+      roomRoutesSeenBy: (routes): BlobStore => ({
+        put: (bytes, expected) => routes.put(bytes, expected),
+        get: (sha256) => routes.get(sha256),
+        has: (sha256) => routes.has(sha256),
+        delete: (sha256) => {
+          deleted.push(sha256);
+          return routes.delete(sha256);
+        },
+      }),
+    });
+    return { w: world, deleted, store: () => store as SqlStore };
+  }
+
+  async function builtInRoom(w: IdentityInstance): Promise<string> {
+    const anna = await rider(w);
+    const made = await w.call('POST', '/v1/rooms', { token: anna.token, body: builtInBody() });
+    expect(made.status).toBe(200);
+    return (made.body as { roomId: string }).roomId;
+  }
+
+  it('asks for no delete when it is over, where a room on a route asks for its own', async () => {
+    const { w, deleted } = await watched();
+    await w.rooms.roomLetGo(await builtInRoom(w), 'finished');
+    expect(deleted).toEqual([]);
+    // The control: the same end of a room on a route does delete, so the list is read.
+    const hers = await madeRoom(w, (await rider(w)).token);
+    await w.rooms.roomLetGo(hers.roomId, 'finished');
+    expect(deleted).toEqual([hers.routeSha256]);
+  });
+
+  it('asks for no delete when the owner ends it', async () => {
+    const { w, deleted, store } = await watched();
+    const roomId = await builtInRoom(w);
+    expect(await w.rooms.end(roomId, (close) => close(store()))).toBe(true);
+    expect((await w.freshRead((read) => read.getPrivateRoom(roomId)))?.closedAt).not.toBeNull();
+    expect(deleted).toEqual([]);
+  });
+
+  it('asks for no delete when the room is refused past the rider’s rooms a day', async () => {
+    const { w, deleted } = await watched({ riderLimits: { roomsPerDay: 1 } });
+    const anna = await rider(w);
+    await madeRoom(w, anna.token);
+    const refused = await w.call('POST', '/v1/rooms', { token: anna.token, body: builtInBody() });
+    expect(refused.status).toBe(409);
+    expect(deleted).toEqual([]);
   });
 });

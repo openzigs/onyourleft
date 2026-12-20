@@ -3439,7 +3439,7 @@ function GameScreen({
    * the address names a `level:` route (the Delivery picker's link). Its
    * route is a card in the chooser and its corridor is its own file's
    * (`levels.ts` §`levelCorridor`, D-2.4): no archive, no store. Never in
-   * {@link routes}, so it is never a room's course (D-8.1).
+   * {@link routes}, and no level is offered as a room's course (ADR 0115 D-6).
    */
   const [level, setLevel] = useState<
     | { readonly file: LevelFile; readonly route: RidableRoute; readonly corridor: WorldCorridor }

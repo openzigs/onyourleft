@@ -350,10 +350,15 @@ export interface RoomsPortOptions {
   readonly send?: InstanceSend | undefined;
 }
 
+/** The two fields of a new room that only an instance with ADR 0115 reads. */
+const BUILT_IN_ROOM_FIELDS: readonly unknown[] = ['course', 'routeSha256'];
+
 /**
- * Whether an instance refused a new room for the field that names a built-in
+ * Whether an instance refused a new room for a field that names a built-in
  * course (#4590): an instance from before ADR 0115 refuses a body carrying any
- * field it does not read, naming the first (`apps/instance` §`rooms.ts`).
+ * field it does not read, naming the first it meets (`apps/instance`
+ * §`rooms.ts`). Either of the two fields, wherever the answer names it, so
+ * this does not rest on the order `create` writes its body in.
  */
 function refusedTheCourseField(answer: {
   readonly status: number;
@@ -363,7 +368,9 @@ function refusedTheCourseField(answer: {
   return (
     answer.status === 400 &&
     Array.isArray(fields) &&
-    (fields[0] as { field?: unknown } | undefined)?.field === 'course'
+    fields.some((each) =>
+      BUILT_IN_ROOM_FIELDS.includes((each as { field?: unknown } | null)?.field),
+    )
   );
 }
 

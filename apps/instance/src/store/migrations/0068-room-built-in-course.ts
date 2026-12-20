@@ -17,10 +17,15 @@
  *
  * Numbered 0068, after 0067 (#4318, the size of each synced ride's file).
  *
- * `down` drops the column. A room that named a built-in course is then a room
- * with no route to hand out: its members are answered `not_found` for the
- * route, as for a room whose file is gone, and it ends within its day like
- * any other. Nothing of a rider's is lost: a room's course is not a record.
+ * `down` drops the column, and ENDS every open room that named a built-in
+ * course first. Without the column such a room reads as a room on a route,
+ * and the release before this one would read the blob store by its digest and
+ * count it among the rooms a route's file is kept for. That digest is its
+ * creator's word, and may be another room's: left open, the room would be
+ * answered that room's route, and would keep its file. Ended (closed at the
+ * second it was made, the one time a migration can know), it is answered
+ * `not_found` like any room that is over. Nothing of a rider's is lost: a
+ * room's course is not a record.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -35,5 +40,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  await sql`update private_room set closed_at = created_at where built_in_course is not null and closed_at is null`.execute(
+    db,
+  );
   await db.schema.alterTable('private_room').dropColumn('built_in_course').execute();
 }

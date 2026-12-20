@@ -1100,6 +1100,51 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('ends every open room that names a built-in course when 0068 is undone, so a rolled-back instance reads no route by a digest that was its creator’s word (#4590)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    await withKysely(path, async (db) => {
+      while ((await appliedMigrations(db)).at(-1) !== '0068-room-built-in-course') {
+        await migrateDownOne(db);
+      }
+    });
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      for (const [id, code, closedAt, course] of [
+        ['named', 'd', 'NULL', `'circuit:fixture'`],
+        ['named-over', 'e', '40', `'preset:fixture'`],
+        ['route', 'f', 'NULL', 'NULL'],
+      ] as const) {
+        database.exec(
+          `INSERT INTO room (id, kind, visibility, route_sha256, physics_version) VALUES ('${id}', 'race', 'private', '${'b'.repeat(64)}', 1)`,
+        );
+        database.exec(
+          `INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at, built_in_course) VALUES ('${id}', '${code.repeat(64)}', 0, 30, ${closedAt}, ${course})`,
+        );
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const read = openDatabase(path);
+    try {
+      expect(
+        read
+          .prepare(
+            `SELECT room_id, closed_at FROM private_room WHERE room_id != 'room' ORDER BY room_id`,
+          )
+          .all(),
+      ).toEqual([
+        { room_id: 'named', closed_at: 30 },
+        { room_id: 'named-over', closed_at: 40 },
+        { room_id: 'route', closed_at: null },
+      ]);
+    } finally {
+      read.close();
+    }
+  });
+
   it('refuses to undo 0039 while the leaderboard integrity log holds an entry, and changes nothing (#69)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
