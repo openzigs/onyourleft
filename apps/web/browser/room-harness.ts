@@ -252,6 +252,7 @@ function roomsPort() {
     storage: localStorage,
     zones: () => Promise.resolve([]),
     trimKey: testTrimKey,
+    builtInCourse: () => Promise.resolve(undefined),
   });
 }
 
@@ -269,6 +270,7 @@ window.__oylRoom = {
       storage: localStorage,
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
     }).create({ kind: 'group', ridingPosition: 'hoods', drafting: true, route: ownRoute() });
     if (answer.kind !== 'created') {
       return {
@@ -286,6 +288,7 @@ window.__oylRoom = {
       storage: localStorage,
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       ...(tamper ? { send: tampering } : {}),
     }).join(code);
     if (answer.kind !== 'joined') {
@@ -387,6 +390,7 @@ window.__oylRoom = {
       storage: localStorage,
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
     }).start(joinedRoomId);
     return answer.kind === 'refused' ? `refused: ${answer.reason}` : answer.kind;
   },

@@ -12,11 +12,19 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0115 is [ADR 0115](../adr/0115-every-built-in-course-may-be-a-rooms-course.md)**, taken by
+  [#4590](https://github.com/openzigs/onyourleft/issues/4590) on 2026-12-20 for every built-in
+  course being allowed as a room's course, named to the instance by its id and never sent, on the
+  owner's ruling of that day. **Proposed**: its D-1 is the ruling, and its D-9 puts three questions
+  to the owner. It supersedes in part ADR 0060 D-11.3, ADR 0064 D-8.1, ADR 0065 D-8.1, ADR 0112
+  D-8.1 and ADR 0028 D-7.1, each for its room clause only, and a statement of fact in ADR 0104 D-7
+  row 4; each gained one dated `## Amendments` pointer. 0111 is still claimed by the open pull
+  request #4323. The next free number is **0116**.
   ⚠️ **0114 is [ADR 0114](../adr/0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**,
   taken by [#2971](https://github.com/openzigs/onyourleft/issues/2971) on 2026-12-17 for driving
   traffic in a Delivery round as scenery the rider is drawn clear of, and a slow car ahead as a
   scored hazard, superseding ADR 0065 D-10.2 in part. **Accepted** by the owner the same day; ADR
-  0065 gained its dated `## Amendments` pointer. The next free number is **0115**.
+  0065 gained its dated `## Amendments` pointer. The next free number was then **0115**.
   ⚠️ **0113 is [ADR 0113](../adr/0113-the-animals-in-the-fields-may-stand-on-open-rural-ground-no-land-use-maps.md)**,
   taken by [#4366](https://github.com/openzigs/onyourleft/issues/4366) on 2026-12-14 for the animals
   in the fields standing on open rural ground no land use maps, and on mapped farmland, superseding

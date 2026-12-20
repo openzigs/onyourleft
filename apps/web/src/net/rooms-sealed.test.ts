@@ -164,6 +164,7 @@ async function rider(w: IdentityInstance, send: InstanceSend, name: string) {
       send,
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
     });
   return { storage, dependencies, port, rooms };
 }

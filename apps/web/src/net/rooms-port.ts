@@ -27,6 +27,12 @@
  *   anywhere inside one of the rider's privacy zones is refused
  *   (`rooms/share.ts`) BEFORE any request is made: `rooms-port.test.ts`
  *   counts the requests.
+ * - **Making a room on a BUILT-IN course** (#4590, ADR 0115) sends the
+ *   course's id, the SHA-256 this device computed for the road it rides, and
+ *   the same length and grade steps — and NO route: every rider's app holds
+ *   the course already. Joining one fetches no route either: the instance
+ *   answers the id, and the course is read from this device's own bundle
+ *   and ridden only if its digest is the room's.
  * - **Making a PUBLIC room** (#788) sends the same, and the start the rider
  *   chose; the route goes through the same privacy-zone refusal first.
  * - **Joining** sends the code the rider typed, in a POST body — never in a
@@ -44,6 +50,7 @@
  */
 
 import type { RouteProfile, SigningKey } from '@onyourleft/domain';
+import { isBuiltInCourseId } from '@onyourleft/protocol';
 import type { PrivacyZoneRecord } from '@onyourleft/store';
 
 import {
@@ -63,9 +70,11 @@ import {
   type InstanceSend,
 } from '../instance/instance-transport';
 import {
+  builtInRoomRoute,
   roomRouteFrom,
   routeDigest,
   sharedRoomRoute,
+  type RoomCourse,
   type RoomRouteRefusal,
   type RoomRouteSource,
 } from '../rooms/share';
@@ -112,6 +121,13 @@ export interface EnteredRoom {
    * must name when this device joins it (`net/room-session.ts`).
    */
   readonly routeSha256: string;
+  /**
+   * #4590, ADR 0115: the id of the built-in course the room names, when it is
+   * on one — {@link profile} was then read from this device's own bundle, and
+   * a ride on it owes the map data's credit in every world (D-5). Absent for
+   * a room on a rider's own route.
+   */
+  readonly builtInCourse?: string | undefined;
 }
 
 /** A lap race's settings, as a room is made with them and a joiner is told them (#1912). */
@@ -156,7 +172,24 @@ export type RoomsRefusal =
    * device cannot seal to its instance now — no card, a copy a website
    * served, or keys refused. Nothing was sent about the room.
    */
-  | 'cannot-seal';
+  | 'cannot-seal'
+  /**
+   * #4590, ADR 0115 D-5: the room names a built-in course this app's bundle
+   * does not hold — an older app than the room's maker's, or an id that is
+   * not one. Nothing is ridden.
+   */
+  | 'course-not-in-this-app'
+  /**
+   * #4590, ADR 0115 D-5: this app holds the course the room names, but not
+   * the version the room was made on: its digest is not the room's. Riding it
+   * would be riding a road the room does not simulate, so nothing is ridden.
+   */
+  | 'course-differs'
+  /**
+   * #4590, ADR 0115 D-5: the instance is older than built-in courses in
+   * rooms, and refused the field that names one. No room was made.
+   */
+  | 'instance-without-built-in-courses';
 
 export type CreateRoomAnswer =
   | { readonly kind: 'created'; readonly room: EnteredRoom }
@@ -247,7 +280,12 @@ function isLapRaceSettings(value: unknown): value is RoomLapRaceSettings {
 
 /** What the game may ask about rooms. */
 export interface RoomsPort {
-  /** Make a room on one of the rider's own routes. */
+  /**
+   * Make a room on one of the rider's own routes — or, since #4590 (ADR
+   * 0115), on a built-in course: a `route` whose id is a built-in course's
+   * (`@onyourleft/protocol` §`isBuiltInCourseId`) is named to the instance by
+   * that id, read from this device's bundle, and never sent.
+   */
   create(request: {
     readonly kind: 'group' | 'race';
     readonly ridingPosition: RoomRidingPosition;
@@ -301,8 +339,32 @@ export interface RoomsPortOptions {
    * asked for only when the rider has a zone.
    */
   readonly trimKey: () => Promise<CryptoKey>;
+  /**
+   * #4590, ADR 0115: the road of a built-in course, by its id, from this
+   * device's own bundle (`rooms/built-in-course.ts` §`loadBuiltInCourse`) —
+   * `undefined` for an id this app does not have. Required, so a build that
+   * stopped supplying it does not typecheck.
+   */
+  readonly builtInCourse: (id: string) => Promise<RouteProfile | undefined>;
   /** Injected so a test needs no network. */
   readonly send?: InstanceSend | undefined;
+}
+
+/**
+ * Whether an instance refused a new room for the field that names a built-in
+ * course (#4590): an instance from before ADR 0115 refuses a body carrying any
+ * field it does not read, naming the first (`apps/instance` §`rooms.ts`).
+ */
+function refusedTheCourseField(answer: {
+  readonly status: number;
+  readonly body: unknown;
+}): boolean {
+  const fields = (answer.body as { error?: { fields?: unknown } } | null)?.error?.fields;
+  return (
+    answer.status === 400 &&
+    Array.isArray(fields) &&
+    (fields[0] as { field?: unknown } | undefined)?.field === 'course'
+  );
 }
 
 /** What an answer says, when it says "never". 429 is a refusal here: a limit on tries. */
@@ -395,12 +457,22 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
     return { refused: session.why === 'signed-out' ? 'not-signed-in' : 'cannot-seal' };
   }
 
-  /** A room's route, fetched and checked against the room's own `routeRef`. */
+  /**
+   * A room's route, checked against the room's own `routeRef`: fetched, for a
+   * room on a rider's route — or, for a room that names a built-in course
+   * (#4590, ADR 0115 D-4), read from this device's bundle by the id the
+   * instance answers. Either way the road is ridden only if its digest is the
+   * room's.
+   */
   async function routeOf(
     roomId: string,
     routeSha256: string,
     loop: boolean,
-  ): Promise<RouteProfile | RoomsRefusal | 'unreachable'> {
+  ): Promise<
+    | { readonly profile: RouteProfile; readonly builtInCourse?: string }
+    | RoomsRefusal
+    | 'unreachable'
+  > {
     const session = await held();
     if ('refused' in session) return session.refused;
     const answer = await session.sealedOrKeyless.call('GET', roomPath(roomId, 'route'), {
@@ -408,9 +480,23 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
       maximumAnswerBytes: MAXIMUM_ROOM_ROUTE_ANSWER_BYTES,
     });
     if (answer.status !== 200) return refusalOf(answer) ?? 'unreachable';
-    const gpx = (answer.body as { gpx?: unknown } | null)?.gpx;
+    const { gpx, course } = (answer.body ?? {}) as { gpx?: unknown; course?: unknown };
+    if (course !== undefined) {
+      // A room carries a route or names a course, never both: an answer with
+      // both is not one this app made, and is not ridden.
+      if (gpx !== undefined) return 'not-the-rooms-route';
+      // The instance's word is untrusted too: anything that is not an id is
+      // not looked up, and is a course this app does not have.
+      if (!isBuiltInCourseId(course)) return 'course-not-in-this-app';
+      const bundled = await options.builtInCourse(course);
+      const built = bundled === undefined ? undefined : await builtInRoomRoute(bundled);
+      if (built === undefined) return 'course-not-in-this-app';
+      if (built.routeSha256 !== routeSha256 || built.loop !== loop) return 'course-differs';
+      return { profile: built.profile, builtInCourse: course };
+    }
     if (typeof gpx !== 'string') return 'not-the-rooms-route';
-    return (await roomRouteFrom(gpx, routeSha256, loop)) ?? 'not-the-rooms-route';
+    const profile = await roomRouteFrom(gpx, routeSha256, loop);
+    return profile === undefined ? 'not-the-rooms-route' : { profile };
   }
 
   /**
@@ -457,11 +543,11 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
       ) {
         return { kind: 'refused', reason: 'instance-refused' };
       }
-      const profile = await routeOf(room.roomId, room.routeSha256, room.loop);
-      if (typeof profile === 'string') {
-        return profile === 'unreachable'
+      const route = await routeOf(room.roomId, room.routeSha256, room.loop);
+      if (typeof route === 'string') {
+        return route === 'unreachable'
           ? { kind: 'unreachable' }
-          : { kind: 'refused', reason: profile };
+          : { kind: 'refused', reason: route };
       }
       return {
         kind: 'joined',
@@ -471,9 +557,10 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
           ridingPosition: room.ridingPosition as RoomRidingPosition,
           drafting: room.drafting,
           madeIt: room.creator === true,
-          profile,
+          profile: route.profile,
           // The route's bytes were just checked against this digest (`routeOf`).
           routeSha256: room.routeSha256,
+          ...(route.builtInCourse === undefined ? {} : { builtInCourse: route.builtInCourse }),
           ...(listed === undefined ? {} : { listed }),
           ...(room.lapRace === undefined ? {} : { lapRace: room.lapRace }),
         },
@@ -485,14 +572,35 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
 
   return {
     async create(request) {
-      // First, before anything is sent: a route in a privacy zone never leaves.
-      const zones = await options.zones();
-      const shared = await sharedRoomRoute(
-        request.route,
-        zones,
-        zones.length === 0 ? undefined : await options.trimKey(),
-      );
-      if (shared.kind === 'refused') return shared;
+      // #4590, ADR 0115: a built-in course is named by its id and never sent.
+      // Read from this device's bundle by that id — not taken from the
+      // request — so the id a room names is always the road it rides.
+      const builtInCourse = isBuiltInCourseId(request.route.id) ? request.route.id : undefined;
+      let shared: {
+        readonly loop: boolean;
+        readonly course: RoomCourse;
+        readonly profile: RouteProfile;
+        readonly routeSha256: string;
+        /** The route's GPX, for a rider's own route. A built-in course has none to send. */
+        readonly gpx?: string;
+      };
+      if (builtInCourse !== undefined) {
+        const bundled = await options.builtInCourse(builtInCourse);
+        const built = bundled === undefined ? undefined : await builtInRoomRoute(bundled);
+        if (built === undefined) return { kind: 'refused', reason: 'course-not-in-this-app' };
+        shared = built;
+      } else {
+        // First, before anything is sent: a route in a privacy zone never leaves.
+        const zones = await options.zones();
+        const own = await sharedRoomRoute(
+          request.route,
+          zones,
+          zones.length === 0 ? undefined : await options.trimKey(),
+        );
+        if (own.kind === 'refused') return own;
+        // The bytes this device sends, digested here rather than taken from the answer.
+        shared = { ...own, routeSha256: await routeDigest(own.gpx) };
+      }
       try {
         const session = await held();
         if ('refused' in session) return { kind: 'refused', reason: session.refused };
@@ -505,7 +613,9 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
             loop: shared.loop,
             lengthMetres: shared.course.lengthMetres,
             grades: shared.course.grades,
-            gpx: shared.gpx,
+            ...(builtInCourse === undefined
+              ? { gpx: shared.gpx }
+              : { course: builtInCourse, routeSha256: shared.routeSha256 }),
             ...(request.startsAt === undefined
               ? {}
               : { visibility: 'public', startsAt: request.startsAt }),
@@ -523,6 +633,9 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
           // A private room answers its code; a public one has none to share.
           (listed ? made.code !== undefined : typeof made.code !== 'string')
         ) {
+          if (builtInCourse !== undefined && refusedTheCourseField(answer)) {
+            return { kind: 'refused', reason: 'instance-without-built-in-courses' };
+          }
           const reason = refusalOf(answer);
           return reason === undefined ? { kind: 'unreachable' } : { kind: 'refused', reason };
         }
@@ -539,8 +652,8 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
               : { listed: { startsAt: request.startsAt } }),
             ...(request.lapRace === undefined ? {} : { lapRace: request.lapRace }),
             profile: shared.profile,
-            // The bytes this device sent, digested here rather than taken from the answer.
-            routeSha256: await routeDigest(shared.gpx),
+            routeSha256: shared.routeSha256,
+            ...(builtInCourse === undefined ? {} : { builtInCourse }),
           },
         };
       } catch {

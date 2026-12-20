@@ -7,6 +7,8 @@
  * ```text
  * POST /v1/rooms                 { kind, ridingPosition, drafting?, loop, lengthMetres, grades, gpx,
  *                                    visibility?, startsAt?, lapRace? }
+ *                                  or, on a built-in course (#4590), `course` and `routeSha256`
+ *                                  in place of `gpx`
  *                                  → { roomId, code?, routeSha256 }     the creator is a member
  * POST /v1/rooms/join            { code } → { roomId, kind, ridingPosition, drafting, loop, routeSha256,
  *                                             creator }
@@ -14,6 +16,7 @@
  * GET  /v1/rooms/public          → { rooms: [...] }                    #788: eligible athletes only
  * POST /v1/rooms/{roomId}/join   → as /v1/rooms/join                   #788: a public room, eligible only
  * GET  /v1/rooms/{roomId}/route  → { sha256, gpx }                     members only, while open
+ *                                  or { sha256, course } for a room on a built-in course
  * POST /v1/rooms/{roomId}/ticket (auth/routes.ts)                      members only, for a rider's room
  * POST /v1/rooms/{roomId}/start  (routes.ts)                           its creator, seated and connected
  * GET  /v1/rooms/{roomId}/results → publication.ts                     the race's riders only, once it is over
@@ -72,6 +75,33 @@
  * A creator whose app sent other grades than its route has only made their own
  * room ride differently from its road — every rider's trainer is still driven
  * by the rider's OWN reading of the route (`apps/web` §`game/gradient.ts`).
+ *
+ * ## A room on a built-in course names it, and holds none of it — #4590, ADR 0115
+ *
+ * A course the app ships (a lap circuit, a preset route, a level's road) is
+ * in every client's bundle, so a room on one is made with the course's
+ * **id** (`course`, `@onyourleft/protocol` §`isBuiltInCourseId`) and the
+ * SHA-256 its creator's app computed for the road it rides (`routeSha256`),
+ * and with **no `gpx`**. This module stores the id beside the room and
+ * answers it to members where it would answer a route's GPX; each member's
+ * app loads the course from its own bundle and checks it against the digest.
+ *
+ * - **Untrusted input.** The id is checked against the grammar and the digest
+ *   against 64 lower-case hex digits, and both are refused by name otherwise.
+ *   The instance holds no catalogue: it cannot say whether an id names a
+ *   course, and a room made on one no app ships is a room nobody can ride,
+ *   which costs its maker one of their own rooms and nobody else anything.
+ * - **No file is written, and none is read.** A room that names a course has
+ *   nothing in the blob store, and {@link Rooms.route} answers it from the row
+ *   alone, never from the blob store: a creator who sent ANOTHER room's
+ *   digest as their own is handed no byte of that room's route. Nor does such
+ *   a room keep that route on the instance: the store counts only rooms that
+ *   carry a route among those a file is kept for
+ *   (`built-in-course-rooms.test.ts`).
+ * - **Still no course content served** (ADR 0028 D-7.1): the id is the
+ *   creator's choice relayed to the riders they invited, the length and grade
+ *   steps are the arithmetic every room is re-simulated on, and no
+ *   coordinate, name or height of the course is here to serve.
  *
  * ## The route's lifetime — #784
  *
@@ -135,7 +165,7 @@
  */
 
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
-import { MAXIMUM_LAPS } from '@onyourleft/protocol';
+import { isBuiltInCourseId, MAXIMUM_LAPS } from '@onyourleft/protocol';
 
 import { randomHex } from '../auth/crypto.ts';
 import type { Caller, Outcome } from '../auth/identity.ts';
@@ -277,12 +307,14 @@ export interface SweepGuard {
   release(roomId: string): void;
 }
 
-/** A room's route, as its members fetch it. */
-export interface RoomRoute {
-  readonly sha256: string;
-  /** The route's GPX, exactly as the creator's app sent it. */
-  readonly gpx: string;
-}
+/**
+ * A room's route, as its members fetch it: the route's GPX, exactly as the
+ * creator's app sent it — or, for a room on a built-in course (#4590, ADR
+ * 0115), the course's id and no geometry at all.
+ */
+export type RoomRoute =
+  | { readonly sha256: string; readonly gpx: string }
+  | { readonly sha256: string; readonly course: string };
 
 export interface Rooms {
   create(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<Outcome<CreatedRoom>>;
@@ -402,6 +434,9 @@ const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<neve
 const invalid = (field: string, problem: string): Outcome<never> =>
   refuse('validation_failed', [{ field, problem }]);
 
+/** A SHA-256 as this module writes one: 64 lower-case hex digits (`blob-store.ts` §`sha256Hex`). */
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+
 /** The fields a new room's body may carry, and no other. */
 const CREATE_FIELDS = new Set([
   'kind',
@@ -411,6 +446,9 @@ const CREATE_FIELDS = new Set([
   'lengthMetres',
   'grades',
   'gpx',
+  // #4590: a room on a built-in course carries these two in place of `gpx`.
+  'course',
+  'routeSha256',
   'visibility',
   'startsAt',
   'lapRace',
@@ -635,10 +673,28 @@ export function createRooms(options: RoomsOptions): Rooms {
       if (typeof grades === 'string') return invalid('grades', grades);
       const lapRace = checkedLapRace(body.lapRace, { kind, loop, visibility }, lengthMetres);
       if (typeof lapRace === 'string') return invalid('lapRace', lapRace);
-      if (typeof gpx !== 'string' || gpx.length === 0) return invalid('gpx', 'must be the route');
-      const bytes = new TextEncoder().encode(gpx);
-      if (bytes.byteLength > MAXIMUM_ROUTE_BYTES) {
-        return invalid('gpx', `must be at most ${String(MAXIMUM_ROUTE_BYTES)} bytes`);
+      // #4590, ADR 0115 D-3: a room on a built-in course names it by its id
+      // and carries no route; any other room carries its route and no id.
+      // Never both, so no room has a file AND an id that disagree.
+      const builtInCourse = body.course;
+      let bytes: Uint8Array | undefined;
+      if (builtInCourse === undefined) {
+        if (body.routeSha256 !== undefined) {
+          return invalid('routeSha256', 'is for a room on a built-in course only');
+        }
+        if (typeof gpx !== 'string' || gpx.length === 0) return invalid('gpx', 'must be the route');
+        bytes = new TextEncoder().encode(gpx);
+        if (bytes.byteLength > MAXIMUM_ROUTE_BYTES) {
+          return invalid('gpx', `must be at most ${String(MAXIMUM_ROUTE_BYTES)} bytes`);
+        }
+      } else {
+        if (!isBuiltInCourseId(builtInCourse)) {
+          return invalid('course', 'must be the id of a built-in course');
+        }
+        if (gpx !== undefined) return invalid('gpx', 'is not sent for a built-in course');
+        if (typeof body.routeSha256 !== 'string' || !SHA256_HEX.test(body.routeSha256)) {
+          return invalid('routeSha256', 'must be a SHA-256 in lower-case hex');
+        }
       }
       let startsAt: number | null = null;
       if (visibility === 'private') {
@@ -667,11 +723,13 @@ export function createRooms(options: RoomsOptions): Rooms {
         return refuse('rate_limited');
       }
 
-      const routeSha256 = await sha256Hex(bytes);
+      const routeSha256 =
+        bytes === undefined ? (body.routeSha256 as string) : await sha256Hex(bytes);
       // #948 N-a: the file and the row are written in the route's turn, so an
       // ending room on the same bytes cannot delete the file between them.
       return onRoute(routeSha256, async (): Promise<Outcome<CreatedRoom>> => {
-        await routes.put(bytes, routeSha256);
+        // A room on a built-in course writes no file: there is no route here.
+        if (bytes !== undefined) await routes.put(bytes, routeSha256);
         const roomId = newRoomId();
         const createdAt = seconds();
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -703,6 +761,7 @@ export function createRooms(options: RoomsOptions): Rooms {
             },
             codeSha256: await roomCodeDigest(drawn),
             routeLoop: loop,
+            ...(builtInCourse === undefined ? {} : { builtInCourse }),
             creatorAthleteId: caller.athleteId,
             createdAt,
             startsAt,
@@ -840,8 +899,15 @@ export function createRooms(options: RoomsOptions): Rooms {
         return refuse('not_found');
       }
       const sha256 = (await store.getRoom(roomId))?.routeSha256;
-      const bytes = sha256 === undefined ? undefined : await routes.get(sha256);
-      if (sha256 === undefined || bytes === undefined) return refuse('not_found');
+      if (sha256 === undefined) return refuse('not_found');
+      // #4590, ADR 0115 D-3: a room on a built-in course answers its id, from
+      // the row alone. ⚠️ BEFORE the blob store is read, and never from it:
+      // its digest is its creator's word, and may be another room's.
+      if (room.builtInCourse !== null) {
+        return { ok: true, value: { sha256, course: room.builtInCourse } };
+      }
+      const bytes = await routes.get(sha256);
+      if (bytes === undefined) return refuse('not_found');
       return { ok: true, value: { sha256, gpx: new TextDecoder().decode(bytes) } };
     },
 

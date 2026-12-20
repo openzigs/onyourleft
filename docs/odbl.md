@@ -163,8 +163,9 @@ for the tablet measurement [#2009](https://github.com/openzigs/onyourleft/issues
 - **Where attribution is shown.** Beside the circuits in the course picker, with a link to the
   credits screen, whose *Map data* entry says the app ships them and reads their notice in place;
   and on the ride screen for the whole of a ride on a circuit, in every world.
-- **Solo races only.** A circuit's id is in a `circuit:` namespace no route id may carry; it is never
-  saved as a route, synced, exported, shared or a room's course.
+- **Never copied off the device.** A circuit's id is in a `circuit:` namespace no route id may
+  carry; it is never saved as a route, synced, exported or shared. Since ADR 0115 it may be a
+  room's course: the room names it by that id, and no instance is sent or holds its file.
 - **The on-device store is unchanged.** A circuit's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `circuit:` key and the owner, and never leaves the
   device.
@@ -217,9 +218,10 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
 - **Where attribution is shown.** Beside the presets in the ride setup's chooser, with a link to the
   credits screen, whose *Map data* entry says the app ships them, credits USGS 3DEP and reads their
   notice in place; and on the ride screen for the whole of a ride on a preset, in every world.
-- **Solo rides only.** A preset's id is in a `preset:` namespace no route id may carry; it is never
-  saved as a route, synced, exported, shared or a room's course. A ride on one saves as an activity
-  like any other ride.
+- **Never copied off the device.** A preset's id is in a `preset:` namespace no route id may carry;
+  it is never saved as a route, synced, exported or shared. Since ADR 0115 it may be a room's
+  course: the room names it by that id, and no instance is sent or holds its file. A ride on one
+  saves as an activity like any other ride.
 - **The on-device store is unchanged.** A preset's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `preset:` key and the owner, and never leaves the
   device.
