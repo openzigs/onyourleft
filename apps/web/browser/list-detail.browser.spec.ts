@@ -3233,3 +3233,197 @@ test.describe('#3666 — a saved workout’s detail', () => {
     });
   }
 });
+
+/**
+ * #3671 — the workout builder on a grid, measured: in "Add a block" every
+ * label's left edge is its control's, the controls of one grid row share a
+ * top, every box is the steppers' 44 px, and the profile's frame is there
+ * before the first block, so adding it does not move *Add block*. On a phone,
+ * and at twice the text size, the grid is one column and nothing scrolls
+ * sideways.
+ */
+async function builderForm(page: Page) {
+  return page.evaluate(() => {
+    const form = document.querySelector('form[aria-label="Add a block"]');
+    const cells = [...(form?.querySelectorAll<HTMLElement>('.oyl-form-grid__field') ?? [])].map(
+      (cell) => {
+        const label = cell.querySelector('label')?.getBoundingClientRect();
+        const control = cell.querySelector('.oyl-stepper, select, input')?.getBoundingClientRect();
+        const box = cell.getBoundingClientRect();
+        return {
+          text: cell.querySelector('label')?.textContent ?? '',
+          cellLeft: box.left,
+          cellTop: box.top,
+          labelLeft: label?.left ?? Number.NaN,
+          labelBottom: label?.bottom ?? Number.NaN,
+          controlLeft: control?.left ?? Number.NaN,
+          controlTop: control?.top ?? Number.NaN,
+        };
+      },
+    );
+    const boxes = [
+      ...document.querySelectorAll<HTMLElement>(
+        'form[aria-label="Save this workout"] input, form[aria-label="Add a block"] input, form[aria-label="Add a block"] select',
+      ),
+    ].map((each) => ({ id: each.id, height: each.getBoundingClientRect().height }));
+    const add = [...(form?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Add block',
+    );
+    return {
+      cells,
+      boxes,
+      // From the builder's own heading: the builder scrolls in a pane of its
+      // own (#2125), and pressing *Add block* may scroll it.
+      addBlockY:
+        (add?.getBoundingClientRect().top ?? Number.NaN) -
+        (document.querySelector('#oyl-create-heading')?.getBoundingClientRect().top ?? Number.NaN),
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
+
+test.describe('#3671 — the workout builder on a grid', () => {
+  const workouts = routeById('workouts');
+
+  test('at 1280×800 every label is over its control, a row shares a top, every box is 44 px, and the first block moves nothing', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefFor(workouts));
+    const before = await builderForm(page);
+    console.log(`[#3671] 1280×800: ${JSON.stringify(before)}`);
+    expect(before.cells.map(({ text }) => text)).toEqual([
+      'Kind',
+      'Minutes',
+      'Target, % of threshold',
+      'Label, optional',
+    ]);
+    for (const cell of before.cells) {
+      expect(Math.abs(cell.labelLeft - cell.controlLeft), cell.text).toBeLessThanOrEqual(1);
+      // Over it, not beside it.
+      expect(cell.controlTop, cell.text).toBeGreaterThanOrEqual(cell.labelBottom - 1);
+    }
+    // More than one cell on a row, or this measured a column.
+    const rows = new Map<number, number[]>();
+    for (const cell of before.cells) {
+      const row = rows.get(Math.round(cell.cellTop)) ?? [];
+      row.push(cell.controlTop);
+      rows.set(Math.round(cell.cellTop), row);
+    }
+    expect(Math.max(...[...rows.values()].map((row) => row.length))).toBeGreaterThan(1);
+    for (const row of rows.values()) {
+      expect(Math.max(...row) - Math.min(...row)).toBeLessThanOrEqual(1);
+    }
+    for (const { id, height } of before.boxes) {
+      expect(height, id).toBeGreaterThanOrEqual(44);
+    }
+
+    const form = page.locator('form[aria-label="Add a block"]');
+    await form.locator('#block-minutes').fill('10');
+    await form.locator('#block-percent').fill('60');
+    await form.getByRole('button', { name: 'Add block', exact: true }).click();
+    await page.locator('.oyl-builder-blocks__row').first().waitFor();
+    const after = await builderForm(page);
+    console.log(
+      `[#3671] 1280×800: Add block at y ${before.addBlockY.toFixed(1)} before the first block, ` +
+        `${after.addBlockY.toFixed(1)} after`,
+    );
+    expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+  });
+
+  // #4542: above the form, a block's words that wrapped, a summary that
+  // wrapped under "This workout" or a zone key taller than the empty sentence
+  // moved *Add block* by up to 252 px, and cutting the words to make a row fit
+  // hid them. The list is under the form now: nothing moves, nothing is cut.
+  // `long`: "10 × 1 h 30 min at 110%, 1 h 30 min at 50%", which takes at least
+  // three lines at 200 % on a phone, so a two-line clamp would cut it.
+  for (const [name, viewport, large, kind, long] of [
+    ['1280×800, an intervals block', TABLET_IN_THE_SHELL, false, 'intervals', false],
+    ['1280×800, a ramp block', TABLET_IN_THE_SHELL, false, 'ramp', false],
+    ['390×844, a steady block', PHONE, false, 'steady', false],
+    ['390×844, an intervals block', PHONE, false, 'intervals', false],
+    ['390×844 at text 200 %, an intervals block', PHONE, true, 'intervals', false],
+    ['390×844 at text 200 %, a ramp block', PHONE, true, 'ramp', false],
+    ['390×844 at text 200 %, a long intervals block', PHONE, true, 'intervals', true],
+  ] as const) {
+    test(`at ${name}, the first block moves nothing and every word of it shows`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const form = page.locator('form[aria-label="Add a block"]');
+      await form.locator('#block-kind').selectOption(kind);
+      await form.locator('#block-minutes').fill(long ? '90' : kind === 'intervals' ? '3' : '10');
+      await form.locator('#block-percent').fill(kind === 'intervals' ? '110' : '60');
+      if (kind === 'ramp') await form.locator('#block-to-percent').fill('90');
+      if (kind === 'intervals') {
+        await form.locator('#block-repeats').fill(long ? '10' : '5');
+        await form.locator('#block-easy-minutes').fill(long ? '90' : '2');
+        await form.locator('#block-easy-percent').fill('50');
+      }
+      const before = await builderForm(page);
+      await form.getByRole('button', { name: 'Add block', exact: true }).click();
+      await page.locator('.oyl-builder-blocks__row').first().waitFor();
+      const after = await builderForm(page);
+      const row = await page
+        .locator('.oyl-builder-blocks__row')
+        .first()
+        .evaluate((element) => {
+          const size = (selector: string) => {
+            const each = element.querySelector<HTMLElement>(selector);
+            return {
+              text: each?.textContent ?? '',
+              width: each?.clientWidth ?? 0,
+              height: each?.clientHeight ?? 0,
+              scrollWidth: each?.scrollWidth ?? Number.NaN,
+              scrollHeight: each?.scrollHeight ?? Number.NaN,
+            };
+          };
+          return {
+            list: element.getBoundingClientRect().width,
+            kind: size('.oyl-builder-blocks__kind'),
+            words: size('.oyl-builder-blocks__text'),
+            line: parseFloat(
+              getComputedStyle(element.querySelector('.oyl-builder-blocks__text') ?? element)
+                .lineHeight,
+            ),
+          };
+        });
+      console.log(
+        `[#4542] ${name}: Add block at y ${before.addBlockY.toFixed(1)} before, ` +
+          `${after.addBlockY.toFixed(1)} after; words ${String(row.words.width)}×` +
+          `${String(row.words.height)} of a ${row.list.toFixed(0)} px row, kind ${String(row.kind.width)} px`,
+      );
+      expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+      for (const part of [row.words, row.kind]) {
+        expect(part.text.length, part.text).toBeGreaterThan(0);
+        expect(part.width, part.text).toBeGreaterThan(0);
+        // Nothing cut: the whole text is inside the box it shows in.
+        expect(part.scrollHeight, part.text).toBeLessThanOrEqual(part.height);
+        expect(part.scrollWidth, part.text).toBeLessThanOrEqual(part.width);
+      }
+      // The case a two-line clamp would cut really needs three lines.
+      if (long) expect(row.words.scrollHeight).toBeGreaterThan(row.line * 2.5);
+      // The words keep most of the row, whatever the text size.
+      expect(row.words.width).toBeGreaterThanOrEqual(row.list * 0.75);
+      expect(after.overflow).toBeLessThanOrEqual(0);
+    });
+  }
+
+  for (const [name, large] of [
+    ['390×844', false],
+    ['390×844, text 200 %', true],
+  ] as const) {
+    test(`at ${name} the grid is one column and nothing scrolls sideways`, async ({ page }) => {
+      await open(page, PHONE);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const read = await builderForm(page);
+      expect(read.cells.length).toBeGreaterThan(3);
+      const lefts = new Set(read.cells.map(({ cellLeft }) => Math.round(cellLeft)));
+      expect(lefts.size).toBe(1);
+      expect(read.overflow).toBeLessThanOrEqual(0);
+    });
+  }
+});

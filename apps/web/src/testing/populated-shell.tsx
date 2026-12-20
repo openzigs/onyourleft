@@ -98,6 +98,7 @@ import { memoryRiderText } from '../rider-text/testing';
 import type { WorkoutGoalsPort } from '../workout-goals/workout-goals-port';
 import type { ThresholdPowerSetBy, WorkoutGoalsRecord } from '@onyourleft/store';
 import { workoutStub } from '../workouts/testing';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 import { browserSecureWindow } from '../camera/secure-window-testing';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
@@ -556,8 +557,14 @@ const POPULATED_HEART_RATE = Array.from({ length: POPULATED_SAMPLES }, () => bea
  * read failed (`list-detail.browser.spec.ts` §"#2194"). `undefined` refuses
  * nothing.
  */
-function detailPort(populated: boolean, failedRead?: StreamChannel): ReturnType<typeof stubDetail> {
-  const port = readyDetailPort(populated);
+function detailPort(
+  populated: boolean,
+  failedRead?: StreamChannel,
+  rideWorkout = false,
+): ReturnType<typeof stubDetail> {
+  const port = rideWorkout
+    ? withRideWorkout(readyDetailPort(populated))
+    : readyDetailPort(populated);
   if (failedRead === undefined) return port;
   return {
     ...port,
@@ -567,6 +574,33 @@ function detailPort(populated: boolean, failedRead?: StreamChannel): ReturnType<
         asked === failedRead
           ? Promise.reject(new Error('The stored channel is corrupt.'))
           : port.store.getStreamChannel(owner, id, asked),
+    },
+  };
+}
+
+/**
+ * #3670: the ride's page with the synthetic seven-block workout and the
+ * threshold it was ridden against, so the browser gate lays out its blocks
+ * chart. Only on request: every other walk keeps `ride-0` as it was.
+ */
+function withRideWorkout(port: ReturnType<typeof stubDetail>): ReturnType<typeof stubDetail> {
+  return {
+    ...port,
+    store: {
+      ...port.store,
+      getActivity: async (owner, id) => {
+        const found = await port.store.getActivity(owner, id);
+        return found === undefined
+          ? undefined
+          : {
+              ...found,
+              rideFacts: {
+                ...found.rideFacts,
+                workoutBlocks: SEVEN_BLOCKS,
+                workoutThreshold: FIXTURE_WORKOUT_THRESHOLD,
+              },
+            };
+      },
     },
   };
 }
@@ -965,6 +999,7 @@ export function PopulatedShell({
   populated,
   capabilities = NO_BLUETOOTH,
   failedRead,
+  rideWorkout = false,
   thresholdPower,
   thresholdPowerSetBy,
   ...extras
@@ -972,6 +1007,8 @@ export function PopulatedShell({
   readonly populated: boolean;
   /** #2261: a channel of the ride whose every read fails. @see detailPort */
   readonly failedRead?: StreamChannel | undefined;
+  /** #3670: the ride carries a workout's blocks and threshold. @see withRideWorkout */
+  readonly rideWorkout?: boolean | undefined;
   /**
    * #3665: the rider's own threshold power, read through the analysis port.
    * Neither walk sets one, so Workouts' threshold card says "Find your
@@ -1026,7 +1063,7 @@ export function PopulatedShell({
       // account that owns nothing.
       operate={scriptedOperate({ standing: populated ? 'owner' : 'not-owner', pageSize: 2 }).port}
       library={stubLibrary(ATHLETE, rides)}
-      detail={detailPort(populated, failedRead)}
+      detail={detailPort(populated, failedRead, rideWorkout)}
       instanceAnalysis={instanceAnalysisPort(populated)}
       analysis={{
         // #3689: the clock a threshold's "set on" is measured against.

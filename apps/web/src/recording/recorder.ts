@@ -74,6 +74,7 @@ import {
   type ReplanRecord,
   type Seconds,
   type UnixSeconds,
+  type Watts,
 } from '@onyourleft/domain';
 import type { SensorMeasurement } from '@onyourleft/sensors';
 import type {
@@ -303,6 +304,26 @@ export interface Recorder {
    */
   noteWorkoutBlocks(blocks: readonly RecordedWorkoutBlock[]): void;
   /**
+   * The threshold power the recording's first workout was ridden against —
+   * #3670, so the saved ride can draw each block's target against what was
+   * ridden. `undefined` before a workout, and once two workouts of this
+   * recording were ridden against two different thresholds (see
+   * {@link noteWorkoutThreshold}). A recorder rebuilt by
+   * {@link recoverRecorder} starts with the one its checkpoint held.
+   */
+  readonly workoutThreshold: Watts | undefined;
+  /**
+   * Keep the threshold a workout starting now is ridden against — #3670.
+   * The first one is kept; a later workout at the same threshold changes
+   * nothing. ⚠️ **A later one at a different threshold clears it for good**:
+   * one number per ride cannot say which blocks were ridden against which,
+   * and a ride with none draws no comparison rather than a false one.
+   *
+   * ⚠️ **Writes nothing itself**, for {@link noteWorkoutBlocks}' reason: it
+   * goes out in the header every {@link Recorder.flush} rewrites.
+   */
+  noteWorkoutThreshold(threshold: Watts): void;
+  /**
    * The re-plan decisions made during this recording, oldest first — #1328,
    * ADR 0048 P9. A recorder rebuilt by {@link recoverRecorder} starts with
    * the ones its checkpoint held.
@@ -493,6 +514,10 @@ export async function recoverRecorder(
     // #3088, for the same reason: or the recovered ride would be matched.
     recovered.openWorld === true,
   );
+  // #3670, for #1312's reason: or the next header would take it off disk.
+  if (recovered.workoutThreshold !== undefined) {
+    recorder.noteWorkoutThreshold(recovered.workoutThreshold);
+  }
   return { recorder, recovered };
 }
 
@@ -543,6 +568,8 @@ function recorderOver(
   let lapRaces: readonly LapRaceModelRecord[] = [];
   /** @see Recorder.workoutBlocks */
   let workoutBlocks = blocksSoFar;
+  /** @see Recorder.workoutThreshold; `'mixed'` once two workouts disagreed. */
+  let workoutThreshold: Watts | 'mixed' | undefined;
   /** @see Recorder.replans */
   let replans = replansSoFar.records;
   /** @see Recorder.openWorld */
@@ -588,6 +615,9 @@ function recorderOver(
       ...(openCourseLap === undefined ? {} : { openCourseLap }),
       ...(roomRaces.length === 0 ? {} : { roomRaces }),
       ...(workoutBlocks.length === 0 ? {} : { workoutBlocks }),
+      ...(workoutThreshold === undefined || workoutThreshold === 'mixed'
+        ? {}
+        : { workoutThreshold }),
       ...(replans.length === 0 ? {} : { replans }),
       // A count the checkpoint carried when this recorder was rebuilt from it:
       // written on, so a second recovery says the record has a gap.
@@ -714,6 +744,13 @@ function recorderOver(
     },
     noteWorkoutBlocks(blocks: readonly RecordedWorkoutBlock[]): void {
       workoutBlocks = blocks;
+    },
+    get workoutThreshold() {
+      return workoutThreshold === 'mixed' ? undefined : workoutThreshold;
+    },
+    noteWorkoutThreshold(threshold: Watts): void {
+      if (workoutThreshold === undefined) workoutThreshold = threshold;
+      else if (workoutThreshold !== threshold) workoutThreshold = 'mixed';
     },
     get replans() {
       return replans;

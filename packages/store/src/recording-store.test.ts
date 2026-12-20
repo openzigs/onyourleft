@@ -497,6 +497,42 @@ describe('two tabs recording at once', () => {
     expect(rows.map((row) => row.sessionId)).toEqual([second.id]);
   });
 
+  it('deleting a recording of many chunks takes every one of them and none of the other’s — #4578', async () => {
+    const first = await seedRecording(harness, ATHLETE_A);
+    const second = await seedRecording(harness, ATHLETE_A);
+    await harness.write(async (store) => {
+      for (const id of [first.id, second.id]) {
+        for (let seq = 0; seq < 3; seq += 1) {
+          await store.appendRecordingChunk({
+            sessionId: id,
+            athleteId: ATHLETE_A,
+            seq,
+            fromIndex: seq,
+            sampleCount: 1,
+            channels: { power: [watts(120 + seq)] },
+          });
+        }
+      }
+    });
+
+    await expect(
+      harness.write(async (store) => store.deleteRecordingSession(ATHLETE_A, first.id)),
+    ).resolves.toBe(true);
+
+    const survivor = await harness.read(async (store) =>
+      store.recoverRecording(ATHLETE_A, second.id),
+    );
+    expect(survivor?.sampleCount).toBe(3);
+    const rows = await readRaw(async (raw) =>
+      raw.table<PersistedRecordingChunk, [string, number]>(TABLE.recordingChunks).toArray(),
+    );
+    expect(rows.map((row) => [row.sessionId, row.seq])).toEqual([
+      [second.id, 0],
+      [second.id, 1],
+      [second.id, 2],
+    ]);
+  });
+
   it('deleting a recording that is not there is a no-op rather than an error', async () => {
     await expect(
       harness.write(async (store) =>
