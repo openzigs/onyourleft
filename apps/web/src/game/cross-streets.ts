@@ -963,7 +963,9 @@ const crossingsFound = new WeakMap<
  * crosses the route **at grade**, found exactly as a mapped junction is (the
  * same tolerance, angle filter, merge and stops), each arm a stretch of track
  * of width class `rail` and the junction's `source` `rail`. A railway on a
- * bridge or in a tunnel crosses over or under the route and is none. Kept
+ * bridge or in a tunnel crosses over or under the route and is none, and so
+ * since #4593 is one at grade that crosses where the route is on its own
+ * mapped bridge ({@link routeBridges}): it passes under the road. Kept
  * apart from {@link mappedJunctions}, so a crossing never merges into a
  * street's junction beside it and a street's consumers — a pavement's mouth,
  * the footways' breaks — never read a track as a street.
@@ -1038,9 +1040,84 @@ export function levelCrossings(
       end: reached && goesOffGround(ex, ez),
     });
   }
-  const junctions = grouped(candidates, 'rail');
+  // #4593: a line at grade under the route's own mapped bridge passes under the road.
+  const bridges = routeBridges(corridor, profile, origin);
+  const junctions = grouped(candidates, 'rail').filter(
+    (junction) => !onRouteBridge(bridges, junction.along),
+  );
   crossingsFound.set(corridor, { profile, land, junctions });
   return junctions;
+}
+
+/** One corridor's stretches of route on a mapped bridge, kept with the profile they were found against. */
+const routeBridgesFound = new WeakMap<
+  WorldCorridor,
+  { profile: RouteProfile; spans: readonly (readonly [number, number])[] }
+>();
+
+/**
+ * Where the route itself is on a mapped bridge — #4593: the stretches, as
+ * `[from, to]` route distances on the first lap in route order, along which a
+ * street mapped on a bridge (`StreetFeature.grade`, the tile's `is_bridge`)
+ * runs WITH the route — within {@link JUNCTION_TOLERANCE_METRES} of the drawn
+ * road and within {@link JUNCTION_MIN_ANGLE_DEGREES} of its heading, either
+ * way. That is the route's own street on its bridge; a bridge that crosses
+ * the route is an overpass (`overpasses.ts`) and is none. A railway at grade
+ * that crosses the route along one passes under the road: {@link levelCrossings}
+ * reads no crossing there, and `rail-track.ts` lays no crossing's surface on
+ * the road. The route's own heights are never read or changed. Built once per
+ * corridor, the same array after.
+ */
+export function routeBridges(
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): readonly (readonly [number, number])[] {
+  const cached = routeBridgesFound.get(corridor);
+  if (cached?.profile === profile) return cached.spans;
+  const found: [number, number][] = [];
+  const budget = { metres: STREET_MAX_METRES };
+  const along = Math.cos((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+  for (const street of corridor.streets) {
+    if (street.grade !== 'bridge') continue;
+    const points = resampled(street.line, budget);
+    let last: NearestOnRoad | undefined;
+    for (let index = 0; index * 2 + 1 < points.length; index += 1) {
+      const x = points[index * 2] as number;
+      const z = points[index * 2 + 1] as number;
+      const near = nearestOnDrawnRoad(profile, origin, x, z, JUNCTION_TOLERANCE_METRES);
+      if (near !== undefined && last !== undefined) {
+        const dx = x - (points[index * 2 - 2] as number);
+        const dz = z - (points[index * 2 - 1] as number);
+        const length = Math.hypot(dx, dz);
+        const road = roadAt(profile, origin, near.along);
+        if (length > 0 && Math.abs(dx * road.forwardX + dz * road.forwardZ) / length >= along) {
+          found.push([Math.min(near.along, last.along), Math.max(near.along, last.along)]);
+        }
+      }
+      last = near;
+    }
+  }
+  found.sort((p, q) => p[0] - q[0]);
+  const spans: [number, number][] = [];
+  for (const span of found) {
+    const previous = spans[spans.length - 1];
+    if (previous !== undefined && span[0] <= previous[1]) {
+      previous[1] = Math.max(previous[1], span[1]);
+    } else {
+      spans.push([span[0], span[1]]);
+    }
+  }
+  routeBridgesFound.set(corridor, { profile, spans });
+  return spans;
+}
+
+/** Whether `along` is on one of {@link routeBridges}' stretches. */
+export function onRouteBridge(
+  spans: readonly (readonly [number, number])[],
+  along: number,
+): boolean {
+  return spans.some(([from, to]) => along >= from && along <= to);
 }
 
 /** One corridor's unpaved ways' junctions, kept with the profile they were found against. */

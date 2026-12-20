@@ -30,6 +30,11 @@
  *   §`RAIL_ON_ROAD_METRES` proud of it, and a **crossbuck** each way the road
  *   is ridden ({@link crossingFurniture}); **lights** and **gates** only at a
  *   crossing the map tags (`WorldCorridor.railCrossings`).
+ * - **Under the route's own bridge** (#4593): where the route's street is
+ *   mapped on a bridge (`cross-streets.ts` §`routeBridges`), a line at grade
+ *   passes under the road. The road is the one deck there: no crossing's
+ *   surface, no rail and no sign is laid on it, and the track each side stops
+ *   a step short of the carriageway.
  * - **A rail bridge**: a line mapped on a bridge is a deck carrying the same
  *   track — the same bed, sleepers and rails on a plate girder
  *   {@link DECK_GIRDER_METRES} deep with a flange and stiffeners, the edge of
@@ -95,11 +100,13 @@ import {
   JUNCTION_MERGE_METRES,
   levelCrossings,
   linearColour,
+  onRouteBridge,
   RAIL_ENDS_MEET_METRES,
   RAIL_HALF_GAUGE_METRES,
   RAIL_MAX_METRES,
   RAIL_ON_ROAD_METRES,
   RAIL_STEEL,
+  routeBridges,
   SIDE_ROAD_LIFT_METRES,
   standingBesideRoad,
   TARMAC,
@@ -738,6 +745,8 @@ interface Ground {
   readonly seed: number;
   readonly land: LandClassMask;
   readonly ways: Waterways;
+  /** #4593: where the route is on its own mapped bridge (`cross-streets.ts` §`routeBridges`). */
+  readonly bridges: readonly (readonly [number, number])[];
 }
 
 /** Where a point of the track stands. */
@@ -905,6 +914,13 @@ interface Row {
   readonly footRight: Point;
   /** On the carriageway: the road's surface, and no bed. */
   readonly onRoad: boolean;
+  /**
+   * #4593: on the carriageway where the route is on its own mapped bridge:
+   * the track passes under the road there, and no step to or from this row is
+   * drawn, so nothing of it is laid on the road, even where a skew brings the
+   * bed's corner over the road's edge a step out.
+   */
+  readonly underRoad: boolean;
   /** Standing over the ground on a wall or a girder. */
   readonly lifted: boolean;
   /** How far from the drawn road's centreline. */
@@ -1098,6 +1114,11 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       right: [r.x, top.right, r.z],
       footRight: [fr.x, footOf(fr.stood), fr.z],
       onRoad: !piece.deck && !lifted && centre.near.distance <= ON_CARRIAGEWAY_METRES,
+      underRoad:
+        !piece.deck &&
+        !lifted &&
+        centre.near.distance <= ON_CARRIAGEWAY_METRES &&
+        onRouteBridge(ground.bridges, centre.near.along),
       lifted,
       distance: centre.near.distance,
       under: centre.y,
@@ -1173,6 +1194,8 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
   };
   /** The track from row `a` to row `b`: `metres` of it, starting `from` along the mapped line. */
   const stretch = (a: Row, b: Row, from: number, metres: number): void => {
+    // #4593: under the route's own bridge the road is the one deck, and the track is beneath it.
+    if (a.underRoad || b.underRoad) return;
     const paved = a.onRoad && b.onRoad;
     // A step from an open row to the bank is the bank's, up to the open row — unless that row's
     // bed is over the carriageway, when the step is span and the bank starts at its far row.
@@ -1694,7 +1717,15 @@ export function crossingFurniture(
   const tag = tagNear(tags, frame.x, frame.z);
   const lights = tag !== undefined && (tag.lights || tag.gates);
   const gates = tag?.gates === true;
-  const ground: Ground = { profile, origin, seed, land, ways: waterways(profile, seed, land) };
+  // A level crossing is never under the route's own bridge (`levelCrossings`).
+  const ground: Ground = {
+    profile,
+    origin,
+    seed,
+    land,
+    ways: waterways(profile, seed, land),
+    bridges: [],
+  };
   const mesh = new Builder();
   // The tracks at grade near enough to be this crossing's: a piece's box within reach of it.
   const reach = CROSSING_TRACKS_METRES + ROAD_WIDTH_METRES + CROSSBUCK_VERGE_METRES;
@@ -1906,7 +1937,14 @@ export function railTrackAt(
   if (last?.at === at && last.land === land && last.profile === profile) return last.roads;
   const centre = drawnRoadPosition(profile, origin, at);
   const reach = RAIL_TRACK_VIEW_METRES + RAIL_TRACK_REFRESH_METRES;
-  const ground: Ground = { profile, origin, seed, land, ways: waterways(profile, seed, land) };
+  const ground: Ground = {
+    profile,
+    origin,
+    seed,
+    land,
+    ways: waterways(profile, seed, land),
+    bridges: routeBridges(track.corridor, profile, origin),
+  };
   const inView: { index: number; gap: number }[] = [];
   for (const [index, piece] of track.pieces.entries()) {
     const gapX = Math.max(piece.minX - centre.x, centre.x - piece.maxX, 0);
