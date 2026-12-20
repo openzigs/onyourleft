@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0068 (#4591): **`room_course.draft_strength_percent`** — the
+ * Migration 0069 (#4591): **`room_course.draft_strength_percent`** — the
  * room's draft strength, in whole percent.
  *
  * The owner's ruling of 2026-12-20 (ADR 0038's amendment of that date): a
@@ -17,6 +17,8 @@
  * A course belongs to a room, not to an athlete, so this adds nothing an
  * erasure must find. `down` drops the column: every room is at full strength
  * again, which is what it was before.
+ *
+ * Numbered 0069, after 0068 (#4590, the built-in course a room names).
  */
 
 import { sql, type Kysely } from 'kysely';

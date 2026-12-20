@@ -320,7 +320,7 @@ export interface RoomCourse {
    */
   readonly drafting?: boolean;
   /**
-   * The room's draft strength, 0 to 100 whole percent (#4591, migration 0068,
+   * The room's draft strength, 0 to 100 whole percent (#4591, migration 0069,
    * the owner's ruling of 2026-12-20): chosen by whoever made the room and
    * fixed for it. Absent on a write is 100, the strength every room was
    * ridden at before it; always present on a read.
@@ -4996,7 +4996,7 @@ const roomCourseFrom = (row: Selectable<RoomCourseTable>): RoomCourse => ({
   countdownMs: row.countdown_ms,
   rejoinWindowMs: row.rejoin_window_ms,
   drafting: row.drafting === 1,
-  // Read by type, so a database rolled back past 0068 reads as full strength.
+  // Read by type, so a database rolled back past 0069 reads as full strength.
   draftStrengthPercent:
     typeof row.draft_strength_percent === 'number' ? row.draft_strength_percent : 100,
   // All three or none (0037's CHECK). Read by type, so a database rolled back
