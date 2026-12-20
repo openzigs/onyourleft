@@ -810,12 +810,14 @@ export const METRIC_TYPE = {
 /**
  * The classes a number is set in: a `design/Reading.tsx` (Home's figures, the
  * Ride screen's `ride/MetricGrid.tsx` and clock), a summary metric
- * (`views/AnalysisView.tsx`), and a HUD reading (`game/hud/HudCore.tsx`).
+ * (`views/AnalysisView.tsx`), a HUD reading (`game/hud/HudCore.tsx`), and
+ * the Ride screen graph's two live numbers (`workout/WorkoutGraph.tsx`, #3661).
  */
 export const METRIC_TYPE_SELECTORS = [
   '.oyl-reading__value',
   '.oyl-metric__value',
   '.oyl-hud__value',
+  '.oyl-workout-graph__reading--lead',
 ] as const;
 
 /**
