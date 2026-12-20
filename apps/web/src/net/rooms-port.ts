@@ -536,12 +536,12 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
         zones.length === 0 ? undefined : await options.trimKey(),
       );
       if (shared.kind === 'refused') return shared;
-      // #4591: a race's strength, named only when it is not full.
-      const asked = draftStrengthOf(request.draftStrengthPercent);
-      const strength = request.kind === 'race' && asked !== 100 ? asked : undefined;
       try {
         const session = await held();
         if ('refused' in session) return { kind: 'refused', reason: session.refused };
+        // #4591: a race's strength, named only when it is not full.
+        const asked = draftStrengthOf(request.draftStrengthPercent);
+        const strength = request.kind === 'race' && asked !== 100 ? asked : undefined;
         const answer = await session.sealedOrKeyless.call('POST', '/v1/rooms', {
           token: session.token,
           body: {

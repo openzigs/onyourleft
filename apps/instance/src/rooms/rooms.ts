@@ -5,8 +5,8 @@
  * private group ride and #785's private race, on the instance.
  *
  * ```text
- * POST /v1/rooms                 { kind, ridingPosition, drafting?, draftStrengthPercent?, loop,
- *                                    lengthMetres, grades, gpx, visibility?, startsAt?, lapRace? }
+ * POST /v1/rooms                 { kind, ridingPosition, drafting?, loop, lengthMetres, grades, gpx,
+ *                                    visibility?, startsAt?, lapRace? }
  *                                  → { roomId, code?, routeSha256 }     the creator is a member
  * POST /v1/rooms/join            { code } → { roomId, kind, ridingPosition, drafting, loop, routeSha256,
  *                                             creator }
@@ -18,6 +18,10 @@
  * POST /v1/rooms/{roomId}/start  (routes.ts)                           its creator, seated and connected
  * GET  /v1/rooms/{roomId}/results → publication.ts                     the race's riders only, once it is over
  * ```
+ *
+ * Since #4591 the create also takes `draftStrengthPercent?`, a race's draft
+ * strength in whole percent (0 to 100, 100 when absent, refused for a group
+ * ride); the join answers, the listing and the result say it.
  *
  * ## Private by default; public only where the operator turned it on — #788
  *
