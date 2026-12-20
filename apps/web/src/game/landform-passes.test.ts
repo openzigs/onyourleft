@@ -58,7 +58,7 @@ const flaggedIn = (flags: Uint8Array): number[] =>
   [...flags].flatMap((flag, row) => (flag === 1 ? [row] : []));
 
 describe('fannedPairs flags a fan, and nothing at a turning point — #2205', () => {
-  it.each([0, 2])(
+  it.each([0, 1, 2])(
     'flags no pair on an out-and-back turning back %d m over, where no bend is sharp enough to fan',
     (lane) => {
       const route = outAndBackRoute({ offset: lane });
@@ -80,36 +80,25 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
     },
   );
 
-  it('flags a fan turning back 1 m over only where it holds one, and holds it still — #3254', () => {
-    // The way back 1 m over closes a fan at its tip (@see closeFan) while
-    // the frame lays it onto the way out (`terrain.ts`
-    // §`towardTheRidersPass`), from the change of pass to about 10 m before
-    // the turn. Until #3254 it did on 9 of the 141 half-metre frames from
-    // 40 m before the turn to 30 m after, one at a time, so the flags changed
-    // 18 times, and -12 m, read here before, was between two of them. Placed
-    // from the tip, 36 frames in a row hold it, 27 m to 9.5 m before the
-    // turn, and the flags change twice: on, and off.
-    const route = outAndBackRoute({ offset: 1 });
-    const turn = route.totalDistance / 2;
-    for (const offset of [-200, -60, -4, 4, 12, 30]) {
-      expect(flaggedIn(fannedPairs(frameAt(route, turn + offset))), `${String(offset)} m`).toEqual(
-        [],
+  it.each([3, 4])(
+    'flags the fan turning back %d m over on every frame near the turn, and holds it still — #3254',
+    (lane) => {
+      // ⚠️ #4594: this read the way back 1 m over, which closed a fan at its
+      // tip on 36 frames in a row, 27 m to 9.5 m before the turn, while the
+      // frame laid it onto the way out (`terrain.ts` §`towardTheRidersPass`).
+      // That fan was the moved points' hook read across their own normals;
+      // laid across the route's (§`corridorNormals`) it is not there, and the
+      // 1 m return is with the 0 and 2 m above. The returns 3 and 4 m over do
+      // fan at the turn, and before #4594 the 4 m one let go of it on a few of
+      // these frames.
+      const route = outAndBackRoute({ offset: lane });
+      const turn = route.totalDistance / 2;
+      const unflagged = NEAR_THE_TURN.filter(
+        (offset) => flaggedIn(fannedPairs(frameAt(route, turn + offset))).length === 0,
       );
-    }
-    let changes = 0;
-    let flagged = 0;
-    let previous: string | undefined;
-    for (const offset of NEAR_THE_TURN) {
-      const flags = flaggedIn(fannedPairs(frameAt(route, turn + offset)));
-      if (flags.length > 0) flagged += 1;
-      const now = String(flags.length > 0);
-      if (previous !== undefined && now !== previous) changes += 1;
-      previous = now;
-    }
-    expect(changes).toBeLessThanOrEqual(2);
-    // Non-vacuity: the fan is there, so a reading that never flagged would not pass.
-    expect(flagged).toBeGreaterThan(0);
-  });
+      expect(unflagged).toEqual([]);
+    },
+  );
 
   it('still flags a fan: the apex of a 145° bend sampled every 10 m (#2149)', () => {
     // The control: a test that only ever saw no fans would pass with every

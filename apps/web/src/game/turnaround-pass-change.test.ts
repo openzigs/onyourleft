@@ -216,9 +216,10 @@ describe('the pass change before a one-point turnaround — #3061', () => {
   );
 
   it('lays the ground beside the road where it is moved, to the bit', () => {
-    // ⚠️ The ground is built on the corridor's points and their own normals
-    // (`landform.ts` §`terrainCorridor`). Laid across the normals of the
-    // points before they were moved, the road's edge stood off the ground's
+    // ⚠️ The ground is built on the corridor's points and the road's own
+    // normals (`landform.ts` §`terrainCorridor`), which since #4594 are the
+    // route's before the move (`terrain.ts` §`corridorNormals`). Laid across
+    // normals other than the road's, the road's edge stood off the ground's
     // first column where the far pass bends back to its own place.
     const profile = reversalRoute(172, 'right');
     const origin = corridorOrigin(profile);

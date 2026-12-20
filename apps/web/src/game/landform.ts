@@ -157,11 +157,11 @@ import {
   RETRACE_OVERLAP_METRES,
   RETRACE_RATIO,
   ROAD_WIDTH_METRES,
+  corridorNormals,
   corridorOrigin,
   drawnRoadFrame,
   localGroundPosition,
   reframedGround,
-  ribbonNormals,
   type CorridorOrigin,
   type CorridorPoint,
   type RoadCorridor,
@@ -680,7 +680,7 @@ function onMappedWater(land: LandClassMask, mapped: boolean, x: number, z: numbe
 /**
  * The ground either side of this frame's road.
  *
- * Built from the corridor itself — its centreline and {@link ribbonNormals} —
+ * Built from the corridor itself — its centreline and {@link corridorNormals} —
  * so its innermost column coincides with the road's outermost to the bit.
  */
 export function terrainCorridor(
@@ -706,7 +706,8 @@ export function terrainCorridor(
   const shift = anchor?.origin ?? 0;
   const centre = corridor.centre;
   const rows = centre.length;
-  const normals2d = ribbonNormals(centre);
+  // #4594: the road's own, the route's where the drawn points were moved.
+  const normals2d = corridorNormals(corridor);
   const lent = terrainScratchFor(rows);
   // #1996: which points of another pass of this road drawn elsewhere have
   // no ground of their own (@see retracedRoles). Nothing here reads those as

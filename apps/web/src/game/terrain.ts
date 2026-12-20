@@ -752,9 +752,10 @@ export function roadCorridor(
     routeNormals = ribbonNormals(centre);
     retraced = retracedRows(centre, routeNormals, atDistance + RETRACE_LOOK_AHEAD_METRES, partners);
   }
-  // #3061: the points the road and the ground are drawn on, and their normals.
+  // #3061: the points the road and the ground are drawn on. #4594: laid
+  // across the route's own normals, not the moved points'. @see corridorNormals
   const drawn = towardTheRidersPass(centre, retraced, partners, atDistance);
-  const normals = drawn === centre ? routeNormals : ribbonNormals(drawn);
+  const normals = routeNormals;
   const surface = roadToTheTurn(normals, retraced);
 
   const unpainted = options.unpainted ?? NO_UNPAINTED;
@@ -951,6 +952,37 @@ export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
     normals[index * 2 + 1] = normals[firstReal * 2 + 1] as number;
   }
   return normals;
+}
+
+/**
+ * The normals a corridor's road, ground and water are laid across — #4594:
+ * {@link ribbonNormals} of the points BEFORE {@link towardTheRidersPass}
+ * moved any ({@link RoadCorridor.unmoved}), at the points as drawn.
+ *
+ * ⚠️ **Why not the moved points' own normals.** Coming up to a turnaround
+ * after the frame has changed pass, the far pass's points are moved onto the
+ * rider's pass all the way from {@link TURN_TIP_METRES} past the turn, and by
+ * less nearer it, so the drawn road leaves the tip a lane over and bends back
+ * onto the way out within those few metres: a hook. Laid across the hook's
+ * own normals, the ground read it as a bend the other way (`landform.ts`
+ * §`foldReach`) and folded that bend's inside — the OUTSIDE of the U-turn,
+ * which is all the ground past the turn — in to 3 or 4 m, and §`tapered`
+ * carried that out 2 m a metre along both passes. Measured on
+ * `turnaround-ground-ahead.test.ts`' view, 150 m ahead at 16 : 10: from the
+ * pass change until the rider reached the turn, nothing under 2 755 of its
+ * 2 788 points on `outAndBackRoute({ offset: 1 })`, and 408 on
+ * `reversalRoute(172)` 4 m before the turn. The horizon ring, drawn first and
+ * writing no depth, stood in the hole as a wall, and the hole's edge moved
+ * with the share of the move from frame to frame. The
+ * move shifts each point across the road, along its route normal, so the
+ * route's cross-sections still meet the drawn road square enough and fan
+ * round the turn as they did before the change.
+ *
+ * Every builder of a cross-section beside the drawn road takes them from here,
+ * so the ground's first column is still the road's edge to the bit.
+ */
+export function corridorNormals(corridor: Pick<RoadCorridor, 'centre' | 'unmoved'>): Float64Array {
+  return ribbonNormals(corridor.unmoved ?? corridor.centre);
 }
 
 /**
