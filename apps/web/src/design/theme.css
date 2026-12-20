@@ -6570,6 +6570,16 @@ select.oyl-input {
 }
 
 /*
+ * The same name as the ride's own page's heading (#3670's browser gate): at
+ * 390 px with the text twice its size, "extraordinarily" in the populated
+ * fixture's name was 414 px wide on the CI runner's fonts and the page 446 px
+ * wide (`zones.browser.spec.ts` §"#3670"). It breaks where it must.
+ */
+.oyl-ride-title {
+  overflow-wrap: anywhere;
+}
+
+/*
  * The library — every ride a card, at every width (#1041; until then #660's
  * cards were the narrow-width fallback for a table). A grid of cards: one
  * column where the pane is narrower than two cards — a phone, and the list
@@ -9268,6 +9278,150 @@ html:has(.oyl-open-world__go) {
   .oyl-profile-chart__tick--thin {
     display: none;
   }
+}
+
+/*
+ * A RIDE'S WORKOUT BLOCKS (#3670) — `detail/WorkoutBlocksChart.tsx`.
+ *
+ * Each block's plan as an `ink` outline, and the average power ridden in it
+ * as a bar in its zone's fill (the block chart's `oyl-block-chart__band-*`),
+ * on a `surface` well with rules at 50 % and 150 % in `border` and threshold's
+ * dashed `ink`. Every outline and chevron is CASED: a wider `surface` stroke
+ * drawn under it, because `ink` on a zone fill is as low as 1.15:1 and the
+ * casing is what keeps the outline at its contrast against the well wherever
+ * it crosses a bar (SC 1.4.11). Skipped is told by dashes, a hold by a dotted
+ * top, cut short by hatching and eased by a chevron, so no outcome is a
+ * colour alone (SC 1.4.1). `WORKOUT_BLOCKS_CHART_PAINTS` is the same table.
+ *
+ * 10rem tall, never under 120 px. On a narrow chart the block numbers thin to
+ * every other, then to every fifth.
+ */
+.oyl-blocks-chart {
+  margin-top: var(--oyl-space-sm);
+}
+
+.oyl-blocks-chart__frame {
+  column-gap: var(--oyl-space-xs);
+  display: grid;
+  grid-template-areas:
+    'scale drawing'
+    '. numbers';
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.oyl-blocks-chart__scale {
+  grid-area: scale;
+  min-inline-size: 2.5em;
+  position: relative;
+}
+
+.oyl-blocks-chart__drawing {
+  background: var(--oyl-color-surface);
+  block-size: 10rem;
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  display: block;
+  grid-area: drawing;
+  inline-size: 100%;
+  min-block-size: 120px;
+}
+
+.oyl-blocks-chart__numbers {
+  block-size: calc(var(--oyl-font-size-sm) + var(--oyl-space-xs));
+  container: oyl-blocks-numbers / inline-size;
+  grid-area: numbers;
+  position: relative;
+}
+
+.oyl-blocks-chart__label {
+  color: var(--oyl-color-ink-muted);
+  font-size: var(--oyl-font-size-sm);
+  line-height: 1;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.oyl-blocks-chart__scale > .oyl-blocks-chart__label {
+  inset-inline-end: 0;
+  transform: translateY(50%);
+}
+
+.oyl-blocks-chart__numbers > .oyl-blocks-chart__number {
+  inset-block-end: 0;
+  transform: translateX(-50%);
+}
+
+@container oyl-blocks-numbers (max-width: 30rem) {
+  .oyl-blocks-chart__number--even {
+    display: none;
+  }
+}
+
+@container oyl-blocks-numbers (max-width: 16rem) {
+  .oyl-blocks-chart__number--not-fifth {
+    display: none;
+  }
+}
+
+.oyl-blocks-chart__casing {
+  fill: none;
+  stroke: var(--oyl-color-surface);
+  stroke-linejoin: round;
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__plan {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__skipped {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 6 4;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__hold {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 1 4;
+  stroke-linecap: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__chevron {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__hatch {
+  fill: none;
+  stroke: var(--oyl-color-ink-muted);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__rule {
+  fill: none;
+  stroke: var(--oyl-color-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-blocks-chart__threshold {
+  fill: none;
+  stroke: var(--oyl-color-ink);
+  stroke-dasharray: 6 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 /*
