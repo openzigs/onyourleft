@@ -463,7 +463,7 @@ function roadAt(
   };
 }
 
-/** Degrees from the road's forward direction in `frame` to the unit heading `dx, dz`, 0 to 180. */
+/** Degrees from the road's forward direction `forwardX, forwardZ` to the unit heading `dx, dz`, 0 to 180. */
 function degreesFrom(dx: number, dz: number, forwardX: number, forwardZ: number): number {
   const cosine = dx * forwardX + dz * forwardZ;
   return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
@@ -487,12 +487,36 @@ const FULL_WIDTH_METRES = SIDE_ROAD_METRES - SIDE_ROAD_FADE_METRES;
  * How far off the drawn road a street must be {@link FULL_WIDTH_METRES} along
  * it to be an arm only because the road bends away from it, in metres:
  * **23.5** — #4592. `nearby-streets.ts` §`NEARBY_STREET_HANDOVER_METRES`, the
- * same sum: there the street's nearby piece takes over from its stub, so the
- * stub reaches it at its full width and no gap is left between the two.
+ * same constant since #4592's review: there the street's nearby piece takes
+ * over from its stub, so the stub reaches it at its full width and no gap is
+ * left between the two.
  */
 export const BEND_ARM_REACH_METRES =
   ROAD_HALF_WIDTH_METRES +
   FULL_WIDTH_METRES * Math.sin((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+
+/**
+ * How far along the route, the way a street points, {@link bendsAwayFrom}
+ * reads the road's heading, in metres: **45**, three steps of
+ * {@link HEADING_METRES}. Past it a bend is so wide that a street carried
+ * straight on is not {@link BEND_ARM_REACH_METRES} off the road
+ * {@link FULL_WIDTH_METRES} along it anyway.
+ */
+const BEND_LOOK_METRES = 3 * HEADING_METRES;
+
+/**
+ * The least angle, from the road's heading where it leaves, of an arm taken
+ * by {@link bendsAwayFrom}, in degrees: **15** — #4592's review. An arm's
+ * junction is found by producing its heading back to the centreline,
+ * `lateral / sin(angle)` metres, which a 30° arm keeps to 16 m; at 2° it was
+ * 284 m, the stub spent on a line along the road before the bend. And the
+ * shallower an arm, the further its inner edge runs along the carriageway:
+ * measured on a 90° bend of 10, 15 and 30 m with the street mapped 6.5 to 7 m
+ * outside it, an arm at 12.4° to 12.9° was drawn 2.7 m onto the carriageway,
+ * one at 13.4° and over never was. Such a street — the route's own, mapped a
+ * few metres outside a tight bend — stays a fork, drawn from the verge.
+ */
+export const BEND_ARM_LEAST_DEGREES = 15;
 
 /**
  * #4592: whether a street leaving the route along the unit heading `dx, dz`
@@ -505,14 +529,22 @@ export const BEND_ARM_REACH_METRES =
  * never touches the route, kept off the verge, and stood short of the road
  * with grass between them.
  *
- * It is one when the road's heading {@link HEADING_METRES}, twice that, … up
- * to {@link SIDE_ROAD_METRES} either way along the route is at a junction's
- * angle from the street's, and the street, `far` ({@link FULL_WIDTH_METRES}
- * along it, `undefined` where it stops sooner), is at least
- * {@link BEND_ARM_REACH_METRES} off the drawn road. On a straight road the
- * heading is the same everywhere, so a fork there is still none; and the
- * route's own street, which a bend's drawn road may leave by more than the
- * tolerance for a while, comes back to it rather than reaching that far.
+ * It is one when all of these hold:
+ *
+ * - it leaves at least {@link BEND_ARM_LEAST_DEGREES} from the road's heading;
+ * - the road's heading {@link HEADING_METRES}, twice or three times that
+ *   along the route **the way the street points** — ahead for a street
+ *   leaning forward, behind for one leaning back — is at a junction's angle
+ *   from the street's. The road it points along bends away from it; a fork
+ *   on a straight, even just past a bend, has the same road the way it
+ *   points and is still none. ⚠️ A fork just BEFORE a bend that turns away
+ *   from it is one: the road it points along does bend away;
+ * - the street, `far` ({@link FULL_WIDTH_METRES} along its own points,
+ *   whatever stands on them; `undefined` where it ends sooner, and then it is
+ *   none, as how far it reaches cannot be read), is at least
+ *   {@link BEND_ARM_REACH_METRES} off the drawn road. The route's own street, which a bend's drawn road may leave by more
+ *   than the tolerance for a while, comes back to it rather than reaching
+ *   that far.
  */
 function bendsAwayFrom(
   dx: number,
@@ -523,14 +555,16 @@ function bendsAwayFrom(
   origin: CorridorOrigin,
 ): boolean {
   if (far === undefined) return false;
+  const here = roadAt(profile, origin, along);
+  const across = Math.abs(dx * here.normalX + dz * here.normalZ);
+  if (across < Math.sin((BEND_ARM_LEAST_DEGREES * Math.PI) / 180)) return false;
   const near = nearestOnDrawnRoad(profile, origin, far.x, far.z, BEND_ARM_REACH_METRES);
   if (near !== undefined && near.distance < BEND_ARM_REACH_METRES) return false;
-  for (let by = HEADING_METRES; by <= SIDE_ROAD_METRES; by += HEADING_METRES) {
-    for (const there of [along + by, along - by]) {
-      const frame = drawnRoadFrame(profile, origin, there);
-      if (frame === undefined) continue;
-      if (atJunctionAngle(degreesFrom(dx, dz, frame.normalZ, -frame.normalX))) return true;
-    }
+  const way = dx * here.forwardX + dz * here.forwardZ >= 0 ? 1 : -1;
+  for (let by = HEADING_METRES; by <= BEND_LOOK_METRES; by += HEADING_METRES) {
+    const frame = drawnRoadFrame(profile, origin, along + way * by);
+    if (frame === undefined) continue;
+    if (atJunctionAngle(degreesFrom(dx, dz, frame.normalZ, -frame.normalX))) return true;
   }
   return false;
 }
@@ -552,10 +586,60 @@ export function leavesAtJunctionAngle(
   profile: RouteProfile,
   origin: CorridorOrigin,
 ): boolean {
+  const leaving = leavingOf(points, start, step, profile, origin);
+  if (leaving === undefined) return false;
+  const { dx, dz, along, far } = leaving;
+  const there = roadAt(profile, origin, along);
+  return (
+    atJunctionAngle(degreesFrom(dx, dz, there.forwardX, there.forwardZ)) ||
+    bendsAwayFrom(dx, dz, along, far, profile, origin)
+  );
+}
+
+/**
+ * #4592: whether the street through `points`, leaving the route at
+ * `points[start]` in direction `step`, is an arm because the road bends away
+ * from it ({@link bendsAwayFrom}), read on the street's own points.
+ */
+function bendArm(
+  points: readonly number[],
+  start: number,
+  step: number,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): boolean {
+  const leaving = leavingOf(points, start, step, profile, origin);
+  return (
+    leaving !== undefined &&
+    bendsAwayFrom(leaving.dx, leaving.dz, leaving.along, leaving.far, profile, origin)
+  );
+}
+
+/**
+ * How the street through `points` leaves the route at `points[start]` in
+ * direction `step`: its unit heading over {@link HEADING_METRES}, where along
+ * the road it leaves, and its point {@link FULL_WIDTH_METRES} along it, if it
+ * runs that far. `undefined` where the point is not on the route or the
+ * street has no heading.
+ */
+function leavingOf(
+  points: readonly number[],
+  start: number,
+  step: number,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+):
+  | {
+      readonly dx: number;
+      readonly dz: number;
+      readonly along: number;
+      readonly far: { readonly x: number; readonly z: number } | undefined;
+    }
+  | undefined {
   const x0 = points[start] as number;
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
-  if (leaves === undefined) return false;
+  if (leaves === undefined) return undefined;
   let metres = 0;
   let px = x0;
   let pz = z0;
@@ -582,14 +666,8 @@ export function leavesAtJunctionAngle(
     headingZ = pz - z0;
   }
   const length = Math.hypot(headingX, headingZ);
-  if (!(length > 0)) return false;
-  const dx = headingX / length;
-  const dz = headingZ / length;
-  const there = roadAt(profile, origin, leaves.along);
-  return (
-    atJunctionAngle(degreesFrom(dx, dz, there.forwardX, there.forwardZ)) ||
-    bendsAwayFrom(dx, dz, leaves.along, far, profile, origin)
-  );
+  if (!(length > 0)) return undefined;
+  return { dx: headingX / length, dz: headingZ / length, along: leaves.along, far };
 }
 
 /** Whether a point is on another stretch of the route than the one at `along`. */
@@ -643,8 +721,6 @@ function armFrom(
   let pz = z0;
   let headingX = 0;
   let headingZ = 0;
-  // #4592: where the arm is at its stub's full width, if it gets that far.
-  let far: { x: number; z: number } | undefined;
   for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
     const x = points[at] as number;
     const z = points[at + 1] as number;
@@ -665,7 +741,6 @@ function armFrom(
       headingX = x - x0;
       headingZ = z - z0;
     }
-    far ??= metres >= FULL_WIDTH_METRES ? { x, z } : undefined;
     if (metres >= SIDE_ROAD_METRES + SIDE_ROAD_STEP_METRES) break;
   }
   if (metres < SIDE_ROAD_MIN_METRES) return undefined;
@@ -679,10 +754,12 @@ function armFrom(
   const dz = headingZ / length;
   const there = roadAt(profile, origin, leaves.along);
   const angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
-  if (
-    !atJunctionAngle(angleDegrees) &&
-    !bendsAwayFrom(dx, dz, leaves.along, far, profile, origin)
-  ) {
+  // #4592: an arm only because the road bends away from it is taken on the
+  // answer `leavesAtJunctionAngle` gives, read on the street's own points and not
+  // where this walk stopped (at a house, water or the land read), so that
+  // `nearby-streets.ts`, which asks it, never draws the street from the
+  // hand-over alone where no stub was built.
+  if (!atJunctionAngle(angleDegrees) && !bendArm(points, start, step, profile, origin)) {
     return undefined;
   }
   // Back along the heading to the centreline: `lateral` falls by `rate` a metre.

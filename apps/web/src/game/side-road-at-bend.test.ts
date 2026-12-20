@@ -21,72 +21,135 @@
 import { describe, expect, it } from 'vitest';
 
 import { distanceOnRoute, elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
-import type { StreetFeature } from '@onyourleft/map-features';
+import {
+  NO_BUILDING_FIELDS,
+  type BuildingFeature,
+  type StreetFeature,
+} from '@onyourleft/map-features';
 
 import {
-  BEND_ARM_REACH_METRES,
+  BEND_ARM_LEAST_DEGREES,
   mappedJunctions,
+  SERVICE_FOOTPRINT_MARGIN_METRES,
   SIDE_ROAD_WIDTHS,
+  type Junction,
   type SideRoad,
 } from './cross-streets';
 import { ROAD_CLEARANCE_METRES } from './landform';
 import { NEARBY_STREET_HANDOVER_METRES } from './nearby-streets';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
-import { sampledCornerRoute } from './route-fixtures-testing';
+import { northRoute, sampledCornerRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
+import { streetsAt, type PavementMesh } from './streets';
 import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** Where every `sampledCornerRoute` starts to bend, in metres along it. */
 const BEND_STARTS = 1_500;
 
-function corridorOf(profile: RouteProfile, streets: readonly StreetFeature[]): WorldCorridor {
+/** Half the main carriageway, in metres. */
+const ROAD_HALF = ROAD_WIDTH_METRES / 2;
+
+function corridorOf(
+  profile: RouteProfile,
+  streets: readonly StreetFeature[],
+  buildings: readonly BuildingFeature[] = [],
+): WorldCorridor {
   return {
     routeId: 'side-road-at-bend-fixture',
     origin: corridorOrigin(profile),
     covered: () => true,
     coveredBoxes: [],
     landUse: [],
-    buildings: [],
+    buildings,
     paths: [],
     streets,
+  };
+}
+
+/** The road's frame at `along`, with its forward direction. */
+function frameAt(profile: RouteProfile, along: number) {
+  const here = drawnRoadFrame(profile, corridorOrigin(profile), along);
+  if (here === undefined) throw new Error(`no road at ${String(along)}`);
+  return { ...here, forwardX: here.normalZ, forwardZ: -here.normalX };
+}
+
+/** A straight street from `(x, z)` along `(dx, dz)` for `length` metres. */
+function street(
+  x: number,
+  z: number,
+  dx: number,
+  dz: number,
+  length: number,
+  kindDetail = 'residential',
+): StreetFeature {
+  return {
+    kind: 'minor_road',
+    kindDetail,
+    grade: 'ground',
+    line: Float32Array.from([x, z, x + dx * length, z + dz * length]),
   };
 }
 
 /**
  * The route's own street, mapped along the leg before the bend from 100 m
  * before it, and carried straight on past where the route bends off it, for
- * 200 m — `offset` metres to the outside of the bend (the left of a right-hand
+ * 300 m — `offset` metres to the outside of the bend (the left of a right-hand
  * bend), 0 for the street the route rides.
  */
-function straightOn(profile: RouteProfile, offset = 0): StreetFeature {
-  const here = drawnRoadFrame(profile, corridorOrigin(profile), BEND_STARTS - 100);
-  if (here === undefined) throw new Error('no road before the bend');
-  const forwardX = here.normalZ;
-  const forwardZ = -here.normalX;
-  const x = here.x - here.normalX * offset;
-  const z = here.z - here.normalZ * offset;
-  return {
-    kind: 'minor_road',
-    kindDetail: 'residential',
-    grade: 'ground',
-    line: Float32Array.from([x, z, x + forwardX * 300, z + forwardZ * 300]),
-  };
+function straightOn(profile: RouteProfile, offset = 0, kindDetail = 'residential'): StreetFeature {
+  const here = frameAt(profile, BEND_STARTS - 100);
+  return street(
+    here.x - here.normalX * offset,
+    here.z - here.normalZ * offset,
+    here.forwardX,
+    here.forwardZ,
+    300,
+    kindDetail,
+  );
+}
+
+/**
+ * The leg after the bend's own street, mapped from 100 m along that leg back
+ * past where the route joins it, for 300 m: the same side road met from the
+ * other end, leaning back from the rider where it leaves.
+ */
+function straightBack(profile: RouteProfile, degrees: number, radius: number): StreetFeature {
+  const here = frameAt(profile, BEND_STARTS + (radius * degrees * Math.PI) / 180 + 100);
+  return street(here.x, here.z, -here.forwardX, -here.forwardZ, 300);
+}
+
+/** A street leaving the road's centreline at `along`, `angle` degrees from forward, on `side`. */
+function fork(profile: RouteProfile, along: number, angle: number, side: 1 | -1): StreetFeature {
+  const here = frameAt(profile, along);
+  const radians = (angle * Math.PI) / 180;
+  return street(
+    here.x,
+    here.z,
+    here.forwardX * Math.cos(radians) + here.normalX * side * Math.sin(radians),
+    here.forwardZ * Math.cos(radians) + here.normalZ * side * Math.sin(radians),
+    150,
+  );
 }
 
 function sideRoadsOf(
   profile: RouteProfile,
-  streets: readonly StreetFeature[],
+  corridor: WorldCorridor,
+  rider = BEND_STARTS - 120,
 ): readonly SideRoad[] {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
-    state: { ...start, ride: { ...start.ride, distance: metres(BEND_STARTS - 120) } },
-    worldCorridor: corridorOf(profile, streets),
+    state: { ...start, ride: { ...start.ride, distance: metres(rider) } },
+    worldCorridor: corridor,
   }).sideRoads;
+}
+
+function junctionsOf(profile: RouteProfile, corridor: WorldCorridor) {
+  return mappedJunctions(corridor, profile, corridorOrigin(profile), scatterSeed(profile));
 }
 
 function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number): number {
@@ -124,138 +187,240 @@ function toTarmac(roads: readonly SideRoad[], x: number, z: number): number {
   return nearest;
 }
 
-/** Points along `street`'s line every half metre, each with its distance to the drawn road. */
+/** Points along a straight street's line every half metre: how far along, and off the drawn road. */
 function alongStreet(
   profile: RouteProfile,
-  street: StreetFeature,
-): { x: number; z: number; off: number }[] {
+  line: StreetFeature,
+): { x: number; z: number; at: number; off: number }[] {
   const origin = corridorOrigin(profile);
-  const [ax, az, bx, bz] = street.line as unknown as [number, number, number, number];
+  const [ax, az, bx, bz] = line.line as unknown as [number, number, number, number];
   const length = Math.hypot(bx - ax, bz - az);
-  const out: { x: number; z: number; off: number }[] = [];
+  const out: { x: number; z: number; at: number; off: number }[] = [];
   for (let at = 0; at <= length; at += 0.5) {
     const x = ax + ((bx - ax) * at) / length;
     const z = az + ((bz - az) * at) / length;
-    out.push({ x, z, off: distanceToDrawnRoad(profile, origin, x, z, 400) });
+    out.push({ x, z, at, off: distanceToDrawnRoad(profile, origin, x, z, 400) });
+  }
+  return out;
+}
+
+/** The first point of the street, past one on the carriageway, that is off it: its mouth. */
+function mouthOf(points: readonly { off: number }[]): number {
+  return points.findIndex((point, index) => {
+    const previous = points[index - 1];
+    return previous !== undefined && previous.off < ROAD_HALF && point.off >= ROAD_HALF;
+  });
+}
+
+/**
+ * Every drawn side road's highest vertex at each place in plan — so a skirt's
+ * foot under it is not read — that is within `reach` of the drawn road.
+ */
+function surfaceNearRoad(
+  profile: RouteProfile,
+  roads: readonly SideRoad[],
+  reach: number,
+): { x: number; y: number; z: number; off: number; along: number }[] {
+  const origin = corridorOrigin(profile);
+  const highest = new Map<string, { x: number; y: number; z: number }>();
+  for (const road of roads) {
+    const p = road.mesh.positions;
+    for (let at = 0; at < p.length; at += 3) {
+      const x = p[at] as number;
+      const y = p[at + 1] as number;
+      const z = p[at + 2] as number;
+      const key = `${x.toFixed(3)},${z.toFixed(3)}`;
+      if (y > (highest.get(key)?.y ?? Number.NEGATIVE_INFINITY)) highest.set(key, { x, y, z });
+    }
+  }
+  const out: { x: number; y: number; z: number; off: number; along: number }[] = [];
+  for (const { x, y, z } of highest.values()) {
+    const near = nearestOnDrawnRoad(profile, origin, x, z, reach);
+    if (near !== undefined && near.distance <= reach) {
+      out.push({ x, y, z, off: near.distance, along: near.along });
+    }
   }
   return out;
 }
 
 /**
- * The bends: a square one climbing to it at 4 %, so the street leaves the road
- * on a hillside, and a gentler level one; each wide enough that the street
- * leaves it as a fork.
+ * The side road the street draws meets the road: from where it leaves the
+ * carriageway out to 100 m off the road every point of it is on drawn tarmac,
+ * the drawn surface on the road's edge is at the road's own height, and its
+ * nearby piece runs on from its stub, from the hand-over out.
+ */
+function expectMeetsTheRoad(profile: RouteProfile, line: StreetFeature): void {
+  const corridor = corridorOf(profile, [line]);
+  expect(junctionsOf(profile, corridor)).toHaveLength(1);
+  const roads = sideRoadsOf(profile, corridor);
+  const points = alongStreet(profile, line);
+  const mouth = mouthOf(points);
+  expect(mouth).toBeGreaterThan(0);
+  const gaps = points
+    .slice(mouth)
+    .filter((point) => point.off <= 100)
+    .map((point) => toTarmac(roads, point.x, point.z));
+  expect(gaps.length).toBeGreaterThan(100);
+  expect(Math.max(...gaps)).toBeLessThan(0.05);
+  const origin = corridorOrigin(profile);
+  const onEdge = surfaceNearRoad(profile, roads, ROAD_HALF + 0.25);
+  expect(onEdge.length).toBeGreaterThanOrEqual(2);
+  for (const { y, along } of onEdge) {
+    const surface = elevationAt(profile, distanceOnRoute(profile, along)) - origin.elevation;
+    expect(Math.abs(y - surface)).toBeLessThan(0.1);
+  }
+  const pieces = roads.filter((road) => road.junction.source === 'street');
+  expect(pieces.length).toBeGreaterThan(0);
+  for (const piece of pieces) {
+    const p = piece.mesh.positions;
+    for (let at = 0; at < p.length; at += 3) {
+      expect(
+        distanceToDrawnRoad(profile, origin, p[at] as number, p[at + 2] as number, 400),
+      ).toBeGreaterThan(NEARBY_STREET_HANDOVER_METRES - SIDE_ROAD_WIDTHS.minor / 2 - 0.1);
+    }
+  }
+}
+
+/**
+ * The bends a street is carried straight on past: a square one climbing to it
+ * at 4 %, so the street leaves the road on a hillside, a gentler level one,
+ * and two wider square ones, where the road has turned its 30° from the
+ * street only 30 m (R 120) and 45 m (R 150) along from where the street
+ * leaves it.
  */
 const BENDS = [
   { degrees: 90, radius: 60, grade: 0.04 },
   { degrees: 60, radius: 80, grade: 0 },
+  { degrees: 90, radius: 120, grade: 0 },
+  { degrees: 90, radius: 150, grade: 0 },
 ] as const;
 
 describe('a side road on the outside of a bend meets the road — #4592', () => {
-  it("reaches the nearby streets' hand-over before its stub fades", () => {
-    expect(BEND_ARM_REACH_METRES).toBe(NEARBY_STREET_HANDOVER_METRES);
-  });
-
   for (const { degrees, radius, grade } of BENDS) {
     it(`the street carried straight on past a ${String(degrees)}° bend of ${String(radius)} m is drawn from the road's edge, with no gap`, () => {
       const profile = sampledCornerRoute(degrees, 'right', radius, grade);
-      const street = straightOn(profile);
-      const roads = sideRoadsOf(profile, [street]);
-      const points = alongStreet(profile, street);
-      // Where the street's centreline leaves the drawn road's carriageway, past the bend's start.
-      const mouth = points.findIndex((point, index) => {
-        const previous = points[index - 1];
-        return (
-          previous !== undefined &&
-          previous.off < ROAD_WIDTH_METRES / 2 &&
-          point.off >= ROAD_WIDTH_METRES / 2
-        );
-      });
-      expect(mouth).toBeGreaterThan(0);
-      // From there out to 40 m beyond the stub's fade, every point of the street is on drawn tarmac.
-      const gaps = points
-        .slice(mouth)
-        .filter((point) => point.off <= 100)
-        .map((point) => toTarmac(roads, point.x, point.z));
-      expect(gaps.length).toBeGreaterThan(100);
-      expect(Math.max(...gaps)).toBeLessThan(0.05);
-      // And at the road's own height there: the drawn surface on the road's edge is on the
-      // road's. The highest vertex at each place, so a skirt's foot under it is not read.
-      const origin = corridorOrigin(profile);
-      const highest = new Map<string, { x: number; y: number; z: number }>();
-      for (const road of roads) {
-        const p = road.mesh.positions;
-        for (let at = 0; at < p.length; at += 3) {
-          const x = p[at] as number;
-          const y = p[at + 1] as number;
-          const z = p[at + 2] as number;
-          const key = `${x.toFixed(3)},${z.toFixed(3)}`;
-          if (y > (highest.get(key)?.y ?? Number.NEGATIVE_INFINITY)) highest.set(key, { x, y, z });
-        }
-      }
-      let onEdge = 0;
-      for (const { x, y, z } of highest.values()) {
-        const near = nearestOnDrawnRoad(profile, origin, x, z, 10);
-        if (near === undefined || near.distance > ROAD_WIDTH_METRES / 2 + 0.25) continue;
-        onEdge += 1;
-        const surface =
-          elevationAt(profile, distanceOnRoute(profile, near.along)) - origin.elevation;
-        expect(Math.abs(y - surface)).toBeLessThan(0.1);
-      }
-      expect(onEdge).toBeGreaterThanOrEqual(2);
-      // Its nearby piece runs on from the stub, from the hand-over out, and does not double it.
-      const pieces = roads.filter((road) => road.junction.source === 'street');
-      expect(roads.filter((road) => road.junction.source === 'mapped')).toHaveLength(1);
-      expect(pieces.length).toBeGreaterThan(0);
-      for (const piece of pieces) {
-        const p = piece.mesh.positions;
-        for (let at = 0; at < p.length; at += 3) {
+      expectMeetsTheRoad(profile, straightOn(profile));
+    });
+  }
+
+  it('so is the leg after the bend’s street, carried back past where the route joins it', () => {
+    // It leans back from the rider where it leaves: the road it points along is the leg before.
+    const profile = sampledCornerRoute(90, 'right', 60);
+    expectMeetsTheRoad(profile, straightBack(profile, 90, 60));
+  });
+
+  it('and so is a fork 20 m before a bend that turns away from it', () => {
+    const profile = sampledCornerRoute(60, 'right', 60);
+    expectMeetsTheRoad(profile, fork(profile, BEND_STARTS - 20, 25, -1));
+  });
+
+  it('a fork on the straight after a bend is still a fork: the road it points along does not bend', () => {
+    const profile = sampledCornerRoute(60, 'right', 60);
+    const end = BEND_STARTS + (60 * Math.PI) / 3;
+    for (const after of [20, 40]) {
+      for (const angle of [25, 28]) {
+        for (const side of [1, -1] as const) {
+          const corridor = corridorOf(profile, [fork(profile, end + after, angle, side)]);
           expect(
-            distanceToDrawnRoad(profile, origin, p[at] as number, p[at + 2] as number, 400),
-          ).toBeGreaterThan(NEARBY_STREET_HANDOVER_METRES - SIDE_ROAD_WIDTHS.minor / 2 - 0.1);
+            junctionsOf(profile, corridor),
+            `${String(angle)}° ${String(after)} m after, side ${String(side)}`,
+          ).toEqual([]);
         }
       }
-    });
+    }
+  });
 
-    it(`the route's own street, mapped round a ${String(degrees)}° bend wider than the road is drawn, is no side road`, () => {
-      const profile = sampledCornerRoute(degrees, 'right', radius, grade);
-      const origin = corridorOrigin(profile);
-      // The two legs' lines produced to where they meet, outside the drawn bend.
-      const before = drawnRoadFrame(profile, origin, BEND_STARTS - 100);
-      const after = drawnRoadFrame(profile, origin, BEND_STARTS + radius * Math.PI + 200);
-      if (before === undefined || after === undefined) throw new Error('no road');
-      const tangent = radius * Math.tan((degrees * Math.PI) / 360);
-      const cornerX = before.x + before.normalZ * (100 + tangent);
-      const cornerZ = before.z - before.normalX * (100 + tangent);
-      const street: StreetFeature = {
-        kind: 'minor_road',
-        kindDetail: 'residential',
-        grade: 'ground',
-        line: Float32Array.from([
-          before.x,
-          before.z,
-          cornerX,
-          cornerZ,
-          cornerX + after.normalZ * 200,
-          cornerZ - after.normalX * 200,
-        ]),
+  it('a street that stops within 40 m of where it leaves the bend is not taken on its rule: how far it reaches cannot be read', () => {
+    const profile = sampledCornerRoute(90, 'right', 60);
+    const whole = straightOn(profile);
+    const points = alongStreet(profile, whole);
+    const leaves = points.findIndex((point, index) => index > mouthOf(points) && point.off > 8);
+    const [ax, az, bx, bz] = whole.line as unknown as [number, number, number, number];
+    const length = Math.hypot(bx - ax, bz - az);
+    // Ending 30 m past where it leaves: long enough for an arm, short of the stub's full width.
+    const ends = (points[leaves] as { at: number }).at + 30;
+    const short = street(ax, az, (bx - ax) / length, (bz - az) / length, ends);
+    expect(junctionsOf(profile, corridorOf(profile, [short]))).toEqual([]);
+    expect(junctionsOf(profile, corridorOf(profile, [whole]))).toHaveLength(1);
+  });
+
+  it('a street mapped a few metres outside a tight bend is never drawn onto the carriageway, nor left with a gap', () => {
+    // #4592's review: produced back to the centreline, a shallow arm's junction
+    // was found up to 298 m before the bend and its stub drawn 2.7 m onto the road.
+    for (const radius of [10, 15, 20, 30, 40]) {
+      const profile = sampledCornerRoute(90, 'right', radius);
+      for (const offset of [5, 6, 6.5, 7, 7.5, 7.9]) {
+        const line = straightOn(profile, offset);
+        const label = `R ${String(radius)}, ${String(offset)} m outside`;
+        const roads = sideRoadsOf(profile, corridorOf(profile, [line]));
+        const stubs = roads.filter((road) => road.junction.source === 'mapped');
+        for (const { off } of surfaceNearRoad(profile, stubs, ROAD_HALF)) {
+          expect(off, label).toBeGreaterThan(ROAD_HALF - 0.05);
+        }
+        // Wherever the street is 8 m off the road, out to 100 m, it is drawn.
+        const undrawn = alongStreet(profile, line).filter(
+          (point) => point.off >= 8 && point.off <= 100 && toTarmac(roads, point.x, point.z) > 0.05,
+        );
+        expect(undrawn.length, label).toBe(0);
+      }
+    }
+  });
+
+  it('a driveway carried straight on to a house is drawn from the road to the house', () => {
+    // #4592's review: the stub's walk stops at the house, and the street's own
+    // points decide whether it is an arm, so `nearby-streets.ts` agrees with it.
+    const profile = sampledCornerRoute(90, 'right', 60);
+    const line = straightOn(profile, 0, 'driveway');
+    const points = alongStreet(profile, line);
+    const mouth = mouthOf(points);
+    const leaves = points.findIndex((point, index) => index > mouth && point.off > 8);
+    const leavesAt = (points[leaves] as { at: number }).at;
+    for (const out of [25, 32, 38]) {
+      // A 12 m house square across the driveway, its near wall `out` metres past where it leaves.
+      const [ax, az, bx, bz] = line.line as unknown as [number, number, number, number];
+      const length = Math.hypot(bx - ax, bz - az);
+      const dx = (bx - ax) / length;
+      const dz = (bz - az) / length;
+      const centre = leavesAt + out + 6;
+      const cx = ax + dx * centre;
+      const cz = az + dz * centre;
+      const house: BuildingFeature = {
+        kind: 'building',
+        heightMetres: 6,
+        minHeightMetres: null,
+        ...NO_BUILDING_FIELDS,
+        rings: [
+          Float32Array.from(
+            [
+              [-6, -6],
+              [6, -6],
+              [6, 6],
+              [-6, 6],
+            ].flatMap(([along, across]) => [
+              cx + dx * (along as number) + dz * (across as number),
+              cz + dz * (along as number) - dx * (across as number),
+            ]),
+          ),
+        ],
       };
-      // Its corner is off the drawn road by more than a junction's tolerance.
-      expect(distanceToDrawnRoad(profile, origin, cornerX, cornerZ, 400)).toBeGreaterThan(8);
-      expect(
-        mappedJunctions(corridorOf(profile, [street]), profile, origin, scatterSeed(profile)),
-      ).toHaveLength(0);
-    });
+      const roads = sideRoadsOf(profile, corridorOf(profile, [line], [house]));
+      const short = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES + 2.5;
+      const undrawn = points
+        .slice(mouth)
+        .filter((point) => point.at <= leavesAt + out - short)
+        .filter((point) => toTarmac(roads, point.x, point.z) > 0.05);
+      expect(undrawn.length, `house ${String(out)} m out`).toBe(0);
+    }
+  });
 
+  for (const { degrees, radius } of BENDS.slice(0, 2)) {
     it(`a street beside it that never meets the route keeps its gap at a ${String(degrees)}° bend`, () => {
-      const profile = sampledCornerRoute(degrees, 'right', radius, grade);
+      const profile = sampledCornerRoute(degrees, 'right', radius);
       // 12 m to the outside: never within a junction's tolerance of the road, so never a side road.
-      const street = straightOn(profile, 12);
-      const roads = sideRoadsOf(profile, [street]);
+      const corridor = corridorOf(profile, [straightOn(profile, 12)]);
+      expect(junctionsOf(profile, corridor)).toHaveLength(0);
+      const roads = sideRoadsOf(profile, corridor);
       const origin = corridorOrigin(profile);
-      expect(
-        mappedJunctions(corridorOf(profile, [street]), profile, origin, scatterSeed(profile)),
-      ).toHaveLength(0);
       let drawn = 0;
       let nearest = Number.POSITIVE_INFINITY;
       for (const road of roads) {
@@ -271,7 +436,78 @@ describe('a side road on the outside of a bend meets the road — #4592', () => 
       // It is drawn, and nowhere nearer the road than the verge.
       expect(drawn).toBeGreaterThan(0);
       expect(nearest).toBeGreaterThanOrEqual(ROAD_CLEARANCE_METRES - 0.01);
-      expect(SIDE_ROAD_WIDTHS.minor / 2 + ROAD_CLEARANCE_METRES).toBeLessThan(12);
+    });
+
+    it(`the route's own street, mapped round a ${String(degrees)}° bend wider than the road is drawn, is no side road`, () => {
+      const profile = sampledCornerRoute(degrees, 'right', radius);
+      const origin = corridorOrigin(profile);
+      // The two legs' lines produced to where they meet, outside the drawn bend.
+      const before = frameAt(profile, BEND_STARTS - 100);
+      const after = frameAt(profile, BEND_STARTS + radius * Math.PI + 200);
+      const tangent = radius * Math.tan((degrees * Math.PI) / 360);
+      const cornerX = before.x + before.forwardX * (100 + tangent);
+      const cornerZ = before.z + before.forwardZ * (100 + tangent);
+      const line: StreetFeature = {
+        kind: 'minor_road',
+        kindDetail: 'residential',
+        grade: 'ground',
+        line: Float32Array.from([
+          before.x,
+          before.z,
+          cornerX,
+          cornerZ,
+          cornerX + after.forwardX * 200,
+          cornerZ + after.forwardZ * 200,
+        ]),
+      };
+      // Its corner is off the drawn road by more than a junction's tolerance.
+      expect(distanceToDrawnRoad(profile, origin, cornerX, cornerZ, 400)).toBeGreaterThan(8);
+      expect(junctionsOf(profile, corridorOf(profile, [line]))).toHaveLength(0);
     });
   }
+
+  it('a city centre’s pavement is broken across the whole mouth of an arm a bend takes under 30°', () => {
+    // #4592's review: an arm's angle is what it is, and the pavement's break
+    // read it clamped at 30°, as no arm was shallower before.
+    const profile = northRoute(6_000, () => 40);
+    const origin = corridorOrigin(profile);
+    const angle = BEND_ARM_LEAST_DEGREES + 3;
+    const junction: Junction = {
+      along: 1_500,
+      source: 'mapped',
+      arms: [{ side: 1, angleDegrees: angle, widthClass: 'minor', line: new Float32Array(0) }],
+    };
+    const city = streetsAt(
+      profile,
+      origin,
+      scatterSeed(profile),
+      0,
+      profile.totalDistance,
+      undefined,
+      undefined,
+      { classAt: (along) => (along >= 1_000 && along < 2_000 ? 'city-centre' : 'unknown') },
+      [junction],
+    ).filter((each) => each.wrappedSite < 0);
+    // Where the arm's edges cross the pavement's line, either side of the junction.
+    const mouth = SIDE_ROAD_WIDTHS.minor / 2 / Math.sin((angle * Math.PI) / 180);
+    expect(mouth).toBeGreaterThan(SIDE_ROAD_WIDTHS.minor / 2 / 0.5 + 2);
+    const tops = city.flatMap((each) => topsOf(each.pavement));
+    const onSide = tops
+      .map(({ x, z }) => nearestOnDrawnRoad(profile, origin, x, z, 20))
+      .filter((near) => near !== undefined && near.lateral > 0)
+      .map((near) => (near as { along: number }).along);
+    expect(onSide.length).toBeGreaterThan(0);
+    expect(onSide.filter((along) => Math.abs(along - 1_500) < mouth)).toEqual([]);
+  });
 });
+
+/** The top of a pavement: the vertices whose normal is straight up. */
+function topsOf(mesh: PavementMesh): { readonly x: number; readonly z: number }[] {
+  const top = [];
+  for (let at = 0; at < mesh.positions.length / 3; at += 1) {
+    if ((mesh.normals[at * 3 + 1] as number) > 0.999) {
+      top.push({ x: mesh.positions[at * 3] as number, z: mesh.positions[at * 3 + 2] as number });
+    }
+  }
+  return top;
+}
