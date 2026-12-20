@@ -658,6 +658,49 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
       expectStripReadable(graph, fixture, viewport.laneShown);
     }
   });
+
+  // #4547's review: the tablet tier's lane cutoff and the line's
+  // (`theme.css` §"The tablet tier, where the readings are *To go*'s
+  // 2.45 rem") agree, so at no strip height is a lane drawn under its 24 px
+  // floor, with or without the line. No window gives a strip between 96 and
+  // 128 px today, so the height is set here, a pixel at a time, across both.
+  test('never leaves the lane under its floor, at any strip height, at the tablet’s reading size', async ({
+    page,
+  }) => {
+    const viewport = GRAPH_VIEWPORTS[0];
+    const fixture = STRIP_FIXTURES[0];
+    if (viewport === undefined || fixture === undefined) throw new Error('no viewport');
+    await openRide(page, viewport, `?trainer=workout&graph=${fixture.graph}`);
+    const seen: string[] = [];
+    for (let height = 80; height <= 136; height += 1) {
+      await page.evaluate((px) => {
+        const id = 'oyl-test-strip-height';
+        const style = document.getElementById(id) ?? document.createElement('style');
+        style.id = id;
+        style.textContent = `.oyl-hud__route > .oyl-workout-strip.oyl-hud__plan-svg { height: ${px}px !important; }`;
+        document.head.append(style);
+      }, height);
+      const graph = await graphOnTheHud(page);
+      if (graph === undefined) throw new Error('no workout strip on the HUD');
+      expect(Math.abs(graph.strip.height - height)).toBeLessThanOrEqual(0.5);
+      const lane = graph.laneBox?.height ?? 0;
+      // The readings keep their size at every height.
+      expect(graph.readings.fontSize).toBeGreaterThanOrEqual(
+        (graph.toGoFontSize ?? Infinity) - 0.01,
+      );
+      if (graph.laneDrawn && lane < 24 - SUBPIXEL_TOLERANCE) {
+        seen.push(
+          `${height} px: lane ${lane.toFixed(1)} px, line ${graph.textShown ? 'shown' : 'hidden'}`,
+        );
+      }
+      // And no lane hidden that had the room: from 105 px (a 100 px content
+      // box, 76 px of readings, profile and gaps plus the 24 px floor).
+      if (height >= 105 && !graph.laneDrawn) seen.push(`${height} px: no lane`);
+      // The line only over a lane, never in its place.
+      if (graph.textShown && !graph.laneDrawn) seen.push(`${height} px: line without a lane`);
+    }
+    expect(seen).toEqual([]);
+  });
 });
 
 /**

@@ -11083,19 +11083,26 @@ html:has(.oyl-open-world__go) {
   }
 }
 
-/* The tablet tier, where the readings are *To go*'s 2.45 rem: the lane goes
-   when it would be under 24 px, the floor `ride-workout.browser.spec.ts`
-   holds a lane to. Measured in the pinned Chromium at 1280×800: a 128 px
-   strip gives its lane 29 px with the 16 px line and its 2 px gap shown, so
-   everything but the lane and the line is 128 − 29 − 18 = 81 px (readings
-   52, profile 20, two gaps, the padding and the hairline). 81 + 24 = 105 px
-   = 6.5625 rem. Owner ruling 2026-12-20 (#4547): at #3227's 1 : 1 window
-   the strip is 6 rem, 96 px, and its lane was 15 px, so there the lane is
-   not drawn and the readings keep their size; a landscape tablet's 8 rem
-   strip keeps its lane. */
+/* The tablet tier, where the readings are *To go*'s 2.45 rem (and, as that
+   rule is, only while riding): the lane goes when it would be under 24 px,
+   the floor `ride-workout.browser.spec.ts` holds a lane to. ⚠️ A container
+   query reads the strip's CONTENT box, its height less the 4 px padding and
+   the 1 px hairline above. Measured in the pinned Chromium at 1280×800, the
+   strip set a pixel at a time: with no line the lane is that content height
+   less 76 px (readings 52, profile 20, two 2 px gaps), with the line less
+   94 px (the 16 px line and its gap).
+   - The lane: 76 + 24 = 100 px = 6.25 rem.
+   - The line needs no rule of its own here: it shows above the 7.5 rem
+     (120 px) cutoff above, where the lane is at least 121 − 94 = 27 px.
+   Owner ruling 2026-12-20 (#4547): at #3227's 1 : 1 window the strip is
+   6 rem, 96 px (a 91 px content box), and its lane was 15 px, so there the
+   lane is not drawn and the readings keep their size; a landscape tablet's
+   8 rem strip keeps its lane (29 px) and its line.
+   `ride-workout.browser.spec.ts` §"never leaves the lane under its floor"
+   sets the strip to every height from 80 to 136 px. */
 @media (min-width: 46rem) and (min-height: 47rem) {
-  @container oyl-workout-strip (height < 6.5625rem) {
-    .oyl-workout-strip__lane {
+  @container oyl-workout-strip (height < 6.25rem) {
+    .oyl-game--riding .oyl-workout-strip__lane {
       display: none;
     }
   }
