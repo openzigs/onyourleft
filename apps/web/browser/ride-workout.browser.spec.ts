@@ -73,6 +73,8 @@ interface GraphSight {
   readonly stacked: boolean;
   readonly route: Box | undefined;
   readonly laneBox: Box | undefined;
+  /** Whether the lane is drawn at all: a strip without room for it hides it (`display: none`). */
+  readonly laneDrawn: boolean;
   /** #3662: the workout's profile, where the progress bar was. */
   readonly profileBox: Box | undefined;
   /** #3662: the two readings, their digits' size, and how far they overrun their boxes. */
@@ -146,6 +148,7 @@ async function graphOnTheHud(page: Page): Promise<GraphSight | undefined> {
       ),
       route: route === null ? undefined : boxOf(route),
       laneBox: lane === null ? undefined : boxOf(lane),
+      laneDrawn: lane !== null && getComputedStyle(lane).display !== 'none',
       profileBox: profile === null ? undefined : boxOf(profile),
       readings: {
         box: boxOf(readings),
@@ -315,11 +318,20 @@ const GAPS_SETTLE_MOST_MS = 9_000;
 const GRAPH_VIEWPORTS: readonly (Viewport & {
   readonly riderClear: boolean;
   readonly stacked: boolean;
+  /**
+   * Whether the strip has room for its lane (`theme.css` §"THE RUNNING
+   * WORKOUT'S STRIP ON THE HUD"): a landscape tablet's 128 px strip does, a
+   * tablet upright's 80 px one does not, and #3227's 1 : 1 window's 96 px one
+   * does not either, as the readings there are *To go*'s 2.45 rem (owner
+   * ruling 2026-12-20, #4547).
+   */
+  readonly laneShown: boolean;
 })[] = [
   ...OVERLAY_VIEWPORTS.filter((each) => Math.min(each.width, each.height) > 480).map((each) => ({
     ...each,
     riderClear: true,
     stacked: false,
+    laneShown: each.width > each.height,
   })),
   {
     name: '#1169’s — 802×600',
@@ -328,6 +340,7 @@ const GRAPH_VIEWPORTS: readonly (Viewport & {
     unstagedFails: true,
     riderClear: true,
     stacked: true,
+    laneShown: true,
   },
   {
     name: '#3227’s square corners window — 900×900',
@@ -336,6 +349,7 @@ const GRAPH_VIEWPORTS: readonly (Viewport & {
     unstagedFails: false,
     riderClear: true,
     stacked: true,
+    laneShown: false,
   },
   {
     // A landscape near-square window keeps #2070's 8 rem plan and one line.
@@ -345,6 +359,7 @@ const GRAPH_VIEWPORTS: readonly (Viewport & {
     unstagedFails: false,
     riderClear: true,
     stacked: false,
+    laneShown: true,
   },
 ];
 
@@ -441,7 +456,11 @@ const HUD_ZONES = new Set([
  * there is room for one, the workout's profile in the HUD's zone colours and
  * a line naming the next block where there is room for that too.
  */
-function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)[number]): void {
+function expectStripReadable(
+  graph: GraphSight,
+  fixture: (typeof STRIP_FIXTURES)[number],
+  laneShown: boolean,
+): void {
   const { laneBox, profileBox, readings } = graph;
   if (laneBox === undefined || profileBox === undefined) {
     throw new Error('the strip is missing its lane or its profile');
@@ -488,10 +507,13 @@ function expectStripReadable(graph: GraphSight, fixture: (typeof STRIP_FIXTURES)
       fixture.lane === 'power' ? /Your power: \d+ W\./ : /(Heart rate: \d+ bpm|No heart rate)\./,
     );
   }
-  // The lane, where the strip has the room: at least 96 px tall, it is drawn
-  // and is a lane to read; shorter (a tablet upright), it gives way first
-  // after the line, and the readings and the profile stay.
-  if (graph.strip.height >= 96 - SUBPIXEL_TOLERANCE) {
+  // The lane, where the strip has the room (`laneShown`): drawn, and a lane
+  // to read. Where it has not (a tablet upright; #3227's 1 : 1 window, whose
+  // 96 px strip holds the 2.45 rem readings — owner ruling 2026-12-20), it
+  // gives way first after the line: not drawn at all, not squeezed, and the
+  // readings and the profile stay, one under the other.
+  expect(graph.laneDrawn).toBe(laneShown);
+  if (laneShown) {
     expect(laneBox.height).toBeGreaterThanOrEqual(24);
     expect(laneBox.top).toBeGreaterThanOrEqual(readings.box.bottom - SUBPIXEL_TOLERANCE);
     expect(profileBox.top).toBeGreaterThanOrEqual(laneBox.bottom - SUBPIXEL_TOLERANCE);
@@ -606,7 +628,7 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
         }
 
         expect(graph.stacked, `${fixture.graph} stacked`).toBe(viewport.stacked);
-        expectStripReadable(graph, fixture);
+        expectStripReadable(graph, fixture, viewport.laneShown);
         // The strip is inside the route panel.
         expect(graph.route).toBeDefined();
         expect(graph.strip.left).toBeGreaterThanOrEqual(
@@ -633,7 +655,7 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
       const graph = await graphOnTheHud(page);
       if (graph === undefined) throw new Error('no workout strip on the HUD');
       expect(graph.theme).toBe('dark');
-      expectStripReadable(graph, fixture);
+      expectStripReadable(graph, fixture, viewport.laneShown);
     }
   });
 });
