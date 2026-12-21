@@ -531,6 +531,27 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
     }
   });
 
+  it('a loop’s start line: a viaduct beside the route’s street at grade through it leaves its crossings alone', () => {
+    const route = circuitRoute(300);
+    const total: number = route.totalDistance;
+    const origin = corridorOrigin(route);
+    const { across, crossings } = fixture(route);
+    /** A way through the start line, `lateral` off the road, its points `phase` metres on from even. */
+    const through = (grade: StreetGrade, lateral: number, phase: number): StreetFeature => {
+      const pairs: [number, number][] = [];
+      for (let along = total - 60 + phase; along < total; along += 2) pairs.push([along, lateral]);
+      for (let along = phase; along <= 60; along += 2) pairs.push([along, lateral]);
+      return { kind: 'minor_road', kindDetail: '', grade, line: ringBeside(route, origin, pairs) };
+    };
+    for (const lateral of [3, 6]) {
+      const streets = [through('ground', 0, 0), through('bridge', lateral, 0.37)];
+      expect(crossings([], streets).spans).toEqual([]);
+      for (const at of [total - 1.5, total - 0.5, 0.5, 1.5]) {
+        expect(crossings([across(at)], streets).alongs).toHaveLength(1);
+      }
+    }
+  });
+
   it('out and back with the way back 6 m off the way out: under the bridge on both passes alike', () => {
     const route = outAndBackRoute({ offset: 6 });
     const { across, bridge, crossings } = fixture(route);

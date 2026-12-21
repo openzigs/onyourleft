@@ -1059,7 +1059,9 @@ const routeBridgesFound = new WeakMap<
 /**
  * How far along the route a nearer street at grade must run beside a step of
  * a bridge for that step not to carry the route, in metres: **0.25** — more
- * than where the street at grade and the bridge meet end to end.
+ * than where the street at grade and the bridge meet end to end. So a bridge
+ * step shorter than this along the route is never dropped; it can only add
+ * that much to a stretch, at a bridge's end or a loop's start line.
  */
 export const ROUTE_BRIDGE_OVERLAP_METRES = 0.25;
 
@@ -1141,20 +1143,37 @@ export function routeBridges(
     // Each step of a street at grade running with the route: its stretch of the route and how far
     // off the drawn road it is, filed by the cells of the route it covers.
     const cell = (along: number): number => Math.floor(along / SIDE_ROAD_STEP_METRES);
+    // A step's stretch of the route: one, or on a loop two where it is astride the start line, or
+    // none where its two points are on different passes.
+    const stretchesOf = (
+      pass: NearestOnRoad,
+      before: NearestOnRoad,
+      length: number,
+    ): readonly (readonly [number, number])[] => {
+      const lo = Math.min(pass.along, before.along);
+      const hi = Math.max(pass.along, before.along);
+      if (hi - lo <= length + reach) return [[lo, hi]];
+      if (profile.loop && total - (hi - lo) <= length + reach) {
+        return [
+          [hi, total],
+          [0, lo],
+        ];
+      }
+      return [];
+    };
     const atGrade = new Map<number, (readonly [number, number, number])[]>();
     const groundBudget = { metres: STREET_MAX_METRES };
     for (const street of corridor.streets) {
       if (street.grade !== 'ground') continue;
       stepsWithTheRoute(street, profile, origin, groundBudget, near, (pass, last, length) => {
         for (const before of last) {
-          const lo = Math.min(pass.along, before.along);
-          const hi = Math.max(pass.along, before.along);
-          if (hi - lo > length + reach) continue;
-          const step = [lo, hi, (pass.distance + before.distance) / 2] as const;
-          for (let key = cell(lo); key <= cell(hi); key += 1) {
-            const filed = atGrade.get(key);
-            if (filed === undefined) atGrade.set(key, [step]);
-            else filed.push(step);
+          for (const [lo, hi] of stretchesOf(pass, before, length)) {
+            const step = [lo, hi, (pass.distance + before.distance) / 2] as const;
+            for (let key = cell(lo); key <= cell(hi); key += 1) {
+              const filed = atGrade.get(key);
+              if (filed === undefined) atGrade.set(key, [step]);
+              else filed.push(step);
+            }
           }
         }
       });
@@ -1179,12 +1198,8 @@ export function routeBridges(
       if (street.grade !== 'bridge') continue;
       stepsWithTheRoute(street, profile, origin, budget, near, (pass, last, length) => {
         for (const before of last) {
-          const lo = Math.min(pass.along, before.along);
-          const hi = Math.max(pass.along, before.along);
-          if (hi - lo <= length + reach) {
+          for (const [lo, hi] of stretchesOf(pass, before, length)) {
             if (!nearerAtGrade(lo, hi, (pass.distance + before.distance) / 2)) found.push([lo, hi]);
-          } else if (profile.loop && total - (hi - lo) <= length + reach) {
-            found.push([hi, total], [0, lo]);
           }
         }
       });
