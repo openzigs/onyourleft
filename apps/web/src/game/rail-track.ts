@@ -1008,7 +1008,8 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
    * crosses the road's centreline. A skewed line's rows on the carriageway
    * spread along the route either side of it, past the ends of a bridge
    * mapped hardly longer than the track is wide, so whether a row is under
-   * the route's bridge is read at the crossing, not at the row.
+   * the route's bridge is read at the crossing, not at the row. On a loop it
+   * is wrapped round the start line, where a bridge's stretches meet.
    */
   const crossesAt = (near: NearestOnRoad, dx: number, dz: number): number => {
     const frame = drawnRoadFrame(ground.profile, ground.origin, near.along);
@@ -1016,7 +1017,11 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
     // The road's forward direction is its normal turned back a quarter (`terrain.ts` §`drawnRoadFrame`).
     const forward = dx * frame.normalZ - dz * frame.normalX;
     const across = dx * frame.normalX + dz * frame.normalZ;
-    return Math.abs(across) > 1e-6 ? near.along - (near.lateral * forward) / across : near.along;
+    const at =
+      Math.abs(across) > 1e-6 ? near.along - (near.lateral * forward) / across : near.along;
+    // On a loop, on the first lap: wrapped round the start line.
+    const total: number = ground.profile.totalDistance;
+    return ground.profile.loop ? ((at % total) + total) % total : at;
   };
   /** How far off the road the last row's centre was, where it had one. */
   let lastDistance: number | undefined;

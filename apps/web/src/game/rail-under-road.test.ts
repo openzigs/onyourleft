@@ -315,6 +315,8 @@ describe('a railway crossing the route at grade keeps its crossing — the contr
       ],
       'bridge',
     );
+    // With no street of the route's mapped, nothing at grade is nearer: its heading alone rules it out.
+    expect(routeBridges(corridorOf([], [overpass]), HUMP, ORIGIN)).toEqual([]);
     const corridor = corridorOf([lineAcross()], [...ROUTE_AT_GRADE, overpass]);
     expect(routeBridges(corridor, HUMP, ORIGIN)).toEqual([]);
     expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toHaveLength(1);
@@ -352,13 +354,25 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
   function fixture(profile: RouteProfile) {
     const origin = corridorOrigin(profile);
     const seed = scatterSeed(profile);
-    const across = (at: number): RailFeature => ({
+    const total: number = profile.totalDistance;
+    const wrap = (along: number) => (profile.loop ? ((along % total) + total) % total : along);
+    /** A line at grade across the route at `at`, leaning `skew` metres along it each 50 m out. */
+    const across = (at: number, skew = 0): RailFeature => ({
       kindDetail: 'rail',
       grade: 'ground',
-      line: ringBeside(profile, origin, [
-        [at, -100],
-        [at, 100],
-      ]),
+      line: ringBeside(
+        profile,
+        origin,
+        skew === 0
+          ? [
+              [at, -100],
+              [at, 100],
+            ]
+          : [
+              [wrap(at - skew), -50],
+              [wrap(at + skew), 50],
+            ],
+      ),
     });
     const bridge = (pairs: Pairs): StreetFeature => ({
       kind: 'minor_road',
@@ -366,6 +380,61 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
       grade: 'bridge',
       line: ringBeside(profile, origin, pairs),
     });
+    const corridorOf = (
+      rails: readonly RailFeature[],
+      streets: readonly StreetFeature[],
+    ): WorldCorridor => ({
+      routeId: 'rail-under-road-passes',
+      origin,
+      covered: () => true,
+      coveredBoxes: [],
+      landUse: [],
+      buildings: [],
+      paths: [],
+      streets,
+      rails,
+    });
+    /** The faces laid on the road within 20 m of `at`, of a frame `rider` metres along. */
+    const laid = (
+      rails: readonly RailFeature[],
+      streets: readonly StreetFeature[],
+      rider: number,
+      at: number,
+    ): number => {
+      const start = atStartLine(profile);
+      const frame = sceneFrame({
+        profile,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(rider) } },
+        worldCorridor: corridorOf(rails, streets),
+      });
+      let count = 0;
+      for (const { mesh } of frame.sideRoads) {
+        for (let index = 0; index + 5 < mesh.indices.length; index += 6) {
+          const corners = [0, 1, 2].map((k) => {
+            const vertex = mesh.indices[index + k] as number;
+            const x = mesh.positions[vertex * 3] as number;
+            const z = mesh.positions[vertex * 3 + 2] as number;
+            const near = nearestOnDrawnRoad(profile, origin, x, z, 1_000);
+            if (near === undefined) throw new Error('a vertex off the fixture');
+            return { ...near, y: mesh.positions[vertex * 3 + 1] as number };
+          });
+          const lateral = corners.reduce((sum, corner) => sum + corner.lateral, 0) / 3;
+          const gap = Math.abs((corners[0]?.along ?? 0) - at);
+          const off = profile.loop ? Math.min(gap, total - gap) : gap;
+          if (
+            Math.abs(lateral) < HALF &&
+            off < 20 &&
+            corners.some(
+              (corner) => corner.y > elevationAt(profile, metres(corner.along)) - origin.elevation,
+            )
+          ) {
+            count += 1;
+          }
+        }
+      }
+      return count;
+    };
     const crossings = (rails: readonly RailFeature[], streets: readonly StreetFeature[]) => {
       const corridor: WorldCorridor = {
         routeId: 'rail-under-road-passes',
@@ -383,7 +452,7 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
         alongs: levelCrossings(corridor, profile, origin, seed).map((junction) => junction.along),
       };
     };
-    return { across, bridge, crossings };
+    return { across, bridge, crossings, laid };
   }
 
   it('out and back: under the bridge on both passes, and a crossing away from it kept on both', () => {
@@ -438,6 +507,90 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
     // The line across the start line itself, under both ends of the bridge.
     expect(near(0) || near(total)).toBe(false);
   });
+
+  it('a loop’s start line: a line at it, or a hair short of it, laid on no road under the bridge across it', () => {
+    const route = circuitRoute(300);
+    const total: number = route.totalDistance;
+    const { across, bridge, laid } = fixture(route);
+    const over = bridge([
+      [total - 30, 0],
+      [total - 15, 0],
+      [total - 2, 0],
+      [2, 0],
+      [15, 0],
+      [30, 0],
+    ]);
+    for (const [at, skew] of [
+      [0, 0],
+      [total - 0.2, 0],
+      [total - 3, 20],
+    ] as const) {
+      // Non-vacuity: with no bridge the crossing is laid on the road.
+      expect(laid([across(at, skew)], [], total - 30, at)).toBeGreaterThan(0);
+      expect(laid([across(at, skew)], [over], total - 30, at)).toBe(0);
+    }
+  });
+
+  it('out and back with the way back 6 m off the way out: under the bridge on both passes alike', () => {
+    const route = outAndBackRoute({ offset: 6 });
+    const { across, bridge, crossings } = fixture(route);
+    const rails = [across(530)];
+    expect(crossings(rails, []).alongs).toHaveLength(2);
+    const { spans, alongs } = crossings(rails, [
+      bridge([
+        [500, 0],
+        [560, 0],
+      ]),
+    ]);
+    expect(spans).toHaveLength(2);
+    expect(alongs).toEqual([]);
+  });
+
+  /** The route's own street as {@link ROUTE_ON_A_BRIDGE} maps it, `lateral` metres off the drawn road. */
+  const routeStreetAt = (lateral: number): StreetFeature[] => [
+    street(
+      [
+        [AT - 400, lateral],
+        [AT - 40, lateral],
+      ],
+      'ground',
+    ),
+    street(
+      [
+        [AT - 40, lateral],
+        [AT + 40, lateral],
+      ],
+      'bridge',
+    ),
+    street(
+      [
+        [AT + 40, lateral],
+        [AT + 400, lateral],
+      ],
+      'ground',
+    ),
+  ];
+
+  for (const lateral of [3, 4, 5, 6, 7.5]) {
+    it(`the route’s own street mapped ${String(lateral)} m off the drawn road is still its bridge`, () => {
+      const corridor = corridorOf([lineAcross()], routeStreetAt(lateral));
+      expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toEqual([]);
+      const faces = facesOf(corridor);
+      expect(faces.filter(is(CROSSBUCK_WHITE))).toEqual([]);
+      expect(faces.filter((face) => laidOnTheRoad(face))).toEqual([]);
+    });
+  }
+
+  for (const lateral of [5, 6]) {
+    it(`two one-way bridges ${String(lateral)} m either side of the drawn road carry it`, () => {
+      const corridor = corridorOf(
+        [lineAcross()],
+        [...routeStreetAt(-lateral), ...routeStreetAt(lateral)],
+      );
+      expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toEqual([]);
+      expect(facesOf(corridor).filter((face) => laidOnTheRoad(face))).toEqual([]);
+    });
+  }
 
   for (const [name, skew] of [
     ['30 degrees', 350],
