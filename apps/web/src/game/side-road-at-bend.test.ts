@@ -24,12 +24,15 @@ import { distanceOnRoute, elevationAt, metres, type RouteProfile } from '@onyour
 import {
   NO_BUILDING_FIELDS,
   type BuildingFeature,
+  type RailFeature,
   type StreetFeature,
 } from '@onyourleft/map-features';
 
 import {
   BEND_ARM_LEAST_DEGREES,
+  levelCrossings,
   mappedJunctions,
+  mappedTracks,
   SERVICE_FOOTPRINT_MARGIN_METRES,
   SIDE_ROAD_WIDTHS,
   type Junction,
@@ -623,6 +626,43 @@ describe('a side road on the outside of a bend meets the road — #4592', () => 
     });
   }
 
+  it('a farm track carried straight on past a bend is joined as a street is: the rule is kept for unpaved ways', () => {
+    // #4592's third review asked whether it is wanted: a track is a way that
+    // joins the road, so it is, where a railway beside the road is not.
+    const profile = sampledCornerRoute(90, 'right', 60);
+    const origin = corridorOrigin(profile);
+    const track = { kind: 'path', kindDetail: 'track', line: straightOn(profile).line };
+    const corridor = { ...corridorOf(profile, []), paths: [track] };
+    const junctions = mappedTracks(corridor, profile, origin, scatterSeed(profile));
+    expect(junctions).toHaveLength(1);
+    expect(junctions[0]?.arms.map((arm) => arm.widthClass)).toEqual(['track']);
+  });
+
+  it('a railway beside the road outside a bend, never crossing it, is no level crossing', () => {
+    // #4592's third review: the bend's rule made a line 5 to 6.5 m beside the
+    // road a level crossing, signs and all, where the road bent away from it.
+    for (const radius of [10, 20, 40, 60]) {
+      const profile = sampledCornerRoute(90, 'right', radius);
+      const origin = corridorOrigin(profile);
+      for (const offset of [5, 5.5, 6, 6.5]) {
+        const rail: RailFeature = {
+          kindDetail: 'rail',
+          grade: 'ground',
+          line: straightOn(profile, offset).line,
+        };
+        // It never crosses the road: nowhere is it on the carriageway.
+        for (const point of alongStreet(profile, straightOn(profile, offset))) {
+          expect(point.off).toBeGreaterThan(ROAD_HALF);
+        }
+        const corridor = { ...corridorOf(profile, []), rails: [rail] };
+        expect(
+          levelCrossings(corridor, profile, origin, scatterSeed(profile)),
+          `R ${String(radius)}, ${String(offset)} m outside`,
+        ).toEqual([]);
+      }
+    }
+  });
+
   it('a city centre’s pavement is broken across the whole mouth of an arm a bend takes under 30°', () => {
     // #4592's review: an arm's angle is what it is, and the pavement's break
     // read it clamped at 30°, as no arm was shallower before.
@@ -655,6 +695,48 @@ describe('a side road on the outside of a bend meets the road — #4592', () => 
       .map((near) => (near as { along: number }).along);
     expect(onSide.length).toBeGreaterThan(0);
     expect(onSide.filter((along) => Math.abs(along - 1_500) < mouth)).toEqual([]);
+  });
+
+  it('a hand-built arm along the road breaks the pavement over a bend arm’s widest mouth, not all of it', () => {
+    // #4592's third review: unclamped, 0° divides by nought and takes the
+    // whole side's pavement. Nothing builds one but a test; floored at 15°.
+    const profile = northRoute(6_000, () => 40);
+    const origin = corridorOrigin(profile);
+    for (const angle of [0, 180]) {
+      const junction: Junction = {
+        along: 1_500,
+        source: 'mapped',
+        arms: [{ side: 1, angleDegrees: angle, widthClass: 'minor', line: new Float32Array(0) }],
+      };
+      const city = streetsAt(
+        profile,
+        origin,
+        scatterSeed(profile),
+        0,
+        profile.totalDistance,
+        undefined,
+        undefined,
+        { classAt: (along) => (along >= 1_000 && along < 2_000 ? 'city-centre' : 'unknown') },
+        [junction],
+      ).filter((each) => each.wrappedSite < 0);
+      const onSide = city
+        .flatMap((each) => topsOf(each.pavement))
+        .map(({ x, z }) => nearestOnDrawnRoad(profile, origin, x, z, 20))
+        .filter((near) => near !== undefined && near.lateral > 0)
+        .map((near) => (near as { along: number }).along);
+      const widest =
+        SIDE_ROAD_WIDTHS.minor / 2 / Math.sin((BEND_ARM_LEAST_DEGREES * Math.PI) / 180);
+      // Pavement on that side within 10 m beyond the widest mouth, before and after.
+      for (const sign of [-1, 1]) {
+        expect(
+          onSide.some((along) => {
+            const out = (along - 1_500) * sign;
+            return out > widest && out < widest + 10;
+          }),
+          `${String(angle)}°, ${sign < 0 ? 'before' : 'after'}`,
+        ).toBe(true);
+      }
+    }
   });
 });
 

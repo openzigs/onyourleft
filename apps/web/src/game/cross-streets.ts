@@ -835,6 +835,12 @@ function armFrom(
     // on the heading that rule passed, so its 15° floor bounds the junction
     // produced back below (#4592's re-review: a kinked driveway's walk,
     // stopped 10 to 14 m out, gave 6.7° and a junction 69 m before the bend).
+    //
+    // Never a railway's (#4592's third review): a line 5 to 6.5 m beside the
+    // road that never crosses it was made a level crossing, signs and all,
+    // where the road bent away. A track or a bridleway is a way that joins
+    // the road, and is taken as a street is.
+    if (widthClass === 'rail') return undefined;
     const bend = bendLeaving(points, start, step, profile, origin);
     if (bend === undefined) return undefined;
     dx = bend.dx;
