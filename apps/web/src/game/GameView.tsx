@@ -5415,7 +5415,9 @@ function GameScreen({
       // ride, so the saved ride says the strength ridden and its range.
       // Nothing here reaches the gradient below or any trainer write. Held
       // for its world or not: the recording takes it only while it records
-      // (`controller.ts` §`noteRoomDraftStrength`), and none has started then.
+      // (`controller.ts` §`noteRoomDraftStrength`) — one started on the Ride
+      // screen carries on under a held ride — and what it is told then is
+      // what the room rides the seat at.
       const strengthRidden = room?.draftStrength();
       if (strengthRidden !== undefined) {
         trainerPortRef.current?.roomDraftStepped?.(strengthRidden.percent);
