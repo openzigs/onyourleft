@@ -1198,8 +1198,12 @@ export function routeBridges(
       if (street.grade !== 'bridge') continue;
       stepsWithTheRoute(street, profile, origin, budget, near, (pass, last, length) => {
         for (const before of last) {
-          for (const [lo, hi] of stretchesOf(pass, before, length)) {
-            if (!nearerAtGrade(lo, hi, (pass.distance + before.distance) / 2)) found.push([lo, hi]);
+          // A step split at a loop's start line is one step: where a street at grade is nearer
+          // along either half, both go, so no sliver of it is left on the other side of the line.
+          const stretches = stretchesOf(pass, before, length);
+          const distance = (pass.distance + before.distance) / 2;
+          if (!stretches.some(([lo, hi]) => nearerAtGrade(lo, hi, distance))) {
+            for (const [lo, hi] of stretches) found.push([lo, hi]);
           }
         }
       });

@@ -543,10 +543,19 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
       for (let along = phase; along <= 60; along += 2) pairs.push([along, lateral]);
       return { kind: 'minor_road', kindDetail: '', grade, line: ringBeside(route, origin, pairs) };
     };
-    for (const lateral of [3, 6]) {
-      const streets = [through('ground', 0, 0), through('bridge', lateral, 0.37)];
+    // Phases put a viaduct point a hair either side of the start line, so a step astride it is split
+    // into a long half and a sliver, or a half of no length.
+    for (const [lateral, phase] of [
+      [3, 0.37],
+      [6, 0.37],
+      [3, 0.1],
+      [6, 0.24],
+      [3, 1.63],
+      [6, 1.9],
+    ] as const) {
+      const streets = [through('ground', 0, 0), through('bridge', lateral, phase)];
       expect(crossings([], streets).spans).toEqual([]);
-      for (const at of [total - 1.5, total - 0.5, 0.5, 1.5]) {
+      for (const at of [total - 1.5, total - 0.5, 0, 0.05, 0.5, 1.5]) {
         expect(crossings([across(at)], streets).alongs).toHaveLength(1);
       }
     }
