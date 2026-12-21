@@ -48,7 +48,7 @@
     "test:browser:shard-5": "vite build && vite build --config vite.browser.config.ts && vite build --config vite.demo.config.ts || exit 1; playwright test --project chromium --workers 3 --global-timeout 720000 /bend.browser.spec.ts /realistic-delivery.browser.spec.ts /realistic-mapped.browser.spec.ts /realistic-trees.browser.spec.ts /ride-chrome.browser.spec.ts /ride-hud-group.browser.spec.ts /ride-laps.browser.spec.ts /ride-workout.browser.spec.ts /ride.browser.spec.ts /rideview.browser.spec.ts /terrain.browser.spec.ts /routing.browser.spec.ts"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "1.1.1",
+    "@mediapipe/tasks-vision": "1.5.0",
     "@onyourleft/analysis": "workspace:*",
     "@onyourleft/domain": "workspace:*",
     "@onyourleft/fit": "workspace:*",
