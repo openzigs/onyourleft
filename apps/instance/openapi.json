@@ -11912,6 +11912,9 @@
                   "drafting": {
                     "type": "boolean"
                   },
+                  "draftStrengthPercent": {
+                    "type": "integer"
+                  },
                   "loop": {
                     "type": "boolean"
                   },
@@ -12107,6 +12110,9 @@
                     "drafting": {
                       "type": "boolean"
                     },
+                    "draftStrengthPercent": {
+                      "type": "integer"
+                    },
                     "loop": {
                       "type": "boolean"
                     },
@@ -12225,6 +12231,9 @@
                           "drafting": {
                             "type": "boolean"
                           },
+                          "draftStrengthPercent": {
+                            "type": "integer"
+                          },
                           "loop": {
                             "type": "boolean"
                           },
@@ -12243,6 +12252,7 @@
                           "kind",
                           "ridingPosition",
                           "drafting",
+                          "draftStrengthPercent",
                           "loop",
                           "startsAt",
                           "lengthMetres",
@@ -12417,6 +12427,9 @@
                     },
                     "drafting": {
                       "type": "boolean"
+                    },
+                    "draftStrengthPercent": {
+                      "type": "integer"
                     },
                     "loop": {
                       "type": "boolean"
@@ -12763,10 +12776,18 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "drafting": {
+                      "type": "boolean"
+                    },
+                    "draftStrengthPercent": {
+                      "type": "integer"
                     }
                   },
                   "required": [
-                    "rows"
+                    "rows",
+                    "drafting",
+                    "draftStrengthPercent"
                   ],
                   "additionalProperties": false
                 }

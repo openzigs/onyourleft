@@ -11,11 +11,17 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { accessibleName, auditAccessibility, formatViolations } from '../a11y/audit';
 import type { EnteredRoom, RaceResultRow, RoomsPort } from '../net/rooms-port';
 import { mount, settle, type Mounted } from '../testing/mount';
 import { RACE_LEFT_EARLY_TEXT, RaceResult } from './RaceResult';
-import { ROOM_DRAFTING_TEXT, RoomPanel, type RoomPanelProps } from './RoomPanel';
+import {
+  ROOM_DRAFT_STRENGTH_TEXT,
+  ROOM_DRAFTING_TEXT,
+  RoomPanel,
+  ROOMS_REFUSAL_TEXT,
+  type RoomPanelProps,
+} from './RoomPanel';
 import { northProfile } from './rooms-testing';
 
 let mounted: Mounted | undefined;
@@ -187,6 +193,199 @@ describe('a room’s drafting on the panel — #787, the owner’s ruling of 202
       />,
     );
     expect(document.body.textContent).toContain(ROOM_DRAFTING_TEXT.off);
+  });
+});
+
+describe('a room’s draft strength on the panel and the result — #4591, the owner’s ruling of 2026-12-20', () => {
+  const strength = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
+  const radio = (label: string): HTMLInputElement | undefined =>
+    [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find((each) =>
+      (each.closest('label')?.textContent ?? '').startsWith(label),
+    );
+  const audit = (): void => {
+    const violations = auditAccessibility(document);
+    expect(violations, formatViolations(violations)).toEqual([]);
+  };
+  async function click(element: HTMLElement | null | undefined): Promise<void> {
+    expect(element).toBeDefined();
+    await act(async () => {
+      element?.click();
+      await settle();
+    });
+  }
+
+  // The review of #4601: an instance from before draft strengths.
+  it('says in its own sentence that the instance is too old for the strength asked, and keeps the form', async () => {
+    let enteredRooms = 0;
+    const rooms: RoomsPort = {
+      ...ROOMS,
+      create: () => Promise.resolve({ kind: 'refused', reason: 'instance-without-draft-strength' }),
+    };
+    await audited(
+      <RoomPanel
+        {...panel({
+          rooms,
+          onEnter: () => {
+            enteredRooms += 1;
+          },
+        })}
+      />,
+    );
+    await click(radio('Race'));
+    await click(
+      [...document.querySelectorAll('button')].find((each) => each.textContent === 'Make a room'),
+    );
+    expect(document.body.textContent).toContain(
+      ROOMS_REFUSAL_TEXT['instance-without-draft-strength'],
+    );
+    // The owner approved the sentence as written, 2026-12-21: its words are held here.
+    for (const words of [
+      'cannot hold a race at a draft strength below 100 % yet',
+      'it runs an older version',
+      'Set the draft strength to 100 %, or ask whoever runs the instance to update it.',
+    ]) {
+      expect(document.body.textContent).toContain(words);
+    }
+    // Nothing was entered, and the slider is still there to put back to 100 %.
+    expect(enteredRooms).toBe(0);
+    expect(strength()).not.toBeNull();
+    audit();
+  });
+
+  it('offers a race’s maker the strength as a named slider, and sends what they chose', async () => {
+    const asked: unknown[] = [];
+    const rooms: RoomsPort = {
+      ...ROOMS,
+      create: (request) => {
+        asked.push([request.kind, request.drafting, request.draftStrengthPercent]);
+        return Promise.resolve({ kind: 'unreachable' });
+      },
+    };
+    await audited(<RoomPanel {...panel({ rooms })} />);
+    // A group ride's maker sets none: each rider has their own.
+    expect(strength()).toBeNull();
+    const make = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent === 'Make a room',
+    );
+    await click(make);
+    await click(radio('Race'));
+    const slider = strength();
+    expect(slider).not.toBeNull();
+    audit();
+    expect(accessibleName(slider!)).toBe(ROOM_DRAFT_STRENGTH_TEXT.choice);
+    expect(slider?.value).toBe('100');
+    expect(slider?.min).toBe('0');
+    expect(slider?.max).toBe('100');
+    expect(slider?.getAttribute('aria-valuetext')).toBe('100 %');
+    expect(
+      document.getElementById(slider?.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe(ROOM_DRAFT_STRENGTH_TEXT.choiceDetail);
+    await click(make);
+    await act(async () => {
+      Reflect.set(HTMLInputElement.prototype, 'value', '35', slider);
+      slider?.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+    });
+    expect(strength()?.getAttribute('aria-valuetext')).toBe('35 %');
+    audit();
+    await click(make);
+    // With drafting off there is no strength to set, and none is sent.
+    const box = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+      (each) => each.closest('label')?.textContent?.startsWith(ROOM_DRAFTING_TEXT.choice),
+    );
+    await click(box);
+    expect(strength()).toBeNull();
+    await click(make);
+    expect(asked).toEqual([
+      ['group', true, undefined],
+      ['race', true, 100],
+      ['race', true, 35],
+      ['race', false, undefined],
+    ]);
+  });
+
+  it('tells every rider in a race’s room the strength before the start, and a group ride’s riders that it is theirs', async () => {
+    const joined = { ...ENTERED, code: undefined, madeIt: false };
+    await audited(<RoomPanel {...panel({ entered: { ...joined, draftStrengthPercent: 35 } })} />);
+    expect(document.body.textContent).toContain(
+      'Draft strength is 35 % for every rider, fixed for the race.',
+    );
+    expect(ROOM_DRAFT_STRENGTH_TEXT.race(35)).toBe(
+      'Draft strength is 35 % for every rider, fixed for the race.',
+    );
+    mounted?.unmount();
+    // An instance before #4591 says none: the panel says none.
+    await audited(<RoomPanel {...panel({ entered: joined })} />);
+    expect(document.body.textContent).not.toContain('Draft strength');
+    mounted?.unmount();
+    // Drafting off: no strength, whatever the room carries.
+    await audited(
+      <RoomPanel
+        {...panel({ entered: { ...joined, drafting: false, draftStrengthPercent: 35 } })}
+      />,
+    );
+    expect(document.body.textContent).not.toContain('Draft strength');
+    mounted?.unmount();
+    await audited(<RoomPanel {...panel({ entered: { ...joined, kind: 'group' } })} />);
+    expect(document.body.textContent).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+    expect(document.body.textContent).not.toContain('fixed for the race');
+    mounted?.unmount();
+    await audited(
+      <RoomPanel {...panel({ entered: { ...joined, kind: 'group', drafting: false } })} />,
+    );
+    expect(document.body.textContent).not.toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+  });
+
+  it('shows the race’s strength on its result, before the finish order', async () => {
+    const result = (draft: { drafting: boolean; strengthPercent: number } | undefined) =>
+      audited(
+        <RaceResult
+          rooms={{
+            ...ROOMS,
+            results: () => Promise.resolve({ kind: 'result', rows: ROWS, draft }),
+          }}
+          roomId="room-1"
+          finishers={2}
+          ownWatts={210}
+        />,
+      );
+    await result({ drafting: true, strengthPercent: 35 });
+    const said = document.querySelector('[data-oyl-race-draft]');
+    expect(said?.textContent).toBe('Drafting was on, at 35 % strength for every rider.');
+    expect(said?.nextElementSibling?.tagName).toBe('OL');
+    mounted?.unmount();
+    await result({ drafting: false, strengthPercent: 100 });
+    expect(document.querySelector('[data-oyl-race-draft]')?.textContent).toBe('Drafting was off.');
+    mounted?.unmount();
+    // An instance before #4591 says nothing of it: neither does the result.
+    await result(undefined);
+    expect(document.querySelector('[data-oyl-race-draft]')).toBeNull();
+    expect(document.querySelectorAll('.oyl-race-result__rows li')).toHaveLength(3);
+  });
+
+  it('asked for by a rider who left early, the result shows the strength too', async () => {
+    await audited(
+      <RaceResult
+        rooms={{
+          ...ROOMS,
+          results: () =>
+            Promise.resolve({
+              kind: 'result',
+              rows: ROWS,
+              draft: { drafting: true, strengthPercent: 0 },
+            }),
+        }}
+        roomId="room-1"
+        finishers={undefined}
+        ownWatts={210}
+      />,
+    );
+    await click(document.querySelector('button'));
+    await settle();
+    expect(document.querySelector('[data-oyl-race-draft]')?.textContent).toBe(
+      'Drafting was on, at 0 % strength for every rider.',
+    );
   });
 });
 

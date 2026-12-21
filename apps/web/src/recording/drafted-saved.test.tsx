@@ -113,6 +113,45 @@ async function historyCard(): Promise<string> {
   return card;
 }
 
+describe('the draft strength a ride in a room was ridden at is kept and said — #4591', () => {
+  async function saveWith(draftStrength: Parameters<typeof rideToSave>[0]['draftStrength']) {
+    const finished = rideToSave({
+      id: RIDE,
+      athleteId: ATHLETE_A,
+      series,
+      elapsedTime: seconds(SAMPLES),
+      movingTime: seconds(SAMPLES),
+      timeZone: 'Europe/London',
+      now: unixSeconds(STARTED + SAMPLES),
+      draftStrength,
+    });
+    const outcome = await harness.write(async (store) => saveFinishedRide(store, finished));
+    expect(outcome).toStrictEqual({ status: 'saved', id: RIDE });
+  }
+
+  it('says the range on the ride’s page after a reload when the rider moved it', async () => {
+    await saveWith({ minimumPercent: 40, maximumPercent: 100 });
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+    expect(read?.rideFacts?.draftStrength).toStrictEqual({
+      minimumPercent: 40,
+      maximumPercent: 100,
+    });
+    expect(await ridePage()).toContain('Draft strength40 to 100 %');
+  });
+
+  it('says one figure for a strength that never changed', async () => {
+    await saveWith({ minimumPercent: 50, maximumPercent: 50 });
+    expect(await ridePage()).toContain('Draft strength50 %');
+  });
+
+  it('has no row for a ride with no strength', async () => {
+    await saveWith(undefined);
+    const read = await harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+    expect(read?.rideFacts?.draftStrength).toBeUndefined();
+    expect((await ridePage()).join(' | ')).not.toContain('Draft strength');
+  });
+});
+
 describe('a drafted ride is kept as one on the device — #2451, ADR 0066 D-5.3', () => {
   it('is saved with the fact and its spans, and says so on its page and its card after a reload', async () => {
     const spans = [{ from: unixSeconds(STARTED + 10), to: unixSeconds(STARTED + 200) }];

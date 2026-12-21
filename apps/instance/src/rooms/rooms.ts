@@ -22,6 +22,10 @@
  * GET  /v1/rooms/{roomId}/results → publication.ts                     the race's riders only, once it is over
  * ```
  *
+ * Since #4591 the create also takes `draftStrengthPercent?`, a race's draft
+ * strength in whole percent (0 to 100, 100 when absent, refused for a group
+ * ride); the join answers, the listing and the result say it.
+ *
  * ## Private by default; public only where the operator turned it on — #788
  *
  * A room is `visibility: 'private'` unless its body says `public`, and a body
@@ -266,6 +270,8 @@ export interface ListedRoom {
   readonly kind: 'group' | 'race';
   readonly ridingPosition: RidingPosition;
   readonly drafting: boolean;
+  /** The room's draft strength, 0 to 100 whole percent (#4591): a race's, for every rider. */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   /** Unix seconds: the start its creator gave it. */
   readonly startsAt: number;
@@ -281,6 +287,12 @@ export interface JoinedRoom {
   readonly ridingPosition: RidingPosition;
   /** Whether the room drafts — #787: a joiner is told before the start. */
   readonly drafting: boolean;
+  /**
+   * The room's draft strength, 0 to 100 whole percent — #4591, the owner's
+   * ruling of 2026-12-20: a race's riders are told it before the start. In a
+   * group ride it is where each rider's own strength starts.
+   */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   readonly routeSha256: string;
   /**
@@ -442,6 +454,7 @@ const CREATE_FIELDS = new Set([
   'kind',
   'ridingPosition',
   'drafting',
+  'draftStrengthPercent',
   'loop',
   'lengthMetres',
   'grades',
@@ -629,6 +642,7 @@ export function createRooms(options: RoomsOptions): Rooms {
         kind: room.kind,
         ridingPosition: course.ridingPosition,
         drafting: course.drafting !== false,
+        draftStrengthPercent: course.draftStrengthPercent ?? 100,
         loop,
         routeSha256: room.routeSha256,
         creator: (await store.getRoomCreator(roomId)) === caller.athleteId,
@@ -666,6 +680,23 @@ export function createRooms(options: RoomsOptions): Rooms {
       // #787, the owner's ruling of 2026-09-30: on unless the maker says off.
       const drafting = body.drafting ?? true;
       if (typeof drafting !== 'boolean') return invalid('drafting', 'must be true or false');
+      // #4591, the owner's ruling of 2026-12-20: a race's maker sets its
+      // strength, full unless they say otherwise. A group ride has none of
+      // its own to set — each rider moves theirs — so one is refused there
+      // rather than stored as a setting somebody believes they made.
+      const draftStrengthPercent =
+        body.draftStrengthPercent === undefined ? 100 : body.draftStrengthPercent;
+      if (
+        typeof draftStrengthPercent !== 'number' ||
+        !Number.isInteger(draftStrengthPercent) ||
+        draftStrengthPercent < 0 ||
+        draftStrengthPercent > 100
+      ) {
+        return invalid('draftStrengthPercent', 'must be a whole number from 0 to 100');
+      }
+      if (kind !== 'race' && body.draftStrengthPercent !== undefined) {
+        return invalid('draftStrengthPercent', 'is for a race only');
+      }
       if (
         typeof lengthMetres !== 'number' ||
         !Number.isFinite(lengthMetres) ||
@@ -758,6 +789,7 @@ export function createRooms(options: RoomsOptions): Rooms {
               countdownMs: kind === 'race' ? null : 0,
               rejoinWindowMs: null,
               drafting,
+              draftStrengthPercent,
               // #1910: the room's own seed, 0 to 2³² − 1, never sent anywhere.
               ...(lapRace === undefined
                 ? {}
@@ -851,6 +883,7 @@ export function createRooms(options: RoomsOptions): Rooms {
           kind: room.kind,
           ridingPosition: room.ridingPosition,
           drafting: room.drafting,
+          draftStrengthPercent: room.draftStrengthPercent,
           loop: room.loop,
           startsAt: room.startsAt,
           lengthMetres: room.lengthMetres,
@@ -964,6 +997,11 @@ export function createRooms(options: RoomsOptions): Rooms {
           { viewerAthleteId: caller.athleteId, nameFor: (athleteId) => names.get(athleteId) },
           course?.finishers ?? 0,
           hiddenOwners,
+          // #4591: how the race drafted, as its room was made.
+          {
+            drafting: course.drafting !== false,
+            draftStrengthPercent: course.draftStrengthPercent ?? 100,
+          },
         ),
       };
     },

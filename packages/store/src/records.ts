@@ -699,6 +699,20 @@ export interface RideFacts {
    */
   readonly draftSpans?: readonly DraftSpan[];
   /**
+   * The draft strength this ride was ridden at in a room — #4591, the owner's
+   * ruling of 2026-12-20: *"a saved ride notes the draft strength ridden (the
+   * range, if it changed)"*. The lowest and the highest strength in force
+   * while the ride was recording: a race's is the room's and the two are
+   * equal, a group ride's is the rider's own and they differ once the rider
+   * moved it. Known only while riding, like {@link drafted}; absent for a
+   * ride in no room, in a room with drafting off, and for one recovered after
+   * a crash.
+   *
+   * ⚠️ **A fact that does not read is dropped, never the ride**, as
+   * {@link draftSpans} is. @see DraftStrengthFact
+   */
+  readonly draftStrength?: DraftStrengthFact;
+  /**
    * The AI pacer's decision log for this ride — #2712, ADR 0072 D-5: every
    * ask, oldest first, with the seconds ridden it was asked and answered at
    * and what became of it — since #2835 (ADR 0083 D-5) each one a decision of
@@ -1071,6 +1085,17 @@ export type PacerRidingPosition = 'upright' | 'hoods' | 'drops';
 export interface DraftSpan {
   readonly from: UnixSeconds;
   readonly to: UnixSeconds;
+}
+
+/**
+ * The draft strength a ride in a room was ridden at — #4591: the lowest and
+ * the highest in force while it was recording, each a whole percent from 0
+ * (no draft) to 100 (the draft model's own), `minimumPercent` never above
+ * `maximumPercent`. Equal when the strength never changed.
+ */
+export interface DraftStrengthFact {
+  readonly minimumPercent: number;
+  readonly maximumPercent: number;
 }
 
 /**

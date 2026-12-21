@@ -81,6 +81,8 @@ function scriptedRoom(): RoomConnection {
     own: () => undefined,
     standings: () => undefined,
     draftFactor: () => 1,
+    draftStrength: () => undefined,
+    setDraftStrength: () => undefined,
     lapRace: () => undefined,
     useItem: () => undefined,
     changeLane: () => undefined,

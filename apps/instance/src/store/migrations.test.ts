@@ -464,6 +464,36 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('holds 0069’s draft strength to a whole percent’s range, full for a room that says none, as a CHECK (#4591)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      const read = () =>
+        database
+          .prepare(`SELECT draft_strength_percent FROM room_course WHERE room_id = 'room'`)
+          .all();
+      // The fixture's room names none, as every room made before 0069.
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
+      const set = (percent: unknown) => () =>
+        database
+          .prepare(`UPDATE room_course SET draft_strength_percent = ? WHERE room_id = 'room'`)
+          .run(percent as number);
+      for (const percent of [0, 35, 100]) {
+        expect(set(percent), String(percent)).not.toThrow();
+        expect(read()).toEqual([{ draft_strength_percent: percent }]);
+      }
+      for (const percent of [-1, 101, 1000]) {
+        expect(set(percent), String(percent)).toThrow(/CHECK constraint failed/);
+      }
+      expect(set(null)).toThrow(/NOT NULL constraint failed/);
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('holds 0047’s pending claim together, its comparison code six digits, and one owner row, as CHECKs (#2782)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));

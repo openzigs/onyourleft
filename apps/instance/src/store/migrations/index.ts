@@ -84,6 +84,7 @@ import * as freeWriteUpsByAddress from './0065-free-write-ups-by-address.ts';
 import * as earlierHealthDataConsent from './0066-earlier-health-data-consent.ts';
 import * as activityFileBytes from './0067-activity-file-bytes.ts';
 import * as roomBuiltInCourse from './0068-room-built-in-course.ts';
+import * as roomDraftStrength from './0069-room-draft-strength.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -160,4 +161,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0066-earlier-health-data-consent': earlierHealthDataConsent,
   '0067-activity-file-bytes': activityFileBytes,
   '0068-room-built-in-course': roomBuiltInCourse,
+  '0069-room-draft-strength': roomDraftStrength,
 };

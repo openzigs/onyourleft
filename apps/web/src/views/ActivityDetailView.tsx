@@ -174,6 +174,7 @@ import { deviceStorage, type PreferenceStorage } from '../game/hud/announce-pref
 import { DRAFTED_RIDE_NOTE, DRAFTED_RIDE_TEXT } from '../game/solo-draft';
 import type { MapPort } from '../map/port';
 import { trackGeometry, type TrackGeometry } from '../map/track';
+import { DRAFT_STRENGTH_TERM, draftStrengthText } from '../ride/room-draft-record';
 import { raceFactTerm, raceFactText } from '../rooms/race-result';
 import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
@@ -1033,6 +1034,15 @@ export function ActivityDetailView({
                 </dd>
               </div>
             ) : null}
+            {/* #4591, the owner's ruling of 2026-12-20: the draft strength a
+            ride in a room was ridden at, and its range if it changed. No row
+            for a ride that has none. */}
+            {activity.rideFacts?.draftStrength === undefined ? null : (
+              <div>
+                <dt>{DRAFT_STRENGTH_TERM}</dt>
+                <dd>{draftStrengthText(activity.rideFacts.draftStrength)}</dd>
+              </div>
+            )}
           </dl>
 
           {/* D2, #3834: a threshold test's estimate, big, and Set as the one

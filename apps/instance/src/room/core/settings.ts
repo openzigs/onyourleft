@@ -16,6 +16,7 @@ import {
 } from '@onyourleft/physics';
 import {
   FRAME_INTERVAL_MS,
+  MAXIMUM_DRAFT_STRENGTH_PERCENT,
   MAXIMUM_LAPS,
   MAXIMUM_REPORTED_POWER_WATTS,
   MAXIMUM_RIDERS,
@@ -51,6 +52,18 @@ export const DEFAULT_EMPTY_GRACE_MS = 60_000;
  * early one.
  */
 export const DEFAULT_REPORT_SLACK = { lateMs: 5_000, earlyMs: 1_000 } as const;
+
+/**
+ * How many changes of draft strength a room admits from one rider in
+ * {@link DRAFT_STRENGTH_WINDOW_MS} of its own clock (#4591): the rest are
+ * dropped and change nothing. ⚠️ **The author's choice**: a control being
+ * dragged sends two a second (`apps/web` §`net/room-session.ts`), so eight
+ * leaves room for a burst a network delivered late and none for a flood.
+ */
+export const DRAFT_STRENGTH_CHANGES_PER_WINDOW = 8;
+
+/** The window {@link DRAFT_STRENGTH_CHANGES_PER_WINDOW} is counted over, in the room's milliseconds. */
+export const DRAFT_STRENGTH_WINDOW_MS = 1_000;
 
 /** The route a room rides, as the room needs it: never its geometry. */
 export interface RoomCourse {
@@ -96,6 +109,15 @@ export interface RoomSettingsInput {
    * the room's life, so it is fixed before any race in it starts.
    */
   readonly drafting?: boolean;
+  /**
+   * The room's draft strength, in whole percent, 0 to 100 — #4591, the
+   * owner's ruling of 2026-12-20 (ADR 0038's amendment of that date): **full
+   * unless whoever made the room said otherwise**. A race rides every rider
+   * at it, and it is fixed for the room's life, so before any race in it
+   * starts. A group ride starts each rider at it, and each may then change
+   * their own.
+   */
+  readonly draftStrengthPercent?: number;
   /** Present for a lap race only, which is a `race` (#1909). */
   readonly lapRace?: LapRaceSettings;
 }
@@ -115,6 +137,8 @@ export interface RoomSettings {
   readonly frameIntervalMs: number;
   /** @see RoomSettingsInput.drafting */
   readonly drafting: boolean;
+  /** @see RoomSettingsInput.draftStrengthPercent */
+  readonly draftStrengthPercent: number;
   /** @see RoomSettingsInput.lapRace */
   readonly lapRace?: LapRaceSettings;
 }
@@ -135,7 +159,8 @@ function wholeAtLeast(value: number, minimum: number, what: string): number {
  * Every default filled and every value checked.
  *
  * @throws RoomSettingsError for a capacity outside 1–100, a negative or
- * fractional duration, a course with no length or no SHA-256, a lap race that
+ * fractional duration, a draft strength that is not a whole percent from 0 to
+ * 100, a course with no length or no SHA-256, a lap race that
  * is not a race or whose laps or seed are out of range, or a power limit
  * above what the wire can carry (`MAXIMUM_REPORTED_POWER_WATTS` — a room may
  * lower rule 1's ceiling and never raise it; `@onyourleft/protocol`'s
@@ -162,6 +187,16 @@ export function roomSettings(input: RoomSettingsInput): RoomSettings {
     throw new RoomSettingsError('a course’s length must be a finite distance above 0 m');
   }
   const slack = input.reportSlack ?? DEFAULT_REPORT_SLACK;
+  const draftStrengthPercent = wholeAtLeast(
+    input.draftStrengthPercent ?? MAXIMUM_DRAFT_STRENGTH_PERCENT,
+    0,
+    'a room’s draft strength',
+  );
+  if (draftStrengthPercent > MAXIMUM_DRAFT_STRENGTH_PERCENT) {
+    throw new RoomSettingsError(
+      `a room’s draft strength is at most ${String(MAXIMUM_DRAFT_STRENGTH_PERCENT)} percent`,
+    );
+  }
   const lapRace = input.lapRace === undefined ? undefined : checkedLapRace(input);
   return {
     kind: input.kind,
@@ -183,6 +218,7 @@ export function roomSettings(input: RoomSettingsInput): RoomSettings {
     reportIntervalMs: REPORT_INTERVAL_MS,
     frameIntervalMs: FRAME_INTERVAL_MS,
     drafting: input.drafting ?? true,
+    draftStrengthPercent,
     ...(lapRace === undefined ? {} : { lapRace }),
   };
 }
