@@ -215,6 +215,14 @@ describe('a room’s draft strength on the panel and the result — #4591, the o
     expect(document.body.textContent).toContain(
       ROOMS_REFUSAL_TEXT['instance-without-draft-strength'],
     );
+    // The owner approved the sentence as written, 2026-12-21: its words are held here.
+    for (const words of [
+      'cannot hold a race at a draft strength below 100 % yet',
+      'it runs an older version',
+      'Set the draft strength to 100 %, or ask whoever runs the instance to update it.',
+    ]) {
+      expect(document.body.textContent).toContain(words);
+    }
     // Nothing was entered, and the slider is still there to put back to 100 %.
     expect(enteredRooms).toBe(0);
     expect(strength()).not.toBeNull();

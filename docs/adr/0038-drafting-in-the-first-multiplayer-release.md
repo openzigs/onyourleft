@@ -436,7 +436,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     ride screen has no room for the control, sets their strength in the room panel before the
     ride, which is [#4602](https://github.com/openzigs/onyourleft/issues/4602)'s to build. The
     owner approved the wording this change added as written. One sentence was added after that,
-    for a race below 100 % asked of an instance older than this entry, and is not yet approved.
+    for a race below 100 % asked of an instance older than this entry; the owner approved it as
+    written on 2026-12-21.
+  - **Apps installed before protocol version 7** (versions 5 and 6), settled by the owner on
+    2026-12-21 on the same pull request: they may ride a race below 100 % until the next store
+    release, and such races are not held back for them. The room rides them at the room's
+    strength, so places and times are computed as for everyone; they are not told the strength,
+    and their own prediction assumes the full draft and is corrected by the room's frames.
   - **Unchanged, by name**: D-1 (the multiplier is still supplied by the caller), D-2, D-3 and
     every number in it, D-5's percentage of aerodynamic drag and never watts, D-6, and D-7, which
     stays a record of what was accepted on 2026-09-28. Solo rides (ADR 0066, ADR 0067) have no
