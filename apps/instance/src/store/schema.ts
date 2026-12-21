@@ -316,6 +316,11 @@ export interface PrivateRoomTable {
   readonly closed_at: number | null;
   /** Unix seconds: when its creator said a PUBLIC room starts (#788, migration 0033); `NULL` for one shared by its code. */
   readonly starts_at: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115, migration
+   * 0068): `NULL` for a room on its creator's own route. Never geometry.
+   */
+  readonly built_in_course: string | null;
 }
 
 /** Who may be ticketed into a private room (#784, migration 0013). */

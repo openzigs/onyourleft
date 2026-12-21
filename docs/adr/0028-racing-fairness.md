@@ -611,3 +611,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   standings. The owner sent this element, and D-7.1's class element, to #1234's counsel brief (ADR
   0104 D-7 rows 3 and 4); neither is a risk cleared. **D-7.1 and D-7.3 to D-7.6 are unchanged.**
   This entry only points there; nothing else in this ADR changes. (#3432)
+- **2026-12-20** — **D-7.1's sentence *"A race's course is a route a rider imported or saved"* is
+  superseded in part by [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A room's course may also be a course the app
+  ships, chosen by the rider who makes the room and named to the instance by its id. **D-7.1's
+  rule is kept whole: no exercise class, and no course content served from an instance.** The
+  instance is sent no geometry of such a course, holds no catalogue and offers none (ADR 0115
+  D-3). ADR 0115 D-7 keeps ADR 0060 D-11.2's note of risk for a shipped course in a room and
+  clears nothing. **D-7.2 to D-7.7 are unchanged.** This entry only points there; nothing else in
+  this ADR changes.
