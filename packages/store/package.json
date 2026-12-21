@@ -20,7 +20,7 @@
     "@onyourleft/domain": "workspace:*",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.1",
     "@noble/post-quantum": "0.7.1",
     "dexie": "4.4.6"
   },
