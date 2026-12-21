@@ -16715,7 +16715,15 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       // The wire traffic is the plan's shares of 250 W, as on main: noting the
       // threshold is a write to the recording, never to the trainer.
       // The 0 is the workout's end letting the trainer go, as on main.
-      expect([...new Set(targetsWritten(rig))]).toEqual([150, 250, 125, 0]);
+      // #4425: the 100 W rise from 150 toward 250 is written as a ramp, and
+      // this 6 s block ends before the ramp does, so what lies between is a
+      // rising run above 150 that never passes 250.
+      const written = [...new Set(targetsWritten(rig))];
+      const rise = written.slice(1, -2);
+      expect(written[0]).toBe(150);
+      expect(rise.length).toBeGreaterThan(0);
+      expect(rise.every((watts, at) => watts > (rise[at - 1] ?? 150) && watts <= 250)).toBe(true);
+      expect(written.slice(-2)).toEqual([125, 0]);
       rig.controller.dispose();
     });
 
