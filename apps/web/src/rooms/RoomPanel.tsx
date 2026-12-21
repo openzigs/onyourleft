@@ -98,8 +98,8 @@ export interface RoomBuiltInCourses {
 }
 
 /**
- * The route list's words for #4590 — ⚠️ draft wording awaiting the owner's
- * approval. `own` labels the rider's routes once built-in courses are listed
+ * The route list's words for #4590 — approved by the owner 2026-12-20.
+ * `own` labels the rider's routes once built-in courses are listed
  * beside them; `licence` is the solo chooser's own link text.
  */
 export const ROOM_COURSES_TEXT = {
@@ -168,7 +168,7 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'them. The Instance screen says what is missing — confirming you are 18 or over, for one.',
   'no-public-rooms':
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
-  // #4590, ADR 0115 D-5. ⚠️ Draft wording awaiting the owner's approval.
+  // #4590, ADR 0115 D-5. Approved by the owner 2026-12-20.
   'course-not-in-this-app':
     'This room is on a course that comes with the app, and this version of the app does not ' +
     'have it. Update the app, then join again.',

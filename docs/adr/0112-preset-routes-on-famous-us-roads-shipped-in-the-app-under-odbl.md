@@ -366,7 +366,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 - **2026-12-20** — **D-8.1's sentence that a preset *"is never a room's course and never in a
   room's course list (ADR 0060 D-11.3)"* is superseded by
   [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* A preset, and each of its trainer segments, may
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A preset, and each of its trainer segments, may
   be a room's course. The room names it by its `preset:` id; no instance is sent or holds its file,
   so **D-8.3 is kept**, and the credit of D-5 is shown in the room's route list and on the ride. The
   *Unchanged* row for ADR 0060 D-11.3 in this ADR's table, and the last entry of *What would make

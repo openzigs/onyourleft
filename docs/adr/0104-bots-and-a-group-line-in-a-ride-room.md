@@ -566,7 +566,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 
 - **2026-12-20** — **D-7 row 4's statement that in a room *"the course is still the rider's own
   route"* is no longer always true.** By [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* A room's course may be a course the app ships,
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A room's course may be a course the app ships,
   named to the instance by its id. The rest of what row 4 says keeps the distance still holds: no
   class is offered or selected, no video and no audio is served, and no course content is served
   from an instance. Row 4 is a note of risk and stays one; ADR 0115 D-7 clears nothing. Nothing

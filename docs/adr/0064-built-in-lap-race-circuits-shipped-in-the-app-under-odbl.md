@@ -429,7 +429,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 - **2026-12-20** — **D-8.1's sentence that a built-in circuit *"is never a room's course (ADR 0060
   D-11.3), never in a room's course list"*, and the test it asks for, are superseded by
   [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* A built-in circuit may be a room's course. The
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A built-in circuit may be a room's course. The
   room names it by its `circuit:` id; no instance is sent or holds its file, its points or its
   name, so **D-8.2 is kept**, and the credit of D-5.1 and D-5.3 is shown in the room's route list
   and on the ride. The title's and D-8's *"for solo bot races only"* now describe the solo

@@ -1,12 +1,12 @@
 # ADR 0115: Every built-in course may be a room's course, named by its id and never sent
 
-- **Status**: **Proposed, 2026-12-20**, on the owner's ruling of 2026-12-20, recorded on
-  [#4590](https://github.com/openzigs/onyourleft/issues/4590). **D-1 is the owner's ruling and is
-  decided.** D-2 to D-8 are the author's engineering, written to carry that ruling out, and D-9
-  puts three questions to the owner, each with a recommendation. The code in #4590's pull request
-  follows the recommendations, so an answer that departs from one changes that code
+- **Status**: **Accepted, 2026-12-20**, by the owner, on their ruling of 2026-12-20 recorded on
+  [#4590](https://github.com/openzigs/onyourleft/issues/4590) and their acceptance of the same day
+  on that issue's pull request. **D-1 is the owner's ruling.** D-2 to D-8 are the author's
+  engineering, written to carry that ruling out, and D-9 records the three questions put to the
+  owner and their answers, each the recommendation. The code in #4590's pull request follows them
 - **Date**: 2026-12-20
-- **Deciders**: **the owner**, for D-1. **The author** wrote the wording, the rules of D-2 to D-8
+- **Deciders**: **the owner**, for D-1, D-9's answers and the acceptance. **The author** wrote the wording, the rules of D-2 to D-8
   and every reading marked *author's reading*
 - **Issue**: [#4590](https://github.com/openzigs/onyourleft/issues/4590)
 - **Number**: **0115**. On 2026-12-20, `main` holds ADRs up to 0114, and the three numbering
@@ -159,8 +159,8 @@ ride alone is still ADR 0064 D-8.1's and ADR 0112 D-8.1's.
 
 ### D-5 — When the two ends do not agree
 
-Nothing here crashes or rides a wrong road. Each case is said in one sentence, and each sentence is
-draft wording for the owner (D-9 Q3).
+Nothing here crashes or rides a wrong road. Each case is said in one sentence, and each sentence was
+approved by the owner on 2026-12-20 (D-9 Q3).
 
 1. **The joiner's bundle does not have the id** (an older app than the maker's, or an id that is
    not one). The room is not ridden, and the rider is told the room is on a course that comes with
@@ -189,8 +189,8 @@ again. **No level is offered in a room by this ADR's code**, for a reason the ru
 reach: a level is ridden as a Delivery round and as nothing else (ADR 0065 D-8.1's other half), it
 is not offered as a plain ride even to a rider alone, and a Delivery round in a room needs a
 lateral position the room holds, which is a new physics version under ADR 0038 D-3.4 (ADR 0059
-DL9). An app that is told a room is on a `level:` id says D-5.1's sentence. D-9 Q1 asks the owner
-whether a level's road should be offered as a plain room course.
+DL9). An app that is told a room is on a `level:` id says D-5.1's sentence. D-9 Q1 asked the owner
+whether a level's road should be offered as a plain room course, and the answer is not yet.
 
 ### D-7 — The note of risk in ADR 0060 D-11.2 is kept, not answered
 
@@ -206,8 +206,9 @@ served; no course content served from an instance (D-3.4); the instance offers, 
 schedules nothing; a room has no leader unless ADR 0104's line gives it one; and the course is
 chosen by the rider who makes the room, from files in the app they installed.
 
-D-9 Q2 asks whether this element goes to the counsel brief of
-[#1234](https://github.com/openzigs/onyourleft/issues/1234), as ADR 0104 D-7 rows 3 and 4 did.
+D-9 Q2 asked whether this element goes to the counsel brief of
+[#1234](https://github.com/openzigs/onyourleft/issues/1234), as ADR 0104 D-7 rows 3 and 4 did, and
+the answer is yes.
 
 ### D-8 — What is built, and where
 
@@ -223,13 +224,15 @@ D-9 Q2 asks whether this element goes to the counsel brief of
 it** (D-5.4). An app that has it and an instance that does not still work together for every room
 on a rider's own route.
 
-### D-9 — Questions for the owner
+### D-9 — Questions for the owner, and the owner's answers
 
-| # | Question | Recommendation | Decided in |
-|---|---|---|---|
-| **Q1** | Is a Delivery level's road offered as a plain course for a group ride or a race in a room, with no parcels? | **Not yet.** A level is not ridden as a plain course anywhere, alone or not, and its picker has an unlock order a room would step round. Offer levels in rooms when Delivery itself can be ridden in one. The format already takes a `level:` id, so a yes is a change to the app only | D-6 |
-| **Q2** | Does *"a room's course chosen from the courses shipped in the app"* go to #1234's counsel brief? | **Yes**, beside ADR 0104 D-7 rows 3 and 4. It is the element ADR 0060 D-11.2 named | D-7 |
-| **Q3** | Is the wording approved? The five new sentences are in the pull request's body: three refusals (D-5.1, D-5.3, D-5.4), the addition to the sentence that says what making a room sends, and the label *Your routes* | **Approve, or reword.** They are draft wording until then | D-5 |
+The owner answered all three on 2026-12-20, each as recommended.
+
+| # | Question | Recommendation | Decided in | The owner's answer, 2026-12-20 |
+|---|---|---|---|---|
+| **Q1** | Is a Delivery level's road offered as a plain course for a group ride or a race in a room, with no parcels? | **Not yet.** A level is not ridden as a plain course anywhere, alone or not, and its picker has an unlock order a room would step round. Offer levels in rooms when Delivery itself can be ridden in one. The format already takes a `level:` id, so a yes is a change to the app only | D-6 | **Not yet**, as recommended |
+| **Q2** | Does *"a room's course chosen from the courses shipped in the app"* go to #1234's counsel brief? | **Yes**, beside ADR 0104 D-7 rows 3 and 4. It is the element ADR 0060 D-11.2 named | D-7 | **Yes.** It is on #1234 |
+| **Q3** | Is the wording approved? The five new sentences are in the pull request's body: three refusals (D-5.1, D-5.3, D-5.4), the addition to the sentence that says what making a room sends, and the label *Your routes* | **Approve, or reword.** They are draft wording until then | D-5 | **Approved as written**, with the sentence `docs/odbl.md` gained in the same pull request about what an instance is sent and stores |
 
 ## Consequences
 

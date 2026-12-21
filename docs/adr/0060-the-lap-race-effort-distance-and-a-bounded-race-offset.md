@@ -497,7 +497,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   answer stands for them. This entry only points there; nothing else in this ADR changes. (#3432)
 - **2026-12-20** — **D-11.3's *"solo bot races only, never a room's course"*, and the same words in
   D-14 Q6's answer, are superseded by [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* A circuit shipped in the app may be a room's
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A circuit shipped in the app may be a room's
   course, named to the instance by its id and never sent to it. **D-11.1's *"Nothing is served from
   an instance as course content"* is kept**, and D-11.2's reading of a bundled circuit in a room
   stands as written, as a note of risk that ADR 0115 D-7 keeps and does not answer. This entry only

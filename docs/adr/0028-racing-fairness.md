@@ -613,7 +613,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   This entry only points there; nothing else in this ADR changes. (#3432)
 - **2026-12-20** — **D-7.1's sentence *"A race's course is a route a rider imported or saved"* is
   superseded in part by [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* A room's course may also be a course the app
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A room's course may also be a course the app
   ships, chosen by the rider who makes the room and named to the instance by its id. **D-7.1's
   rule is kept whole: no exercise class, and no course content served from an instance.** The
   instance is sent no geometry of such a course, holds no catalogue and offers none (ADR 0115

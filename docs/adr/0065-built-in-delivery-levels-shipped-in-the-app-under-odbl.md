@@ -551,8 +551,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   a pointer.
 - **2026-12-20** — **D-8.1's words that a level is *"never a room's course and never in a room's
   course list"* are superseded by [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
-  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Proposed** on that date on the owner's ruling of the same day: *"All courses should allow group rides."* **No level is offered in a room yet**: a level is
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* **No level is offered in a room yet**: a level is
   still ridden as a Delivery round and as nothing else (the rest of D-8.1), and a round in a room
-  still needs what DL9 and ADR 0038 D-3.4 say. ADR 0115 D-6 says so and its D-9 Q1 asks the owner
-  whether a level's road is to be offered as a plain room course. Nothing else in this ADR changes.
+  still needs what DL9 and ADR 0038 D-3.4 say. ADR 0115 D-6 says so and its D-9 Q1 asked the owner
+  whether a level's road is to be offered as a plain room course: not yet. Nothing else in this ADR changes.
   This entry is a pointer.
