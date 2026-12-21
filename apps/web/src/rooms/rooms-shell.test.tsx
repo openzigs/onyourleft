@@ -209,6 +209,7 @@ async function shell(
         storage: localStorage,
         zones: () => Promise.resolve(zones),
         trimKey: testTrimKey,
+        builtInCourse: () => Promise.resolve(undefined),
         send: instance.send,
       })}
       room={createRoomPort({

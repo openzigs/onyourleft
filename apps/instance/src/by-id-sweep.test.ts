@@ -370,6 +370,9 @@ const FIELD_SWEEP: Readonly<Record<string, FieldHidden | FieldExempt>> = {
   'setRaceRoute body.routeSha256': exempt(
     'the SHA-256 of a route file, the address every rider racing that route names alike — not an entity anybody holds (sync/race-ghost.test.ts)',
   ),
+  'createRoom body.routeSha256': exempt(
+    'the digest the creator’s own app computed for a built-in course; the instance reads no file by it, so a room naming another room’s digest is answered its own course id and no byte of that route, and keeps no file alive (rooms/built-in-course-rooms.test.ts)',
+  ),
   'reportInRoom body.riderId': SEAT,
   'removeFromMyRoom body.riderId': SEAT,
   'setHostedModelKey body.key': exempt(

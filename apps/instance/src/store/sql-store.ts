@@ -385,6 +385,12 @@ export interface PrivateRoom {
   readonly closedAt: number | null;
   /** Unix seconds: when a PUBLIC room's creator said it starts (#788), or `null` for one shared by its code. */
   readonly startsAt: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115 D-3), or
+   * `null` for a room on its creator's own route, whose file is in the blob
+   * store. A room that names one has no file there.
+   */
+  readonly builtInCourse: string | null;
 }
 
 /** Everything one rider's new room is, written together (#784). */
@@ -398,6 +404,11 @@ export interface NewPrivateRoom {
   readonly createdAt: number;
   /** Unix seconds: a PUBLIC room's start (#788). Absent, or `null`, for a room shared by its code. */
   readonly startsAt?: number | null;
+  /**
+   * #4590: the id of the built-in course the room names (ADR 0115 D-3).
+   * Absent, or `null`, for a room on its creator's own route.
+   */
+  readonly builtInCourse?: string | null;
   /**
    * #788: at most `limit` PUBLIC rooms made by the creator since
    * `sinceSeconds`, this one included — counted in the transaction that
@@ -2841,7 +2852,10 @@ export interface SqlStore {
   listOpenPrivateRooms(): Promise<readonly OpenPrivateRoom[]>;
   /**
    * How many private rooms other than `exceptRoomId` that are not over ride a
-   * route by this digest — its blob is shared by all of them (#784).
+   * route by this digest — its blob is shared by all of them (#784). A room
+   * that names a built-in course is not counted, whatever digest it carries
+   * (#4590): it has no file, and its digest is its creator's word, so it must
+   * not keep another room's route on the instance.
    */
   countOpenPrivateRoomsWithRoute(routeSha256: string, exceptRoomId: string): Promise<number>;
   /**
@@ -5036,6 +5050,7 @@ const privateRoomFrom = (row: Selectable<PrivateRoomTable>): PrivateRoom => ({
   createdAt: row.created_at,
   closedAt: row.closed_at,
   startsAt: row.starts_at,
+  builtInCourse: row.built_in_course,
 });
 
 /**
@@ -7331,6 +7346,7 @@ function storeOver(
               created_at: created.createdAt,
               closed_at: null,
               starts_at: created.startsAt ?? null,
+              built_in_course: created.builtInCourse ?? null,
             })
             .execute();
           await trx
@@ -7473,6 +7489,7 @@ function storeOver(
           .where('room.route_sha256', '=', routeSha256)
           .where('private_room.room_id', '!=', exceptRoomId)
           .where('private_room.closed_at', 'is', null)
+          .where('private_room.built_in_course', 'is', null)
           .executeTakeFirstOrThrow();
         return Number(row.n);
       }),

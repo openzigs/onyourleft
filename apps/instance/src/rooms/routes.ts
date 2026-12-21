@@ -90,7 +90,7 @@ export const ROOM_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
-      'Make a room — a group ride or a race — on the caller’s own route (#784). PRIVATE unless `visibility` is `public`: a private room answers its code, to share; a public one (#788) has a `startsAt` within the next 12 hours, no code, and is listed for eligible athletes — only where the operator turned public rooms on, by an eligible athlete, at most 3 a day. The route is the creator’s own GPX, relayed to the members for the room’s lifetime and deleted once it is over. A `lapRace: { laps, items }` makes a private race a lap race on the creator’s loop, `lengthMetres` being one lap (#1910): refused for a group ride, a route that is not a loop, or a public room.',
+      'Make a room — a group ride or a race — on the caller’s own route (#784). PRIVATE unless `visibility` is `public`: a private room answers its code, to share; a public one (#788) has a `startsAt` within the next 12 hours, no code, and is listed for eligible athletes — only where the operator turned public rooms on, by an eligible athlete, at most 3 a day. The route is the creator’s own GPX, relayed to the members for the room’s lifetime and deleted once it is over. A room on a course the app ships (#4590, ADR 0115) carries `course`, the course’s id, and `routeSha256`, the digest its creator’s app computed, in place of `gpx`: the instance stores the id and no geometry. A `lapRace: { laps, items }` makes a private race a lap race on the creator’s loop, `lengthMetres` being one lap (#1910): refused for a group ride, a route that is not a loop, or a public room.',
     identity: true,
     rooms: true,
     auth: 'session',
@@ -107,12 +107,15 @@ export const ROOM_ROUTES: readonly Route[] = [
         lengthMetres: number,
         grades: { type: 'array', items: { type: 'array', items: number } },
         gpx: string,
+        // #4590, ADR 0115: a room on a built-in course carries these two in place of `gpx`.
+        course: string,
+        routeSha256: string,
         visibility: { type: 'string', enum: ['private', 'public'] },
         startsAt: { type: 'integer' },
         // #1910: a private lap race on a loop — `lengthMetres` is one lap.
         lapRace: object({ laps: { type: 'integer' }, items: { type: 'boolean' } }),
       },
-      ['kind', 'ridingPosition', 'loop', 'lengthMetres', 'grades', 'gpx'],
+      ['kind', 'ridingPosition', 'loop', 'lengthMetres', 'grades'],
     ),
     errors: [
       'unauthenticated',
@@ -250,12 +253,15 @@ export const ROOM_ROUTES: readonly Route[] = [
     operationId: 'getRoomRoute',
     reaches: { exempt: EXEMPT_ROOM },
     summary:
-      'A private room’s route, exactly as its creator’s app sent it, for its members while it is open (#784). The client checks the bytes against the room’s `routeRef`.',
+      'A private room’s route, exactly as its creator’s app sent it, for its members while it is open (#784). The client checks the bytes against the room’s `routeRef`. A room on a built-in course (#4590, ADR 0115) answers `course`, the course’s id, and no `gpx`: the client loads the course from its own bundle and checks that against `routeRef`.',
     identity: true,
     rooms: true,
     auth: 'session',
     errors: ['unauthenticated', 'not_found'],
-    response: { contentType: 'application/json', schema: object({ sha256: string, gpx: string }) },
+    response: {
+      contentType: 'application/json',
+      schema: object({ sha256: string, gpx: string, course: string }, ['sha256']),
+    },
     handle: async (context) =>
       answer(await roomsOf(context).route(callerOf(context), context.params.roomId ?? '')),
   },

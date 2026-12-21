@@ -167,7 +167,7 @@ import type { RoomRace, RoomReportReason } from '../net/room-session';
 import type { EnteredRoom, RoomsPort } from '../net/rooms-port';
 import { Button } from '../design/Button';
 import { RaceResult } from '../rooms/RaceResult';
-import { RoomPanel } from '../rooms/RoomPanel';
+import { RoomPanel, type RoomBuiltInCourses } from '../rooms/RoomPanel';
 import {
   voiceLinkShown,
   voiceNoticeAfter,
@@ -282,7 +282,9 @@ import {
 } from './cue-preference';
 import { SoundControls } from './SoundControls';
 import {
+  BUILT_IN_CIRCUITS_TEXT,
   firstPreset,
+  PRESET_ROUTES_TEXT,
   RoutePicker,
   type DeliveryCourse,
   type PresetCard,
@@ -571,8 +573,8 @@ export interface GamePort {
   /**
    * The app's built-in lap-race circuits — #2293, ADR 0064: shipped in the
    * bundle (`circuits/circuits.ts` §`loadBuiltInCircuits`), each with an id
-   * in the `circuit:` namespace, raced solo against bots and never anything
-   * else. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * in the `circuit:` namespace, raced solo against bots — and, since #4590
+   * (ADR 0115), offered as a room's course. Absent, neither offers one. ⚠️ An optional member threaded
    * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
    * `check:wiring`; `circuits/circuits-wiring.test.tsx` is what goes red.
    */
@@ -581,8 +583,8 @@ export interface GamePort {
    * The app's built-in preset routes on famous US roads — #4335, ADR 0112:
    * shipped in the bundle (`presets/presets.ts` §`loadBuiltInPresets`), each
    * whole route and trainer segment with an id in the `preset:` namespace,
-   * ridden alone like one of the rider's own routes and never a room's
-   * course. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * ridden alone like one of the rider's own routes — and, since #4590 (ADR
+   * 0115), offered as a room's course. Absent, neither offers one. ⚠️ An optional member threaded
    * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
    * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
    */
@@ -1894,25 +1896,50 @@ function GameScreen({
   const [routes, setRoutes] = useState<readonly RidableRoute[] | undefined>(undefined);
   /**
    * The app's built-in lap-race circuits — #2293, ADR 0064: `GamePort.listCircuits`,
-   * read with the routes. Never in {@link routes}: a room's course list is
-   * the rider's routes, and a circuit is never a room's course (D-8.1).
+   * read with the routes. Never in {@link routes}, which are the rider's own:
+   * since #4590 (ADR 0115) the room panel is handed them beside those
+   * ({@link roomCourses}).
    */
   const [circuits, setCircuits] = useState<readonly RidableRoute[]>([]);
   /**
    * The app's built-in preset routes — #4335, ADR 0112: `GamePort.listPresets`,
-   * read with the routes. Never in {@link routes}, for the circuits' reason: a
-   * room's course list is the rider's routes, and a preset is never a room's
-   * course (D-8.1).
+   * read with the routes. Never in {@link routes}, for the circuits' reason;
+   * the room panel is handed them too ({@link roomCourses}).
    */
   const [presetsListed, setPresets] = useState<readonly PresetCard[]>([]);
-  // In the shell's room none is offered at all (ADR 0112 D-8.1, ADR 0060
-  // D-11.3): a preset is ridden alone, and this list is the only way one
-  // reaches `begin`.
+  // In the shell's room the chooser offers none: its cards are ridden alone,
+  // and this list is the only way a preset's own card reaches `begin`. A
+  // room on a preset is made on the room panel (#4590, ADR 0115) and ridden
+  // as `room:<id>`.
   const presets = useMemo(
     () => (props.roomId === undefined ? presetsListed : []),
     [props.roomId, presetsListed],
   );
   const presetRoutes = useMemo(() => presets.map((card) => card.route), [presets]);
+  /**
+   * #4590, ADR 0115: the built-in courses the room panel offers after the
+   * rider's own routes, grouped as the chooser groups them — the circuits,
+   * then the presets, flat or rolling before climbs, each trainer segment
+   * after its whole route. A Delivery level's road is not among them (D-6).
+   */
+  const roomCourses = useMemo(
+    (): RoomBuiltInCourses => ({
+      credit: OSM_ATTRIBUTION,
+      groups: [
+        { label: BUILT_IN_CIRCUITS_TEXT.heading, routes: circuits },
+        ...(
+          [
+            ['flat-or-rolling', PRESET_ROUTES_TEXT.flat],
+            ['climb', PRESET_ROUTES_TEXT.climbs],
+          ] as const
+        ).map(([group, label]) => ({
+          label: `${PRESET_ROUTES_TEXT.heading}: ${label}`,
+          routes: presetsListed.filter((card) => card.group === group).map((card) => card.route),
+        })),
+      ],
+    }),
+    [circuits, presetsListed],
+  );
   const [chosen, setChosen] = useState<RidableRoute | undefined>(undefined);
   /**
    * #2896: the open-world ride, while its start is read and once it is a
@@ -3413,7 +3440,7 @@ function GameScreen({
    * the address names a `level:` route (the Delivery picker's link). Its
    * route is a card in the chooser and its corridor is its own file's
    * (`levels.ts` §`levelCorridor`, D-2.4): no archive, no store. Never in
-   * {@link routes}, so it is never a room's course (D-8.1).
+   * {@link routes}, and no level is offered as a room's course (ADR 0115 D-6).
    */
   const [level, setLevel] = useState<
     | { readonly file: LevelFile; readonly route: RidableRoute; readonly corridor: WorldCorridor }
@@ -4658,7 +4685,14 @@ function GameScreen({
       // drawn from OpenStreetMap, so the credit is owed in every world; and
       // #2362, ADR 0065 D-6.5, a level's line and its buildings, the same.
       // #4335, ADR 0112 D-5.3: and a preset's line, the same, in every world.
-      setRideOnBuiltIn(onCircuit || onLevel || onPreset);
+      // #4590, ADR 0115 D-5: and a room's road, when the room names a
+      // built-in course: it is that course's line, read from this bundle.
+      setRideOnBuiltIn(
+        onCircuit ||
+          onLevel ||
+          onPreset ||
+          (entered?.builtInCourse !== undefined && route.id === roomRouteId(entered.roomId)),
+      );
       // #1546: the mask every placement rule reads, built ONCE, here — never
       // per frame — and `scene.ts` takes `NO_LAND_CLASS` when there is none.
       landClassRef.current =
@@ -7513,6 +7547,8 @@ function GameScreen({
           shared by its code. Ridden with no ghost, no pacer and no wind — a
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
+          #4590, ADR 0115: or on a built-in course, the circuits and the
+          presets, which the panel lists after the rider's own routes.
           #2579: not on Delivery's own setup, whose round is ridden solo
           (DL9), unless a room is already entered; the whole setup offers it.
         */}
@@ -7520,6 +7556,7 @@ function GameScreen({
           <RoomPanel
             rooms={props.rooms}
             routes={routes ?? []}
+            builtIn={roomCourses}
             weightDeclared={!riderMassFor(props.riderMass).assumed}
             position={position}
             entered={entered}

@@ -27,6 +27,17 @@
  * The name the rider gave the route is not sent either: the room is "the
  * room's route" to everybody in it.
  *
+ * ## A built-in course is named, not sent — #4590, ADR 0115
+ *
+ * A course the app ships is in every rider's bundle, so a room on one relays
+ * no GPX at all: {@link builtInRoomRoute} builds the same text from this
+ * device's own copy, keeps only its SHA-256 and the road read back from it,
+ * and the room carries the course's id and that digest. A rider who joins
+ * builds it again from their own bundle, and rides it only if the digest is
+ * the room's — so a bundle that holds another version of the course is
+ * refused rather than ridden as a road the room does not simulate. No
+ * privacy-zone check applies: no coordinate leaves the device.
+ *
  * ## A route that came from the room is checked before it is ridden
  *
  * {@link roomRouteFrom} recomputes the SHA-256 of what the instance handed
@@ -182,4 +193,33 @@ export async function roomRouteFrom(
 ): Promise<RouteProfile | undefined> {
   if ((await routeDigest(gpx)) !== routeSha256) return undefined;
   return profileOf(gpx, loop);
+}
+
+/** A built-in course as a room rides it: its digest, and the road everybody rides. */
+export interface BuiltInRoomRoute {
+  /** The SHA-256 of the GPX this device's bundle writes for the course: the room's `routeRef`. */
+  readonly routeSha256: string;
+  readonly loop: boolean;
+  readonly course: RoomCourse;
+  /** The profile read back from that GPX, as {@link sharedRoomRoute}'s is. */
+  readonly profile: RouteProfile;
+}
+
+/**
+ * A built-in course as a room rides it, from this device's copy of it
+ * (#4590, ADR 0115 D-4) — or `undefined` for a course that cannot be written.
+ * The GPX is built to be digested and read back, and is never sent.
+ */
+export async function builtInRoomRoute(
+  bundled: RouteProfile,
+): Promise<BuiltInRoomRoute | undefined> {
+  const gpx = encodeGpxRoute({ name: undefined, profile: bundled }).text;
+  const profile = profileOf(gpx, bundled.loop);
+  if (profile === undefined) return undefined;
+  return {
+    routeSha256: await routeDigest(gpx),
+    loop: profile.loop,
+    course: roomCourse(profile),
+    profile,
+  };
 }

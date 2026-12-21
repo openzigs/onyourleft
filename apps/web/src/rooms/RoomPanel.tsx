@@ -34,6 +34,14 @@
  * it takes the listing away. On a route that is not a loop the choice says
  * why, as the solo race's does (`StageChooser.tsx` §`LAP_RACE_CHOICE_TEXT`).
  *
+ * ## A built-in course — #4590 (ADR 0115)
+ *
+ * The owner's ruling of 2026-12-20: every course the app ships may be a
+ * room's course, as a route the rider saved may. The route list offers the
+ * built-in circuits and the preset routes after the rider's own, grouped as
+ * the solo chooser groups them, with the map data's credit beside one that is
+ * chosen. A room on one sends its id and never its road (`net/rooms-port.ts`).
+ *
  * ## The code
  *
  * Shown to the rider who made the room, once, to share; kept in this screen's
@@ -60,18 +68,44 @@ import type {
   RoomsRefusal,
 } from '../net/rooms-port';
 import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
-import { hrefForSettingsGroup } from '../shell/routes';
+import { hrefFor, hrefForSettingsGroup, routeById } from '../shell/routes';
 import { useUnits } from '../units/context';
 import { NoticePageLink } from '../views/InstancePages';
 import { PUBLIC_ROOMS_TEXT, PublicRooms, publicRoomStartText } from './PublicRooms';
 import { ROOM_ROUTE_REFUSAL_TEXT, type RoomRouteRefusal } from './share';
 
-/** One of the rider's own routes, as the panel offers it for a room. */
+/** A route the panel offers for a room: one of the rider's own, or a built-in course. */
 export interface RoomRouteChoice {
   readonly id: string;
   readonly name: string;
   readonly profile: RouteProfile;
 }
+
+/** Built-in courses under one label of the route list, as the solo chooser groups them (#4590). */
+export interface RoomCourseGroup {
+  readonly label: string;
+  readonly routes: readonly RoomRouteChoice[];
+}
+
+/**
+ * The built-in courses a room may be made on — #4590, ADR 0115: the groups,
+ * in the solo chooser's order, and the credit their map data is offered
+ * under (`map/basemap.ts` §`OSM_ATTRIBUTION`, handed in as the chooser's is).
+ */
+export interface RoomBuiltInCourses {
+  readonly groups: readonly RoomCourseGroup[];
+  readonly credit: string;
+}
+
+/**
+ * The route list's words for #4590 — approved by the owner 2026-12-20.
+ * `own` labels the rider's routes once built-in courses are listed
+ * beside them; `licence` is the solo chooser's own link text.
+ */
+export const ROOM_COURSES_TEXT = {
+  own: 'Your routes',
+  licence: 'Map data licence',
+} as const;
 
 /**
  * What the references under an entered room are for (#913): each is an
@@ -134,6 +168,17 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'them. The Instance screen says what is missing — confirming you are 18 or over, for one.',
   'no-public-rooms':
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
+  // #4590, ADR 0115 D-5. Approved by the owner 2026-12-20.
+  'course-not-in-this-app':
+    'This room is on a course that comes with the app, and this version of the app does not ' +
+    'have it. Update the app, then join again.',
+  'course-differs':
+    'This room is on a course that comes with the app, and this app’s copy of it is not the ' +
+    'one the room was made on. Everybody in a room needs the same version of the course: ' +
+    'update the app, then join again.',
+  'instance-without-built-in-courses':
+    'Your instance cannot hold a room on a course that comes with the app yet: it runs an ' +
+    'older version. Choose one of your own routes, or ask whoever runs the instance to update it.',
   // #3749.
   'instance-full': 'This instance is full. Try again in a few minutes.',
   // #4318. Owner-approved 2026-12-12 (#4324).
@@ -237,7 +282,9 @@ export const RACE_WEIGHT_DISCLOSURE =
 /** What leaves the device when a room is made or joined — kept visible, never tucked away. */
 export const ROOMS_WHAT_IS_SENT =
   'Making a room sends the route you choose — its roads and heights, not its name — to your ' +
-  'instance, for the riders you share its code with. Anyone with the code can join. In the ' +
+  'instance, for the riders you share its code with. For a course that comes with the app, ' +
+  'it sends which course it is, its length and its gradients, and not its roads: every ' +
+  'rider’s app has them already. Anyone with the code can join. In the ' +
   'room, your power and cadence go to the instance twice a second while you ride, and your ' +
   'weight once as you join; the other riders see where you are on the road; in a race they ' +
   'also see your name and, every second, your watts per kilogram — which, with your speed, ' +
@@ -252,6 +299,11 @@ export interface RoomPanelProps {
   readonly rooms: RoomsPort | undefined;
   /** The rider's own routes, to make a room on. */
   readonly routes: readonly RoomRouteChoice[];
+  /**
+   * #4590, ADR 0115: the built-in courses, offered after the rider's own
+   * routes. Absent, or with no group, the list is the rider's routes alone.
+   */
+  readonly builtIn?: RoomBuiltInCourses | undefined;
   /** Whether the rider has declared a weight: a room needs one. */
   readonly weightDeclared: boolean;
   /** Where the rider's hands will be — the room's, for everybody in it. */
@@ -424,7 +476,12 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
   }
 
   const rooms = props.rooms;
-  const chosen = props.routes.find((route) => route.id === routeId) ?? props.routes[0];
+  // #4590: the built-in courses after the rider's own routes; a group with
+  // nothing in it is not listed.
+  const groups = (props.builtIn?.groups ?? []).filter((group) => group.routes.length > 0);
+  const offered = [...props.routes, ...groups.flatMap((group) => group.routes)];
+  const chosen = offered.find((route) => route.id === routeId) ?? offered[0];
+  const chosenIsBuiltIn = chosen !== undefined && !props.routes.includes(chosen);
   // #1912: a lap race only on a loop, and only private.
   const lapRace = kind === 'lap-race' && chosen?.profile.loop === true;
   return (
@@ -487,13 +544,45 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
                   setRouteId(event.target.value);
                 }}
               >
-                {props.routes.map((route) => (
-                  <option key={route.id} value={route.id}>
-                    {route.name}
-                  </option>
-                ))}
+                {groups.length === 0 ? (
+                  props.routes.map((route) => (
+                    <option key={route.id} value={route.id}>
+                      {route.name}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    {props.routes.length === 0 ? undefined : (
+                      <optgroup label={ROOM_COURSES_TEXT.own}>
+                        {props.routes.map((route) => (
+                          <option key={route.id} value={route.id}>
+                            {route.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {groups.map((group) => (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.routes.map((route) => (
+                          <option key={route.id} value={route.id}>
+                            {route.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </>
+                )}
               </select>
             </label>
+            {/* #4590, ADR 0115 D-5: a built-in course is drawn from map data
+                offered under a licence, so its credit and the way to the
+                licence stand beside the one chosen, as in the solo chooser. */}
+            {chosenIsBuiltIn && props.builtIn !== undefined ? (
+              <p className="oyl-muted" data-credit="room-course">
+                {props.builtIn.credit} ·{' '}
+                <a href={hrefFor(routeById('credits'))}>{ROOM_COURSES_TEXT.licence}</a>
+              </p>
+            ) : undefined}
             <fieldset>
               <legend>Kind of room</legend>
               {(['group', 'race'] as const).map((each) => (

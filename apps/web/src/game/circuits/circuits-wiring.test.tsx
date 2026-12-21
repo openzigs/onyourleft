@@ -5,7 +5,8 @@
  * #2293 through the real game: the built-in circuits are offered in the
  * chooser, a press on one starts a solo lap race against bots and nothing
  * else, the ride screen carries the OpenStreetMap credit in the stylised
- * world, a room's course list never holds one, and `main.tsx` supplies them
+ * world, a room may be made on one and ridden with the same credit (#4590,
+ * ADR 0115, superseding D-8.1's room clause), and `main.tsx` supplies them
  * (ADR 0064 D-5.1, D-5.3, D-8).
  *
  * ⚠️ **A synthetic fixture circuit, never a shipped one** (ADR 0064 D-6.4): a
@@ -337,34 +338,103 @@ describe('a ride on a built-in circuit — #2293, ADR 0064 D-5.3 and D-8', () =>
   });
 });
 
-describe('a room’s course list never holds a circuit — ADR 0064 D-8.1', () => {
-  const ROOMS: RoomsPort = {
-    create: () => Promise.resolve({ kind: 'unreachable' }),
-    join: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
-    listPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-public-rooms' }),
-    joinPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
-    start: () => Promise.resolve({ kind: 'started' }),
-    results: () => Promise.resolve({ kind: 'unreachable' }),
-    blockRider: () => Promise.resolve({ kind: 'unreachable' }),
-    noticePage: () => undefined,
-  };
+describe('a room’s course list holds the circuits — #4590, ADR 0115', () => {
+  /** A rooms port that makes the room it is asked for, on the road it is handed. */
+  function roomsPort(builtIn: boolean): { readonly port: RoomsPort; readonly asked: string[] } {
+    const asked: string[] = [];
+    return {
+      asked,
+      port: {
+        create: (request) => {
+          asked.push(request.route.id);
+          return Promise.resolve({
+            kind: 'created',
+            room: {
+              roomId: 'room-1',
+              kind: request.kind,
+              ridingPosition: request.ridingPosition,
+              drafting: request.drafting,
+              code: 'ABCDE-FGHJK-MNPQR',
+              madeIt: true,
+              profile: request.route.profile,
+              routeSha256: 'a'.repeat(64),
+              ...(builtIn ? { builtInCourse: request.route.id } : {}),
+            },
+          });
+        },
+        join: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
+        listPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-public-rooms' }),
+        joinPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
+        start: () => Promise.resolve({ kind: 'started' }),
+        results: () => Promise.resolve({ kind: 'unreachable' }),
+        blockRider: () => Promise.resolve({ kind: 'unreachable' }),
+        noticePage: () => undefined,
+      },
+    };
+  }
 
-  it('offers the rider’s own routes to make a room on, and no circuit', async () => {
-    await open(port([OWN], [FIXTURE]), { rooms: ROOMS });
-    const make = mounted?.container.querySelector('.oyl-rooms__make');
-    expect(make).not.toBeNull();
-    const options = queryAll<HTMLOptionElement>(make ?? document.body, 'option').map(
-      (option) => option.value,
+  const makePanel = (): Element =>
+    mounted?.container.querySelector('.oyl-rooms__make') ?? document.body;
+
+  async function press(label: string): Promise<void> {
+    const button = queryAll<HTMLButtonElement>(mounted?.container ?? document.body, 'button').find(
+      (each) => each.textContent === label,
     );
-    expect(options).toStrictEqual([OWN.id]);
-    expect(make?.textContent).not.toContain(FIXTURE.name);
+    expect(button, label).toBeDefined();
+    await act(async () => {
+      button?.click();
+      await Promise.resolve();
+    });
+    await settle();
+  }
+
+  it('offers the rider’s own routes to make a room on, then the circuits under their heading', async () => {
+    await open(port([OWN], [FIXTURE]), { rooms: roomsPort(true).port });
+    const groups = queryAll<HTMLOptGroupElement>(makePanel(), 'optgroup').map((group) => [
+      group.label,
+      queryAll<HTMLOptionElement>(group, 'option').map((option) => option.value),
+    ]);
+    expect(groups).toStrictEqual([
+      ['Your routes', [OWN.id]],
+      [BUILT_IN_CIRCUITS_TEXT.heading, [FIXTURE.id]],
+    ]);
   });
 
-  it('with no routes of the rider’s own, still offers none, circuits or not', async () => {
-    await open(port([], [FIXTURE]), { rooms: ROOMS });
-    const make = mounted?.container.querySelector('.oyl-rooms__make');
-    expect(make?.textContent).toContain('Save a route first');
-    expect(queryAll(make ?? document.body, 'option')).toHaveLength(0);
+  it('with no routes of the rider’s own, offers the circuit, and makes the room on its id', async () => {
+    const rooms = roomsPort(true);
+    await open(port([], [FIXTURE]), { rooms: rooms.port });
+    expect(makePanel().textContent).not.toContain('Save a route first');
+    expect(
+      queryAll<HTMLOptionElement>(makePanel(), 'option').map((option) => option.value),
+    ).toStrictEqual([FIXTURE.id]);
+    await press('Make a room');
+    expect(rooms.asked).toStrictEqual([FIXTURE.id]);
+  });
+
+  it('rides the room’s road with the OpenStreetMap credit for the whole ride, as a ride on the circuit alone does', async () => {
+    await open(port([], [FIXTURE]), { rooms: roomsPort(true).port });
+    await press('Make a room');
+    await press('Ride in the room');
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    let missing = 0;
+    for (let frame = 0; frame < 40; frame += 1) {
+      await pump(1);
+      if (!stageText().includes(OSM_ATTRIBUTION)) missing += 1;
+    }
+    expect(missing).toBe(0);
+    // A room runs no solo race: no bots on the road, and the rider moves along it.
+    expect(inputs.some((input) => input.raceBots !== undefined)).toBe(false);
+    expect(inputs.at(-1)?.state.ride.distance ?? 0).toBeGreaterThan(5);
+  });
+
+  it('shows no credit on a room’s road that is a rider’s own route, in the stylised world', async () => {
+    await open(port([OWN], [FIXTURE]), { rooms: roomsPort(false).port });
+    await press('Make a room');
+    await press('Ride in the room');
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await pump(20);
+    expect(stageText()).not.toBe('');
+    expect(stageText()).not.toContain(OSM_ATTRIBUTION);
   });
 });
 

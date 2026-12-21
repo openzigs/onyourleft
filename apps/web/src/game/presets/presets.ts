@@ -8,8 +8,9 @@
  * one more for each of its trainer segments (D-3.2), every id in the
  * `preset:` namespace (`@onyourleft/store` §`presetRouteId`), which no saved
  * route's id may carry. So a preset is never a `RouteRecord`: it is not
- * saved, synced, exported or shared, and it is never a room's course (D-8.1,
- * D-8.3). The files are in the app bundle, each its own chunk loaded on first
+ * saved, synced, exported or shared (D-8.3). Since #4590 (ADR 0115) it may be
+ * a room's course, which names it by that id and sends none of it. The
+ * files are in the app bundle, each its own chunk loaded on first
  * use through `import.meta.glob`, so the entry chunk does not grow and a ride
  * on one needs no instance and no network (D-2.3, D-8.4): the chunks are
  * emitted into `assets/`, which the service worker precaches

@@ -104,6 +104,30 @@ describe('the room panel and a race’s result pass the accessibility audit — 
       panel({ entered: { ...ENTERED, kind: 'group', code: undefined, madeIt: false } }),
     ],
     ['in a race with drafting off — #787', panel({ entered: { ...ENTERED, drafting: false } })],
+    // #4590, ADR 0115: the built-in courses in the route list, one chosen, with its credit.
+    [
+      'with built-in courses listed and none of the rider’s own',
+      panel({
+        routes: [],
+        builtIn: {
+          credit: '© Fixture map contributors',
+          groups: [
+            {
+              label: 'Built-in circuits',
+              routes: [
+                { id: 'circuit:fixture', name: 'Fixture Circuit', profile: northProfile(900) },
+              ],
+            },
+            {
+              label: 'Famous roads: Climbs',
+              routes: [
+                { id: 'preset:fixture', name: 'Fixture Climb', profile: northProfile(1_500) },
+              ],
+            },
+          ],
+        },
+      }),
+    ],
   ])('%s', async (_, props) => {
     await audited(<RoomPanel {...props} />);
   });
