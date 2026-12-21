@@ -166,12 +166,7 @@
 import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
 
 import { frontDoorOf, isBuiltKind } from './buildings';
-import {
-  BEND_ARM_LEAST_DEGREES,
-  SIDE_ROAD_WIDTHS,
-  VILLAGE_MOUTH_HALF_METRES,
-  type Junction,
-} from './cross-streets';
+import { SIDE_ROAD_WIDTHS, VILLAGE_MOUTH_HALF_METRES, type Junction } from './cross-streets';
 import { villageAnchors, type DecorationAnchor, type DoorOfPlot } from './decorations';
 import { NO_PAVEMENT_DATA, type PavementSide, type PavementSides } from './footways';
 import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
@@ -859,11 +854,8 @@ function mouthHalfOf(junction: Junction, side: 1 | -1): number {
   for (const arm of junction.arms) {
     if (arm.side !== side) continue;
     // An arm meeting the road at a slant crosses more of the pavement. #4592:
-    // down to the shallowest arm a bend takes, which is under 30°.
-    const slant = Math.max(
-      Math.sin((BEND_ARM_LEAST_DEGREES * Math.PI) / 180),
-      Math.sin((arm.angleDegrees * Math.PI) / 180),
-    );
+    // unclamped, as a bend's arm is under 30° (never under its 15°).
+    const slant = Math.sin((arm.angleDegrees * Math.PI) / 180);
     half = Math.max(half, SIDE_ROAD_WIDTHS[arm.widthClass] / 2 / slant);
   }
   return half === 0 ? 0 : half + CITY_MOUTH_MARGIN_METRES;

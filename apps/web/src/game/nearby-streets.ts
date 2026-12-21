@@ -464,7 +464,14 @@ function meetsAtAJunction(
     for (const direction of [1, -1] as const) {
       const next = index + direction;
       if (next < 0 || next >= count || on[next] === 1) continue;
-      if (leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin)) return true;
+      if (
+        leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin, {
+          widthClass: widthClassOf(street),
+          corridor,
+        })
+      ) {
+        return true;
+      }
     }
   }
   return false;

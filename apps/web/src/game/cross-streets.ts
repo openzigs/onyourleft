@@ -150,7 +150,7 @@ import {
   ROAD_WIDTH_METRES,
   type CorridorOrigin,
 } from './terrain';
-import { inWater, waterways } from './waterways';
+import { inWater, waterways, type Waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** Half the main carriageway, in metres: **3.5**. */
@@ -463,13 +463,13 @@ function roadAt(
   };
 }
 
-/** Degrees from the road's forward direction `forwardX, forwardZ` to the unit heading `dx, dz`, 0 to 180. */
+/** Degrees from the road's heading `forwardX, forwardZ` to the heading `dx, dz`, 0 to 180. */
 function degreesFrom(dx: number, dz: number, forwardX: number, forwardZ: number): number {
   const cosine = dx * forwardX + dz * forwardZ;
   return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
 }
 
-/** Whether an arm is taken at `angleDegrees` from the road: {@link JUNCTION_MIN_ANGLE_DEGREES} from it, either way. */
+/** Whether an arm is taken at `angleDegrees`: {@link JUNCTION_MIN_ANGLE_DEGREES} off the road. */
 function atJunctionAngle(angleDegrees: number): boolean {
   return (
     angleDegrees >= JUNCTION_MIN_ANGLE_DEGREES && angleDegrees <= 180 - JUNCTION_MIN_ANGLE_DEGREES
@@ -542,9 +542,9 @@ export const BEND_ARM_LEAST_DEGREES = 15;
  * - the street, `far` ({@link FULL_WIDTH_METRES} along its own points,
  *   whatever stands on them; `undefined` where it ends sooner, and then it is
  *   none, as how far it reaches cannot be read), is at least
- *   {@link BEND_ARM_REACH_METRES} off the drawn road. The route's own street, which a bend's drawn road may leave by more
- *   than the tolerance for a while, comes back to it rather than reaching
- *   that far.
+ *   {@link BEND_ARM_REACH_METRES} off the drawn road. The route's own
+ *   street, which a bend's drawn road may leave by more than the tolerance
+ *   for a while, comes back to it rather than reaching that far.
  */
 function bendsAwayFrom(
   dx: number,
@@ -578,6 +578,12 @@ function bendsAwayFrom(
  * since #4592, where the road bends away from it ({@link bendsAwayFrom}).
  * #3106: `nearby-streets.ts` asks it, so a street that only forks off the
  * route, which has no stub, is not drawn as though it had one.
+ *
+ * #4592's re-review: with `street`, a street taken only because the road bends
+ * away from it is one only where {@link armFrom}'s walk, but for water, which
+ * it cannot read here, runs {@link SIDE_ROAD_MIN_METRES} — so that where a
+ * house or the land's edge leaves it no stub, its nearby piece is drawn from
+ * the verge, as before #4592, and not from the hand-over alone.
  */
 export function leavesAtJunctionAngle(
   points: readonly number[],
@@ -585,34 +591,56 @@ export function leavesAtJunctionAngle(
   step: number,
   profile: RouteProfile,
   origin: CorridorOrigin,
+  street?: { readonly widthClass: WidthClass; readonly corridor: WorldCorridor },
 ): boolean {
   const leaving = leavingOf(points, start, step, profile, origin);
   if (leaving === undefined) return false;
   const { dx, dz, along, far } = leaving;
   const there = roadAt(profile, origin, along);
+  if (atJunctionAngle(degreesFrom(dx, dz, there.forwardX, there.forwardZ))) return true;
+  if (!bendsAwayFrom(dx, dz, along, far, profile, origin)) return false;
   return (
-    atJunctionAngle(degreesFrom(dx, dz, there.forwardX, there.forwardZ)) ||
-    bendsAwayFrom(dx, dz, along, far, profile, origin)
+    street === undefined ||
+    armWalk(
+      points,
+      start,
+      step,
+      street.widthClass,
+      street.corridor,
+      profile,
+      origin,
+      along,
+      undefined,
+    ).metres >= SIDE_ROAD_MIN_METRES
   );
 }
 
 /**
- * #4592: whether the street through `points`, leaving the route at
- * `points[start]` in direction `step`, is an arm because the road bends away
- * from it ({@link bendsAwayFrom}), read on the street's own points.
+ * #4592: how the street through `points`, leaving the route at
+ * `points[start]` in direction `step`, leaves it, where it is an arm because
+ * the road bends away from it ({@link bendsAwayFrom}), read on the street's
+ * own points; `undefined` where it is not.
  */
-function bendArm(
+function bendLeaving(
   points: readonly number[],
   start: number,
   step: number,
   profile: RouteProfile,
   origin: CorridorOrigin,
-): boolean {
+): Leaving | undefined {
   const leaving = leavingOf(points, start, step, profile, origin);
-  return (
-    leaving !== undefined &&
+  return leaving !== undefined &&
     bendsAwayFrom(leaving.dx, leaving.dz, leaving.along, leaving.far, profile, origin)
-  );
+    ? leaving
+    : undefined;
+}
+
+/** How a street leaves the route. @see leavingOf */
+interface Leaving {
+  readonly dx: number;
+  readonly dz: number;
+  readonly along: number;
+  readonly far: { readonly x: number; readonly z: number } | undefined;
 }
 
 /**
@@ -628,14 +656,7 @@ function leavingOf(
   step: number,
   profile: RouteProfile,
   origin: CorridorOrigin,
-):
-  | {
-      readonly dx: number;
-      readonly dz: number;
-      readonly along: number;
-      readonly far: { readonly x: number; readonly z: number } | undefined;
-    }
-  | undefined {
+): Leaving | undefined {
   const x0 = points[start] as number;
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
@@ -682,6 +703,83 @@ function onOtherStretch(
   return wrapped > SIDE_ROAD_METRES;
 }
 
+/** Where {@link armWalk} stopped, and what it walked. */
+interface ArmWalk {
+  readonly outward: readonly number[];
+  readonly metres: number;
+  readonly endX: number;
+  readonly endZ: number;
+  /** The heading to the first point {@link HEADING_METRES} out, `0, 0` where it stopped sooner. */
+  readonly headingX: number;
+  readonly headingZ: number;
+}
+
+/**
+ * An arm's walk out along the street from `points[start]` in direction
+ * `step`: until it is back onto the route, onto another stretch of it, off the
+ * land that was read, into water (`ways`, where given), at a service road's
+ * house, or {@link SIDE_ROAD_METRES} and a step out. #4592's review: shared by
+ * {@link armFrom} and {@link leavesAtJunctionAngle}, so that the street
+ * `nearby-streets.ts` hands over from a stub is one an arm was built for.
+ */
+function armWalk(
+  points: readonly number[],
+  start: number,
+  step: number,
+  widthClass: WidthClass,
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  leavesAlong: number,
+  ways: Waterways | undefined,
+): ArmWalk {
+  const x0 = points[start] as number;
+  const z0 = points[start + 1] as number;
+  // #3089: a service road stops short of a mapped house, as its nearby piece
+  // does (`nearby-streets.ts`): a driveway ends at the house it serves, and
+  // `footprint-buildings.ts` rule 3b, which reads no stub, keeps that house.
+  const houses =
+    widthClass === 'service' && corridor.buildings.length > 0
+      ? footprintGridOf(corridor.buildings)
+      : undefined;
+  const clearOfHouses = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES;
+  const outward: number[] = [];
+  let metres = 0;
+  let px = x0;
+  let pz = z0;
+  let headingX = 0;
+  let headingZ = 0;
+  for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
+    const x = points[at] as number;
+    const z = points[at + 1] as number;
+    if (!corridor.covered(x, z)) break;
+    const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 20);
+    // Back onto the route, onto another stretch of it, or into water: the arm ends.
+    if (near !== undefined && near.distance <= JUNCTION_TOLERANCE_METRES) break;
+    if (near !== undefined && near.distance < 15 && onOtherStretch(near, leavesAlong, profile)) {
+      break;
+    }
+    if (
+      near !== undefined &&
+      ways !== undefined &&
+      inWater(ways, profile, near.along, near.lateral)
+    ) {
+      break;
+    }
+    if (houses?.near(x, z, clearOfHouses) === true) break;
+    metres += Math.hypot(x - px, z - pz);
+    outward.push(x, z);
+    px = x;
+    pz = z;
+    if (headingX === 0 && headingZ === 0 && metres >= HEADING_METRES) {
+      headingX = x - x0;
+      headingZ = z - z0;
+    }
+    if (metres >= SIDE_ROAD_METRES + SIDE_ROAD_STEP_METRES) break;
+  }
+  return { outward, metres, endX: px, endZ: pz, headingX, headingZ };
+}
+
 /**
  * The arm leaving the route at `points[start]`, along the street in
  * direction `step` (`+2` or `−2` floats), or `undefined` where it is no arm.
@@ -706,61 +804,42 @@ function armFrom(
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
   if (leaves === undefined) return undefined;
-  const ways = waterways(profile, seed, land);
-  // #3089: a service road stops short of a mapped house, as its nearby piece
-  // does (`nearby-streets.ts`): a driveway ends at the house it serves, and
-  // `footprint-buildings.ts` rule 3b, which reads no stub, keeps that house.
-  const houses =
-    widthClass === 'service' && corridor.buildings.length > 0
-      ? footprintGridOf(corridor.buildings)
-      : undefined;
-  const clearOfHouses = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES;
-  const outward: number[] = [];
-  let metres = 0;
-  let px = x0;
-  let pz = z0;
-  let headingX = 0;
-  let headingZ = 0;
-  for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
-    const x = points[at] as number;
-    const z = points[at + 1] as number;
-    if (!corridor.covered(x, z)) break;
-    const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 20);
-    // Back onto the route, onto another stretch of it, or into water: the arm ends.
-    if (near !== undefined && near.distance <= JUNCTION_TOLERANCE_METRES) break;
-    if (near !== undefined && near.distance < 15 && onOtherStretch(near, leaves.along, profile)) {
-      break;
-    }
-    if (near !== undefined && inWater(ways, profile, near.along, near.lateral)) break;
-    if (houses?.near(x, z, clearOfHouses) === true) break;
-    metres += Math.hypot(x - px, z - pz);
-    outward.push(x, z);
-    px = x;
-    pz = z;
-    if (headingX === 0 && headingZ === 0 && metres >= HEADING_METRES) {
-      headingX = x - x0;
-      headingZ = z - z0;
-    }
-    if (metres >= SIDE_ROAD_METRES + SIDE_ROAD_STEP_METRES) break;
-  }
+  const walk = armWalk(
+    points,
+    start,
+    step,
+    widthClass,
+    corridor,
+    profile,
+    origin,
+    leaves.along,
+    waterways(profile, seed, land),
+  );
+  const { outward, metres } = walk;
+  let { headingX, headingZ } = walk;
   if (metres < SIDE_ROAD_MIN_METRES) return undefined;
   if (headingX === 0 && headingZ === 0) {
-    headingX = px - x0;
-    headingZ = pz - z0;
+    headingX = walk.endX - x0;
+    headingZ = walk.endZ - z0;
   }
   const length = Math.hypot(headingX, headingZ);
   if (!(length > 0)) return undefined;
-  const dx = headingX / length;
-  const dz = headingZ / length;
+  let dx = headingX / length;
+  let dz = headingZ / length;
   const there = roadAt(profile, origin, leaves.along);
-  const angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
-  // #4592: an arm only because the road bends away from it is taken on the
-  // answer `leavesAtJunctionAngle` gives, read on the street's own points and not
-  // where this walk stopped (at a house, water or the land read), so that
-  // `nearby-streets.ts`, which asks it, never draws the street from the
-  // hand-over alone where no stub was built.
-  if (!atJunctionAngle(angleDegrees) && !bendArm(points, start, step, profile, origin)) {
-    return undefined;
+  let angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
+  if (!atJunctionAngle(angleDegrees)) {
+    // #4592: an arm only because the road bends away from it is taken on the
+    // street's own points (`leavesAtJunctionAngle`'s reading), not on where
+    // this walk stopped at a house, water or the land read; and it is BUILT
+    // on the heading that rule passed, so its 15° floor bounds the junction
+    // produced back below (#4592's re-review: a kinked driveway's walk,
+    // stopped 10 to 14 m out, gave 6.7° and a junction 69 m before the bend).
+    const bend = bendLeaving(points, start, step, profile, origin);
+    if (bend === undefined) return undefined;
+    dx = bend.dx;
+    dz = bend.dz;
+    angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
   }
   // Back along the heading to the centreline: `lateral` falls by `rate` a metre.
   const rate = dx * there.normalX + dz * there.normalZ;
