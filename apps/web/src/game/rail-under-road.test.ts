@@ -581,6 +581,70 @@ describe('the route’s bridge is a bridge on its own stretch of the route only 
     });
   }
 
+  for (const inside of [1, 2.5]) {
+    it(`a line ${String(inside)} m inside a bridge’s end, the map wandering off the drawn road there, passes under`, () => {
+      // The street at grade on the drawn road to the node; the bridge from it eases 0.3 m off.
+      const wandering = [
+        street(
+          [
+            [AT - 400, 0],
+            [AT - 40, 0],
+          ],
+          'ground',
+        ),
+        street(
+          [
+            [AT - 40, 0],
+            [AT - 36, 0.3],
+            [AT + 36, 0.3],
+            [AT + 40, 0],
+          ],
+          'bridge',
+        ),
+        street(
+          [
+            [AT + 40, 0],
+            [AT + 400, 0],
+          ],
+          'ground',
+        ),
+      ];
+      for (const at of [AT - 40 + inside, AT + 40 - inside]) {
+        const corridor = corridorOf([lineAcross(0, at)], wandering);
+        expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toEqual([]);
+      }
+      const [span] = routeBridges(corridorOf([], wandering), HUMP, ORIGIN);
+      expect(span?.[0]).toBeCloseTo(AT - 40, 0);
+      expect(span?.[1]).toBeCloseTo(AT + 40, 0);
+    });
+  }
+
+  for (const lateral of [5, 7]) {
+    it(`a street at grade ${String(lateral)} m beside the route’s bridge the whole way is not nearer: the line passes under`, () => {
+      const beside = street(
+        [
+          [AT - 400, lateral],
+          [AT + 400, lateral],
+        ],
+        'ground',
+      );
+      const corridor = corridorOf([lineAcross()], [...ROUTE_ON_A_BRIDGE, beside]);
+      expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toEqual([]);
+    });
+  }
+
+  it('a street in a tunnel along under the route’s bridge is not a street at grade nearer it', () => {
+    const tunnel = street(
+      [
+        [AT - 60, 0],
+        [AT + 60, 0],
+      ],
+      'tunnel',
+    );
+    const corridor = corridorOf([lineAcross()], [...routeStreetAt(3), tunnel]);
+    expect(levelCrossings(corridor, HUMP, ORIGIN, SEED)).toEqual([]);
+  });
+
   for (const lateral of [5, 6]) {
     it(`two one-way bridges ${String(lateral)} m either side of the drawn road carry it`, () => {
       const corridor = corridorOf(
