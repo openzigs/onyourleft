@@ -279,9 +279,11 @@ export function blockChartPaths(
 
 /**
  * A free ride's outline and its hatching, clipped to the bar: the outline's
- * three sides, then lines leaning right at {@link HATCH_SPACING}.
+ * three sides, then lines leaning right at {@link HATCH_SPACING}. Since #3670
+ * a ride's workout-blocks chart hatches a cut-short bar with it too
+ * (`detail/workout-blocks-chart.ts`).
  */
-function hatched(x0: number, x1: number, top: number): string {
+export function hatched(x0: number, x1: number, top: number): string {
   const ground = CHART_HEIGHT;
   const parts = [
     `M${coordinate(x0)} ${coordinate(ground)}L${coordinate(x0)} ${coordinate(top)}L${coordinate(

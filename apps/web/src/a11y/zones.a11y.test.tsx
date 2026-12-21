@@ -51,6 +51,9 @@ import { BAND_TOKENS, THEMES, paletteColours, type BandToken } from '../design/t
 import { ZoneKey, zoneSwatchClass } from '../design/ZoneKey';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { BlockChart } from '../workouts/BlockChart';
+import { ProfileChart } from '../workouts/ProfileChart';
+import WorkoutBlocksChart from '../detail/WorkoutBlocksChart';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 
 /** ADR 0063 D-4's floor, written here and not read from the module it checks. */
 const ADJACENT_ZONE_FLOOR = 1.2;
@@ -204,6 +207,10 @@ const FIXTURES: Readonly<Record<string, () => JSX.Element>> = {
       />
     );
   },
+  // #3670: a ride's blocks as planned against ridden, bars in three zones.
+  'detail/WorkoutBlocksChart.tsx': () => (
+    <WorkoutBlocksChart blocks={SEVEN_BLOCKS} threshold={FIXTURE_WORKOUT_THRESHOLD} />
+  ),
   'workouts/BlockChart.tsx': () => (
     <BlockChart segments={expandWorkout({ name: 'fixture', blocks: BLOCKS }).segments} />
   ),
@@ -244,7 +251,42 @@ function zonesDrawn(root: Element): readonly number[] {
   return [...painted].sort((a, b) => a - b);
 }
 
+/**
+ * #3666: a component that draws the block chart's drawing paints zones
+ * without importing a zone colour itself (`BlockChartDrawing` does), so the
+ * import search above cannot find it. Each such component is found by its
+ * import of `BlockChartDrawing` instead, and either has a fixture here or is
+ * named below with the reason it names no zone of its own.
+ */
+const DRAWING_FIXTURES: Readonly<Record<string, () => JSX.Element>> = {
+  'workouts/ProfileChart.tsx': () => (
+    <ProfileChart segments={expandWorkout({ name: 'fixture', blocks: BLOCKS }).segments} />
+  ),
+};
+
+/** Drawers of the block chart whose zones something else names. */
+const DRAWING_NAMED_ELSEWHERE: Readonly<Record<string, string>> = {
+  // The Workouts lists put ONE key after their cards (`views/shape-cards.test.tsx`).
+  'workouts/WorkoutCardArt.tsx': 'the list’s one key',
+};
+
+function drawingReaders(): readonly string[] {
+  return sources(SRC)
+    .filter((path) =>
+      /import\s+\{[^}]*\bBlockChartDrawing\b[^}]*\}\s*from/.test(
+        readFileSync(join(SRC, path), 'utf8'),
+      ),
+    )
+    .sort();
+}
+
 describe('no zone is told by colour alone — #2039, WCAG 2.2 SC 1.4.1', () => {
+  it('finds every drawer of the block chart by its imports, and has a fixture or a reason for each — #3666', () => {
+    expect(drawingReaders()).toEqual(
+      [...Object.keys(DRAWING_FIXTURES), ...Object.keys(DRAWING_NAMED_ELSEWHERE)].sort(),
+    );
+  });
+
   it('finds every reader of a zone colour by its imports, and has a fixture for each', () => {
     const readers = zoneReaders();
     // Two components draw zones today, and the key itself.
@@ -252,10 +294,10 @@ describe('no zone is told by colour alone — #2039, WCAG 2.2 SC 1.4.1', () => {
     expect(readers).toEqual(Object.keys(FIXTURES).sort());
   });
 
-  it.each(Object.keys(FIXTURES).sort())(
+  it.each([...Object.keys(FIXTURES), ...Object.keys(DRAWING_FIXTURES)].sort())(
     '%s names every zone it paints by its number and name, beside its colour',
     (path) => {
-      const root = rendered((FIXTURES[path] as () => JSX.Element)());
+      const root = rendered(((FIXTURES[path] ?? DRAWING_FIXTURES[path]) as () => JSX.Element)());
       const drawn = zonesDrawn(root);
       expect(
         drawn.length,

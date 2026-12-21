@@ -5,6 +5,7 @@ import { athleteId, workoutId, type WorkoutRecord } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
 import {
+  blockTableRow,
   blockText,
   durationReadings,
   durationText,
@@ -263,5 +264,30 @@ describe('a row is what a rider reads in the list', () => {
     expect(
       workoutRow(recordFor([{ kind: 'free-ride', seconds: seconds(600) }])).hardestPercent,
     ).toBeUndefined();
+  });
+});
+
+describe('a block as a row of the blocks table — #3666', () => {
+  it('reads a heart-rate hold as its band, its start and its ceiling, zoned at the start', () => {
+    const row = blockTableRow({
+      kind: 'heart-rate-hold',
+      seconds: seconds(1800),
+      range: { low: 130 as never, high: 140 as never },
+      startShare: thresholdShare(0.55),
+      ceilingShare: thresholdShare(0.8),
+    });
+    expect(row.target).toBe('130–140 bpm, from 55%, at most 80% of threshold');
+    expect(row.length).toBe('30 min');
+    expect(row.zone).toBe('1 Recovery at the start');
+  });
+
+  it('names one zone, not two, where a ramp starts and ends in the same zone', () => {
+    const row = blockTableRow({
+      kind: 'ramp',
+      seconds: seconds(300),
+      from: thresholdShare(0.6),
+      to: thresholdShare(0.7),
+    });
+    expect(row.zone).toBe('2 Endurance');
   });
 });

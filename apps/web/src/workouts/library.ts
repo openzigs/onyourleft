@@ -30,9 +30,13 @@ import {
   workoutPercent,
   workoutShapeText,
   type Workout,
+  type WorkoutBlock,
   type WorkoutTimeline,
 } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
+
+import { zoneLabel } from '../design/ZoneKey';
+import { bandOf } from './block-chart';
 
 export interface WorkoutRow {
   readonly id: string;
@@ -171,4 +175,94 @@ export function workoutRow(
     shape: workoutShapeText(record.workout),
     hardestPercent: hardest === undefined ? undefined : workoutPercent(hardest),
   };
+}
+
+/** What each kind of block is called — the builder's picker and the blocks table say the same word. */
+export const BLOCK_KIND_WORDS: Readonly<Record<WorkoutBlock['kind'], string>> = {
+  steady: 'Steady',
+  intervals: 'Intervals',
+  ramp: 'Ramp',
+  'free-ride': 'Free ride',
+  // #1241: ADR 0048 D-12's name for it, and none of the names it rules out.
+  'heart-rate-hold': 'Heart-rate hold',
+};
+
+/**
+ * One row of a saved workout's blocks table — #3666: the block as the rider
+ * wrote it, one row per block, so an intervals block is ONE row and the table
+ * is never longer than the builder's list.
+ */
+export interface BlockTableRow {
+  /** The kind, and the rider's own label after it where there is one. */
+  readonly block: string;
+  /** How long the whole block lasts — every repeat of an intervals block. */
+  readonly length: string;
+  /** What it asks for, as shares of threshold; an intervals block in the domain's own words. */
+  readonly target: string;
+  /** The power zone of each target, by number and name (SC 1.4.1), or "None". */
+  readonly zone: string;
+}
+
+/** `0.6` → `"2 Endurance"`. */
+const zoneOf = (share: number): string => zoneLabel('power', bandOf(share));
+
+/** Two zones, or one where both ends fall in the same zone. */
+function zonesOf(first: number, second: number, joiner: string): string {
+  const a = zoneOf(first);
+  const b = zoneOf(second);
+  return a === b ? a : `${a}${joiner}${b}`;
+}
+
+/**
+ * A block as a table row — #3666. No watts: every target is a percentage of
+ * the rider's own threshold, this module's rule.
+ */
+export function blockTableRow(block: WorkoutBlock): BlockTableRow {
+  const kind = BLOCK_KIND_WORDS[block.kind];
+  const named = block.label === undefined || block.label === '' ? kind : `${kind}: ${block.label}`;
+  const pct = (share: number): string => `${String(workoutPercent(share))}%`;
+  switch (block.kind) {
+    case 'steady':
+      return {
+        block: named,
+        length: workoutDurationText(block.seconds),
+        target: `${pct(block.target)} of threshold`,
+        zone: zoneOf(block.target),
+      };
+    case 'ramp':
+      return {
+        block: named,
+        length: workoutDurationText(block.seconds),
+        target: `${pct(block.from)} to ${pct(block.to)} of threshold`,
+        zone: zonesOf(block.from, block.to, ' to '),
+      };
+    case 'intervals':
+      return {
+        block: named,
+        length: workoutDurationText(block.repeats * (block.hardSeconds + block.easySeconds)),
+        // The domain's own sentence for the block: "5 × 2 min at 105%, 2 min at 55%".
+        target: workoutBlockText(block),
+        zone: zonesOf(block.hardTarget, block.easyTarget, ', then '),
+      };
+    case 'free-ride':
+      return {
+        block: named,
+        length: workoutDurationText(block.seconds),
+        target: 'None: the trainer is released',
+        zone: 'None',
+      };
+    case 'heart-rate-hold':
+      return {
+        block: named,
+        length: workoutDurationText(block.seconds),
+        target:
+          `${String(block.range.low)}–${String(block.range.high)} bpm, from ` +
+          `${pct(block.startShare)}, at most ${pct(block.ceilingShare)} of threshold`,
+        zone: `${zoneOf(block.startShare)} at the start`,
+      };
+    default: {
+      const unhandled: never = block;
+      throw new Error(`unreachable: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }

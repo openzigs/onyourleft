@@ -109,3 +109,9 @@ export {
   REFUSAL_REASONS,
   utf8ByteLength,
 } from './codec';
+
+export {
+  BUILT_IN_COURSE_NAMESPACES,
+  isBuiltInCourseId,
+  type BuiltInCourseNamespace,
+} from './built-in-course';

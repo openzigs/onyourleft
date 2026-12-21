@@ -25,6 +25,7 @@ function port(
     storage,
     zones: () => Promise.resolve(zones),
     trimKey: testTrimKey,
+    builtInCourse: () => Promise.resolve(undefined),
     send: instance.send,
   });
 }
@@ -142,6 +143,7 @@ describe('making a room — #784', () => {
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(
@@ -299,6 +301,7 @@ describe('blocking a rider from a race’s result — #1516', () => {
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(await empty.blockRider('room-xyz', 1)).toEqual({
@@ -323,6 +326,7 @@ describe('the notice page the references link to — #1381', () => {
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
       trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: new ScriptedInstance().send,
     });
     expect(empty.noticePage()).toBeUndefined();

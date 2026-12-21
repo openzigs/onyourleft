@@ -292,6 +292,7 @@ describe('a short loop drawn on the planner — #2102', () => {
           storage: localStorage,
           zones: () => Promise.resolve([]),
           trimKey: testTrimKey,
+          builtInCourse: () => Promise.resolve(undefined),
           send: instance.send,
         })}
         room={createRoomPort({

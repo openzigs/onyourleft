@@ -93,7 +93,7 @@ import { metres, type Metres, type PowerDurationCurve, type Watts } from '@onyou
 import { activityId as toActivityId, type ActivityId, type UnitSystem } from '@onyourleft/store';
 
 import { Button } from '../design/Button';
-import { ChartSlot } from '../design/ChartSlot';
+import { ChartSlot, RenderBoundary } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
 import { StatusMessage } from '../design/StatusMessage';
 import {
@@ -192,6 +192,17 @@ const TraceChart = lazy(async () => import('../detail/TraceChart'));
 
 /** #2081: the ride's power curve, loaded on demand for the same reason. */
 const PowerCurveChart = lazy(async () => import('../detail/PowerCurveChart'));
+
+/** #3670: a ride's workout blocks as planned against ridden, loaded on demand for the same reason. */
+const WorkoutBlocksChart = lazy(async () => import('../detail/WorkoutBlocksChart'));
+
+/**
+ * Said in place of the blocks chart on a ride that recorded no threshold for
+ * its workout — #3670: every ride saved before it was kept. Never drawn
+ * against the rider's threshold today, which may not be the one it had.
+ */
+export const NO_WORKOUT_THRESHOLD =
+  'This ride was saved before the app kept the threshold its workout used, so its blocks cannot be drawn against their targets.';
 
 export interface ActivityDetailViewProps {
   /**
@@ -921,7 +932,11 @@ export function ActivityDetailView({
 
   return (
     <>
-      {embedded ? null : <h2>{title}</h2>}
+      {/*
+        #3670: a ride's name may break inside a word (`theme.css`
+        §`.oyl-ride-title`), or one long word pushes the page sideways.
+      */}
+      {embedded ? null : <h2 className="oyl-ride-title">{title}</h2>}
 
       {/* #4009: the ride's own Export and Delete, before its figures. */}
       <RideActions
@@ -1203,6 +1218,24 @@ export function ActivityDetailView({
           {activity.rideFacts?.workoutBlocks === undefined ? null : (
             <>
               <h3>Workout blocks</h3>
+              {/*
+                #3670: the plan against what was ridden, above the unchanged
+                table, and only against the threshold this ride recorded. A
+                chart that throws or fails to load is caught here and the
+                table under it stands (`TraceChart`'s reason for `lazy`).
+              */}
+              {activity.rideFacts.workoutThreshold === undefined ? (
+                <p className="oyl-muted">{NO_WORKOUT_THRESHOLD}</p>
+              ) : (
+                <RenderBoundary fallback={null}>
+                  <Suspense fallback={null}>
+                    <WorkoutBlocksChart
+                      blocks={activity.rideFacts.workoutBlocks}
+                      threshold={activity.rideFacts.workoutThreshold}
+                    />
+                  </Suspense>
+                </RenderBoundary>
+              )}
               <WorkoutBlocksTable blocks={activity.rideFacts.workoutBlocks} />
             </>
           )}
@@ -1305,25 +1338,31 @@ export function ActivityDetailView({
               <RouteFromRideSection port={port} activityId={activity.id} />
 
               <h3>What a shared copy would contain</h3>
+              {/*
+            #4572. The shared copy is asynchronous: its trim key is made on
+            first use (#4449). Until it arrives the map above still holds the
+            rider's own whole track, so the sentence that says so stays until
+            the shared copy is the thing drawn.
+          */}
+              {showShared && shared !== undefined ? null : (
+                // #1013: what a published copy would hide is a privacy sentence,
+                // kept on the screen whole.
+                <p className="oyl-muted" data-oyl-kept-visible="">
+                  Your own view shows your own track, whole — this ride is yours. A copy published
+                  anywhere else would have your privacy zones applied to it first.
+                </p>
+              )}
               {showShared ? (
                 <SharedSummary track={shared} own={activity.distance} />
               ) : (
-                <>
-                  {/* #1013: what a published copy would hide is a privacy sentence,
-                kept on the screen whole. */}
-                  <p className="oyl-muted" data-oyl-kept-visible="">
-                    Your own view shows your own track, whole — this ride is yours. A copy published
-                    anywhere else would have your privacy zones applied to it first.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      void revealShared();
-                    }}
-                  >
-                    Show what a shared copy would contain
-                  </Button>
-                </>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    void revealShared();
+                  }}
+                >
+                  Show what a shared copy would contain
+                </Button>
               )}
             </>
           ) : undefined}
@@ -1685,6 +1724,9 @@ function TraceSlot({
   );
 }
 
+/** What the shared-view panel says until its track has been computed (#4572). */
+export const SHARED_WORKING_TEXT = 'Working out what a shared copy would contain…';
+
 /** The shared-view panel, once its track has been computed. */
 function SharedSummary({
   track,
@@ -1698,7 +1740,7 @@ function SharedSummary({
   if (track === undefined) {
     return (
       <p className="oyl-muted" role="status">
-        Working out what a shared copy would contain…
+        {SHARED_WORKING_TEXT}
       </p>
     );
   }

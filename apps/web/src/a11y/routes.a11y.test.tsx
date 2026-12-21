@@ -517,8 +517,9 @@ describe('criterion 4 — every route passes the automated audit', () => {
       ]),
     ).toEqual([
       ['H2', 'Build a workout'],
-      ['H3', 'This workout'],
+      // #4542: the workout follows the form that adds a block.
       ['H3', 'Add a block'],
+      ['H3', 'This workout'],
     ]);
     expectClean('workouts, the import closed');
     details?.setAttribute('open', '');

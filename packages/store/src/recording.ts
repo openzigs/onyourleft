@@ -57,6 +57,7 @@ import type {
   ReplanRecord,
   Seconds,
   UnixSeconds,
+  Watts,
   WorkoutBlock,
 } from '@onyourleft/domain';
 
@@ -245,6 +246,18 @@ export interface RecordingSessionRecord {
    */
   readonly workoutBlocks?: readonly RecordedWorkoutBlock[] | undefined;
   /**
+   * The threshold power the first workout of this recording was ridden
+   * against — #3670, the one its targets were turned into watts with. Written
+   * when that workout starts, on the header for {@link courseLaps}' reason: a
+   * ride recovered after the app closed keeps it. `RideFacts.workoutThreshold`
+   * is the saved ride's copy.
+   *
+   * ⚠️ **Untrusted on the way out, and never a reason to refuse a header**:
+   * anything but a finite, positive whole number of watts reads as absent.
+   * Optional, so not a migration.
+   */
+  readonly workoutThreshold?: Watts | undefined;
+  /**
    * The re-plan decisions made so far, oldest first — #1328, ADR 0048 D-6
    * P9. On the header for {@link courseLaps}' reason: a ride recovered after
    * the app closed is saved with the moves accepted and refused in it, as
@@ -392,6 +405,8 @@ export interface RecoveredRecording {
   readonly roomRaces: readonly RoomRaceFact[];
   /** The header's workout blocks; absent with none. @see RecordingSessionRecord.workoutBlocks */
   readonly workoutBlocks?: readonly RecordedWorkoutBlock[] | undefined;
+  /** The header's workout threshold; absent with none. @see RecordingSessionRecord.workoutThreshold */
+  readonly workoutThreshold?: Watts | undefined;
   /** The header's re-plan records; absent with none. @see RecordingSessionRecord.replans */
   readonly replans?: readonly ReplanRecord[] | undefined;
   /** @see RecordingSessionRecord.replansDropped */

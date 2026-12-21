@@ -113,10 +113,10 @@ import { extendedRoute, sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import {
   ROAD_WIDTH_METRES,
+  corridorNormals,
   corridorOrigin,
   drawnRoadFrame,
   drawnRoadPosition,
-  ribbonNormals,
   type CorridorOrigin,
   type CorridorPoint,
   type RoadCorridor,
@@ -2351,7 +2351,8 @@ export function waterSurface(
   }
 
   if (ways.lakes.length > 0) {
-    const normals = ribbonNormals(centre);
+    // #4594: the ground's cross-sections, which are the road's.
+    const normals = corridorNormals(corridor);
     for (const lake of ways.lakes) {
       // #2658: a wetland is wet ground, and its water is not drawn over it.
       if (lake.wetland === true) continue;

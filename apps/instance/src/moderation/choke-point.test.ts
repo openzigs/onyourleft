@@ -236,6 +236,8 @@ const NOT_AN_ATHLETE_FIELD: Readonly<Record<string, string>> = {
   healthDataConsentVersion: 'which wording of the CALLER’s own consent they were shown (#3515)',
   renew: 'whether the caller renews their own sign-in, so an unknown key registers nobody (#4514)',
   declaredMassKilograms: 'the CALLER’s own declared mass, for a room’s physics',
+  course:
+    'the id of a course the app ships, which a room names in place of a route (#4590, ADR 0115); it names no rider',
   recoveryCode: 'one of the CALLER’s own recovery codes',
   through: 'the last of the CALLER’s own account changes they have read',
   linkCode: 'a link code the caller’s own account minted',

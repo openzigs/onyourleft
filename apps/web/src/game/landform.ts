@@ -157,11 +157,11 @@ import {
   RETRACE_OVERLAP_METRES,
   RETRACE_RATIO,
   ROAD_WIDTH_METRES,
+  corridorNormals,
   corridorOrigin,
   drawnRoadFrame,
   localGroundPosition,
   reframedGround,
-  ribbonNormals,
   type CorridorOrigin,
   type CorridorPoint,
   type RoadCorridor,
@@ -680,7 +680,7 @@ function onMappedWater(land: LandClassMask, mapped: boolean, x: number, z: numbe
 /**
  * The ground either side of this frame's road.
  *
- * Built from the corridor itself — its centreline and {@link ribbonNormals} —
+ * Built from the corridor itself — its centreline and {@link corridorNormals} —
  * so its innermost column coincides with the road's outermost to the bit.
  */
 export function terrainCorridor(
@@ -706,7 +706,8 @@ export function terrainCorridor(
   const shift = anchor?.origin ?? 0;
   const centre = corridor.centre;
   const rows = centre.length;
-  const normals2d = ribbonNormals(centre);
+  // #4594: the road's own, the route's where the drawn points were moved.
+  const normals2d = corridorNormals(corridor);
   const lent = terrainScratchFor(rows);
   // #1996: which points of another pass of this road drawn elsewhere have
   // no ground of their own (@see retracedRoles). Nothing here reads those as
@@ -731,6 +732,7 @@ export function terrainCorridor(
       ),
     ),
     retraced,
+    stepsOffTheRoad(corridor),
   );
   // #2101: where another leg of this road takes over each side, from the
   // reach every side ends up with — the other leg's ground has to be there.
@@ -3639,6 +3641,41 @@ const CLEAR_REACH_STEPS = 8;
 const clearCells = new Map<number, number[]>();
 const clearListPool: number[][] = [];
 
+/** {@link stepsOffTheRoad}' answer, kept from one frame to the next — #4594's review. NON-REENTRANT, as {@link clearCells}. */
+let lentSteps = new Uint8Array(0);
+
+/**
+ * The stretches of a corridor that are no road, by their first row, for
+ * {@link clearReach} to pass over — #4594: where the frame moved any point
+ * (`terrain.ts` §`towardTheRidersPass`), each stretch with an end whose road
+ * is not drawn ({@link RoadCorridor.retraced} 1). `undefined` in any other
+ * frame, so nothing else changes.
+ *
+ * ⚠️ **Why only where a point was moved.** A pass whose road is not drawn but
+ * which only lies alongside the drawn one keeps its own ground (@see
+ * retracedRoles: `KEPT`), and its stretches lie within a road's width of the
+ * drawn road, so stopping short of them stopped no column the drawn road did
+ * not. Coming up to a turn the drawn points beside them are moved and they
+ * are not, so the stretch between the last of them and the first moved point
+ * runs across the drawn road, up to 7 m sideways in 2 m on a return 8 m over,
+ * and every cross-section of the moved points crossed it and stopped 4 m
+ * out: a wedge with no ground in it from 140 m before the turn to the pass
+ * change, where the frames before the move drew it all.
+ */
+function stepsOffTheRoad(
+  corridor: Pick<RoadCorridor, 'centre' | 'unmoved' | 'retraced'>,
+): Uint8Array | undefined {
+  const { centre, unmoved, retraced } = corridor;
+  if (unmoved === undefined) return undefined;
+  if (lentSteps.length < centre.length) lentSteps = new Uint8Array(centre.length);
+  const steps = lentSteps.subarray(0, centre.length);
+  steps.fill(0);
+  for (let row = 0; row + 1 < centre.length; row += 1) {
+    if (retraced[row] === 1 || retraced[row + 1] === 1) steps[row] = 1;
+  }
+  return steps;
+}
+
 /**
  * {@link foldReach}'s answer, tightened IN PLACE so that no column of the
  * ground stands within {@link ROAD_CLEARANCE_METRES} of any other stretch of
@@ -3668,6 +3705,8 @@ export function clearReach(
   reach: Float64Array,
   /** #1996: a row whose role is not `KEPT` is another pass, whose road is not drawn: nothing stops short of it. */
   retraced: Uint8Array,
+  /** #4594: stretches, by their first row, that are no road: nothing stops short of them either. @see stepsOffTheRoad */
+  roadless?: Uint8Array,
 ): Float64Array {
   // ⚠️ **A grid of the segments, so a point is only ever measured against the
   // few whose boxes — grown by the clearance — reach its cell.** Nearly every
@@ -3697,6 +3736,7 @@ export function clearReach(
   const key = (column: number, row: number): number => column * 100_003 + row;
   for (let segment = 0; segment + 1 < centre.length; segment += 1) {
     if (retraced[segment] !== KEPT || retraced[segment + 1] !== KEPT) continue;
+    if (roadless?.[segment] === 1) continue;
     const from = centre[segment] as CorridorPoint;
     const to = centre[segment + 1] as CorridorPoint;
     const lowX = cellOf(Math.min(from.x, to.x) - ROAD_CLEARANCE_METRES);
