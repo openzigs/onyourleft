@@ -16722,7 +16722,12 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       const rise = written.slice(1, -2);
       expect(written[0]).toBe(150);
       expect(rise.length).toBeGreaterThan(0);
-      expect(rise.every((watts, at) => watts > (rise[at - 1] ?? 150) && watts <= 250)).toBe(true);
+      // Each step is the ramp's own: 150 plus k/N of the 100 W rise, rising.
+      const steps = Array.from(
+        { length: ERG_STEP_RAMP_SECONDS },
+        (_, k) => 150 + ((k + 1) * 100) / ERG_STEP_RAMP_SECONDS,
+      );
+      expect(rise).toEqual(steps.slice(0, rise.length));
       expect(written.slice(-2)).toEqual([125, 0]);
       rig.controller.dispose();
     });
