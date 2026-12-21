@@ -124,6 +124,7 @@ import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import {
   nearestOnDrawnRoad,
+  passesOnDrawnRoad,
   roadNeighbourhood,
   type NearestOnRoad,
   type RoadNeighbourhood,
@@ -963,7 +964,9 @@ const crossingsFound = new WeakMap<
  * crosses the route **at grade**, found exactly as a mapped junction is (the
  * same tolerance, angle filter, merge and stops), each arm a stretch of track
  * of width class `rail` and the junction's `source` `rail`. A railway on a
- * bridge or in a tunnel crosses over or under the route and is none. Kept
+ * bridge or in a tunnel crosses over or under the route and is none, and so
+ * since #4593 is one at grade that crosses where the route is on its own
+ * mapped bridge ({@link routeBridges}): it passes under the road. Kept
  * apart from {@link mappedJunctions}, so a crossing never merges into a
  * street's junction beside it and a street's consumers — a pavement's mouth,
  * the footways' breaks — never read a track as a street.
@@ -1038,9 +1041,194 @@ export function levelCrossings(
       end: reached && goesOffGround(ex, ez),
     });
   }
-  const junctions = grouped(candidates, 'rail');
+  // #4593: a line at grade under the route's own mapped bridge passes under the road.
+  const bridges = routeBridges(corridor, profile, origin);
+  const junctions = grouped(candidates, 'rail').filter(
+    (junction) => !onRouteBridge(bridges, junction.along),
+  );
   crossingsFound.set(corridor, { profile, land, junctions });
   return junctions;
+}
+
+/** One corridor's stretches of route on a mapped bridge, kept with the profile they were found against. */
+const routeBridgesFound = new WeakMap<
+  WorldCorridor,
+  { profile: RouteProfile; spans: readonly (readonly [number, number])[] }
+>();
+
+/**
+ * How far along the route a nearer street at grade must run beside a step of
+ * a bridge for that step not to carry the route, in metres: **0.25** — more
+ * than where the street at grade and the bridge meet end to end. So a bridge
+ * step shorter than this along the route is never dropped; it can only add
+ * that much to a stretch, at a bridge's end or a loop's start line.
+ */
+export const ROUTE_BRIDGE_OVERLAP_METRES = 0.25;
+
+/**
+ * Every step of `street` that runs WITH the route — within
+ * {@link JUNCTION_TOLERANCE_METRES} of the drawn road on some pass of it and
+ * within {@link JUNCTION_MIN_ANGLE_DEGREES} of its heading there, either way —
+ * handed to `visit` as that pass at the step's far point, every pass of its
+ * near point, and the step's length.
+ */
+function stepsWithTheRoute(
+  street: StreetFeature,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  budget: { metres: number },
+  near: RoadNeighbourhood,
+  visit: (pass: NearestOnRoad, before: readonly NearestOnRoad[], length: number) => void,
+): void {
+  const along = Math.cos((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+  const points = resampled(street.line, budget, near);
+  let last: readonly NearestOnRoad[] = [];
+  for (let index = 0; index * 2 + 1 < points.length; index += 1) {
+    const x = points[index * 2] as number;
+    const z = points[index * 2 + 1] as number;
+    const passes = passesOnDrawnRoad(profile, origin, x, z, JUNCTION_TOLERANCE_METRES);
+    if (passes.length > 0 && last.length > 0) {
+      const dx = x - (points[index * 2 - 2] as number);
+      const dz = z - (points[index * 2 - 1] as number);
+      const length = Math.hypot(dx, dz);
+      for (const pass of passes) {
+        const road = roadAt(profile, origin, pass.along);
+        if (length > 0 && Math.abs(dx * road.forwardX + dz * road.forwardZ) / length >= along) {
+          visit(pass, last, length);
+        }
+      }
+    }
+    last = passes;
+  }
+}
+
+/**
+ * Where the route itself is on a mapped bridge — #4593: the stretches, as
+ * `[from, to]` route distances on the first lap in route order, along which a
+ * street mapped on a bridge (`StreetFeature.grade`, the tile's `is_bridge`)
+ * carries the route: it runs with the route ({@link stepsWithTheRoute}, read
+ * at {@link JUNCTION_TOLERANCE_METRES} as a junction's street is, so a bridge
+ * mapped a lane off the drawn road, or a one-way bridge each side of it, is
+ * found), and no street at grade running with the route alongside it — over
+ * more than {@link ROUTE_BRIDGE_OVERLAP_METRES} of the same stretch — is
+ * nearer the drawn road than it is. A bridge that crosses the route is an overpass
+ * (`overpasses.ts`) and is none; and a viaduct carried along beside the
+ * route's own street at grade is not the route's, the street at grade being
+ * nearer. A railway at grade that crosses the route along one passes under
+ * the road: {@link levelCrossings} reads no crossing there, and
+ * `rail-track.ts` lays nothing of the track on the road.
+ *
+ * ⚠️ **Every pass, and only its own stretch**: each point is read on every
+ * pass of the road within reach (`road-grid.ts` §`passesOnDrawnRoad`), so an
+ * out-and-back's bridge is a bridge both ways; and two neighbouring points
+ * are one stretch only where their route distances are no farther apart than
+ * the step between them and the tolerance — so a point read on the way out
+ * and the next on the way back never mark everything ridden between. On a
+ * loop a pair astride the start line is two stretches, to the line's end and
+ * from its start. The route's own heights are never read or changed. Built
+ * once per corridor, the same array after.
+ */
+export function routeBridges(
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): readonly (readonly [number, number])[] {
+  const cached = routeBridgesFound.get(corridor);
+  if (cached?.profile === profile) return cached.spans;
+  const found: [number, number][] = [];
+  const reach = JUNCTION_TOLERANCE_METRES;
+  const total: number = profile.totalDistance;
+  if (corridor.streets.some((street) => street.grade === 'bridge')) {
+    const near = roadNeighbourhood(profile, origin, reach + SIDE_ROAD_STEP_METRES);
+    // Each step of a street at grade running with the route: its stretch of the route and how far
+    // off the drawn road it is, filed by the cells of the route it covers.
+    const cell = (along: number): number => Math.floor(along / SIDE_ROAD_STEP_METRES);
+    // A step's stretch of the route: one, or on a loop two where it is astride the start line, or
+    // none where its two points are on different passes.
+    const stretchesOf = (
+      pass: NearestOnRoad,
+      before: NearestOnRoad,
+      length: number,
+    ): readonly (readonly [number, number])[] => {
+      const lo = Math.min(pass.along, before.along);
+      const hi = Math.max(pass.along, before.along);
+      if (hi - lo <= length + reach) return [[lo, hi]];
+      if (profile.loop && total - (hi - lo) <= length + reach) {
+        return [
+          [hi, total],
+          [0, lo],
+        ];
+      }
+      return [];
+    };
+    const atGrade = new Map<number, (readonly [number, number, number])[]>();
+    const groundBudget = { metres: STREET_MAX_METRES };
+    for (const street of corridor.streets) {
+      if (street.grade !== 'ground') continue;
+      stepsWithTheRoute(street, profile, origin, groundBudget, near, (pass, last, length) => {
+        for (const before of last) {
+          for (const [lo, hi] of stretchesOf(pass, before, length)) {
+            const step = [lo, hi, (pass.distance + before.distance) / 2] as const;
+            for (let key = cell(lo); key <= cell(hi); key += 1) {
+              const filed = atGrade.get(key);
+              if (filed === undefined) atGrade.set(key, [step]);
+              else filed.push(step);
+            }
+          }
+        }
+      });
+    }
+    // A step of a street at grade nearer the drawn road along more than ROUTE_BRIDGE_OVERLAP_METRES
+    // of this stretch. A street that only meets the bridge end to end overlaps it by nothing.
+    const nearerAtGrade = (lo: number, hi: number, distance: number): boolean => {
+      for (let key = cell(lo); key <= cell(hi); key += 1) {
+        for (const [from, to, off] of atGrade.get(key) ?? []) {
+          if (
+            off < distance &&
+            Math.min(hi, to) - Math.max(lo, from) > ROUTE_BRIDGE_OVERLAP_METRES
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    const budget = { metres: STREET_MAX_METRES };
+    for (const street of corridor.streets) {
+      if (street.grade !== 'bridge') continue;
+      stepsWithTheRoute(street, profile, origin, budget, near, (pass, last, length) => {
+        for (const before of last) {
+          // A step split at a loop's start line is one step: where a street at grade is nearer
+          // along either half, both go, so no sliver of it is left on the other side of the line.
+          const stretches = stretchesOf(pass, before, length);
+          const distance = (pass.distance + before.distance) / 2;
+          if (!stretches.some(([lo, hi]) => nearerAtGrade(lo, hi, distance))) {
+            for (const [lo, hi] of stretches) found.push([lo, hi]);
+          }
+        }
+      });
+    }
+  }
+  found.sort((p, q) => p[0] - q[0]);
+  const spans: [number, number][] = [];
+  for (const span of found) {
+    const previous = spans[spans.length - 1];
+    if (previous !== undefined && span[0] <= previous[1]) {
+      previous[1] = Math.max(previous[1], span[1]);
+    } else {
+      spans.push([span[0], span[1]]);
+    }
+  }
+  routeBridgesFound.set(corridor, { profile, spans });
+  return spans;
+}
+
+/** Whether `along` is on one of {@link routeBridges}' stretches. */
+export function onRouteBridge(
+  spans: readonly (readonly [number, number])[],
+  along: number,
+): boolean {
+  return spans.some(([from, to]) => along >= from && along <= to);
 }
 
 /** One corridor's unpaved ways' junctions, kept with the profile they were found against. */
