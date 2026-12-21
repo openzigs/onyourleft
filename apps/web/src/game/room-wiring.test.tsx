@@ -1029,6 +1029,26 @@ describe('a rider’s own draft strength on a group ride in a room — #4591', (
     expect(trainerCalls.length).toBe(before);
   });
 
+  // The review of #4601: this screen never held the strength — the app was
+  // started again on a seat that kept one — so the welcome is where it starts.
+  it('starts the slider and the recording at the strength a kept seat is welcomed at', async () => {
+    const room = new ScriptedRoom();
+    const told: number[] = [];
+    await rideInRoom(room, true, true, { trainer: recordingPort(told, []), power: () => 250 });
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, 0);
+    await pump(8);
+    expect(slider()?.value).toBe('0');
+    expect(slider()?.getAttribute('aria-valuetext')).toBe('0 %');
+    expect(new Set(told)).toEqual(new Set([0]));
+    // The room already rides the seat there: nothing to say to it.
+    expect(said(room)).toEqual([]);
+    await move('55');
+    await pump(8);
+    expect(said(room)).toEqual([55]);
+    expect(new Set(told)).toEqual(new Set([0, 55]));
+  });
+
   it('is not offered in a race, whose strength is the room’s, though the recording is told it', async () => {
     const room = new ScriptedRoom();
     const told: number[] = [];

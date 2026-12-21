@@ -19,6 +19,7 @@ import {
   ROOM_DRAFT_STRENGTH_TEXT,
   ROOM_DRAFTING_TEXT,
   RoomPanel,
+  ROOMS_REFUSAL_TEXT,
   type RoomPanelProps,
 } from './RoomPanel';
 import { northProfile } from './rooms-testing';
@@ -189,6 +190,36 @@ describe('a room’s draft strength on the panel and the result — #4591, the o
       await settle();
     });
   }
+
+  // The review of #4601: an instance from before draft strengths.
+  it('says in its own sentence that the instance is too old for the strength asked, and keeps the form', async () => {
+    let enteredRooms = 0;
+    const rooms: RoomsPort = {
+      ...ROOMS,
+      create: () => Promise.resolve({ kind: 'refused', reason: 'instance-without-draft-strength' }),
+    };
+    await audited(
+      <RoomPanel
+        {...panel({
+          rooms,
+          onEnter: () => {
+            enteredRooms += 1;
+          },
+        })}
+      />,
+    );
+    await click(radio('Race'));
+    await click(
+      [...document.querySelectorAll('button')].find((each) => each.textContent === 'Make a room'),
+    );
+    expect(document.body.textContent).toContain(
+      ROOMS_REFUSAL_TEXT['instance-without-draft-strength'],
+    );
+    // Nothing was entered, and the slider is still there to put back to 100 %.
+    expect(enteredRooms).toBe(0);
+    expect(strength()).not.toBeNull();
+    audit();
+  });
 
   it('offers a race’s maker the strength as a named slider, and sends what they chose', async () => {
     const asked: unknown[] = [];

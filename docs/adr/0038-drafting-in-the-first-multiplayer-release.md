@@ -419,7 +419,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     rider's strength is a message to the room (`draft-strength`, protocol version 7) and is
     untrusted input: a whole percent from 0 to 100 and nothing else, about the sender's own seat
     only, limited in rate, and refused in a race in every phase. The frame's `draftPercent` (D-5)
-    is the share of aerodynamic drag after the strength.
+    is the share of aerodynamic drag after the strength. A seat keeps its strength while it is
+    held for a rejoin, and the welcome says the strength of the seat it welcomes, so a session
+    that never held it (the app started again, a second device) starts from what the room rides.
   - **This relaxes the 2026-09-30 entry's *"fixed for the room"* for group rides only**, and only
     for the strength: whether a room drafts at all is still its maker's choice at creation and is
     fixed. A race's strength is fixed as that entry has drafting fixed.
@@ -433,7 +435,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     bot in a ride room's line (ADR 0104) keeps the full draft; and a rider on a phone, whose
     ride screen has no room for the control, sets their strength in the room panel before the
     ride, which is [#4602](https://github.com/openzigs/onyourleft/issues/4602)'s to build. The
-    owner approved the wording this change added as written.
+    owner approved the wording this change added as written. One sentence was added after that,
+    for a race below 100 % asked of an instance older than this entry, and is not yet approved.
   - **Unchanged, by name**: D-1 (the multiplier is still supplied by the caller), D-2, D-3 and
     every number in it, D-5's percentage of aerodynamic drag and never watts, D-6, and D-7, which
     stays a record of what was accepted on 2026-09-28. Solo rides (ADR 0066, ADR 0067) have no

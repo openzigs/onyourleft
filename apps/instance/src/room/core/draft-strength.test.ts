@@ -321,6 +321,42 @@ describe('a group ride rides each rider at their own strength — #4591', () => 
     out = second(room, 3, { 1: 250, 3: 250 });
     expect(draftPercentOf(out, 1, 1)).toBeGreaterThan(25);
   });
+
+  // The review of #4601: a session that never held the strength — an app
+  // started again, a page loaded again, a second device — has only the
+  // welcome to learn it from, and says nothing itself.
+  it('welcomes a new connection on a seat that kept a strength at that strength, and rides it there', () => {
+    const room = roomOf('ride');
+    room.receive(2, strengthText(900, 0, 0), 0);
+    second(room, 0, { 1: 250, 2: 0 });
+    second(room, 1, { 1: 250, 2: 250 });
+    room.disconnect(2, 2 * SECOND);
+    const welcome = sentTo(room.receive(3, helloText('ticket-bea'), 2 * SECOND), 3).find(
+      (message): message is Welcome => message.type === 'welcome',
+    );
+    expect(welcome?.roomConfig.draftStrengthPercent).toBe(0);
+    // And the frames agree with it, with nothing said on the new connection.
+    for (let t = 2; t < 10; t += 1) {
+      expect(draftPercentOf(second(room, t, { 1: 250, 3: 250 }), 1, 1), String(t)).toBe(0);
+    }
+    // Ann, who never moved hers, is welcomed at the room's on her own rejoin.
+    room.disconnect(1, 10 * SECOND);
+    const anns = sentTo(room.receive(4, helloText('ticket-ann'), 10 * SECOND), 4).find(
+      (message): message is Welcome => message.type === 'welcome',
+    );
+    expect(anns?.roomConfig.draftStrengthPercent).toBe(100);
+  });
+
+  it('welcomes a second connection that takes the seat from the first at the seat’s strength', () => {
+    const room = roomOf('ride');
+    room.receive(2, strengthText(1, 0, 35), 0);
+    second(room, 0, { 1: 250, 2: 250 });
+    // No disconnect: the same rider's ticket on another socket.
+    const welcome = sentTo(room.receive(3, helloText('ticket-bea'), SECOND), 3).find(
+      (message): message is Welcome => message.type === 'welcome',
+    );
+    expect(welcome?.roomConfig.draftStrengthPercent).toBe(35);
+  });
 });
 
 describe('who is told the strength — #4591, protocol version 7', () => {

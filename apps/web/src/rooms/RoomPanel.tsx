@@ -140,6 +140,10 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
   'room-limit':
     'You have made as many rooms in the last day as your instance allows each rider. ' +
     'Join a room somebody else made, or make one tomorrow.',
+  // #4591, the review of #4601. DRAFT: not yet approved by the owner.
+  'instance-without-draft-strength':
+    'Your instance cannot hold a race at a draft strength below 100 % yet: it runs an older ' +
+    'version. Set the draft strength to 100 %, or ask whoever runs the instance to update it.',
   // #3983: the hosted sign-up's hold.
   'account-unconfirmed': ACCOUNT_UNCONFIRMED_TEXT,
   // #1210 (ADR 0047 D-14 Q6).

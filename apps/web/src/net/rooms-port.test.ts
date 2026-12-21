@@ -555,6 +555,40 @@ describe('a room’s draft strength over the rooms routes — #4591', () => {
     }
   });
 
+  // The review of #4601: the form offers the slider whatever the instance is.
+  it('says an instance from before draft strengths is too old for a race below 100 %, not that it refused', async () => {
+    const instance = new ScriptedInstance();
+    const race = (draftStrengthPercent: number) =>
+      port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        draftStrengthPercent,
+      });
+    const refusing = (fields: unknown, status = 400) => ({
+      status,
+      body: { error: { code: 'validation_failed', message: 'Invalid.', fields } },
+    });
+    // As an instance that reads no such field answers: it names the field.
+    const unread = { field: 'draftStrengthPercent', problem: 'is not part of a room' };
+    for (const fields of [[unread], [{ field: 'grades', problem: 'x' }, unread]]) {
+      instance.created = refusing(fields);
+      expect(await race(50)).toStrictEqual({
+        kind: 'refused',
+        reason: 'instance-without-draft-strength',
+      });
+    }
+    // Any other field it names is an ordinary refusal, as is another status.
+    instance.created = refusing([{ field: 'grades', problem: 'x' }]);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    instance.created = refusing([unread], 409);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    // And a body that named no strength was not refused for one.
+    instance.created = refusing([unread]);
+    expect(await race(100)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+  });
+
   it('never names a strength for a group ride, where each rider has their own', async () => {
     const instance = new ScriptedInstance();
     const answer = await port(instance).create({

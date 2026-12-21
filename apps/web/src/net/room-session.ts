@@ -96,16 +96,20 @@
  *
  * ## A draft strength — #4591, ADR 0038's amendment of 2026-12-20
  *
- * A welcome's `roomConfig.draftStrengthPercent` is the room's strength. In a
- * race it is what every rider is ridden at, and this client only predicts
- * with it. In a group ride that drafts the rider may move their own
+ * A welcome's `roomConfig.draftStrengthPercent` is the strength the room
+ * rides this rider at. In a race that is the room's, what every rider is
+ * ridden at, and this client only predicts with it. In a group ride it is
+ * this rider's own: full on a new seat, and on a seat that kept a strength —
+ * a rejoin by a session that never held it, an app started again or a second
+ * device — that strength, which the control, the prediction and the saved
+ * ride then start from. In a group ride that drafts the rider may move it
  * ({@link RoomSession.setDraftStrength}): the prediction uses it at once, and
  * the room is told with the next report (a `draft-strength`) — so at most
  * one a report interval, two a second, however fast a control is dragged, and
  * always the value the control came to rest on. A rejoin says it again with
- * its first report: the wish is the rider's, and a seat given up meanwhile
- * starts at the room's. A room that says no strength (an instance before
- * version 7) is sent none.
+ * its first report: the wish is the rider's, it outranks what the welcome
+ * says, and a seat given up meanwhile starts at the room's. A room that says
+ * no strength (an instance before version 7) is sent none.
  */
 
 import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
@@ -612,8 +616,9 @@ export class RoomSession {
 
   /**
    * The draft strength this rider is ridden at — #4591: the room's in a race,
-   * and in a group ride the rider's own once they have moved it, the room's
-   * until then. `undefined` while not joined, in a room with drafting off,
+   * and in a group ride the rider's own once this session has moved it, and
+   * what the welcome said until then — the seat's, which is the room's on a
+   * new seat. `undefined` while not joined, in a room with drafting off,
    * and in a room that says no strength (an instance before version 7).
    */
   draftStrength(): RoomDraftStrength | undefined {

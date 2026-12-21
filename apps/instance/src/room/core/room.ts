@@ -330,8 +330,9 @@ interface Seat {
   draftFactor: number;
   /**
    * The draft strength this rider is ridden at in a group ride, in whole
-   * percent (#4591): the room's until the rider states their own. A race
-   * never reads it — every racer is ridden at the room's.
+   * percent (#4591): the room's until the rider states their own. In a race
+   * it stays the room's: `draftStrength` takes no change there. A welcome
+   * says THIS figure, so a new session on a seat that kept one starts at it.
    */
   draftStrengthPercent: number;
   /** The last `draft-strength` sequence admitted on this connection. */
@@ -451,9 +452,13 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
             frameIntervalMs: settings.frameIntervalMs,
             drafting: settings.drafting ? 'on' : 'off',
             // #4591: a build before version 7 would refuse the key as unknown.
+            // The SEAT's, not the settings': a rejoin keeps the seat's strength
+            // (`attach`), and a session that never held it — a relaunch, a
+            // second device — must be told what it is being ridden at. In a
+            // race the two are the same figure.
             ...(protocol < DRAFT_STRENGTH_PROTOCOL_VERSION
               ? {}
-              : { draftStrengthPercent: settings.draftStrengthPercent }),
+              : { draftStrengthPercent: seat.draftStrengthPercent }),
             ...(lap === undefined
               ? {}
               : { lapRace: { laps: lap.laps, items: lap.items ? 'on' : 'off' } }),

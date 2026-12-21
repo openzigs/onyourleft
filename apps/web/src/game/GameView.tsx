@@ -5413,9 +5413,11 @@ function GameScreen({
       // #4591, the owner's ruling of 2026-12-20: the draft strength this
       // frame is ridden at in a room that drafts, to the recording under the
       // ride, so the saved ride says the strength ridden and its range.
-      // Nothing here reaches the gradient below or any trainer write.
+      // Nothing here reaches the gradient below or any trainer write. Held
+      // for its world or not: the recording takes it only while it records
+      // (`controller.ts` §`noteRoomDraftStrength`), and none has started then.
       const strengthRidden = room?.draftStrength();
-      if (strengthRidden !== undefined && !held) {
+      if (strengthRidden !== undefined) {
         trainerPortRef.current?.roomDraftStepped?.(strengthRidden.percent);
       }
       // #875: the room's voice link, from its welcome, and when it came — a

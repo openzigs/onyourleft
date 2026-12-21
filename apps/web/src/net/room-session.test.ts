@@ -1067,6 +1067,23 @@ describe('a draft strength, from this client’s side — #4591', () => {
     expect(strengths(room)).toMatchObject([{ percent: 20 }]);
   });
 
+  // The review of #4601: an app started again, or a second device, on a seat
+  // that kept a strength. The welcome is all this session has to go on.
+  it('starts a session that never held a strength at the one its seat is welcomed at, and says nothing', async () => {
+    const { room, clock, s } = await inRoom('ride', 0);
+    expect(s.draftStrength()).toEqual({ percent: 0, adjustable: true });
+    // The prediction is the room's: no draft at all, a metre behind a wheel.
+    expect(s.draftFactor()).toBe(1);
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+    // And the rider may still move it from there.
+    s.setDraftStrength(60);
+    expect(s.draftFactor()).toBe(draftAtStrength(K, 0.6));
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 60 }]);
+    expect((await inRoom('ride', 35)).s.draftFactor()).toBe(draftAtStrength(K, 0.35));
+  });
+
   it('sends nothing in a race, with drafting off, or to a room that says no strength', async () => {
     for (const [kind, strength, drafting] of [
       ['race', 50, 'on'],

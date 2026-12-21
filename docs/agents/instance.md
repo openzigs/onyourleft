@@ -377,7 +377,8 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         2026-12-20 entry, protocol 7, migration 0069):
                         `1 − s·(1 − k)`, the room's `s` in a race, set at
                         creation and fixed; each seat's own in a group
-                        ride, from its `draft-strength` messages, which
+                        ride (kept across a rejoin, and what the welcome
+                        says), from its `draft-strength` messages, which
                         are untrusted — a whole percent, the sender's
                         seat only, rate-limited, refused in a race.
                         ⚠️ **And runs a lap race with items since #1909**

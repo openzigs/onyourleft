@@ -155,6 +155,11 @@ export type RoomsRefusal =
    */
   | 'room-limit'
   /**
+   * #4591: the instance is older than draft strengths, and refused the field
+   * that names a race's (400, naming `draftStrengthPercent`). No room was made.
+   */
+  | 'instance-without-draft-strength'
+  /**
    * #3983: the hosted sign-up holds making, joining and starting a room
    * (403 `account_unconfirmed`) until the rider's address is confirmed.
    */
@@ -252,6 +257,26 @@ function draftStrengthOf(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100
     ? value
     : undefined;
+}
+
+/**
+ * Whether an instance refused a new room for the field that names a race's
+ * draft strength (#4591, the review of #4601): an instance from before draft
+ * strengths refuses a body carrying any field it does not read, naming it
+ * (`apps/instance` §`rooms.ts`). Asked only of a body that named the field,
+ * and an instance that reads it has nothing to refuse in what `create` sends
+ * — a whole percent from 0 to 99, for a race.
+ */
+function refusedTheStrengthField(answer: {
+  readonly status: number;
+  readonly body: unknown;
+}): boolean {
+  const fields = (answer.body as { error?: { fields?: unknown } } | null)?.error?.fields;
+  return (
+    answer.status === 400 &&
+    Array.isArray(fields) &&
+    fields.some((each) => (each as { field?: unknown } | null)?.field === 'draftStrengthPercent')
+  );
 }
 
 /**
@@ -562,6 +587,10 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
           },
         });
         const made = answer.body as { roomId?: unknown; code?: unknown } | null;
+        // #4591: an instance from before draft strengths, said as that.
+        if (strength !== undefined && refusedTheStrengthField(answer)) {
+          return { kind: 'refused', reason: 'instance-without-draft-strength' };
+        }
         const listed = request.startsAt !== undefined;
         if (
           answer.status !== 200 ||

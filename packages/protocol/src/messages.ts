@@ -94,7 +94,8 @@
  * {@link ACCEPTED_PROTOCOL_VERSIONS}.
  *
  * **7** since #4591 (ADR 0038's amendment of 2026-12-20): a draft strength. A
- * welcome says the room's ({@link RoomConfig.draftStrengthPercent}), and in a
+ * welcome says the one its rider is ridden at
+ * ({@link RoomConfig.draftStrengthPercent}), and in a
  * group ride that drafts a client may send its rider's own
  * ({@link DraftStrength}). A version-6 build would refuse the welcome's new
  * key as unknown, so a room never sends it one: versions 5 and 6 are still
@@ -344,12 +345,15 @@ export interface RoomConfig {
    */
   readonly drafting: Drafting;
   /**
-   * The room's draft strength, in whole percent — #4591, the owner's ruling
-   * of 2026-12-20. In a **race** it is what every rider is ridden at: chosen
-   * by whoever made the room, fixed for it, and said here so every rider
-   * knows before the start. In a **group ride** it is where each rider's own
-   * strength starts, which that rider may then change ({@link DraftStrength}).
-   * With {@link drafting} `off` it changes nothing.
+   * The draft strength the welcomed rider is ridden at, in whole percent —
+   * #4591, the owner's ruling of 2026-12-20. In a **race** it is the room's,
+   * what every rider is ridden at: chosen by whoever made the room, fixed for
+   * it, and said here so every rider knows before the start. In a **group
+   * ride** it is THIS RIDER's: the room's (full) on a new seat, and on a
+   * rejoin the strength the seat kept — so a session that never held it (an
+   * app started again, a second device) shows, predicts and records what the
+   * room rides. That rider may then change it ({@link DraftStrength}). With
+   * {@link drafting} `off` it changes nothing.
    *
    * Absent from a room on an earlier version, and never sent to a client
    * below {@link DRAFT_STRENGTH_PROTOCOL_VERSION}: absent is full strength,
