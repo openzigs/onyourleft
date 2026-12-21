@@ -112,13 +112,11 @@ import type { StreetFeature } from '@onyourleft/map-features';
 
 import {
   ARM_REACH_METRES,
-  JUNCTION_MIN_ANGLE_DEGREES,
+  BEND_ARM_REACH_METRES,
   JUNCTION_TOLERANCE_METRES,
   leavesAtJunctionAngle,
   resampled,
   SERVICE_FOOTPRINT_MARGIN_METRES,
-  SIDE_ROAD_FADE_METRES,
-  SIDE_ROAD_METRES,
   SIDE_ROAD_STRUCTURE_MARGIN_METRES,
   SIDE_ROAD_WIDTHS,
   STREET_MAX_METRES,
@@ -154,12 +152,7 @@ import {
   mappedGradeCrossings,
   type GradeCrossing,
 } from './overpasses';
-import {
-  drawnRoadFrame,
-  drawnRoadPosition,
-  ROAD_WIDTH_METRES,
-  type CorridorOrigin,
-} from './terrain';
+import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -220,12 +213,11 @@ export const NEARBY_STREET_FRAME_TRIANGLES =
  * before its fade, `cross-streets.ts` §`SIDE_ROAD_METRES` less
  * §`SIDE_ROAD_FADE_METRES`, at the shallowest junction there is
  * (§`JUNCTION_MIN_ANGLE_DEGREES`, 30°: half of it is lateral). Every stub is
- * at its full width and height there. @see the header
+ * at its full width and height there. Since #4592 it is `cross-streets.ts`
+ * §`BEND_ARM_REACH_METRES`, which an arm taken at a bend must reach, so that
+ * the two cannot drift apart. @see the header
  */
-export const NEARBY_STREET_HANDOVER_METRES =
-  ROAD_WIDTH_METRES / 2 +
-  (SIDE_ROAD_METRES - SIDE_ROAD_FADE_METRES) *
-    Math.sin((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+export const NEARBY_STREET_HANDOVER_METRES = BEND_ARM_REACH_METRES;
 
 /**
  * How far from a bridge's crossing its street is left to `overpasses.ts`, in
@@ -472,7 +464,14 @@ function meetsAtAJunction(
     for (const direction of [1, -1] as const) {
       const next = index + direction;
       if (next < 0 || next >= count || on[next] === 1) continue;
-      if (leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin)) return true;
+      if (
+        leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin, {
+          widthClass: widthClassOf(street),
+          corridor,
+        })
+      ) {
+        return true;
+      }
     }
   }
   return false;
