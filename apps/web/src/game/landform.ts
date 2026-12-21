@@ -3641,6 +3641,9 @@ const CLEAR_REACH_STEPS = 8;
 const clearCells = new Map<number, number[]>();
 const clearListPool: number[][] = [];
 
+/** {@link stepsOffTheRoad}' answer, kept from one frame to the next — #4594's review. NON-REENTRANT, as {@link clearCells}. */
+let lentSteps = new Uint8Array(0);
+
 /**
  * The stretches of a corridor that are no road, by their first row, for
  * {@link clearReach} to pass over — #4594: where the frame moved any point
@@ -3664,7 +3667,9 @@ function stepsOffTheRoad(
 ): Uint8Array | undefined {
   const { centre, unmoved, retraced } = corridor;
   if (unmoved === undefined) return undefined;
-  const steps = new Uint8Array(centre.length);
+  if (lentSteps.length < centre.length) lentSteps = new Uint8Array(centre.length);
+  const steps = lentSteps.subarray(0, centre.length);
+  steps.fill(0);
   for (let row = 0; row + 1 < centre.length; row += 1) {
     if (retraced[row] === 1 || retraced[row + 1] === 1) steps[row] = 1;
   }

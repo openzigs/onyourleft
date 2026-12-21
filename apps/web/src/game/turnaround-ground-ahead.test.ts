@@ -277,3 +277,50 @@ describe('the ground past an out-and-back’s turnaround — #4594', () => {
     },
   );
 });
+
+describe('the far pass moved towards the rider’s, without a step — #4594', () => {
+  it.each([
+    ['a 155° turn to the right at one point', reversalRoute(155, 'right')],
+    ['a 155° turn to the left at one point', reversalRoute(155, 'left')],
+    ['an out-and-back, the return 10 m over', outAndBackRoute({ offset: 10 })],
+  ])(
+    'moves no drawn point more than a metre a metre further than its drawn neighbour, either way: %s',
+    (_name, profile) => {
+      // `terrain.ts` §`TURN_MOVE_SLOPE`, 1 m a metre, read off the frame:
+      // each drawn point's move is how far `centre` lies from `unmoved`,
+      // against the drawn point before it and after it along the road, an
+      // undrawn point between passed over. On the 155° turns the step the
+      // move makes comes at the turn's side of the moved run, which only the
+      // pass back along the road holds (#4594's second review).
+      const turn = profile.totalDistance / 2;
+      let pairs = 0;
+      let steepest = 0;
+      for (const from of RIDER) {
+        const { centre, unmoved, retraced } = frameAt(profile, turn + from).corridor;
+        if (unmoved === undefined) continue;
+        const moved = centre.map((point, row) => {
+          const own = unmoved[row] as CorridorPoint;
+          return Math.hypot(point.x - own.x, point.z - own.z);
+        });
+        let previous = -1;
+        for (let row = 0; row < centre.length; row += 1) {
+          if (retraced[row] === 1) continue;
+          if (previous >= 0 && ((moved[row] as number) > 0 || (moved[previous] as number) > 0)) {
+            const span = Math.abs(
+              (centre[row] as CorridorPoint).along - (centre[previous] as CorridorPoint).along,
+            );
+            steepest = Math.max(
+              steepest,
+              Math.abs((moved[row] as number) - (moved[previous] as number)) / span,
+            );
+            pairs += 1;
+          }
+          previous = row;
+        }
+      }
+      // Non-vacuity: moved points beside drawn ones.
+      expect(pairs).toBeGreaterThan(100);
+      expect(steepest).toBeLessThanOrEqual(1 + 1e-6);
+    },
+  );
+});

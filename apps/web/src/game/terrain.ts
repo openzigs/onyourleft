@@ -1707,6 +1707,14 @@ const TURN_TIP_METRES = 5;
 const TURN_MOVE_REACH_METRES = 1.5 * ROAD_WIDTH_METRES;
 
 /**
+ * {@link towardTheRidersPass}' share of the move for each point, kept from
+ * one frame to the next — #4594's review: on a return 7.5 m to 10.5 m over
+ * every frame of the last 200 m moves a point. Written whole before it is
+ * read in the one call; NON-REENTRANT, as `landform.ts`' lent scratch is.
+ */
+let lentShares = new Float64Array(0);
+
+/**
  * How far a drawn point of the far pass may be moved more than the drawn
  * point before or after it, per metre of road between them, in metres:
  * **1** — #4594. Where a return lies more than a lane over, the point each
@@ -1716,8 +1724,24 @@ const TURN_MOVE_REACH_METRES = 1.5 * ROAD_WIDTH_METRES;
  * road stepped sideways there, back across its own turn, and the ground
  * laid across the route's cross-sections (@see corridorNormals) stopped
  * 4 m out wherever one crossed that turn, leaving a wedge with no ground
- * from the turn to the fog. The steepest the move otherwise makes, on a
- * return a metre over, is 0.2 m a metre.
+ * from the turn to the fog.
+ *
+ * ⚠️ **It also acts where the move did not step back across the turn.**
+ * Before this cap the steepest step between drawn neighbours, the last
+ * {@link TURN_TIP_METRES} to the turn, was 0.11 m a metre on a return 1 m
+ * over, 0.35 at 3 m, 0.86 at 4 m, 1.31 at 5 m, 1.69 at 6 m and 2.33 at 7 m,
+ * and 1.78 and 1.31 on 155° and 160° one-point turns (#4594's second
+ * review). So on returns 5 m over and wider, and on those turns, the first
+ * drawn points past the turn now reach the rider's pass over two or three
+ * rows rather than one, and at the pass change they lie up to 1.4 m off it
+ * (6 m return): the drawn road 17 m to 21 m ahead of the camera shifts by up
+ * to about 2.4 m in the frame of the change, where it shifted by 0.5 m, a
+ * small exception to "nothing within sight of the camera moves at the
+ * change" (@see towardTheRidersPass). Measured, a cap of 1.5 m a metre or
+ * more takes the shift back to about 0.5 m on most of those returns but
+ * brings back the holes: over 3 000 points summed over the last 200 m on
+ * the returns 9.5 m and 10 m over. A tablet ride on a return 6 m to 9 m
+ * over is what can say whether the shift shows.
  * @see towardTheRidersPass
  */
 const TURN_MOVE_SLOPE = 1;
@@ -1788,7 +1812,9 @@ function withoutSideSteps(
  * {@link RETRACE_OVERLAP_METRES} and not at all past
  * {@link TURN_MOVE_REACH_METRES}; and in the last {@link TURN_TIP_METRES} to
  * the turn, less again. #4594: and never more than {@link TURN_MOVE_SLOPE} a
- * metre further than the drawn point beside it along the road.
+ * metre further than the drawn point beside it along the road, which on a
+ * return 5 m over or wider leaves the first points past the turn short of
+ * the rider's pass at the change (the exception that constant states).
  *
  * Only where the road and the ground are drawn: every point keeps its route
  * distance and its odometer, so the grade, the trainer and the odometer are
@@ -1825,7 +1851,11 @@ function towardTheRidersPass(
       beside > 0 ? Math.max(0, 1 - beside / (TURN_MOVE_REACH_METRES - RETRACE_OVERLAP_METRES)) : 1;
     const share = toGo * held * near * Math.min(1, before / TURN_TIP_METRES);
     if (!(share > 0)) continue;
-    shares ??= new Float64Array(centre.length);
+    if (shares === undefined) {
+      if (lentShares.length < centre.length) lentShares = new Float64Array(centre.length);
+      shares = lentShares.subarray(0, centre.length);
+      shares.fill(0);
+    }
     shares[row] = share;
   }
   if (shares === undefined) return centre;

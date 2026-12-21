@@ -137,6 +137,76 @@ describe('the passes’ order — #2205', () => {
   });
 });
 
+describe('the ground beside a pass whose road is not drawn — #4594', () => {
+  it('leaves it to that pass’s own ground in a frame with nothing moved', () => {
+    // ⚠️ `landform.ts` §`stepsOffTheRoad` has `clearReach` pass over the
+    // stretches of a pass whose road is not drawn ONLY where the frame moved
+    // a point. A return 5 m over lies alongside the way out, its road not
+    // drawn but its ground kept (§`retracedRoles`), and 300 m to 200 m before
+    // the turn nothing is moved. Passed over there too, the way out's side
+    // facing it ran 38 m to 342 m out over that pass's own ground, two sheets
+    // of ground one on the other; stopped short of it, as on `main`, it ends
+    // at its verge.
+    const route = outAndBackRoute({ offset: 5 });
+    const turn = route.totalDistance / 2;
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    let alongside = 0;
+    for (const offset of [-290, -270, -250, -230, -210]) {
+      const corridor = roadCorridor(route, corridorOrigin(route), turn + offset);
+      // Non-vacuity: a frame with nothing moved.
+      expect(corridor.unmoved, `${String(offset)} m`).toBeUndefined();
+      const ground = terrainCorridor(
+        route,
+        corridorOrigin(route),
+        corridor,
+        scatterSeed(route),
+        NO_LAND_CLASS,
+      );
+      const { vertices, indices } = ground;
+      const rowOf = (vertex: number): number => Math.floor(vertex / (2 * columns));
+      // The drawn rows' triangles, in plan.
+      const drawn: number[][] = [];
+      for (let at = 0; at + 2 < indices.length; at += 3) {
+        const corners = [indices[at], indices[at + 1], indices[at + 2]] as number[];
+        if (corners.some((vertex) => corridor.retraced[rowOf(vertex)] === 1)) continue;
+        drawn.push(
+          corners.flatMap((vertex) => [
+            vertices[vertex * 3] as number,
+            vertices[vertex * 3 + 2] as number,
+          ]),
+        );
+      }
+      corridor.centre.forEach((point, row) => {
+        // A row whose road is not drawn and whose ground is its own, at its
+        // road's height rather than sunk (§`retracedGround`).
+        if (corridor.retraced[row] !== 1) return;
+        const edge = row * 2 * columns * 3;
+        if (!(Math.abs((vertices[edge + 1] as number) - point.y) < 5)) return;
+        alongside += 1;
+        for (const [ax, az, bx, bz, cx, cz] of drawn as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ][]) {
+          const area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+          if (area === 0) continue;
+          const u = ((bx - point.x) * (cz - point.z) - (cx - point.x) * (bz - point.z)) / area;
+          const v = ((cx - point.x) * (az - point.z) - (ax - point.x) * (cz - point.z)) / area;
+          expect(
+            u > 1e-6 && v > 1e-6 && 1 - u - v > 1e-6,
+            `${String(offset)} m: row ${String(row)} under the drawn pass's ground`,
+          ).toBe(false);
+        }
+      });
+    }
+    // Non-vacuity: the pass alongside is there, its ground kept.
+    expect(alongside).toBeGreaterThan(20);
+  });
+});
+
 describe('clearReach stops no side short of a taken pass — #2205, #1996', () => {
   /**
    * 80 m north, then back south 6 m over: a second pass close enough that the
