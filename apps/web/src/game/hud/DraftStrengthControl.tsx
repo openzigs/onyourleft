@@ -44,7 +44,7 @@ import { HIDES_ATTRIBUTE } from './controls-reveal';
 /** How far one arrow key moves the slider, in percent. */
 export const DRAFT_STRENGTH_STEP = 5;
 
-/** Every rider-facing word of the control. ⚠️ Draft wording for the owner's approval. */
+/** Every rider-facing word of the control. Approved by the owner, 2026-12-20 (#4601). */
 export const DRAFT_STRENGTH_TEXT = {
   /** The slider's visible label and its accessible name. */
   label: 'Draft strength',

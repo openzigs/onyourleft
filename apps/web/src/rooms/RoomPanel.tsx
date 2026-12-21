@@ -152,8 +152,8 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
  * A room's draft strength, in words — #4591, the owner's ruling of
  * 2026-12-20: a race's maker sets it before the start, it is fixed for the
  * race, every rider is told it before the start and the result shows it; in
- * a group ride each rider moves their own while riding. ⚠️ Draft wording
- * awaiting the owner's approval.
+ * a group ride each rider moves their own while riding. Approved by the
+ * owner, 2026-12-20 (#4601).
  */
 export const ROOM_DRAFT_STRENGTH_TEXT = {
   /** The creation form's slider, offered for a race with drafting on. */

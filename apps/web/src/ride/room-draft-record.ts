@@ -33,7 +33,7 @@ export function noteDraftStrength(
 
 /**
  * What a ride's page says of the strength it was ridden at: one figure, or
- * the range when it changed. ⚠️ Draft wording awaiting the owner's approval.
+ * the range when it changed. Approved by the owner, 2026-12-20 (#4601).
  */
 export function draftStrengthText(fact: DraftStrengthFact): string {
   return fact.minimumPercent === fact.maximumPercent
@@ -41,5 +41,5 @@ export function draftStrengthText(fact: DraftStrengthFact): string {
     : `${String(fact.minimumPercent)} to ${String(fact.maximumPercent)} %`;
 }
 
-/** The ride page's term for that row. ⚠️ Draft wording awaiting the owner's approval. */
+/** The ride page's term for that row. Approved by the owner, 2026-12-20 (#4601). */
 export const DRAFT_STRENGTH_TERM = 'Draft strength';

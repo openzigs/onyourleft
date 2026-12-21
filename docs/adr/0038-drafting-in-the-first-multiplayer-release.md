@@ -426,6 +426,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - **Trainer control is unchanged.** Drafting changes the speed a rider is moved at in the room,
     as it did before this entry. The strength reaches no trainer write: what the trainer is sent
     does not read it, in either kind of room.
+  - **What the owner settled on the pull request, 2026-12-20**
+    ([#4601](https://github.com/openzigs/onyourleft/pull/4601)), taking each recommendation:
+    a race's strength is set when the room is made and is not changed in the lobby; every group
+    ride starts each rider at 100 %, and a rider's strength is not remembered between rides; a
+    bot in a ride room's line (ADR 0104) keeps the full draft; and a rider on a phone, whose
+    ride screen has no room for the control, sets their strength in the room panel before the
+    ride, which is [#4602](https://github.com/openzigs/onyourleft/issues/4602)'s to build. The
+    owner approved the wording this change added as written.
   - **Unchanged, by name**: D-1 (the multiplier is still supplied by the caller), D-2, D-3 and
     every number in it, D-5's percentage of aerodynamic drag and never watts, D-6, and D-7, which
     stays a record of what was accepted on 2026-09-28. Solo rides (ADR 0066, ADR 0067) have no
