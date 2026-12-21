@@ -195,10 +195,11 @@ const RIDER: readonly number[] = (() => {
 function worstFrame(
   profile: RouteProfile,
   judged: (frame: Frame) => boolean,
+  rider: readonly number[] = RIDER,
 ): { readonly holes: number; readonly from: number; readonly judged: number } {
   const turn = profile.totalDistance / 2;
   let worst = { holes: 0, from: Number.NaN, judged: 0 };
-  for (const from of RIDER) {
+  for (const from of rider) {
     const frame = frameAt(profile, turn + from);
     if (!judged(frame)) continue;
     const { points, holes } = holesInView(frame);
@@ -231,6 +232,38 @@ describe('the ground past an out-and-back’s turnaround — #4594', () => {
     // Non-vacuity: every 2 m from the change to the turn.
     expect(worst.judged).toBeGreaterThanOrEqual(Math.floor(RETRACE_LOOK_AHEAD_METRES / 2));
   });
+
+  it.each([
+    ['an out-and-back, the return 7.5 m over', outAndBackRoute({ offset: 7.5 })],
+    ['an out-and-back, the return 8 m over', outAndBackRoute({ offset: 8 })],
+    ['an out-and-back, the return 9 m over', outAndBackRoute({ offset: 9 })],
+    ['an out-and-back, the return 10 m over', outAndBackRoute({ offset: 10 })],
+    ['a 165° turn to the right at one point', reversalRoute(165, 'right')],
+    ['a 165° turn to the left at one point', reversalRoute(165, 'left')],
+    ['a 168° turn to the right at one point', reversalRoute(168, 'right')],
+  ])(
+    'keeps the ground in view drawn from 200 m before the turn to the turn, where both passes are drawn: %s',
+    (_name, profile) => {
+      // ⚠️ #4594's review. Here the far pass is drawn beside the rider's
+      // until the pass change, and moved part of the way towards it from
+      // as soon as the turn is in the corridor, 200 m and more before it.
+      // Before `terrain.ts` §`TURN_MOVE_SLOPE` and `landform.ts`
+      // §`stepsOffTheRoad`, the moved points stepped sideways out of the turn
+      // and every cross-section crossing the step stopped 4 m out: up to 454
+      // of the view's points with nothing under them on the 8 m return,
+      // where the frames before the route's normals were used had none.
+      // From 300 m to 200 m before the turn the view still has holes the move
+      // does not make, the same before and after #4594: #4599's.
+      const coming = RIDER.filter((from) => from >= -200 && from <= 0);
+      const worst = worstFrame(profile, () => true, coming);
+      expect(worst.holes, `${String(worst.from)} m from the turn`).toBe(0);
+      // Non-vacuity: every frame of the 200 m, and the far pass moved in
+      // them, which is what this reads.
+      expect(worst.judged).toBe(coming.length);
+      const turn = profile.totalDistance / 2;
+      expect(frameAt(profile, turn - 120).corridor.unmoved).toBeDefined();
+    },
+  );
 
   it.each([1, 3])(
     'keeps the ground in view drawn from 300 m before the turn to 100 m after it, the return %i m over',

@@ -439,9 +439,20 @@ export interface RoadCorridor {
    * The same points where they are in plan, before any was moved — #3061's
    * review: given only where {@link centre} moved one. `scene.ts` §`markerAt`
    * moves a rider drawn on the far pass's own line by as much as the road
-   * under them was moved, so a bot already round the turn stays on the road.
+   * under them was moved, so a bot already round the turn stays on the road;
+   * and since #4594 the road, the ground and the water are laid across these
+   * points' normals, not the moved ones' (@see corridorNormals).
    */
   readonly unmoved?: readonly CorridorPoint[];
+  /**
+   * The normals the road was laid across, two numbers a point — #4594: the
+   * route's, {@link ribbonNormals} of {@link unmoved} where any point was
+   * moved. Carried so that the ground and the water read the very array the
+   * road was built on, and the road's edge is the ground's first column to
+   * the bit by construction. Absent only on a corridor built by hand, where
+   * {@link corridorNormals} works them out. @see corridorNormals
+   */
+  readonly normals?: Float64Array;
   /**
    * Every vertex of the road, three floats each.
    *
@@ -776,6 +787,7 @@ export function roadCorridor(
   return {
     centre: drawn,
     ...(drawn === centre ? {} : { unmoved: centre }),
+    normals,
     vertices,
     colours,
     indices: withoutRetraced(roadIndices(centre.length, slots, surfaceVertices), surface.retraced),
@@ -957,7 +969,8 @@ export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
 /**
  * The normals a corridor's road, ground and water are laid across — #4594:
  * {@link ribbonNormals} of the points BEFORE {@link towardTheRidersPass}
- * moved any ({@link RoadCorridor.unmoved}), at the points as drawn.
+ * moved any ({@link RoadCorridor.unmoved}), at the points as drawn. The
+ * road's own array ({@link RoadCorridor.normals}) where it carries one.
  *
  * ⚠️ **Why not the moved points' own normals.** Coming up to a turnaround
  * after the frame has changed pass, the far pass's points are moved onto the
@@ -974,15 +987,21 @@ export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
  * `reversalRoute(172)` 4 m before the turn. The horizon ring, drawn first and
  * writing no depth, stood in the hole as a wall, and the hole's edge moved
  * with the share of the move from frame to frame. The
- * move shifts each point across the road, along its route normal, so the
- * route's cross-sections still meet the drawn road square enough and fan
- * round the turn as they did before the change.
+ * move shifts a point towards its nearest point of the rider's pass: on a
+ * parallel return that is along its route normal, so the route's
+ * cross-sections still meet the drawn road square and fan round the turn as
+ * they did before the change; at a one-point turn it is off that normal by
+ * the angle between the passes (8° at 172°, 15° at 165°), which is square
+ * enough, as long as the move does not step sideways between neighbouring
+ * rows (@see TURN_MOVE_SLOPE).
  *
  * Every builder of a cross-section beside the drawn road takes them from here,
  * so the ground's first column is still the road's edge to the bit.
  */
-export function corridorNormals(corridor: Pick<RoadCorridor, 'centre' | 'unmoved'>): Float64Array {
-  return ribbonNormals(corridor.unmoved ?? corridor.centre);
+export function corridorNormals(
+  corridor: Pick<RoadCorridor, 'centre' | 'unmoved' | 'normals'>,
+): Float64Array {
+  return corridor.normals ?? ribbonNormals(corridor.unmoved ?? corridor.centre);
 }
 
 /**
@@ -1688,6 +1707,65 @@ const TURN_TIP_METRES = 5;
 const TURN_MOVE_REACH_METRES = 1.5 * ROAD_WIDTH_METRES;
 
 /**
+ * How far a drawn point of the far pass may be moved more than the drawn
+ * point before or after it, per metre of road between them, in metres:
+ * **1** — #4594. Where a return lies more than a lane over, the point each
+ * one is moved towards jumps, coming out of the turn, from the turn's own
+ * arc to the rider's straight pass, and the share moved with it: measured
+ * on a return 10 m over, from nothing to 5.6 m in one 2 m row. The drawn
+ * road stepped sideways there, back across its own turn, and the ground
+ * laid across the route's cross-sections (@see corridorNormals) stopped
+ * 4 m out wherever one crossed that turn, leaving a wedge with no ground
+ * from the turn to the fog. The steepest the move otherwise makes, on a
+ * return a metre over, is 0.2 m a metre.
+ * @see towardTheRidersPass
+ */
+const TURN_MOVE_SLOPE = 1;
+
+/**
+ * Lowers `shares` IN PLACE so that no drawn point is moved more than
+ * {@link TURN_MOVE_SLOPE} a metre further than the drawn point next to it,
+ * either way along the road — #4594. A point whose road is not drawn
+ * ({@link RoadCorridor.retraced} 1) is not moved and is passed over: its
+ * neighbours either side are held to each other across it.
+ */
+function withoutSideSteps(
+  centre: readonly CorridorPoint[],
+  retraced: Uint8Array,
+  partners: TurnPartners,
+  shares: Float64Array,
+): void {
+  const moved = (row: number): number => {
+    const share = shares[row] as number;
+    if (!(share > 0)) return 0;
+    const point = centre[row] as CorridorPoint;
+    return (
+      share *
+      Math.hypot((partners.x[row] as number) - point.x, (partners.z[row] as number) - point.z)
+    );
+  };
+  for (const step of [1, -1]) {
+    let previous = -1;
+    for (
+      let row = step === 1 ? 0 : centre.length - 1;
+      row >= 0 && row < centre.length;
+      row += step
+    ) {
+      if (retraced[row] === 1) continue;
+      if (previous >= 0 && (shares[row] as number) > 0) {
+        const span = Math.abs(
+          (centre[row] as CorridorPoint).along - (centre[previous] as CorridorPoint).along,
+        );
+        const most = moved(previous) + TURN_MOVE_SLOPE * span;
+        const own = moved(row);
+        if (own > most) shares[row] = ((shares[row] as number) * most) / own;
+      }
+      previous = row;
+    }
+  }
+}
+
+/**
  * The corridor's points as the road and the ground are drawn on them — #3061:
  * {@link retracedRows}' drawn pass, but coming up to a turning point after the
  * frame has changed pass, laid along the pass the rider is on.
@@ -1709,7 +1787,8 @@ const TURN_MOVE_REACH_METRES = 1.5 * ROAD_WIDTH_METRES;
  * moves at the change; across, it is moved less beyond
  * {@link RETRACE_OVERLAP_METRES} and not at all past
  * {@link TURN_MOVE_REACH_METRES}; and in the last {@link TURN_TIP_METRES} to
- * the turn, less again.
+ * the turn, less again. #4594: and never more than {@link TURN_MOVE_SLOPE} a
+ * metre further than the drawn point beside it along the road.
  *
  * Only where the road and the ground are drawn: every point keeps its route
  * distance and its odometer, so the grade, the trainer and the odometer are
@@ -1723,7 +1802,7 @@ function towardTheRidersPass(
   partners: TurnPartners,
   rider: number,
 ): readonly CorridorPoint[] {
-  let moved: CorridorPoint[] | undefined;
+  let shares: Float64Array | undefined;
   for (let row = 0; row < centre.length; row += 1) {
     const partner = partners.along[row] as number;
     const point = centre[row] as CorridorPoint;
@@ -1746,6 +1825,16 @@ function towardTheRidersPass(
       beside > 0 ? Math.max(0, 1 - beside / (TURN_MOVE_REACH_METRES - RETRACE_OVERLAP_METRES)) : 1;
     const share = toGo * held * near * Math.min(1, before / TURN_TIP_METRES);
     if (!(share > 0)) continue;
+    shares ??= new Float64Array(centre.length);
+    shares[row] = share;
+  }
+  if (shares === undefined) return centre;
+  withoutSideSteps(centre, retraced, partners, shares);
+  let moved: CorridorPoint[] | undefined;
+  for (let row = 0; row < centre.length; row += 1) {
+    const share = shares[row] as number;
+    if (!(share > 0)) continue;
+    const point = centre[row] as CorridorPoint;
     moved ??= centre.slice();
     moved[row] = {
       ...point,

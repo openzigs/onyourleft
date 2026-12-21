@@ -81,7 +81,7 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
   );
 
   it.each([3, 4])(
-    'flags the fan turning back %d m over on every frame near the turn, and holds it still — #3254',
+    'flags the fan turning back %d m over on every frame near the turn, and holds it still — #4594',
     (lane) => {
       // ⚠️ #4594: this read the way back 1 m over, which closed a fan at its
       // tip on 36 frames in a row, 27 m to 9.5 m before the turn, while the
@@ -90,7 +90,9 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
       // laid across the route's (§`corridorNormals`) it is not there, and the
       // 1 m return is with the 0 and 2 m above. The returns 3 and 4 m over do
       // fan at the turn, and before #4594 the 4 m one let go of it on a few of
-      // these frames.
+      // these frames. This case guards #4594; #3254's guard
+      // (`terrain.ts` §`steadiedAtTurns`) is "flags no pair" above, which
+      // goes red without it on the 1 and 2 m returns.
       const route = outAndBackRoute({ offset: lane });
       const turn = route.totalDistance / 2;
       const unflagged = NEAR_THE_TURN.filter(
@@ -128,7 +130,9 @@ describe('the passes’ order — #2205', () => {
     const from = body.indexOf('const reach = clearReach(');
     const call = body.slice(from, body.indexOf(');', body.indexOf('lent.folds', from)) + 2);
     // Its last argument, after the reach it tightens.
-    expect(call.replace(/\s+/g, ' ')).toMatch(/\), retraced, \);$/);
+    // #4594: and, after them, the stretches that are no road in a frame whose
+    // far pass was moved (§`stepsOffTheRoad`).
+    expect(call.replace(/\s+/g, ' ')).toMatch(/\), retraced, stepsOffTheRoad\(corridor\), \);$/);
     expect(body).toMatch(/const retraced = lent\.roles;/);
   });
 });
