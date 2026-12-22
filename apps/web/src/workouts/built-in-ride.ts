@@ -142,6 +142,8 @@ export type OfferedWorkout =
        * rider's threshold.
        */
       readonly startingPoint?: Watts | undefined;
+      /** Never: a built-in ridden this way is not saved (`saved-ride.ts` §`SavedRideOffer`). */
+      readonly saved?: undefined;
     }
   | { readonly status: 'refused'; readonly name: string; readonly message: string };
 

@@ -11,7 +11,7 @@
  */
 
 import { activateWithKeyboard, queryAll, settledWhen } from '../testing/mount';
-import { SHARED_WORKING_TEXT } from '../views/ActivityDetailView';
+import { SHARED_RETRY_LABEL, SHARED_WORKING_TEXT } from '../views/ActivityDetailView';
 
 /** The button that opens the shared view, or a throw that says it is missing. */
 export function sharedCopyButton(): HTMLButtonElement {
@@ -20,6 +20,20 @@ export function sharedCopyButton(): HTMLButtonElement {
   );
   if (reveal === undefined) throw new Error('no shared-view button');
   return reveal;
+}
+
+/** The button a failed shared copy offers (#4574), when the page offers one. */
+export function sharedCopyRetryOffered(): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(document, 'button').find(
+    (button) => button.textContent === SHARED_RETRY_LABEL,
+  );
+}
+
+/** {@link sharedCopyRetryOffered}, or a throw that says it is missing. */
+export function sharedCopyRetryButton(): HTMLButtonElement {
+  const retry = sharedCopyRetryOffered();
+  if (retry === undefined) throw new Error('no button to try the shared copy again');
+  return retry;
 }
 
 /** Whether the shared view is open and still says it is working its copy out. */
@@ -35,7 +49,7 @@ export async function sharedCopyReady(): Promise<void> {
   await settledWhen(() => !sharedCopyPending(), 'the shared copy arriving');
 }
 
-/** Press the shared view's button as a rider does, and wait for its copy. */
+/** Press the shared view's button as a rider does, and wait for its copy or its failure. */
 export async function showSharedCopy(): Promise<void> {
   await activateWithKeyboard(sharedCopyButton());
   await sharedCopyReady();

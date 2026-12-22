@@ -26,6 +26,8 @@ import { describe, expect, it } from 'vitest';
 
 import { OBSTACLE_KINDS } from './delivery/obstacles';
 import { GlslProgram } from './glsl-program-testing';
+import type { MovingCar } from './moving-car-frame';
+import { parkedCarBody, parkedCarPaint } from './parked-cars';
 import type { DeliveryCarMotion, DeliveryObstaclePiece } from './port';
 import {
   REALISTIC_DELIVERY_CAR,
@@ -35,6 +37,7 @@ import {
 import {
   DELIVERY_CAR_TRIANGLES,
   DELIVERY_MOST_VERTEX_ATTRIBUTES,
+  DELIVERY_OBSTACLE_INSTANCES_MAX,
   DELIVERY_VILLAGE_FRAME_TRIANGLES,
 } from './realistic-budget';
 import { deliveryCarFacts, fileKtx2Facts, type CarNodeFacts } from './realistic-bytes-testing';
@@ -1139,5 +1142,113 @@ describe('the realistic world’s own props — #3288', () => {
       expect(Math.sign(footMoved(5))).toBe(-Math.sign(roll));
     }
     shape.dispose();
+  });
+});
+
+describe('a round’s moving cars in the obstacles’ call — #4554, ADR 0114 D-4', () => {
+  const driving = (at: number, more: Partial<MovingCar> = {}): MovingCar => ({
+    kind: 'oncoming',
+    x: -2,
+    y: 1,
+    z: 40 + 10 * at,
+    heading: Math.PI,
+    pitch: 0,
+    look: 7_919 * (at + 1),
+    travelled: 1,
+    speed: 12,
+    curvature: 0,
+    ...more,
+  });
+  const bins = (count: number): DeliveryObstaclePiece[] =>
+    Array.from({ length: count }, (_, index) => ({ x: 0, y: 0, z: index, yaw: 0, kind: 'bin' }));
+  const drawn = (
+    obstacles: readonly DeliveryObstaclePiece[],
+    moving: readonly MovingCar[],
+  ): { readonly belt: DeliveryBelt; readonly pieces: ReturnType<DeliveryBelt['drawn']> } => {
+    const belt = new DeliveryBelt('realistic', WORN);
+    belt.update({ parcels: [], markers: [], obstacles }, undefined, 0, false, moving);
+    return { belt, pieces: belt.drawn('obstacles') };
+  };
+
+  it('draws each after the obstacles, where the frame has it, in its own body and paint', () => {
+    const cars = [driving(0), driving(1), driving(2)];
+    const { belt, pieces } = drawn(bins(2), cars);
+    expect(pieces.map((each) => each.kind)).toEqual([
+      'bin',
+      'bin',
+      'parked-car',
+      'parked-car',
+      'parked-car',
+    ]);
+    cars.forEach((car, index) => {
+      const piece = pieces[index + 2];
+      expect([piece?.x, piece?.y, piece?.z]).toEqual([car.x, car.y, car.z]);
+      expect(piece?.body).toBe(parkedCarBody(car, GEOMETRY.bodies.length));
+      expect(piece?.paint).toBe(parkedCarPaint(car, PARKED_CAR_PAINTS.length));
+    });
+    belt.dispose();
+  });
+
+  it('rolls and steers its wheels as a car pulling out’s are, and lights no indicator', () => {
+    const { belt, pieces } = drawn([], [driving(0, { curvature: 0.02 })]);
+    const [car] = pieces;
+    const body = GEOMETRY.bodies[car?.body ?? 0] as DeliveryCarGeometry['bodies'][number];
+    expect(car?.pose?.roll).toBeCloseTo(1 / body.wheelRadius, 5);
+    expect(car?.pose?.steer).toBeCloseTo(Math.atan(body.wheelbase * 0.02), 6);
+    expect([car?.pose?.left, car?.pose?.right]).toEqual([0, 0]);
+    // The control: the car pulling out, in the same call, lights both.
+    expect(drawnCars([{ ...carAt(0), kind: 'car-pulling-out' }])[0]?.pose?.left).toBe(1);
+    belt.dispose();
+  });
+
+  it('faces its heading, its nose up the road it climbs', () => {
+    const { belt } = drawn([], [driving(0, { heading: Math.PI / 2, pitch: 0.1 })]);
+    // The instance's forward, its matrix's third column: along +x, and up.
+    const matrix = belt.meshOf('obstacles').instanceMatrix.array;
+    expect(matrix[8]).toBeCloseTo(Math.cos(0.1), 6);
+    expect(matrix[9]).toBeCloseTo(Math.sin(0.1), 6);
+    expect(matrix[10]).toBeCloseTo(0, 6);
+    belt.dispose();
+  });
+
+  it(`never draws more than ${String(DELIVERY_OBSTACLE_INSTANCES_MAX)} instances with the obstacles, which come first`, () => {
+    const cars = [driving(0), driving(1), driving(2)];
+    for (const [obstacles, instances] of [
+      [5, 8],
+      [18, 20],
+      [20, 20],
+    ] as const) {
+      const { belt, pieces } = drawn(bins(obstacles), cars);
+      expect(pieces).toHaveLength(instances);
+      expect(pieces.filter((each) => each.kind === 'bin')).toHaveLength(obstacles);
+      belt.dispose();
+    }
+    expect(DELIVERY_OBSTACLE_INSTANCES_MAX).toBe(20);
+  });
+
+  it('draws them on a round’s frame alone, and none in the stylised world or with no cars loaded', () => {
+    const belt = new DeliveryBelt('realistic', WORN);
+    belt.update(undefined, undefined, 0, false, [driving(0)]);
+    expect(belt.drawn('obstacles')).toEqual([]);
+    belt.dispose();
+    for (const bare of [new DeliveryBelt('stylised'), new DeliveryBelt('realistic')]) {
+      bare.update({ parcels: [], markers: [], obstacles: [] }, undefined, 0, false, [driving(0)]);
+      expect(bare.drawn('obstacles')).toEqual([]);
+      bare.dispose();
+    }
+  });
+
+  it('marks what it wrote for upload on every frame, and takes a gone car off the next', () => {
+    const { belt } = drawn([], [driving(0)]);
+    const mesh = belt.meshOf('obstacles');
+    const before = mesh.instanceMatrix.version;
+    const poses = mesh.geometry.getAttribute('oylCarPose') as { version?: number };
+    const posed = poses.version ?? 0;
+    belt.update({ parcels: [], markers: [], obstacles: [] }, undefined, 0, false, [driving(1)]);
+    expect(mesh.instanceMatrix.version).toBeGreaterThan(before);
+    expect(poses.version ?? 0).toBeGreaterThan(posed);
+    belt.update({ parcels: [], markers: [], obstacles: [] });
+    expect(belt.drawn('obstacles')).toEqual([]);
+    belt.dispose();
   });
 });

@@ -360,8 +360,9 @@ export interface WorkoutGraphInput {
   readonly raisedFromWatts?: number | undefined;
   /**
    * What the trainer holds is a step of a ramp up to the block's target, and
-   * the ramp is still climbing — #4552 (`session.ts`
-   * §`WorkoutSessionState.ramping`). Absent is read as no ramp.
+   * the ramp is still climbing — #4552 — or the rider has just resumed and it
+   * has yet to begin (#4580). `session.ts` §`WorkoutSessionState.ramping`.
+   * Absent is read as neither.
    */
   readonly ramping?: boolean | undefined;
   /** No target is being sent for this block: it would be a large raise (#1305). */
@@ -778,7 +779,8 @@ function holdMismatchHasLasted(input: WorkoutGraphInput, holdingWatts: number): 
  *    block, when the trainer still holds the block before because the new
  *    write has not been acknowledged yet, or a step of the ramp a large rise
  *    is written as (#4425), nor while such a ramp is still climbing
- *    ({@link WorkoutGraphInput.ramping}, #4552).
+ *    ({@link WorkoutGraphInput.ramping}, #4552) — anywhere in the block, so
+ *    not on the way back up after a Resume either (owner, 2026-12-19, #4580).
  *
  * ## ⚠️ A heart-rate hold's own target is not "held instead"
  *

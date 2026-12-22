@@ -11,6 +11,7 @@
  * it exists to refuse, and that the job runs each one, where it must run.
  */
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1054,6 +1055,14 @@ function iosJobProblems(workflow) {
     }
   }
   problems.push(...packageProblems(job));
+  // #3615, #4676: it runs on the filter's word and no other. An `if:` on the
+  // event alone would leave the build out of a pull request that changes the
+  // native project, which scripts/never-acquired.sh counts on having built.
+  if (/^ {4}needs: (.+)$/m.exec(job)?.[1] !== 'changes')
+    problems.push('the job does not wait for the change filter');
+  const condition = /^ {4}if: (.+)$/m.exec(job)?.[1];
+  if (condition !== "needs.changes.outputs.ios == 'true'")
+    problems.push(`the job runs on \`${String(condition)}\`, not on the filter’s word`);
   const rules = jobOf(workflow, 'rules');
   const needs = (/^ {4}needs: \[(.*)\]$/m.exec(rules)?.[1] ?? '').split(',').map((id) => id.trim());
   if (!needs.includes('ios')) problems.push('the required `rules` job does not need `ios`');
@@ -1150,6 +1159,42 @@ describe('the `ios` job of rules.yml — #1756', () => {
     );
     expect(altered).not.toBe(WORKFLOW);
     expect(iosJobProblems(altered)).toEqual(['the required `rules` job does not need `ios`']);
+  });
+
+  it('goes red when it runs on anything but the change filter’s word — #4676', () => {
+    const filtered = "    if: needs.changes.outputs.ios == 'true'\n";
+    expect(WORKFLOW.split(filtered)).toHaveLength(2);
+    // The condition the test shards have, which no pull request meets.
+    const queueOnly = "github.event_name != 'pull_request'";
+    expect(iosJobProblems(WORKFLOW.replace(filtered, `    if: ${queueOnly}\n`))).toEqual([
+      `the job runs on \`${queueOnly}\`, not on the filter’s word`,
+    ]);
+    expect(iosJobProblems(WORKFLOW.replace(filtered, ''))).toEqual([
+      'the job runs on `undefined`, not on the filter’s word',
+    ]);
+    const unfiltered = WORKFLOW.replace(/(^ {2}ios:\n(?: {4}.*\n)*?) {4}needs: changes\n/m, '$1');
+    expect(unfiltered).not.toBe(WORKFLOW);
+    expect(iosJobProblems(unfiltered)).toEqual(['the job does not wait for the change filter']);
+  });
+
+  it('is asked for by the native project and the install, not by web code — #4676', () => {
+    const asks = (/** @type {string} */ path) =>
+      spawnSync('bash', [join(ROOT, 'scripts', 'ios-affected.sh'), '--classify'], {
+        input: `${path}\n`,
+        encoding: 'utf8',
+      }).stdout.trim();
+    for (const path of [
+      'apps/mobile/tools/ios-ci.mjs',
+      PACKAGE_RESOLVED,
+      'pnpm-lock.yaml',
+      '.github/workflows/rules.yml',
+      '.github/workflows/ios-release.yml',
+    ]) {
+      expect(asks(path), path).toBe('true');
+    }
+    for (const path of ['apps/web/src/main.tsx', 'packages/sensors/src/index.ts']) {
+      expect(asks(path), path).toBe('false');
+    }
   });
 
   it('goes red when no Xcode is selected, or one below the floor', () => {

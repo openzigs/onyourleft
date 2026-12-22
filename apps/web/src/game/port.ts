@@ -663,7 +663,9 @@ export interface SceneFrame {
    * `moving-cars.ts` §`MOVING_CARS_MAX`, nearest first, each a place, a
    * heading, a look and how far its wheels have rolled and steer. Drawn by
    * the parked cars' belt, in its one call and inside its caps
-   * (`three-renderer.ts` §`ParkedCarBelt`). Scenery: no simulation, event,
+   * (`three-renderer.ts` §`ParkedCarBelt`), and since #4554 on a frame that
+   * carries {@link delivery} by the Delivery belt, in its obstacles' call
+   * (§`DeliveryBelt`, ADR 0114 D-4): never both. Scenery: no simulation, event,
    * score or trainer reads one. Realistic world only. **Absent on every frame
    * with none**, and on every frame `scene.ts` §`SceneInput.movingCars` rules out.
    *

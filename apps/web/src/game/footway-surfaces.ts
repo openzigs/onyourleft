@@ -284,6 +284,8 @@ interface Surfaces {
   readonly zebras: readonly Zebra[];
   /** The road and the corridor's side roads, as the clearance reads them. */
   readonly road: RoadDistance;
+  /** #4631: the ribbons as ground nothing is planted on, indexed the first time it is asked. */
+  ground?: FootwayGround;
 }
 
 const built = new WeakMap<WorldCorridor, Surfaces[]>();
@@ -378,6 +380,142 @@ function* surfacesSteps(
   cached.push(surfaces);
   built.set(corridor, cached);
   return surfaces;
+}
+
+// --- The ribbons as ground a tree keeps off ---------------------------------
+
+/**
+ * A corridor's footways as ground nothing is planted on — #4631: every
+ * ribbon the corridor may ever draw, and not the pieces one frame has in
+ * view. A frame draws the footways within {@link FOOTWAY_DRAW_METRES} of the
+ * camera while its scenery reaches twice as far, so a tree cleared off the
+ * pieces in view would stand on a footway until the rider came within that
+ * reach and vanish there. Asked of the whole corridor, it is never planted.
+ */
+export interface FootwayGround {
+  /** Whether the corridor has any footway to keep off at all. */
+  readonly any: boolean;
+  /**
+   * How far `(x, z)` is from the edge of the nearest footway's ribbon, in
+   * metres — 0 or less on one. Exact wherever the answer is under `reach`,
+   * and `Infinity` where no ribbon is that near.
+   */
+  distance(x: number, z: number, reach: number): number;
+}
+
+/** No footway: a ride with no corridor, or with the footways' lever off. */
+export const NO_FOOTWAY_GROUND: FootwayGround = Object.freeze({
+  any: false,
+  distance: (): number => Number.POSITIVE_INFINITY,
+});
+
+/** The side of one cell of {@link footwayGround}'s index, in metres: **16**. */
+const GROUND_CELL_METRES = 16;
+
+function groundCellKey(column: number, row: number): number {
+  return (column + 0x8000) * 0x1_0000 + (row + 0x8000);
+}
+
+/**
+ * `corridor`'s footways as {@link FootwayGround}, built once a corridor,
+ * profile and mask with its surfaces and indexed the first time it is asked
+ * a distance: every segment of every ribbon, in a grid of
+ * {@link GROUND_CELL_METRES} cells, so an answer reads the few segments in
+ * the cells its reach touches. A corridor with no mapped footway — an
+ * open-world ride's — is {@link NO_FOOTWAY_GROUND}, and reads nothing.
+ *
+ * ⚠️ **Every ribbon's whole line**, whether or not a point of it is drawn
+ * ({@link planOfChunk}'s `kept`): a point left undrawn is on a carriageway
+ * or on water, where nothing is planted either.
+ */
+export function footwayGround(
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+): FootwayGround {
+  if (corridor.paths.length === 0) return NO_FOOTWAY_GROUND;
+  const surfaces = surfacesOf(corridor, profile, origin, seed, land);
+  if (surfaces.ground !== undefined) return surfaces.ground;
+  if (surfaces.chunks.length === 0) {
+    surfaces.ground = NO_FOOTWAY_GROUND;
+    return NO_FOOTWAY_GROUND;
+  }
+  /** Five floats a segment: `ax, az, bx, bz` and the ribbon's half-width. */
+  let segments: Float32Array | undefined;
+  let cells: Map<number, number[]> | undefined;
+  const index = (): void => {
+    const flat: number[] = [];
+    const byCell = new Map<number, number[]>();
+    for (const chunk of surfaces.chunks) {
+      const half = FOOTWAY_SURFACE_WIDTHS[chunk.kind] / 2;
+      const points = chunk.points;
+      for (let at = 0; at + 3 < points.length; at += 2) {
+        const ax = points[at] as number;
+        const az = points[at + 1] as number;
+        const bx = points[at + 2] as number;
+        const bz = points[at + 3] as number;
+        if (![ax, az, bx, bz].every(Number.isFinite)) continue;
+        const segment = flat.length / 5;
+        flat.push(ax, az, bx, bz, half);
+        const lastColumn = Math.floor((Math.max(ax, bx) + half) / GROUND_CELL_METRES);
+        const lastRow = Math.floor((Math.max(az, bz) + half) / GROUND_CELL_METRES);
+        const firstRow = Math.floor((Math.min(az, bz) - half) / GROUND_CELL_METRES);
+        for (
+          let column = Math.floor((Math.min(ax, bx) - half) / GROUND_CELL_METRES);
+          column <= lastColumn;
+          column += 1
+        ) {
+          for (let row = firstRow; row <= lastRow; row += 1) {
+            const key = groundCellKey(column, row);
+            const cell = byCell.get(key);
+            if (cell === undefined) byCell.set(key, [segment]);
+            else cell.push(segment);
+          }
+        }
+      }
+    }
+    segments = Float32Array.from(flat);
+    cells = byCell;
+  };
+  const ground: FootwayGround = {
+    any: true,
+    distance(x, z, reach) {
+      if (cells === undefined || segments === undefined) index();
+      const s = segments as Float32Array;
+      const byCell = cells as Map<number, number[]>;
+      let least = Number.POSITIVE_INFINITY;
+      const lastColumn = Math.floor((x + reach) / GROUND_CELL_METRES);
+      const lastRow = Math.floor((z + reach) / GROUND_CELL_METRES);
+      const firstRow = Math.floor((z - reach) / GROUND_CELL_METRES);
+      for (
+        let column = Math.floor((x - reach) / GROUND_CELL_METRES);
+        column <= lastColumn;
+        column += 1
+      ) {
+        for (let row = firstRow; row <= lastRow; row += 1) {
+          const cell = byCell.get(groundCellKey(column, row));
+          if (cell === undefined) continue;
+          for (const segment of cell) {
+            const ax = s[segment * 5] as number;
+            const az = s[segment * 5 + 1] as number;
+            const dx = (s[segment * 5 + 2] as number) - ax;
+            const dz = (s[segment * 5 + 3] as number) - az;
+            const span = dx * dx + dz * dz;
+            const t =
+              span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
+            const off =
+              Math.hypot(x - (ax + dx * t), z - (az + dz * t)) - (s[segment * 5 + 4] as number);
+            if (off < least) least = off;
+          }
+        }
+      }
+      return least < reach ? least : Number.POSITIVE_INFINITY;
+    },
+  };
+  surfaces.ground = ground;
+  return ground;
 }
 
 // --- Zebras ---------------------------------------------------------------

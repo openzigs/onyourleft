@@ -41,7 +41,8 @@
 import type { UnixSeconds } from '@onyourleft/domain';
 import type { RouteId, RouteRecord } from '@onyourleft/store';
 
-import { routeFromFileBytes, type SaveOutcome } from './save';
+import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from '../transfer/file-format';
+import { routeFileTooLargeText, routeFromFileBytes, type SaveOutcome } from './save';
 
 /** The file input's `name`. Shared so the form and the reader cannot drift. */
 export const FILE_FIELD = 'file';
@@ -109,6 +110,18 @@ export async function routeFromImportForm(
   const file = chosenFile(form);
   if (file === undefined) {
     return { status: 'refused', refusal: { code: 'unreadable-file', message: CHOOSE_A_FILE } };
+  }
+
+  // Refused by its size alone, before it is read off the disk.
+  if (file.size > MAXIMUM_IMPORT_FILE_BYTES) {
+    return {
+      status: 'refused',
+      refusal: {
+        code: 'unreadable-file',
+        message: routeFileTooLargeText(file.name),
+        detail: fileTooLargeDetail(file.size, undefined),
+      },
+    };
   }
 
   // Bytes rather than text since #2741: a FIT course is binary, and the

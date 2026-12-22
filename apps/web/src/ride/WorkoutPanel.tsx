@@ -176,11 +176,12 @@ import {
   RIDE_WITH_REPLANS,
 } from '../workout/replan-text';
 import { hrefForWorkouts } from '../workouts/built-in';
-import { hrefForRidingBuiltIn, type OfferedWorkout } from '../workouts/built-in-ride';
+import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
 import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
+import { NOT_SAVED_HERE, type RideOffer } from '../workouts/saved-ride';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
@@ -213,6 +214,9 @@ export const WORKOUT_TRAINER_PROMISE =
 export const READY_TRAINER_PROMISE =
   'Your trainer will follow the workout’s power: Start takes control of it, starts recording and sets every target.';
 
+/** The mark on a saved workout sent here by *Ride it* on Workouts — #3667. ⚠️ Draft wording. */
+export const FROM_WORKOUTS = 'From Workouts: ';
+
 /** Said while a *Ride* press waits for the trainer to grant control — #3616. */
 export const ASKING_FOR_CONTROL = 'Asking the trainer for control…';
 
@@ -230,8 +234,12 @@ export interface WorkoutPanelProps {
    * same *Ride* that goes to the same `onStart` as a saved one's, so it is
    * started through the one start path and behind the same guards: no *Ride*
    * without control or without the rider's own threshold.
+   *
+   * #3667: or a saved workout sent the same way (`workouts/saved-ride.ts`),
+   * offered first and marked, and not listed a second time among the rest; or
+   * the answer that it is not saved on this device.
    */
-  readonly offered?: OfferedWorkout | undefined;
+  readonly offered?: RideOffer | undefined;
   /**
    * Start `record`, with what the rider chose for it in the chooser — #1244:
    * whether re-plans are on for this ride, `{}` wherever the switch was not
@@ -368,7 +376,7 @@ export const START = 'Start';
 
 /**
  * The workout the Ride screen is loaded with — Owner decision D4 (#3836): the
- * one the address offers (#2306: *Ride it* on Workouts, or *Before you start*'s
+ * one the address offers (#2306, #3667: *Ride it* on Workouts, or *Before you start*'s
  * link to a test), when it can be started from here — a trainer this app can
  * control, no workout already loaded, and a number to ride it against: the
  * rider's own threshold or (#3682) the test's starting point. `undefined`
@@ -382,7 +390,7 @@ export const START = 'Start';
 export function readyToRide(
   trainer: TrainerSnapshot,
   workout: RideWorkoutSnapshot | undefined,
-  offered: OfferedWorkout | undefined,
+  offered: RideOffer | undefined,
   thresholdPower: Watts | undefined,
 ): WorkoutRecord | undefined {
   if (!trainer.controllable || workout !== undefined || offered?.status !== 'offered') {
@@ -664,6 +672,9 @@ export function WorkoutPanel({
    */
   function offeredLine(): JSX.Element | null {
     if (offered === undefined) return null;
+    if (offered.status === 'missing') {
+      return <StatusMessage tone="warning">{NOT_SAVED_HERE}</StatusMessage>;
+    }
     if (offered.status === 'refused') {
       return (
         <StatusMessage tone="warning">
@@ -674,12 +685,13 @@ export function WorkoutPanel({
     const row = workoutRow(offered.record);
     return (
       <p data-oyl-offered-workout="">
-        From Workouts, not saved: {row.name} — {row.duration}, {row.shape}
+        {offered.saved === true ? FROM_WORKOUTS : 'From Workouts, not saved: '}
+        {row.name} — {row.duration}, {row.shape}
       </p>
     );
   }
 
-  /** With no trainer to control, the built-in sent here and what it needs. */
+  /** With no trainer to control, the workout sent here and what it needs. */
   function offeredAlone(): JSX.Element | null {
     if (offered === undefined) return null;
     return (
@@ -1035,9 +1047,13 @@ export function WorkoutPanel({
   }
 
   function chooser(): JSX.Element {
-    // #2306: the built-in sent from Workouts first, then the saved ones. One
-    // list, so one *Ride* and one `onStart` for both.
-    const ridable = offered?.status === 'offered' ? [offered.record, ...saved] : saved;
+    // #3667: a saved workout sent from Workouts is first and not listed twice.
+    const chosen =
+      offered?.status === 'offered' && offered.saved === true ? offered.record : undefined;
+    const others = saved.filter((record) => record.id !== chosen?.id);
+    // #2306: the one sent from Workouts first, then the saved ones. One list,
+    // so one *Ride* and one `onStart` for both.
+    const ridable = offered?.status === 'offered' ? [offered.record, ...others] : others;
     // #3682: a threshold test's starting point from the address. With one,
     // the offered test is ridden against it, and no re-plan is offered: a
     // starting point is an assumed threshold (ADR 0048 H1).
@@ -1075,6 +1091,7 @@ export function WorkoutPanel({
      */
     function workoutItem(record: WorkoutRecord, asCard = false): JSX.Element {
       const row = workoutRow(record);
+      const mark = record === chosen ? FROM_WORKOUTS : '';
       const test = thresholdTestOf(record.id);
       // #3682: the offered test, ridden from the address's starting point.
       const point =
@@ -1129,7 +1146,7 @@ export function WorkoutPanel({
         return (
           <ReadyCard
             key={record.id}
-            line={`${row.name} — ${row.duration}${isTest ? '' : `, ${row.shape}`}`}
+            line={`${mark}${row.name} — ${row.duration}${isTest ? '' : `, ${row.shape}`}`}
             startingPoint={
               point === undefined ? undefined : startingPointSentence(point.kind, point.watts)
             }
@@ -1168,6 +1185,7 @@ export function WorkoutPanel({
             the Android shell (`ride-chooser.browser.spec.ts` §"#3682"), and
             the protocol sentence says what the test asks (#3681).
           */}
+          {mark}
           {row.name} — {row.duration}
           {isTest ? '' : `, ${row.shape}`}{' '}
           {point !== undefined ? (
@@ -1348,7 +1366,7 @@ export function WorkoutPanel({
         ) : (
           <>
             {/* The list stands in for a refused address, so its words come first. */}
-            {offered?.status === 'refused' ? offeredLine() : null}
+            {offered?.status === 'offered' ? null : offeredLine()}
             {ready === undefined ? (
               <ul>{ridable.map((record) => workoutItem(record))}</ul>
             ) : (
@@ -1356,7 +1374,9 @@ export function WorkoutPanel({
               // as rows, each with its own secondary *Ride*, as before.
               <>
                 {workoutItem(ready, true)}
-                {saved.length === 0 ? null : <ul>{saved.map((record) => workoutItem(record))}</ul>}
+                {others.length === 0 ? null : (
+                  <ul>{others.map((record) => workoutItem(record))}</ul>
+                )}
               </>
             )}
             {/*

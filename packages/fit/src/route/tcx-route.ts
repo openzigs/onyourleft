@@ -40,6 +40,7 @@ import {
   UnitError,
 } from '@onyourleft/domain';
 
+import { faultList } from '../fault-list';
 import { ActivityXmlError } from '../xml/errors';
 import { parseXml } from '../xml/parse';
 import { finiteNumber, quantity } from '../xml/values';
@@ -144,7 +145,7 @@ function readCoordinate(
  * anywhere.
  */
 export function decodeTcxRoute(text: string, options?: RouteProfileOptions): DecodedRoute {
-  const faults: ActivityXmlError[] = [];
+  const faults = faultList<ActivityXmlError>();
   const points: RoutePoint[] = [];
   const coursePoints: RouteCoursePoint[] = [];
   const path: string[] = [];
@@ -301,5 +302,5 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
     );
   }
 
-  return { name, profile: routeProfile(points, options), coursePoints, faults };
+  return { name, profile: routeProfile(points, options), coursePoints, faults: [...faults] };
 }

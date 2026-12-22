@@ -748,6 +748,7 @@ import {
   MAPPED_KIT_NEAR_MAX,
   MAPPED_KIT_STRIDE_METRES,
   COURSE_DRESSING_TRIANGLES,
+  DELIVERY_OBSTACLE_INSTANCES_MAX,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
@@ -17810,6 +17811,9 @@ export const DELIVERY_REALISTIC_OBSTACLE_TRIANGLES = 1_637;
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no matrix. */
 const DELIVERY_MATRIX = new Matrix4();
 
+/** Reused by {@link DeliveryBelt.update}: a moving car tipped up its road (#4554). */
+const DELIVERY_TIP = new Matrix4();
+
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no colour. */
 const DELIVERY_PAINT_COLOUR = new Color();
 
@@ -17838,6 +17842,9 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Not frustum-culled**: three works an instanced mesh's bounding sphere
  * out once and keeps it, and these move every frame. Three calls are all a
  * cull could save.
+ *
+ * #4554: a round's moving cars (`port.ts` §`SceneFrame.movingCars`) are more
+ * instances of the obstacles' mesh, so they add no call ({@link DeliveryBelt.update}).
  *
  * Instances are rewritten every frame that carries a round, a matrix each:
  * at most {@link DELIVERY_PIECE_CAPACITY} of each, 16 floats an instance.
@@ -18018,13 +18025,15 @@ export class DeliveryBelt {
    * {@link MARKER_TRUE_SIZE_WITHIN_METRES} is drawn larger
    * ({@link markerScaleAt}). Without one, every marker is its true size.
    * `rain` is whether the frame is in rain: its round's, or since PR #3409
-   * an ordinary ride's look, which has no round and still rains.
+   * an ordinary ride's look, which has no round and still rains. `moving` is
+   * the round's traffic (#4554), drawn only on a frame that carries a round.
    */
   update(
     view: DeliveryInView | undefined,
     eye?: { readonly x: number; readonly y?: number; readonly z: number },
     seconds = 0,
     rain = view?.weather?.rain === true,
+    moving: readonly MovingCar[] = NO_MOVING_CARS,
   ): void {
     // #2366: rain round the eye, falling with the ride's clock, unless the
     // rider asked for reduced motion; no frame that is not in rain draws it.
@@ -18049,6 +18058,7 @@ export class DeliveryBelt {
     const obstacles = view?.obstacles ?? NO_DELIVERY_OBSTACLES;
     this.#place(this.#meshes.obstacles, obstacles);
     const count = this.#meshes.obstacles.count;
+    const driving = this.#drive(count, view === undefined ? NO_MOVING_CARS : moving);
     const packed = this.#obstacles.array as Float32Array;
     for (let at = 0; at < count; at += 1) {
       const piece = obstacles[at] as DeliveryObstaclePiece;
@@ -18084,13 +18094,56 @@ export class DeliveryBelt {
         lamps[at * 3 + 2] = body;
       }
     }
-    if (count > 0) {
+    if (count + driving > 0) {
       this.#obstacles.needsUpdate = true;
       if (this.#car !== undefined) {
         this.#poses.needsUpdate = true;
         this.#lamps.needsUpdate = true;
       }
     }
+  }
+
+  /**
+   * A round's moving cars into the obstacles' instances from `from` on, and
+   * how many — #4554, ADR 0114 D-4: no call of their own, and no more than
+   * {@link DELIVERY_OBSTACLE_INSTANCES_MAX} with the obstacles. Each is a
+   * parked car's shape in its own body and paint, tipped up its road, its
+   * wheels rolled and steered as the car pulling out's are
+   * ({@link deliveryCarPose}) and no indicator lit: only a hazard shows
+   * lights (D-1.2). None where the realistic cars are not loaded.
+   */
+  #drive(from: number, moving: readonly MovingCar[]): number {
+    const car = this.#car;
+    if (car === undefined) return 0;
+    const count = Math.min(moving.length, Math.max(0, DELIVERY_OBSTACLE_INSTANCES_MAX - from));
+    if (count === 0) return 0;
+    const mesh = this.#meshes.obstacles;
+    const packed = this.#obstacles.array as Float32Array;
+    const poses = this.#poses.array as Float32Array;
+    const lamps = this.#lamps.array as Float32Array;
+    for (let each = 0; each < count; each += 1) {
+      const at = from + each;
+      const driven = moving[each] as MovingCar;
+      const body = parkedCarBody(driven, car.bodies.length);
+      const { wheelbase, wheelRadius } = car.bodies[body] as DeliveryCarBody;
+      const pose = deliveryCarPose(movingCarMotion(driven, wheelbase), { wheelbase, wheelRadius });
+      DELIVERY_MATRIX.makeRotationY(driven.heading).multiply(
+        DELIVERY_TIP.makeRotationX(-driven.pitch),
+      );
+      DELIVERY_MATRIX.setPosition(driven.x, driven.y, driven.z);
+      mesh.setMatrixAt(at, DELIVERY_MATRIX);
+      const paint = parkedCarPaintOf(driven, PARKED_CAR_PAINTS.length);
+      this.#paintOf[at] = paint;
+      DELIVERY_PAINT_COLOUR.set(PARKED_CAR_PAINTS[paint] as number);
+      DELIVERY_PAINT_COLOUR.toArray(packed, at * 4);
+      packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf('parked-car');
+      poses.set([pose.roll, pose.steer, pose.pitch, pose.lean], at * 4);
+      lamps.set([pose.left, pose.right, body], at * 3);
+    }
+    mesh.count = from + count;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = this.#shown;
+    return count;
   }
 
   /** `pieces` into `mesh`'s instances, scaled by their distance from `eye` when one is given (#2453). */
@@ -21053,6 +21106,20 @@ const POSE_PART: Readonly<Record<DeliveryCarRole, number>> = {
   'indicator-right': 1,
 };
 
+/**
+ * How a moving car's wheels and body move, as {@link deliveryCarPose} takes
+ * it — #3283, and a round's since #4554: rolled by how far it has driven, its
+ * front wheels steered into its road's bend. No indicator, in either belt.
+ */
+function movingCarMotion(car: MovingCar, wheelbase: number): DeliveryCarMotion {
+  return {
+    travelledMetres: car.travelled,
+    speedMetresPerSecond: car.speed,
+    steerRadians: Math.atan(wheelbase * car.curvature),
+    braking: 0,
+  };
+}
+
 /** `body` of `car` with its wheels, each corner's part and pivot beside it. */
 function movingCarShapeOf(car: DeliveryCarGeometry, body: number): MovingCarShape {
   const shape = parkedCarShapeOf(car, body, 'near');
@@ -21320,15 +21387,7 @@ export class ParkedCarBelt {
       const body = this.#bodies[parkedCarBody(car, this.#bodies.length)] as DeliveryCarBody;
       // The Delivery car's pose: its wheels rolled by how far it has driven,
       // its front ones steered into its road's bend.
-      const pose = deliveryCarPose(
-        {
-          travelledMetres: car.travelled,
-          speedMetresPerSecond: car.speed,
-          steerRadians: Math.atan(body.wheelbase * car.curvature),
-          braking: 0,
-        },
-        body,
-      );
+      const pose = deliveryCarPose(movingCarMotion(car, body.wheelbase), body);
       this.#place(car);
       for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
         const to = (at + corner) * 3;
@@ -33056,13 +33115,11 @@ class ThreeGameView implements GameView {
     // ground is painted on every rung.
     this.#updateParkDressing(this.#quality.scenery.parkDressing ? park : undefined);
     // #3278: the parked cars in reach, the realistic world's alone.
+    const cars = this.#drawing === 'realistic' && this.#quality.scenery.parkedCars;
+    // #4554: a Delivery round's moving cars are the Delivery belt's.
     this.#updateParkedCars(
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.parkedCars
-        : undefined,
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.movingCars
-        : undefined,
+      cars ? frame.parkedCars : undefined,
+      cars && frame.delivery === undefined ? frame.movingCars : undefined,
     );
     // #3286: and the life in the fields, its bales by the season the view was
     // told, on a rung that draws it (#3282).
@@ -33224,7 +33281,12 @@ class ThreeGameView implements GameView {
     this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);
     // #1814: and a Delivery round's pieces, on a frame that carries one;
     // #2453: its far markers enlarged by their distance from the eye.
-    this.#updateDelivery(frame.delivery, rig.eye, frame.water.seconds);
+    this.#updateDelivery(
+      frame.delivery,
+      rig.eye,
+      frame.water.seconds,
+      cars ? frame.movingCars : undefined,
+    );
     // #1902: and a lap race's pieces and its racers' hit effects, likewise.
     this.#updateLapRace(frame.lapRace, frame.markers);
     this.#updateMarkers(
@@ -33348,6 +33410,7 @@ class ThreeGameView implements GameView {
     view: DeliveryInView | undefined,
     eye: { readonly x: number; readonly y: number; readonly z: number },
     seconds: number,
+    moving: readonly MovingCar[] | undefined,
   ): void {
     // PR #3409: an ordinary ride's rain falls too, drawn by the belt's one
     // rain call, so the belt is built for a frame in rain with no round.
@@ -33362,7 +33425,7 @@ class ThreeGameView implements GameView {
       this.#delivery.addTo(this.#scene);
     }
     this.#delivery?.setRainShare(this.#weatherShading.share);
-    this.#delivery?.update(view, eye, seconds, raining);
+    this.#delivery?.update(view, eye, seconds, raining, moving);
     // #2366: a level at dusk is drawn dimmer, in the realistic world's exposure: no call.
     // #3281: and an ordinary ride's dusk alike (this frame's weather, the round's first).
     // PR #3409: and its rain and overcast, a little dimmer, as under cloud.

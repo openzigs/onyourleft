@@ -500,3 +500,33 @@ are.
   warning of D-10.2 and D-10.4, those numbers are tuned; that is a change of constants, not of this
   decision. Making it scenery again, or scoring something other than a contact, needs a superseding
   ADR.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-22** — **D-2's list of why a car is missing from a round is four short of the code.**
+  Building phase 1 ([#4553](https://github.com/openzigs/onyourleft/issues/4553)) and its review
+  found cases that D-1.3 and D-2 promise against and no rule of D-2 names. Each only **drops** a car
+  the model would place, so D-2.6 holds, and each is a function of the route and of what the round
+  placed at its start, so D-3 holds. `apps/web/src/game/delivery/traffic.ts` has them:
+  1. **The ease itself is clear of obstacles.** D-1.3 says the rules of D-2 keep every hazard out of
+     the eased rider's way. D-2.2 does not quite: a car can meet the rider just past an obstacle and
+     have them still eased while beside it. Such a car is dropped.
+  2. **The gap to a car is measured in plan.** On a tight bend a car's straight box reaches further
+     than its lane does, and near the turn of an out-and-back a car of the way back is on the rider's
+     own half. A car that would come within `MOVING_CAR_CLEAR_METRES` of the rider's drawn middle in
+     any lane is dropped, wherever along the route it is.
+  3. **The route's own ends.** On a route that is not a loop, a car that comes onto the route, or
+     leaves it, while the rider is eased for it is dropped, so that they do not move for a car that
+     is not there.
+  4. **A house that must not get a parcel** (`ride-round.ts` §`DeliveryRide.noDeliveryTargets`,
+     [#2365](https://github.com/openzigs/onyourleft/issues/2365)) has D-2.3's clear stretch as every
+     house on the round's list has it, for oncoming and crossing cars alike. Its sign says not to
+     throw, and a car between the eye and the sign would hide it.
+
+  Accepted by the coordinator on 2026-12-22, under the owner's delegation of that date for ordinary
+  ADRs. The oncoming cars that survive on each road, measured with all four, are in pull request
+  [#4633](https://github.com/openzigs/onyourleft/pull/4633).

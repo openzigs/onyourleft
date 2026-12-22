@@ -67,13 +67,35 @@ function isOverlongOrInvalid(codePoint: number, continuations: number): boolean 
   return false;
 }
 
+/** U+FFFD as the one UTF-16 code unit it is. */
+const REPLACEMENT_UNIT = 0xfffd;
+
+/**
+ * How many UTF-16 code units are made into a string in one call. A FIT string
+ * field is at most 255 bytes, so every field is one call; a longer range is
+ * made in pieces of this many and joined once.
+ */
+const UNITS_PER_PIECE = 8192;
+
+/** The string a run of UTF-16 code units spells. */
+function stringOfUnits(units: readonly number[]): string {
+  if (units.length <= UNITS_PER_PIECE) return String.fromCharCode(...units);
+  const pieces: string[] = [];
+  for (let at = 0; at < units.length; at += UNITS_PER_PIECE) {
+    pieces.push(String.fromCharCode(...units.slice(at, at + UNITS_PER_PIECE)));
+  }
+  return pieces.join('');
+}
+
 /**
  * Decode `bytes[start, end)` as UTF-8, replacing malformed sequences.
  *
- * A range rather than a subarray, for the reason `crc.ts` gives.
+ * A range rather than a subarray, for the reason `crc.ts` gives. The code
+ * units are gathered first and the string is made from them at the end, in
+ * one piece for anything a FIT field can hold.
  */
 export function decodeUtf8(bytes: Uint8Array, start = 0, end = bytes.length): string {
-  let text = '';
+  const units: number[] = [];
   let index = start;
 
   while (index < end) {
@@ -81,7 +103,7 @@ export function decodeUtf8(bytes: Uint8Array, start = 0, end = bytes.length): st
     const continuations = continuationCount(lead);
 
     if (continuations < 0) {
-      text += REPLACEMENT_CHARACTER;
+      units.push(REPLACEMENT_UNIT);
       index += 1;
       continue;
     }
@@ -89,8 +111,8 @@ export function decodeUtf8(bytes: Uint8Array, start = 0, end = bytes.length): st
     if (index + continuations >= end) {
       // The sequence is cut off by the end of the field. One replacement for
       // the whole truncated remainder, and stop.
-      text += REPLACEMENT_CHARACTER;
-      return text;
+      units.push(REPLACEMENT_UNIT);
+      break;
     }
 
     let codePoint = initialBits(lead, continuations);
@@ -100,7 +122,7 @@ export function decodeUtf8(bytes: Uint8Array, start = 0, end = bytes.length): st
       if ((next & 0xc0) !== 0x80) {
         // Resume at the offending byte rather than consuming it: it may itself
         // be a valid lead, and swallowing it would lose a whole character.
-        text += REPLACEMENT_CHARACTER;
+        units.push(REPLACEMENT_UNIT);
         index += offset;
         malformed = true;
         break;
@@ -110,16 +132,22 @@ export function decodeUtf8(bytes: Uint8Array, start = 0, end = bytes.length): st
     if (malformed) continue;
 
     if (isOverlongOrInvalid(codePoint, continuations)) {
-      text += REPLACEMENT_CHARACTER;
+      units.push(REPLACEMENT_UNIT);
       index += continuations + 1;
       continue;
     }
 
-    text += String.fromCodePoint(codePoint);
+    if (codePoint > 0xffff) {
+      // Above the BMP: the two surrogates that spell it in UTF-16.
+      const above = codePoint - 0x10000;
+      units.push(SURROGATE_FIRST + (above >> 10), 0xdc00 + (above & 0x3ff));
+    } else {
+      units.push(codePoint);
+    }
     index += continuations + 1;
   }
 
-  return text;
+  return stringOfUnits(units);
 }
 
 /**

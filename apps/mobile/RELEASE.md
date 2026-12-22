@@ -869,7 +869,7 @@ not print it.
 1. **The version.** Every `MARKETING_VERSION` in `ios/App/App.xcodeproj/project.pbxproj`, `version`
    in `apps/mobile/package.json` and, on a tag, the tag must name one number, or the run stops
    before anything is installed. The project said `1.0` until #1778 set it to the package's `0.9.0`;
-   `src/ios/release-pipeline.test.ts` holds the two together on every pull request.
+   `src/ios/release-pipeline.test.ts` holds the two together in the merge queue.
 2. **Xcode** is selected by `DEVELOPER_DIR`, the same one as `rules.yml`'s `ios` shard, and checked
    against Apple's upload floor before the build.
 3. **The archive is built unsigned** (`CODE_SIGNING_ALLOWED=NO`). Automatic signing at archive time
@@ -968,11 +968,11 @@ an issue or in a pull request.
 
 | Piece | State |
 | --- | --- |
-| The workflow's shape and its scripts | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the trigger, the runner, the pins, the permissions, no secret printed, the key's removal, nothing published; the version, key, export, removal and web-build steps executed against stub tools |
+| The workflow's shape and its scripts | **Tested in the merge queue, on every change** by `src/ios/release-pipeline.test.ts`: the trigger, the runner, the pins, the permissions, no secret printed, the key's removal, nothing published; the version, key, export, removal and web-build steps executed against stub tools |
 | The read-back's decisions | **Tested** in `tools/ios-ci.test.mjs`; the `codesign` read itself was run on a Mac against an ad hoc signed app carrying a HealthKit entitlement, which it refused |
 | A signed `.ipa` from CI | **Done**: run 2, [46481676770](https://github.com/openzigs/onyourleft/actions/runs/46481676770) (2026-11-30), signed by Apple Distribution and passed the read-back. It was built before #1779, so its build number is `1` |
 | The allow-list against a real distribution signature | **Done** by the same run: it printed `application-identifier`, `beta-reports-active`, `com.apple.developer.team-identifier` and `get-task-allow`, all in the list |
-| The build number's derivation | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
+| The build number's derivation | **Tested in the merge queue, on every change** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
 | The derived build number in a signed app | ⚠️ **Not yet.** The first run after #1779 merges; its read-back fails unless the signed app carries it |
 | The upload to App Store Connect | ⚠️ **Not yet.** Tested against a stub `xcrun`, which checks that the key is where `altool` looks; the first run after #1779 merges is the first real upload |
 | A CI build installed from TestFlight | ⚠️ **Not yet.** On the test iPad, then external testers after Beta App Review: "The order #1779 asks for" above |

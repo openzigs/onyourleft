@@ -80,7 +80,10 @@
 # document held the later statement about a CVE (`affected` after an earlier
 # `not_affected`), the scan believes the earlier one. Leaving one out takes
 # push access to the GHCR package, and the mirror's lists_match finds on its
-# next run that GHCR's list is not dhi.io's, and copies it again.
+# next run that GHCR's list is not dhi.io's, and copies it again. That run is
+# the next push to `main` that touches the mirror's paths, one started by hand,
+# or the weekly one (#4272), whichever is first: so the scan can believe such
+# a list for about a week, and for longer if the weekly run fails.
 #
 # `--insecure-ignore-tlog=true`: DHI does not always record its signatures in
 # the public transparency log (docs.docker.com/dhi/how-to/verify/), so the

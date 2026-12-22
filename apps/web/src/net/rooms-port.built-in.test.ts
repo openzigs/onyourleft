@@ -14,7 +14,6 @@ import { describe, expect, it } from 'vitest';
 import type { RouteProfile } from '@onyourleft/domain';
 import { circuitRouteId, presetRouteId } from '@onyourleft/store';
 
-import { testTrimKey } from '../detail/trim-key-testing';
 import { loadBuiltInCourse, type BuiltInCourseSources } from '../rooms/built-in-course';
 import { parsePresetFile } from '../game/presets/preset-file';
 import { fixtureClimbFile, fixtureLoopFile } from '../game/presets/fixture-testing';
@@ -67,7 +66,6 @@ function device(instance: ScriptedInstance, bundle: BuiltInCourseSources = BUNDL
       // A zone over the whole of every fixture: a rider's own route here would be refused.
       return Promise.resolve([zoneNorth(0, 50_000)]);
     },
-    trimKey: testTrimKey,
     builtInCourse: (id) => {
       read.courses.push(id);
       return loadBuiltInCourse(id, bundle);

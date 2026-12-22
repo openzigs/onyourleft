@@ -466,7 +466,35 @@ printf 'FROM ghcr.io/openzigs/node:26.13.0-bookworm-slim@%s\n' "${D1}" > "${tmp}
 out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" bash "${tmp}/repo/scripts/mirror-dhi-image.sh" --list 2>/dev/null)"
 if [ -z "${out}" ]; then ok '--list with nothing to mirror prints nothing'; else bad '--list with nothing to mirror prints nothing'; fi
 
-# --- From the files (every push to main) -------------------------------------------
+# --- The workflow's weekly run (#4272) ----------------------------------------------
+
+# A GHCR list that lost an attestation still verifies, and only a mirror run
+# finds it; the header of verify-dhi-image.sh says one comes every week. So
+# the committed workflow must have that schedule, on a standard runner, and no
+# job of it may be limited to another event.
+WORKFLOW="${SCRIPT_DIR}/../.github/workflows/mirror-base-image.yml"
+out="$(awk '/^on:/ { on = 1; next } /^[^[:space:]#]/ { on = 0; schedule = 0 }
+  on && /^  [^[:space:]#]/ { schedule = ($0 ~ /^  schedule:[[:space:]]*$/); next }
+  schedule && /^    - cron:/' "${WORKFLOW}")"
+if grep -qE "^    - cron: '[0-9]{1,2} [0-9]{1,2} \* \* [0-6]'\$" <<< "${out}"; then
+  ok 'the mirror workflow runs every week'
+else
+  bad 'the mirror workflow runs every week'
+fi
+out="$(grep -E '^[[:space:]]+runs-on:' "${WORKFLOW}")"
+if [ -n "${out}" ] && ! grep -qvE '^    runs-on: ubuntu-latest$' <<< "${out}"; then
+  ok 'on standard runners only'
+else
+  bad 'on standard runners only'
+fi
+out="$(grep -vE '^[[:space:]]*#' "${WORKFLOW}" | grep -F 'github.event_name' | sed "s/github\.event_name != 'pull_request'//g")"
+if [ -n "${out}" ] && ! grep -qF 'github.event_name' <<< "${out}"; then
+  ok 'and no job refuses any event but a pull request'
+else
+  bad 'and no job refuses any event but a pull request'
+fi
+
+# --- From the files (a push to main, and every week) ---------------------------------
 
 new_fixture
 run_mirror

@@ -13,7 +13,6 @@ import {
 import { NO_CARD_DEVICE } from '../instance/testing';
 import { routeDigest } from '../rooms/share';
 import { createRoomsPort } from './rooms-port';
-import { testTrimKey } from '../detail/trim-key-testing';
 
 function port(
   instance: ScriptedInstance,
@@ -24,7 +23,6 @@ function port(
     ...NO_CARD_DEVICE,
     storage,
     zones: () => Promise.resolve(zones),
-    trimKey: testTrimKey,
     builtInCourse: () => Promise.resolve(undefined),
     send: instance.send,
   });
@@ -79,6 +77,29 @@ describe('making a room — #784', () => {
     });
     expect(answer).toEqual({ kind: 'refused', reason: 'start-in-a-zone' });
     expect(instance.seen).toEqual([]);
+  });
+
+  it('refuses a route that starts between a zone’s radius and its widest edge, before any request', async () => {
+    // 330 m from the centre of a 300 m zone, whose edge is drawn at up to 337.5 m.
+    const instance = new ScriptedInstance();
+    const answer = await port(instance, [zoneNorth(-330)]).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(answer).toEqual({ kind: 'refused', reason: 'start-in-a-zone' });
+    expect(instance.seen).toEqual([]);
+    // Past that edge the same route is sent.
+    const clear = new ScriptedInstance();
+    const made = await port(clear, [zoneNorth(-345)]).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(made.kind).toBe('created');
+    expect(clear.seen).toHaveLength(1);
   });
 
   it('refuses a route through a zone, and one ending in one, before any request', async () => {
@@ -142,7 +163,6 @@ describe('making a room — #784', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
@@ -300,7 +320,6 @@ describe('blocking a rider from a race’s result — #1516', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
@@ -325,7 +344,6 @@ describe('the notice page the references link to — #1381', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
       send: new ScriptedInstance().send,
     });

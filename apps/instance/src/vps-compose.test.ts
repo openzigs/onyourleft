@@ -9,7 +9,7 @@
  * issuer, sends HSTS without includeSubDomains, speaks no HTTP/3, keeps its
  * admin API off the network and answers 404 for the internal paths. Modelled
  * on `home-compose.test.ts`. `deploy/vps/smoke.sh` proves the same lines
- * through real requests; this file is what fails on a pull request.
+ * through real requests; this file is what fails before a merge.
  */
 
 import { readFileSync } from 'node:fs';

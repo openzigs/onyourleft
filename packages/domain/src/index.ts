@@ -630,10 +630,13 @@ export {
   GRADIENT_WINDOW_METRES,
   headingOnRoute,
   LOOP_CLOSURE_METRES,
+  MAXIMUM_PROFILE_SAMPLES,
+  MAXIMUM_ROUTE_METRES,
   positionAt,
   PROFILE_RESOLUTION_METRES,
   recordedAscent,
   RecordedAscentFold,
+  routeLengthMetres,
   routeProfile,
 } from './route/profile';
 

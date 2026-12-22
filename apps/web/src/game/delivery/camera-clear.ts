@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Where the chase camera's eye stands across the road beside a parked car —
- * #2396, the owner's comment of 2026-11-09 on #2378's round-5 screenshots:
- * "the camera must not clip into an obstacle".
+ * Where the chase camera's eye stands across the road beside a parked car, and
+ * since #4554 beside a moving one — #2396, the owner's comment of 2026-11-09
+ * on #2378's round-5 screenshots: "the camera must not clip into an obstacle".
  *
  * The chase camera stands {@link CAMERA_BEHIND_RIDER_METRES} behind the rider
  * and follows them across the road (`scene.ts` §`cameraPose`, #499). A rider
@@ -23,17 +23,31 @@
  * rider stays in the frame, a little to one side, for the moment it takes the
  * eye to pass the car.
  *
+ * ## And beside a moving car — #4554, ADR 0114 D-2.5
+ *
+ * A round's oncoming cars pass the eye in the other half of the road. The eye
+ * is held the same {@link CAMERA_CAR_CLEARANCE_METRES} inside the road side of
+ * each while it is alongside, whatever lateral it is asked for. The rider is
+ * already drawn in the middle until a car's back has passed the eye
+ * (`traffic.ts` §`clearOfTraffic`), so on a straight road this moves the eye
+ * by centimetres; it is what holds should the rider's own lateral not.
+ *
  * ## A drawing, and nothing else
  *
  * The eye's place decides nothing: no crash, no score, no grade. This module
- * imports only `obstacles.ts`' types and footprints, and
- * `delivery-cannot-reach-trainer.test.ts` holds that for the whole folder
- * (ADR 0059 D-2). The camera's distance behind is written here, not imported,
- * and the test pins it to `camera.ts`, for `obstacles.ts`' reason: that module
- * imports `bicycle.ts`, and this one may reach nothing it does not need.
+ * imports only `obstacles.ts`' types and footprints and the cars' lane and
+ * box, and `delivery-cannot-reach-trainer.test.ts` holds that for the whole
+ * folder (ADR 0059 D-2). The camera's distance behind is written here, not
+ * imported, and the test pins it to `camera.ts`, for `obstacles.ts`' reason:
+ * that module imports `bicycle.ts`, and this one may reach nothing it does not
+ * need.
  *
  * Nothing here formats a position into a string (CLAUDE.md §6, ADR 0004 D).
  */
+
+import { MOVING_CAR_LANE_METRES, type OncomingInReach } from '../moving-cars';
+import { PARKED_CAR_BOX } from '../parked-cars';
+import { ROAD_SIDE } from '../racing-line';
 
 import {
   footprintCorners,
@@ -83,12 +97,16 @@ function smoothStep(from: number, to: number, at: number): number {
  * (`obstacles.ts` §`obstacleFootprint`): the eye is held off the turned car's
  * own reach along and across the road. Given no `state` it is not met, as it
  * is drawn nowhere until it is set going.
+ *
+ * `traffic` is the round's oncoming cars in reach at `riderAlong` (#4554,
+ * `traffic.ts` §`DeliveryTraffic.oncomingAt`).
  */
 export function eyeLateralBesideParkedCars(
   obstacles: readonly Obstacle[],
   riderAlong: number,
   riderLateral: number,
   state?: ObstacleState,
+  traffic: readonly OncomingInReach[] = [],
 ): number {
   const eyeAlong = riderAlong - CAMERA_BEHIND_RIDER_METRES;
   let lateral = riderLateral;
@@ -108,11 +126,7 @@ export function eyeLateralBesideParkedCars(
     const corners = footprintCorners(footprint);
     const alongs = corners.map(([along]) => along);
     const acrosses = corners.map(([, across]) => across);
-    const back = Math.min(...alongs) - CAMERA_NEAR_PLANE_METRES;
-    const front = Math.max(...alongs);
-    const beside =
-      smoothStep(back - CAMERA_CAR_EASE_METRES, back, eyeAlong) *
-      (1 - smoothStep(front, front + CAMERA_CAR_EASE_METRES, eyeAlong));
+    const beside = besideCar(Math.min(...alongs), Math.max(...alongs), eyeAlong, 1);
     if (beside === 0) continue;
     // The car's road side, and the eye's limit that far inside it.
     const onTheRight = footprint.across > 0;
@@ -122,5 +136,25 @@ export function eyeLateralBesideParkedCars(
     const over = onTheRight ? Math.max(0, lateral - limit) : Math.min(0, lateral - limit);
     lateral -= beside * over;
   }
+  // #4554: each oncoming car's road side, and the eye's limit inside it.
+  const limit =
+    ROAD_SIDE * (PARKED_CAR_BOX.halfWidth - MOVING_CAR_LANE_METRES + CAMERA_CAR_CLEARANCE_METRES);
+  for (const { along, car } of traffic) {
+    const { halfLength } = PARKED_CAR_BOX;
+    const beside = besideCar(along - halfLength, along + halfLength, eyeAlong, 1 + car.pace);
+    lateral += beside * ROAD_SIDE * Math.max(0, ROAD_SIDE * (limit - lateral));
+  }
   return lateral;
+}
+
+/**
+ * How far the eye at `eyeAlong` is moved aside for a car from `back` to
+ * `front`, nought to one: wholly while it is alongside, or the near plane is.
+ * `closing` is how far the two pass each other for each metre the eye travels,
+ * so the ease is {@link CAMERA_CAR_EASE_METRES} of the eye's travel for either.
+ */
+function besideCar(back: number, front: number, eyeAlong: number, closing: number): number {
+  const ease = CAMERA_CAR_EASE_METRES * closing;
+  const near = back - CAMERA_NEAR_PLANE_METRES;
+  return smoothStep(near - ease, near, eyeAlong) * (1 - smoothStep(front, front + ease, eyeAlong));
 }

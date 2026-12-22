@@ -42,6 +42,7 @@ import {
   watts,
 } from '@onyourleft/domain';
 
+import { faultList } from '../fault-list';
 import { ActivityXmlError } from './errors';
 import { extensionChannelOf, TCX_ACTIVITY_EXTENSION_V2 } from './extensions';
 import { formatIsoInstant, parseIsoInstant } from './iso-time';
@@ -55,6 +56,7 @@ import type {
   TrackLap,
   TrackPoint,
 } from './track';
+import { lapList } from './track';
 import { finiteNumber, quantity } from './values';
 import { decimal, degrees, integer, XmlWriter } from './write';
 
@@ -203,8 +205,8 @@ function positionOf(
  * `<TrainingCenterDatabase>`.
  */
 export function decodeTcx(text: string): TrackDecodeResult {
-  const faults: ActivityXmlError[] = [];
-  const laps: TrackLap[] = [];
+  const faults = faultList<ActivityXmlError>();
+  const listed = lapList(faults);
 
   // A plain stack, popped in place. `path.slice(0, -1)` would allocate a new
   // array on every end tag — about six per track point, so ninety thousand
@@ -306,20 +308,23 @@ export function decodeTcx(text: string): TrackDecodeResult {
         }
         if (readLapChild(lap, local, value, path, faults)) return;
         if (local === 'Lap') {
-          laps.push({
-            startTime: lap.startTime ?? lap.points[0]?.timestamp,
-            totalElapsedTime: lap.totalElapsedTime,
-            totalDistance: lap.totalDistance,
-            points: lap.points,
-            averageHeartRate: lap.averageHeartRate,
-            maxHeartRate: lap.maxHeartRate,
-            averageCadence: lap.averageCadence,
-            averagePower: lap.averagePower,
-            maxPower: lap.maxPower,
-            calories: lap.calories,
-            intensity: lap.intensity,
-            triggerMethod: lap.triggerMethod,
-          });
+          listed.add(
+            {
+              startTime: lap.startTime ?? lap.points[0]?.timestamp,
+              totalElapsedTime: lap.totalElapsedTime,
+              totalDistance: lap.totalDistance,
+              points: lap.points,
+              averageHeartRate: lap.averageHeartRate,
+              maxHeartRate: lap.maxHeartRate,
+              averageCadence: lap.averageCadence,
+              averagePower: lap.averagePower,
+              maxPower: lap.maxPower,
+              calories: lap.calories,
+              intensity: lap.intensity,
+              triggerMethod: lap.triggerMethod,
+            },
+            lap.characterOffset,
+          );
           lap = undefined;
           return;
         }
@@ -335,6 +340,7 @@ export function decodeTcx(text: string): TrackDecodeResult {
     },
   });
 
+  const laps = listed.laps;
   return {
     activity: {
       startTime: startTime ?? laps[0]?.points[0]?.timestamp,
@@ -344,7 +350,7 @@ export function decodeTcx(text: string): TrackDecodeResult {
       creator: creator === '' ? undefined : creator,
       laps,
     },
-    faults,
+    faults: [...faults],
   };
 }
 
