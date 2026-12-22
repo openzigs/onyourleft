@@ -24,6 +24,13 @@
  * missing a stretch is a different route, and a group ride shares the whole
  * road. There is no trim here to get wrong: the refusal is the rule.
  *
+ * **The refusal is decided at the widest radius a zone can be drawn at**, as
+ * a ghost's is (`detail/race-consent.ts` §`widestTrimRadius`): one radius per
+ * zone for every route, never smaller than the zone the rider set, so the
+ * same route gets the same answer on every device and under every trim key.
+ * And it is decided along the road, not only at its points: a zone that sits
+ * between two of them is passed through all the same (§`trimTouchesRoute`).
+ *
  * The name the rider gave the route is not sent either: the room is "the
  * room's route" to everybody in it.
  *
@@ -50,7 +57,7 @@ import type { RouteProfile } from '@onyourleft/domain';
 import { decodeGpxRoute, encodeGpxRoute } from '@onyourleft/fit';
 import type { PrivacyZoneRecord } from '@onyourleft/store';
 
-import { sharedTrack } from '../detail/privacy';
+import { trimTouchesRoute, withinWidestTrim } from '../detail/race-consent';
 import { ROUTE_SHARE_FAULT_TEXT } from '../routes/share';
 
 /**
@@ -137,31 +144,23 @@ function profileOf(gpx: string, loop: boolean): RouteProfile | undefined {
 /**
  * The route a room is made with — or why not, having built nothing.
  *
- * @param zones the creator's privacy zones: a route inside any of them is refused.
- * @param trimKey this device's trim key (#4449), which each zone's edge is
- *   drawn under; needed only when there is a zone.
+ * @param zones the creator's privacy zones: a route that comes within the
+ *   widest trim of any of them, at a point or between two, is refused.
  */
-export async function sharedRoomRoute(
+export function sharedRoomRoute(
   route: RoomRouteSource,
   zones: readonly PrivacyZoneRecord[],
-  trimKey?: CryptoKey,
-): Promise<SharedRoomRouteAnswer> {
+): SharedRoomRouteAnswer {
   const positions = route.profile.positions;
-  const track = await sharedTrack({
-    activityId: route.id,
-    latitude: positions.map((point) => point.latitude),
-    longitude: positions.map((point) => point.longitude),
-    zones,
-    ...(trimKey === undefined ? {} : { trimKey }),
-  });
-  const first = track.segments[0]?.points[0];
-  const last = track.segments.at(-1)?.points.at(-1);
-  if (first === undefined || first.index !== 0)
+  const first = positions[0];
+  const last = positions.at(-1);
+  if (first === undefined || withinWidestTrim(first, zones)) {
     return { kind: 'refused', reason: 'start-in-a-zone' };
-  if (last === undefined || last.index !== positions.length - 1) {
+  }
+  if (last === undefined || withinWidestTrim(last, zones)) {
     return { kind: 'refused', reason: 'end-in-a-zone' };
   }
-  if (track.trimmedPoints > 0 || track.segments.length !== 1) {
+  if (trimTouchesRoute(positions, zones)) {
     return { kind: 'refused', reason: 'through-a-zone' };
   }
   const gpx = encodeGpxRoute({ name: undefined, profile: route.profile }).text;

@@ -72,6 +72,8 @@ export function rideFrame(input: {
   readonly nearbyStreetsOff?: boolean;
   /** #2972's lever, `levers=-footways`: the mapped footways, cycleways, park paths, steps and zebras undrawn. */
   readonly footwaysOff?: boolean;
+  /** #4631's lever, `levers=-walked-ground`: every tree and shrub where its placer stood it, on a footway if that is where. */
+  readonly walkedGroundOff?: boolean;
   /**
    * #1972's `race=worst`: a lap race's bots and the rider's own hit effect,
    * as `scene.ts` §`SceneInput.raceBots` and §`SceneInput.riderHit` take
@@ -133,6 +135,7 @@ export function rideFrame(input: {
     dressingOff: input.dressingOff,
     nearbyStreetsOff: input.nearbyStreetsOff,
     footwaysOff: input.footwaysOff,
+    walkedGroundOff: input.walkedGroundOff,
     ...(input.town === undefined
       ? {}
       : {

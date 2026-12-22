@@ -27,7 +27,7 @@ import {
   MAXIMUM_ROUTE_NAME_LENGTH,
   routeFromGpx,
 } from './save';
-import { testTrimKey } from '../detail/trim-key-testing';
+import { keysEitherSide, testTrimKey } from '../detail/trim-key-testing';
 
 /** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
 const KEY = await testTrimKey();
@@ -279,6 +279,23 @@ describe('publishing — #73 criteria 5 and 6', () => {
     if (outcome.status !== 'refused') return;
     expect(outcome.refusal.code).toBe('cannot-be-shared');
     expect(outcome.refusal.message).toContain('would not be this route');
+  });
+
+  it('refuses to widen a route that starts on a zone’s own radius, whichever trim key this device holds', async () => {
+    const stored = imported(gpx(3000, zone().radius));
+    const { below, above } = await keysEitherSide(zone().radius, stored.id, zone().id);
+    for (const key of [below, above]) {
+      const outcome = await editRoute(
+        stored,
+        { name: stored.name, visibility: 'public', readAt: stored.updatedAt },
+        unixSeconds(NOW + 60),
+        [zone()],
+        key,
+      );
+      expect(outcome.status).toBe('refused');
+      if (outcome.status !== 'refused') return;
+      expect(outcome.refusal.code).toBe('cannot-be-shared');
+    }
   });
 
   it('allows widening a route that never goes near a zone', async () => {
