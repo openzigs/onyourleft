@@ -24,7 +24,7 @@
  * What the ride does hold is the corridor: every z15 tile within 250 m of the
  * route, read from the configured basemap archive once, when the route was
  * chosen or saved, kept on the device (`world-data/corridor-port.ts`) and
- * fixed for the ride at the press (`GameView` §`worldCorridorRef`). A z15
+ * the ride's own (`GameView` §`rideCorridor`). A z15
  * tile is about a kilometre on a side, so the corridor already reaches about
  * {@link STREET_MAP_METRES} round the rider. Drawn from it, this panel:
  *

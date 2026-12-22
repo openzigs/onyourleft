@@ -99,8 +99,8 @@ export interface DemoPlayer {
   readonly tour: CameraTour;
   /**
    * The baked route this ride was given, by id, and its corridor's counts —
-   * #1652. `undefined` on the synthetic road. Fixed for the whole run, as a
-   * ride's corridor is fixed at its start (ADR 0054 D-2.4), and what the
+   * #1652. `undefined` on the synthetic road. Fixed for the whole run, as the
+   * corridor a ride has at its start is (ADR 0054 D-2.4), and what the
    * page's OpenStreetMap credit is keyed on.
    */
   readonly mapData: { readonly route: string; readonly counts: CorridorCounts } | undefined;

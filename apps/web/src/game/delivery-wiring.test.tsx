@@ -2949,10 +2949,14 @@ describe('offered in the chooser, with the short round and the no-round fallback
     it('abandons the walk when a ride starts', async () => {
       const reads = hangingReads();
       await mountChoosing(reads.load);
+      const chosen = reads.signals.slice();
       await clickThrough(deliverySwitch());
-      expect(reads.signals.some((signal) => !signal.aborted)).toBe(true);
+      const walk = reads.signals.slice(chosen.length);
+      expect(walk.some((signal) => !signal.aborted)).toBe(true);
       await clickThrough(buttonStarting('Ride '));
-      expect(reads.signals.every((signal) => signal.aborted)).toBe(true);
+      expect(walk.every((signal) => signal.aborted)).toBe(true);
+      // #4408, ADR 0116 D-3: the ridden route's own read is the ride's now.
+      expect(chosen.map((signal) => signal.aborted)).toEqual([false]);
     });
   });
 

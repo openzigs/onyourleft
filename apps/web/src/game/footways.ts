@@ -49,6 +49,7 @@ import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 import { FOOTWAY_KIND, FOOTWAY_KIND_DETAILS, type PathFeature } from '@onyourleft/map-features';
 
 import { distanceToDrawnRoad } from './road-grid';
+import { finished, type Steps } from './steps';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
 
@@ -362,15 +363,21 @@ function metresOf(points: readonly number[]): number {
  * that was not read, and bounded by `limits` — nearest the route first, the
  * line that reaches `maxMetres` cut where it does.
  */
-export function footwayNetwork(
+export function footwayNetwork(...asked: Parameters<typeof footwayNetworkSteps>): FootwayNetwork {
+  return finished(footwayNetworkSteps(...asked));
+}
+
+/** {@link footwayNetwork}, put down between footways — #4408. */
+export function* footwayNetworkSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
   limits: { readonly maxLines: number; readonly maxMetres: number },
-): FootwayNetwork {
+): Steps<FootwayNetwork> {
   const runs: Run[] = [];
   for (const path of corridor.paths) {
     if (!alongside(path)) continue;
+    yield undefined;
     const points = resampled(path.line);
     let run: number[] = [];
     let nearest = Number.POSITIVE_INFINITY;

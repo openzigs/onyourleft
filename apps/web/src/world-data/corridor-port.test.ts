@@ -852,6 +852,44 @@ describe('map tiles off, or the stylised world, means no request', () => {
     expect(source.calls).toHaveLength(0);
   });
 
+  // #4408, ADR 0116 D-3.
+  it('reads a chosen route to its end when the ride on it starts to record mid-read', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    const switches = on();
+    let asked = 0;
+    const state = await portOver(freshStore(), source, switches).load(
+      { id: route.id, profile: route.profile },
+      new AbortController().signal,
+      () => {
+        asked ||= source.calls.length;
+        switches.recording = true;
+      },
+    );
+    expect(state.kind).toBe('ready');
+    // It went on asking after the recording had started, and kept what it read.
+    expect(source.calls.length).toBeGreaterThan(asked);
+    expect(
+      await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id)),
+    ).toBeDefined();
+  });
+
+  it('stops a save’s background read when a ride starts to record, as it did', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    const switches = on();
+    const { getBytes } = source;
+    source.getBytes = (...args) => {
+      switches.recording = true;
+      return getBytes(...args);
+    };
+    const saved = await portOver(freshStore(), source, switches).afterSave(route);
+    expect(saved).toStrictEqual({ kind: 'unavailable', why: 'refused' });
+    expect(
+      await harness.read((store) => store.getWorldCorridor(ATHLETE_A, route.id)),
+    ).toBeUndefined();
+  });
+
   it('reads nothing from an archive that is not Protomaps basemap v4', async () => {
     const route = await savedRoute();
     const bytes = await buildArchive({

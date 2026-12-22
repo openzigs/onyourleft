@@ -90,7 +90,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 
 import { SIDE_ROAD_WIDTHS, mappedJunctions, type Junction, type SideRoad } from './cross-streets';
-import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetwork } from './footways';
+import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetworkSteps } from './footways';
 import { MOTIONS, STRIDE_PER_HEIGHT, wrappedPhase, type Gait, type Motion } from './gait';
 import { kindAt, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
@@ -98,6 +98,7 @@ import { distanceToDrawnRoad, drawnRoadPoints, nearestOnDrawnRoad } from './road
 import { scatterSeed } from './scatter';
 import { slotHash, uniformFrom } from './seeded';
 import { PLOT_METRES, VILLAGE_METRES } from './settlements';
+import { finished, type Steps } from './steps';
 import { WALK_FROM_KERB_METRES, type VillageStreet } from './streets';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
@@ -685,13 +686,18 @@ const NO_FOOTWAY_WALKS: readonly WalkLine[] = [];
  * mapped sidewalk running on across a side street's mouth turns back at its
  * kerb. Built once per corridor. @see the header
  */
-export function footwayWalks(
+export function footwayWalks(...asked: Parameters<typeof footwayWalksSteps>): readonly WalkLine[] {
+  return finished(footwayWalksSteps(...asked));
+}
+
+/** {@link footwayWalks}, put down between footways, and kept for it once built — #4408. */
+export function* footwayWalksSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
   land: LandClassMask,
   rule = true,
-): readonly WalkLine[] {
+): Steps<readonly WalkLine[]> {
   // #3107: no mapped footway, no walk — and no reading of the corridor's
   // junctions to break one over (`footway-surfaces.ts` §`footwaysInView`).
   if (corridor.paths.length === 0) return NO_FOOTWAY_WALKS;
@@ -700,7 +706,7 @@ export function footwayWalks(
     (entry) => entry.profile === profile && entry.land === land && entry.rule === rule,
   );
   if (found !== undefined) return found.lines;
-  const network = footwayNetwork(corridor, profile, origin, {
+  const network = yield* footwayNetworkSteps(corridor, profile, origin, {
     maxLines: FOOTWAY_MAX_LINES,
     maxMetres: FOOTWAY_MAX_METRES,
   });
@@ -709,7 +715,8 @@ export function footwayWalks(
     armLines(mappedJunctions(corridor, profile, origin, scatterSeed(profile), land)),
   );
   const lines: WalkLine[] = [];
-  network.lines.forEach((line, index) => {
+  for (const [index, line] of network.lines.entries()) {
+    yield undefined;
     const middle = Math.floor(line.length / 4) * 2;
     const x = line[middle] as number;
     const z = line[middle + 1] as number;
@@ -725,7 +732,7 @@ export function footwayWalks(
         rule,
       ),
     );
-  });
+  }
   cached.push({ profile, land, rule, lines });
   footwayLines.set(corridor, cached);
   return lines;

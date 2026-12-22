@@ -144,6 +144,7 @@ import {
   type Footprint,
   type Site,
 } from './settlements';
+import { finished, type Steps } from './steps';
 import {
   drawnRoadFrame,
   MARKING_COLOUR,
@@ -919,6 +920,13 @@ const junctionsFound = new WeakMap<
  * Built once per corridor, the same array after. @see the header
  */
 export function mappedJunctions(
+  ...asked: Parameters<typeof mappedJunctionsSteps>
+): readonly Junction[] {
+  return finished(mappedJunctionsSteps(...asked));
+}
+
+/** {@link mappedJunctions}, put down between streets, and kept for it once found — #4408. */
+export function* mappedJunctionsSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
@@ -928,7 +936,7 @@ export function mappedJunctions(
    * map's lakes as at the invented ones. Absent is the world with no mask.
    */
   land: LandClassMask = NO_LAND_CLASS,
-): readonly Junction[] {
+): Steps<readonly Junction[]> {
   const cached = junctionsFound.get(corridor);
   if (cached?.profile === profile && cached.land === land) return cached.junctions;
   const candidates: Candidate[] = [];
@@ -937,6 +945,7 @@ export function mappedJunctions(
   const near = roadNeighbourhood(profile, origin, ARM_REACH_METRES);
   for (const street of corridor.streets) {
     if (!meetsAtGrade(street)) continue;
+    yield undefined;
     const points = resampled(street.line, budget, near);
     armsLeaving(points, widthClassOf(street), corridor, profile, origin, seed, land, candidates);
   }
@@ -1385,10 +1394,17 @@ function stepsWithTheRoute(
  * once per corridor, the same array after.
  */
 export function routeBridges(
+  ...asked: Parameters<typeof routeBridgesSteps>
+): readonly (readonly [number, number])[] {
+  return finished(routeBridgesSteps(...asked));
+}
+
+/** {@link routeBridges}, put down between streets, and kept for it once found — #4408. */
+export function* routeBridgesSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
-): readonly (readonly [number, number])[] {
+): Steps<readonly (readonly [number, number])[]> {
   const cached = routeBridgesFound.get(corridor);
   if (cached?.profile === profile) return cached.spans;
   const found: [number, number][] = [];
@@ -1421,6 +1437,7 @@ export function routeBridges(
     const groundBudget = { metres: STREET_MAX_METRES };
     for (const street of corridor.streets) {
       if (street.grade !== 'ground') continue;
+      yield undefined;
       stepsWithTheRoute(street, profile, origin, groundBudget, near, (pass, last, length) => {
         for (const before of last) {
           for (const [lo, hi] of stretchesOf(pass, before, length)) {
@@ -1452,6 +1469,7 @@ export function routeBridges(
     const budget = { metres: STREET_MAX_METRES };
     for (const street of corridor.streets) {
       if (street.grade !== 'bridge') continue;
+      yield undefined;
       stepsWithTheRoute(street, profile, origin, budget, near, (pass, last, length) => {
         for (const before of last) {
           // A step split at a loop's start line is one step: where a street at grade is nearer

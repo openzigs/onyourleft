@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-17.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-22.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -285,8 +285,10 @@ own computer, which travels unencrypted when your computer's address starts with
   outlines where the route goes more closely than a map view does, because the tiles are the most
   detailed ones the file has. **It never requests a tile near one of your privacy zones**, and the
   game draws the world there without map data; the gap in what is asked for does show the host that
-  something was left out. No request is made while a ride is recording, none with the stylised
-  world, and none with map tiles off. What is kept is map data and never leaves your device: it is
+  something was left out. No such reading starts while a ride is recording. One that is still under
+  way when you start the ride goes on until it is done or the ride ends, for the same tiles, so the
+  scenery can come in further along the road; where you are on the route is not part of it. No
+  request is made with the stylised world, and none with map tiles off. What is kept is map data and never leaves your device: it is
   not in an export, not synced, and not sent to an instance.
   **A route you draw or redraw.** When you draw a route in the route planner, or redraw part of one
   in the route editor, your device requests the heights of the ground along the line from

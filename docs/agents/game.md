@@ -2400,6 +2400,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore
+    src/game/late-scenery.ts
+                        a corridor that arrives after the ride has started
+                        (#4408, ADR 0116): planned in idle time, four
+                        milliseconds at a time, through the planners the press
+                        runs in one go, and taken up once, less a box round the
+                        rider (`world-data/corridor-outside.ts`,
+                        `LATE_SCENERY_CLEAR_METRES` past the road ridden
+                        meanwhile), so that no frame changes. ⚠️ **A planner the
+                        press runs is written as `…Steps`** (`steps.ts`) with
+                        its old name over it: a new one with a long loop needs
+                        the same, or a late corridor holds a frame. A cache the
+                        first frame would fill is filled in `lateScenerySteps`
     src/game/land-class.ts
                         what the ground is where map data was read (#1546) — a
                         sparse 5 m mask built ONCE at the press from the ride's

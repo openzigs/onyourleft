@@ -734,7 +734,8 @@ function buildRoutePort(corridors: WorldCorridorPort): RoutePort {
  * ⚠️ **One for the tab**, so the game and the two screens that save a route
  * share what this device last saw the archive answer with. Every gate is
  * read at each call: the realistic world, the map-tiles switch, the archive,
- * and whether a ride is recording (`rideInProgress`), which stops a read.
+ * and whether a ride is recording (`rideInProgress`), which no read begins
+ * during; one already running for the ride that started runs on (ADR 0116 D-3).
  * Nothing is logged: the read's failures are in `describeCorridorFailure`'s
  * words if a caller ever passes `log`, and none does yet.
  */

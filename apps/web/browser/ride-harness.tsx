@@ -1947,9 +1947,8 @@ async function run(): Promise<void> {
     );
     type(intensity, '1');
   }
-  // #1552: the corridor's read, settled on the picker before the press — the
-  // world is fixed at the press (ADR 0054 D-2.4), so a ride started mid-read
-  // is a ride with no map data.
+  // #1552: the corridor's read, settled on the picker before the press — a
+  // ride started mid-read has no map data near the rider (ADR 0116 D-2).
   if (CORRIDOR_KIND !== undefined) {
     const settled =
       CORRIDOR_KIND === 'archive' ? 'Towns from map data: ready' : 'Towns from map data: off';

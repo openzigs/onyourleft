@@ -3,7 +3,7 @@
 
 /**
  * #4367: **a realistic ride's loading screen waits for the route's map data
- * too.** The world is fixed at the start (ADR 0054 D-2.4), so until #4367 a
+ * too.** A ride starts with what is ready (ADR 0054 D-2.4), so until #4367 a
  * ride pressed before the chooser's corridor read had answered had no corridor
  * for its whole length: no mapped buildings, no cars, no field animals, no
  * side streets. Now stage 1 of #4362's wait (`realistic-start.ts`) ends once
@@ -15,6 +15,9 @@
  * renderer, whose `loadRealisticWorld` does too; the animation frame; and
  * `sceneFrame`, wrapped so the corridor is read back off the input every frame
  * of the ride is built from — the path a real frame takes to the renderer.
+ *
+ * #4408, ADR 0116: and a ride started before the read answered takes its
+ * corridor up while it rides, which the last describe here holds.
  *
  * ⚠️ What this cannot say: how long a real corridor read takes on the tablet,
  * or whether a rider sees the cars and animals it carries — the owner's
@@ -34,11 +37,15 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
+import { NO_BUILDING_FIELDS, type BuildingFeature } from '@onyourleft/map-features';
+
+import { OSM_ATTRIBUTION } from '../map/basemap';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { endRideAnswer } from './end-ride-testing';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
+import { HOUSES_NOT_READY_TEXT } from './hud/delivery-announce';
 import type { GameRenderer } from './port';
 import type { RealisticWorldOutcome } from './realistic-assets';
 import {
@@ -66,9 +73,12 @@ vi.mock('./scene', async (importOriginal) => {
 
 const ROUTE_ID = 'route-4367';
 
+/** How long the route is, in 10 m steps. */
+let routeSteps = 100;
+
 function flatRoute(): RidableRoute {
   const points: RoutePoint[] = [];
-  for (let index = 0; index <= 100; index += 1) {
+  for (let index = 0; index <= routeSteps; index += 1) {
     points.push({
       position: geographicPosition(
         degreesLatitude(51.5 + (index * 10) / 111_320),
@@ -154,6 +164,7 @@ function renderer(): GameRenderer {
 
 beforeEach(() => {
   inputs.length = 0;
+  routeSteps = 100;
   reads = [];
   world = undefined;
   created = 0;
@@ -199,9 +210,14 @@ const buttonNamed = (name: string): HTMLButtonElement | undefined =>
     (button) => button.textContent === name,
   );
 
-async function pressRide(): Promise<void> {
+async function pressRide(delivery = false): Promise<void> {
   mounted = await mount(
-    <GameView port={port()} renderer={() => Promise.resolve(renderer())} now={() => nowMs} />,
+    <GameView
+      port={port()}
+      renderer={() => Promise.resolve(renderer())}
+      now={() => nowMs}
+      delivery={delivery}
+    />,
   );
   await settle();
   expect(reads).toHaveLength(1);
@@ -415,24 +431,6 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
     for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
   });
 
-  it('keeps the world fixed at the start: a corridor answered after it changes no frame (ADR 0054 D-2.4)', async () => {
-    await pressRide();
-    await actAndSettle(() => world?.({ loaded: true }));
-    await actAndSettle(() => offers.shift()?.());
-    await actAndSettle(() => buttonNamed(START_WITHOUT_SCENERY_TEXT)?.click());
-    await pump(4);
-    expect(created).toBe(1);
-    // The ride left the chooser, so its read was abandoned (D-2.4: no read
-    // while a ride records) …
-    expect(reads[0]?.signal.aborted).toBe(true);
-    // … and one that answers anyway reaches no frame of this ride.
-    const before = inputs.length;
-    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
-    await pump(6);
-    expect(inputs.length).toBeGreaterThan(before);
-    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
-  });
-
   // PR #4402's review, from here on.
   it('ends no later wait when pressed in the render between the read answering and the button going', async () => {
     prepareHeld = true;
@@ -549,5 +547,180 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
     await actAndSettle(() => offers.shift()?.());
     expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
     expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+  });
+});
+
+describe('a corridor that arrives once the ride has started — #4408, ADR 0116', () => {
+  /** A house 15 m off the road, `along` metres up it. */
+  const house = (along: number): BuildingFeature => ({
+    kind: 'building',
+    heightMetres: 6,
+    minHeightMetres: null,
+    ...NO_BUILDING_FIELDS,
+    rings: [Float32Array.of(15, along, 24, along, 24, along + 9, 15, along + 9)],
+  });
+  /** Six kilometres of mapped road: a house at 400 m and one at 5 km, and the road's own name. */
+  const LONG: WorldCorridor = {
+    routeId: ROUTE_ID,
+    origin: { latitude: 51.5, longitude: -0.12, elevation: 10 },
+    covered: () => true,
+    coveredBoxes: [{ minX: -600, maxX: 600, minZ: -600, maxZ: 6_600 }],
+    landUse: [],
+    buildings: [house(400), house(5_000)],
+    paths: [],
+    streets: [
+      {
+        kind: 'minor_road',
+        kindDetail: 'residential',
+        grade: 'ground',
+        line: Float32Array.of(0, 0, 0, 5_990),
+        name: 'Placeholder Road',
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    routeSteps = 600;
+  });
+
+  /** Presses *Ride*, waits out the loading screen, and starts with the read still running. */
+  async function startWithout(button: string, delivery = false): Promise<void> {
+    await pressRide(delivery);
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    await actAndSettle(() => buttonNamed(button)?.click());
+    await pump(4);
+    expect(created).toBe(1);
+    expect(loadingShown()).toBe(false);
+  }
+
+  /** Frames until the ride's newest one has a corridor, at most `most` of them. */
+  async function pumpUntilTakenUp(most = 200): Promise<void> {
+    for (let frame = 0; frame < most && inputs.at(-1)?.worldCorridor === undefined; frame += 1) {
+      await pump(1);
+    }
+  }
+
+  const creditShown = (): boolean => text().includes(OSM_ATTRIBUTION);
+  const streetMapShown = (): boolean =>
+    mounted?.container.querySelector('.oyl-hud__street-map') != null;
+
+  for (const button of [START_WITHOUT_SCENERY_TEXT, START_SIMPLE_TEXT]) {
+    it(`is taken up once, past what the rider can see, after “${button}”`, async () => {
+      await startWithout(button);
+      // The read is the ride's now, and runs on under it.
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.signal.aborted).toBe(false);
+      const without = inputs.length;
+      expect(without).toBeGreaterThan(0);
+      expect(creditShown()).toBe(false);
+      expect(streetMapShown()).toBe(false);
+
+      await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: LONG }));
+      await pumpUntilTakenUp();
+      await pump(10);
+
+      const first = inputs.findIndex((input) => input.worldCorridor !== undefined);
+      expect(first).toBeGreaterThanOrEqual(without);
+      for (const input of inputs.slice(0, first)) {
+        expect(input.landClass).toBeUndefined();
+        expect(input.mappedBuildings).toBeUndefined();
+        expect(input.mappedTown).toBeUndefined();
+        // Named from the first frame, so the view prepares for what may come.
+        expect(input.streetNames).toEqual([]);
+      }
+      // One world from there on, all of it from the one corridor.
+      const taken = inputs[first];
+      for (const input of inputs.slice(first)) {
+        expect(input.worldCorridor).toBe(taken?.worldCorridor);
+        expect(input.landClass).toBe(taken?.landClass);
+        expect(input.mappedBuildings).toBe(taken?.mappedBuildings);
+        expect(input.mappedTown).toBe(taken?.mappedTown);
+      }
+      // The near house is under the rider's nose and is not in it; the far one is.
+      expect(taken?.worldCorridor?.buildings).toEqual([LONG.buildings[1]]);
+      expect(taken?.mappedBuildings?.plans).toHaveLength(1);
+      expect(taken?.streetNames?.length).toBeGreaterThan(0);
+      expect(taken?.landClass?.covered(0, 400)).toBe(false);
+      expect(taken?.landClass?.covered(0, 5_000)).toBe(true);
+      // The credit is owed from then on, and the plan view draws the streets.
+      expect(creditShown()).toBe(true);
+      expect(streetMapShown()).toBe(true);
+    });
+  }
+
+  it('changes nothing, and says nothing, when the read ends with none', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    const before = text();
+    await actAndSettle(() => reads[0]?.answer({ kind: 'unavailable', why: 'offline' }));
+    await pump(20);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+    expect(creditShown()).toBe(false);
+    expect(before).not.toBe('');
+    expect(text()).not.toMatch(/map data|scenery/i);
+  });
+
+  it('changes nothing on a road the rider can see all of', async () => {
+    routeSteps = 150;
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: LONG }));
+    await pump(30);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+    // No map data is drawn, so none is credited.
+    expect(creditShown()).toBe(false);
+    expect(streetMapShown()).toBe(false);
+  });
+
+  it('begins no Delivery round: the ride rides on as an ordinary one, with the scenery', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT, true);
+    expect(text()).toContain(HOUSES_NOT_READY_TEXT);
+    // Houses enough past the box for a round, had one been begun from them.
+    const buildings = Array.from({ length: 120 }, (_, index) => house(2_600 + index * 25));
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: { ...LONG, buildings } }));
+    await pumpUntilTakenUp();
+    await pump(4);
+    expect(inputs.at(-1)?.mappedBuildings?.plans.length).toBeGreaterThan(50);
+    // A round's parked cars are its obstacles, so a ride on one draws none (#3278).
+    expect(inputs.at(-1)?.parkedCars).toBe(true);
+    expect(text()).not.toMatch(/Score/);
+  });
+
+  it('stops the read when the ride ends, and a late answer reaches no later ride', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    const [first] = reads;
+    await actAndSettle(() => buttonNamed('End ride')?.click());
+    await actAndSettle(() => endRideAnswer(document, 'End ride').click());
+    expect(first?.signal.aborted).toBe(true);
+    // Back on the picker, which reads for itself.
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.at(-1)?.signal.aborted).toBe(false);
+    const frames = inputs.length;
+    await actAndSettle(() => reads.at(-1)?.answer({ kind: 'unavailable', why: 'offline' }));
+    await actAndSettle(() => rideButton()?.click());
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => first?.answer({ kind: 'ready', corridor: LONG }));
+    await pump(30);
+    expect(inputs.length).toBeGreaterThan(frames);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+  });
+
+  it('stops planning an answer when the ride ends under it', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: LONG }));
+    await actAndSettle(() => buttonNamed('End ride')?.click());
+    await actAndSettle(() => endRideAnswer(document, 'End ride').click());
+    await actAndSettle(() => reads.at(-1)?.answer({ kind: 'unavailable', why: 'offline' }));
+    await actAndSettle(() => rideButton()?.click());
+    await actAndSettle(() => world?.({ loaded: true }));
+    await pump(30);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+    expect(creditShown()).toBe(false);
+  });
+
+  it('stops the read when the screen is left', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(reads[0]?.signal.aborted).toBe(true);
   });
 });

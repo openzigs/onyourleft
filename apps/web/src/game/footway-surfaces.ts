@@ -83,7 +83,7 @@ import type { RouteProfile } from '@onyourleft/domain';
 import type { PathFeature } from '@onyourleft/map-features';
 
 import { linearColour, mappedJunctions } from './cross-streets';
-import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetwork, isFootway } from './footways';
+import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetworkSteps, isFootway } from './footways';
 import type { LandClassMask } from './land-class';
 import { groundHeightsUnder, terrainHeightAt, type TerrainMesh } from './landform';
 import {
@@ -95,6 +95,7 @@ import {
   type RoadDistance,
 } from './people';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
+import { finished, type Steps } from './steps';
 import type { VillageStreet } from './streets';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -325,17 +326,26 @@ function chunksOf(line: Float32Array, kind: FootwayRibbonKind): Chunk[] {
 }
 
 /** The corridor's surfaces, built once a corridor, profile and mask. */
-function surfacesOf(
+function surfacesOf(...asked: Parameters<typeof surfacesSteps>): Surfaces {
+  return finished(surfacesSteps(...asked));
+}
+
+/** Builds and keeps what {@link footwaysInView} reads of a corridor, put down between footways — #4408. */
+export function* footwaySurfacesSteps(...asked: Parameters<typeof surfacesSteps>): Steps<void> {
+  if (asked[0].paths.length > 0) yield* surfacesSteps(...asked);
+}
+
+function* surfacesSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
   land: LandClassMask,
-): Surfaces {
+): Steps<Surfaces> {
   const cached = built.get(corridor) ?? [];
   const found = cached.find((entry) => entry.profile === profile && entry.land === land);
   if (found !== undefined) return found;
-  const network = footwayNetwork(corridor, profile, origin, {
+  const network = yield* footwayNetworkSteps(corridor, profile, origin, {
     maxLines: FOOTWAY_MAX_LINES,
     maxMetres: FOOTWAY_MAX_METRES,
   });
@@ -354,6 +364,7 @@ function surfacesOf(
     (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
     armLines(mappedJunctions(corridor, profile, origin, seed, land)),
   );
+  yield undefined;
   const zebras = zebraAlongs(corridor.paths, profile, origin).map((along) =>
     zebraAt(profile, origin, seed, land, along),
   );
