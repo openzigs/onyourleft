@@ -146,6 +146,7 @@ import {
   type FieldLifeStats,
   type ParkedCarStats,
   type VillageHouseStats,
+  spikeInternalsOf,
 } from '../src/game/three-renderer';
 import {
   configQuery,
@@ -199,6 +200,13 @@ import {
 import { outAndBackRoute } from '../src/game/route-fixtures-testing';
 import { climbBendRoute } from '../src/game/road-signs-fixtures-testing';
 import { fixtureLevelTown, plannedTown } from './realistic/town';
+import { spikeTown, SPIKE_FROM_METRES, SPIKE_METRES } from './spike-4618/route';
+import { composedFurniture, loadSpikeModels, type SpikeModels } from './spike-4618/models';
+import { CENTRAL_PARK_ROWS, composedPlanting } from './spike-4618/planting';
+import { createSpike, takeSpikeConfig } from './spike-4618/steps';
+import { groundOf } from '../src/game/people';
+import { scatterSeed } from '../src/game/scatter';
+import { drawnRoadPosition } from '../src/game/terrain';
 import fixtureLevel from '../src/game/delivery/levels/fixtures/fixture-level.json';
 import { frameCensus, type FrameCensus } from './realistic/village';
 import { urbanRunsOf, type UrbanRun } from './urban-runs';
@@ -607,7 +615,10 @@ function panel(config: ReturnType<typeof parseConfig>): { box: HTMLElement; line
 }
 
 async function run(): Promise<void> {
-  const config = parseConfig(location.search);
+  // Spike #4618: its own parameters are taken out before `config.ts` refuses them.
+  const spikeQuery = takeSpikeConfig(location.search);
+  const config = parseConfig(spikeQuery.search);
+  const spike = createSpike(spikeQuery.spike);
   // #478's draw calls and #616's triangles, counted at the WebGL entry points.
   const counter = drawCounter(WebGL2RenderingContext.prototype);
   // #616: installed before the view exists, so it sees every belt join the scene.
@@ -635,78 +646,81 @@ async function run(): Promise<void> {
   // #1623: each at `place`, for the route's own season.
   const latitude = placeLatitude(config.place);
   const mixed =
-    config.town === 'mixed'
-      ? mixedTownFixture(latitude)
-      : config.town === 'richmond'
-        ? richmondStreetFixture(latitude)
-        : config.town === 'countryside'
-          ? countrysideFixture(latitude)
-          : config.town === 'terrace'
-            ? terraceStreetFixture(latitude)
-            : config.town === 'city'
-              ? cityCentreFixture(latitude)
-              : config.town === 'city-street'
-                ? cityStreetscapeFixture(latitude)
-                : config.town === 'houses'
-                  ? houseStreetFixture(latitude)
-                  : config.town === 'commercial'
-                    ? commercialStreetFixture(latitude)
-                    : config.town === 'typed'
-                      ? typedStreetFixture(latitude)
-                      : config.town === 'roofs'
-                        ? mappedRoofStreetFixture(latitude)
-                        : config.town === 'untagged'
-                          ? untaggedStreetFixture(latitude)
-                          : config.town === 'painted'
-                            ? mappedPaintStreetFixture(latitude)
-                            : config.town === 'dated'
-                              ? datedStreetFixture(latitude)
-                              : config.town === 'churches'
-                                ? churchStreetFixture(latitude)
-                                : config.town === 'civic'
-                                  ? civicStreetFixture(latitude)
-                                  : config.town === 'grounds'
-                                    ? fencedGroundsFixture(latitude)
-                                    : // #2362: the fixture level, its corridor its own file's.
-                                      config.town === 'level'
-                                      ? fixtureLevelTown()
-                                      : // #2685: a golf course and cemeteries.
-                                        config.town === 'parks'
-                                        ? parksFixture(latitude)
-                                        : // #2660: level crossings.
-                                          config.town === 'rail'
-                                          ? railFixture(latitude)
-                                          : // #2696: houses touching yards.
-                                            config.town === 'yards'
-                                            ? yardsFixture(latitude)
-                                            : // #2972: the mapped footways drawn.
-                                              config.town === 'footways'
-                                              ? footwaysFixture(latitude)
-                                              : // #2973: a grid of streets off the route.
-                                                config.town === 'streets'
-                                                ? neighbourhoodFixture(latitude)
-                                                : // #2974: water beside the road, and pools.
-                                                  config.town === 'water'
-                                                  ? waterFixture(latitude)
-                                                  : // #2695: unpaved ways.
-                                                    config.town === 'tracks'
-                                                    ? tracksFixture(latitude)
-                                                    : // #2975: the map's shops, cafés and fuel stations.
-                                                      config.town === 'pois'
-                                                      ? poiStreetFixture(latitude)
-                                                      : // #2688: pitches and a playground.
-                                                        config.town === 'fields'
-                                                        ? fieldsFixture(latitude)
-                                                        : // #3287: lots in three settings.
-                                                          config.town === 'settings'
-                                                          ? settingsFixture(latitude)
-                                                          : // #3252: every scenery setting, and the fences.
-                                                            config.town === 'scenery'
-                                                            ? sceneryFixture(latitude)
-                                                            : // #3286: pasture and arable fields.
-                                                              config.town === 'pasture'
-                                                              ? pastureFixture(latitude)
-                                                              : undefined;
+    config.town === 'central-park'
+      ? // Spike #4618: the built-in route's own line, and its map data as baked.
+        await spikeTown(spikeQuery.spike.route)
+      : config.town === 'mixed'
+        ? mixedTownFixture(latitude)
+        : config.town === 'richmond'
+          ? richmondStreetFixture(latitude)
+          : config.town === 'countryside'
+            ? countrysideFixture(latitude)
+            : config.town === 'terrace'
+              ? terraceStreetFixture(latitude)
+              : config.town === 'city'
+                ? cityCentreFixture(latitude)
+                : config.town === 'city-street'
+                  ? cityStreetscapeFixture(latitude)
+                  : config.town === 'houses'
+                    ? houseStreetFixture(latitude)
+                    : config.town === 'commercial'
+                      ? commercialStreetFixture(latitude)
+                      : config.town === 'typed'
+                        ? typedStreetFixture(latitude)
+                        : config.town === 'roofs'
+                          ? mappedRoofStreetFixture(latitude)
+                          : config.town === 'untagged'
+                            ? untaggedStreetFixture(latitude)
+                            : config.town === 'painted'
+                              ? mappedPaintStreetFixture(latitude)
+                              : config.town === 'dated'
+                                ? datedStreetFixture(latitude)
+                                : config.town === 'churches'
+                                  ? churchStreetFixture(latitude)
+                                  : config.town === 'civic'
+                                    ? civicStreetFixture(latitude)
+                                    : config.town === 'grounds'
+                                      ? fencedGroundsFixture(latitude)
+                                      : // #2362: the fixture level, its corridor its own file's.
+                                        config.town === 'level'
+                                        ? fixtureLevelTown()
+                                        : // #2685: a golf course and cemeteries.
+                                          config.town === 'parks'
+                                          ? parksFixture(latitude)
+                                          : // #2660: level crossings.
+                                            config.town === 'rail'
+                                            ? railFixture(latitude)
+                                            : // #2696: houses touching yards.
+                                              config.town === 'yards'
+                                              ? yardsFixture(latitude)
+                                              : // #2972: the mapped footways drawn.
+                                                config.town === 'footways'
+                                                ? footwaysFixture(latitude)
+                                                : // #2973: a grid of streets off the route.
+                                                  config.town === 'streets'
+                                                  ? neighbourhoodFixture(latitude)
+                                                  : // #2974: water beside the road, and pools.
+                                                    config.town === 'water'
+                                                    ? waterFixture(latitude)
+                                                    : // #2695: unpaved ways.
+                                                      config.town === 'tracks'
+                                                      ? tracksFixture(latitude)
+                                                      : // #2975: the map's shops, cafés and fuel stations.
+                                                        config.town === 'pois'
+                                                        ? poiStreetFixture(latitude)
+                                                        : // #2688: pitches and a playground.
+                                                          config.town === 'fields'
+                                                          ? fieldsFixture(latitude)
+                                                          : // #3287: lots in three settings.
+                                                            config.town === 'settings'
+                                                            ? settingsFixture(latitude)
+                                                            : // #3252: every scenery setting, and the fences.
+                                                              config.town === 'scenery'
+                                                              ? sceneryFixture(latitude)
+                                                              : // #3286: pasture and arable fields.
+                                                                config.town === 'pasture'
+                                                                ? pastureFixture(latitude)
+                                                                : undefined;
   // #1559: or the level road through two villages, for validation 0002 AE2.
   const profile =
     mixed?.profile ??
@@ -736,9 +750,18 @@ async function run(): Promise<void> {
       lots: townWithChainLink(mappedTown(mixed.corridor, plans, urban), config.leversOff),
     };
   })();
-  const loopFrom = town === undefined ? LOOP_FROM_METRES : TOWN_FROM_METRES;
-  const loopLength = town === undefined ? LOOP_METRES : TOWN_METRES;
-  const startAt = town === undefined ? START_METRES : TOWN_FROM_METRES;
+  const spikeStretch = config.town === 'central-park';
+  const loopFrom = spikeStretch
+    ? SPIKE_FROM_METRES
+    : town === undefined
+      ? LOOP_FROM_METRES
+      : TOWN_FROM_METRES;
+  const loopLength = spikeStretch ? SPIKE_METRES : town === undefined ? LOOP_METRES : TOWN_METRES;
+  const startAt = spikeStretch
+    ? SPIKE_FROM_METRES + spikeQuery.spike.from
+    : town === undefined
+      ? START_METRES
+      : TOWN_FROM_METRES;
   document.body.style.cssText = 'margin:0;background:#000;overflow:hidden';
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'display:block;width:100vw;height:100vh';
@@ -754,6 +777,12 @@ async function run(): Promise<void> {
   // taken back out; the label, cap and scenery the page reports are the rung's.
   const drawnRung = (at: WorldQualityState) => rungWithLevers(worldRung(at), config.leversOff);
   const view = threeGameRenderer.create(canvas, drawnRung(state));
+  spike.attach(view);
+  const spikeGround =
+    town === undefined ? undefined : groundOf(profile, origin, scatterSeed(profile), town.land);
+  if (spikeStretch && spikeGround !== undefined && spikeQuery.spike.route === 'central-park') {
+    spike.plant(composedPlanting(CENTRAL_PARK_ROWS, profile, origin, spikeGround));
+  }
   // #1622: the URL's `date`, or this device's day, told once as a ride's start
   // tells it — in either world; `-decorations` drops the holiday.
   view.setSeason(
@@ -964,6 +993,8 @@ async function run(): Promise<void> {
     }
     // #1972: a lap race's pieces on the road ahead, or no race at all.
     if (config.race !== undefined) drawn = lapRaceAhead(drawn, distance);
+    drawn = spike.frame(drawn, distance);
+    spikeModels?.update(distance);
     view.render(drawn);
     lastFrameCalls = counter.takeCalls();
     callsInWindow += lastFrameCalls;
@@ -1313,6 +1344,56 @@ async function run(): Promise<void> {
       return { houses: ride.targets.length, sightings };
     };
   }
+  let spikeModels: SpikeModels | undefined;
+  if (spikeStretch && spikeGround !== undefined && spikeQuery.spike.steps.includes('models')) {
+    const internals = spikeInternalsOf(view);
+    if (internals !== undefined) {
+      spikeModels = await loadSpikeModels(
+        internals.scene,
+        composedFurniture(profile, origin, spikeGround),
+      );
+    }
+  }
+  if (spikeStretch && spikeGround !== undefined && town !== undefined) {
+    // Spike #4618, S1: the light worked out before the first frame that counts.
+    const frameAt = (distance: number): SceneFrame =>
+      spike.frame(
+        rideFrame({
+          profile,
+          origin,
+          distance,
+          elapsed: 0,
+          rung: worldRung(state),
+          peopleOff: true,
+          pacerOff: true,
+          parkedCarsOff: true,
+          town,
+        }),
+        distance,
+      );
+    const until = SPIKE_FROM_METRES + SPIKE_METRES;
+    const road: { x: number; y: number; z: number }[] = [];
+    for (let distance = 0; distance <= until + 440; distance += 20) {
+      const at = drawnRoadPosition(profile, origin, distance);
+      const y = spikeGround(at.x, at.z);
+      road.push({ x: at.x, y: Number.isFinite(y) ? y : 0, z: at.z });
+    }
+    await spike.prepare(
+      frameAt,
+      (frame) => {
+        view.render(frame);
+      },
+      road,
+      frameAt(0).world.sun,
+      until,
+    );
+    counter.takeCalls();
+    counter.takeTriangles();
+  }
+  (window as unknown as { __oylSpike?: unknown }).__oylSpike = {
+    reading: () => spike.reading(),
+    lightFiles: () => spike.lightFiles(),
+  };
   const safeStep = guarded(step, fail);
   const tick = (now: number): void => {
     if (safeStep(now)) requestAnimationFrame(tick);

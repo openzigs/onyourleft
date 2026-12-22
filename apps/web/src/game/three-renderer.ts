@@ -32636,6 +32636,32 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
   return view instanceof ThreeGameView ? view.sceneMaterials() : [];
 }
 
+/** Spike #4618 only, never merged: what the spike's steps reach of a view. */
+export interface SpikeInternals {
+  readonly renderer: WebGLRenderer;
+  readonly scene: Scene;
+  readonly camera: PerspectiveCamera;
+  /** The realistic road and ground materials, once the realistic world draws. */
+  readonly surfaces:
+    { readonly road: MeshStandardMaterial; readonly ground: MeshStandardMaterial } | undefined;
+  /** The foliage's own sun, which the lamps do not reach. */
+  readonly foliage: {
+    readonly oylSunAmbient: { value: number };
+    readonly oylSunDirect: { value: number };
+  };
+}
+
+/**
+ * Spike #4618 only, never merged: the view's renderer, scene and camera, for
+ * `browser/spike-4618/steps.ts`, which adds its steps over the product's
+ * renderer through three's own API and changes none of its defaults.
+ *
+ * @unwired reached only from the spike's page.
+ */
+export function spikeInternalsOf(view: GameView): SpikeInternals | undefined {
+  return view instanceof ThreeGameView ? view.spikeInternals() : undefined;
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -34128,6 +34154,20 @@ class ThreeGameView implements GameView {
   /** Uploads one texture to this view's GPU now. @see uploadRealisticTexturesOf */
   initTexture(texture: Texture): void {
     this.#renderer?.initTexture(texture);
+  }
+
+  /** Spike #4618 only. @see spikeInternalsOf */
+  spikeInternals(): SpikeInternals | undefined {
+    if (this.#renderer === undefined) return undefined;
+    const realistic = this.#realistic;
+    return {
+      renderer: this.#renderer,
+      scene: this.#scene,
+      camera: this.#camera,
+      surfaces:
+        realistic === undefined ? undefined : { road: realistic.road, ground: realistic.ground },
+      foliage: FOLIAGE,
+    };
   }
 
   /** Every mesh in the scene and what it wears — for the harness's D-11 check. @see sceneMaterialsOf */
