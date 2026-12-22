@@ -773,6 +773,42 @@ export function obstacleAlong(obstacle: Obstacle, seconds: number): number {
   return obstacle.along + obstacle.rides * Math.max(0, seconds - inLane);
 }
 
+/** The stretch of road an obstacle may be on, along the route, metres. @see obstacleReach */
+export interface ObstacleReach {
+  /** Its end nearer the start of the route. */
+  readonly from: number;
+  /** Its far end. */
+  readonly to: number;
+}
+
+/**
+ * Everywhere along the road `obstacle` can be drawn from the moment it is set
+ * going until the rider has passed it, its whole length counted, at any rider
+ * speed down to nought — #4553, ADR 0114 D-2.2: what `traffic.ts` keeps a
+ * round's scenery cars off. A function of where it was placed and never of
+ * the tick, so no car comes or goes by when a hazard was set going.
+ *
+ * - One that stands or crosses: where it was placed, right across the road.
+ * - A **car pulling out**: from its kerb place, {@link PULL_OUT_RUN_METRES}
+ *   short, to where it stops. Turned, it reaches no further either way: it is
+ *   turned only between the two ({@link carPullingOut}).
+ * - **Another rider**: from where they ride out back to where they have passed
+ *   the rider, who may have stopped the moment they were set going,
+ *   {@link obstacleSightMetres} short.
+ *
+ * `traffic.test.ts` sweeps every kind of {@link OBSTACLE_KINDS} against it.
+ */
+export function obstacleReach(obstacle: Obstacle): ObstacleReach {
+  const { halfLength } = OBSTACLE_KINDS[obstacle.kind];
+  const to = obstacle.along + halfLength;
+  if (obstacle.to === undefined) return { from: obstacle.along - halfLength, to };
+  if (pullsOut(obstacle)) {
+    return { from: obstacle.along - PULL_OUT_RUN_METRES - halfLength, to };
+  }
+  const passed = obstacle.along - obstacleSightMetres(obstacle) - RIDER_BEHIND_METRES;
+  return { from: passed - 2 * halfLength, to };
+}
+
 /**
  * With the assist's obstacle setting `'fewer'`, one obstacle is kept in this many:
  * **2**, so half as many, about one in each 500 m. This project's own number,
