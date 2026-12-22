@@ -206,16 +206,18 @@ describe('a ride’s map data, taken up while it rides — #4408, ADR 0116', () 
   const from = 300;
   const late = finished(lateScenerySteps(WHOLE, PROFILE, CHOICE, from, LATE_SCENERY_AHEAD_METRES));
   if (late === undefined) throw new Error('nothing taken up');
+  // The same map, had the ride had it from the start.
+  const whole = finished(rideScenerySteps(WHOLE, PROFILE, CHOICE));
 
-  it('changes nothing in the frame anywhere the rider may be when it is taken up', () => {
-    for (const rider of [from, from + 340, from + 700, from + LATE_SCENERY_AHEAD_METRES]) {
-      expect(changed(rider, late), String(rider)).toEqual([]);
-      expect(buildingsInReach(rider, late), String(rider)).toBe(0);
-    }
-  });
+  it.each([from, from + 340, from + 700, from + LATE_SCENERY_AHEAD_METRES])(
+    'changes nothing in the frame of a rider who is at %i m when it is taken up',
+    (rider) => {
+      expect(changed(rider, late)).toEqual([]);
+      expect(buildingsInReach(rider, late)).toBe(0);
+    },
+  );
 
   it('is a world that would have changed under the rider had none of it been kept out', () => {
-    const whole = finished(rideScenerySteps(WHOLE, PROFILE, CHOICE));
     // The control on the test above: the fixture has something in view of each.
     expect(changed(from, whole)).toEqual(
       expect.arrayContaining([
@@ -240,7 +242,6 @@ describe('a ride’s map data, taken up while it rides — #4408, ADR 0116', () 
     expect(buildingsInReach(past, late)).toBeGreaterThan(0);
     expect(late.streetNames.length).toBeGreaterThan(0);
     // The same houses as on a ride that had the map from the start.
-    const whole = finished(rideScenerySteps(WHOLE, PROFILE, CHOICE));
     expect(buildingsInReach(past + 600, late)).toBe(buildingsInReach(past + 600, whole));
   });
 
@@ -340,7 +341,10 @@ describe('the planning, a slice at a time', () => {
     await untilSettled(outcome);
     const whole = finished(lateScenerySteps(WHOLE, PROFILE, CHOICE, 0, LATE_SCENERY_AHEAD_METRES));
     expect(outcome.scenery).toBeDefined();
-    expect(outcome.scenery?.buildings.plans).toEqual(whole?.buildings.plans);
+    // As text: a deep comparison of every wall's vertices takes seconds.
+    const plans = JSON.stringify(outcome.scenery?.buildings.plans);
+    expect(plans.length).toBeGreaterThan(1_000);
+    expect(plans === JSON.stringify(whole?.buildings.plans)).toBe(true);
     expect(outcome.scenery?.streetNames).toEqual(whole?.streetNames);
   });
 
