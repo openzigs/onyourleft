@@ -24,8 +24,6 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>LSRequiresIPhoneOS</key>
-	<true/>
 	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
 	<array>
 		<string>FFFF</string>
@@ -45,6 +43,8 @@
 	<array>
 		<string>Bluetooth</string>
 	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>On Your Left uses Bluetooth to connect to your smart trainer, heart rate monitor and other cycling sensors: for example, to show your power and heart rate and to set the trainer’s resistance as you ride. While a ride you started is recording, it keeps receiving readings when the screen locks.</string>
 	<key>NSCameraUsageDescription</key>

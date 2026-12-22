@@ -26,10 +26,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         `dev.openzigs.onyourleft`, no team: CI builds it
                         unsigned) and `App/App/Info.plist` (the Bluetooth and
                         camera strings, `bluetooth-central` and no other
-                        background mode; since #3604 the four
-                        AccessorySetupKit keys, none empty) and, since #1775,
+                        background mode) and, since #1775,
                         `App/App/PrivacyInfo.xcprivacy` (no tracking, no
                         required-reason API, the collected data types).
+                        Since #3604 `Info.plist` also carries the four
+                        AccessorySetupKit keys, none of them empty.
                         `App/App/public`, `config.xml`,
                         `capacitor.config.json` and
                         `capacitor-cordova-ios-plugins/` are what `cap sync
