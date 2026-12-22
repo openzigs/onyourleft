@@ -172,6 +172,8 @@ export type GameTrainerKind =
    *
    * Before a ride: the rider's press on *Ride* asks for it (#503). During one:
    * it was asked for and the trainer did not grant it. See the module note.
+   * Also where control was granted only for an owed Stop (#4551): the rider
+   * has asked for none, so the press on *Ride* asks here too.
    */
   | 'no-control'
   /** Paired, controllable, offers simulation, and control is held. */
@@ -388,11 +390,12 @@ export interface GameTrainerPort {
    * A game ride has been put on the stage — #4317. `GameView` §`begin` calls
    * it once per ride, beside the simulation that makes §`teardown` call
    * {@link gameRideEnded}, so the two always pair. About the trainer: while a
-   * game ride is open the ride controller drops a Stop an earlier ride owes
-   * rather than asking the machine for control to send it
-   * (`ride/controller.ts` §`payOwedStop`), so this ride's gradient handle never
-   * reaches a machine the rider did not ask for. Writes nothing. Optional only
-   * so a double with no controller need not say.
+   * game ride is open the ride controller does not ask a trainer that comes
+   * back for control to send it the Stop an earlier ride owes
+   * (`ride/controller.ts` §`wire`), and one it was already asking reads as
+   * `no-control` here (#4551), so this ride's gradient handle never reaches a
+   * machine the rider did not ask for. Writes nothing. Optional only so a
+   * double with no controller need not say.
    */
   gameRideBegan?(): void;
   /**
@@ -744,6 +747,8 @@ interface TrainerFacts {
   readonly controllable: boolean;
   readonly canSimulate: boolean;
   readonly hasControl: boolean;
+  /** #4551: that control is an owed Stop's, and the rider has asked for none. */
+  readonly controlNotAskedFor?: boolean;
   readonly releaseFault?: string | undefined;
   /** Why the last request was refused — #509. @see GameTrainer.refusal */
   readonly refusal?: string | undefined;
@@ -1266,6 +1271,7 @@ function trainerKindFrom(
     readonly controllable: boolean;
     readonly canSimulate: boolean;
     readonly hasControl: boolean;
+    readonly controlNotAskedFor?: boolean;
   },
   control: GradientTrainer | undefined,
   workoutRunning: boolean,
@@ -1285,7 +1291,7 @@ function trainerKindFrom(
   if (!snapshot.canSimulate) {
     return { kind: 'no-simulation', control: undefined };
   }
-  if (!snapshot.hasControl) {
+  if (!snapshot.hasControl || snapshot.controlNotAskedFor === true) {
     return { kind: 'no-control', control: undefined };
   }
   return { kind: 'ready', control };

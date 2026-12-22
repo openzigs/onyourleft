@@ -118,7 +118,7 @@ import { COLLAPSIBLE_PANELS, writeRideChrome } from '../src/game/hud/ride-chrome
 import { writeRealisticWorldChoice } from '../src/game/world-preference';
 import { longestReplanSentence } from './replan-longest';
 import { RELEASE_INCOMPLETE } from '../src/workout/session';
-import type { WorkoutGraphInput } from '../src/workout/workout-graph';
+import { withTraceSample, type WorkoutGraphInput } from '../src/workout/workout-graph';
 import { MAXIMUM_ROUTE_NAME_LENGTH } from '../src/routes/save';
 import { AppShell } from '../src/shell/AppShell';
 import { viewGroupsLoaded } from './views-loaded';
@@ -1227,6 +1227,51 @@ const GRAPH: WorkoutGraphInput | undefined =
     : undefined;
 
 /**
+ * `&tick` with a `?graph=` — #3662: the strip's workout moves on a second
+ * every second, with a sample added, as the game's capture hands it over:
+ * a NEW object once a second and the same object between, so a frame that
+ * renders the HUD hands the strip the same workout. What
+ * `ride-workout.browser.spec.ts` §"#3662 frames" rides for twenty seconds.
+ */
+const GRAPH_TICKS = new URLSearchParams(window.location.search).has('tick');
+let graphNow: WorkoutGraphInput | undefined = GRAPH;
+if (GRAPH_TICKS && GRAPH !== undefined) {
+  window.setInterval(() => {
+    const was = graphNow ?? GRAPH;
+    const at = was.elapsedSeconds + 1;
+    const trace = was.trace ?? [];
+    const last = trace.at(-1);
+    graphNow = {
+      ...was,
+      elapsedSeconds: at,
+      trace:
+        last === undefined
+          ? trace
+          : withTraceSample(trace, {
+              ...last,
+              at,
+              power: 173 + Math.round(8 * Math.sin(at / 9)),
+            }),
+    };
+  }, 1000);
+}
+
+/**
+ * #3662: every long task (over 50 ms) the page has run since it loaded, in
+ * milliseconds, on `window.oylLongTasks` — what the frame cases in
+ * `ride-workout.browser.spec.ts` count. No browser spec measured this before.
+ */
+const LONG_TASKS: number[] = [];
+(window as unknown as { oylLongTasks?: number[] }).oylLongTasks = LONG_TASKS;
+if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      LONG_TASKS.push(entry.duration);
+    }
+  }).observe({ type: 'longtask', buffered: true });
+}
+
+/**
  * `ride.html?lap=riding` and `?lap=ended` — #1312: the ride is on a LOOP.
  *
  * - `riding`: the recording has a lap open, so the elevation strip's sentence
@@ -1297,7 +1342,7 @@ const TRAINER: GameTrainerPort = {
   rideLapSeconds: () => (LAP === 'ended' || LAP === 'riding' ? 59 * 60 + 59 : undefined),
   // #2263: the lap in progress's average power, as wide as the laps' own.
   rideLapAveragePower: () => (LAP === 'ended' || LAP === 'riding' ? watts(342) : undefined),
-  runningWorkout: () => GRAPH,
+  runningWorkout: () => graphNow,
   // #1244: a re-plan waiting, which is what puts *Keep the plan* on the HUD.
   workoutPlanChange: () => (GRAPH_REPLAN ? { waiting: REPLAN_WAITING, quiet: false } : undefined),
   keepThePlan: () => undefined,

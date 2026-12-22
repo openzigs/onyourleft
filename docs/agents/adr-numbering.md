@@ -17,8 +17,7 @@ It has the same authority as the root file. Where the text below says "this file
   finishes loading after the ride has started being taken up during it, past what the rider can see,
   on the owner's ruling of that day. **Proposed**: its D-1 is the ruling, and its D-7 puts four
   questions to the owner. It supersedes ADR 0054 D-2.4 in part; ADR 0054 and ADR 0026 each gained one
-  dated `## Amendments` pointer. 0111 is still claimed by the open pull request #4323. The next free
-  number is **0117**.
+  dated `## Amendments` pointer. The next free number is **0117**.
   ⚠️ **0115 is [ADR 0115](../adr/0115-every-built-in-course-may-be-a-rooms-course.md)**, taken by
   [#4590](https://github.com/openzigs/onyourleft/issues/4590) on 2026-12-20 for every built-in
   course being allowed as a room's course, named to the instance by its id and never sent, on the
@@ -79,7 +78,15 @@ It has the same authority as the root file. Where the text below says "this file
   claimed by an open pull request (0098 later merged, see its entry). ⚠️ **0110 is claimed by the open
   pull request #4044** ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), Accepted
   2026-12-09: the AI pacer and the AI bots on the hosted instance's key, superseding ADR 0071 D-5.1 and
-  ADR 0072 D-8.1 in part. The next free number is **0111**.
+  ADR 0072 D-8.1 in part. The next free number was then **0111**, which ADR 0111 below took.
+  ⚠️ **0111 is [ADR 0111](../adr/0111-ios-18-pairs-sensors-through-accessorysetupkit.md)**, taken by
+  [#3604](https://github.com/openzigs/onyourleft/issues/3604) on 2026-12-12: iOS 18 and later pairs
+  sensors through AccessorySetupKit's sheet, with the plugin's list as fallback, superseding the
+  owner's D-7 on #15 for iOS pairing only. **Accepted** by the owner on 2026-12-22, in its pull
+  request #4323, with Q1 to Q6 answered as recommended; ADR 0018 gained its dated `## Amendments`
+  pointer. It merged after ADRs 0112 to 0115 above had been taken, so the entries above that say
+  0111 is claimed by the open pull request #4323 were true when written, and it does not move the
+  next free number, which is **0116**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.

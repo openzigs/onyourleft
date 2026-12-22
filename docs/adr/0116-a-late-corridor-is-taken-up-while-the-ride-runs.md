@@ -9,8 +9,7 @@
 - **Date**: 2026-12-22
 - **Deciders**: **the owner**, for D-1. **The author** wrote D-2 to D-6, which wait on D-7's answers
 - **Issue**: [#4408](https://github.com/openzigs/onyourleft/issues/4408)
-- **Number**: **0116**, the next free number in the three numbering records on 2026-12-22. 0111 is
-  still claimed by the open pull request [#4323](https://github.com/openzigs/onyourleft/pull/4323)
+- **Number**: **0116**, the next free number in the three numbering records on 2026-12-22
 - **Supersedes, in part**: [ADR 0054](0054-towns-from-real-map-data.md) **D-2.4**, for one case: a
   chosen route's read that is still running when the ride on that route starts. Its sentence *"A
   read still running when the ride starts is abandoned, and that ride is drawn from whatever was

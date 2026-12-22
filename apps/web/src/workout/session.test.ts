@@ -42,6 +42,7 @@ import {
 } from '@onyourleft/domain';
 import { SensorError } from '@onyourleft/sensors';
 import { ftmsTrainer, type SimulatedDeviceSpec } from '@onyourleft/sensors/simulator';
+import type { ScheduleTimeout } from '@onyourleft/sensors/protocol';
 import { connectSimulatedTrainer } from '@onyourleft/sensors/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -121,8 +122,12 @@ const NO_FLAT_ROAD: Pick<WorkoutTrainer, 'canRideFlat' | 'rideFlat'> = {
 /** A `0x05` Set Target Power write, as octets: op code, then sint16 little-endian. */
 const targetWrite = (target: number): number[] => [SET_TARGET_POWER, target & 0xff, target >> 8];
 
-async function loop(timelineFactory = TWO_INTERVALS, spec?: SimulatedDeviceSpec) {
-  const trainer = await connectSimulatedTrainer(spec === undefined ? {} : { spec });
+async function loop(
+  timelineFactory = TWO_INTERVALS,
+  spec?: SimulatedDeviceSpec,
+  scheduleTimeout?: ScheduleTimeout,
+) {
+  const trainer = await connectSimulatedTrainer({ spec, scheduleTimeout });
   await trainer.control.requestControl();
   const session = createWorkoutSession({
     timeline: timelineFactory(),
@@ -630,6 +635,220 @@ describe('a large rise in ERG target is ramped, not stepped — #4425', () => {
     // To 750 W, three times the threshold, in steps of a fifth of 600 W.
     expect(targetsWritten(trainer)).toStrictEqual([150, 270, 390, 510, 630, 750]);
     expect(session.state().lastFault).toBe(targetCappedText(watts(750)));
+  });
+});
+
+// #4552: the ramp's steps are bounded by what the trainer CONFIRMED, not by
+// where the ride clock has got to.
+describe('each step of an ERG ramp is at most the planned step above the last confirmed target — #4552', () => {
+  /** 100 W, then 400 W: a 300 W rise, so a planned step of 60 W. */
+  const HARD_START = () => expandWorkout(workout([steady(6, 0.4), steady(60, 1.6)]));
+  const PLANNED_STEP = 300 / ERG_STEP_RAMP_SECONDS;
+
+  /**
+   * Every rise put on the wire, each against the last target the trainer had
+   * ANSWERED with success before it — read from the control point's own
+   * octets, in the order they crossed it, never from what the session says.
+   */
+  function risesAboveConfirmed(
+    wire: readonly { readonly direction: string; readonly bytes: readonly number[] }[],
+  ): number[] {
+    const rises: number[] = [];
+    let asked: number | undefined;
+    let confirmed: number | undefined;
+    for (const { direction, bytes } of wire) {
+      if (direction === 'write' && bytes[0] === SET_TARGET_POWER) {
+        asked = (bytes[1] ?? 0) | ((bytes[2] ?? 0) << 8);
+        if (confirmed !== undefined) {
+          rises.push(asked - confirmed);
+        }
+      } else if (direction === 'indication' && bytes[1] === SET_TARGET_POWER && bytes[2] === 0x01) {
+        confirmed = asked;
+      }
+    }
+    return rises;
+  }
+
+  /** Tick at each of `at`, each write answered before the next. */
+  async function tickAt(session: WorkoutSession, at: readonly number[]): Promise<void> {
+    for (const second of at) {
+      session.tick(seconds(second));
+      await session.settled();
+    }
+  }
+
+  it('climbs one planned step a tick however far apart the ticks are', async () => {
+    const { trainer, session } = await loop(HARD_START);
+    session.start(seconds(0));
+    await tickAt(session, [0, 6, 10, 19, 21, 40, 41, 42]);
+
+    expect(targetsWritten(trainer)).toStrictEqual([100, 160, 220, 280, 340, 400]);
+    expect(Math.max(...risesAboveConfirmed(trainer.wire))).toBe(PLANNED_STEP);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(400);
+  });
+
+  it('is not hurried by ticks that come fast after a gap', async () => {
+    const { trainer, session } = await loop(HARD_START);
+    session.start(seconds(0));
+    // One step at 6 s, nothing until 12 s, then four ticks a second.
+    await tickAt(session, [0, 6, 12]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(220);
+    await tickAt(session, [12.25, 12.5, 12.75, 13]);
+    // A second later it is one planned step on, not four.
+    expect(trainer.targetPowerOnTheTrainer()).toBe(280);
+    await tickAt(session, [13.25, 13.5, 13.75, 14, 14.25, 14.5, 14.75, 15]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(400);
+    expect(Math.max(...risesAboveConfirmed(trainer.wire))).toBeLessThanOrEqual(PLANNED_STEP);
+  });
+
+  it('takes one planned step from a step the trainer confirmed late', async () => {
+    const { trainer, session } = await loop(HARD_START);
+    session.start(seconds(0));
+    await ride(session, 0, 5);
+
+    // The first step goes out and is answered only at 15 s, long after the
+    // ramp's own five seconds.
+    trainer.stall();
+    for (let second = 6; second <= 14; second += 1) {
+      session.tick(seconds(second));
+    }
+    await flush();
+    expect(targetsWritten(trainer)).toStrictEqual([100, 160]);
+    trainer.release();
+    await session.settled();
+    expect(trainer.targetPowerOnTheTrainer()).toBe(160);
+
+    await ride(session, 15, 20);
+    expect(targetsWritten(trainer)).toStrictEqual([100, 160, 220, 280, 340, 400]);
+    expect(Math.max(...risesAboveConfirmed(trainer.wire))).toBe(PLANNED_STEP);
+  });
+
+  it('says it is on a ramp from the first step confirmed until the target is, and not while a step is refused', async () => {
+    const { trainer, session } = await loop(HARD_START);
+    session.start(seconds(0));
+    await ride(session, 0, 5);
+    expect(session.state().ramping).toBe(false);
+    await ride(session, 6, 9);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(340);
+    expect(session.state().ramping).toBe(true);
+
+    // The target itself on its way: what is held is still the ramp's step.
+    trainer.stall();
+    session.tick(seconds(10));
+    await flush();
+    expect(targetsWritten(trainer).at(-1)).toBe(400);
+    expect(session.state().ramping).toBe(true);
+    trainer.release();
+    await session.settled();
+    expect(session.state().ramping).toBe(false);
+
+    // Again, and this time the machine takes control away on the way up.
+    const second = await loop(HARD_START);
+    second.session.start(seconds(0));
+    await ride(second.session, 0, 7);
+    expect(second.session.state().ramping).toBe(true);
+    second.trainer.handle().script({ kind: 'control-permission-lost' });
+    await ride(second.session, 8, 9);
+    expect(second.session.state().ramping).toBe(false);
+    // Nor while the next try is on its way: nothing says it will be taken.
+    await second.trainer.control.requestControl();
+    second.trainer.stall();
+    second.session.tick(seconds(10));
+    await flush();
+    expect(second.session.state().writing).toBe(true);
+    expect(second.session.state().ramping).toBe(false);
+    second.trainer.release();
+    await second.session.settled();
+    expect(second.session.state().ramping).toBe(true);
+  });
+
+  it('starts again from the last confirmed target when a step is never answered', async () => {
+    const timeouts: (() => void)[] = [];
+    const { trainer, session } = await loop(HARD_START, undefined, (_after, run) => {
+      timeouts.push(run);
+      return () => undefined;
+    });
+    session.start(seconds(0));
+    await ride(session, 0, 6);
+    expect(targetsWritten(trainer)).toStrictEqual([100, 160]);
+
+    // The step to 220 W is lost: the client gives up on it, and can no longer
+    // say what the trainer holds. 160 W is still the last it confirmed.
+    trainer.stall();
+    session.tick(seconds(7));
+    await flush();
+    timeouts.at(-1)?.();
+    await session.settled();
+    expect(trainer.control.targetPower()).toStrictEqual({ kind: 'unknown', attempted: 220 });
+    trainer.release();
+    await flush();
+
+    const before = trainer.wire.length;
+    await ride(session, 13, 13);
+    // From 160 W by a fifth of the 240 W left; never the block's 400 W.
+    expect(targetsWritten(trainer, before)).toStrictEqual([208]);
+    await ride(session, 14, 18);
+    expect(targetsWritten(trainer, before)).toStrictEqual([208, 256, 304, 352, 400]);
+  });
+
+  it('still reaches the target on a trainer whose increment is coarser than the step', async () => {
+    // 100 W to 160 W by 12 W steps, on a machine that holds only every 25 W:
+    // the first step lands on the 100 W it already held.
+    const { trainer, session } = await loop(
+      () => expandWorkout(workout([steady(6, 0.4), steady(60, 0.64)])),
+      ftmsTrainer({ id: 'kickr', powerIncrement: watts(25) }),
+    );
+    session.start(seconds(0));
+    await ride(session, 0, 20);
+
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+    expect(session.state().writing).toBe(false);
+    // One increment at a time, the least such a machine can be raised by.
+    expect(Math.max(...risesAboveConfirmed(trainer.wire))).toBe(25);
+  });
+
+  it('holds the bound on a trainer that rounds each step down', async () => {
+    // 100 W to 185 W: steps of 17 W, on a machine that holds every 5 W.
+    const { trainer, session } = await loop(
+      () => expandWorkout(workout([steady(6, 0.4), steady(60, 0.74)])),
+      ftmsTrainer({ id: 'kickr', powerIncrement: watts(5) }),
+    );
+    session.start(seconds(0));
+    await ride(session, 0, 20);
+
+    expect(trainer.targetPowerOnTheTrainer()).toBe(185);
+    expect(Math.max(...risesAboveConfirmed(trainer.wire))).toBeLessThanOrEqual(17);
+  });
+
+  // The owner's ruling of 2026-12-19: none confirmed is written at once.
+  it('writes the first target after a free ride at once, though the ride cut a ramp short', async () => {
+    const { trainer, session } = await flatLoop([
+      steady(6, 0.4),
+      steady(2, 1.4),
+      { kind: 'free-ride', seconds: seconds(6) },
+      steady(30, 1.2),
+    ]);
+    session.start(seconds(0));
+    await ride(session, 0, 13);
+    expect(trainer.gradeOnTheTrainer()).toBe(0);
+    expect(targetsWritten(trainer)).toStrictEqual([100, 150, 200]);
+
+    await ride(session, 14, 16);
+    expect(targetsWritten(trainer)).toStrictEqual([100, 150, 200, 300]);
+  });
+
+  it('writes a workout’s first target at once, though the one before it stopped on a ramp', async () => {
+    const { trainer, session } = await loop(HARD_START);
+    session.start(seconds(0));
+    await ride(session, 0, 7);
+    // The machine can no longer be said to hold the ramp's last step.
+    await trainer.control.stop();
+    expect(trainer.control.targetPower().kind).toBe('unknown');
+    const before = trainer.wire.length;
+
+    session.start(seconds(20), seconds(10));
+    await ride(session, 20, 21);
+    expect(targetsWritten(trainer, before)).toStrictEqual([400]);
   });
 });
 
@@ -1891,13 +2110,16 @@ describe('a refused write is reported and retried, not thrown', () => {
     expect(session.state().lastFault).toContain('trainer');
     expect(session.state().player.status).toBe('running');
     // A refused write is the one way an unchanged target is asked for again:
-    // once control is taken back, the next tick writes the same 250 W with no
-    // interval boundary to prompt it.
+    // once control is taken back, the next tick asks for the same 250 W with no
+    // interval boundary to prompt it. #4552: what was refused was the first
+    // step of the ramp to it, so the ramp starts again from the 150 W the
+    // trainer last confirmed, and does not go to 250 W at once.
     await trainer.control.requestControl();
     const before = trainer.wire.filter((entry) => entry.direction === 'write').length;
     await ride(session, 7, 7);
     const writes = trainer.wire.filter((entry) => entry.direction === 'write');
-    expect(writes.slice(before).map((entry) => entry.bytes)).toStrictEqual([targetWrite(250)]);
+    expect(writes.slice(before).map((entry) => entry.bytes)).toStrictEqual([targetWrite(170)]);
+    await ride(session, 8, 7 + ERG_STEP_RAMP_SECONDS - 1);
     expect(trainer.targetPowerOnTheTrainer()).toBe(250);
   });
 });
