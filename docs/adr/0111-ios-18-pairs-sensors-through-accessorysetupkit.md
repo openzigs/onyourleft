@@ -1,8 +1,12 @@
 # ADR 0111: iOS 18 and later pairs sensors through AccessorySetupKit, with the plugin's list as fallback
 
-- **Status**: **Accepted (2026-12-12)**, by the owner, who on 2026-12-12 accepted the decision and
-  the recommended answer to each of the six questions under "Questions for the owner". The owner
-  decided the direction on 2026-12-01 on [#3604](https://github.com/openzigs/onyourleft/issues/3604)
+- **Status**: **Accepted, 2026-12-22**, by the owner, with each of the six questions under "Questions
+  for the owner" answered as recommended: Q1 yes, Q2 yes, Q3 yes, and the device check decides it;
+  Q4 a follow-up issue ([#4325](https://github.com/openzigs/onyourleft/issues/4325)); Q5 no
+  migration item now; Q6 yes
+  ([ruling](https://github.com/openzigs/onyourleft/pull/4323#issuecomment-7949503340)). An earlier
+  acceptance in the same terms was recorded in that pull request on 2026-12-12. The owner decided
+  the direction on 2026-12-01 on [#3604](https://github.com/openzigs/onyourleft/issues/3604)
 - **Date**: 2026-12-12
 - **Deciders**: **the owner**. The author writes the decision down
 - **Issue**: [#3604](https://github.com/openzigs/onyourleft/issues/3604), after spike
@@ -117,3 +121,19 @@ And, as the owner's decision of 2026-12-01 on #3604 records from the device rows
   UUID alone (spike §2.2's two Apple pages disagree): those kinds would then need the list.
 - A sheet that does not answer at all on some iOS 18 build: the transport bounds `activate` at three
   seconds and falls back to the list.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-22** — **Decision 5's second clause describes code that was changed in review before this
+  merged.** After a sheet refused as not active (550), the web side does not wait for the page to
+  come back to the foreground: it holds nothing over, and the rider's next press asks again. The
+  rule itself stands: no sheet is shown while the app is not in the foreground, because the web side
+  opens none while the page is hidden and the Swift checks that the app is active on every ask. The
+  latch was taken out because iOS also refuses while the app is only inactive (Control Center, a
+  system alert), when the page sees no change of visibility to clear it. Where the questions say
+  "D-1" to "D-8" they mean items 1 to 8 of the Decision; "D-7" and "D-9" in the header are the
+  owner's decisions on #15. (#3604)
