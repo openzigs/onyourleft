@@ -44,7 +44,6 @@ import { loadBuiltInCourse, type BuiltInCourseSources } from '../rooms/built-in-
 import { northProfile } from '../rooms/rooms-testing';
 import { createRoomPort } from './room-port';
 import { createRoomsPort } from './rooms-port';
-import { testTrimKey } from '../detail/trim-key-testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
@@ -193,7 +192,6 @@ async function rider(
       signingKey: dependencies.signingKey,
       send,
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: (id) => loadBuiltInCourse(id, bundle),
     });
   return { storage, dependencies, port, rooms };

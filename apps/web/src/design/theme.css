@@ -6340,9 +6340,11 @@ select.oyl-input {
 /*
  * A Pair button whose pairing is under way (#1826): `aria-busy` and
  * `aria-disabled`, so it stays a tab stop and says it is busy, and looks the
- * way an unavailable ask control does (#805), with the progress cursor.
+ * way an unavailable ask control does (#805), with the progress cursor. The
+ * same for *Try again* on a ride's shared copy (#4574).
  */
-.oyl-pairing .oyl-button[aria-busy='true'] {
+.oyl-pairing .oyl-button[aria-busy='true'],
+.oyl-shared-copy .oyl-button[aria-busy='true'] {
   cursor: progress;
   border-color: var(--oyl-color-border);
   background: var(--oyl-color-surface);
@@ -7901,6 +7903,15 @@ select.oyl-input {
       grid-column: 1 / -1;
     }
   }
+}
+
+/*
+ * A ride's shared copy that could not be worked out (#4574). The answer holds
+ * its own margins, so the height `ActivityDetailView.tsx` §`SharedFailed`
+ * keeps through another try is the whole of what the message took.
+ */
+.oyl-shared-copy__answer {
+  display: flow-root;
 }
 
 /*
@@ -10432,6 +10443,16 @@ html:has(.oyl-open-world__go) {
   font-size: 1.5rem;
 }
 
+/* #3662: the workout strip's two readings, at the size this tier's are —
+   *To go*'s — wherever this tier is sized (`WorkoutGraph.test.tsx` holds
+   each pair equal). Its own rule, not this one's selector list: that list is
+   what `hud-value-size.test.ts` reads. */
+.oyl-workout-strip__readings .oyl-hud__value {
+  font-size: 1.5rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 /* #259. A value that is a WORD rather than a magnitude.
 
    ⚠️ A grid track's `minmax()` floor is a floor rather than an `auto`: the
@@ -10982,11 +11003,22 @@ html:has(.oyl-open-world__go) {
  * against each other. ⚠️ So this rule comes AFTER that one: it restates
  * `display`.
  *
- * ONE lane, a thin bar of the workout, and one line of text
+ * #3662: two readings (the target and the time left in the block, in the
+ * HUD's own reading and label classes at the *To go* tile's size), one lane
+ * of about 40 px (the band to ride in and the power), the whole workout's
+ * profile in the HUD's zone colours, and one line naming the next block
  * (`workout/WorkoutGraph.tsx` §WORKOUT_STRIP_PAINTS says why, and holds these
  * rules to its table). ⚠️ No well: it draws on the HUD panel's own
  * `hudSurface` with the HUD's own tokens, each a pair `tokens.ts` holds
  * against that surface.
+ *
+ * ⚠️ **Nothing here moves, and nothing costs a layer**: no transition, no
+ * animation, no filter, no shadow (#3662, the frame rule). The strip renders
+ * once a second and its box has a fixed size, so its text changes lay out
+ * nothing outside it.
+ *
+ * Its own size container, so a short strip drops what matters least first:
+ * the "Next" line, then the lane — never the readings.
  */
 .oyl-workout-strip {
   /* #1313: a hairline between the route's own lines above ("0% complete")
@@ -10994,30 +11026,48 @@ html:has(.oyl-open-world__go) {
      caption of the workout's bar. Inside the box (`border-box`), so the strip
      is still exactly the route plan's size. */
   border-top: 1px solid var(--oyl-color-hud-border);
+  container: oyl-workout-strip / size;
   display: flex;
   flex-direction: column;
-  gap: var(--oyl-space-xs);
+  gap: 2px;
   padding-top: var(--oyl-space-xs);
+}
+
+/* Target and Left side by side, each a label over its value. */
+.oyl-workout-strip__readings {
+  column-gap: var(--oyl-space-md);
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  margin: 0;
+}
+
+.oyl-workout-strip__readings .oyl-hud__label {
+  line-height: 1;
 }
 
 .oyl-workout-strip__lane {
   display: block;
   flex: 1 1 0;
   min-height: 0;
+  /* The newest reading's dot sits on its right edge (#3661's lane). */
+  overflow: visible;
   width: 100%;
 }
 
-/* `visible`: the now mark stands out above and below the bar. */
-.oyl-workout-strip__progress {
+/* `visible`: the now tick's casing stands out of the bar's ends. */
+.oyl-workout-strip__profile {
   display: block;
   flex: none;
-  height: 0.5rem;
+  height: 1.25rem;
   overflow: visible;
   width: 100%;
 }
 
 .oyl-workout-strip__text {
-  color: var(--oyl-color-hud-ink);
+  color: var(--oyl-color-hud-ink-muted);
   flex: none;
   font-size: var(--oyl-font-size-sm);
   font-variant-numeric: tabular-nums;
@@ -11026,8 +11076,51 @@ html:has(.oyl-open-world__go) {
   white-space: nowrap;
 }
 
+/* A short strip: the line goes first, then the lane. Measured in the pinned
+   Chromium: the readings are 37 px at the tier's 1.5 rem and 52 px at its
+   tablet 2.45 rem, the bar 20 px, the line 16 px, a gap 2 px. At 128 px (a
+   landscape tablet) all of it, the lane about 29 px; at 96 px (#1169's
+   802×600) no line, the lane about 30 px; at 80 px (a tablet upright, the
+   readings at 2.45 rem) the readings and the bar. */
+@container oyl-workout-strip (max-height: 7.5rem) {
+  .oyl-workout-strip__text {
+    display: none;
+  }
+}
+
+@container oyl-workout-strip (max-height: 5.25rem) {
+  .oyl-workout-strip__lane {
+    display: none;
+  }
+}
+
+/* The tablet tier, where the readings are *To go*'s 2.45 rem (and, as that
+   rule is, only while riding): the lane goes when it would be under 24 px,
+   the floor `ride-workout.browser.spec.ts` holds a lane to. ⚠️ A container
+   query reads the strip's CONTENT box, its height less the 4 px padding and
+   the 1 px hairline above. Measured in the pinned Chromium at 1280×800, the
+   strip set a pixel at a time: with no line the lane is that content height
+   less 76 px (readings 52, profile 20, two 2 px gaps), with the line less
+   94 px (the 16 px line and its gap).
+   - The lane: 76 + 24 = 100 px = 6.25 rem.
+   - The line needs no rule of its own here: it shows above the 7.5 rem
+     (120 px) cutoff above, where the lane is at least 121 − 94 = 27 px.
+   Owner ruling 2026-12-20 (#4547): at #3227's 1 : 1 window the strip is
+   6 rem, 96 px (a 91 px content box), and its lane was 15 px, so there the
+   lane is not drawn and the readings keep their size; a landscape tablet's
+   8 rem strip keeps its lane (29 px) and its line.
+   `ride-workout.browser.spec.ts` §"never leaves the lane under its floor"
+   sets the strip to every height from 80 to 136 px. */
+@media (min-width: 46rem) and (min-height: 47rem) {
+  @container oyl-workout-strip (height < 6.25rem) {
+    .oyl-game--riding .oyl-workout-strip__lane {
+      display: none;
+    }
+  }
+}
+
 /* What is asked is dashed; what the rider is doing is solid. */
-.oyl-workout-strip__target {
+.oyl-workout-strip__band {
   fill: none;
   stroke: var(--oyl-color-hud-ink-muted);
   stroke-dasharray: 5 3;
@@ -11041,6 +11134,23 @@ html:has(.oyl-open-world__go) {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The newest reading: a round dot over a wider `hudSurface` one. */
+.oyl-workout-strip__newest-casing {
+  fill: none;
+  stroke: var(--oyl-color-hud-surface);
+  stroke-linecap: round;
+  stroke-width: 9;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-strip__newest {
+  fill: none;
+  stroke: var(--oyl-color-hud-ink);
+  stroke-linecap: round;
+  stroke-width: 5;
   vector-effect: non-scaling-stroke;
 }
 
@@ -11061,21 +11171,54 @@ html:has(.oyl-open-world__go) {
   vector-effect: non-scaling-stroke;
 }
 
-.oyl-workout-strip__track {
+/* The profile: every block at its height, in its zone's HUD colour. */
+.oyl-workout-strip__zone--1 {
+  fill: var(--oyl-color-hud-zone1);
+}
+
+.oyl-workout-strip__zone--2 {
+  fill: var(--oyl-color-hud-zone2);
+}
+
+.oyl-workout-strip__zone--3 {
+  fill: var(--oyl-color-hud-zone3);
+}
+
+.oyl-workout-strip__zone--4 {
+  fill: var(--oyl-color-hud-zone4);
+}
+
+.oyl-workout-strip__zone--5 {
+  fill: var(--oyl-color-hud-zone5);
+}
+
+.oyl-workout-strip__zone--6 {
+  fill: var(--oyl-color-hud-zone6);
+}
+
+.oyl-workout-strip__zone--7 {
+  fill: var(--oyl-color-hud-zone7);
+}
+
+/* Ridden: a line under the bar from the start to now. */
+.oyl-workout-strip__ridden {
   fill: none;
-  stroke: var(--oyl-color-hud-border);
-  stroke-width: 1;
+  stroke: var(--oyl-color-hud-ink);
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
-.oyl-workout-strip__done {
-  fill: var(--oyl-color-hud-ink-muted);
+.oyl-workout-strip__now-casing {
+  fill: none;
+  stroke: var(--oyl-color-hud-surface);
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
 }
 
 .oyl-workout-strip__now {
   fill: none;
   stroke: var(--oyl-color-hud-ink);
-  stroke-width: 3;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
@@ -13683,9 +13826,12 @@ html:has(.oyl-open-world__go) {
  * ⚠️ #419: **what gives way is the strip's one line, which is stacked here as
  * in #1169's band**, because 262 px is narrower than the 271 px it overflowed
  * there; the route plan and the strip are 6 rem, one line taller, so #1307's
- * size parity holds and the lane keeps its 36 px. **The 6 rem plan and the
- * stacking are for exactly 1 : 1 only**: a landscape near-square window
- * (1000×850) is not narrowed as far, and keeps #2070's 8 rem plan and one line.
+ * size parity holds. Since #3662 the readings are *To go*'s 2.45 rem here, so
+ * the strip's lane gives way too (§"THE RUNNING WORKOUT'S STRIP ON THE HUD",
+ * owner ruling 2026-12-20) and the readings keep their size. **The 6 rem plan
+ * and the stacking are for exactly 1 : 1 only**: a landscape near-square
+ * window (1000×850) is not narrowed as far, and keeps #2070's 8 rem plan and
+ * one line.
  *
  * The actions panel keeps its 20 rem while it holds only the actions row: it
  * starts at x = 572, inside the box's width, but below it (from y = 769 in a
@@ -15511,6 +15657,11 @@ html:has(.oyl-open-world__go) {
   }
 
   .oyl-game--riding .oyl-hud__fields--secondary .oyl-hud__value {
+    font-size: 2.45rem;
+  }
+
+  /* #3662: the workout strip's readings, at this tier's size here too. */
+  .oyl-game--riding .oyl-workout-strip__readings .oyl-hud__value {
     font-size: 2.45rem;
   }
 

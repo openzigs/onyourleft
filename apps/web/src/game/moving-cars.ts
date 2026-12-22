@@ -992,7 +992,7 @@ export function crossingCarAt(car: CrossingCar, junction: number, rider: number)
 }
 
 /** Where the rider is drawn while `car` is at `s` on its path, with its junction at `junction`. */
-function riderWhenAt(car: CrossingCar, junction: number, s: number): number {
+export function riderWhenAt(car: CrossingCar, junction: number, s: number): number {
   return junction - JUNCTION_CLEAR_METRES + (s - car.clear) / car.pace;
 }
 

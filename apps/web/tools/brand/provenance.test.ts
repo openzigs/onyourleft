@@ -7,7 +7,7 @@
  * versions, which CI does not install, so CI does not re-run it — `--check` is
  * run by hand and quoted in the pull request that changes it,
  * the shape `tools/realistic/provenance.test.ts` has for Blender. What runs
- * here, on every pull request, is everything that does not need the pipeline:
+ * here, before every merge, is everything that does not need the pipeline:
  *
  * 1. **The manifest is the pipeline's own table.** Every source and every
  *    output in `brand.json` has an `ASSETS.toml` row carrying exactly the

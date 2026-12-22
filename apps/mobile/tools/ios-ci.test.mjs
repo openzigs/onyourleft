@@ -11,6 +11,7 @@
  * it exists to refuse, and that the job runs each one, where it must run.
  */
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,6 +106,9 @@ const BUILT = Object.freeze({
   NSBluetoothAlwaysUsageDescription:
     'On Your Left connects to your smart trainer and sensors over Bluetooth.',
   NSCameraUsageDescription: 'On Your Left opens the camera only when you turn it on.',
+  NSLocalNetworkUsageDescription:
+    'On Your Left sends pictures to your own computer on this network only when you switch that on.',
+  NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
   ITSAppUsesNonExemptEncryption: false,
   CFBundleSupportedPlatforms: ['iPhoneSimulator'],
   CFBundleIcons: {
@@ -117,6 +121,10 @@ const BUILT = Object.freeze({
     },
   },
   UILaunchStoryboardName: 'LaunchScreen',
+  NSAccessorySetupKitSupports: ['Bluetooth'],
+  NSAccessorySetupBluetoothServices: ['1826', '180D', '1818', '1816'],
+  NSAccessorySetupBluetoothNames: ['OYL-ASK-UNUSED'],
+  NSAccessorySetupBluetoothCompanyIdentifiers: ['FFFF'],
 });
 
 /** @param {Record<string, unknown>} change */
@@ -156,6 +164,50 @@ describe('the built Info.plist', () => {
     expect(builtAppProblems(built({ NSCameraUsageDescription: undefined }))).toEqual([
       'NSCameraUsageDescription is missing',
     ]);
+  });
+
+  it('fails a missing local-network string — #1774, the native request to the rider’s computer', () => {
+    expect(builtAppProblems(built({ NSLocalNetworkUsageDescription: undefined }))).toEqual([
+      'NSLocalNetworkUsageDescription is missing',
+    ]);
+  });
+
+  it('fails unless ATS allows the local network and only that — #1774', () => {
+    // iOS 17's ATS refuses plain `http:` to an IP address without this key,
+    // and that is the one request the rider's computer is reached by.
+    expect(builtAppProblems(built({ NSAppTransportSecurity: undefined }))).toEqual([
+      'NSAppTransportSecurity.NSAllowsLocalNetworking is missing, not true',
+    ]);
+    expect(builtAppProblems(built({ NSAppTransportSecurity: {} }))).toEqual([
+      'NSAppTransportSecurity.NSAllowsLocalNetworking is missing, not true',
+    ]);
+    expect(
+      builtAppProblems(built({ NSAppTransportSecurity: { NSAllowsLocalNetworking: 'YES' } })),
+    ).toEqual(['NSAppTransportSecurity.NSAllowsLocalNetworking is "YES", not true']);
+    // Arbitrary loads would let the app reach any `http:` host, which is what
+    // App Review asks a justification for; present at all, even false, is refused.
+    for (const value of [true, false]) {
+      expect(
+        builtAppProblems(
+          built({
+            NSAppTransportSecurity: {
+              NSAllowsLocalNetworking: true,
+              NSAllowsArbitraryLoads: value,
+            },
+          }),
+        ),
+        String(value),
+      ).toEqual([
+        'NSAppTransportSecurity.NSAllowsArbitraryLoads is set: only local networking is allowed',
+      ]);
+    }
+  });
+
+  it('fails NSBonjourServices — the path refuses `.local` names, so nothing browses (#1774)', () => {
+    expect(builtAppProblems(built({ NSBonjourServices: ['_http._tcp'] }))).toEqual([
+      'NSBonjourServices is set: the app discovers nothing on the local network',
+    ]);
+    expect(builtAppProblems(built({ NSBonjourServices: [] }))).toHaveLength(1);
   });
 
   it('fails anything but iPhone and iPad (D-3)', () => {
@@ -205,6 +257,27 @@ describe('the built Info.plist', () => {
     ).toHaveLength(2);
     expect(builtAppProblems(null)).toEqual(['the built Info.plist is not a dictionary']);
     expect(builtAppProblems([])).toEqual(['the built Info.plist is not a dictionary']);
+  });
+});
+
+describe('the AccessorySetupKit keys in the built Info.plist — #3604', () => {
+  it('refuses an empty or missing name or company-identifier list, which crashes the app', () => {
+    for (const key of [
+      'NSAccessorySetupBluetoothNames',
+      'NSAccessorySetupBluetoothCompanyIdentifiers',
+    ]) {
+      expect(builtAppProblems(built({ [key]: [] })), key).toHaveLength(1);
+      expect(builtAppProblems(built({ [key]: [' '] })), key).toHaveLength(1);
+      expect(builtAppProblems(built({ [key]: undefined })), key).toHaveLength(1);
+    }
+  });
+
+  it('holds the services to exactly the four the sheet lists, and the kind to Bluetooth', () => {
+    expect(
+      builtAppProblems(built({ NSAccessorySetupBluetoothServices: ['1826', '180D', '1818'] })),
+    ).toHaveLength(1);
+    expect(builtAppProblems(built({ NSAccessorySetupKitSupports: ['WiFi'] }))).toHaveLength(1);
+    expect(builtAppProblems(built({ NSAccessorySetupKitSupports: undefined }))).toHaveLength(1);
   });
 });
 
@@ -982,6 +1055,14 @@ function iosJobProblems(workflow) {
     }
   }
   problems.push(...packageProblems(job));
+  // #3615, #4676: it runs on the filter's word and no other. An `if:` on the
+  // event alone would leave the build out of a pull request that changes the
+  // native project, which scripts/never-acquired.sh counts on having built.
+  if (/^ {4}needs: (.+)$/m.exec(job)?.[1] !== 'changes')
+    problems.push('the job does not wait for the change filter');
+  const condition = /^ {4}if: (.+)$/m.exec(job)?.[1];
+  if (condition !== "needs.changes.outputs.ios == 'true'")
+    problems.push(`the job runs on \`${String(condition)}\`, not on the filter’s word`);
   const rules = jobOf(workflow, 'rules');
   const needs = (/^ {4}needs: \[(.*)\]$/m.exec(rules)?.[1] ?? '').split(',').map((id) => id.trim());
   if (!needs.includes('ios')) problems.push('the required `rules` job does not need `ios`');
@@ -1078,6 +1159,42 @@ describe('the `ios` job of rules.yml — #1756', () => {
     );
     expect(altered).not.toBe(WORKFLOW);
     expect(iosJobProblems(altered)).toEqual(['the required `rules` job does not need `ios`']);
+  });
+
+  it('goes red when it runs on anything but the change filter’s word — #4676', () => {
+    const filtered = "    if: needs.changes.outputs.ios == 'true'\n";
+    expect(WORKFLOW.split(filtered)).toHaveLength(2);
+    // The condition the test shards have, which no pull request meets.
+    const queueOnly = "github.event_name != 'pull_request'";
+    expect(iosJobProblems(WORKFLOW.replace(filtered, `    if: ${queueOnly}\n`))).toEqual([
+      `the job runs on \`${queueOnly}\`, not on the filter’s word`,
+    ]);
+    expect(iosJobProblems(WORKFLOW.replace(filtered, ''))).toEqual([
+      'the job runs on `undefined`, not on the filter’s word',
+    ]);
+    const unfiltered = WORKFLOW.replace(/(^ {2}ios:\n(?: {4}.*\n)*?) {4}needs: changes\n/m, '$1');
+    expect(unfiltered).not.toBe(WORKFLOW);
+    expect(iosJobProblems(unfiltered)).toEqual(['the job does not wait for the change filter']);
+  });
+
+  it('is asked for by the native project and the install, not by web code — #4676', () => {
+    const asks = (/** @type {string} */ path) =>
+      spawnSync('bash', [join(ROOT, 'scripts', 'ios-affected.sh'), '--classify'], {
+        input: `${path}\n`,
+        encoding: 'utf8',
+      }).stdout.trim();
+    for (const path of [
+      'apps/mobile/tools/ios-ci.mjs',
+      PACKAGE_RESOLVED,
+      'pnpm-lock.yaml',
+      '.github/workflows/rules.yml',
+      '.github/workflows/ios-release.yml',
+    ]) {
+      expect(asks(path), path).toBe('true');
+    }
+    for (const path of ['apps/web/src/main.tsx', 'packages/sensors/src/index.ts']) {
+      expect(asks(path), path).toBe('false');
+    }
   });
 
   it('goes red when no Xcode is selected, or one below the floor', () => {

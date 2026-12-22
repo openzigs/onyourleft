@@ -57,6 +57,7 @@ import {
   stubActivity,
   stubDetail,
   stubLap,
+  stubTwoRides,
   type FakeIntersectionObservers,
   type StubDetail,
 } from '../detail/testing';
@@ -66,6 +67,8 @@ import {
   sharedCopyButton,
   sharedCopyPending,
   sharedCopyReady,
+  sharedCopyRetryButton,
+  sharedCopyRetryOffered,
   showSharedCopy,
 } from '../detail/shared-copy-testing';
 import {
@@ -99,6 +102,7 @@ import {
   HOVER_SETTLE_MS,
   NO_WORKOUT_THRESHOLD,
   READING_RIDE_TEXT,
+  SHARED_FAILED_TEXT,
 } from './ActivityDetailView';
 import { AnalysisView } from './AnalysisView';
 
@@ -882,6 +886,215 @@ describe('#63 — the map on the detail screen', () => {
     expect(document.body.textContent).not.toContain('Your own view shows your own track, whole');
   });
 
+  type FailingStep = 'positions' | 'zones' | 'trim key' | 'no positions';
+
+  /**
+   * An outdoor ride whose shared copy fails at one step of `loadSharedTrack`
+   * while `refuse(true)` holds. Off until then: the rider's own line is read
+   * through the same position channels, and first.
+   */
+  function failingAt(step: FailingStep): {
+    readonly port: StubDetail;
+    readonly refuse: (now: boolean) => void;
+  } {
+    const base = outdoorRide([homeZone()]);
+    let refusing = false;
+    const refuseAt = (at: FailingStep): void => {
+      if (refusing && at === step) throw new Error(`refused at ${String(HOME.latitude)}`);
+    };
+    return {
+      port: {
+        ...base,
+        store: {
+          ...base.store,
+          getStreamChannel: async (owner, id, channel) => {
+            if (channel === 'latitude' || channel === 'longitude') {
+              refuseAt('positions');
+              if (refusing && step === 'no positions') return undefined;
+            }
+            return base.store.getStreamChannel(owner, id, channel);
+          },
+          listPrivacyZones: async (owner) => {
+            refuseAt('zones');
+            return base.store.listPrivacyZones(owner);
+          },
+          getTrimKey: async (owner) => {
+            refuseAt('trim key');
+            return base.store.getTrimKey(owner);
+          },
+        },
+      },
+      refuse: (now) => {
+        refusing = now;
+      },
+    };
+  }
+
+  /** The page after a failed shared copy: said, retryable, and nothing drawn as shared. */
+  function expectSharedCopyFailed(map: StubMapPort): void {
+    const text = document.body.textContent;
+    expect(sharedCopyPending()).toBe(false);
+    expect(text).toContain(SHARED_FAILED_TEXT);
+    // The whole own track is what the map holds, so the page says whose it is.
+    // One map throughout: a track taken away would destroy it and hide the line.
+    expect(map.created).toHaveLength(1);
+    expect(map.created[0]?.destroyed).toBe(false);
+    expect(coordinatesNowOn(map.created[0] as never)).toHaveLength(300);
+    expect(text).toContain('Your own view shows your own track, whole');
+    expect(text).not.toContain('Positions withheld');
+    expect(text).not.toContain('Shared distance');
+    // What refused is not quoted: its message may carry a position.
+    expect(text).not.toContain('refused at');
+  }
+
+  it.each(['positions', 'zones', 'trim key'] as const)(
+    'says a shared copy could not be worked out, and works it out on another try: %s — #4574',
+    async (step) => {
+      const map = stubMapPort();
+      const { port, refuse } = failingAt(step);
+      mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+
+      refuse(true);
+      await showSharedCopy();
+      expectSharedCopyFailed(map);
+
+      // Still failing, the second try says so again rather than waiting.
+      await activateWithKeyboard(sharedCopyRetryButton());
+      await sharedCopyReady();
+      expectSharedCopyFailed(map);
+
+      refuse(false);
+      await activateWithKeyboard(sharedCopyRetryButton());
+      await sharedCopyReady();
+      expect(document.body.textContent).toContain('Positions withheld');
+      expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
+      expect(document.body.textContent).not.toContain('Your own view shows your own track, whole');
+      const drawn = coordinatesNowOn(map.created.at(-1) as never).length;
+      expect(drawn).toBeGreaterThan(0);
+      expect(drawn).toBeLessThan(300);
+    },
+  );
+
+  it('offers no other try to a ride with no positions, which none can help — #4574', async () => {
+    const map = stubMapPort();
+    const { port, refuse } = failingAt('no positions');
+    mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+    refuse(true);
+    await showSharedCopy();
+    expectSharedCopyFailed(map);
+    expect(sharedCopyRetryOffered()).toBeUndefined();
+  });
+
+  it('takes the button away, and keeps the rider’s place, when another try finds no positions — #4574', async () => {
+    const map = stubMapPort();
+    const zones = failingAt('zones');
+    let gone = false;
+    const port: StubDetail = {
+      ...zones.port,
+      store: {
+        ...zones.port.store,
+        getStreamChannel: async (owner, id, channel) =>
+          gone && (channel === 'latitude' || channel === 'longitude')
+            ? undefined
+            : zones.port.store.getStreamChannel(owner, id, channel),
+      },
+    };
+    mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+    zones.refuse(true);
+    await showSharedCopy();
+    gone = true;
+    await activateWithKeyboard(sharedCopyRetryButton());
+    await sharedCopyReady();
+    expectSharedCopyFailed(map);
+    expect(sharedCopyRetryOffered()).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe('What a shared copy would contain');
+  });
+
+  /** A ride whose first shared copy is refused and whose second waits for `release`. */
+  function secondTryHeld(): {
+    readonly port: StubDetail;
+    readonly release: () => void;
+    readonly tries: () => number;
+  } {
+    const base = outdoorRide([homeZone()]);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    return {
+      port: {
+        ...base,
+        store: {
+          ...base.store,
+          listPrivacyZones: async (owner) => {
+            asked += 1;
+            if (asked === 1) throw new Error('refused');
+            await held;
+            return base.store.listPrivacyZones(owner);
+          },
+        },
+      },
+      release: () => {
+        release();
+      },
+      tries: () => asked,
+    };
+  }
+
+  it('says it is working again while another try is in flight, not that it failed — #4574', async () => {
+    const { port, release, tries } = secondTryHeld();
+    mounted = await open(port);
+    await showSharedCopy();
+    expect(document.body.textContent).toContain(SHARED_FAILED_TEXT);
+
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
+
+    // The button is still there to hold the focus, and a press on it is refused.
+    expect(tries()).toBe(2);
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(tries()).toBe(2);
+
+    release();
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain('Positions withheld');
+  });
+
+  it('keeps the height the message had while another try is in flight — #4574', async () => {
+    const { port, release } = secondTryHeld();
+    mounted = await open(port);
+    await showSharedCopy();
+    // jsdom lays nothing out, so the message is told its height.
+    const answer = document.querySelector<HTMLElement>('.oyl-shared-copy__answer');
+    if (answer === null) throw new Error('no answer to measure');
+    expect(answer.style.minHeight).toBe('');
+    answer.getBoundingClientRect = () => ({ height: 112 }) as DOMRect;
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    expect(answer.isConnected).toBe(true);
+    expect(answer.style.minHeight).toBe('112px');
+    release();
+    await sharedCopyReady();
+  });
+
+  it('leaves a rider who has moved on where they are when the other try succeeds — #4574', async () => {
+    const { port, release } = secondTryHeld();
+    mounted = await open(port);
+    await showSharedCopy();
+    await activateWithKeyboard(sharedCopyRetryButton());
+    const elsewhere = [...document.querySelectorAll('button')].find(
+      (button) => button !== sharedCopyRetryButton(),
+    );
+    elsewhere?.focus();
+    release();
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain('Positions withheld');
+    expect(elsewhere).toBeDefined();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   it('says no basemap is configured rather than drawing an empty grid', async () => {
     // A build told `none`, or given a value that is not an `https:` URL.
     // Since #534 an unconfigured build defaults to the published archive.
@@ -1181,32 +1394,9 @@ describe('a trace is not left converted into the units the rider has left (#238)
 });
 
 describe('a ride’s snapshots do not carry over to the next ride — #1063’s review', () => {
-  /** Two rides behind one port, each answering for its own id. */
-  function twoRides(first: StubDetail, second: StubDetail, secondId: string): StubDetail {
-    const pick = (id: string) => (id === secondId ? second : first).store;
-    return {
-      ...first,
-      store: {
-        getActivity: (owner, id) => pick(id).getActivity(owner, id),
-        setActivityMayBeRaced: (owner, id, wanted) =>
-          pick(id).setActivityMayBeRaced(owner, id, wanted),
-        getRoute: (owner, id) => first.store.getRoute(owner, id),
-        putRoute: (record) => first.store.putRoute(record),
-        getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
-        getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
-        listLaps: (owner, id) => pick(id).listLaps(owner, id),
-        listPrivacyZones: (owner) => first.store.listPrivacyZones(owner),
-        getTrimKey: (owner) => first.store.getTrimKey(owner),
-        putTrimKey: (record) => first.store.putTrimKey(record),
-        getSideCameraReport: (owner, id) => pick(id).getSideCameraReport(owner, id),
-        getRideWriteUp: (owner, id) => pick(id).getRideWriteUp(owner, id),
-      },
-    };
-  }
-
   it('moving from one ride’s page to another’s leaves the second ride’s section closed, and reads none of its pictures', async () => {
     const rideB = activityId('ride-2');
-    const port = twoRides(
+    const port = stubTwoRides(
       stubDetail(ATHLETE, {
         activity: stubActivity({ hasPosition: false }),
         channels: {},

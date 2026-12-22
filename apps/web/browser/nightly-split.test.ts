@@ -235,11 +235,10 @@ const REQUIRED_CHECK = 'Repository rules';
 const IOS_CONDITION = "needs.changes.outputs.ios == 'true'";
 
 /**
- * The condition the Vitest and browser shards run on since #3767: every event
- * but a pull request, and a pull request unless the filter wrote exactly
- * 'false' -- so an output it did not write runs them.
+ * The condition the Vitest and browser shards run on since #4676: every event
+ * but a pull request, whatever changed. The merge queue is where they gate.
  */
-const WEB_CONDITION = "github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'";
+const WEB_CONDITION = "github.event_name != 'pull_request'";
 
 /** The shards that condition gates: every Vitest shard and every browser shard. */
 const WEB_SHARDS = [
@@ -889,19 +888,44 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     }
   });
 
-  it('runs on a pull request that edits any spec with a nightly describe — #3494', () => {
+  it('runs on a pull request that changes it or what only it tests, and on no other — #3494, #4676', () => {
     // The `pull_request` trigger's `paths:`, as written: one path a line,
     // between the key and the next key at the trigger's indent.
     const trigger = /^ {2}pull_request:\n((?: {4}.*\n)+)/m.exec(uncommented(nightly))?.[1] ?? '';
     const paths = /^ {4}paths:\n((?: {6}- .*\n)+)/m.exec(trigger)?.[1] ?? '';
     const listed = [...paths.matchAll(/^ {6}- (.+)$/gm)].map((match) => String(match[1]).trim());
-    // Non-vacuity: the list was read, the workflow's own file first.
-    expect(listed[0]).toBe('.github/workflows/nightly.yml');
-    // A spec missing here runs its nightly case on no pull request that edits
-    // only it, and is first seen the morning after the merge.
-    for (const spec of new Set(NIGHTLY_CHECKS.map((check) => check.spec))) {
-      expect(listed, spec).toContain(`apps/web/browser/${spec}`);
-    }
+    // A spec is the nightly's alone when every top-level describe and test in
+    // it is a tagged one. One with a required describe too is tested in the
+    // merge queue, and running twelve jobs for it is what #4676 stopped.
+    const only = [...new Set(NIGHTLY_CHECKS.map((check) => check.spec))].filter((spec) => {
+      const source = codeOf(spec);
+      const tagged =
+        source.match(/^test\.describe\(\s*'[^']+',\s*\{\s*tag:\s*NIGHTLY\s*\}/gm) ?? [];
+      const all =
+        source.match(/^test(?:\.describe)?(?:\.(?:only|skip|fixme|serial|parallel))?\(/gm) ?? [];
+      expect(tagged.length, spec).toBeGreaterThan(0);
+      return tagged.length === all.length;
+    });
+    // The control: both kinds exist, so the division was made.
+    expect(only.length).toBeGreaterThan(0);
+    expect(only).not.toContain('list-detail.browser.spec.ts');
+    // The Vitest files the required run leaves out, from the script that runs
+    // them, but the archive check, which skips on every pull request (#2275).
+    const { scripts } = JSON.parse(read(ROOT, 'package.json')) as {
+      scripts: Record<string, string>;
+    };
+    const vitest = (scripts['test:uninstrumented'] ?? '')
+      .split(' ')
+      .filter((word) => word.endsWith('.test.ts'));
+    expect(vitest).toContain('apps/web/tools/demo/preset-bake-archive.test.ts');
+    expect([...listed].sort()).toEqual(
+      [
+        '.github/workflows/nightly.yml',
+        'apps/web/browser/nightly.ts',
+        ...only.map((spec) => `apps/web/browser/${spec}`),
+        ...vitest.filter((file) => !file.endsWith('/preset-bake-archive.test.ts')),
+      ].sort(),
+    );
   });
 
   it('holds each nightly shard’s loads of the realistic page inside 60 % of its stop, at the slowest load measured — #1698', () => {
@@ -979,7 +1003,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     expect(needs.sort()).toEqual([...jobs.keys()].filter((id) => id !== 'report').sort());
     // Over every job it needs, not one named job's result.
     expect(report).toContain(
-      "(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+      "(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||\n       contains(needs.*.result, 'abandoned'))",
     );
   });
 
@@ -1152,7 +1176,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       'gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs"',
     );
     expect(report).toContain(
-      `--jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "- \\($job): \\(.name) (\\(.conclusion))"'`,
+      `--jq 'def red: .conclusion == "failure" or .conclusion == "cancelled"; .jobs[] | .name as $job | [.steps[] | select(red)] as $steps | if ($steps | length) > 0 then $steps[] | "- \\($job): \\(.name) (\\(.conclusion))" elif red then "- \\($job): \\(.conclusion), with no step to name\\(if (.steps | length) == 0 then "; no runner took it, so none of it ran" else "" end)" else empty end'`,
     );
     // What it read is in the body it files, and a read that failed says so
     // rather than filing an issue that names nothing.
@@ -1217,11 +1241,11 @@ describe('the required check is one job over every shard — #1285', () => {
   const FILTER = 'changes';
   /**
    * The verdict's allowance, as the `rules` job writes it: `ios` when the
-   * filter said `ios=false` (#3615), and the nine web shards when a pull
-   * request's filter said `web=false` (#3767).
+   * filter said `ios=false` (#3615), and the nine web shards on a pull
+   * request (#4676).
    */
   const SKIP_ALLOWED =
-    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
+    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
   /**
    * #3924: the lookup that names `ios` when GitHub abandoned it with no runner
    * on a merge-queue run, and the allowance the verdict reads it through.
@@ -1267,7 +1291,7 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(on).not.toMatch(/paths(-ignore)?:|branches-ignore:/);
   });
 
-  it('triggers on the merge queue too, and runs there as it does on a pull request — #2198', () => {
+  it('triggers on the merge queue too, with nothing that narrows it — #2198', () => {
     // The queue merges only once the required check has reported on its own
     // ref. Without the event it never reports there, and every queued pull
     // request waits until the queue times it out. Nothing under it either: a
@@ -1288,13 +1312,26 @@ describe('the required check is one job over every shard — #1285', () => {
     // its reads falls back to the queue's own field or sits behind an
     // event_name test -- the #3205 describe below holds that. `Secret paths
     // added in the range` (#3738) reads the same range the same way, and the
-    // #3738 describe below holds that one.
+    // #3738 describe below holds that one. And the queue-commit guard (#4676)
+    // reads the head, which its script asks for on a pull request alone.
     const withoutIdentity = workflow
       .replace(/^\s*#.*\n/gm, '')
       .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '')
-      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '');
+      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '')
+      .replace(/^ {6}- name: The head is not a merge-queue commit\n(?: {8}.*\n)+/m, '');
     expect(withoutIdentity).not.toMatch(
       /github\.event\.pull_request|github\.(base|head)_ref|GITHUB_(BASE|HEAD)_REF/,
+    );
+  });
+
+  it('runs on no push of its own: after-merge.yml calls it, with a group per commit — #4676', () => {
+    const on = /^on:\n((?: {2}.+\n)+)/m.exec(uncommented(workflow))?.[1] ?? '';
+    expect(on).not.toMatch(/^ {2}push:/m);
+    expect(on).toMatch(/^ {2}workflow_call:$/m);
+    // GitHub cancels a waiting run when a newer one joins its group, so the
+    // branch's group would leave the older of two quick pushes untested.
+    expect(workflow).toMatch(
+      /^ {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.ref \}\}$/m,
     );
   });
 
@@ -1314,10 +1351,12 @@ describe('the required check is one job over every shard — #1285', () => {
     // The verdict is the checker over ALL of `needs`, so a shard added to
     // `needs:` is judged without a second edit; its suite holds that failure,
     // cancelled and skipped each fail, and so does no shard at all. Before it,
-    // since #3924, the one lookup that may name an `abandoned` it then passes.
+    // since #3924, the one lookup that may name an `abandoned` it then passes;
+    // after it, since #4676, the guard that can only fail.
     expect(commandsOf(aggregate)).toEqual([
       NEVER_ACQUIRED_LOOKUP,
       'bash scripts/check-shard-results.sh',
+      'bash scripts/not-queue-commit.sh',
     ]);
     expect(aggregate).toMatch(/^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
     expect([...shards.values()].flatMap(commandsOf)).toContain(
@@ -1336,7 +1375,7 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
     // Across the file: the job-level `if:` above, the nine web shards'
-    // (#3767) and `ios`'s (#3615), the cases below, are the only conditions
+    // (#4676) and `ios`'s (#3615), the cases below, are the only conditions
     // (the Docker logout's `always()` left with the Docker Hub login, #1231).
     // Any step-level `if:` can skip a gate command in a shard and the shard
     // still succeeds.
@@ -1370,10 +1409,7 @@ describe('the required check is one job over every shard — #1285', () => {
     const ios = jobs.get('ios') ?? '';
     expect(jobField(ios, 'needs')).toBe(FILTER);
     expect(jobField(ios, 'if')).toBe(IOS_CONDITION);
-    expect(commandsOf(filter)).toEqual([
-      'bash scripts/ios-affected.sh',
-      'bash scripts/web-affected.sh',
-    ]);
+    expect(commandsOf(filter)).toEqual(['bash scripts/ios-affected.sh']);
     expect(filter).toMatch(/^ {6}ios: \$\{\{ steps\.filter\.outputs\.ios \}\}$/m);
     // A pull request is read against the test merge's first parent, which a
     // checkout of one commit does not have.
@@ -1432,8 +1468,7 @@ describe('the required check is one job over every shard — #1285', () => {
     );
   });
 
-  it('skips the Vitest and browser shards only on a pull request, on the filter’s word — #3767', () => {
-    const filter = jobs.get(FILTER) ?? '';
+  it('runs the Vitest and browser shards on every event but a pull request, and passes their skip only there — #4676', () => {
     // Every Vitest shard and every browser shard, and nothing else: `checks`
     // carries the repository rules and the shell suites, and `lint` is lint.
     const gated = [...shards].filter(([, job]) => jobField(job, 'if') === WEB_CONDITION);
@@ -1441,32 +1476,51 @@ describe('the required check is one job over every shard — #1285', () => {
     expect([...shards.keys()].filter((id) => /^(tests|browser)-\d+$/.test(id)).sort()).toEqual(
       [...WEB_SHARDS].sort(),
     );
+    // They wait for nothing: a job they needed that failed or was skipped
+    // would skip them in the queue, where they are the gate.
     for (const id of WEB_SHARDS) {
-      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBe(FILTER);
+      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBeUndefined();
     }
-    for (const id of ['checks', 'lint']) {
+    // What a pull request still runs, whatever it changes.
+    for (const id of ['checks', 'lint', 'bare-clone', 'vps', FILTER]) {
       expect(jobField(jobs.get(id) ?? '', 'if'), id).toBeUndefined();
       expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBeUndefined();
     }
-    // The answer is the web step's output, read from its own step id; the
-    // step is given the event and nothing from the pull_request payload.
-    expect(filter).toMatch(/^ {6}web: \$\{\{ steps\.web\.outputs\.web \}\}$/m);
-    const step = /^ {6}- name: Can this pull request affect[^\n]*\n((?: {8}.*\n)+)/m.exec(
-      filter,
-    )?.[1];
-    expect(step).toMatch(/^ {8}id: web$/m);
-    expect(step).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
-    expect(step).toMatch(/^ {8}run: bash scripts\/web-affected\.sh$/m);
-    // Its suite runs in a shard that is not one it gates.
-    expect(
-      [...shards].filter(([id]) => !WEB_SHARDS.includes(id)).flatMap(([, job]) => commandsOf(job)),
-    ).toContain('bash scripts/web-affected.test.sh');
-    // The verdict allows their skip only on a pull request whose filter
-    // succeeded and said exactly 'false': under merge_group and push that
-    // half is empty, so a skipped test shard fails the required check there.
+    // The verdict allows their skip only on a pull request whose `changes` job
+    // succeeded: under merge_group and push that half is empty, so a skipped
+    // test shard fails the required check there. The case above holds that
+    // this is the line the workflow has.
     expect(SKIP_ALLOWED).toContain(
-      `github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && '${WEB_SHARDS.join(' ')}' || ''`,
+      `github.event_name == 'pull_request' && needs.changes.result == 'success' && '${WEB_SHARDS.join(' ')}' || ''`,
     );
+  });
+
+  it('refuses a pull request whose head is a merge-queue commit — #4676', () => {
+    // The required check is matched by name on a commit, and a pull request's
+    // has no tests behind it. The step has no condition (the case above counts
+    // them), so it cannot be skipped; its suite holds what it refuses.
+    const guard = stepsOf(aggregate).find((step) => step.includes('not-queue-commit.sh')) ?? '';
+    expect(guard).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    // Through `env`, never spliced into the shell; the head, not the merge.
+    expect(guard).toMatch(/^ {10}HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+    expect(guard).toMatch(/^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m);
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/not-queue-commit.test.sh',
+    );
+  });
+
+  it('runs the two files that pin these workflows on a pull request too, in `lint` — #4676', () => {
+    const { scripts } = JSON.parse(read(ROOT, 'package.json')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['test:workflows']).toBe(
+      'vitest run apps/web/browser/nightly-split.test.ts apps/mobile/tools/ios-ci.test.mjs',
+    );
+    // `lint` has no condition (the case above), and runs nothing at the same
+    // time as this step, so no case shares its CPU (#651).
+    const lint = jobs.get('lint') ?? '';
+    expect(commandsOf(lint).filter((one) => one === 'pnpm run test:workflows')).toHaveLength(1);
+    expect(lint).not.toContain('run-concurrently');
   });
 
   it('runs every command the one job ran, each in exactly one shard — nothing left the required check', () => {
@@ -1774,7 +1828,7 @@ describe('the required check is one job over every shard — #1285', () => {
     // smaller number here.
     // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
     // ran on three commits of its own, not on the rows of the shared table.
-    // The change filter (#3615, #3767) does two diffs in seconds and is held to a
+    // The change filter (#3615) does one diff in seconds and is held to a
     // five-minute stop in the case that pins it.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
@@ -1848,6 +1902,64 @@ describe('the required check is one job over every shard — #1285', () => {
     // The point of the shards: `Wall` is the run being created to the
     // required check completing, queueing included.
     expect(Math.max(...measuredShards()('Wall'))).toBeLessThan(900);
+  });
+});
+
+describe('a push to main repeats nothing the merge queue passed — #4676', () => {
+  const after = uncommented(read(ROOT, '.github', 'workflows', 'after-merge.yml'));
+  const jobs = jobsOf(after);
+
+  it('runs on every push to main, and on nothing else', () => {
+    expect(/^on:\n((?: {2}.+\n)+)/m.exec(after)?.[1]).toBe('  push:\n    branches: [main]\n');
+    // Its own group would be the called workflow's too, which then waits for
+    // itself; and nothing here may be cancelled by the next merge.
+    expect(after).not.toMatch(/^concurrency:/m);
+    expect(after).not.toContain('continue-on-error');
+    // Not the required check's name, which must report from one place.
+    expect(after).not.toMatch(new RegExp(`name: ${REQUIRED_CHECK}\\s*$`, 'm'));
+  });
+
+  it('calls all of rules.yml unless the lookup said exactly true', () => {
+    const everything = jobs.get('everything') ?? '';
+    expect(jobField(everything, 'needs')).toBe('proved');
+    // `always()`: a lookup that failed must run it, not skip it.
+    expect(jobField(everything, 'if')).toBe("always() && needs.proved.outputs.proved != 'true'");
+    expect(jobField(everything, 'uses')).toBe('./.github/workflows/rules.yml');
+    expect(everything).toContain('      PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}\n');
+    // The `rules` job of the called workflow asks for `actions: read`, and a
+    // called workflow that asks for more than its caller grants does not start.
+    expect(everything).toContain('    permissions:\n      contents: read\n      actions: read\n');
+    const proved = jobs.get('proved') ?? '';
+    expect(proved).toMatch(/^ {6}proved: \$\{\{ steps\.queue\.outputs\.proved \}\}$/m);
+    expect(proved).toMatch(/^ {8}id: queue$/m);
+    expect(proved).toMatch(/^ {10}SHA: \$\{\{ github\.sha \}\}$/m);
+    expect(proved).toMatch(/^ {8}run: bash scripts\/queue-proved\.sh$/m);
+    expect(jobField(proved, 'if')).toBeUndefined();
+    expect(after).not.toMatch(/^ +[\w-]+: write *$/m);
+    // Its suite runs in the shard every pull request runs.
+    const checks = jobsOf(read(ROOT, '.github', 'workflows', 'rules.yml')).get('checks') ?? '';
+    expect(checks).toContain("'bash scripts/queue-proved.test.sh'");
+  });
+
+  it('still saves from main the caches other branches restore', () => {
+    const cacheOf = (job: string): string | undefined =>
+      /^ {8}uses: actions\/cache@.*\n {8}with:\n(?: {10}.*\n)+/m.exec(job)?.[0];
+    const rules = jobsOf(read(ROOT, '.github', 'workflows', 'rules.yml'));
+    const nightly = jobsOf(read(ROOT, '.github', 'workflows', 'nightly.yml'));
+    // Every cache in rules.yml, and the job that saves it from `main` whatever
+    // the queue did: same action, path and key, so what one saves the other
+    // finds. A third cache needs a job here, and is a red case until it has.
+    const cached = [...rules].filter(([, job]) => job.includes('actions/cache@')).map(([id]) => id);
+    expect(cached.sort()).toEqual(['ios', 'vps']);
+    const boxGit = jobs.get('box-git') ?? '';
+    expect(cacheOf(boxGit)).toBeDefined();
+    expect(cacheOf(boxGit)).toBe(cacheOf(rules.get('vps') ?? ''));
+    expect(cacheOf(nightly.get('ios') ?? '')).toBe(cacheOf(rules.get('ios') ?? ''));
+    expect(jobField(boxGit, 'if')).toBeUndefined();
+    expect(jobField(boxGit, 'needs')).toBeUndefined();
+    // The wrapper writes the package where the step above saves it from.
+    expect(boxGit).toMatch(/^ {10}WITH_BOX_GIT_CACHE: \$\{\{ runner\.temp \}\}\/box-git$/m);
+    expect(boxGit).toMatch(/^ {8}run: bash scripts\/with-box-git\.sh git --version$/m);
   });
 });
 

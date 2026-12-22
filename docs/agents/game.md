@@ -1675,6 +1675,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         writes, each grade and its time, equal, and the same
                         pair saved by the real ride controller reads back the
                         same channels
+    src/game/delivery/traffic.ts
+                        which of `moving-cars.ts`' cars a round has, and where
+                        its rider is drawn while one passes (#4553, ADR 0114
+                        phase 1): SCENERY, read by nothing that decides the
+                        round. ⚠️ **It only drops the model's cars**, never
+                        adds or moves one: off every obstacle's stretch
+                        (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
+                        obstacle must state), off an oncoming-side house's
+                        window and 40 m lead, and wherever the ease or a tight
+                        bend would bring the rider and a car or an obstacle
+                        together. §`clearOfTraffic` is the ease, left lane to
+                        middle, a function of the drawn distance. ⚠️ **Nothing
+                        draws it yet**: #4554 does, and takes the `@unwired`
+                        off
     src/game/delivery/in-view.ts
                         what a Delivery frame draws (#1814): a marker on each
                         house still EXPECTING a parcel, a parcel only while it
@@ -3248,7 +3262,33 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         drawn in ONE call by `three-renderer.ts`
                         §`FootwayBelt`, realistic world only, on the ground as
                         the side roads are. Lever `-footways`, page
-                        `town=footways`
+                        `town=footways`. Since #4631 `footwayGround`: the
+                        corridor's ribbons as ground, indexed once, which
+                        `walked-ground.ts` asks
+    src/game/walked-ground.ts
+                        nothing grows on what a person walks, rides or drives
+                        on (#4631, the owner's finding of 2026-12-22: trees in
+                        walkways) — the ONE check `scene.ts` §`scenery` puts
+                        every tree, shrub and rock of every placer through
+                        first (`scatter.ts`, `street-trees.ts`,
+                        `town-trees.ts`, `lot-gardens.ts`): off every pass of
+                        the ridden road, every mapped footway, cycleway, park
+                        path and steps, and every pavement and door path in
+                        view, by all it has in leaf at or below head height
+                        (`LOW_REACH_METRES`, each shape's measured outline,
+                        held to the models by `walked-ground.test.ts`) and
+                        never less than `TRUNK_CLEAR_METRES`. A PLANTED tree
+                        on a footway is moved straight back from the road, up
+                        to `PLANTED_SHIFT_MOST_METRES`; one with nowhere to
+                        go, and anything natural, is left out. ⚠️ It reads the
+                        CORRIDOR's footways, not the pieces a frame has in
+                        reach, so no tree is cleared as the rider nears. Side
+                        roads, rail, driveways and aprons stay
+                        `clearOfSideRoads`' and `clearOfMappedBuildings`'.
+                        `trees-on-surfaces.test.ts` counts every tree of every
+                        frame against every surface, on the rides of
+                        `trees-on-surfaces-rides-testing.ts`. Lever
+                        `-walked-ground`, page `town=footways`
     src/game/litter.ts  a village's litter (#1274, owner ruling 2026-11-05) —
                         Poly Haven's `trashbag` beside some bins and one
                         `old_tyre` laid flat by a lamp post, placed from the

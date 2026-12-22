@@ -377,14 +377,23 @@ describe('Info.plist, against the rows and the policy', () => {
     readFileSync(new URL('apps/mobile/ios/App/App/Info.plist', ROOT), 'utf8'),
   ) as Record<string, PlistValue>;
 
-  it('asks only for Bluetooth and the camera: no location, no microphone', () => {
+  it('asks only for Bluetooth, the camera and the local network: no location, no microphone', () => {
     // The Coarse and Precise Location rows say the app reads no device location
     // (D-10), the Audio Data row that it records nothing, and the policy that
-    // it asks for Bluetooth and the camera alone. A new usage description
-    // means re-reading all three.
+    // it asks for Bluetooth, the camera and the local network alone. A new
+    // usage description means re-reading all three.
+    //
+    // The local network (#1774) was re-read against all three: it is the
+    // permission the picture to the rider's own computer needs, which the
+    // Photos or Videos row already declares, and it reads no location and
+    // records nothing. The policy's iPhone and iPad section names it.
     expect(Object.keys(info).filter((key) => key.endsWith('UsageDescription'))).toEqual([
       'NSBluetoothAlwaysUsageDescription',
       'NSCameraUsageDescription',
+      'NSLocalNetworkUsageDescription',
     ]);
+    expect(policySection('On an iPhone or iPad')).toContain(
+      'and, the first time it sends a picture to your own computer, the local network',
+    );
   });
 });

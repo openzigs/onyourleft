@@ -169,7 +169,7 @@ assert_violation 'a result it cannot read is refused, not skipped' SHARD002 \
 # --- #3615: the one shard the iOS filter may skip ------------------------------
 #
 # The `rules` job sets SKIP_ALLOWED=ios only when the `changes` job succeeded
-# and found no path that can affect the iOS app. That allowance passes a
+# and found no path that asks for the iOS build. That allowance passes a
 # SKIPPED `ios` and nothing else: the case the check must still fail on is the
 # `ios` job that ran and went red, and every other shard stays as strict.
 
@@ -211,7 +211,7 @@ SKIP_ALLOWED=ios assert_clean 'a shard with outputs is read as one result (#3615
 
 # #3767: the `rules` job renders SKIP_ALLOWED with format('{0} {1}', …), so
 # the list arrives with a space wherever the iOS half is empty, and names the
-# nine web shards on a pull request whose filter said web=false.
+# nine web shards on every pull request since #4676 (#3767 had a filter choose).
 WEB_SHARDS='tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5'
 SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'the web shards skipped as allowed pass, the leading space read as none (#3767)' \
   "$(needs_json changes success checks success lint success tests-1 skipped tests-2 skipped tests-3 skipped tests-4 skipped browser-1 skipped browser-2 skipped browser-3 skipped browser-4 skipped browser-5 skipped ios success)"
@@ -227,13 +227,32 @@ SKIP_ALLOWED=" ${WEB_SHARDS}" assert_violation 'the web allowance does not cover
   "the shard 'lint' ended as 'skipped'" \
   "$(needs_json changes success checks success lint skipped tests-1 skipped)"
 
+for shard in ${WEB_SHARDS}; do
+  SKIP_ALLOWED='ios ' assert_violation "off a pull request, a skipped ${shard} fails (#4676)" SHARD001 \
+    "the shard '${shard}' ended as 'skipped'" \
+    "$(needs_json changes success checks success "${shard}" skipped ios skipped)"
+  SKIP_ALLOWED=" ${WEB_SHARDS}" assert_violation "on a pull request, a cancelled ${shard} still fails (#4676)" SHARD001 \
+    "the shard '${shard}' ended as 'cancelled'" \
+    "$(needs_json changes success checks success "${shard}" cancelled)"
+done
+
+for shard in checks lint bare-clone vps changes; do
+  SKIP_ALLOWED="ios ${WEB_SHARDS}" assert_violation "a skipped ${shard} fails on a pull request too (#4676)" SHARD001 \
+    "the shard '${shard}' ended as 'skipped'" \
+    "$(needs_json tests-1 skipped "${shard}" skipped ios skipped)"
+done
+
+out="$(NEEDS="$(needs_json changes success tests-1 skipped)" SKIP_ALLOWED=" ${WEB_SHARDS}" bash "${CHECKER}" 2>&1)"
+if grep -qxF 'tests-1: skipped, as allowed: not run for this change on this event (SKIP_ALLOWED, #3615, #4676)' <<< "${out}"; then
+  pass=$((pass + 1)); printf 'ok   %s\n' 'the log names the shard that was skipped (#4676)'
+else
+  fail=$((fail + 1)); printf 'FAIL %s\n%s\n' 'the log names the shard that was skipped (#4676)' "${out}"
+fi
+
 # Under merge_group and push both halves are empty: a skipped test shard fails.
 SKIP_ALLOWED=' ' assert_violation 'with both halves empty, a skipped web shard fails (#3767)' SHARD001 \
   "the shard 'tests-2' ended as 'skipped'" \
   "$(needs_json changes success checks success tests-2 skipped)"
-
-SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'a filter with two outputs is read as one result (#3767)' \
-  '{"changes":{"result":"success","outputs":{"ios":"true","web":"false"}},"checks":{"result":"success","outputs":{}},"tests-1":{"result":"skipped","outputs":{}}}'
 
 # --- #3924: the shard no runner ever took --------------------------------------
 #
