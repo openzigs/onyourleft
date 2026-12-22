@@ -10,8 +10,8 @@
  * values, `'srgb'` and 1009.
  *
  * jsdom has no WebGL, so the renderer here records what it is asked. What the
- * GPU then draws was compared in the pinned Chromium and on the test tablet;
- * the pull request of #4638 has both.
+ * GPU then draws is held in the pinned Chromium by `game.browser.spec.ts`
+ * §"#4638", and what it costs the test tablet is validation 0002 Part AH.
  */
 
 import { readFileSync } from 'node:fs';

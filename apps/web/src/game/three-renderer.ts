@@ -32656,7 +32656,9 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
  * target, which halved the test tablet's frame rate. #4638 asks which
  * smoothing that tablet can afford, so this section holds the two candidates
  * that need a pass of their own, behind one setting
- * (`quality.ts` §`QualitySettings.edgeSmoothing`):
+ * (`quality.ts` §`QualitySettings.edgeSmoothing`). What the tablet could
+ * afford, and so what a ride there starts with, is `fxaa` at 0.83 of the
+ * pixels (`quality.ts` §`smoothedRung` has the measurement):
  *
  * | Mode | What is drawn |
  * |---|---|
@@ -32688,10 +32690,10 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
  *
  * ⚠️ That flag is three's internal contract, read at the pinned version
  * (0.187.0). A three upgrade that changes any of those three sites changes
- * the picture with a smoothing on. No rung asks for one, so no gate draws
- * one: #4638's pull request has the picture as it was compared in the pinned
- * Chromium, and the change that turns a smoothing on owes a browser-gate
- * case that holds it.
+ * the picture with a smoothing on, and no jsdom test can see it. The browser
+ * gate does: `game.browser.spec.ts` §"#4638" draws one frame straight to the
+ * canvas and through each smoothing, and fails if more than the edges moved
+ * (with the mark taken off, every pixel does).
  */
 
 /**
@@ -33249,8 +33251,8 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
     }
-    // #4638: with the rung's edge smoothing, which is none on every rung the
-    // product ships. @see EdgeSmoother
+    // #4638: with the edge smoothing this device started the ride with, which
+    // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
     this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
   }
 
