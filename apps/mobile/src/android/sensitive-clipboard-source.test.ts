@@ -36,13 +36,15 @@ describe('SensitiveClipboardPlugin.java (#3788)', () => {
     expect(adapter).toContain('plugin.copy({ text })');
   });
 
-  it('marks the clip sensitive: the constant from Android 13, the same string by name before', () => {
+  it('marks the clip sensitive, by the one name every Android release reads', () => {
     expect(plugin).toContain(
       'static final String IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"',
     );
-    expect(plugin).toMatch(
-      /if \(Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.TIRAMISU\) \{\s*extras\.putBoolean\(ClipDescription\.EXTRA_IS_SENSITIVE, true\);\s*\} else \{\s*extras\.putBoolean\(IS_SENSITIVE, true\);\s*\}/,
-    );
+    // The one write to the extras, on every Android release: `true`, under that name.
+    expect(plugin.match(/extras\.put\w*\([^)]*\)/g)).toStrictEqual([
+      'extras.putBoolean(IS_SENSITIVE, true)',
+    ]);
+    expect(plugin).not.toContain('SDK_INT');
     const marked = plugin.indexOf('clip.getDescription().setExtras(extras)');
     expect(marked).toBeGreaterThan(0);
     // Marked before it is put on the clipboard: a clip set first is copied unmarked.
