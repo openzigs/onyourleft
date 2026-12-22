@@ -34,7 +34,7 @@ import type { GameRenderer, SceneFrame } from '../port';
 import type { SceneInput } from '../scene';
 import { corridorOrigin, localGroundPosition, ROAD_WIDTH_METRES } from '../terrain';
 import { createOpenWorldEntry } from './entry';
-import { fixtureStart, openWorldFixtureArchive } from './fixture-testing';
+import { fixtureStart, openWorldFixtureArchive, type FixtureHouse } from './fixture-testing';
 import { promptedJunction } from './junction-choice';
 import type { OpenWorldSessions } from './ride';
 import type { OpenWorldRoad } from './road';
@@ -100,6 +100,8 @@ export async function startOfferedWaysRide(
   row: number,
   /** How many blocks east of the fixture's the archive holds too: none, unless a ride crosses into one. */
   blocksEast = 0,
+  /** #4631: the footprints the archive's tiles carry too (`fixture-testing.ts` §`FixtureHouse`): none, unless given. */
+  houses: readonly FixtureHouse[] = [],
 ): Promise<OfferedWaysRide> {
   sceneInputs.length = 0;
   let pending: FrameRequestCallback[] = [];
@@ -167,7 +169,7 @@ export async function startOfferedWaysRide(
     }),
   };
 
-  const source = countingSource(await openWorldFixtureArchive(streets, blocksEast));
+  const source = countingSource(await openWorldFixtureArchive(streets, blocksEast, houses));
   const entry = createOpenWorldEntry();
   entry.hand(fixtureStart(column, row));
   const real = lazyOpenWorldSessions(
