@@ -288,6 +288,61 @@ export const FURNITURE_SURFACES = ['painted', 'planks'] as const;
 export type FurnitureSurface = (typeof FURNITURE_SURFACES)[number];
 
 /**
+ * What the realistic world draws a piece AS where that is not its kind's own
+ * shape — #4668, the owner's request of 2026-12-22 for more variety: a street
+ * was four shapes, repeated everywhere.
+ *
+ * | look | drawn in place of a | what it is |
+ * |---|---|---|
+ * | `street-seat` | bench | Poly Haven's CC0 `modular_street_seating`: a timber seat and back on metal ends |
+ * | `metal-can` | bin | Poly Haven's CC0 `metal_trash_can` |
+ * | `bike-rack` | bin | two hoops, from numbers |
+ * | `blank-sign` | bollard | a round plate on a pole with nothing on it, from numbers |
+ * | `marker-post` | bollard | a timber post with a pale band, from numbers: a park's |
+ * | `park-lamp` | lamp post | a globe on a short post, from numbers: a park's |
+ *
+ * ⚠️ **A look is a second shape for a piece the street already has, never a
+ * piece more.** The stylised world draws the piece as its kind, where it
+ * always stood; so do a realistic world loaded without the models and a rung
+ * with the looks off (`three-renderer.ts` §`FurnitureBelt.setLooks`). The
+ * sitters, the litter and a Delivery round read the KIND, and see the four
+ * they always saw. And it is why no ceiling moved: a frame draws at most
+ * `three-renderer.ts` §`FURNITURE_CAPACITY` pieces of a kind whatever they
+ * look like, and no look is more triangles than the shape of its kind
+ * (`realistic-budget.ts` §`REALISTIC_STREET_TRIANGLES`).
+ */
+export type FurnitureLook =
+  'street-seat' | 'metal-can' | 'bike-rack' | 'blank-sign' | 'marker-post' | 'park-lamp';
+
+/** Every {@link FurnitureLook}, in a fixed order. */
+export const FURNITURE_LOOKS: readonly FurnitureLook[] = [
+  'street-seat',
+  'metal-can',
+  'bike-rack',
+  'blank-sign',
+  'marker-post',
+  'park-lamp',
+];
+
+/**
+ * The kind each look is a second shape of: whose place it stands in and whose
+ * capacity it is counted in.
+ *
+ * @test-facing held by `furniture-looks.test.ts`, which holds
+ * {@link furnitureLookAt} to it for every piece, and by
+ * `realistic-roadside.test.ts` §"the street furniture's looks", which holds
+ * each look's triangles under its kind's
+ */
+export const FURNITURE_LOOK_KIND: Readonly<Record<FurnitureLook, FurnitureKind>> = {
+  'street-seat': 'bench',
+  'metal-can': 'bin',
+  'bike-rack': 'bin',
+  'blank-sign': 'bollard',
+  'marker-post': 'bollard',
+  'park-lamp': 'lamp-post',
+};
+
+/**
  * One piece of street furniture, standing on the pavement's top in the
  * corridor's local metres, turned so its own +z faces the road.
  */
@@ -298,6 +353,55 @@ export interface FurnitureItem {
   readonly z: number;
   /** Yaw, radians: three's, so a shape's +z ends up facing the road. */
   readonly rotation: number;
+  /** #4668: what the realistic world draws it as, where not its kind's own shape. @see furnitureLookAt */
+  readonly look?: FurnitureLook;
+}
+
+/** What a city's bench has beside it, in turn along the street — #4668: the bin, a metal can, a bike rack. */
+const CITY_COMPANIONS: readonly (FurnitureLook | undefined)[] = [
+  undefined,
+  'metal-can',
+  'bike-rack',
+];
+
+/**
+ * The look a piece wears — #4668 — from nothing but where it stands, so the
+ * same route always gets the same pieces:
+ *
+ * - **`turn`** counts the pieces of its kind along the street (a bench's is
+ *   its place among the street's benches, in the order `furnish` lays them:
+ *   run after run along one pavement, then the other), and `side` is the
+ *   pavement's. Every rule below steps with `turn` and is offset by the
+ *   side, so **two of a kind next to each other along a pavement differ**,
+ *   and so do the two facing each other across the road wherever the two
+ *   pavements hold as many benches as each other.
+ * - a **bench** is the planks bench and the street seat by turns;
+ * - what stands **beside a bench** is the bin and the metal can by turns,
+ *   opposite to the benches' (so the planks bench has the can), and in a city
+ *   centre, where a bench stands every 48 m, the bin, the can and a bike rack;
+ * - the **inner bollard** of an end's pair is, at every other end, a blank
+ *   sign — the outer one is always a bollard, so a pavement's end is marked
+ *   as it was;
+ * - **beside a park** (`park`: the ride's mask calls the ground the piece
+ *   stands by `park`) a lamp post is the park's lamp and that inner bollard
+ *   is a marker post: park pieces in parks, street pieces on streets.
+ *
+ * `undefined` is the kind's own shape.
+ */
+export function furnitureLookAt(
+  kind: FurnitureKind,
+  turn: number,
+  side: 1 | -1,
+  setting: { readonly park: boolean; readonly city: boolean; readonly inner?: boolean },
+): FurnitureLook | undefined {
+  const step = (((turn + (side > 0 ? 0 : 1)) % 6) + 6) % 6;
+  if (kind === 'lamp-post') return setting.park ? 'park-lamp' : undefined;
+  if (kind === 'bench') return step % 2 === 1 ? 'street-seat' : undefined;
+  if (kind === 'bin') {
+    return setting.city ? CITY_COMPANIONS[step % 3] : step % 2 === 0 ? 'metal-can' : undefined;
+  }
+  if (setting.inner !== true || step % 2 === 1) return undefined;
+  return setting.park ? 'marker-post' : 'blank-sign';
 }
 
 /**
@@ -417,6 +521,13 @@ export const BENCH_SITTER_PLACES = { along: [-0.45, 0.45], back: -0.05 } as cons
 
 /** How far along from its bench a bin stands, in metres: **1.6**. */
 export const BIN_BESIDE_METRES = 1.6;
+
+/**
+ * How far behind a pavement's back edge the ground is asked what it is, in
+ * metres: **2** — #4668: a piece beside a park is a park's, and the mask's
+ * cells are coarser than a pavement, so the ground asked is clear of it.
+ */
+export const PARK_BEHIND_METRES = 2;
 
 /**
  * How far from the camera street furniture is drawn, in metres: **120** —
@@ -1397,7 +1508,7 @@ function lay(
       mesh.strip(run, side);
       const first = (run[0] as Section).along;
       const last = (run[run.length - 1] as Section).along;
-      furnish(run, furniture, rule, cut(first), cut(last));
+      furnish(run, furniture, rule, cut(first), cut(last), side, land);
       walks.lines.push(walkOf(run));
       walks.widths.push(rule.width);
       walks.alongs.push(Float64Array.from(run, (section) => section.along));
@@ -1504,11 +1615,21 @@ function furnish(
   rule: StreetRule = VILLAGE_STREET_RULE,
   startCut = false,
   endCut = false,
+  /** #4668: which pavement this is, and the ride's mask: what each piece looks like. @see furnitureLookAt */
+  side: 1 | -1 = 1,
+  land: LandClassMask = NO_LAND_CLASS,
 ): void {
   const start = (run[0] as Section).along;
   const end = (run[run.length - 1] as Section).along;
   const length = end - start;
-  const place = (kind: FurnitureKind, along: number, fromKerb: number): void => {
+  const city = rule.benchSpacing > 0;
+  const place = (
+    kind: FurnitureKind,
+    along: number,
+    fromKerb: number,
+    turn = 0,
+    inner = false,
+  ): void => {
     // The two sections either side of `along`, and how far between them.
     let index = 0;
     while (index + 2 < run.length && (run[index + 1] as Section).along < along) index += 1;
@@ -1519,13 +1640,20 @@ function furnish(
     const outX = a.outX + (b.outX - a.outX) * t;
     const outZ = a.outZ + (b.outZ - a.outZ) * t;
     const out = Math.hypot(outX, outZ) || 1;
+    const x = a.innerX + (b.innerX - a.innerX) * t + (outX / out) * fromKerb;
+    const z = a.innerZ + (b.innerZ - a.innerZ) * t + (outZ / out) * fromKerb;
+    // #4668: the ground just behind the pavement, which is the park's or is not.
+    const behind = rule.width - fromKerb + PARK_BEHIND_METRES;
+    const park = land.classAt(x + (outX / out) * behind, z + (outZ / out) * behind) === 'park';
+    const look = furnitureLookAt(kind, turn, side, { park, city, inner });
     into.push({
       kind,
-      x: a.innerX + (b.innerX - a.innerX) * t + (outX / out) * fromKerb,
+      x,
       y: a.y + (b.y - a.y) * t + a.kerb + (b.kerb - a.kerb) * t,
-      z: a.innerZ + (b.innerZ - a.innerZ) * t + (outZ / out) * fromKerb,
+      z,
       // Facing the road: back along `out`.
       rotation: Math.atan2(-outX / out, -outZ / out),
+      ...(look === undefined ? {} : { look }),
     });
   };
   const back = rule.width;
@@ -1535,11 +1663,17 @@ function furnish(
     lamps.push(along);
     place('lamp-post', along, back - LAMP_SETBACK_METRES);
   }
-  for (const inset of BOLLARD_ENDS_METRES) {
-    if (length < 2 * inset) continue;
-    if (!startCut) place('bollard', start + inset, BOLLARD_INSET_METRES);
-    if (!endCut) place('bollard', end - inset, BOLLARD_INSET_METRES);
-  }
+  BOLLARD_ENDS_METRES.forEach((inset, pair) => {
+    if (length < 2 * inset) return;
+    // #4668: an end's turn is its place along the road, a lamp spacing a step.
+    const turnAt = (along: number): number => Math.floor(along / LAMP_SPACING_METRES);
+    if (!startCut) {
+      place('bollard', start + inset, BOLLARD_INSET_METRES, turnAt(start), pair === 1);
+    }
+    if (!endCut) {
+      place('bollard', end - inset, BOLLARD_INSET_METRES, turnAt(end) + 1, pair === 1);
+    }
+  });
   const clear = (BOLLARD_ENDS_METRES[1] as number) + 1;
   if (length < 2 * (clear + BIN_BESIDE_METRES)) return;
   const benches: number[] = [];
@@ -1558,10 +1692,13 @@ function furnish(
           : (start + end) / 2,
     );
   }
-  for (const bench of benches) {
-    place('bench', bench, back - BENCH_SETBACK_METRES);
-    place('bin', bench + BIN_BESIDE_METRES, back - BENCH_SETBACK_METRES);
-  }
+  // #4668: a bench's turn is its place among the street's benches, in the
+  // order they are laid: run after run along one pavement, then the other.
+  const first = into.reduce((count, item) => count + (item.kind === 'bench' ? 1 : 0), 0);
+  benches.forEach((bench, index) => {
+    place('bench', bench, back - BENCH_SETBACK_METRES, first + index);
+    place('bin', bench + BIN_BESIDE_METRES, back - BENCH_SETBACK_METRES, first + index);
+  });
 }
 
 /**

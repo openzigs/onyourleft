@@ -45,6 +45,8 @@ import {
   BOLLARD_INSET_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOK_KIND,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   LAMP_SETBACK_METRES,
   DOOR_PATH_TRIANGLES_PER_VILLAGE,
@@ -3755,8 +3757,20 @@ describe('the street furniture — #1536', () => {
           expect(belt.drawnOf(kind), kind).toBe(expected);
           // Non-vacuity: every kind in a village's worth.
           expect(expected, kind).toBeGreaterThan(0);
-          triangles += expected * trianglesOf({ geometry: belt.shapeOf(kind) });
+          // #4668: but for those drawn as a look, which are painted and counted below.
+          const looked = FURNITURE_LOOKS.filter(
+            (look) => FURNITURE_LOOK_KIND[look] === kind,
+          ).reduce((sum, look) => sum + belt.lookDrawnOf(look), 0);
+          triangles += (expected - looked) * trianglesOf({ geometry: belt.shapeOf(kind) });
           drawn += expected;
+        }
+        if (surface === 'painted') {
+          for (const look of FURNITURE_LOOKS) {
+            const shape = belt.lookShapeOf(look);
+            // The stylised world draws no look, and nor does a belt with no scan of one.
+            if (shape === undefined) expect(belt.lookDrawnOf(look), look).toBe(0);
+            else triangles += belt.lookDrawnOf(look) * trianglesOf({ geometry: shape });
+          }
         }
         const mesh = belt.meshOf(surface);
         expect(trianglesOf(mesh), surface).toBe(triangles);

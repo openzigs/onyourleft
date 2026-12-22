@@ -631,9 +631,11 @@ import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   type FurnitureItem,
   type FurnitureKind,
+  type FurnitureLook,
   type FurnitureSurface,
   type PavementMesh,
   type VillageStreet,
@@ -2714,6 +2716,100 @@ const FURNITURE_STYLE: Readonly<
       },
     ],
   },
+};
+
+/** A bike rack's and a sign's pole's metal: a galvanised grey. This repository's own. */
+const GALVANISED = 0x8d9296;
+
+/** A blank sign's plate: a muted blue, with nothing on it. This repository's own. */
+const SIGN_BLUE = 0x2c5a8c;
+
+/** A marker post's timber: a weathered brown. This repository's own. */
+const POST_TIMBER = 0x7a5c3e;
+
+/** The looks that are a scan — #4668 — and the roadside model each is. @see REALISTIC_ROADSIDE_MODELS */
+export const FURNITURE_LOOK_MODEL = {
+  'street-seat': 'bench',
+  'metal-can': 'can',
+} as const satisfies Partial<Record<FurnitureLook, StreetModel>>;
+
+/** A look that is a scan. @see FURNITURE_LOOK_MODEL */
+type ScannedLook = keyof typeof FURNITURE_LOOK_MODEL;
+
+/**
+ * The looks built from numbers — #4668 (`streets.ts` §`FurnitureLook`), as
+ * {@link FURNITURE_STYLE}'s kinds are, each standing on its base at y = 0 with
+ * its front (+z) to the road and `x` along it. No source this world admits
+ * publishes a park lamp on a post, a bike rack or a sign with nothing on it
+ * (Poly Haven's API, read 2026-12-22: its `street_lamp_02` is a lantern on a
+ * wall bracket), and each is a few tubes and boxes; so they are this
+ * repository's own, drawn only by the realistic world, in its painted mesh.
+ *
+ * ⚠️ **No look is more triangles than the shape of its kind**
+ * (`streets.ts` §`FURNITURE_LOOK_KIND`), which is what keeps
+ * `realistic-budget.ts` §`REALISTIC_STREET_TRIANGLES` where it was:
+ *
+ * | look | triangles | its kind's | what it is |
+ * |---|--:|--:|---|
+ * | `park-lamp` | 208 | 223 | 3.6 m: a globe on a slim post, its globe lit at dusk |
+ * | `bike-rack` | 56 | 64 | two hoops 0.8 m tall, across the pavement, 0.6 m apart |
+ * | `blank-sign` | 60 | 64 | a round plate 0.6 m across at 2.05 m, facing along the street |
+ * | `marker-post` | 24 | 64 | a timber post 1.05 m tall with a pale band |
+ *
+ * `realistic-renderer.test.ts` §"the street furniture's looks" re-counts them
+ * off the belt's own shapes.
+ */
+const FURNITURE_LOOK_PARTS: Readonly<
+  Record<Exclude<FurnitureLook, ScannedLook>, readonly FurniturePart[]>
+> = {
+  'park-lamp': [
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.09, 0.11, 0.3, 8).translate(0, 0.15, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.045, 0.055, 2.75, 8).translate(0, 1.675, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.1, 0.05, 0.1, 8).translate(0, 3.1, 0),
+    },
+    {
+      colour: STREET_CREAM,
+      geometry: () => new SphereGeometry(0.2, 8, 6).translate(0, 3.33, 0),
+      lantern: true,
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.03, 0.12, 0.07, 8).translate(0, 3.55, 0),
+    },
+  ],
+  'bike-rack': [-0.3, 0.3].flatMap((x) => [
+    // Two legs, open tubes whose ends the ground and the top bar cover...
+    ...[-0.3, 0.3].map((z) => ({
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.025, 0.025, 0.8, 4, 1, true).translate(x, 0.4, z),
+    })),
+    // ...and the bar across them.
+    { colour: GALVANISED, geometry: () => block(0.05, 0.05, 0.65, x, 0.775, 0) },
+  ]),
+  'blank-sign': [
+    {
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.03, 0.03, 2.3, 6, 1, true).translate(0, 1.15, 0),
+    },
+    {
+      colour: SIGN_BLUE,
+      // Its faces along the street, to whoever rides up it.
+      geometry: () =>
+        new CylinderGeometry(0.3, 0.3, 0.02, 12).rotateZ(Math.PI / 2).translate(0.045, 2.05, 0),
+    },
+  ],
+  'marker-post': [
+    { colour: POST_TIMBER, geometry: () => block(0.14, 1.05, 0.14) },
+    { colour: STREET_CREAM, geometry: () => block(0.15, 0.09, 0.15, 0, 0.82, 0) },
+  ],
 };
 
 /**
@@ -13991,14 +14087,23 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       ['color', DUSK_LIT_ATTRIBUTE],
     );
   }
-  const tile = style.surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
-  const parts = style.parts.map((part) => {
+  return realisticPartsGeometry(style.parts, style.surface, kind);
+}
+
+/** `parts` as one geometry the realistic world's `surface` wears. @see furnitureGeometry */
+function realisticPartsGeometry(
+  from: readonly FurniturePart[],
+  surface: FurnitureSurface,
+  name: string,
+): BufferGeometry {
+  const tile = surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
+  const parts = from.map((part) => {
     const projected = projectedInMetres(part.geometry(), { across: tile, up: tile }, 1, false);
     // The photographed slats wear the photograph's own colour; every other
     // part its paint, which the planks' map darkens to a frame on a bench.
     paintGrounded(
       projected,
-      style.surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
+      surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
       1,
       false,
     );
@@ -14007,7 +14112,7 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
   });
   const joined = mergeGeometries(parts);
   for (const part of parts) part.dispose();
-  if (joined === null) throw new Error(`${kind}: its parts could not be merged`);
+  if (joined === null) throw new Error(`${name}: its parts could not be merged`);
   return joined;
 }
 
@@ -14115,8 +14220,16 @@ interface LitterPiece {
   readonly rotation: number;
 }
 
-/** What a street piece is drawn as: a furniture kind, or a kind of litter. */
-type StreetShape = StreetPiece['kind'];
+/** Whether a street piece is a piece of litter. */
+function isLitterPiece(piece: StreetPiece): piece is LitterPiece {
+  return piece.kind === 'litter-bag' || piece.kind === 'litter-tyre';
+}
+
+/** What a street piece is drawn as: a furniture kind, one of its looks (#4668), or a kind of litter. */
+type StreetShape = StreetPiece['kind'] | `look-${FurnitureLook}`;
+
+/** A piece no frame holds: what a mesh is said to hold when it must be built again. @see FurnitureBelt.setLooks */
+const NO_PIECE: StreetPiece = Object.freeze({ kind: 'litter-bag', x: 0, y: 0, z: 0, rotation: 0 });
 
 /**
  * Every piece in `items` as one geometry: `shapes`' own, each piece's turned
@@ -14127,12 +14240,14 @@ type StreetShape = StreetPiece['kind'];
 function furnitureSurfaceGeometry(
   items: readonly StreetPiece[],
   shapes: ReadonlyMap<StreetShape, BufferGeometry>,
+  /** #4668: which of `shapes` a piece is drawn as — its kind's, unless it wears a look. */
+  shapeOf: (item: StreetPiece) => StreetShape = (item) => item.kind,
 ): BufferGeometry {
   const [first] = shapes.values();
   const names = first === undefined ? [] : Object.keys(first.attributes);
   let vertices = 0;
   for (const item of items) {
-    vertices += (shapes.get(item.kind) as BufferGeometry).getAttribute('position').count;
+    vertices += (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute('position').count;
   }
   const geometry = new BufferGeometry();
   for (const name of names) {
@@ -14140,7 +14255,7 @@ function furnitureSurfaceGeometry(
     const out = new Float32Array(vertices * size);
     let at = 0;
     for (const item of items) {
-      const source = (shapes.get(item.kind) as BufferGeometry).getAttribute(name);
+      const source = (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute(name);
       const values = source.array as Float32Array;
       if (name === 'position' || name === 'normal') {
         const cos = Math.cos(item.rotation);
@@ -14207,6 +14322,19 @@ function furnitureSurfaceGeometry(
  * painted — so the painted mesh is drawn on every frame a piece is: no call
  * of its own, and none on an open verge or in the wooded hold, which have no
  * street. At most `litter.ts` §`LITTER_CAPACITY` a frame.
+ *
+ * ⚠️ **Since #4668 a piece may be drawn as a LOOK** (`streets.ts`
+ * §`FurnitureLook`): the realistic belt's painted mesh holds a second shape
+ * for some pieces — a street seat for a bench, a metal can or a bike rack
+ * for a bin, a blank sign or a marker post for a bollard, a park's lamp for
+ * a lamp post — two of them Poly Haven's scans ({@link FURNITURE_LOOK_MODEL})
+ * and four from numbers ({@link FURNITURE_LOOK_PARTS}). A piece wearing one
+ * is merged into the painted mesh whatever its kind's own shape wears, so a
+ * street seat leaves the planks' mesh; it is still counted as its kind
+ * ({@link FURNITURE_CAPACITY}), and no look is heavier than its kind's shape,
+ * so the street's calls and its triangle ceiling are where they were. The
+ * stylised belt has no look and draws every piece as its kind, and so does a
+ * realistic one loaded without the roadside models (`setRealisticRoadside`).
  */
 export class FurnitureBelt {
   readonly #meshes = new Map<FurnitureSurface, Mesh>();
@@ -14226,6 +14354,10 @@ export class FurnitureBelt {
   readonly #litters: boolean;
   /** #3282: whether this rung draws the litter it has. @see setLitter */
   #litterOn = true;
+  /** #4668: whether this rung draws a piece as its look. @see setLooks */
+  #looksOn = true;
+  /** How many pieces the last frame drew as each look. @see lookDrawnOf */
+  readonly #lookDrawn = new Map<FurnitureLook, number>();
   /** How many pieces of litter of each kind the last frame drew. @see litterDrawnOf */
   readonly #litterDrawn = new Map<LitterKind, number>();
   /** This frame's anchors drawn — reused. @see update */
@@ -14246,6 +14378,8 @@ export class FurnitureBelt {
     lamp?: RoadsideGeometry,
     /** #1274: the litter the realistic world lays on a village's pavements. */
     litter?: RealisticLitter,
+    /** #4668: the scanned looks' models; the looks from numbers need none. @see FURNITURE_LOOK_MODEL */
+    scans?: Readonly<Partial<Record<ScannedLook, RoadsideGeometry>>>,
   ) {
     this.#litters = world === 'realistic' && litter !== undefined;
     for (const surface of FURNITURE_SURFACES) {
@@ -14298,6 +14432,27 @@ export class FurnitureBelt {
         shapes.set('litter-bag', roadsideFurnitureGeometry(litter.bag));
         shapes.set('litter-tyre', roadsideFurnitureGeometry(laidFlat(litter.tyre)));
       }
+      // #4668: the looks, every one painted in its own vertices: a scan where
+      // its model was loaded, and the rest from numbers. With the roadside
+      // models or not at all (`scans`): a load without them draws the street
+      // as it was before #1274, and a park's lamp is held under the scanned
+      // lamp post's triangles, not the 88 of the one before it.
+      if (surface === 'painted' && world === 'realistic' && scans !== undefined) {
+        for (const look of FURNITURE_LOOKS) {
+          if (look in FURNITURE_LOOK_MODEL) {
+            const scan = scans?.[look as ScannedLook];
+            if (scan !== undefined) shapes.set(`look-${look}`, roadsideFurnitureGeometry(scan));
+            continue;
+          }
+          const built = realisticPartsGeometry(
+            FURNITURE_LOOK_PARTS[look as Exclude<FurnitureLook, ScannedLook>],
+            'painted',
+            look,
+          );
+          shapes.set(`look-${look}`, built.index === null ? built : built.toNonIndexed());
+          if (built.index !== null) built.dispose();
+        }
+      }
       this.#shapes.set(surface, shapes);
       this.#held.set(surface, []);
       this.#inReach.set(surface, []);
@@ -14310,11 +14465,36 @@ export class FurnitureBelt {
     }
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
   }
 
   addTo(scene: Scene): void {
     for (const mesh of this.#meshes.values()) scene.add(mesh);
   }
+
+  /** One piece drawn as `look`, in its own frame, or none: this belt draws it as its kind — #4668. */
+  lookShapeOf(look: FurnitureLook): BufferGeometry | undefined {
+    return this.#shapes.get('painted')?.get(`look-${look}`);
+  }
+
+  /** How many pieces the last frame drew as `look` — #4668. */
+  lookDrawnOf(look: FurnitureLook): number {
+    return this.#lookDrawn.get(look) ?? 0;
+  }
+
+  /** The look `item` is drawn as this frame, or none: its kind's own shape. */
+  #lookOf(item: FurnitureItem): FurnitureLook | undefined {
+    return this.#looksOn && item.look !== undefined && this.lookShapeOf(item.look) !== undefined
+      ? item.look
+      : undefined;
+  }
+
+  /** The shape a piece is drawn as. @see furnitureSurfaceGeometry */
+  readonly #shapeOf = (piece: StreetPiece): StreetShape => {
+    if (isLitterPiece(piece)) return piece.kind;
+    const look = this.#lookOf(piece);
+    return look === undefined ? piece.kind : `look-${look}`;
+  };
 
   /** One piece of litter of `kind`, in its own frame, or none: the belt draws no litter. */
   litterShapeOf(kind: LitterKind): BufferGeometry | undefined {
@@ -14381,6 +14561,19 @@ export class FurnitureBelt {
     this.#litterOn = on;
   }
 
+  /**
+   * Whether this rung draws a piece as its look — #4668, from the next frame:
+   * off, every piece is its kind's own shape, the four a street always had.
+   * The same switch as the litter's (`QualitySettings.scenery.litter`): both
+   * are a street's dressing, and neither is a call.
+   */
+  setLooks(on: boolean): void {
+    if (on === this.#looksOn) return;
+    this.#looksOn = on;
+    // The same pieces, drawn as other shapes: every mesh is built again.
+    for (const surface of FURNITURE_SURFACES) this.#held.set(surface, [NO_PIECE]);
+  }
+
   /** Shades the furniture, or stops shading it — #286. @see QualitySettings.shading */
   setShading(shading: QualitySettings['shading']): void {
     for (const [surface, mesh] of this.#meshes) {
@@ -14395,6 +14588,7 @@ export class FurnitureBelt {
   ): void {
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
     if (this.#shown && this.#switchedOn) {
@@ -14404,7 +14598,12 @@ export class FurnitureBelt {
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
           this.#drawn.set(item.kind, drawn + 1);
-          this.#inReach.get(FURNITURE_STYLE[item.kind].surface)?.push(item);
+          // #4668: a look is painted, whatever its kind's own shape wears.
+          const look = this.#lookOf(item);
+          if (look !== undefined) this.#lookDrawn.set(look, (this.#lookDrawn.get(look) ?? 0) + 1);
+          this.#inReach
+            .get(look === undefined ? FURNITURE_STYLE[item.kind].surface : 'painted')
+            ?.push(item);
           this.#anchors.add(item);
         }
       }
@@ -14432,6 +14631,7 @@ export class FurnitureBelt {
         mesh.geometry = furnitureSurfaceGeometry(
           reach,
           this.#shapes.get(surface) as ReadonlyMap<StreetShape, BufferGeometry>,
+          this.#shapeOf,
         );
       }
       mesh.visible = this.#shown && reach.length > 0;
@@ -30943,6 +31143,10 @@ class RealisticDrawing {
       world.structures.get('planks'),
       world.roadside?.lamp,
       world.litter,
+      // #4668: the scanned looks, with the lamp's models or not at all.
+      world.roadside === undefined
+        ? undefined
+        : { 'street-seat': world.roadside.bench, 'metal-can': world.roadside.can },
     );
     this.lampModelled = world.roadside !== undefined;
     // #2722: the scenery cyclists' bodies seated by the riders' own pose.
@@ -31148,6 +31352,7 @@ class RealisticDrawing {
    */
   setRung(settings: QualitySettings): void {
     this.furniture.setLitter(settings.scenery.litter);
+    this.furniture.setLooks(settings.scenery.litter);
     this.people.setFarBand(settings.scenery.farPeople);
     this.vegetation.setNearestTrees(settings.nearestTrees);
     this.#mappedReach = settings.mappedBuildingReach;

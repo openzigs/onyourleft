@@ -1587,14 +1587,54 @@ export function structureMapMade(file: string): string {
  *   owner's ruling of 2026-11-05 — a black bag 0.56 m tall and a worn tyre
  *   0.62 m across, cut to 60 and 64 triangles. Neither carries lettering:
  *   `can_rusted` and `cement_bag` were refused for a brand's printed on them.
+ * - #4668, a street's second bench and second bin (`streets.ts`
+ *   §`FurnitureLook`), neither of them collapsed (@see ROADSIDE_SCRIPT):
+ *   `modular_street_seating` (Stuart Attenborrow), a timber seat and back on
+ *   metal ends, 2.45 m, made of nine of its objects as `boxes`; and
+ *   `metal_trash_can` (GurJas Studios), 0.91 m, made as a `lathe` from its
+ *   body. Tried and left out, read off the same API on 2026-12-22:
+ *   `painted_wooden_bench`, a hall settle with scrolled arms and a shelf, not
+ *   a street's bench; `fire_hydrant`, whose barrel, bonnet and outlets need
+ *   eight rings and a bollard's 64 triangles hold five; and
+ *   `wooden_picnic_table`, which reads well at 100 triangles but is 3 m by
+ *   2.2 m and stands on no pavement — a park's own placement would take it.
  */
 export const ROADSIDE_MODEL_SOURCES: Readonly<
-  Record<RoadsideModel, { readonly id: string; readonly triangles: number }>
+  Record<
+    RoadsideModel,
+    {
+      readonly id: string;
+      readonly triangles: number;
+      /** #4668: the scan's objects that are the piece, where it is not the one named as its id is. */
+      readonly objects?: readonly string[];
+      /** #4668: a round piece made as a body of revolution from the scan's own profile. @see ROADSIDE_SCRIPT */
+      readonly lathe?: { readonly sides: number; readonly rings: number };
+      /** #4668: a piece assembled of boards and bars, each of its `objects` made the box it fills. */
+      readonly boxes?: true;
+    }
+  >
 > = {
   lamp: { id: 'street_lamp_01', triangles: 240 },
   barrier: { id: 'concrete_road_barrier', triangles: 48 },
   bag: { id: 'trashbag', triangles: 60 },
   tyre: { id: 'old_tyre', triangles: 64 },
+  bench: {
+    id: 'modular_street_seating',
+    triangles: 108,
+    objects: [
+      'seat',
+      'seat_back',
+      'legs_double',
+      'legs_single',
+      'back_support_l',
+      'back_support_r',
+      'arm_rest_01',
+      'arm_rest_02',
+      'crossbar',
+    ],
+    boxes: true,
+  },
+  can: { id: 'metal_trash_can', triangles: 64, lathe: { sides: 8, rings: 4 } },
 };
 
 /**
@@ -2703,6 +2743,10 @@ export const TEXTURE_SCRIPT = 'blender/process_texture.py';
 /** The script that makes the house models and their atlas — #1585. */
 export const HOUSE_SCRIPT = 'blender/process_house_models.py';
 
+/** How a roadside model made again takes its colour — #4668. @see ROADSIDE_SCRIPT, steps 2L and 1B */
+const ROADSIDE_MADE_AGAIN_COLOUR =
+  "its colour the scan's own, read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) as one colour a scan vertex";
+
 /** The script that cuts a roadside model and colours it a vertex at a time — #1274. */
 export const ROADSIDE_SCRIPT = 'blender/process_roadside_model.py';
 
@@ -3052,12 +3096,26 @@ export const OUTPUTS: readonly OutputSpec[] = [
 
 /** One roadside model's GLB — #1274: its geometry, cut down, its colour in its vertices. */
 function roadsideOutput(model: RoadsideModel): OutputSpec {
-  const { id, triangles } = ROADSIDE_MODEL_SOURCES[model];
+  const { id, triangles, objects, lathe, boxes } = ROADSIDE_MODEL_SOURCES[model];
   return {
     file: REALISTIC_ROADSIDE_MODELS[model],
     from: id,
-    recipe: { how: 'blender', script: ROADSIDE_SCRIPT, args: [id, String(triangles)] },
-    modified: `collapse-decimated to about ${String(triangles)} triangles and stood on its base; its base colour read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) and kept as one colour a vertex; its materials, maps and texture coordinates dropped; edges past 40 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`,
+    recipe: {
+      how: 'blender',
+      script: ROADSIDE_SCRIPT,
+      args: [
+        (objects ?? [id]).join('+'),
+        String(triangles),
+        ...(lathe === undefined ? [] : ['lathe', String(lathe.sides), String(lathe.rings)]),
+        ...(boxes === true ? ['boxes'] : []),
+      ],
+    },
+    modified:
+      lathe !== undefined
+        ? `not collapsed but measured and made again as a body of revolution of ${String(lathe.sides)} sides and ${String(lathe.rings)} rings, standing on its base: its height cut into 48 slices and each slice into 16 sectors about the middle of its footprint, a slice's radius the median over its sectors of the farthest point of the scan's surface in each, the rings the lowest slice, the highest and those the others' straight lines miss by most, and its top closed with a fan; ${ROADSIDE_MADE_AGAIN_COLOUR}, each new vertex the mean of the 8 scan vertices nearest it; its materials, maps and texture coordinates dropped; edges past 65 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`
+        : boxes === true
+          ? `not collapsed but made again from ${String((objects ?? [id]).length)} of the scan's objects (${(objects ?? [id]).join(', ')}), each where the scan stands it and each the box it fills in its own frame, twelve triangles, the whole stood on its base; ${ROADSIDE_MADE_AGAIN_COLOUR}, each corner the mean of the 8 vertices of its own object nearest it; its materials, maps and texture coordinates dropped; every edge creased; geometry and vertex colour only, no picture`
+          : `collapse-decimated to about ${String(triangles)} triangles and stood on its base; its base colour read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) and kept as one colour a vertex; its materials, maps and texture coordinates dropped; edges past 40 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`,
   };
 }
 
