@@ -6340,9 +6340,11 @@ select.oyl-input {
 /*
  * A Pair button whose pairing is under way (#1826): `aria-busy` and
  * `aria-disabled`, so it stays a tab stop and says it is busy, and looks the
- * way an unavailable ask control does (#805), with the progress cursor.
+ * way an unavailable ask control does (#805), with the progress cursor. The
+ * same for *Try again* on a ride's shared copy (#4574).
  */
-.oyl-pairing .oyl-button[aria-busy='true'] {
+.oyl-pairing .oyl-button[aria-busy='true'],
+.oyl-shared-copy .oyl-button[aria-busy='true'] {
   cursor: progress;
   border-color: var(--oyl-color-border);
   background: var(--oyl-color-surface);
@@ -7901,6 +7903,15 @@ select.oyl-input {
       grid-column: 1 / -1;
     }
   }
+}
+
+/*
+ * A ride's shared copy that could not be worked out (#4574). The answer holds
+ * its own margins, so the height `ActivityDetailView.tsx` §`SharedFailed`
+ * keeps through another try is the whole of what the message took.
+ */
+.oyl-shared-copy__answer {
+  display: flow-root;
 }
 
 /*

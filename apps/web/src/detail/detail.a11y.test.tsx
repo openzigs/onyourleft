@@ -60,7 +60,12 @@ import {
   SHARED_RETRY_LABEL,
 } from '../views/ActivityDetailView';
 
-import { sharedCopyRetryButton, showSharedCopy } from './shared-copy-testing';
+import {
+  sharedCopyPending,
+  sharedCopyReady,
+  sharedCopyRetryButton,
+  showSharedCopy,
+} from './shared-copy-testing';
 import { stubActivity, stubDetail, stubLap, type StubDetail } from './testing';
 
 const ATHLETE = athleteId('athlete-a');
@@ -212,13 +217,20 @@ describe('the ride detail view passes the audit in every state it renders', () =
     expectClean('the detail view with the shared view open');
   });
 
-  it('with a shared copy that could not be worked out — #4574', async () => {
+  it('with a shared copy that could not be worked out, and through another try — #4574', async () => {
     const port = busyRide();
+    let refusing = true;
+    let release = (): void => undefined;
+    let held = Promise.resolve();
     await openDetail({
       ...port,
       store: {
         ...port.store,
-        listPrivacyZones: () => Promise.reject(new Error('refused')),
+        listPrivacyZones: async (owner) => {
+          await held;
+          if (refusing) throw new Error('refused');
+          return port.store.listPrivacyZones(owner);
+        },
       },
     });
     await showSharedCopy();
@@ -227,8 +239,40 @@ describe('the ride detail view passes the audit in every state it renders', () =
       each.textContent.includes(SHARED_FAILED_TEXT),
     );
     expect(said).toHaveLength(1);
-    expect(accessibleName(sharedCopyRetryButton())).toBe(SHARED_RETRY_LABEL);
+    // The approved words, which say the button sends nothing.
+    expect(said[0]?.textContent).toContain('This is only a preview: nothing was sent.');
+    const retry = sharedCopyRetryButton();
+    expect(accessibleName(retry)).toBe(SHARED_RETRY_LABEL);
+    expect(retry.getAttribute('aria-busy')).toBeNull();
     expectClean('the detail view with a shared copy that failed');
+
+    // The rider's focus stays on the same button while the next try is in flight…
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    await activateWithKeyboard(retry);
+    expect(sharedCopyPending()).toBe(true);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute('aria-busy')).toBe('true');
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    expectClean('the detail view with a shared copy being tried again');
+
+    // …and when that one fails too…
+    release();
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain(SHARED_FAILED_TEXT);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute('aria-busy')).toBeNull();
+
+    // …and goes to the section's heading when a try succeeds and the button goes.
+    refusing = false;
+    await activateWithKeyboard(retry);
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain('Positions withheld');
+    expect(retry.isConnected).toBe(false);
+    expect(document.activeElement?.tagName).toBe('H3');
+    expect(document.activeElement?.textContent).toBe('What a shared copy would contain');
+    expectClean('the detail view with a shared copy that another try worked out');
   });
 
   it('with every recorded channel charted — #2068', async () => {

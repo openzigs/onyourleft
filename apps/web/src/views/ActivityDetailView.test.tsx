@@ -68,6 +68,7 @@ import {
   sharedCopyPending,
   sharedCopyReady,
   sharedCopyRetryButton,
+  sharedCopyRetryOffered,
   showSharedCopy,
 } from '../detail/shared-copy-testing';
 import {
@@ -946,7 +947,7 @@ describe('#63 — the map on the detail screen', () => {
     expect(text).not.toContain('refused at');
   }
 
-  it.each(['positions', 'zones', 'trim key', 'no positions'] as const)(
+  it.each(['positions', 'zones', 'trim key'] as const)(
     'says a shared copy could not be worked out, and works it out on another try: %s — #4574',
     async (step) => {
       const map = stubMapPort();
@@ -974,25 +975,75 @@ describe('#63 — the map on the detail screen', () => {
     },
   );
 
-  it('says it is working again while another try is in flight, not that it failed — #4574', async () => {
+  it('offers no other try to a ride with no positions, which none can help — #4574', async () => {
+    const map = stubMapPort();
+    const { port, refuse } = failingAt('no positions');
+    mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+    refuse(true);
+    await showSharedCopy();
+    expectSharedCopyFailed(map);
+    expect(sharedCopyRetryOffered()).toBeUndefined();
+  });
+
+  it('takes the button away, and keeps the rider’s place, when another try finds no positions — #4574', async () => {
+    const map = stubMapPort();
+    const zones = failingAt('zones');
+    let gone = false;
+    const port: StubDetail = {
+      ...zones.port,
+      store: {
+        ...zones.port.store,
+        getStreamChannel: async (owner, id, channel) =>
+          gone && (channel === 'latitude' || channel === 'longitude')
+            ? undefined
+            : zones.port.store.getStreamChannel(owner, id, channel),
+      },
+    };
+    mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+    zones.refuse(true);
+    await showSharedCopy();
+    gone = true;
+    await activateWithKeyboard(sharedCopyRetryButton());
+    await sharedCopyReady();
+    expectSharedCopyFailed(map);
+    expect(sharedCopyRetryOffered()).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe('What a shared copy would contain');
+  });
+
+  /** A ride whose first shared copy is refused and whose second waits for `release`. */
+  function secondTryHeld(): {
+    readonly port: StubDetail;
+    readonly release: () => void;
+    readonly tries: () => number;
+  } {
     const base = outdoorRide([homeZone()]);
-    let release: (() => void) | undefined;
+    let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
     let asked = 0;
-    const port: StubDetail = {
-      ...base,
-      store: {
-        ...base.store,
-        listPrivacyZones: async (owner) => {
-          asked += 1;
-          if (asked === 1) throw new Error('refused');
-          await held;
-          return base.store.listPrivacyZones(owner);
+    return {
+      port: {
+        ...base,
+        store: {
+          ...base.store,
+          listPrivacyZones: async (owner) => {
+            asked += 1;
+            if (asked === 1) throw new Error('refused');
+            await held;
+            return base.store.listPrivacyZones(owner);
+          },
         },
       },
+      release: () => {
+        release();
+      },
+      tries: () => asked,
     };
+  }
+
+  it('says it is working again while another try is in flight, not that it failed — #4574', async () => {
+    const { port, release, tries } = secondTryHeld();
     mounted = await open(port);
     await showSharedCopy();
     expect(document.body.textContent).toContain(SHARED_FAILED_TEXT);
@@ -1001,9 +1052,47 @@ describe('#63 — the map on the detail screen', () => {
     expect(sharedCopyPending()).toBe(true);
     expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
 
-    release?.();
+    // The button is still there to hold the focus, and a press on it is refused.
+    expect(tries()).toBe(2);
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(tries()).toBe(2);
+
+    release();
     await sharedCopyReady();
     expect(document.body.textContent).toContain('Positions withheld');
+  });
+
+  it('keeps the height the message had while another try is in flight — #4574', async () => {
+    const { port, release } = secondTryHeld();
+    mounted = await open(port);
+    await showSharedCopy();
+    // jsdom lays nothing out, so the message is told its height.
+    const answer = document.querySelector<HTMLElement>('.oyl-shared-copy__answer');
+    if (answer === null) throw new Error('no answer to measure');
+    expect(answer.style.minHeight).toBe('');
+    answer.getBoundingClientRect = () => ({ height: 112 }) as DOMRect;
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    expect(answer.isConnected).toBe(true);
+    expect(answer.style.minHeight).toBe('112px');
+    release();
+    await sharedCopyReady();
+  });
+
+  it('leaves a rider who has moved on where they are when the other try succeeds — #4574', async () => {
+    const { port, release } = secondTryHeld();
+    mounted = await open(port);
+    await showSharedCopy();
+    await activateWithKeyboard(sharedCopyRetryButton());
+    const elsewhere = [...document.querySelectorAll('button')].find(
+      (button) => button !== sharedCopyRetryButton(),
+    );
+    elsewhere?.focus();
+    release();
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain('Positions withheld');
+    expect(elsewhere).toBeDefined();
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('says no basemap is configured rather than drawing an empty grid', async () => {

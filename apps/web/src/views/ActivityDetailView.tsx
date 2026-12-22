@@ -87,7 +87,17 @@
  * the renderer.
  */
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type Ref,
+} from 'react';
 
 import { metres, type Metres, type PowerDurationCurve, type Watts } from '@onyourleft/domain';
 import { activityId as toActivityId, type ActivityId, type UnitSystem } from '@onyourleft/store';
@@ -457,8 +467,9 @@ function OneRide({
   const [axisKind, setAxisKind] = useState<AxisKind>('time');
   const [shared, setShared] = useState<SharedTrack | undefined>(undefined);
   const [showShared, setShowShared] = useState(false);
-  // #4574: the last try at the shared copy failed, and no other is in flight.
-  const [sharedFailed, setSharedFailed] = useState(false);
+  const [sharedTry, setSharedTry] = useState<SharedTry>('first');
+  const sharedHeading = useRef<HTMLHeadingElement>(null);
+  const sharedRetry = useRef<HTMLButtonElement>(null);
   const [mapPort, setMapPort] = useState<MapPort | undefined>(undefined);
   const [ownTrack, setOwnTrack] = useState<TrackGeometry | undefined>(undefined);
   const units = useUnits();
@@ -845,20 +856,30 @@ function OneRide({
       return;
     }
     setShowShared(true);
-    setSharedFailed(false);
-    if (shared === undefined) {
-      let track: SharedTrack | undefined;
-      try {
-        track = await loadSharedTrack(port, id);
-      } catch {
-        // #4574: said on the page by `SharedFailed`, which quotes nothing of it.
-      }
-      if (!gone.current) {
-        setShared(track);
-        // No track is a failure too: this ride said it has positions.
-        setSharedFailed(track === undefined);
-      }
+    if (shared !== undefined) {
+      return;
     }
+    setSharedTry((last) => (last === 'first' ? 'first' : 'again'));
+    let track: SharedTrack | undefined;
+    let outcome: SharedTry;
+    try {
+      track = await loadSharedTrack(port, id);
+      // No track is a failure too: this ride said it has positions.
+      outcome = track === undefined ? 'no-positions' : 'first';
+    } catch {
+      // #4574: said on the page by `SharedFailed`, which quotes nothing of it.
+      outcome = 'failed';
+    }
+    if (gone.current) {
+      return;
+    }
+    // An answer that takes *Try again* away hands its focus to the section's
+    // heading, and only its focus: a rider who has moved on is left there.
+    if (outcome !== 'failed' && document.activeElement === sharedRetry.current) {
+      sharedHeading.current?.focus();
+    }
+    setShared(track);
+    setSharedTry(outcome);
   }, [port, id, shared]);
 
   if (port === undefined) {
@@ -1371,7 +1392,9 @@ function OneRide({
               <h3>Make a route</h3>
               <RouteFromRideSection port={port} activityId={activity.id} />
 
-              <h3>What a shared copy would contain</h3>
+              <h3 ref={sharedHeading} tabIndex={-1}>
+                What a shared copy would contain
+              </h3>
               {/*
             #4572. The shared copy is asynchronous: its trim key is made on
             first use (#4449). Until it arrives the map above still holds the
@@ -1386,8 +1409,10 @@ function OneRide({
                   anywhere else would have your privacy zones applied to it first.
                 </p>
               )}
-              {showShared && sharedFailed ? (
+              {showShared && sharedTry !== 'first' ? (
                 <SharedFailed
+                  now={sharedTry}
+                  retry={sharedRetry}
                   onRetry={() => {
                     void revealShared();
                   }}
@@ -1772,19 +1797,77 @@ export const SHARED_WORKING_TEXT = 'Working out what a shared copy would contain
  * that tries again (#4574). Nothing of the error is said: the read that failed
  * is of the ride's positions, and its message may name one.
  */
-export const SHARED_FAILED_TEXT = 'The shared copy could not be worked out. Nothing was shared.';
+export const SHARED_FAILED_TEXT =
+  'The shared copy could not be worked out. This is only a preview: nothing was sent.';
 export const SHARED_RETRY_LABEL = 'Try again';
 
-function SharedFailed({ onRetry }: { readonly onRetry: () => void }): JSX.Element {
+/**
+ * Where the shared copy stands (#4574): `first` until a try has failed and once
+ * one has succeeded, `failed` when another try may help, `again` while that
+ * try is in flight, and `no-positions` when the ride has none stored, which no
+ * other try can change.
+ */
+type SharedTry = 'first' | 'failed' | 'again' | 'no-positions';
+
+/**
+ * A shared copy that could not be worked out, and the try after it.
+ *
+ * The button stays mounted while that try is in flight, busy, so the rider's
+ * focus stays on it; and the answer keeps the height the message had, so what
+ * is under it does not move.
+ */
+function SharedFailed({
+  now,
+  retry,
+  onRetry,
+}: {
+  readonly now: Exclude<SharedTry, 'first'>;
+  readonly retry: Ref<HTMLButtonElement>;
+  readonly onRetry: () => void;
+}): JSX.Element {
+  const answer = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | undefined>(undefined);
+  const trying = now === 'again';
   return (
-    <>
-      <StatusMessage tone="danger" live>
-        {SHARED_FAILED_TEXT}
-      </StatusMessage>
-      <Button variant="secondary" onClick={onRetry}>
-        {SHARED_RETRY_LABEL}
-      </Button>
-    </>
+    <div className="oyl-shared-copy">
+      <div
+        ref={answer}
+        className="oyl-shared-copy__answer"
+        style={trying ? { minHeight: height } : undefined}
+      >
+        {trying ? (
+          <SharedWorking />
+        ) : (
+          <StatusMessage tone="danger" live>
+            {SHARED_FAILED_TEXT}
+          </StatusMessage>
+        )}
+      </div>
+      {now === 'no-positions' ? null : (
+        <Button
+          ref={retry}
+          variant="secondary"
+          busy={trying}
+          unavailable={trying}
+          onClick={() => {
+            // Busy, it is still a tab stop, and a press on it starts nothing.
+            if (trying) return;
+            setHeight(answer.current?.getBoundingClientRect().height);
+            onRetry();
+          }}
+        >
+          {SHARED_RETRY_LABEL}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function SharedWorking(): JSX.Element {
+  return (
+    <p className="oyl-muted" role="status">
+      {SHARED_WORKING_TEXT}
+    </p>
   );
 }
 
@@ -1799,11 +1882,7 @@ function SharedSummary({
 }): JSX.Element {
   const units = useUnits();
   if (track === undefined) {
-    return (
-      <p className="oyl-muted" role="status">
-        {SHARED_WORKING_TEXT}
-      </p>
-    );
+    return <SharedWorking />;
   }
   if (track.zonesApplied === 0) {
     return (

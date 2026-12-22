@@ -22,11 +22,16 @@ export function sharedCopyButton(): HTMLButtonElement {
   return reveal;
 }
 
-/** The button a failed shared copy offers (#4574), or a throw that says it is missing. */
-export function sharedCopyRetryButton(): HTMLButtonElement {
-  const retry = queryAll<HTMLButtonElement>(document, 'button').find(
+/** The button a failed shared copy offers (#4574), when the page offers one. */
+export function sharedCopyRetryOffered(): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(document, 'button').find(
     (button) => button.textContent === SHARED_RETRY_LABEL,
   );
+}
+
+/** {@link sharedCopyRetryOffered}, or a throw that says it is missing. */
+export function sharedCopyRetryButton(): HTMLButtonElement {
+  const retry = sharedCopyRetryOffered();
   if (retry === undefined) throw new Error('no button to try the shared copy again');
   return retry;
 }
