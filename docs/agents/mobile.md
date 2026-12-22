@@ -24,11 +24,15 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         apps/mobile/README.md §2a. Ours to maintain: the
                         Xcode project's settings (iPhone and iPad, iOS 17.0,
                         `dev.openzigs.onyourleft`, no team: CI builds it
-                        unsigned) and `App/App/Info.plist` (the Bluetooth and
-                        camera strings, `bluetooth-central` and no other
-                        background mode) and, since #1775,
+                        unsigned) and `App/App/Info.plist` (the Bluetooth,
+                        camera and local-network strings, ATS's
+                        `NSAllowsLocalNetworking` alone (#1774),
+                        `bluetooth-central` and no other background mode)
+                        and, since #1775,
                         `App/App/PrivacyInfo.xcprivacy` (no tracking, no
                         required-reason API, the collected data types).
+                        Since #3604 `Info.plist` also carries the four
+                        AccessorySetupKit keys, none of them empty.
                         `App/App/public`, `config.xml`,
                         `capacitor.config.json` and
                         `capacitor-cordova-ios-plugins/` are what `cap sync
@@ -80,12 +84,20 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         Android side of the FTMS control point — the write
                         that is acknowledged, and the sibling that is not;
                         since #1825 an OpenBikeControl steering controller's
-                        client, every plugin call bounded, beside the transport
+                        client, every plugin call bounded, beside the transport;
+                        since #3604 Apple's accessory sheet on iOS 18+
+                        (`accessory-setup.ts`, ADR 0111), the transport's
+                        preferred chooser there, the plugin's list behind it
     src/permission/     what a rider is told when Bluetooth will not work (#87)
     src/autoplay/       whether the WebView lets media start with no press
                         (#2357), read back from its own setting by
                         `AutoplayPlugin.java`: the one flag that lets the
                         menus' music start with no tap in the app
+    src/sensitive-clipboard/ the recovery codes' Copy marked sensitive (#3788):
+                        Android's `EXTRA_IS_SENSITIVE`
+                        (`SensitiveClipboardPlugin.java`), iOS's local-only,
+                        expiring pasteboard (`SensitiveClipboardPlugin.swift`);
+                        it takes the text and answers nothing
     src/http/           the ONE native HTTP request the shell makes (#553): a
                         picture to the rider's own computer, outside the
                         WebView that blocks it as mixed content. What limits

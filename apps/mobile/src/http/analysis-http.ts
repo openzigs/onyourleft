@@ -36,9 +36,28 @@
  * | `responseType: 'text'` | the body is read as text and parsed by the web client's own reader. When the server says JSON the native layer parses it anyway, and {@link bodyText} turns it back |
  * | `connectTimeout`, `readTimeout` | a native request has no abort from here; these are what stop a dead address holding a socket for ever |
  *
+ * ## In the iOS app (#1774)
+ *
+ * The same request, from the same web client, and three things iOS adds:
+ *
+ * - **ATS** refuses plain `http:` to an IP address unless `Info.plist` sets
+ *   `NSAppTransportSecurity.NSAllowsLocalNetworking`. It does, and nothing
+ *   wider: `tools/ios-ci.mjs` §`builtAppProblems` fails a built app with
+ *   `NSAllowsArbitraryLoads` or `NSBonjourServices`.
+ * - **The Local Network permission.** iOS asks the rider the first time this
+ *   request reaches their network, with `NSLocalNetworkUsageDescription`. A
+ *   refusal rejects here like any failure to connect (Capacitor passes on only
+ *   the error's localised description and `NSURLErrorDomain`), so the web
+ *   client's sentence for `unreachable` in the iOS app names the permission
+ *   and where to turn it on (`analysis-port.ts` §`IOS_UNREACHABLE_TEXT`).
+ * - **Only from the foreground.** iOS denies the request from the background
+ *   without asking the rider (Apple TN3179), so the web client makes it only
+ *   while the page is visible (`analysis-transport.ts` §`riderAnalysisSource`).
+ *
  * ⚠️ **Not verified here**: this runs only on a device, so what is tested is
  * the mapping against a scripted `http`, the limit `ble/ble-client.ts` states.
- * Validation 0002 Part AF is where the tablet runs it.
+ * Validation 0002 Part AF is where the tablet runs it; the iOS request, its
+ * prompt and its refusal are a check on an iPhone or iPad (#1774).
  */
 
 import { CapacitorHttp } from '@capacitor/core';

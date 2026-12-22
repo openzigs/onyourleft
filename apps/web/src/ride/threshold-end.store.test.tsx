@@ -45,6 +45,7 @@ import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
 import { tap } from '../design/touch-lock-testing';
+import type { RecordingCheckpointStore } from '../recording/recorder';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import {
@@ -112,8 +113,26 @@ interface Rig {
   readonly ride: (count: number) => Promise<void>;
 }
 
-/** A paired trainer under control, a recording begun, and `id` started. */
-async function riding(id: string): Promise<Rig> {
+/**
+ * A recording whose checkpoints are kept nowhere: accepted and forgotten, as in
+ * `threshold-test-ride.store.test.tsx`. The ride is still recorded in memory.
+ */
+const UNKEPT_CHECKPOINTS: RecordingCheckpointStore = {
+  putRecordingSession: (record) => Promise.resolve(record.id),
+  appendRecordingChunk: () => Promise.resolve(0),
+  readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
+  recoverRecording: () => Promise.resolve(undefined),
+  deleteRecordingSession: () => Promise.resolve(false),
+};
+
+/**
+ * A paired trainer under control, a recording begun, and `id` started.
+ *
+ * `checkpoints: false` is for a long ride that reads no store back (#4583):
+ * each 5 s of ride is otherwise two transactions in the fake IndexedDB, which
+ * was over four fifths of the 58-minute case's time.
+ */
+async function riding(id: string, { checkpoints = true } = {}): Promise<Rig> {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
@@ -121,18 +140,20 @@ async function riding(id: string): Promise<Rig> {
   let saves = 0;
   const controller = createRideController({
     transport,
-    store: {
-      putRecordingSession: async (record) =>
-        harness.write(async (store) => store.putRecordingSession(record)),
-      appendRecordingChunk: async (chunk) =>
-        harness.write(async (store) => store.appendRecordingChunk(chunk)),
-      readRecordingSessions: async (owner) =>
-        harness.write(async (store) => store.readRecordingSessions(owner)),
-      recoverRecording: async (owner, recording) =>
-        harness.write(async (store) => store.recoverRecording(owner, recording)),
-      deleteRecordingSession: async (owner, recording) =>
-        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
-    },
+    store: checkpoints
+      ? {
+          putRecordingSession: async (record) =>
+            harness.write(async (store) => store.putRecordingSession(record)),
+          appendRecordingChunk: async (chunk) =>
+            harness.write(async (store) => store.appendRecordingChunk(chunk)),
+          readRecordingSessions: async (owner) =>
+            harness.write(async (store) => store.readRecordingSessions(owner)),
+          recoverRecording: async (owner, recording) =>
+            harness.write(async (store) => store.recoverRecording(owner, recording)),
+          deleteRecordingSession: async (owner, recording) =>
+            harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
+        }
+      : UNKEPT_CHECKPOINTS,
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('a-ride'),
     now: () => bench.now,
@@ -237,7 +258,7 @@ describe('the effort ends: the trainer is released at once — D1, #3833', () =>
   });
 
   it('the 20-minute test: the effort ridden in full, then no target at all', async () => {
-    const on = await riding('twenty-minute-test');
+    const on = await riding('twenty-minute-test', { checkpoints: false });
     // #3686: the warm-up, the openers, easy, five hard minutes and easy again.
     const effortEndsAt = 600 + 360 + 300 + 300 + 600 + 1200;
     await rideTo(on, effortEndsAt - 5);

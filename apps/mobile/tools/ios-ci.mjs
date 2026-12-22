@@ -102,7 +102,15 @@ export const STILL_RUNNING_AFTER_S = 30;
  *   `src/recording/ride-keep-alive.ts`).
  * - `usageDescriptions`: the plugin's documentation says the app crashes on
  *   first Bluetooth use without the Bluetooth string, and the camera (#383)
- *   needs its own. The local-network strings are #1774's.
+ *   needs its own. The local-network string is #1774's: iOS shows it the
+ *   first time the app's native request reaches the rider's own computer.
+ * - `localNetworking`: #1774. ATS refuses plain `http:` to an IP address
+ *   unless `NSAppTransportSecurity.NSAllowsLocalNetworking` is true, and that
+ *   is the one request the rider's computer is reached by
+ *   (`apps/mobile/src/http/analysis-http.ts`). `NSAllowsArbitraryLoads` is
+ *   refused, present at all: it would open every `http:` host, not the local
+ *   network. `NSBonjourServices` is refused too: the path refuses `.local`
+ *   names (`apps/web/src/camera/analysis-endpoint.ts`), so nothing browses.
  * - `iconName`, `icons`: #1759 with D-3, the brand icon (the Android
  *   launcher's, `apps/web/tools/brand/brand.json`) at every size iOS 17 draws
  *   for iPhone and for iPad — the home screen, Spotlight, Settings and
@@ -118,6 +126,12 @@ export const STILL_RUNNING_AFTER_S = 30;
  *   to it), and the mark on it is the image set `Splash` at 1x, 2x and 3x.
  * - `webViewBackground`: #1759, `capacitor.config.ts` `ios.backgroundColor`,
  *   as `cap sync` writes it into the app.
+ * - `accessorySetup`: #3604, ADR 0111, Apple's accessory sheet on iOS 18+.
+ *   `NSAccessorySetupKitSupports` is exactly `Bluetooth`, and the services are
+ *   exactly the four the sheet lists (`src/ble/accessory-setup.ts`). The name
+ *   and company-identifier lists must not be EMPTY: an empty one crashed the
+ *   app at launch in spike 0045 (§2.1 S1, S2), which no simulator launch here
+ *   would show, because the simulator invalidates the session.
  *
  * `ITSAppUsesNonExemptEncryption` is not here: its expected value is the
  * answer `RELEASE.md` records (#1777), read by {@link encryptionProblems}.
@@ -130,7 +144,9 @@ export const EXPECTED = Object.freeze({
   usageDescriptions: Object.freeze([
     'NSBluetoothAlwaysUsageDescription',
     'NSCameraUsageDescription',
+    'NSLocalNetworkUsageDescription',
   ]),
+  localNetworking: true,
   iconName: 'AppIcon',
   icons: Object.freeze([
     // iPhone: notification 20 pt, Settings 29 pt, Spotlight 40 pt, home 60 pt.
@@ -155,6 +171,10 @@ export const EXPECTED = Object.freeze({
   launchBackground: Object.freeze({ any: '#101215', dark: '#101215' }),
   splash: Object.freeze(['universal@1x/288', 'universal@2x/576', 'universal@3x/864']),
   webViewBackground: '#101215',
+  accessorySetup: Object.freeze({
+    supports: Object.freeze(['Bluetooth']),
+    services: Object.freeze(['1816', '1818', '180D', '1826']),
+  }),
 });
 
 /**
@@ -255,6 +275,27 @@ export function builtAppProblems(info, expected = EXPECTED) {
     }
   }
 
+  const ats = plist['NSAppTransportSecurity'];
+  /** @type {Record<string, unknown>} */
+  const transport =
+    ats !== null && typeof ats === 'object' && !Array.isArray(ats)
+      ? /** @type {Record<string, unknown>} */ (ats)
+      : {};
+  const local = transport['NSAllowsLocalNetworking'];
+  if (local !== expected.localNetworking) {
+    problems.push(
+      `NSAppTransportSecurity.NSAllowsLocalNetworking is ${local === undefined ? 'missing' : JSON.stringify(local)}, not ${JSON.stringify(expected.localNetworking)}`,
+    );
+  }
+  if ('NSAllowsArbitraryLoads' in transport) {
+    problems.push(
+      'NSAppTransportSecurity.NSAllowsArbitraryLoads is set: only local networking is allowed',
+    );
+  }
+  if ('NSBonjourServices' in plist) {
+    problems.push('NSBonjourServices is set: the app discovers nothing on the local network');
+  }
+
   const modes = plist['UIBackgroundModes'];
   if (
     !Array.isArray(modes) ||
@@ -289,6 +330,32 @@ export function builtAppProblems(info, expected = EXPECTED) {
     problems.push(
       `UILaunchStoryboardName is ${JSON.stringify(plist['UILaunchStoryboardName'])}, not ${JSON.stringify(expected.launchStoryboard)}`,
     );
+  }
+
+  /** @param {unknown} value */
+  const strings = (value) =>
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((one) => typeof one === 'string' && one.trim() !== '');
+  /** @type {readonly [string, readonly string[] | null][]} */
+  const accessorySetup = [
+    ['NSAccessorySetupKitSupports', expected.accessorySetup.supports],
+    ['NSAccessorySetupBluetoothServices', expected.accessorySetup.services],
+    ['NSAccessorySetupBluetoothNames', null],
+    ['NSAccessorySetupBluetoothCompanyIdentifiers', null],
+  ];
+  for (const [key, exactly] of accessorySetup) {
+    const value = plist[key];
+    if (!strings(value)) {
+      problems.push(
+        `${key} is ${value === undefined ? 'missing' : JSON.stringify(value)}, and an empty one crashes the app at launch`,
+      );
+    } else if (
+      exactly !== null &&
+      sortedText(/** @type {unknown[]} */ (value)) !== sortedText(exactly)
+    ) {
+      problems.push(`${key} is ${JSON.stringify(value)}, not exactly ${JSON.stringify(exactly)}`);
+    }
   }
 
   return problems;
@@ -1058,6 +1125,8 @@ function checkBuiltApp(app) {
     'UIBackgroundModes',
     'ITSAppUsesNonExemptEncryption',
     ...EXPECTED.usageDescriptions,
+    'NSAppTransportSecurity',
+    'NSBonjourServices',
     'CFBundleIcons',
     'CFBundleIcons~ipad',
     'UILaunchStoryboardName',

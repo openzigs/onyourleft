@@ -1675,6 +1675,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         writes, each grade and its time, equal, and the same
                         pair saved by the real ride controller reads back the
                         same channels
+    src/game/delivery/traffic.ts
+                        which of `moving-cars.ts`' cars a round has, and where
+                        its rider is drawn while one passes (#4553, ADR 0114
+                        phase 1): SCENERY, read by nothing that decides the
+                        round. ⚠️ **It only drops the model's cars**, never
+                        adds or moves one: off every obstacle's stretch
+                        (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
+                        obstacle must state), off an oncoming-side house's
+                        window and 40 m lead, and wherever the ease or a tight
+                        bend would bring the rider and a car or an obstacle
+                        together. §`clearOfTraffic` is the ease, left lane to
+                        middle, a function of the drawn distance. ⚠️ **Nothing
+                        draws it yet**: #4554 does, and takes the `@unwired`
+                        off
     src/game/delivery/in-view.ts
                         what a Delivery frame draws (#1814): a marker on each
                         house still EXPECTING a parcel, a parcel only while it

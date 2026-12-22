@@ -10,6 +10,7 @@
  * the scripted instance the way the screen reads a real one.
  */
 
+import { copySensitive, type SensitiveClipboardPlugin } from '@onyourleft/mobile';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,11 +30,13 @@ import { InstanceView } from './InstanceView';
 import { RECOVER_TEXT } from './RecoverAccount';
 import { RECOVERY_ADDRESSES_TEXT, RECOVERY_NUDGE_TEXT } from './RecoveryAddresses';
 import {
+  browserCodesOut,
   codesText,
   LOSING_THE_KEY_TEXT,
   RECOVERY_CODES_TEXT,
   RecoveryCodesPanel,
   type CodesOut,
+  type ShellClipboardModule,
 } from './RecoveryCodes';
 
 const CARD = `oyl-instance:https://ride.example#${SCRIPTED_FINGERPRINT}`;
@@ -423,6 +426,124 @@ describe('the recovery codes, hard to lose — #3742', () => {
       <RecoveryCodesPanel codes={CODES} onDone={() => undefined} out={out()} />,
     );
     expect(text()).toContain(LOSING_THE_KEY_TEXT);
+  });
+});
+
+describe('Copy, marked sensitive inside a shell — #3788', () => {
+  const ORIGIN = 'https://ride.example';
+
+  /** `navigator.clipboard`, scripted: jsdom has none. */
+  function browserClipboard(): ReturnType<typeof vi.fn<(text: string) => Promise<void>>> {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    return writeText;
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis.navigator, 'clipboard');
+  });
+
+  /** The shell's module: the real `copySensitive` over a scripted plugin. */
+  function shellModule(copy: SensitiveClipboardPlugin['copy'] = () => Promise.resolve()): {
+    readonly module: ShellClipboardModule;
+    readonly copied: unknown[];
+    readonly loads: () => number;
+  } {
+    const copied: unknown[] = [];
+    let loads = 0;
+    return {
+      copied,
+      loads: () => loads,
+      module: {
+        capacitorSensitiveClipboardPlugin: () => {
+          loads += 1;
+          return {
+            copy: async (options) => {
+              copied.push(options);
+              return copy(options);
+            },
+          };
+        },
+        copySensitive,
+      },
+    };
+  }
+
+  const shell = (platform: string) => ({
+    isNativePlatform: () => true,
+    getPlatform: () => platform,
+  });
+
+  it.each(['android', 'ios'])(
+    'in the %s shell, copies through the SensitiveClipboard plugin, the same text, and never through navigator.clipboard',
+    async (platform) => {
+      const writeText = browserClipboard();
+      const { module, copied } = shellModule();
+      mounted = await mount(
+        <RecoveryCodesPanel
+          codes={CODES}
+          origin={ORIGIN}
+          onDone={() => undefined}
+          out={browserCodesOut(shell(platform), () => Promise.resolve(module))}
+        />,
+      );
+      await pressNamed(RECOVERY_CODES_TEXT.copy);
+      expect(copied).toStrictEqual([{ text: codesText(CODES, ORIGIN) }]);
+      expect(writeText).not.toHaveBeenCalled();
+      // Only iOS's copy clears itself, so only iOS says so (#3788). The iOS
+      // sentence begins with the plain one, so each is told apart by the other's absence.
+      if (platform === 'ios') {
+        expect(text()).toContain(RECOVERY_CODES_TEXT.copiedExpiring);
+      } else {
+        expect(text()).toContain(RECOVERY_CODES_TEXT.copied);
+        expect(text()).not.toContain(RECOVERY_CODES_TEXT.copiedExpiring);
+      }
+    },
+  );
+
+  it('in a browser, copies through navigator.clipboard, the same text, and loads nothing of the shell', async () => {
+    const writeText = browserClipboard();
+    const load = vi.fn(() => Promise.resolve(shellModule().module));
+    mounted = await mount(
+      <RecoveryCodesPanel
+        codes={CODES}
+        origin={ORIGIN}
+        onDone={() => undefined}
+        out={browserCodesOut(undefined, load)}
+      />,
+    );
+    await pressNamed(RECOVERY_CODES_TEXT.copy);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(codesText(CODES, ORIGIN));
+    expect(load).not.toHaveBeenCalled();
+    expect(text()).toContain(RECOVERY_CODES_TEXT.copied);
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.copiedExpiring);
+  });
+
+  it('treats a native shell naming neither platform as a browser', async () => {
+    const writeText = browserClipboard();
+    const load = vi.fn(() => Promise.resolve(shellModule().module));
+    await browserCodesOut(shell('electron'), load).copy('codes');
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('codes');
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('says it did not copy when the plugin fails, and does not fall back to an unmarked copy', async () => {
+    const writeText = browserClipboard();
+    const { module, copied } = shellModule(() => Promise.reject(new Error('not implemented')));
+    mounted = await mount(
+      <RecoveryCodesPanel
+        codes={CODES}
+        onDone={() => undefined}
+        out={browserCodesOut(shell('android'), () => Promise.resolve(module))}
+      />,
+    );
+    await pressNamed(RECOVERY_CODES_TEXT.copy);
+    expect(copied).toHaveLength(1);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(text()).toContain(RECOVERY_CODES_TEXT.notCopied);
   });
 });
 
