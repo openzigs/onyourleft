@@ -3,7 +3,7 @@
 /**
  * A Delivery round's traffic: which of the ordinary ride's moving cars a round
  * has, and where the rider is drawn while one passes — #4553, phase 1 of
- * ADR 0114, accepted by the owner on 2026-12-17.
+ * ADR 0114, accepted by the owner on 2026-12-17, and drawn since #4554, phase 2.
  *
  * ## Scenery, and the rider is drawn clear of it (D-1)
  *
@@ -55,10 +55,15 @@
  * count or what a frame before drew. A verdict is worked out once a car and
  * kept with the round's {@link DeliveryTraffic}; keeping it changes no answer.
  *
- * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
+ * ## Who asks (#4554)
  *
- * @unwired phase 1 of ADR 0114 places the cars and draws nothing; phase 2
- * (#4554) is what asks for them in a round.
+ * `GameView`, once a round for its {@link deliveryTraffic} and once a frame for
+ * the oncoming cars there: it hands them to `scene.ts`
+ * (§`SceneInput.roundTraffic`), draws the rider where {@link clearOfTraffic}
+ * says and holds the camera's eye off them (`camera-clear.ts`). Nothing asks
+ * for the crossing cars yet; that is phase 3 (#4555).
+ *
+ * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
@@ -133,7 +138,7 @@ export interface TrafficRoad {
   readonly setting: TrafficSettingAt;
   readonly town: TownAt;
   /**
-   * The racing line across the road. The model drops a car the line would
+   * The line an ordinary ride is drawn on, across the road. The model drops a car the line would
    * meet, and a round adds none back, though its rider is steered.
    */
   readonly lineAt: RiderLateralAt;
@@ -220,6 +225,26 @@ export function clearOfTraffic(
   let share = 0;
   for (const { car } of cars) share = Math.max(share, easedShare(car, rider));
   return steered * (1 - share);
+}
+
+/** How far on {@link trafficSway} looks to read the ease's slope, metres. */
+const SWAY_STEP_METRES = 0.1;
+
+/**
+ * How fast {@link clearOfTraffic} is moving a rider at `speed` across the
+ * road, metres a second, positive to the right: added to the steering's own
+ * (`lanes.ts` §`sidewaysSpeedOf`), so the drawn bicycle turns and leans into
+ * the ease as it does into a lane change, and does not slide (#2456).
+ */
+export function trafficSway(
+  cars: readonly OncomingInReach[],
+  rider: number,
+  steered: number,
+  speed: number,
+): number {
+  const here = clearOfTraffic(cars, rider, steered);
+  const next = clearOfTraffic(cars, rider + SWAY_STEP_METRES, steered);
+  return ((next - here) / SWAY_STEP_METRES) * speed;
 }
 
 /** How near along the road a car is swept at the fine step, metres, and the two steps. */

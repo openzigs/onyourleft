@@ -44,7 +44,8 @@ import {
   type OncomingInReach,
 } from '../moving-cars';
 import { PARKED_CAR_BOX } from '../parked-cars';
-import { lineOffsetAt, racingLine } from '../racing-line';
+import { lineOffsetAt } from '../racing-line';
+import { drawnLine } from '../drawn-line';
 import { nearestOnDrawnRoad } from '../road-grid';
 import { northRoute, outAndBackRoute, windingRoute } from '../route-fixtures-testing';
 import { scatterSeed } from '../scatter';
@@ -78,8 +79,10 @@ import { startDeliveryRide, type DeliveryRide, type DeliveryRideStart } from './
 import { LANE_OFFSETS_METRES } from './steer';
 import { ASSISTED_THROW_SCALE, DEFAULT_THROW_WINDOW, DELIVERY_TICK_SECONDS } from './throw';
 import {
+  TRAFFIC_EASE_METRES,
   clearOfTraffic,
   deliveryTraffic,
+  trafficSway,
   TRAFFIC_HOUSE_LEAD_METRES,
   type DeliveryTraffic,
   type RoundPlacement,
@@ -97,7 +100,7 @@ interface Place {
   readonly mask: ReturnType<typeof landClassMask>;
   readonly urban: ReturnType<typeof urbanClassMap>;
   readonly buildings: MappedBuildings;
-  readonly line: ReturnType<typeof racingLine>;
+  readonly line: ReturnType<typeof drawnLine>;
   readonly level?: DeliveryRideStart['level'];
 }
 
@@ -111,7 +114,7 @@ function placeOf(
   const urban = urbanClassMap(corridor, mask, profile);
   const { plans } = footprintPlans(corridor, mask, profile, origin, FOOTPRINT_MAX_VERTICES, urban);
   const buildings = mappedBuildingsOf(plans);
-  return { profile, origin, corridor, mask, urban, buildings, line: racingLine(profile), level };
+  return { profile, origin, corridor, mask, urban, buildings, line: drawnLine(profile), level };
 }
 
 const TOWN_METRES = 4_000;
@@ -412,6 +415,28 @@ describe('no car comes near the rider, whatever lane they steer to — ADR 0114 
     expect(held).toBeGreaterThan(20);
     // And back in the lane they steer to when nothing is near.
     expect(clearOfTraffic([], 100, LEFT)).toBe(LEFT);
+  });
+
+  it('sways the rider into the ease and out of it by how fast it moves them, and never otherwise — #4554', () => {
+    const road = straightRoad(2_000);
+    const traffic = deliveryTraffic(road, placement());
+    const speed = 9;
+    const [left, middle, right] = LANE_OFFSETS_METRES as readonly [number, number, number];
+    let across = 0;
+    let most = 0;
+    for (let rider = 0; rider < 2_000; rider += 0.1) {
+      const cars = traffic.oncomingAt(rider);
+      const sway = trafficSway(cars, rider, left, speed);
+      const moved = clearOfTraffic(cars, rider + 0.1, left) - clearOfTraffic(cars, rider, left);
+      across = Math.max(across, Math.abs(moved - (sway * 0.1) / speed));
+      most = Math.max(most, sway);
+      if (trafficSway(cars, rider, middle, speed) !== 0) across = Infinity;
+      if (trafficSway(cars, rider, right, speed) !== 0) across = Infinity;
+    }
+    expect(across).toBeLessThan(1e-9);
+    // Toward the middle, 1.75 m over the ease's distance: a lane change's own speed at 12 m/s.
+    expect(most).toBeCloseTo((-left / TRAFFIC_EASE_METRES) * speed, 6);
+    expect(trafficSway([], 100, left, speed)).toBe(0);
   });
 
   it('never eases for a car that comes onto a route, or leaves it, beside the rider', () => {
@@ -917,7 +942,7 @@ describe('traffic is scenery only — ADR 0114 D-1.1, D-3.6', () => {
       }
     };
     walk(src, '');
-    // Phase 1 draws nothing; #4554 is what asks for a round's cars.
-    expect(importers).toEqual([]);
+    // The frame's builder alone (#4554): not `ride-round.ts`, nor the simulation.
+    expect(importers).toEqual(['game/GameView.tsx']);
   });
 });

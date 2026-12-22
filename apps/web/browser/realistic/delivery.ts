@@ -27,6 +27,11 @@ import type {
   DeliveryPiece,
   SceneFrame,
 } from '../../src/game/port';
+import {
+  MOVING_CARS_MAX,
+  oncomingCarAlong,
+  type OncomingInReach,
+} from '../../src/game/moving-cars';
 import type { CorridorPoint } from '../../src/game/terrain';
 
 /** Where the first of each piece stands, ahead of the rider, in metres. */
@@ -115,4 +120,24 @@ export function deliveryAhead(
       index,
     })),
   };
+}
+
+/** How far ahead of the rider the first moving car is, and how far apart they are, metres. */
+const TRAFFIC_AHEAD_METRES = 16;
+const TRAFFIC_SPACING_METRES = 14;
+
+/**
+ * The most oncoming cars a round's frame draws (`moving-cars.ts`
+ * §`MOVING_CARS_MAX`), all in the camera's view ahead of a rider at
+ * `riderAlong` — #4554. ⚠️ **Placements, not a plan**, as {@link deliveryAhead}'s
+ * are: the fixture level's own road has no car near the held frame. The scene
+ * and the belt draw them as they draw a round's.
+ */
+export function trafficAhead(riderAlong: number): readonly OncomingInReach[] {
+  return Array.from({ length: MOVING_CARS_MAX }, (_, index) => {
+    const pace = 1.5;
+    const ahead = TRAFFIC_AHEAD_METRES + TRAFFIC_SPACING_METRES * index;
+    const car = { meeting: riderAlong + ahead / (1 + pace), pace, key: 7_919 * (index + 1) };
+    return { car, along: oncomingCarAlong(car, riderAlong), travelled: ahead, curvature: 0 };
+  });
 }

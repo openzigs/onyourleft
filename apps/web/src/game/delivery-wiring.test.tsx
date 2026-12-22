@@ -127,6 +127,7 @@ import type { GameRenderer, RiderMarker, SceneFrame } from './port';
 import { CRASH_SECONDS } from './delivery/crash-look';
 import { LINE_LIMIT_METRES, lineOffsetAt, racingLine } from './racing-line';
 import { DELIVERY_VILLAGE_DRAW_CALLS, villageDrawCallCeiling } from './realistic-budget';
+import { SCENERY_STOPS_AT } from './quality';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
 import { modeEndedText } from './ride-fault';
 import { GameSimulation, type RiderInput } from './simulation';
@@ -167,6 +168,47 @@ const steppedAlong = vi.hoisted((): number[] => []);
 
 /** #2365: parcels a house that must not get one caught, over every step `GameView` ran. */
 const noDeliveries = vi.hoisted(() => ({ count: 0 }));
+/**
+ * #4554: every step of a round `GameView` ran, whole, where a case asks for
+ * them: the round, its score and outcome, what landed and what was crashed into.
+ */
+const roundSteps = vi.hoisted(() => ({
+  kept: undefined as { readonly state: string; readonly steered: number }[] | undefined,
+}));
+/**
+ * #4554: which cars a round's traffic is planned from. The fixture's own road
+ * is a country lane whose first car is past the end of these rides, so a case
+ * that needs cars asks for a main road's; `none` is the same ride without any.
+ */
+const trafficPlan = vi.hoisted((): { roads: 'own' | 'main' | 'none' } => ({ roads: 'own' }));
+/**
+ * #4554: the rung a case holds the quality ladder at, where it holds one. A
+ * scripted frame is 200 ms, which the ladder reads as a struggling tablet.
+ */
+const ladder = vi.hoisted(() => ({ held: undefined as 0 | 2 | undefined }));
+vi.mock('./quality', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./quality')>();
+  return {
+    ...actual,
+    nextWorldQuality: (...args: Parameters<typeof actual.nextWorldQuality>) =>
+      ladder.held === undefined
+        ? actual.nextWorldQuality(...args)
+        : { ...args[0], quality: { ...args[0].quality, level: ladder.held } },
+  };
+});
+vi.mock('./delivery/traffic', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./delivery/traffic')>();
+  return {
+    ...actual,
+    deliveryTraffic: (...[road, round]: Parameters<typeof actual.deliveryTraffic>) => {
+      if (trafficPlan.roads === 'none') return { oncomingAt: () => [], crossingAt: () => [] };
+      return actual.deliveryTraffic(
+        trafficPlan.roads === 'own' ? road : { ...road, setting: () => 'major' as const },
+        round,
+      );
+    },
+  };
+});
 vi.mock('./delivery/ride-round', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./delivery/ride-round')>();
   return {
@@ -179,6 +221,12 @@ vi.mock('./delivery/ride-round', async (importOriginal) => {
     stepDeliveryRide: (...args: Parameters<typeof actual.stepDeliveryRide>) => {
       if (roundFaults.on) throw new RangeError('the round faulted');
       const stepped = actual.stepDeliveryRide(...args);
+      if (roundSteps.kept !== undefined) {
+        roundSteps.kept.push({
+          state: JSON.stringify(stepped),
+          steered: stepped.ride.steer.offset,
+        });
+      }
       steppedAlong.push(stepped.ride.along);
       noDeliveries.count += stepped.noDeliveries;
       return stepped;
@@ -3544,6 +3592,8 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     fine?: ReadonlySet<number>,
     /** Every frame the ride hands the view, for a case that reads what was drawn. */
     drawn: SceneFrame[] = [],
+    /** #4554: a lane key pressed after each of these frames; frames of FRAME_MS only. */
+    steersAt: ReadonlyMap<number, SteerIntent> = new Map(),
   ): Promise<{
     readonly writes: readonly Write[];
     readonly offered: readonly string[];
@@ -3608,6 +3658,8 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
         index += step;
         const side = throwsAt.get(index - 1);
         if (side !== undefined) await pressThrow(side);
+        const intent = steersAt.get(index - 1);
+        if (intent !== undefined) await pressSteer(intent);
       }
     } else {
       for (let index = 0; index < (frames * FRAME_MS) / frameMs; index += 1) await pump(frameMs);
@@ -3889,12 +3941,131 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     expect(new Set(inRound)).toEqual(new Set([false]));
   });
 
-  it('builds every frame of a round saying it may put no moving car on the road — #3283', async () => {
+  it('builds every frame of a round saying it may put moving cars on the road — #4554, ADR 0114', async () => {
     const ridden = await levelRound();
     const inRound = ridden.steered.flatMap((lateral, index) =>
       lateral === undefined ? [] : [ridden.moving[index]],
     );
     expect(inRound.length).toBeGreaterThan(20);
-    expect(new Set(inRound)).toEqual(new Set([false]));
+    expect(new Set(inRound)).toEqual(new Set([true]));
+  });
+
+  describe('a round’s moving cars change nothing but the picture — #4554, ADR 0114 D-3.6', () => {
+    /** Into the left lane early, and there for the rest of it. */
+    const LANES: ReadonlyMap<number, SteerIntent> = new Map([
+      [20, 'lane-left'],
+      [21, 'lane-left'],
+    ]);
+    const THROWS: ReadonlyMap<number, ThrowSide> = new Map([
+      [60, 'left'],
+      [140, 'right'],
+      [200, 'left'],
+      [260, 'right'],
+    ]);
+    /**
+     * #1688: a frame at a time at each press and where a main road's car meets
+     * the rider, and a second at a time between: a third of the renders.
+     */
+    const FINE: ReadonlySet<number> = new Set([
+      ...LANES.keys(),
+      ...THROWS.keys(),
+      ...Array.from({ length: 14 }, (_, each) => 219 + each),
+    ]);
+    const LEFT = LANE_OFFSETS_METRES[0] as number;
+
+    /** One ride of the fixture level's round with the traffic `roads` gives it. */
+    async function driven(roads: 'main' | 'none', rung: 0 | 2 = 0) {
+      trafficPlan.roads = roads;
+      ladder.held = rung;
+      roundSteps.kept = [];
+      steeredInputs.length = 0;
+      cameraInputs.length = 0;
+      swayInputs.length = 0;
+      const frames: SceneFrame[] = [];
+      try {
+        const ridden = await rideLevel(
+          'normal',
+          MOVING_LEVEL,
+          EARLY_CRASH_SEEDS['oncoming-rider'],
+          FRAMES,
+          FRAME_MS,
+          THROWS,
+          FINE,
+          frames,
+          LANES,
+        );
+        // From the first frame the rider was drawn in the left lane.
+        const from = steeredInputs.indexOf(LEFT);
+        return {
+          ...ridden,
+          frames,
+          steps: roundSteps.kept,
+          steered: steeredInputs.slice(from),
+          camera: cameraInputs.slice(from),
+          sway: swayInputs.slice(from),
+        };
+      } finally {
+        trafficPlan.roads = 'own';
+        ladder.held = undefined;
+        roundSteps.kept = undefined;
+      }
+    }
+
+    const withCars = sharedRide(() => driven('main'));
+
+    it('hands the renderer the round’s oncoming cars, the rider drawn clear of each and the eye off it', async () => {
+      const ride = await withCars();
+      const carried = ride.frames.filter((frame) => frame.movingCars !== undefined);
+      expect(carried.length).toBeGreaterThan(5);
+      expect(carried.every((frame) => frame.delivery !== undefined)).toBe(true);
+      expect(
+        new Set(carried.flatMap((frame) => frame.movingCars?.map((car) => car.kind) ?? [])),
+      ).toEqual(new Set(['oncoming']));
+      // The round kept them in the left lane, and they were drawn there but for the car.
+      expect(ride.steps.at(-1)?.steered).toBe(LEFT);
+      expect(ride.steered.filter((lateral) => lateral === LEFT).length).toBeGreaterThan(20);
+      expect(ride.steered).toContain(0);
+      expect(ride.steered.at(-1)).toBe(LEFT);
+      // And the eye went with them.
+      ride.steered.forEach((lateral, index) => {
+        if (lateral === 0) expect(ride.camera[index] ?? 0).toBeGreaterThanOrEqual(-0.05 - 1e-9);
+      });
+      // Held off the car a moment longer than the rider, whom it follows on every other frame.
+      const heldOff = ride.steered.filter(
+        (lateral, index) => (ride.camera[index] ?? 0) - (lateral ?? 0) > 0.05,
+      );
+      expect(heldOff.length).toBeGreaterThan(0);
+      // They sway into the ease and out of it, as into a lane change (#2456), and are still after.
+      const settled = ride.steered.indexOf(0);
+      const sways = ride.sway
+        .slice(Math.max(0, settled - 3), settled + 12)
+        .map((sway) => sway ?? 0);
+      expect(Math.max(...sways)).toBeGreaterThan(0.3);
+      expect(Math.min(...sways)).toBeLessThan(-0.3);
+      expect(Math.abs(ride.sway.at(-1) ?? 1)).toBeLessThan(0.05);
+    });
+
+    it('draws the rider where they steered on a rung that draws no car, and carries none', async () => {
+      const ride = await driven('main', 2);
+      expect(ride.frames.some((frame) => frame.movingCars !== undefined)).toBe(false);
+      // It draws people still, so the cars are what is gone, and every car's ease with them.
+      expect(SCENERY_STOPS_AT.parkedCars).toBe(2);
+      expect(ride.steered.length).toBeGreaterThan(50);
+      expect(new Set(ride.steered)).toEqual(new Set([LEFT]));
+    });
+
+    it('runs the same round, step for step, and sends the trainer the same writes at the same times, with them as without', async () => {
+      const ride = await withCars();
+      const bare = await driven('none');
+      expect(bare.frames.some((frame) => frame.movingCars !== undefined)).toBe(false);
+      // Not vacuous: the round scored, was thrown at, and crashed into.
+      expect(ride.offered).toContain('delivery-crash');
+      expect(new Set(ride.steps.map((step) => step.state)).size).toBeGreaterThan(50);
+      expect(ride.writes.length).toBeGreaterThan(20);
+      expect(ride.steps).toStrictEqual(bare.steps);
+      expect(ride.offered).toEqual(bare.offered);
+      expect(ride.said).toEqual(bare.said);
+      expect(ride.writes).toStrictEqual(bare.writes);
+    });
   });
 });
