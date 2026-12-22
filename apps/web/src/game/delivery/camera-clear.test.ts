@@ -3,6 +3,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { CAMERA_BEHIND_METRES, NEAR_PLANE_METRES } from '../camera';
+import {
+  MOVING_CAR_LANE_METRES,
+  ONCOMING_CAR_PACE,
+  oncomingCarAlong,
+  type OncomingInReach,
+} from '../moving-cars';
+import { PARKED_CAR_BOX } from '../parked-cars';
 
 import {
   CAMERA_BEHIND_RIDER_METRES,
@@ -159,5 +166,55 @@ describe('the chase camera’s eye beside a parked car — #2396', () => {
     for (const along of SWEEP) {
       expect(eyeLateralBesideParkedCars(pulling, along, RIGHT_LANE, set)).toBe(RIGHT_LANE);
     }
+  });
+});
+
+describe('the chase camera’s eye beside a moving car — #4554, ADR 0114 D-2.5', () => {
+  /** An oncoming car level with the rider at {@link AT}, where it is for a rider at `along`. */
+  const carFor = (pace: number, along: number): OncomingInReach[] => {
+    const car = { meeting: AT, pace, key: 1 };
+    return [{ car, along: oncomingCarAlong(car, along), travelled: 0, curvature: 0 }];
+  };
+
+  for (const pace of ONCOMING_CAR_PACE) {
+    it(`holds the eye ${String(CAMERA_CAR_CLEARANCE_METRES)} m inside a car it is alongside, coming at ${String(pace)} of the rider’s speed, in every lane`, () => {
+      let beside = 0;
+      let unruled = Infinity;
+      for (const along of SWEEP) {
+        const [car] = carFor(pace, along) as [OncomingInReach];
+        const eyeAlong = along - CAMERA_BEHIND_RIDER_METRES;
+        if (eyeAlong + CAMERA_NEAR_PLANE_METRES < car.along - PARKED_CAR_BOX.halfLength) continue;
+        if (eyeAlong > car.along + PARKED_CAR_BOX.halfLength) continue;
+        beside += 1;
+        for (const lane of LANE_OFFSETS_METRES) {
+          const roadSide = -MOVING_CAR_LANE_METRES + PARKED_CAR_BOX.halfWidth;
+          const eye = eyeLateralBesideParkedCars([], along, lane, undefined, [car]);
+          expect(eye - roadSide).toBeGreaterThanOrEqual(CAMERA_CAR_CLEARANCE_METRES - 1e-9);
+          // Moved only as far as it must be: a rider clear of it keeps their eye behind them.
+          if (lane - roadSide >= CAMERA_CAR_CLEARANCE_METRES) expect(eye).toBe(lane);
+          unruled = Math.min(unruled, eyeLateralBesideParkedCars([], along, lane) - roadSide);
+        }
+      }
+      expect(beside).toBeGreaterThan(20);
+      // The control: without the car handed in, the left lane's eye is inside its box.
+      expect(unruled).toBeLessThan(0);
+    });
+  }
+
+  it('leaves the eye behind the rider before and after the car, and never jumps between', () => {
+    for (const along of [AT - 20, AT + 20]) {
+      expect(eyeLateralBesideParkedCars([], along, LEFT_LANE, undefined, carFor(1.8, along))).toBe(
+        LEFT_LANE,
+      );
+    }
+    let last = LEFT_LANE;
+    let most = 0;
+    for (const along of SWEEP) {
+      const eye = eyeLateralBesideParkedCars([], along, LEFT_LANE, undefined, carFor(1.8, along));
+      most = Math.max(most, Math.abs(eye - last));
+      last = eye;
+    }
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThan(0.07);
   });
 });

@@ -4,7 +4,7 @@ Free, open-source indoor and outdoor cycling. Bring your outdoor rides indoors: 
 you have ridden as a GPX file and ride it on your smart trainer. The trainer follows every climb
 and descent, and a 3D world is built from the map around it, so it looks and feels like the road
 you know. Ride tracking, workouts and live Bluetooth Low Energy sensors are in the same app. On
-Android, and in Chrome or Edge on your computer.
+Android, iPhone and iPad, and in Chrome or Edge on your computer.
 
 **Website: [openzigs.com/on-your-left](https://openzigs.com/on-your-left/)**
 
@@ -30,9 +30,15 @@ Android, and in Chrome or Edge on your computer.
 
 ## Status
 
-In active development and used on real rides. The first release, **0.9.0**, is out for Android as a
-direct download (the APK on the [v0.9.0 GitHub release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0)),
-and its Google Play listing is in review. The web app runs [from source](#getting-started). Watch the
+In active development and used on real rides. The first release, **0.9.0**, is out:
+
+- **Android**: on [Google Play](https://play.google.com/store/apps/details?id=dev.openzigs.onyourleft),
+  or as a direct download, the APK on the
+  [v0.9.0 GitHub release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0).
+- **iPhone and iPad**, with iOS 17 or later: on the
+  [App Store](https://apps.apple.com/app/on-your-left-cycling/id6840628303).
+
+The web app runs [from source](#getting-started). Watch the
 [two-minute demo](https://www.youtube.com/watch?v=lgpE-VbyFa0). What is being worked on is in the
 [open epics and issues](https://github.com/openzigs/onyourleft/issues).
 
@@ -46,11 +52,11 @@ The web client needs **Web Bluetooth**, which only Chrome-family browsers implem
 Firefox do not have it at all** — on any platform, in any version — so the web client **cannot reach
 an iPhone**, and Chrome on Linux needs `chrome://flags/#enable-experimental-web-platform-features`.
 No browser can record in the background, so the tab has to stay open. On a phone or tablet, use
-the Android app, which reaches Bluetooth without going through a browser.
+the Android or iOS app, which reaches Bluetooth without going through a browser.
 
 ### Installing the Android app: Google Play or the direct download
 
-The Android app comes two ways: from **Google Play** (in review for 0.9.0), and as a
+The Android app comes two ways: from **[Google Play](https://play.google.com/store/apps/details?id=dev.openzigs.onyourleft)**, and as a
 **direct download**, the APK attached to each [GitHub release](https://github.com/openzigs/onyourleft/releases).
 The two copies cannot update each other, because each is signed with a different key: Google Play signs its copy with
 Google's key. **Moving from one to the other means uninstalling the app first, and uninstalling

@@ -762,6 +762,17 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
 export const DELIVERY_VILLAGE_FRAME_TRIANGLES = 205_000;
 
 /**
+ * The most instances the Delivery belt's obstacle call draws once a round's
+ * moving cars are in it — #4554, ADR 0114 D-4.2: **20**, the obstacles
+ * {@link DELIVERY_VILLAGE_FRAME_TRIANGLES} was measured with. Every instance
+ * submits the whole roster, a moving car's as an obstacle's, so the ceiling
+ * holds whatever mixture they are. The obstacles come first and the cars take
+ * what is left (`three-renderer.ts` §`DeliveryBelt`). A level frame has at
+ * most five obstacles and `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, eight.
+ */
+export const DELIVERY_OBSTACLE_INSTANCES_MAX = 20;
+
+/**
  * The most triangles Delivery's car may be in the realistic world — #2540,
  * the owner's ruling of 2026-11-12 on it: **about 1 450 a car**, "trim to
  * fit, not raise the limit". Every obstacle instance submits the whole

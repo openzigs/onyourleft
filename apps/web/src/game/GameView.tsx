@@ -149,7 +149,7 @@ import {
 import { DEFAULT_RIDING_POSITION, rideConditionsFor, type RidingPosition } from './rider';
 import { pacerBodyFor } from './rider-body';
 import { FramePacer } from './frame-pacer';
-import { movingCarMemory, sceneFrame, type MovingCarMemory } from './scene';
+import { movingCarMemory, sceneFrame, trafficRoadOf, type MovingCarMemory } from './scene';
 import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
@@ -364,6 +364,12 @@ import {
   type ListedLevel,
 } from './delivery/levels/levels';
 import { eyeLateralBesideParkedCars } from './delivery/camera-clear';
+import {
+  clearOfTraffic,
+  deliveryTraffic,
+  trafficSway,
+  type DeliveryTraffic,
+} from './delivery/traffic';
 import { levelStanding, readLevelProgress } from './delivery/level-progress';
 import { deliveryInView } from './delivery/in-view';
 import { noDeliveryCount } from './delivery/targets';
@@ -1573,6 +1579,11 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
   begin?.();
 }
 
+/** Whether a rung draws the cars driving on the road: it draws people, and the parked cars (#4554). */
+function drawsMovingCars(rung: QualitySettings): boolean {
+  return rung.world === 'realistic' && rung.people > 0 && rung.scenery.parkedCars;
+}
+
 /**
  * The settings a ride draws with — #475. On the realistic ladder,
  * `quality.ts` §`worldRung`; on the stylised one, `rungFor` as before, which is
@@ -1613,12 +1624,14 @@ export const DRAWN_LINE_WARM_DELAY_MS = 250;
 const HUD_BOXES_MS = 500;
 
 /**
- * Whether a ride on `route`, started from the chooser with these choices, is
- * drawn along the route's drawn path (`drawn-line.ts`) — #2470. The chooser
+ * Whether a ride on `route`, started from the chooser with these choices,
+ * reads the route's drawn path (`drawn-line.ts`) — #2470. The chooser
  * builds the path only for such a ride. A built-in level is always a
- * Delivery round and a built-in circuit always a lap race; a Delivery round
- * and a lap race on a loop ridden outside a room are drawn beside the road,
- * where the game's own events meet the rider (`scene.ts` §`easingLine`).
+ * Delivery round and a built-in circuit always a lap race; a lap race on a
+ * loop ridden outside a room is drawn beside the road, where the game's own
+ * events meet the rider (`scene.ts` §`easingLine`). A Delivery round's rider
+ * is too, but since #4554 its traffic is planned on the path when it begins
+ * (`scene.ts` §`trafficRoadOf`), which may be mid-ride, as a town loads.
  * This decides as `begin` does with its `deliveryWanted` and `raceChoice`.
  *
  * ⚠️ **A ride in a room is still warmed.** A group ride is drawn along the
@@ -1626,7 +1639,7 @@ const HUD_BOXES_MS = 500;
  * joined it. And the chooser builds the PICKED route, which a rider in a
  * room rides alone (`begin`'s `roomId`).
  */
-export function drawnAlongPath(
+export function readsDrawnPath(
   route: RidableRoute,
   choice: {
     readonly delivery: boolean;
@@ -1634,7 +1647,8 @@ export function drawnAlongPath(
     readonly roomId: string | undefined;
   },
 ): boolean {
-  if (isLevelRouteId(route.id) || isCircuitRouteId(route.id) || choice.delivery) return false;
+  if (isLevelRouteId(route.id) || choice.delivery) return true;
+  if (isCircuitRouteId(route.id)) return false;
   return !(
     choice.lapRace !== undefined &&
     route.profile.loop &&
@@ -2956,6 +2970,13 @@ function GameScreen({
    * rather than on every render.
    */
   const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
+  /**
+   * #4554, ADR 0114: the round's moving cars, planned once as it begins from
+   * what it placed (`delivery/traffic.ts`), on a ride with a map; none
+   * otherwise. Read by the frame alone: nothing that steps the round, scores
+   * it, speaks or writes to the trainer sees one.
+   */
+  const roundTrafficRef = useRef<DeliveryTraffic | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
@@ -3002,6 +3023,13 @@ function GameScreen({
    * {@link scatterItemsRef} is and for its reason.
    */
   const peopleRef = useRef<number>(qualitySettings(INITIAL_QUALITY.level).people);
+  /**
+   * #4554: whether the rung draws moving cars at all — it draws people and the
+   * parked cars. Off, a round's rider is not moved clear of a car nobody sees.
+   */
+  const roundCarsDrawnRef = useRef<boolean>(
+    drawsMovingCars(qualitySettings(INITIAL_QUALITY.level)),
+  );
   /**
    * The rung's frame cap — #476 — held the way {@link scatterItemsRef} is, for
    * the same reason: the loop does not re-run on a rung change.
@@ -3899,11 +3927,11 @@ function GameScreen({
   // rider's choice settles, it is waiting for the ride's first frame rather
   // than stalling it; flicking through the picker builds nothing. Cached
   // against the profile object, which is the one `start` rides. #2470: and
-  // only for a ride drawn along it — not a Delivery round or a lap race, the
-  // choices read as the chooser hands them to `start`.
+  // only for a ride that reads it — not a lap race — the choices read as the
+  // chooser hands them to `start`.
   const warmsPath =
     corridorRoute !== undefined &&
-    drawnAlongPath(corridorRoute, {
+    readsDrawnPath(corridorRoute, {
       delivery:
         props.delivery ??
         ((withDelivery && readRealisticWorldChoice(deviceStorage())) ||
@@ -4765,6 +4793,7 @@ function GameScreen({
       deliveryOwedRef.current = NOTHING_OWED;
       throwAskedRef.current = undefined;
       deliveryRef.current = undefined;
+      roundTrafficRef.current = undefined;
       // #2454's review: a ride ended while down starts the next one upright.
       crashRef.current = undefined;
       crashShownRef.current = undefined;
@@ -4817,6 +4846,19 @@ function GameScreen({
                         id: levelRidden.file.id,
                       },
               });
+        // #4554: and its traffic, ruled on once from what it placed.
+        roundTrafficRef.current =
+          deliveryRef.current === undefined || worldCorridorRef.current === undefined
+            ? undefined
+            : deliveryTraffic(
+                trafficRoadOf({
+                  profile,
+                  origin: corridorOrigin(profile),
+                  worldCorridor: worldCorridorRef.current,
+                  mappedTown: mappedTownRef.current,
+                }),
+                deliveryRef.current,
+              );
         // #3153: the round a capture's seed picked, for its log.
         const picked = deliveryRef.current;
         if (picked !== undefined && captureScene?.seed !== undefined) {
@@ -6492,6 +6534,19 @@ function GameScreen({
         const deliverySteered = steeredLateralFor(deliveryRef.current?.steer, {
           inRoom: roomRef.current !== undefined,
         });
+        // #4554, ADR 0114: the round's oncoming cars where the rider is drawn,
+        // and the rider drawn clear of them. A drawing: the round keeps the
+        // lane it steered to, and reads neither.
+        const roundTraffic =
+          deliverySteered === undefined ||
+          ghostRef.current !== undefined ||
+          !roundCarsDrawnRef.current
+            ? undefined
+            : roundTrafficRef.current?.oncomingAt(roundDrawnDistance);
+        const roundLateral =
+          deliverySteered === undefined || roundTraffic === undefined
+            ? deliverySteered
+            : clearOfTraffic(roundTraffic, roundDrawnDistance, deliverySteered);
         // #2456: the sideways speed the steering is moving the rider at, which
         // the drawn sway follows; nought on a ride nobody steers.
         const steeringSpeed =
@@ -6499,7 +6554,15 @@ function GameScreen({
           roomRaceDrawn?.steeringSpeed ??
           (deliverySteered === undefined || deliveryRef.current === undefined
             ? 0
-            : sidewaysSpeedOf(deliveryRef.current.steer));
+            : // #4554: and the ease clear of a car, turned into as a lane change
+              // is, less what of a lane change the ease holds back.
+              trafficSway(
+                roundTraffic ?? [],
+                roundDrawnDistance,
+                deliverySteered,
+                sidewaysSpeedOf(deliveryRef.current.steer),
+                simulation.state.ride.speed,
+              ));
         const swaySeconds = steeredSwayAt === undefined ? 0 : (at - steeredSwayAt) / 1000;
         const swayBefore = steeredSway;
         steeredSway = dampedSway(steeredSway, steeringSpeed, swaySeconds);
@@ -6563,15 +6626,17 @@ function GameScreen({
           parkedCars: deliveryRef.current === undefined,
           // #3283: cars driving on the road, on a free ride or a workout,
           // and since #4363 beside the pacer and in a group ride, as the
-          // cyclists above — never in a room, a lap race, a Delivery round, or
-          // beside a ghost. Scenery only: no simulation, event or trainer
-          // reads one.
+          // cyclists above, and since #4554 in a Delivery round (ADR 0114) —
+          // never in a room, a lap race, or beside a ghost. Scenery only: no
+          // simulation, event or trainer reads one.
           movingCars:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
-            deliveryRef.current === undefined &&
             ghostRef.current === undefined,
+          // #4554: and a round's are the ones it did not rule out. Nothing
+          // else a steered rider's frame may carry.
+          roundTraffic,
           // #4363: a group ride's frame, the one ride that draws bots and
           // steers the rider that the two above may put anything on the road for.
           groupRide: racing === undefined && grouping !== undefined,
@@ -6660,7 +6725,7 @@ function GameScreen({
           // (DL9). Optional the unsafe way round (`scene.ts`), so
           // `delivery-wiring.test.tsx` reads it back off every frame's input.
           steeredLateral:
-            raceDrawn?.steeredLateral ?? roomRaceDrawn?.steeredLateral ?? deliverySteered,
+            raceDrawn?.steeredLateral ?? roomRaceDrawn?.steeredLateral ?? roundLateral,
           // #2456: and how fast it is drawn moving there, which turns and leans
           // the bicycle into a lane change. Optional the unsafe way round too,
           // so the wiring tests read it back off the frames of a lane change.
@@ -6668,18 +6733,19 @@ function GameScreen({
           // #2494: and how fast that is changing, which turns the bars into
           // the move and out of it. Optional the unsafe way round too.
           steeredSwayRate,
-          // #2396: and the camera's eye moved off any parked car it is
-          // alongside, so it never passes through one. A drawing only.
-          // Optional the unsafe way round (`scene.ts`), so
+          // #2396: and the camera's eye moved off any parked car, and since
+          // #4554 any moving one, it is alongside, so it never passes through
+          // one. A drawing only. Optional the unsafe way round (`scene.ts`), so
           // `delivery-wiring.test.tsx` reads it back off every frame's input.
           cameraLateral:
-            deliverySteered === undefined || deliveryRef.current === undefined
+            roundLateral === undefined || deliveryRef.current === undefined
               ? undefined
               : eyeLateralBesideParkedCars(
                   deliveryRef.current.obstacles,
                   roundDrawnDistance,
-                  deliverySteered,
+                  roundLateral,
                   deliveryRef.current.obstacleState,
+                  roundTraffic,
                 ),
           ...(raceDrawn === undefined
             ? {}
@@ -7004,6 +7070,7 @@ function GameScreen({
       }
       if (deliveryRef.current !== undefined) {
         deliveryRef.current = undefined;
+        roundTrafficRef.current = undefined;
         throwAskedRef.current = undefined;
         crashRef.current = undefined;
         crashShownRef.current = undefined;
@@ -7116,6 +7183,7 @@ function GameScreen({
     scatterItemsRef.current = settings.scatterItems;
     structureItemsRef.current = settings.structureItems;
     peopleRef.current = settings.people;
+    roundCarsDrawnRef.current = drawsMovingCars(settings);
     // #476: the loop reads this on its next animation frame.
     frameCapRef.current = settings.frameCap;
     viewRef.current?.setQuality(settings);
