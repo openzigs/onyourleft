@@ -773,7 +773,11 @@ export function obstacleAlong(obstacle: Obstacle, seconds: number): number {
   return obstacle.along + obstacle.rides * Math.max(0, seconds - inLane);
 }
 
-/** The stretch of road an obstacle may be on, along the route, metres. @see obstacleReach */
+/**
+ * The stretch of road an obstacle may be on, along the route, metres. @see obstacleReach
+ *
+ * @unwired `traffic.ts` alone reads it, and #4554 is what asks for a round's traffic
+ */
 export interface ObstacleReach {
   /** Its end nearer the start of the route. */
   readonly from: number;
@@ -797,6 +801,8 @@ export interface ObstacleReach {
  *   {@link obstacleSightMetres} short.
  *
  * `traffic.test.ts` sweeps every kind of {@link OBSTACLE_KINDS} against it.
+ *
+ * @unwired `traffic.ts` alone reads it, and #4554 is what asks for a round's traffic
  */
 export function obstacleReach(obstacle: Obstacle): ObstacleReach {
   const { halfLength } = OBSTACLE_KINDS[obstacle.kind];
