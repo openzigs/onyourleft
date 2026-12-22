@@ -11,7 +11,7 @@
  * ## What is drawn
  *
  * - **A ribbon per footway**, {@link FOOTWAY_SURFACE_WIDTHS} wide, along
- *   `footways.ts` §`footwayNetwork`'s 2 m lines (every footway but a
+ *   `footways.ts` §`footwayNetworkSteps`'s 2 m lines (every footway but a
  *   crossing, clipped to the corridor and the land that was read), by kind
  *   ({@link surfaceKindOf}): a paved footway, a cycleway, a park path or
  *   steps, each its own colour ({@link FOOTWAY_SURFACE_COLOURS}), steps in

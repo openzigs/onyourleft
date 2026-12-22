@@ -13,7 +13,7 @@
  *   each unbroken run, and its **front paths** (#1564), between the pavement
  *   and the door (`streets.ts` §`DoorPath.walk`);
  * - the corridor's mapped **footways** (#1551's `footways.ts`
- *   §`footwayNetwork`, crossings already out), on the ground beside them;
+ *   §`footwayNetworkSteps`, crossings already out), on the ground beside them;
  * - since #2969, on a ride that asks (a built-in level's round, which has
  *   neither), both **verges** of the road ({@link vergeWalks}).
  *

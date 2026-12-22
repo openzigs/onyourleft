@@ -13,7 +13,7 @@
  *    "sides with houses" rule; and on neither where the land was read and no
  *    sidewalk is mapped. Where nothing was read the answer is `unknown`, and
  *    #1535's own rule stands ({@link NO_PAVEMENT_DATA}).
- * 2. **{@link footwayNetwork}** — the footways as 2 m polylines in the corridor
+ * 2. **{@link footwayNetworkSteps}** — the footways as 2 m polylines in the corridor
  *    frame, clipped to the corridor and kept off the carriageway, which #1541's
  *    pedestrians walk (`people.ts`).
  *
@@ -39,7 +39,7 @@
  * #1539's bounded features and only the three fields `PathFeature` carries.
  *
  * Since #2972 the footways are drawn, by `footway-surfaces.ts`, from
- * {@link footwayNetwork}'s lines; this file still draws nothing.
+ * {@link footwayNetworkSteps}'s lines; this file still draws nothing.
  *
  * Pure, built once a ride (cached on the corridor object), and names no
  * rendering library.
@@ -49,7 +49,7 @@ import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 import { FOOTWAY_KIND, FOOTWAY_KIND_DETAILS, type PathFeature } from '@onyourleft/map-features';
 
 import { distanceToDrawnRoad } from './road-grid';
-import { finished, type Steps } from './steps';
+import type { Steps } from './steps';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
 
@@ -362,12 +362,8 @@ function metresOf(points: readonly number[]): number {
  * point is on the carriageway, outside the corridor's half-width or on land
  * that was not read, and bounded by `limits` — nearest the route first, the
  * line that reaches `maxMetres` cut where it does.
+ * Put down between footways (#4408).
  */
-export function footwayNetwork(...asked: Parameters<typeof footwayNetworkSteps>): FootwayNetwork {
-  return finished(footwayNetworkSteps(...asked));
-}
-
-/** {@link footwayNetwork}, put down between footways — #4408. */
 export function* footwayNetworkSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,

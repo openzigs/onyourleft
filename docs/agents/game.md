@@ -3235,13 +3235,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sidewalk is mapped on (3–12 m out, within 20°), which
                         `streets.ts` lays a village's pavement on where read
                         (`unknown`, and #1535's own rule, where not); and
-                        `footwayNetwork`, 2 m polylines off the carriageway
+                        `footwayNetworkSteps`, 2 m polylines off the carriageway
                         and inside the corridor, which #1541's people walk
                         (`people.ts`). No crossing is either. It still
                         draws nothing: since #2972 `footway-surfaces.ts` does
     src/game/footway-surfaces.ts
                         the mapped footways DRAWN (#2972, the owner's ruling
-                        of 2026-11-15) — `footwayNetwork`'s lines as ribbons
+                        of 2026-11-15) — `footwayNetworkSteps`'s lines as ribbons
                         on the ground by kind (paved footway, cycleway, park
                         path, steps in treads), and a zebra wherever a mapped
                         `crossing` crosses the drawn road. ⚠️ A ribbon is kept
