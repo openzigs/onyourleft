@@ -141,6 +141,10 @@ const BAD: readonly unknown[] = [
   { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 19.5 }] },
   { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: '21' }] },
   { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 21, seconds: 30 }] },
+  // #3486: the walkthrough's hand-off is a target press: its target and when it was taken.
+  { ...FACT, presses: [{ at: 20, press: 'chosen-speed' }] },
+  { ...FACT, presses: [{ at: 20, press: 'chosen-speed', targetSpeed: 9 }] },
+  { ...FACT, presses: [{ at: 20, press: 'chosen-speed', targetSpeed: 9, takenAt: 19 }] },
   // And no other press carries either.
   { ...FACT, presses: [{ at: 20, press: 'pull-off', targetSpeed: 9 }] },
   { ...FACT, presses: [{ at: 20, press: 'sit-in', takenAt: 21 }] },
@@ -384,6 +388,27 @@ describe('the group ride kept with its ride — #3303', () => {
         (each) => each.press === 'slower' || each.press === 'faster',
       ),
     ).toBe(false);
+  });
+
+  it('keeps the speed a walkthrough handed the ride to with its target and when it was taken, on a fresh connection (#3486)', async () => {
+    const open = await opened();
+    const handedOn: GroupRideFact = {
+      ...FACT,
+      version: 27,
+      bots: 3,
+      walkthrough: true,
+      presses: [
+        { at: 41, press: 'pull-off' },
+        { at: 52.5, press: 'chosen-speed', targetSpeed: 8.333, takenAt: 52.75 },
+        { at: 80, press: 'faster', targetSpeed: 8.611, takenAt: 80.25 },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: handedOn } });
+    const read = await open.roundTrip(
+      async (store) => store.putActivity(ride),
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(handedOn);
   });
 
   it('keeps each pull length the rider chose with its seconds, among the other presses (#3631)', async () => {

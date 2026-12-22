@@ -176,12 +176,14 @@ export interface CoordinateAt {
  * disagree with the code it audits. `trimRadius` draws deterministically from
  * ±{@link TRIM_JITTER_FRACTION}, so a point between `0.875·r` and `r` may
  * legitimately survive — see ADR 0004 decision B and `detail/privacy.ts`.
+ * `key` is the trim key the payload was trimmed under (#4449).
  */
-export function insideZone(
+export async function insideZone(
   positions: readonly CoordinateAt[],
   zone: PrivacyZoneRecord,
   id: string,
-): readonly CoordinateAt[] {
-  const radius = trimRadius(zone.radius, id, zone.id);
+  key: CryptoKey,
+): Promise<readonly CoordinateAt[]> {
+  const radius = await trimRadius(zone.radius, id, zone.id, key);
   return positions.filter((each) => distanceBetween(each.position, zone.centre) < radius);
 }

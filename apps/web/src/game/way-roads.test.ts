@@ -23,15 +23,15 @@ import { METRES_PER_DEGREE_LATITUDE } from '@onyourleft/map-features';
 
 import { SIDE_ROAD_WIDTHS, type SideRoad } from './cross-streets';
 import { NO_LAND_CLASS } from './land-class';
-import { terrainHeightAt } from './landform';
-import { routeGround, streetRibbon } from './nearby-streets';
+import { terrainCorridor, terrainHeightAt } from './landform';
+import { layOnDrawnGround, routeGround, streetRibbon } from './nearby-streets';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
-import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
+import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES, roadCorridor } from './terrain';
 import {
   TURNED_OFF_REACH_METRES,
   WAY_ROAD_MOUTH_METRES,
@@ -202,6 +202,41 @@ describe('a way out that nothing else draws — #3106', () => {
         expect(above).toBeLessThan(0.4);
       }
     }
+  });
+
+  it('is laid on the ground each frame draws, as a nearby street is — #4349', () => {
+    const [road] = wayRoads([reached(wayAt(1_500, 90))], ON, []) as [SideRoad];
+    const laid = road.laid;
+    if (laid === undefined) throw new Error('a way out not laid on the drawn ground');
+    expect(laid.lifts).toHaveLength(road.mesh.positions.length / 3);
+    const built = Float32Array.from(road.mesh.positions);
+    const lent = terrainCorridor(
+      ROAD,
+      ORIGIN,
+      roadCorridor(ROAD, ORIGIN, 1_500),
+      SEED,
+      NO_LAND_CLASS,
+    );
+    const raised = { ...lent, vertices: lent.vertices.map((v, i) => (i % 3 === 1 ? v + 4 : v)) };
+    layOnDrawnGround([road], raised);
+    let moved = 0;
+    for (let vertex = 0; vertex < laid.lifts.length; vertex += 1) {
+      const under = laid.ground[vertex] as number;
+      if (Number.isNaN(under)) continue;
+      // On the raised ground, at its own lift over it.
+      expect(road.mesh.positions[vertex * 3 + 1]).toBeCloseTo(
+        under + (laid.lifts[vertex] as number),
+        4,
+      );
+      expect(
+        (road.mesh.positions[vertex * 3 + 1] as number) - (built[vertex * 3 + 1] as number),
+      ).toBeGreaterThan(3.5);
+      moved += 1;
+    }
+    expect(moved).toBeGreaterThan(100);
+    // As it was built, for the tests after this one: the way's ribbon is kept.
+    road.mesh.positions.set(built);
+    laid.ground.fill(Number.NaN);
   });
 
   it('draws only what a stub and a street leave undrawn, run a station into each', () => {

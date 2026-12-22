@@ -59,7 +59,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rideToSave, saveFinishedRide } from '../recording/finish';
 import { createRecorder, type RecordingCheckpointStore } from '../recording/recorder';
 import { exportActivity } from '../transfer/export-activity';
-import { createWorkoutSession } from './session';
+import { createWorkoutSession, ERG_STEP_RAMP_SECONDS } from './session';
 import { workoutTrainerOver } from './session-testing';
 
 const THRESHOLD = watts(250);
@@ -94,13 +94,20 @@ const settleAt = (powers: readonly { readonly at: number }[]): number => powers[
  */
 const TOLERANCE_WATTS = 2;
 
-/** 150 W then 250 W, at a 250 W threshold. Six seconds each. */
+/** How long {@link PLAN} is, in seconds. */
+const PLAN_SECONDS = 16;
+
+/**
+ * 150 W then 250 W, at a 250 W threshold: six seconds, then ten. #4425: the
+ * second block is the longer, so the rise into it has run its ramp
+ * (`ERG_STEP_RAMP_SECONDS`) and is held at 250 W for a while before the end.
+ */
 const PLAN = () =>
   expandWorkout({
     name: 'Two intervals',
     blocks: [
       { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
-      { kind: 'steady', seconds: seconds(6), target: thresholdShare(1) },
+      { kind: 'steady', seconds: seconds(10), target: thresholdShare(1) },
     ] satisfies WorkoutBlock[],
   });
 
@@ -156,7 +163,7 @@ async function rideAndRecord(): Promise<Uint8Array> {
   // Ride the workout first, so the recorder can be started on the machine's
   // own clock rather than on one this test invented. See `settleAt`.
   session.start(seconds(0));
-  for (let second = 0; second <= 12; second += 1) {
+  for (let second = 0; second <= PLAN_SECONDS; second += 1) {
     // ⚠️ The bench's clock moves one second per control point write. Until
     // #542 the player rewrote its target every second, so that was one second
     // per tick by accident; a steady block is written once now, so a tick
@@ -221,10 +228,9 @@ describe('a workout ridden in ERG reaches a FIT file with its targets intact', (
       .map((record) => (record.power === undefined ? undefined : (record.power as number)))
       .filter((power): power is number => power !== undefined);
 
-    // The plan is twelve seconds, and the machine's first notification lands
-    // one second after the start — so sample `i` is roughly workout second
-    // `i + 1`, and the samples inside the workout are the first eleven.
-    const PLAN_SECONDS = 12;
+    // The plan is `PLAN_SECONDS` long, and the machine's first notification
+    // lands one second after the start — so sample `i` is roughly workout
+    // second `i + 1`, and the samples inside the workout are all but the last.
     // ⚠️ Two seconds of settling, the same allowance `session.test.ts` makes
     // and for the same reason: the first setpoint has not reached the machine
     // yet, and what is being asserted is the steady state.
@@ -232,7 +238,16 @@ describe('a workout ridden in ERG reaches a FIT file with its targets intact', (
     const inWorkout = powers.slice(SETTLING, PLAN_SECONDS - 1);
     expect(inWorkout.length).toBeGreaterThan(6);
 
-    for (const power of inWorkout) {
+    // #4425: the 100 W rise into the second interval is ramped, so the samples
+    // on the ramp lie between the two targets — no more of them than the
+    // ramp has steps before the target, each above the last.
+    const onTheRamp = inWorkout.filter(
+      (power) => power > 150 + TOLERANCE_WATTS && power < 250 - TOLERANCE_WATTS,
+    );
+    expect(onTheRamp.length).toBeGreaterThan(0);
+    expect(onTheRamp.length).toBeLessThanOrEqual(ERG_STEP_RAMP_SECONDS - 1);
+    expect(onTheRamp).toStrictEqual([...onTheRamp].sort((a, b) => a - b));
+    for (const power of inWorkout.filter((each) => !onTheRamp.includes(each))) {
       const nearest = [150, 250].reduce((best, target) =>
         Math.abs(power - target) < Math.abs(power - best) ? target : best,
       );

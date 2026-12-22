@@ -218,6 +218,15 @@ export {
   restoreRecordingSession,
 } from './recording/session';
 
+// Where a reading belongs on its sensor's own clock, not on the instant the app
+// received it (#4129): late, bunched delivery otherwise empties one second in four.
+export type { ArrivalSmoother, ArrivalSmootherOptions } from './recording/arrival-smoother';
+export {
+  createArrivalSmoother,
+  DEFAULT_MAX_LAG_SECONDS,
+  DEFAULT_RESET_AFTER_SECONDS,
+} from './recording/arrival-smoother';
+
 // --- Identity: the device keypair and the signed activity record (#61) ------
 //
 // The *algorithm*, the canonical byte encoding and the verification logic are
@@ -548,8 +557,10 @@ export {
   POWER_ZONE_NAMES,
   powerZones,
   SWEET_SPOT_FRACTIONS,
+  THRESHOLD_POWER_MAXIMUM,
   timeInZones,
   TimeInZonesFold,
+  usableThresholdPower,
   zoneOf,
 } from './analysis/zones';
 
@@ -740,6 +751,7 @@ export {
 // this decides and neither has to know the other's rules.
 
 export type {
+  HeldGrade,
   RiderPosition,
   SimulationDriver,
   SimulationDriverOptions,
@@ -747,6 +759,9 @@ export type {
 } from './trainer/simulation';
 export {
   createSimulationDriver,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
   MAX_SIMULATED_GRADE_PERCENT,
   SIMULATION_GRADE_DEADBAND_PERCENT,
   SIMULATION_SETPOINT_INTERVAL_SECONDS,

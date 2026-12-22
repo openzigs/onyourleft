@@ -51,6 +51,16 @@
  * the overview and drawn by `detail/GroupRideDebriefSection.tsx`. No model
  * writes it; a ride in no group ride renders nothing for it.
  *
+ * ## A threshold test's estimate (#3834, Owner decision D2)
+ *
+ * A ride ridden as a threshold test shows the estimate the Ride screen
+ * offered, big, with the same two answers — *Set my threshold to N W* and
+ * *Keep N W* — under its summary, so a rider who left the Ride screen can
+ * still act on it. Worked out from what the ride kept (`RideFacts.thresholdTest`)
+ * and its own power by the Ride screen's read, and set through its writer
+ * (`ride/ThresholdOffer.tsx`). Nothing is set unless *Set* is pressed; a test
+ * that made no estimate, and every other ride, show nothing here.
+ *
  * ## A model's write-up (#804, #805)
  *
  * Below it, on every ride: the write-up saved with the ride, read with the
@@ -79,11 +89,11 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 
-import { metres, type Metres, type PowerDurationCurve } from '@onyourleft/domain';
+import { metres, type Metres, type PowerDurationCurve, type Watts } from '@onyourleft/domain';
 import { activityId as toActivityId, type ActivityId, type UnitSystem } from '@onyourleft/store';
 
 import { Button } from '../design/Button';
-import { ChartSlot } from '../design/ChartSlot';
+import { ChartSlot, RenderBoundary } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
 import { StatusMessage } from '../design/StatusMessage';
 import {
@@ -144,6 +154,8 @@ import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-po
 import { loadLibraryBests, loadRideZones, type RideZoneAnalysis } from '../analysis/load';
 import type { AnalysisPort } from '../analysis/store-port';
 import { ZoneTable } from '../analysis/ZoneTable';
+import { ThresholdOffer } from '../ride/ThresholdOffer';
+import { estimateOfSavedTest, type TestRideEstimate } from '../workouts/threshold-test-result';
 import {
   CHART_POINTS,
   downsample,
@@ -162,6 +174,7 @@ import { deviceStorage, type PreferenceStorage } from '../game/hud/announce-pref
 import { DRAFTED_RIDE_NOTE, DRAFTED_RIDE_TEXT } from '../game/solo-draft';
 import type { MapPort } from '../map/port';
 import { trackGeometry, type TrackGeometry } from '../map/track';
+import { DRAFT_STRENGTH_TERM, draftStrengthText } from '../ride/room-draft-record';
 import { raceFactTerm, raceFactText } from '../rooms/race-result';
 import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
@@ -180,6 +193,17 @@ const TraceChart = lazy(async () => import('../detail/TraceChart'));
 
 /** #2081: the ride's power curve, loaded on demand for the same reason. */
 const PowerCurveChart = lazy(async () => import('../detail/PowerCurveChart'));
+
+/** #3670: a ride's workout blocks as planned against ridden, loaded on demand for the same reason. */
+const WorkoutBlocksChart = lazy(async () => import('../detail/WorkoutBlocksChart'));
+
+/**
+ * Said in place of the blocks chart on a ride that recorded no threshold for
+ * its workout — #3670: every ride saved before it was kept. Never drawn
+ * against the rider's threshold today, which may not be the one it had.
+ */
+export const NO_WORKOUT_THRESHOLD =
+  'This ride was saved before the app kept the threshold its workout used, so its blocks cannot be drawn against their targets.';
 
 export interface ActivityDetailViewProps {
   /**
@@ -312,6 +336,15 @@ type DistanceState =
  * also uses a mouse hears one reading, not one for every step it crossed.
  */
 export const HOVER_SETTLE_MS = 400;
+
+/** D2, #3834: a threshold test ride's estimate, once read; `none` for every other ride. */
+type TestState =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'ready';
+      readonly offer: TestRideEstimate;
+      readonly current: Watts | undefined;
+    };
 
 /** #2069: the ride's time in zone, before and after its section is read. */
 type ZonesState =
@@ -645,6 +678,62 @@ export function ActivityDetailView({
   }, [zonesSeen, analysis, id]);
 
   /**
+   * D2, #3834: a threshold test ride's estimate, and the rider's threshold
+   * now, for the same offer the Ride screen made. Read only for a ride that
+   * kept a test (`RideFacts.thresholdTest`): its power channel whole, which
+   * the estimate is worked out from by the Ride screen's own read
+   * (`estimateOfSavedTest`), and the athlete through the analysis port, the
+   * one reader of the threshold. Held with its ride, so a page moved to
+   * another ride never shows this one's number. Read once: after an answer
+   * the offer goes on saying the threshold the question was asked against
+   * (`ThresholdOffer.tsx`), so nothing here reads it again.
+   */
+  const [heldTest, setHeldTest] = useState<
+    { readonly id: ActivityId; readonly state: TestState } | undefined
+  >(undefined);
+  const testFact =
+    state.kind === 'ready' ? state.overview.activity.rideFacts?.thresholdTest : undefined;
+  useEffect(() => {
+    if (state.kind !== 'ready' || port === undefined || id === undefined) return;
+    const { activity, streams } = state.overview;
+    if (testFact === undefined || streams === undefined || !streams.channels.includes('power')) {
+      setHeldTest({ id, state: { kind: 'none' } });
+      return;
+    }
+    let live = true;
+    void (async () => {
+      try {
+        const power = await port.store.getStreamChannel(port.athleteId, id, 'power');
+        const offer = estimateOfSavedTest(testFact, {
+          blocks: activity.rideFacts?.workoutBlocks,
+          startedAt: streams.startedAt,
+          sampleInterval: streams.sampleInterval,
+          power,
+        });
+        const athlete =
+          analysis === undefined ? undefined : await analysis.store.getAthlete(analysis.athleteId);
+        if (!live) return;
+        // A refusal is the Ride screen's to explain (D3); here there is nothing to set.
+        setHeldTest({
+          id,
+          state:
+            offer.estimate.kind === 'refused'
+              ? { kind: 'none' }
+              : { kind: 'ready', offer, current: athlete?.thresholdPower },
+        });
+      } catch {
+        // The test is a fact beside the ride: a read that fails leaves the page as it was.
+        if (live) setHeldTest({ id, state: { kind: 'none' } });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [state, testFact, port, analysis, id]);
+  const thresholdTest: TestState =
+    heldTest !== undefined && heldTest.id === id ? heldTest.state : { kind: 'none' };
+
+  /**
    * #2081: the ride's power curve, once its section scrolls into view. The
    * ride's own line comes with the power trace (`detail/load.ts`
    * §`loadTrace`), so the section asks for that chart's channel as well, in
@@ -844,7 +933,11 @@ export function ActivityDetailView({
 
   return (
     <>
-      {embedded ? null : <h2>{title}</h2>}
+      {/*
+        #3670: a ride's name may break inside a word (`theme.css`
+        §`.oyl-ride-title`), or one long word pushes the page sideways.
+      */}
+      {embedded ? null : <h2 className="oyl-ride-title">{title}</h2>}
 
       {/* #4009: the ride's own Export and Delete, before its figures. */}
       <RideActions
@@ -941,7 +1034,29 @@ export function ActivityDetailView({
                 </dd>
               </div>
             ) : null}
+            {/* #4591, the owner's ruling of 2026-12-20: the draft strength a
+            ride in a room was ridden at, and its range if it changed. No row
+            for a ride that has none. */}
+            {activity.rideFacts?.draftStrength === undefined ? null : (
+              <div>
+                <dt>{DRAFT_STRENGTH_TERM}</dt>
+                <dd>{draftStrengthText(activity.rideFacts.draftStrength)}</dd>
+              </div>
+            )}
           </dl>
+
+          {/* D2, #3834: a threshold test's estimate, big, and Set as the one
+              primary, written through the Ride screen's own writer. */}
+          {thresholdTest.kind !== 'ready' ? null : (
+            <ThresholdOffer
+              key={activity.id}
+              offer={thresholdTest.offer}
+              current={thresholdTest.current}
+              analysis={analysis}
+              // The offer says the answer itself, live (`ThresholdOffer.tsx`).
+              onAccepted={() => undefined}
+            />
+          )}
 
           <h3>Traces</h3>
 
@@ -1113,6 +1228,24 @@ export function ActivityDetailView({
           {activity.rideFacts?.workoutBlocks === undefined ? null : (
             <>
               <h3>Workout blocks</h3>
+              {/*
+                #3670: the plan against what was ridden, above the unchanged
+                table, and only against the threshold this ride recorded. A
+                chart that throws or fails to load is caught here and the
+                table under it stands (`TraceChart`'s reason for `lazy`).
+              */}
+              {activity.rideFacts.workoutThreshold === undefined ? (
+                <p className="oyl-muted">{NO_WORKOUT_THRESHOLD}</p>
+              ) : (
+                <RenderBoundary fallback={null}>
+                  <Suspense fallback={null}>
+                    <WorkoutBlocksChart
+                      blocks={activity.rideFacts.workoutBlocks}
+                      threshold={activity.rideFacts.workoutThreshold}
+                    />
+                  </Suspense>
+                </RenderBoundary>
+              )}
               <WorkoutBlocksTable blocks={activity.rideFacts.workoutBlocks} />
             </>
           )}
@@ -1215,25 +1348,31 @@ export function ActivityDetailView({
               <RouteFromRideSection port={port} activityId={activity.id} />
 
               <h3>What a shared copy would contain</h3>
+              {/*
+            #4572. The shared copy is asynchronous: its trim key is made on
+            first use (#4449). Until it arrives the map above still holds the
+            rider's own whole track, so the sentence that says so stays until
+            the shared copy is the thing drawn.
+          */}
+              {showShared && shared !== undefined ? null : (
+                // #1013: what a published copy would hide is a privacy sentence,
+                // kept on the screen whole.
+                <p className="oyl-muted" data-oyl-kept-visible="">
+                  Your own view shows your own track, whole — this ride is yours. A copy published
+                  anywhere else would have your privacy zones applied to it first.
+                </p>
+              )}
               {showShared ? (
                 <SharedSummary track={shared} own={activity.distance} />
               ) : (
-                <>
-                  {/* #1013: what a published copy would hide is a privacy sentence,
-                kept on the screen whole. */}
-                  <p className="oyl-muted" data-oyl-kept-visible="">
-                    Your own view shows your own track, whole — this ride is yours. A copy published
-                    anywhere else would have your privacy zones applied to it first.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      void revealShared();
-                    }}
-                  >
-                    Show what a shared copy would contain
-                  </Button>
-                </>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    void revealShared();
+                  }}
+                >
+                  Show what a shared copy would contain
+                </Button>
               )}
             </>
           ) : undefined}
@@ -1595,6 +1734,9 @@ function TraceSlot({
   );
 }
 
+/** What the shared-view panel says until its track has been computed (#4572). */
+export const SHARED_WORKING_TEXT = 'Working out what a shared copy would contain…';
+
 /** The shared-view panel, once its track has been computed. */
 function SharedSummary({
   track,
@@ -1608,7 +1750,7 @@ function SharedSummary({
   if (track === undefined) {
     return (
       <p className="oyl-muted" role="status">
-        Working out what a shared copy would contain…
+        {SHARED_WORKING_TEXT}
       </p>
     );
   }

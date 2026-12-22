@@ -240,8 +240,13 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
     'oyl-workout-graph__now-cap': ['surface'],
     'oyl-workout-graph__range-edge': ['surface'],
     'oyl-workout-graph__heart-rate': ['surface', 'surfaceRaised'],
-    'oyl-workout-graph__target-edge': ['surface'],
+    // #3661: the band's edges and its centre line bound and cross the band's
+    // shading; the power line and its dot cross it too. The dot's casing is
+    // `surface`, which a mark is never checked against itself.
+    'oyl-workout-graph__band-edge': ['surface', 'surfaceRaised'],
+    'oyl-workout-graph__band-centre': ['surfaceRaised'],
     'oyl-workout-graph__power': ['surface', 'surfaceRaised'],
+    'oyl-workout-graph__newest': ['surface'],
   };
 
   it('says what every mark that is not a shaded area or a casing is drawn over', () => {
@@ -342,4 +347,53 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
       ).toBe(true);
     });
   }
+});
+
+/**
+ * #3661 — the last lane's band to ride in: the graph's name says it, and
+ * every mark that tells in from out (the band's edges, its centre, the power
+ * line and its newest dot) holds 3:1 against each surface it touches, in
+ * both palettes — computed from `tokens.ts`, because jsdom resolves no
+ * custom property.
+ */
+describe('the band to ride in on the last lane — #3661', () => {
+  it('is said in the name: the target and the band around it', () => {
+    const name = workoutGraphText(workout(false));
+    expect(name).toContain('Target the trainer last confirmed: 150 W. Ride 142–158 W.');
+  });
+
+  it('is not said in the HUD strip’s name, which draws no band', () => {
+    expect(workoutStripName(workout(false))).not.toContain('Ride ');
+  });
+
+  const MARKS: readonly {
+    readonly className: string;
+    readonly on: readonly ('surface' | 'surfaceRaised')[];
+  }[] = [
+    { className: 'oyl-workout-graph__band-edge', on: ['surface', 'surfaceRaised'] },
+    { className: 'oyl-workout-graph__band-centre', on: ['surfaceRaised'] },
+    { className: 'oyl-workout-graph__power', on: ['surface', 'surfaceRaised'] },
+    // Cased: the dot touches only its `surface` casing.
+    { className: 'oyl-workout-graph__newest', on: ['surface'] },
+  ];
+
+  for (const theme of THEMES) {
+    const colours = paletteColours(theme);
+    for (const { className, on } of MARKS) {
+      const token = WORKOUT_GRAPH_PAINTS.find((each) => each.className === className)?.token;
+      for (const background of on) {
+        const ratio = token === undefined ? 0 : contrastRatio(colours[token], colours[background]);
+        it(`${theme}: .${className} (${String(token)}) on ${background} is ${ratio.toFixed(2)}:1, at least 3:1`, () => {
+          expect(ratio).toBeGreaterThanOrEqual(AA_LARGE_TEXT_OR_NON_TEXT);
+        });
+      }
+    }
+  }
+
+  it('cases the newest dot in the well’s own surface', () => {
+    expect(
+      WORKOUT_GRAPH_PAINTS.find((each) => each.className === 'oyl-workout-graph__newest-casing')
+        ?.token,
+    ).toBe('surface');
+  });
 });

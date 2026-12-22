@@ -164,6 +164,7 @@ export {
 export {
   DRAFT_REACH_METRES,
   DRAFT_TABLE,
+  draftAtStrength,
   draftFactor,
   fieldDraftFactors,
   LEVEL_METRES,

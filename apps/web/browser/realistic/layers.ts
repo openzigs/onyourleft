@@ -89,6 +89,7 @@ import {
   SkyDome,
   StreetNameBelt,
   TerrainBelt,
+  SignalPostBelt,
   VillageHouseBelt,
   WaterBelt,
   WorldLamps,
@@ -190,6 +191,9 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   [StreetNameBelt, 'structures'],
   // #3279: the road signs, realistic only, with the signposts they stand beside.
   [RoadSignBelt, 'structures'],
+  // #4365: the traffic lights at the mapped signals, realistic only, with the
+  // road signs.
+  [SignalPostBelt, 'structures'],
   [RiderBelt, 'riders'],
   [RealisticRiderBelt, 'riders'],
   [ContactShadowBelt, 'riders'],

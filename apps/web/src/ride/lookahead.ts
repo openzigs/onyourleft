@@ -27,6 +27,11 @@
  * a promise this client cannot keep. A share of threshold is the plan, and the
  * plan is what is known. At the last block it says the workout ends, rather
  * than naming a block that does not exist.
+ *
+ * Where the trainer holds no target through a free ride (#3619's flat road),
+ * a change between a target and none says what the trainer will do instead of
+ * which way the effort goes — #3686: "the trainer will stop holding a
+ * target", "the trainer will hold a target again".
  */
 
 import { seconds, segmentAt, type WorkoutSegment, type WorkoutTimeline } from '@onyourleft/domain';
@@ -63,10 +68,14 @@ function spokenLength(totalSeconds: number): string {
  * (`workout/session.ts` §`ease`) — on every trainer, including one a Stop used
  * to free — so there IS a target, the least the machine will hold.
  */
-function spokenSegment(segment: WorkoutSegment, of: string): string {
+function spokenSegment(segment: WorkoutSegment, of: string, flatRoad: boolean): string {
   const length = spokenLength(segment.endsAt - segment.startsAt);
   if (segment.from === undefined || segment.to === undefined) {
-    return `${length} of free riding, with the trainer at its lightest`;
+    // #3686: where the trainer takes a flat road (#3619) it holds no target
+    // through a free ride, which may be the hardest part of a test.
+    return flatRoad
+      ? `${length} of free riding, at your own effort`
+      : `${length} of free riding, with the trainer at its lightest`;
   }
   if (segment.from === segment.to) {
     return `${length} at ${String(percentOf(segment.from))} percent of ${of}`;
@@ -88,6 +97,18 @@ function direction(current: WorkoutSegment, next: WorkoutSegment): string {
 }
 
 /**
+ * What the trainer does through a free ride — #3686. `flatRoad`: it takes
+ * simulation parameters (#3619), so a free ride is ridden as a flat road
+ * holding no target. Otherwise a free ride is eased to the trainer's lowest
+ * target (#441). `ergOff`: the rider switched ERG off (#3619), so no block
+ * holds a target and no change of mode is said.
+ */
+export interface FreeRideTrainer {
+  readonly flatRoad: boolean;
+  readonly ergOff?: boolean | undefined;
+}
+
+/**
  * The next change, when it is within `lead` seconds of `elapsed`, or nothing.
  *
  * @param elapsed the player's own offset — the ride's clock, never a wall one.
@@ -98,6 +119,9 @@ function direction(current: WorkoutSegment, next: WorkoutSegment): string {
  * will never ride is said ahead (`workout/now-next.ts` §`plannedElapsed`).
  * The boundary returned is then on the written timeline, which is all a key
  * needs: one boundary, said once.
+ * @param trainer what the trainer does through a free ride — #3686: where it
+ * holds no target there, the sentence says so at each change of mode, in
+ * place of which way the effort goes, which a free ride does not say.
  */
 export function upcomingBlock(
   timeline: WorkoutTimeline,
@@ -105,6 +129,7 @@ export function upcomingBlock(
   lead: number,
   against: 'own' | 'starting-point' = 'own',
   test?: WorkoutTestStage,
+  trainer: FreeRideTrainer = { flatRoad: false },
 ): Upcoming | undefined {
   const elapsed = plannedElapsed(ridden, test);
   const current = segmentAt(timeline, seconds(Math.max(0, elapsed)));
@@ -125,12 +150,21 @@ export function upcomingBlock(
   if (next === undefined) {
     return { boundary, sentence: `${when}, the workout ends.` };
   }
-  return {
-    boundary,
-    // #3682: a test ridden from a starting point never calls it a threshold.
-    sentence: `${when}: ${direction(current, next)} — ${spokenSegment(
-      next,
-      against === 'starting-point' ? 'your starting point' : 'your threshold',
-    )}.`,
-  };
+  // #3682: a test ridden from a starting point never calls it a threshold.
+  const block = spokenSegment(
+    next,
+    against === 'starting-point' ? 'your starting point' : 'your threshold',
+    trainer.flatRoad,
+  );
+  // #3686: a change between a target and none, said as what the trainer will do.
+  const modes = trainer.flatRoad && trainer.ergOff !== true;
+  const freeNow = current.from === undefined;
+  const freeNext = next.from === undefined;
+  const change =
+    modes && freeNext && !freeNow
+      ? 'the trainer will stop holding a target'
+      : modes && freeNow && !freeNext
+        ? 'the trainer will hold a target again'
+        : direction(current, next);
+  return { boundary, sentence: `${when}: ${change} — ${block}.` };
 }

@@ -1480,7 +1480,8 @@ test.describe('#1050, #1087 — Save workout, with blocks in the builder', () =>
       );
       // The fixture is what it says, or this measured the empty builder twice.
       expect(without.blocks).toBe(0);
-      expect(without.chart).toBe(0);
+      // #3671: the profile's frame is drawn before the first block, empty.
+      expect(without.chart).toBe(1);
       expect(withBlocks.blocks).toBe(BUILDER_BLOCK_COUNT);
       expect(withBlocks.chart).toBe(1);
       expect(without.margin).toBeGreaterThan(FOLD_MARGIN_PIXELS);

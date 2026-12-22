@@ -77,6 +77,8 @@ describe('the handshake — ADR 0028 D-2 rule 5', () => {
           reportIntervalMs: 500,
           frameIntervalMs: 1000,
           drafting: 'on',
+          // #4591: full strength, said to a version-7 build.
+          draftStrengthPercent: 100,
         },
       },
       // #1347: a race names its field to a rider as they are welcomed — here, themself.

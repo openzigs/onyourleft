@@ -24,6 +24,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller } from '../auth/identity.ts';
+import { createRateLimiters } from '../auth/rate-limit.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -89,7 +90,7 @@ async function racedWith<T>(
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete(registrationFixture(ATHLETE_B));
     await store.putHostedModelKey(ATHLETE_A, sealed(1));
-    await store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 5 });
+    await store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 5 }, false);
     await store.putSyncItem({
       athleteId: ATHLETE_B,
       kind: 'masking',
@@ -112,6 +113,7 @@ async function racedWith<T>(
       store: racing,
       secret: () => Promise.resolve(secret),
       now: () => NOW_MS,
+      limiters: createRateLimiters(() => NOW_MS),
       sharedKey: true,
     });
     return call(settings);
@@ -141,7 +143,7 @@ describe('a status read withdraws only what it read (#4213)', () => {
 
   it('keeps a consent to the shared key the rider recorded after the read, and the list', async () => {
     const [first, second] = await raced((store) =>
-      store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 6, shared: true }),
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 6 }, true),
     );
     // The first read decided on the consent it read, which was refused.
     expect(first.consent).toBeNull();
@@ -294,13 +296,14 @@ async function withdrawing(
   await harness.write(async (store) => {
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete(registrationFixture(ATHLETE_B));
-    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 });
+    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 }, false);
     await sendList(store, 10);
     await call(
       createHostedSettings({
         store: settingsOver(store),
         secret: () => Promise.resolve(undefined),
         now: () => 30_000,
+        limiters: createRateLimiters(() => 30_000),
       }),
     );
   });
@@ -316,7 +319,7 @@ describe('the rider’s own withdrawal takes the list in the same transaction (#
           if (sent) return;
           sent = true;
           // On another device: the rider agrees again and sends the list.
-          await store.putHostedConsent(recorded);
+          await store.putHostedConsent(recorded, false);
           await sendList(store, 21);
         }),
       (settings) => settings.withdrawConsent(WITHDRAWING),
@@ -337,6 +340,89 @@ describe('the rider’s own withdrawal takes the list in the same transaction (#
       },
     );
     expect(await harness!.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await harness!.read((store) => readMaskingGuard(store, ATHLETE_A))).toBeUndefined();
+    const held = await harness!.read((store) =>
+      store.getSyncItem(ATHLETE_A, 'masking', MASKING_SYNC_KEY),
+    );
+    expect(held?.deletedAt).toBe(30);
+  });
+});
+
+/**
+ * #4301 (the Fable re-review of #4287): removing the key takes the list in
+ * the key delete's own transaction. A, with a key of their own, a consent and
+ * a list, and no operator's key to fall back to. `between` runs once, right
+ * after the settings read A's consent for the status they answer with.
+ */
+async function removingKey(between: ((store: SqlStore) => Promise<void>) | undefined) {
+  harness = await createStoreHarness();
+  await harness.write(async (store) => {
+    await store.registerAthlete(registrationFixture(ATHLETE_A));
+    await store.putAthleteHostedKey(ATHLETE_A, sealed(2));
+    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 }, false);
+    await sendList(store, 10);
+    let cleared = false;
+    let ran = false;
+    const racing = new Proxy(store, {
+      get(target, property, receiver) {
+        if (property === 'clearAthleteHostedKey') {
+          return async (...args: Parameters<SqlStore['clearAthleteHostedKey']>) => {
+            const removed = await target.clearAthleteHostedKey(...args);
+            cleared = true;
+            return removed;
+          };
+        }
+        if (property === 'getHostedConsent') {
+          return async (athleteId: string) => {
+            const got = await target.getHostedConsent(athleteId);
+            if (cleared && !ran && between !== undefined) {
+              ran = true;
+              await between(target);
+            }
+            return got;
+          };
+        }
+        return Reflect.get(target, property, receiver) as unknown;
+      },
+    });
+    const settings = createHostedSettings({
+      store: racing,
+      secret: () => Promise.resolve(undefined),
+      now: () => 30_000,
+      limiters: createRateLimiters(() => 30_000),
+    });
+    expect((await settings.clearKey(WITHDRAWING)).key).toBeNull();
+  });
+}
+
+describe('removing the key takes the list in the same transaction (#4301)', () => {
+  it('keeps the key, consent and list the rider sends meanwhile', async () => {
+    const recorded = { athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 20 };
+    let sent = false;
+    await removingKey(async (store) => {
+      sent = true;
+      // On another device: the rider stores a key again, agrees and sends the list.
+      await store.putAthleteHostedKey(ATHLETE_A, sealed(3));
+      await store.putHostedConsent(recorded, false);
+      await sendList(store, 21);
+    });
+    expect(sent, 'the control: the rider’s writes landed after the key delete').toBe(true);
+    expect(await harness!.read((store) => store.getAthleteHostedKey(ATHLETE_A))).toMatchObject({
+      setAt: sealed(3).setAt,
+    });
+    expect(await harness!.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(recorded);
+    expect(await harness!.read((store) => readMaskingGuard(store, ATHLETE_A))).toEqual({
+      words: ['a-street-name'],
+      zones: [],
+    });
+  });
+
+  it('with nothing sent since, takes the list with it and keeps the consent', async () => {
+    await removingKey(undefined);
+    expect(await harness!.read((store) => store.getAthleteHostedKey(ATHLETE_A))).toBeUndefined();
+    expect(await harness!.read((store) => store.getHostedConsent(ATHLETE_A))).toMatchObject({
+      origin: ORIGIN,
+    });
     expect(await harness!.read((store) => readMaskingGuard(store, ATHLETE_A))).toBeUndefined();
     const held = await harness!.read((store) =>
       store.getSyncItem(ATHLETE_A, 'masking', MASKING_SYNC_KEY),

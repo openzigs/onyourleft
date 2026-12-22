@@ -219,6 +219,11 @@ services:
       # D-6.7). A home instance is never that one, so OYL_INSTANCE_HOSTED is
       # not passed here, and OYL_INSTANCE_SHARED_MODEL=on is a refusal to start.
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-}
+      # #4318: what one rider may keep and make. All empty is no limit, which
+      # is what a home instance wants (ADR 0105 D-3.3). The hosted one sets them.
+      OYL_INSTANCE_STORAGE_PER_RIDER_MB: ${OYL_INSTANCE_STORAGE_PER_RIDER_MB:-}
+      OYL_INSTANCE_RIDES_PER_MONTH: ${OYL_INSTANCE_RIDES_PER_MONTH:-}
+      OYL_INSTANCE_ROOMS_PER_DAY: ${OYL_INSTANCE_ROOMS_PER_DAY:-}
     volumes:
       - data:/data
       # #2146: this box's secrets for the instance, on no other service — the

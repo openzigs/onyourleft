@@ -24,9 +24,13 @@ import { parseAssetManifest } from '../../src/credits/manifest';
 import {
   REALISTIC_BICYCLE_MAPS,
   REALISTIC_BICYCLE_MAP_NAMES,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_SIGN_ATLAS,
   REALISTIC_WORDMARK,
+  grownMapFiles,
 } from '../../src/game/realistic-assets';
+import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_LEAF_ATLAS } from '../../src/game/grown-maps';
 import { SIGN_ATLAS_PIXELS } from '../../src/game/road-sign-atlas';
 import { fileKtx2Facts } from '../../src/game/realistic-bytes-testing';
 import {
@@ -62,6 +66,11 @@ import {
   PIPELINE_DIRECTORY,
   RIDER_KIT,
   SIGN_ATLAS_SCRIPT,
+  GROWN_MAPS_DRAWN_ON,
+  GROWN_MAPS_SCRIPT,
+  GROWN_MAP_OUTPUTS,
+  grownDigest,
+  grownMapFile,
   SIGNS_DRAWN_ON,
   RIDER_SCRIPT,
   shippedFiles,
@@ -96,6 +105,19 @@ function callsTheImporter(source: string): boolean {
     .some((line) => /import_scene\.gltf\b/.test(line));
 }
 
+/**
+ * #3322: the grown species' maps' digests, drawn as this file loads — as
+ * `draw-sign-atlas.test.ts` draws its atlas — so that no one case below pays
+ * for drawing the leaf atlas. `drawGrownMap` keeps each picture, so the
+ * records the cases build afterwards read these.
+ */
+const GROWN_DIGESTS = new Map(
+  GROWN_MAP_OUTPUTS.map(({ subject, map }) => [
+    grownMapFile(subject, map),
+    grownDigest(subject, map),
+  ]),
+);
+
 describe('the realistic files and the pipeline that makes them', () => {
   it('commits exactly the files the pipeline makes, in both directions', () => {
     // A file dropped in by hand has no recipe; a recipe whose file is missing
@@ -127,9 +149,13 @@ describe('the realistic files and the pipeline that makes them', () => {
         output.recipe.how === 'drawn' ||
         // #3279: nor has the road signs' atlas: §"the road signs' atlas".
         output.recipe.how === 'signs' ||
+        // #3322: nor have the grown species' maps: §"the grown species' maps".
+        output.recipe.how === 'grown' ||
         output.recipe.how === 'wordmark' ||
         // #1283: a generated tree's input is its numbers, held below.
-        output.recipe.how === 'generated'
+        output.recipe.how === 'generated' ||
+        // #4387: a modelled file's input is its script, held below.
+        output.recipe.how === 'modelled'
       ) {
         continue;
       }
@@ -230,9 +256,11 @@ describe('the realistic files and the pipeline that makes them', () => {
               ? DRAW_SCRIPT
               : recipe.how === 'signs'
                 ? SIGN_ATLAS_SCRIPT
-                : recipe.how === 'generated'
-                  ? GENERATED_TREE_SCRIPT
-                  : recipe.script;
+                : recipe.how === 'grown'
+                  ? GROWN_MAPS_SCRIPT
+                  : recipe.how === 'generated'
+                    ? GENERATED_TREE_SCRIPT
+                    : recipe.script;
       const script = readFileSync(join(REPOSITORY, 'apps/web/tools/realistic', name), 'utf8');
       expect(script.split('\n').slice(0, 5).join('\n'), name).toContain(
         'SPDX-License-Identifier: AGPL-3.0-or-later',
@@ -665,6 +693,90 @@ describe('the input lock', () => {
         );
         expect(entry?.licence, output.file).toBe('CC0-1.0');
       }
+    }
+  });
+});
+
+describe('the grown species’ maps — #3322', () => {
+  const rowOf = (file: string): Readonly<Record<string, string | undefined>> =>
+    (manifest.entries.find((each) => each.path === `${OUTPUT_DIRECTORY}/${file}`) ??
+      {}) as Readonly<Record<string, string | undefined>>;
+
+  it('is the leaf atlas’s two maps and four barks’ two each', () => {
+    expect(GROWN_MAP_OUTPUTS).toHaveLength(2 + 2 * GROWN_BARK_NAMES.length);
+    expect(GROWN_MAP_OUTPUTS.map((each) => grownMapFile(each.subject, each.map))).toEqual(
+      grownMapFiles(),
+    );
+  });
+
+  it.each(GROWN_MAP_OUTPUTS)(
+    '$subject $map: records the digest of the pixels the drawing script draws TODAY',
+    ({ subject, map }) => {
+      // The bicycle maps' check, for these: a drawing changed without the map
+      // being made again is red here; its KTX2 bytes are `--check`'s.
+      const row = rowOf(grownMapFile(subject, map));
+      expect(row['inputsha256']).toBe(GROWN_DIGESTS.get(grownMapFile(subject, map)));
+      expect(row['inputsha256']).toMatch(/^[0-9a-f]{64}$/);
+      expect(row['input']).toBe(`${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}#${subject}-${map}`);
+      expect(row['script']).toBe(`${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}`);
+      expect(row['tool']).toBe(DRAWN_TOOL);
+      expect(row['read']).toBe(GROWN_MAPS_DRAWN_ON);
+      expect(row['licence']).toBe('CC0-1.0');
+      expect(row['modified']).toContain(KTX2_SCRIPT_PATH);
+      expect(row['modified']).toContain(PINNED_KTX);
+      // …and that nothing was fetched, traced or copied (ADR 0009, D-4).
+      expect(row['source']).toContain('Nothing was downloaded');
+    },
+  );
+
+  it('commits the leaf atlas at 1024 by 512 with its alpha, and its normal map at half that', () => {
+    const { columns, rows, cellPixels, normalCellPixels } = GROWN_LEAF_ATLAS;
+    expect(
+      fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, REALISTIC_GROWN_LEAVES.colour)),
+    ).toMatchObject({
+      width: columns * cellPixels,
+      height: rows * cellPixels,
+      scheme: 'etc1s',
+      alpha: true,
+      transfer: 'srgb',
+      levels: Math.log2(columns * cellPixels) + 1,
+    });
+    expect(
+      fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, REALISTIC_GROWN_LEAVES.normal)),
+    ).toMatchObject({
+      width: columns * normalCellPixels,
+      height: rows * normalCellPixels,
+      scheme: 'uastc',
+      transfer: 'linear',
+      levels: Math.log2(columns * normalCellPixels) + 1,
+    });
+  });
+
+  it.each(GROWN_BARK_NAMES)('commits %s’s bark at 256 px, colour and normal', (bark) => {
+    const files = REALISTIC_GROWN_BARK[bark];
+    expect(fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, files.colour))).toMatchObject({
+      width: GROWN_BARK_PIXELS,
+      height: GROWN_BARK_PIXELS,
+      scheme: 'etc1s',
+      alpha: false,
+      transfer: 'srgb',
+      levels: Math.log2(GROWN_BARK_PIXELS) + 1,
+    });
+    expect(fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, files.normal))).toMatchObject({
+      width: GROWN_BARK_PIXELS,
+      height: GROWN_BARK_PIXELS,
+      scheme: 'uastc',
+      transfer: 'linear',
+      levels: Math.log2(GROWN_BARK_PIXELS) + 1,
+    });
+  });
+
+  it('is in no source and no lock: nothing was downloaded for them', () => {
+    const outputs = OUTPUTS.filter((each) => each.recipe.how === 'grown');
+    expect(outputs).toHaveLength(GROWN_MAP_OUTPUTS.length);
+    for (const output of outputs) {
+      expect(SOURCES.map((source) => source.id)).not.toContain(output.from);
+      expect(lock.sources.map((source) => source.id)).not.toContain(output.from);
     }
   });
 });

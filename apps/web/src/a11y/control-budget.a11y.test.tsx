@@ -135,8 +135,10 @@ const BUDGET: Record<RouteId, RouteBudget> = {
       // on), Music (2), Ride sounds (2) and the Announcements switch (1); the
       // 22 interval radios are under its Advanced disclosure. 31 on #3642's
       // branch. #3663: and the workout's block-notes switch (1); the steady
-      // power tone's switch is under the same Advanced disclosure.
-      'empty/look-and-sound': 10,
+      // power tone's switch is under the same Advanced disclosure. #3664:
+      // and the countdown notes' switch (1), raised on purpose: the issue
+      // puts it directly under the block notes', always drawn as they are.
+      'empty/look-and-sound': 11,
       // #3643: Layout (2), Size of the numbers (3) and Ride controls (1); the
       // other 25 are under its Advanced disclosure. 31 on #3642's branch.
       'empty/ride-screen': 6,
@@ -147,7 +149,7 @@ const BUDGET: Record<RouteId, RouteBudget> = {
       'empty/workout-goals': 10,
       'empty/server-and-storage': 0,
       'populated/you': 10,
-      'populated/look-and-sound': 10,
+      'populated/look-and-sound': 11,
       'populated/ride-screen': 6,
       'populated/games-and-world': 13,
       'populated/maps': 1,

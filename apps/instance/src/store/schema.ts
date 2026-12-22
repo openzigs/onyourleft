@@ -173,6 +173,12 @@ export interface ActivityRecordTable {
    * reaches a shared leaderboard.
    */
   readonly visibility: Generated<ActivityVisibility>;
+  /**
+   * The byte length of the original file (#4318, migration 0067), counted
+   * against the rider's storage limit; `null` on a row from before it, until
+   * an instance with a limit measures the file.
+   */
+  readonly file_bytes: Generated<number | null>;
 }
 
 /** ADR 0004 decision A's three values (#68). */
@@ -276,6 +282,8 @@ export interface RoomCourseTable {
   readonly race_finished_at: Generated<number | null>;
   /** `1` when the room drafts its riders, `0` when its maker turned drafting off (#787, 0024). */
   readonly drafting: Generated<number>;
+  /** The room's draft strength, 0 to 100 whole percent; 100 unless its maker said otherwise (#4591, 0069). */
+  readonly draft_strength_percent: Generated<number>;
   /** A lap race's laps, 1–100; `null` for any other room. Set with the next two or not at all (#1910, 0037). */
   readonly lap_laps: Generated<number | null>;
   /** A lap race's items: `1` on, `0` off; `null` for any other room (#1910, 0037). */
@@ -310,6 +318,11 @@ export interface PrivateRoomTable {
   readonly closed_at: number | null;
   /** Unix seconds: when its creator said a PUBLIC room starts (#788, migration 0033); `NULL` for one shared by its code. */
   readonly starts_at: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115, migration
+   * 0068): `NULL` for a room on its creator's own route. Never geometry.
+   */
+  readonly built_in_course: string | null;
 }
 
 /** Who may be ticketed into a private room (#784, migration 0013). */

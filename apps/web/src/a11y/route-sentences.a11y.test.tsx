@@ -386,6 +386,32 @@
  * faults in plain sentences (`import-batch.ts` §`FAULT_SENTENCE`) and keeps
  * the parser's own under a Details toggle, both recorded. No other record
  * changes.
+ *
+ * #4387: the Credits screen's two walks lose the field life's "Modified by
+ * this app" line and its path. The cows and sheep in `field_life.glb` are
+ * now modelled by this repository's pipeline, and the screen credits only
+ * files of somebody else's. Nothing is reworded or added.
+ *
+ * ⚠️ **Re-recorded by #3666**, on the selected workout's walk only. Two lines
+ * change and none is lost: *Export* and *Delete* say one word each, with the
+ * workout's name kept after it in their accessible names, so the reader
+ * collects "Export: …" and "Delete: …" where it collected "Export …" and
+ * "Delete …". "Shape" and its sentence still render, as the blocks table's
+ * summary. Added: the Blocks fact, the profile's scale and minutes, and the
+ * blocks table's caption, headers and cells.
+ *
+ * ⚠️ **Re-recorded by #3671**, on the two walks that draw the workout builder.
+ * Nothing is reworded and none is lost: the builder's profile is now drawn
+ * before its first block, so its scale and minutes ("50%100%", "min", "0")
+ * are collected after "This workout". "No blocks yet." and "Add one below."
+ * still render, inside that frame. On the selected workout's walk the same
+ * scale and "min" already were, so the reader no longer collects them twice.
+ *
+ * ⚠️ **Edited by #4542**, one sentence, in both walks that draw the builder:
+ * "Add one below." is "Add one above." again, because "This workout", its
+ * profile and its block list now follow the form that adds a block. The six
+ * sentences from "This workout" to it are collected after that form's, so the
+ * record was re-recorded: those twelve lines moved, and nothing else changed.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

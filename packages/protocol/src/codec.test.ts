@@ -62,6 +62,8 @@ const MESSAGES: readonly ProtocolMessage[] = [
   { type: 'line-press', sequence: 20, atMs: 1_727_600_000_500, press: 'pull-off' },
   { type: 'line-pace', sequence: 21, atMs: 1_727_600_000_600, step: 'down' },
   { type: 'line-order', sequence: 22, atMs: 1_727_600_000_700, frontFirst: [9, 3] },
+  { type: 'draft-strength', sequence: 23, atMs: 1_727_600_000_800, percent: 0 },
+  { type: 'draft-strength', sequence: 24, atMs: 1_727_600_000_900, percent: 100 },
   {
     type: 'welcome',
     riderId: 3,
@@ -72,6 +74,7 @@ const MESSAGES: readonly ProtocolMessage[] = [
       reportIntervalMs: REPORT_INTERVAL_MS,
       frameIntervalMs: FRAME_INTERVAL_MS,
       drafting: 'on',
+      draftStrengthPercent: 50,
     },
   },
   {
@@ -237,6 +240,7 @@ describe('decode(encode(m)) ≡ m', () => {
         'line-press',
         'line-pace',
         'line-order',
+        'draft-strength',
         'welcome',
         'refuse',
         'frame',
@@ -408,14 +412,14 @@ describe('what the decoder refuses — one check, one reason', () => {
     );
   });
 
-  it('accepts a version-5 build beside version 6, by the owner’s ruling of 2026-12-05 — #3749', () => {
-    expect(PROTOCOL_VERSION).toBe(6);
-    expect(ACCEPTED_PROTOCOL_VERSIONS).toEqual([5, 6]);
-    for (const protocol of [5, 6]) {
+  it('accepts versions 5 and 6 beside version 7, by the owner’s ruling of 2026-12-05 — #3749, #4591', () => {
+    expect(PROTOCOL_VERSION).toBe(7);
+    expect(ACCEPTED_PROTOCOL_VERSIONS).toEqual([5, 6, 7]);
+    for (const protocol of [5, 6, 7]) {
       const decoded = decodeClientMessage(hello({ protocol }), PHYSICS);
       expect(decoded.ok && decoded.message).toMatchObject({ type: 'hello', protocol });
     }
-    expect(refusalOf(decodeClientMessage(hello({ protocol: 7 }), PHYSICS))).toBe(
+    expect(refusalOf(decodeClientMessage(hello({ protocol: 8 }), PHYSICS))).toBe(
       'protocol-mismatch',
     );
   });
@@ -928,5 +932,81 @@ describe('the lap race — #1908', () => {
     expect(welcome({ laps: 3 })).toBe('missing-key');
     expect(welcome({ items: 'on' })).toBe('missing-key');
     expect(welcome({ laps: 3, items: 'on', seed: 4 })).toBe('unknown-key');
+  });
+});
+
+describe('a draft strength — #4591, ADR 0038’s amendment of 2026-12-20', () => {
+  const strength = (fields: Record<string, unknown>): string =>
+    JSON.stringify({ type: 'draft-strength', sequence: 1, atMs: 0, percent: 50, ...fields });
+  const welcome = (draftStrengthPercent: unknown) =>
+    refusalOf(
+      decodeRoomMessage(
+        JSON.stringify({
+          type: 'welcome',
+          riderId: 1,
+          routeRef: { sha256: SHA },
+          roomConfig: {
+            kind: 'race',
+            ridingPosition: 'hoods',
+            reportIntervalMs: 500,
+            frameIntervalMs: 1000,
+            drafting: 'on',
+            draftStrengthPercent,
+          },
+        }),
+      ),
+    );
+
+  it('takes every whole percent from 0 to 100 from a client, and in a welcome', () => {
+    for (const percent of [0, 1, 50, 99, 100]) {
+      const decoded = decodeClientMessage(strength({ percent }), PHYSICS);
+      expect(decoded.ok && decoded.message).toMatchObject({ type: 'draft-strength', percent });
+      expect(welcome(percent)).toBe('accepted');
+    }
+  });
+
+  it('refuses a strength out of range, fractional, or not a finite number', () => {
+    // `1e999` is JSON's way to an infinity; `null` is what a NaN is sent as.
+    for (const value of [
+      '-1',
+      '101',
+      '0.5',
+      '50.5',
+      '1e999',
+      '-1e999',
+      'null',
+      '"50"',
+      'true',
+      '[50]',
+    ]) {
+      const text = `{"type":"draft-strength","sequence":1,"atMs":0,"percent":${value}}`;
+      expect(refusalOf(decodeClientMessage(text, PHYSICS)), value).toBe('bad-value');
+      expect(welcome(JSON.parse(value) as unknown), value).toBe('bad-value');
+    }
+    expect(refusalOf(decodeClientMessage(strength({ percent: undefined }), PHYSICS))).toBe(
+      'missing-key',
+    );
+  });
+
+  it('refuses one that names a rider, so nobody states another rider’s strength', () => {
+    for (const key of ['riderId', 'athleteId', 'rider']) {
+      expect(refusalOf(decodeClientMessage(strength({ [key]: 2 }), PHYSICS)), key).toBe(
+        'unknown-key',
+      );
+    }
+  });
+
+  it('refuses one that claims the outcome, a draft percent', () => {
+    expect(refusalOf(decodeClientMessage(strength({ draftPercent: 30 }), PHYSICS))).toBe(
+      'outcome-from-client',
+    );
+  });
+
+  it('is a client’s message only: a room never sends one', () => {
+    expect(refusalOf(decodeRoomMessage(strength({})))).toBe('unknown-type');
+  });
+
+  it('leaves a welcome without it readable: absent is full strength', () => {
+    expect(welcome(undefined)).toBe('accepted');
   });
 });

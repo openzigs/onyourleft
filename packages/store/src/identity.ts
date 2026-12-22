@@ -155,6 +155,61 @@ export function fromPersistedDeviceKey(row: PersistedDeviceKey): DeviceKeyRecord
   };
 }
 
+/**
+ * This device's secret for the privacy-zone trim jitter (#4449, ADR 0004 B).
+ *
+ * ADR 0004 B draws each shared copy's trim radius deterministically from
+ * (activity id, zone id) and asks for a **keyed** derivation: with an unkeyed
+ * hash, anybody who knows the two ids computes the radius, and the jitter
+ * hides nothing from them. This is the key — HMAC-SHA-256, one per athlete on
+ * this device, made once and kept, because a second key would draw a second
+ * radius for a ride already shared and hand an observer two constraints.
+ *
+ * Like {@link DeviceKeyRecord}'s private half it is a `CryptoKey` made with
+ * `extractable: false`: it can sign and cannot be read, so it is never
+ * exported, synced or sent. Write-once: `ActivityStore.putTrimKey` refuses a
+ * second one.
+ */
+export interface TrimKeyRecord {
+  /** Whose key this is. Also the primary key: one per athlete. */
+  readonly athleteId: AthleteId;
+  /** HMAC-SHA-256, `extractable: false`, usable for `sign` only. */
+  readonly key: CryptoKey;
+  readonly createdAt: UnixSeconds;
+}
+
+/** @see TrimKeyRecord */
+export interface PersistedTrimKey {
+  athleteId: string;
+  key: CryptoKey;
+  createdAt: number;
+}
+
+export function toPersistedTrimKey(record: TrimKeyRecord): PersistedTrimKey {
+  return { athleteId: record.athleteId, key: record.key, createdAt: record.createdAt };
+}
+
+/** @throws {StoreDecodeError} */
+export function fromPersistedTrimKey(row: PersistedTrimKey): TrimKeyRecord {
+  // Duck-typed, for `fromPersistedDeviceKey`'s reason: a hand-edited row is
+  // whatever somebody typed, and the failure must be a stated decode error
+  // rather than a `TypeError` from inside `crypto.subtle.sign` later.
+  const key = row.key as { type?: unknown; algorithm?: { name?: unknown } } | undefined | null;
+  if (
+    key === undefined ||
+    key === null ||
+    key.type !== 'secret' ||
+    key.algorithm?.name !== 'HMAC'
+  ) {
+    throw new StoreDecodeError('trimKey.key must be a secret HMAC CryptoKey');
+  }
+  return {
+    athleteId: athleteId(decodedString('trimKey.athleteId', row.athleteId)),
+    key: row.key,
+    createdAt: unixSeconds(decodedNumber('trimKey.createdAt', row.createdAt)),
+  };
+}
+
 export function toPersistedActivityRecord(row: StoredActivityRecord): PersistedActivityRecord {
   return {
     activityId: row.activityId,

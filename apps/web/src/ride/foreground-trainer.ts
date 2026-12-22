@@ -27,8 +27,11 @@
  * ⚠️ **A release is never held**, as `held-back.ts` says of every hold:
  * `letGo`, `stop`, `start`, `reset`, `requestControl` and the rest pass
  * through, and so does a target at or below the trainer's power floor: that is
- * a workout's #2348 step-down, written before the Stop. A Stop sent from the background lets resistance go; holding it
- * would keep the rider on the last target.
+ * a release's #2348 step-down, written before the Stop. So does
+ * `RELEASE_FLAT_ROAD`, the release's ease after a gradient — and only that
+ * flat road: a workout's free stretch (`FLAT_ROAD`) is held like any other
+ * setpoint (owner, 2026-12-15). A Stop sent from the background lets
+ * resistance go; holding it would keep the rider on the last target.
  *
  * ⚠️ **What the trainer does meanwhile is hold its last target**, and that is
  * the trade D-15 makes: a stalled rider gets no relief written from the
@@ -50,6 +53,8 @@
  */
 
 import type { ShellKind } from '../support/capacitor';
+import { RELEASE_FLAT_ROAD } from '../workout/session';
+
 import { TargetHeldBack } from './held-back';
 import type { OpenTrainer } from './trainer';
 
@@ -83,13 +88,18 @@ export function foregroundOnlyTrainer(open: OpenTrainer, inForeground: () => boo
           // A closure-built client (`createTrainerControl` returns an object
           // literal), so its methods are its own and spread intact.
           ...control,
-          // A write at or below the trainer's floor is a workout's step-down
+          // A write at or below the trainer's floor is a release's step-down
           // (#2348): it eases the trainer off before the Stop, so it is a
           // release and goes through from the background too.
-          setTargetPower: async (target) =>
-            inForeground() || target <= floor ? control.setTargetPower(target) : held(),
-          setSimulationParameters: async (parameters) =>
-            inForeground() ? control.setSimulationParameters(parameters) : held(),
+          setTargetPower: async (target, procedure) =>
+            inForeground() || target <= floor ? control.setTargetPower(target, procedure) : held(),
+          // …and so is a release's flat road, `RELEASE_FLAT_ROAD`, matched by
+          // identity: no game gradient, and no workout's free stretch (its
+          // `FLAT_ROAD` is held as before, D-15), can pass as it.
+          setSimulationParameters: async (parameters, procedure) =>
+            inForeground() || parameters === RELEASE_FLAT_ROAD
+              ? control.setSimulationParameters(parameters, procedure)
+              : held(),
           setTargetResistance: async (level) =>
             inForeground() ? control.setTargetResistance(level) : held(),
         },

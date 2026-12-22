@@ -19,6 +19,7 @@ import {
   degreesLatitude,
   degreesLongitude,
   geographicPosition,
+  gradePercent,
   metres,
   unixSeconds,
   type GeographicPosition,
@@ -27,9 +28,13 @@ import { gradeAt, routeProfile, type RoutePoint } from '../route/profile';
 
 import {
   createSimulationDriver,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
   MAX_SIMULATED_GRADE_PERCENT,
   SIMULATION_GRADE_DEADBAND_PERCENT,
   SIMULATION_SETPOINT_INTERVAL_SECONDS,
+  type SimulationDriver,
 } from './simulation';
 
 const METRES_PER_DEGREE_LATITUDE = 111_194.9;
@@ -102,6 +107,24 @@ const ramped = routeProfile(straightRoute(2000, 10, sixPercentSection));
 const trackingDriver = (profile = ramped) =>
   createSimulationDriver({ profile, gradeDeadbandPercent: 0 });
 
+/**
+ * The grade `driver` settles on with the rider held at `distance`, offered
+ * once a second for long enough to walk from either ceiling to the other.
+ * Since 2026-12-15 a write is at most one step of the walk from the last, so
+ * the road's own grade is where it ARRIVES, not what it writes first.
+ */
+function settledAt(driver: SimulationDriver, distance: number, from = 1_800_000_000): number {
+  let grade: number | undefined;
+  const seconds = Math.ceil(
+    (2 * MAX_SIMULATED_GRADE_PERCENT) / MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+  );
+  for (let second = 0; second <= seconds; second += 1) {
+    const setpoint = driver.sample({ at: unixSeconds(from + second), distance: metres(distance) });
+    if (setpoint !== undefined) grade = setpoint.grade;
+  }
+  return grade ?? Number.NaN;
+}
+
 describe('the gradient at the rider’s position', () => {
   it('writes the profile’s own grade at a +6 % section, within tolerance', () => {
     const driver = trackingDriver();
@@ -133,9 +156,7 @@ describe('the gradient at the rider’s position', () => {
   it('reports a descent as a negative grade, so a descent stays a descent', () => {
     const descent = routeProfile(straightRoute(1000, 10, (distance) => 200 - distance * 0.06));
     const driver = trackingDriver(descent);
-    driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(0) });
-    const setpoint = driver.sample({ at: unixSeconds(1_800_000_050), distance: metres(500) });
-    expect(setpoint?.grade).toBeCloseTo(-6, 1);
+    expect(settledAt(driver, 500)).toBeCloseTo(-6, 1);
   });
 
   it('wraps a loop, so a second lap re-rides the same hill', () => {
@@ -265,15 +286,13 @@ describe('what it refuses to be confused by', () => {
     // A cliff no despiking survives: 60 % for 300 m.
     const cliff = routeProfile(straightRoute(1000, 10, (distance) => distance * 0.6));
     const driver = createSimulationDriver({ profile: cliff, gradeDeadbandPercent: 0 });
-    const setpoint = driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) });
-    expect(setpoint).toBeDefined();
-    expect(setpoint?.grade).toBe(MAX_SIMULATED_GRADE_PERCENT);
+    expect(driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) })).toBeDefined();
+    expect(settledAt(driver, 500, 1_800_000_001)).toBe(MAX_SIMULATED_GRADE_PERCENT);
+    expect(MAX_SIMULATED_GRADE_PERCENT).toBe(25);
 
     const descent = routeProfile(straightRoute(1000, 10, (distance) => 1000 - distance * 0.6));
     const falling = createSimulationDriver({ profile: descent, gradeDeadbandPercent: 0 });
-    expect(falling.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) })?.grade).toBe(
-      -MAX_SIMULATED_GRADE_PERCENT,
-    );
+    expect(settledAt(falling, 500)).toBe(-MAX_SIMULATED_GRADE_PERCENT);
   });
 
   it('treats a non-finite distance as the start of the route rather than throwing', () => {
@@ -283,5 +302,132 @@ describe('what it refuses to be confused by', () => {
       distance: Number.NaN as ReturnType<typeof metres>,
     });
     expect(setpoint?.distanceOnRoute).toBe(0);
+  });
+});
+
+/**
+ * A route whose heights are a square wave: flat, a 300 m plateau 40 m up, and
+ * flat again at the start height. Nothing a road does, and nothing the despike
+ * median removes — the plateau is thirty samples wide — so the slope window
+ * turns each edge into a grade that leaps by several percent between one 10 m
+ * sample and the next, up to the ceiling.
+ */
+const squareWave = routeProfile(
+  straightRoute(2000, 10, (distance) => (distance < 600 ? 100 : distance < 900 ? 140 : 100)),
+);
+
+describe('every write walks from the last — 2026-12-15', () => {
+  it('steps a square wave in the heights at most 2 % a write, all the way up and down', () => {
+    // The road itself does leap: two neighbouring seconds of it differ by far
+    // more than one step, or this test would prove nothing.
+    let leap = 0;
+    for (let distance = 0; distance < 1990; distance += 10) {
+      leap = Math.max(
+        leap,
+        Math.abs(gradeAt(squareWave, distance + 10) - gradeAt(squareWave, distance)),
+      );
+    }
+    expect(leap).toBeGreaterThan(3 * MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND);
+
+    const driver = trackingDriver(squareWave);
+    let last = GRADE_BEFORE_ANY_WRITE_PERCENT;
+    let steepest = 0;
+    for (let second = 0; second <= 200; second += 1) {
+      const setpoint = driver.sample({
+        at: unixSeconds(1_800_000_000 + second),
+        distance: metres(second * 10),
+      });
+      if (setpoint === undefined) continue;
+      expect(Math.abs(setpoint.grade - last)).toBeLessThanOrEqual(
+        MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND + 1e-9,
+      );
+      expect(Math.abs(setpoint.grade)).toBeLessThanOrEqual(MAX_SIMULATED_GRADE_PERCENT);
+      last = setpoint.grade;
+      steepest = Math.max(steepest, Math.abs(setpoint.grade));
+    }
+    // And it did climb: the walk is a bound on the change, not a cap at 2 %.
+    expect(steepest).toBeGreaterThan(3 * MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND);
+  });
+
+  it('walks the first write from flat, whatever grade the ride starts on', () => {
+    const cliff = routeProfile(straightRoute(1000, 10, (distance) => distance * 0.2));
+    expect(gradeAt(cliff, 500)).toBeCloseTo(20, 0);
+    const driver = createSimulationDriver({ profile: cliff });
+    expect(driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) })?.grade).toBe(
+      GRADE_BEFORE_ANY_WRITE_PERCENT + MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+  });
+
+  it('walks the first write from the grade it is told the trainer is on', () => {
+    const flat = routeProfile(straightRoute(1000, 10, () => 100));
+    const driver = createSimulationDriver({ profile: flat, walkFrom: 9 });
+    expect(driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) })?.grade).toBe(
+      9 - MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+  });
+
+  it('caps the time since the last write at one interval: a long steady climb is no licence to step', () => {
+    // 4 % for a long while, written once and then held by the deadband; then
+    // the 20 % wall. The first write on the wall is one step from 4 %, not 16.
+    const wall = routeProfile(
+      straightRoute(3000, 10, (distance) =>
+        distance < 1500 ? distance * 0.04 : 60 + (distance - 1500) * 0.2,
+      ),
+    );
+    const driver = createSimulationDriver({ profile: wall });
+    const at = (second: number) => unixSeconds(1_800_000_000 + second);
+    expect(settledAt(driver, 700)).toBeCloseTo(4, 1);
+    expect(driver.sample({ at: at(200), distance: metres(2000) })?.grade).toBeCloseTo(
+      4 + MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+      1,
+    );
+  });
+
+  it('forgets the deadband on a restart, never the walk', () => {
+    const cliff = routeProfile(straightRoute(1000, 10, (distance) => distance * 0.2));
+    const driver = createSimulationDriver({ profile: cliff });
+    const first = driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) });
+    driver.restart();
+    const after = driver.sample({ at: unixSeconds(1_800_000_001), distance: metres(500) });
+    expect(after?.grade).toBe(
+      (first?.grade ?? Number.NaN) + MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+  });
+
+  it('walks on from what a restart says the trainer holds', () => {
+    const cliff = routeProfile(straightRoute(1000, 10, (distance) => distance * 0.2));
+    const driver = createSimulationDriver({ profile: cliff });
+    driver.sample({ at: unixSeconds(1_800_000_000), distance: metres(500) });
+    driver.restart({ grade: gradePercent(-3), at: unixSeconds(1_800_000_010) });
+    expect(driver.sample({ at: unixSeconds(1_800_000_011), distance: metres(500) })?.grade).toBe(
+      -3 + MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+    );
+  });
+});
+
+describe('limitGradeChange, the one rule', () => {
+  it('moves at most the rate times the time since the last write', () => {
+    expect(limitGradeChange(0, 20, 1)).toBe(2);
+    expect(limitGradeChange(0, 20, 0.5)).toBe(1);
+    expect(limitGradeChange(5, -20, 1)).toBe(3);
+    expect(limitGradeChange(5, 6, 1)).toBe(6);
+  });
+
+  it('counts at most one write interval, however long it has been', () => {
+    expect(limitGradeChange(4, 20, 81)).toBe(6);
+    expect(limitGradeChange(4, 20, Number.POSITIVE_INFINITY)).toBe(6);
+  });
+
+  it('allows no change for a time that is negative or not a number', () => {
+    expect(limitGradeChange(4, 20, -1)).toBe(4);
+    expect(limitGradeChange(4, 20, Number.NaN)).toBe(4);
+  });
+
+  it('holds both grades to the ceiling, and a grade that is not a number to flat', () => {
+    expect(limitGradeChange(24, 60, 1)).toBe(MAX_SIMULATED_GRADE_PERCENT);
+    expect(limitGradeChange(40, 40, 1)).toBe(MAX_SIMULATED_GRADE_PERCENT);
+    expect(limitGradeChange(-40, -40, 1)).toBe(-MAX_SIMULATED_GRADE_PERCENT);
+    expect(limitGradeChange(1, Number.NaN, 1)).toBe(0);
+    expect(Object.is(limitGradeChange(-1, 0, 1), 0)).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import { FOOTWAYS_FIXTURE_CROSSING, footwaysFixture } from './footprint-fixtures
 import {
   FOOTWAY_DRAW_METRES,
   FOOTWAY_FRAME_TRIANGLES,
+  FOOTWAY_GROUND_HOLD_METRES,
   FOOTWAY_LIFT_METRES,
   FOOTWAY_SURFACE_COLOURS,
   FOOTWAY_SURFACE_WIDTHS,
@@ -32,15 +33,20 @@ import {
   type FootwaySurfaceKind,
 } from './footway-surfaces';
 import { landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
-import { standingOnGround } from './landform';
+import { standingOnGround, terrainCorridor } from './landform';
 import { onPavement, pavementBands } from './people';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
-import { northRoute } from './route-fixtures-testing';
+import {
+  DOUBLED_BACK_LEGS_APART_METRES,
+  DOUBLED_BACK_TURN_METRES,
+  doubledBackDescentRoute,
+  northRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { siteAt, siteSpacing, type Site } from './settlements';
 import { atStartLine } from './simulation';
-import { corridorOrigin, drawnRoadFrame } from './terrain';
+import { corridorOrigin, drawnRoadFrame, roadCorridor } from './terrain';
 import { FootwayBelt } from './three-renderer';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -275,6 +281,21 @@ function besideRoad(from: number, to: number, offset: number, step = 2): Float32
   return Float32Array.from(points);
 }
 
+/**
+ * The ground a frame draws about `along` on {@link FARMLAND}, 300 m either
+ * way. Lent storage (`landform.ts` §`terrainCorridor`): built for each call
+ * that reads it, never held across a frame.
+ */
+function groundAround(along: number, land: LandClassMask = NO_LAND_CLASS) {
+  return terrainCorridor(
+    FARMLAND,
+    ORIGIN,
+    roadCorridor(FARMLAND, ORIGIN, along, { behindMetres: 300, aheadMetres: 300 }),
+    SEED,
+    land,
+  );
+}
+
 function cameraAt(along: number): NonNullable<ReturnType<typeof drawnRoadFrame>> {
   const road = drawnRoadFrame(FARMLAND, ORIGIN, along);
   if (road === undefined) throw new Error('no road');
@@ -328,7 +349,17 @@ describe('kept off what is already there — #2972', () => {
     ]);
     const camera = cameraAt(600);
     expect(
-      footwaysInView(near, FARMLAND, ORIGIN, SEED, NO_LAND_CLASS, camera.x, camera.z, []),
+      footwaysInView(
+        near,
+        FARMLAND,
+        ORIGIN,
+        SEED,
+        NO_LAND_CLASS,
+        camera.x,
+        camera.z,
+        [],
+        groundAround(600),
+      ),
     ).toEqual([]);
     // The control: 5 m out, it is drawn.
     const clear = corridorWith([
@@ -336,7 +367,17 @@ describe('kept off what is already there — #2972', () => {
     ]);
     expect(
       footwayTriangles(
-        footwaysInView(clear, FARMLAND, ORIGIN, SEED, NO_LAND_CLASS, camera.x, camera.z, []),
+        footwaysInView(
+          clear,
+          FARMLAND,
+          ORIGIN,
+          SEED,
+          NO_LAND_CLASS,
+          camera.x,
+          camera.z,
+          [],
+          groundAround(600),
+        ),
       ),
     ).toBeGreaterThan(150);
   });
@@ -377,6 +418,7 @@ describe('kept off what is already there — #2972', () => {
         camera.x,
         camera.z,
         [],
+        groundAround(600),
       ),
     );
     const wet = footwaysInView(
@@ -388,6 +430,7 @@ describe('kept off what is already there — #2972', () => {
       camera.x,
       camera.z,
       [],
+      groundAround(600, water),
     );
     expect(dry).toBeGreaterThan(150);
     // The 100 m over the water are gone; the 100 m either side of it are not.
@@ -417,6 +460,7 @@ describe('kept off what is already there — #2972', () => {
       camera.x,
       camera.z,
       [],
+      groundAround(600),
     );
     const triangles = footwayTriangles(pieces);
     expect(triangles).toBeLessThanOrEqual(FOOTWAY_FRAME_TRIANGLES);
@@ -431,6 +475,287 @@ describe('kept off what is already there — #2972', () => {
       ...verticesOf(pieces).map((v) => Math.hypot(v.x - camera.x, v.z - camera.z)),
     );
     expect(farthest).toBeLessThan(FOOTWAY_DRAW_METRES - 40);
+  });
+});
+
+describe('on the ground the frame draws, along its whole length — #4333', () => {
+  // The owner's ride of 2026-12-13: on a descent, a path across the fields to
+  // the right rose off the ground in a straight line into the sky. Here a
+  // path runs from 12 m to 138 m out on the right of the way back, toward
+  // the leg ridden before it, 150 m off and 90 m higher. Past halfway the
+  // nearest stretch of the route is that leg, which this frame does not draw.
+  const DESCENT = doubledBackDescentRoute();
+  const DESCENT_ORIGIN = corridorOrigin(DESCENT);
+  const BACK = DOUBLED_BACK_TURN_METRES + (Math.PI * DOUBLED_BACK_LEGS_APART_METRES) / 2 + 400;
+  const across = (() => {
+    const road = drawnRoadFrame(DESCENT, DESCENT_ORIGIN, BACK);
+    if (road === undefined) throw new Error('no road');
+    const points: number[] = [];
+    for (let out = 12; out <= DOUBLED_BACK_LEGS_APART_METRES - 12; out += 2) {
+      points.push(road.x + road.normalX * out, road.z + road.normalZ * out);
+    }
+    return Float32Array.from(points);
+  })();
+  const FIELDS: WorldCorridor = {
+    routeId: 'doubled-back-descent',
+    origin: DESCENT_ORIGIN,
+    covered: () => true,
+    coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -1_000, maxZ: 2_000 }],
+    landUse: [],
+    buildings: [],
+    paths: [{ kind: 'path', kindDetail: 'path', line: across }],
+    streets: [],
+  };
+  const FIELDS_LAND = landClassMask(FIELDS);
+
+  function descentFrame(distance: number) {
+    const start = atStartLine(DESCENT);
+    return sceneFrame({
+      profile: DESCENT,
+      origin: DESCENT_ORIGIN,
+      state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+      worldCorridor: FIELDS,
+      landClass: FIELDS_LAND,
+    });
+  }
+
+  it('reproduces the fault: past halfway the path is nearest a pass 90 m higher', () => {
+    const passes = [];
+    for (let at = 0; at + 1 < across.length; at += 2) {
+      const near = nearestOnDrawnRoad(
+        DESCENT,
+        DESCENT_ORIGIN,
+        across[at] as number,
+        across[at + 1] as number,
+        DOUBLED_BACK_LEGS_APART_METRES,
+      );
+      if (near !== undefined) passes.push(near.along);
+    }
+    const earlier = passes.filter((along) => along < DOUBLED_BACK_TURN_METRES);
+    expect(earlier.length).toBeGreaterThan(passes.length / 3);
+    // 11 % of the route between the two passes beside the path.
+    expect((BACK - Math.max(...earlier)) * 0.11).toBeGreaterThan(80);
+  });
+
+  it('lies its lift over the drawn ground at every vertex, frame after frame, and climbs no wall', () => {
+    // From 190 m short of it, where it is first in reach over the coarser
+    // ground far ahead (`terrain.ts` §`CORRIDOR_DENSE_AHEAD_METRES`), to 20 m.
+    for (const distance of [BACK - 190, BACK - 100, BACK - 99, BACK - 60, BACK - 20]) {
+      const frame = descentFrame(distance);
+      const vertices = verticesOf(frame.footways);
+      // Both halves of the path once both its chunks are in reach: 63
+      // segments, four vertices each.
+      expect(vertices.length).toBe(distance < BACK - 100 ? 32 * 4 : 63 * 4);
+      const stood = standingOnGround(vertices, frame.terrain.mesh);
+      // Every vertex is over the frame's ground mesh …
+      expect(stood).toHaveLength(vertices.length);
+      stood.forEach((ground, index) => {
+        const drawn = vertices[index] as { y: number };
+        // … and lies FOOTWAY_LIFT_METRES over it, give or take the hold: 2 to 6 cm.
+        expect(drawn.y - ground.y).toBeGreaterThanOrEqual(
+          FOOTWAY_LIFT_METRES - FOOTWAY_GROUND_HOLD_METRES - 1e-3,
+        );
+        expect(drawn.y - ground.y).toBeLessThanOrEqual(
+          FOOTWAY_LIFT_METRES + FOOTWAY_GROUND_HOLD_METRES + 1e-3,
+        );
+      });
+      // And no wall: no 2 m segment of it rises as much as it runs. The
+      // fields between the legs rise toward the earlier one by 0.7 m at most.
+      for (const piece of frame.footways) {
+        const p = piece.positions;
+        for (let at = 0; at + 11 < p.length; at += 12) {
+          const rise = Math.abs((p[at + 7] as number) - (p[at + 1] as number));
+          expect(rise).toBeLessThan(2);
+        }
+      }
+    }
+  });
+
+  it('hands over the same pieces from frame to frame while the ground under them holds', () => {
+    const first = descentFrame(BACK - 100).footways;
+    const next = descentFrame(BACK - 99.5).footways;
+    expect(first.length).toBeGreaterThan(0);
+    expect(next).toHaveLength(first.length);
+    next.forEach((piece, index) => expect(piece).toBe(first[index]));
+  });
+
+  it('rewrites a piece in place once the ground under it moves past the hold, and not before', () => {
+    const corridor = corridorWith([
+      { kind: 'path', kindDetail: 'footway', line: besideRoad(560, 700, 20) },
+    ]);
+    const camera = cameraAt(600);
+    const lent = groundAround(600);
+    // Copies, the ground raised by `by` everywhere: the lent mesh is rewritten by the next build.
+    const raised = (by: number) => ({
+      ...lent,
+      vertices: lent.vertices.map((value, index) => (index % 3 === 1 ? value + by : value)),
+    });
+    const [level, within, past] = [
+      raised(0),
+      raised(FOOTWAY_GROUND_HOLD_METRES / 2),
+      raised(FOOTWAY_GROUND_HOLD_METRES * 2),
+    ];
+    const draw = (ground: typeof level) =>
+      footwaysInView(
+        corridor,
+        FARMLAND,
+        ORIGIN,
+        SEED,
+        NO_LAND_CLASS,
+        camera.x,
+        camera.z,
+        [],
+        ground,
+      );
+    const first = draw(level);
+    expect(first.length).toBeGreaterThan(0);
+    const before = first.map((piece) => Float32Array.from(piece.positions));
+    // Within the hold: the same pieces, untouched, so the belt uploads nothing.
+    const held = draw(within);
+    held.forEach((piece, index) => {
+      expect(piece).toBe(first[index]);
+      expect(piece.revision).toBe(0);
+      expect(Array.from(piece.positions)).toEqual(Array.from(before[index] as Float32Array));
+    });
+    // Past it: the same pieces — the belt must not merge and upload them anew —
+    // their heights laid on the ground as it now is, and nothing else moved.
+    const moved = draw(past);
+    expect(moved).toHaveLength(first.length);
+    moved.forEach((piece, index) => {
+      expect(piece).toBe(first[index]);
+      expect(piece.revision).toBe(1);
+      const was = before[index] as Float32Array;
+      for (let at = 0; at < piece.positions.length; at += 3) {
+        expect(piece.positions[at]).toBe(was[at]);
+        expect((piece.positions[at + 1] as number) - (was[at + 1] as number)).toBeCloseTo(
+          FOOTWAY_GROUND_HOLD_METRES * 2,
+          4,
+        );
+        expect(piece.positions[at + 2]).toBe(was[at + 2]);
+      }
+    });
+  });
+
+  it('keeps its lift over the ground along a whole ride, and builds a new piece only where the cover changes', () => {
+    // 12 paths along 500 m of the descent, ridden in 1 m steps (500 frames,
+    // coarse so the case stays quick; the drift is the same in kind): its ground
+    // curves and its rows slide with the rider, so the ground under a fixed
+    // point drifts past the hold in most frames. Each is a rewrite in place,
+    // not a new piece for the belt to merge and upload again.
+    const paths = Array.from({ length: 12 }, (_, index) => {
+      const road = drawnRoadFrame(DESCENT, DESCENT_ORIGIN, BACK - 300 + 50 * index);
+      if (road === undefined) throw new Error('no road');
+      const line: number[] = [];
+      for (let out = 12; out <= DOUBLED_BACK_LEGS_APART_METRES - 12; out += 2) {
+        line.push(road.x + road.normalX * out, road.z + road.normalZ * out);
+      }
+      return { kind: 'path' as const, kindDetail: 'path', line: Float32Array.from(line) };
+    });
+    const corridor: WorldCorridor = { ...FIELDS, paths };
+    const land = landClassMask(corridor);
+    const start = atStartLine(DESCENT);
+    const FRAMES = 500;
+    const belt = new FootwayBelt();
+    let geometry = belt.mesh.geometry;
+    let geometryReplaced = 0;
+    let held: readonly FootwayPiece[] = [];
+    let objectsChanged = 0;
+    let revisionsRaised = 0;
+    let lastRevisions = new Map<FootwayPiece, number>();
+    for (let frame = 0; frame < FRAMES; frame += 1) {
+      const scene = sceneFrame({
+        profile: DESCENT,
+        origin: DESCENT_ORIGIN,
+        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 1) } },
+        worldCorridor: corridor,
+        landClass: land,
+      });
+      const pieces = scene.footways;
+      belt.update(pieces);
+      if (belt.mesh.geometry !== geometry) {
+        geometryReplaced += 1;
+        geometry = belt.mesh.geometry;
+      }
+      if (!(pieces.length === held.length && pieces.every((piece, i) => piece === held[i]))) {
+        objectsChanged += 1;
+      }
+      const revisions = new Map(pieces.map((piece) => [piece, piece.revision]));
+      if (pieces.some((piece) => piece.revision !== (lastRevisions.get(piece) ?? piece.revision))) {
+        revisionsRaised += 1;
+      }
+      held = pieces;
+      lastRevisions = revisions;
+      if (frame % 25 === 0) {
+        // The belt's own buffer carries the heights as they are now, rewrites and all.
+        const uploaded = belt.mesh.geometry.getAttribute('position').array as Float32Array;
+        let at = 0;
+        for (const piece of pieces) {
+          expect(Array.from(uploaded.subarray(at, at + piece.positions.length))).toEqual(
+            Array.from(piece.positions),
+          );
+          at += piece.positions.length;
+        }
+        const vertices = verticesOf(pieces);
+        const stood = standingOnGround(vertices, scene.terrain.mesh);
+        expect(stood).toHaveLength(vertices.length);
+        stood.forEach((ground, index) => {
+          const drawn = (vertices[index] as { y: number }).y - ground.y;
+          expect(drawn).toBeGreaterThanOrEqual(
+            FOOTWAY_LIFT_METRES - FOOTWAY_GROUND_HOLD_METRES - 1e-3,
+          );
+          expect(drawn).toBeLessThanOrEqual(
+            FOOTWAY_LIFT_METRES + FOOTWAY_GROUND_HOLD_METRES + 1e-3,
+          );
+        });
+      }
+    }
+    // The belt replaces its geometry (a merge and a whole upload) only where the
+    // set of pieces changes: 22 of the 500 frames here. A drift past the hold
+    // built as a new piece (the hold before the rewrite in place) replaced it in
+    // 335.
+    expect(geometryReplaced).toBeLessThanOrEqual(30);
+    // A new set of pieces is a chunk entering or leaving reach.
+    expect(objectsChanged).toBeLessThan(100);
+    // And the ground does drift past the hold, so this ride would have re-merged the belt in most frames.
+    expect(revisionsRaised).toBeGreaterThan(FRAMES / 4);
+    belt.dispose();
+  });
+
+  it('draws no vertex where the frame draws no ground', () => {
+    // 600 m of path 20 m out, the camera at 600 m: the ground drawn reaches
+    // 60 m behind the rider, and the path's first 250 m are behind that.
+    const corridor = corridorWith([
+      { kind: 'path', kindDetail: 'footway', line: besideRoad(300, 900, 20) },
+    ]);
+    const start = atStartLine(FARMLAND);
+    const frame = sceneFrame({
+      profile: FARMLAND,
+      origin: ORIGIN,
+      state: { ...start, ride: { ...start.ride, distance: metres(600) } },
+      worldCorridor: corridor,
+    });
+    const vertices = verticesOf(frame.footways);
+    expect(vertices.length).toBeGreaterThan(100);
+    expect(vertices.every((v) => Number.isFinite(v.y))).toBe(true);
+    expect(standingOnGround(vertices, frame.terrain.mesh)).toHaveLength(vertices.length);
+    const alongs = vertices.map(
+      (v) => nearestOnDrawnRoad(FARMLAND, ORIGIN, v.x, v.z, 30)?.along ?? Number.NaN,
+    );
+    // Behind the drawn ground, in reach of the camera: not drawn.
+    expect(Math.min(...alongs)).toBeGreaterThan(500);
+    // And drawn there once the ground is: the chunk from 428 m to 492 m,
+    // read over no ground in that frame, is built again on the ground drawn
+    // from 450 m, not handed over as it was.
+    const back = sceneFrame({
+      profile: FARMLAND,
+      origin: ORIGIN,
+      state: { ...start, ride: { ...start.ride, distance: metres(450) } },
+      worldCorridor: corridor,
+    });
+    const behind = verticesOf(back.footways).map(
+      (v) => nearestOnDrawnRoad(FARMLAND, ORIGIN, v.x, v.z, 30)?.along ?? Number.NaN,
+    );
+    expect(behind.filter((along) => along > 430 && along < 490).length).toBeGreaterThan(100);
   });
 });
 
@@ -477,6 +802,7 @@ describe('a footway drawn once, where a village pavement already lies — #2972,
       frame.camera.x,
       frame.camera.z,
       [],
+      frame.terrain.mesh,
     ).flatMap(trianglesOf);
     expect(uncut.filter((t) => onPavement(bands, t.x, t.z)).length).toBeGreaterThan(20);
   });
@@ -513,6 +839,76 @@ describe('the belt — #2972', () => {
     belt.update(pieces);
     belt.setShown(false);
     expect(belt.mesh.visible).toBe(false);
+    belt.dispose();
+  });
+
+  it('uploads only the heights of a piece laid again on the ground (#4333), in the buffer it has', () => {
+    const own = pieces.map((piece) => ({
+      ...piece,
+      positions: Float32Array.from(piece.positions),
+    }));
+    const belt = new FootwayBelt();
+    belt.update(own);
+    const geometry = belt.mesh.geometry;
+    const position = geometry.getAttribute('position') as unknown as {
+      version: number;
+      array: Float32Array;
+      updateRanges: { start: number; count: number }[];
+    };
+    const version = position.version;
+    const target = own[1] as { positions: Float32Array; revision: number };
+    const offset = (own[0] as FootwayPiece).positions.length;
+    for (let at = 1; at < target.positions.length; at += 3) {
+      target.positions[at] = (target.positions[at] as number) + 0.5;
+    }
+    target.revision += 1;
+    // Its neighbour too, so the two go up as one run; and the last piece, a run
+    // of its own at the buffer's end.
+    const neighbour = own[2] as { positions: Float32Array; revision: number };
+    neighbour.revision += 1;
+    const last = own[own.length - 1] as { positions: Float32Array; revision: number };
+    const total = own.reduce((sum, piece) => sum + piece.positions.length, 0);
+    last.revision += 1;
+    belt.update(own);
+    // The same geometry, its position buffer flagged for upload, and only that piece's heights moved.
+    expect(belt.mesh.geometry).toBe(geometry);
+    expect(position.version).toBeGreaterThan(version);
+    const buffer = position.array;
+    expect(Array.from(buffer.subarray(offset, offset + target.positions.length))).toEqual(
+      Array.from(target.positions),
+    );
+    expect(Array.from(buffer.subarray(0, offset))).toEqual(Array.from(own[0]?.positions ?? []));
+    // Only those pieces' runs of the buffer go up, not the whole buffer.
+    expect(position.updateRanges).toEqual([
+      { start: offset, count: target.positions.length + neighbour.positions.length },
+      { start: total - last.positions.length, count: last.positions.length },
+    ]);
+    // Unchanged revisions upload nothing.
+    const after = position.version;
+    belt.update(own);
+    expect(position.version).toBe(after);
+    // Never uploaded (a culled belt), one piece rewritten a frame: its ranges do
+    // not pile up past one a piece, and still cover every piece rewritten since.
+    const starts = own.map((_, index) =>
+      own.slice(0, index).reduce((sum, piece) => sum + piece.positions.length, 0),
+    );
+    const rewritten = new Set<number>([1, 2, own.length - 1]);
+    for (let frame = 0; frame < 50; frame += 1) {
+      const index = 1 + (frame % (own.length - 1));
+      (own[index] as { revision: number }).revision += 1;
+      rewritten.add(index);
+      belt.update(own);
+      expect(position.updateRanges.length).toBeLessThanOrEqual(own.length);
+      const covered = new Uint8Array(total);
+      for (const range of position.updateRanges) {
+        covered.fill(1, range.start, range.start + range.count);
+      }
+      for (const piece of rewritten) {
+        const from = starts[piece] as number;
+        const length = (own[piece] as FootwayPiece).positions.length;
+        expect(covered.subarray(from, from + length).indexOf(0)).toBe(-1);
+      }
+    }
     belt.dispose();
   });
 });

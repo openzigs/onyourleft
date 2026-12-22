@@ -13,7 +13,9 @@
 import {
   expandWorkout,
   seconds,
+  tailorWorkout,
   thresholdShare,
+  TWENTY_MINUTE_TEST,
   unixSeconds,
   watts,
   type WorkoutBlock,
@@ -192,5 +194,41 @@ describe('the next block on a workout ridden from a starting point — #3682', (
       '',
       'In 10 seconds: harder — 5 minutes at 95 percent of your starting point.',
     ]);
+  });
+});
+
+describe('what the trainer will do at a change of mode — #3686', () => {
+  // ⚠️ The announcer reads `workout.ergSwitch` itself; `lookahead.test.ts` hands
+  // `upcomingBlock` the answer, so only a mounted panel proves it is passed on.
+  const twenty = expandWorkout(tailorWorkout(TWENTY_MINUTE_TEST.template, {}));
+  const flatTrainer: TrainerSnapshot = { ...trainer, canSimulate: true };
+  const twentyAt = (ergSwitch: 'on' | 'off') =>
+    ({
+      ...at(1250),
+      timeline: twenty,
+      totalSeconds: 3960,
+      ergSwitch,
+    }) satisfies RideWorkoutSnapshot;
+  const flatPanel = (workout: RideWorkoutSnapshot) => (
+    <WorkoutPanel
+      trainer={flatTrainer}
+      workout={workout}
+      port={workoutStub(ATHLETE, [record])}
+      thresholdPower={watts(250)}
+      onStart={() => undefined}
+      onEnd={() => undefined}
+      announcements={storageWith(true)}
+    />
+  );
+
+  it('says the trainer will stop holding a target with ERG on, and not with ERG off', async () => {
+    mounted = await mount(flatPanel(twentyAt('on')));
+    await settle();
+    expect(region()).toContain('the trainer will stop holding a target');
+    mounted.unmount();
+    mounted = await mount(flatPanel(twentyAt('off')));
+    await settle();
+    expect(region()).not.toContain('the trainer will stop holding a target');
+    expect(region()).toContain('easing off');
   });
 });

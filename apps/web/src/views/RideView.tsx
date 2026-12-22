@@ -44,6 +44,28 @@
  * `confirmStop` unless the question was opened and `confirmDiscard` unless the
  * discard was asked, so the guarantee does not rest on this component
  * rendering the buttons in the right order.
+ *
+ * ## While a workout runs, only the workout — Owner decision D4 (#3837)
+ *
+ * With a workout loaded and not finished, *Lap*, *Zoom* and the Sensors
+ * group are not drawn, and `TrainerPanel` draws no ERG form (it has not since
+ * #605: the workout owns the target). Each comes back when the workout ends,
+ * or the rider chooses *Keep riding without the workout* (#3833). *Pause* and
+ * *Stop* are never among them: they are how a rider takes the load off.
+ * A safety notice ({@link WORKOUT_CONTROL_TEXT}) stands for as long as the
+ * workout runs with the trainer in its control ({@link workoutInControl}),
+ * said once by the ride's one region as it takes the trainer. The rides
+ * still on this device (#212) are one line, and offered only while no ride
+ * is in progress.
+ *
+ * ## A workout ends in one press — Owner decision D1 (#3833)
+ *
+ * With a workout loaded, `WorkoutPanel`'s *End workout and save* (and a
+ * threshold test's *Finish and save ride*) ends the workout, releases the
+ * trainer and saves the ride in one press (`RideController.finishAndSave`):
+ * a save loses nothing, so it does not ask. *Discard* is still the one end
+ * that asks twice. A test's cool-down is one screen: *Stop* is not shown there
+ * and *Resume* steps down, so *Finish and save ride* is its one primary.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
@@ -64,7 +86,7 @@ import { MetricGrid } from '../ride/MetricGrid';
 import { isReadable } from '../ride/metrics';
 import { readRideReadings, shownReadings, writeRideReadings } from '../ride/reading-choice';
 import { TrainerPanel } from '../ride/TrainerPanel';
-import { WorkoutPanel } from '../ride/WorkoutPanel';
+import { readyToRide, WorkoutPanel } from '../ride/WorkoutPanel';
 import type { WorkoutPort } from '../workouts/store-port';
 import type { AnalysisPort } from '../analysis/store-port';
 import { useOwnThresholds } from '../analysis/own-thresholds';
@@ -83,6 +105,7 @@ import {
   KEEP_SCREEN_ON_LABEL,
   rideInProgress,
   RIDE_MAY_STOP_WITH_SCREEN_OFF,
+  type OpenThresholdOffer,
   type RideController,
   type RideSnapshot,
 } from '../ride/controller';
@@ -92,7 +115,7 @@ import { useRideBack } from '../shell/ride-back';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { RideResultCard } from '../ride/RideResultCard';
 import { ThresholdOffer } from '../ride/ThresholdOffer';
-import { rideResultOf } from '../ride/ride-result';
+import { rideResultOf, type SavedRide } from '../ride/ride-result';
 import { useRideScreenLock, useRideSnapshot } from '../ride/useRideController';
 import type { ScreenLockSource } from '../game/hud/wake-lock';
 import { SideCameraOnRide } from '../ride/SideCameraOnRide';
@@ -102,6 +125,11 @@ import { useUnits } from '../units/context';
 import { formatDistance, measurementText } from '../units/format';
 import type { SidePairingPort } from '../camera/side-pairing-port';
 import { RIDE_CHOICES, RideChoiceCard } from '../home/ride-choices';
+import {
+  WORKOUT_CONTROL_LABEL,
+  WORKOUT_CONTROL_TEXT,
+  workoutInControl,
+} from '../workout/workout-control-text';
 import { hrefFor, routeById } from '../shell/routes';
 
 export interface RideViewProps {
@@ -207,6 +235,12 @@ const riddenForWorkout = new WeakMap<RideController, string>();
 
 /** #1433: the Ride screen's zoom. ⚠️ Draft wording for the owner. */
 export const RIDE_ZOOM_LABEL = 'Zoom';
+
+/**
+ * D4, #3836: the disclosure *Start recording* is under while a workout is
+ * loaded. ⚠️ Draft wording for the owner.
+ */
+export const MORE_OPTIONS = 'More options';
 
 function LiveRide({
   controller,
@@ -354,6 +388,14 @@ function LiveRide({
   /** The saved ride whose card is up, for its own offer's answer. */
   const cardRide = snapshot.savedRide;
   const sideCamera = useSideCamera(sidePairing);
+  // D4, #3837: a workout loaded and not finished — the screen is the
+  // workout's, so Lap, Zoom, Sensors and manual ERG are put away, and the
+  // safety notice stands. The same test the graph below is drawn on.
+  const workoutRuns = snapshot.workout !== undefined && snapshot.workout.status !== 'finished';
+  // The owner's ruling of 2026-12-15: the notice only while the workout HAS
+  // the trainer — hidden while control is lost or the link is being got back
+  // (#2669), so it never claims a control the workout does not have.
+  const noticeStands = workoutInControl(snapshot.trainer, snapshot.workout);
   // #655: which of two voices answers a held *Set* — the ERG form's, or the
   // ride's one region. ⚠️ Read ONCE, here, and the same object handed to
   // both (#740): until then `RideAnnouncer` read it again for itself, and the
@@ -382,8 +424,9 @@ function LiveRide({
   // stopped ride, whose screen is its result rather than live numbers. Kept
   // on the device for the next ride, like the choice it zooms; a device that
   // will not keep it still zooms this screen.
+  // D4, #3837: not while a workout runs.
   const zoom =
-    snapshot.sensors.length === 0 ? undefined : (
+    snapshot.sensors.length === 0 || workoutRuns ? undefined : (
       <Button
         variant="toggle"
         pressed={readings.zoomed}
@@ -398,6 +441,13 @@ function LiveRide({
         {RIDE_ZOOM_LABEL}
       </Button>
     );
+
+  // D4, #3836: a workout loaded on the idle screen — its card's *Start* is the
+  // screen's one primary, and *Start recording* goes under *More options*.
+  // The one answer `WorkoutPanel` draws the card from (`readyToRide`).
+  const workoutReady =
+    snapshot.phase === 'idle' &&
+    readyToRide(snapshot.trainer, snapshot.workout, offered, thresholdPower) !== undefined;
 
   // ⚠️ On mount, because #212's whole point is that a rider who lost a tab is
   // *told* — the recording was always on the device and nothing looked for it.
@@ -435,6 +485,21 @@ function LiveRide({
             // (`RideAnnouncer.tsx`). Gone the moment a later ask succeeds.
             <StatusMessage tone="warning" label={KEEP_SCREEN_ON_LABEL} kept>
               {RIDE_MAY_STOP_WITH_SCREEN_OFF}
+            </StatusMessage>
+          ) : null}
+          {noticeStands ? (
+            // D4, #3837: the safety notice, for as long as the workout runs —
+            // its cool-down and a test's effort included. BESIDE the heading,
+            // as #647's is, and one line there: under Pause / Stop it put the
+            // running workout's graph 57 px under the fold on the landscape
+            // tablet in the shell (`rideview.browser.spec.ts` §"#1307"). It
+            // comes and goes with the workout, as Pause and Stop's own row
+            // does when a workout is started from the idle screen. Kept: a
+            // safety sentence is never tucked (#666). Not `live`: the ride's
+            // one region says it, once, as the workout starts
+            // (`RideAnnouncer.tsx`, `workout-control`).
+            <StatusMessage tone="info" label={WORKOUT_CONTROL_LABEL} kept>
+              <span data-oyl-workout-control="">{WORKOUT_CONTROL_TEXT}</span>
             </StatusMessage>
           ) : null}
         </div>
@@ -485,14 +550,18 @@ function LiveRide({
               />
             )
           }
-          // D3, #3835: a test with no estimate brings the screen's one primary.
-          offerLeads={cardRide?.thresholdTest?.estimate.kind === 'refused'}
+          // D3, #3835: a test with no estimate brings the screen's one primary;
+          // D2, #3834: so does an estimate, until it is answered.
+          offerLeads={offerLeads(cardRide, snapshot.thresholdOffer, analysis)}
           controller={controller}
           snapshot={snapshot}
           zoom={zoom}
           touchLockHelp={touchLocked ? touchLockHelp : undefined}
+          workoutReady={workoutReady}
+          workoutRuns={workoutRuns}
         />
         <SideCameraOnRide state={sideCamera.state} onStop={sideCamera.stop} />
+
         {touchLocked ? (
           // #1432: AFTER every ride control, for #692's rule — nothing whose
           // height changes during a ride sits above one. Not `live`: the
@@ -555,6 +624,8 @@ function LiveRide({
               setOfferAnsweredHere(offerBeside.activityId);
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
+            // D2, #3834: beside a new ride *Stop* is the primary, so Set is not.
+            primary={false}
             onNotNow={() => {
               // #3626's re-review, WCAG 2.2 SC 2.4.3: the section goes with
               // focus in it, so focus moves first to the next heading in
@@ -566,7 +637,11 @@ function LiveRide({
             }}
           />
         )}
-        <RecoveryOffer controller={controller} snapshot={snapshot} headingRef={recoveryHeading} />
+        {rideInProgress(snapshot.phase) ? null : (
+          // D4, #3837: never mid-ride. A ride left on this device is offered
+          // before a ride and after one, never over the one being ridden.
+          <RecoveryOffer controller={controller} snapshot={snapshot} headingRef={recoveryHeading} />
+        )}
       </div>
 
       <div className="oyl-ride__group oyl-ride__group--trainer">
@@ -640,6 +715,8 @@ function LiveRide({
             controller.setWorkoutErg(on);
           }}
           rideInProgress={rideInProgress(snapshot.phase)}
+          // D4, #3836: the idle screen draws a loaded workout as its card.
+          idle={snapshot.phase === 'idle'}
           onStart={async (record, choices) => {
             // #3682: a threshold test the address offers with a starting point
             // is ridden against it — the one number the rider was shown and
@@ -679,9 +756,24 @@ function LiveRide({
                 : choices,
             );
           }}
+          // D1, #3833: *Keep riding without the workout*, under More.
           onEnd={() => {
             controller.endWorkout();
           }}
+          // D1, #3833: the one end action — *End workout and save*, and a
+          // test's *Finish and save ride*. A save that fails says so on the
+          // stopped screen (`saveState`), as *Save ride*'s does.
+          onEndAndSave={() => {
+            controller.finishAndSave().catch(() => undefined);
+          }}
+          // D1: *Discard ride* on a test's cool-down screen opens the ride's
+          // own discard question, whose second press is the one that deletes.
+          onDiscard={() => {
+            controller.armStop();
+            controller.armDiscard();
+          }}
+          endAsked={snapshot.stopArmed}
+          touchLocked={touchLocked}
           // #3677: *Stop the test* in a threshold test's effort.
           onFinishTestEffort={() => {
             controller.finishTestEffort();
@@ -722,10 +814,13 @@ function LiveRide({
         </div>
       ) : null}
 
-      <div className="oyl-ride__group oyl-ride__group--sensors">
-        <h2>Sensors</h2>
-        <ConnectedSensors snapshot={snapshot} />
-      </div>
+      {workoutRuns ? null : (
+        // D4, #3837: put away while a workout runs; back when it ends.
+        <div className="oyl-ride__group oyl-ride__group--sensors">
+          <h2>Sensors</h2>
+          <ConnectedSensors snapshot={snapshot} />
+        </div>
+      )}
 
       {snapshot.sensors.length === 0 && snapshot.phase === 'idle' ? <OtherRides /> : null}
     </div>
@@ -862,13 +957,10 @@ function RecoveryOffer({
   const unreadable = snapshot.unreadableRecordings.length;
   return (
     <section>
+      {/* D4, #3837: the notice is one line, its heading; each ride says what it is. */}
       <h3 id={headingId} ref={headingRef} tabIndex={-1}>
         Rides still on this device
       </h3>
-      <p>
-        A ride is written to this device as it happens, so a closed tab does not lose it. These are
-        the ones that were never added to your activities.
-      </p>
       <ul>
         {snapshot.recoverable.map((ride, index) => (
           <li key={ride.id}>
@@ -936,10 +1028,28 @@ function RecoveryOffer({
   );
 }
 
+/**
+ * Whether the result card's threshold offer holds the screen's one primary,
+ * so the card's *Done* steps down (#668): a test with no estimate, whose way
+ * on leads (D3, #3835), and an estimate not yet answered, whose *Set my
+ * threshold to N W* leads (D2, #3834). Once it is answered, or where this
+ * browser has no store to write it to, *Set* is not drawn and *Done* leads.
+ */
+function offerLeads(
+  card: SavedRide | undefined,
+  offer: OpenThresholdOffer | undefined,
+  analysis: AnalysisPort | undefined,
+): boolean {
+  const test = card?.thresholdTest;
+  if (card === undefined || test === undefined) return false;
+  if (test.estimate.kind === 'refused') return true;
+  return analysis !== undefined && offer?.activityId === card.activityId && !offer.answered;
+}
+
 /** #1432: what the ride screen says while its touch lock is on. ⚠️ Draft wording for the owner. */
 export const TOUCH_LOCK_ON_LABEL = 'Locked';
 export const TOUCH_LOCK_ON_TEXT =
-  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG and End workout still work.';
+  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG still works, and End workout and save releases the trainer without saving the ride until you unlock.';
 
 function RideControls({
   controller,
@@ -948,9 +1058,19 @@ function RideControls({
   touchLockHelp,
   thresholdOffer,
   offerLeads = false,
+  workoutReady = false,
+  workoutRuns = false,
 }: {
   readonly controller: RideController;
   readonly snapshot: RideSnapshot;
+  /**
+   * D4, #3836: a workout is loaded and ready to ride, so its card's *Start*
+   * is the screen's one primary and *Start recording* is under
+   * {@link MORE_OPTIONS}.
+   */
+  readonly workoutReady?: boolean | undefined;
+  /** D4, #3837: a workout runs, so *Lap* is put away. Pause and Stop are not. */
+  readonly workoutRuns?: boolean | undefined;
   /**
    * #2307: a threshold test's estimate and its two answers, drawn under the
    * result card, which it belongs to and goes with.
@@ -1026,6 +1146,11 @@ function RideControls({
   };
   // #2349: Android's back, on this screen while a ride is on, is the
   // question's own key — it opens it, and is Keep riding once it is open.
+  // D1, #3833: a threshold test's cool-down is one screen whose one primary
+  // is the workout panel's *Finish and save ride*, with *Discard ride* beside
+  // it. *Stop* would be a third way to end it, so it is not shown, and a
+  // paused rider's *Resume* steps down. Android's back still asks (below).
+  const coolDownScreen = snapshot.workout?.test?.stage === 'cool-down';
   useRideBack(rideInProgress(snapshot.phase), () => {
     if (snapshot.stopArmed) {
       keepRiding();
@@ -1036,18 +1161,27 @@ function RideControls({
   });
 
   if (snapshot.phase === 'idle') {
+    const startRecordingButton = (
+      <Button
+        ref={startRecording}
+        // D4, #3836: under *More options* it is not the screen's primary.
+        variant={workoutReady ? 'secondary' : 'primary'}
+        size="ride"
+        onClick={() => {
+          void controller.start();
+        }}
+      >
+        Start recording
+      </Button>
+    );
     return (
       <>
         <div className="oyl-ride__action-row">
-          <Button
-            ref={startRecording}
-            size="ride"
-            onClick={() => {
-              void controller.start();
-            }}
-          >
-            Start recording
-          </Button>
+          {workoutReady ? (
+            <StartRecordingUnderMore>{startRecordingButton}</StartRecordingUnderMore>
+          ) : (
+            startRecordingButton
+          )}
           {zoom}
         </div>
         {/* #1012: with nothing paired, the "No sensors" sentence that stood
@@ -1155,7 +1289,7 @@ function RideControls({
           `browser/rideview.browser.spec.ts` §"#1430" measures that the two
           are never neighbours at any width this screen is laid out at.
         */}
-          {snapshot.manualLap.available && !snapshot.stopArmed ? (
+          {snapshot.manualLap.available && !snapshot.stopArmed && !workoutRuns ? (
             <Button
               variant="secondary"
               size="ride"
@@ -1182,7 +1316,7 @@ function RideControls({
             // paused rider's Resume steps down beside it rather than being a
             // second heaviest control.
             <Button
-              variant={snapshot.stopArmed ? 'secondary' : 'primary'}
+              variant={snapshot.stopArmed || coolDownScreen ? 'secondary' : 'primary'}
               size="ride"
               onClick={() => {
                 void controller.resume();
@@ -1191,7 +1325,7 @@ function RideControls({
               Resume
             </Button>
           )}
-          {snapshot.stopArmed ? null : (
+          {snapshot.stopArmed || coolDownScreen ? null : (
             <Button
               variant="secondary"
               size="ride"
@@ -1252,6 +1386,37 @@ function RideControls({
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * *More options*, with *Start recording* under it — Owner decision D4
+ * (#3836): while a workout is loaded, a ride with no workout is the less
+ * likely press, so it is one press further away and the workout's *Start* is
+ * the screen's one primary.
+ *
+ * ⚠️ **A plain `<details>`, not `design/AdvancedOptions.tsx`**, though #3836
+ * names that one. AdvancedOptions keeps its children mounted while closed and
+ * remembers on the device that it was left open: closed, *Start recording*
+ * would still be in the document, and `rideview.browser.spec.ts` counts every
+ * control in the Live group as a ride control that must be on screen; and a
+ * rider who opened it once would find *Start recording* drawn beside *Start*
+ * on every workout after. So it is rendered only while open, and starts
+ * closed each time, as `WorkoutPanel.tsx` §`KeepRidingWithout` is.
+ */
+function StartRecordingUnderMore({ children }: { readonly children: JSX.Element }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="oyl-details"
+      data-oyl-ride-more-options=""
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>{MORE_OPTIONS}</summary>
+      {open ? children : null}
+    </details>
   );
 }
 

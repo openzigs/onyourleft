@@ -252,6 +252,9 @@ describe('the OpenStreetMap credit on the ride screen — #1552', () => {
   });
 
   it('is absent when the corridor arrives only after the ride started — ADR 0054 D-2.4', async () => {
+    // #4367: a realistic ride waits on its loading screen for the read to
+    // answer, so a corridor can arrive after the start only in the stylised world.
+    writeRealisticWorldChoice(localStorage, false);
     let finish: ((state: CorridorState) => void) | undefined;
     await startRide((_route, _signal, progress) => {
       progress({ kind: 'reading', done: 1, of: 40 });

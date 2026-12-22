@@ -107,6 +107,7 @@ import {
   fieldGround,
   NO_LAND_CLASS,
   nothingGrowsAt,
+  ringMeetsWater,
   type Countryside,
   type LandClass,
   type LandClassMask,
@@ -135,7 +136,14 @@ import { leastSquaredNearRoad, nearestOnDrawnRoad, squaredToSegment } from './ro
 import { buildingSettingOf } from './stylised-shapes';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { UrbanClassMap } from './urban-class';
-import { inWater, waterways } from './waterways';
+import {
+  inWater,
+  onOpenWater,
+  OPEN_WATER_STEP_METRES,
+  openWaterNear,
+  waterways,
+  type Waterways,
+} from './waterways';
 import { treeLineMetres } from './world';
 
 /**
@@ -1380,6 +1388,9 @@ export function lotSpacing(profile: RouteProfile): SceneryGrid & { readonly plot
  *    ({@link MappedFootprintIndex}).
  * 3. **Never on wood, water or park** (P-9, the owner's rule): rule 1's
  *    corners already exclude them, since those classes are not `built-up`.
+ *    #3595: and no mapped water anywhere under the footprint, between its
+ *    corners too ({@link lotStands}), nor the open water the scene draws over
+ *    the map's land beside a bridge ({@link lotOnOpenWater}).
  *    #2660: **nor on railway land**, which is `built-up` — rule 2's
  *    {@link MappedTown.overlaps} meets it as it meets a footprint.
  * 4. {@link PLOT_BUILT_SHARE} of candidates are built, by a hash of the plot.
@@ -1428,6 +1439,8 @@ export function lotsAt(
   const lotTurn = Math.floor(
     uniformFrom(slotHash(seed, 0, LOT_KEY + 3), STREAM_TURN_VARIANT) * SCATTER_VARIANT_SLOTS,
   );
+  // #3595: the water the scene draws, which the map's land can be under.
+  const ways = waterways(profile, seed, mask);
   const first = Math.floor((fromMetres + shift) / span) - 1;
   // Never more plots than the route has. @see settlementsAt's bound.
   const last = Math.min(Math.floor((toMetres + shift) / span), first + plots + 1);
@@ -1456,6 +1469,10 @@ export function lotsAt(
       if (
         !lotStands(mask, mapped, placeLot(lotScratch, x, z, STRUCTURE_FOOTPRINTS[kind], rotation))
       ) {
+        continue;
+      }
+      // #3595: and no part of it on the water the scene draws.
+      if (lotOnOpenWater(ways, profile, along, SETBACK_METRES * side, STRUCTURE_FOOTPRINTS[kind])) {
         continue;
       }
       // #1566: no lot's shape is the next lot's on its side or the lot's across
@@ -1499,7 +1516,8 @@ export function lotsAt(
           ((variant % BUILDING_VARIANTS) + BUILDING_VARIANTS) % BUILDING_VARIANTS ===
             LOT_PORCH_VARIANT &&
           footprintClearance(profile, origin, item, LOT_PORCH_FOOTPRINT) >= ROAD_CLEARANCE_METRES &&
-          lotStands(mask, mapped, placeLot(lotScratch, x, z, LOT_PORCH_FOOTPRINT, rotation));
+          lotStands(mask, mapped, placeLot(lotScratch, x, z, LOT_PORCH_FOOTPRINT, rotation)) &&
+          !lotOnOpenWater(ways, profile, along, SETBACK_METRES * side, LOT_PORCH_FOOTPRINT);
         // #3287: the setting the stylised world draws a house by.
         const lotSetting =
           kind === 'building' && urban !== undefined
@@ -1574,10 +1592,15 @@ function lotGroundRange(
   return highest - lowest;
 }
 
+/** The outline of the lot {@link lotStands} is deciding, four corners, reused. */
+const lotOutline = new Float64Array(8);
+
 /**
  * {@link lotsAt}'s rules 1 to 3 for one lot ({@link LOT_FLOATS}): built-up
- * land at its centre and at its footprint's four corners, and no mapped
- * footprint within {@link BUILDING_CLEARANCE_METRES} of it. Allocation-free.
+ * land at its centre and at its footprint's four corners, no mapped water
+ * anywhere under its footprint (#3595, `land-class.ts` §`ringMeetsWater`),
+ * and no mapped footprint within {@link BUILDING_CLEARANCE_METRES} of it.
+ * Allocation-free.
  */
 export function lotStands(
   mask: LandClassMask,
@@ -1596,13 +1619,79 @@ export function lotStands(
     const corner = point - 1;
     const across = point === 0 ? 0 : (corner & 1) === 0 ? -(lot[4] as number) : (lot[4] as number);
     const ahead = point === 0 ? 0 : (corner & 2) === 0 ? (lot[5] as number) : (lot[6] as number);
-    if (
-      mask.classAt(x + across * cos + ahead * sin, z - across * sin + ahead * cos) !== 'built-up'
-    ) {
-      return false;
+    const cornerX = x + across * cos + ahead * sin;
+    const cornerZ = z - across * sin + ahead * cos;
+    if (mask.classAt(cornerX, cornerZ) !== 'built-up') return false;
+    // Corners 0, 1, 3, 2 in turn round the outline: back left, back right, front right, front left.
+    if (point > 0) {
+      const slot = corner === 2 ? 3 : corner === 3 ? 2 : corner;
+      lotOutline[slot * 2] = cornerX;
+      lotOutline[slot * 2 + 1] = cornerZ;
     }
   }
+  // #3595: the corners are built-up, and a strip of water between them is still water.
+  if (ringMeetsWater(mask, lotOutline)) return false;
   return !mapped.overlaps(lot);
+}
+
+/**
+ * Whether any point of a lot's outline is on the open water the scene draws
+ * (`waterways.ts` §`onOpenWater`) — #3595. The map's land can be under drawn
+ * water: a mapped stream's surface is drawn `waterways.ts`
+ * §`STREAM_SURFACE_HALF_WIDTH_METRES` either side of where it crosses the
+ * road whatever the land beside it, and a lot there stood in the stream's
+ * bed, half under the water beside the bridge. The outline is read every
+ * `waterways.ts` §`OPEN_WATER_STEP_METRES`, in the road's frame
+ * {@link lotGroundRange} reads the ground in, wherever water is near enough
+ * to meet it (§`openWaterNear`). Water that meets a lot's inside meets its
+ * outline: everything the scene draws as water is longer than a lot is wide.
+ */
+function lotOnOpenWater(
+  ways: Waterways,
+  profile: RouteProfile,
+  along: number,
+  signedLateral: number,
+  footprint: { readonly x: number; readonly back: number; readonly front: number },
+): boolean {
+  if (!openWaterNear(ways, profile, distanceOnRoute(profile, along), footprint.x)) return false;
+  const width = 2 * footprint.x;
+  const depth = footprint.front - footprint.back;
+  const acrossSteps = Math.max(1, Math.ceil(width / OPEN_WATER_STEP_METRES));
+  const aheadSteps = Math.max(1, Math.ceil(Math.abs(depth) / OPEN_WATER_STEP_METRES));
+  // The back and front edges, along the road.
+  for (let step = 0; step <= acrossSteps; step += 1) {
+    const across = -footprint.x + (width * step) / acrossSteps;
+    if (
+      lotPointWet(ways, profile, along, signedLateral, across, footprint.back) ||
+      lotPointWet(ways, profile, along, signedLateral, across, footprint.front)
+    ) {
+      return true;
+    }
+  }
+  // The two sides, across the road.
+  for (let step = 1; step < aheadSteps; step += 1) {
+    const ahead = footprint.back + (depth * step) / aheadSteps;
+    if (
+      lotPointWet(ways, profile, along, signedLateral, -footprint.x, ahead) ||
+      lotPointWet(ways, profile, along, signedLateral, footprint.x, ahead)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** One point of {@link lotOnOpenWater}'s outline: `across` along the road, `ahead` toward it. */
+function lotPointWet(
+  ways: Waterways,
+  profile: RouteProfile,
+  along: number,
+  signedLateral: number,
+  across: number,
+  ahead: number,
+): boolean {
+  const lateral = Math.sign(signedLateral) * (Math.abs(signedLateral) - ahead);
+  return onOpenWater(ways, profile, distanceOnRoute(profile, along + across), lateral);
 }
 
 /** The side of one cell of {@link footprintIndexOf}'s grid, in metres: **32**. */

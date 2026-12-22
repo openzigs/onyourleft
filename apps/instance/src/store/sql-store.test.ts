@@ -160,6 +160,8 @@ describe('SqlStore (#769)', () => {
       countdownMs: 2_000,
       rejoinWindowMs: null,
       drafting: true,
+      // #4591: a room's draft strength reads back as it was written.
+      draftStrengthPercent: 35,
       raceStartedAt: null,
     };
     await opened.write((store) => store.putRoomCourse(course));

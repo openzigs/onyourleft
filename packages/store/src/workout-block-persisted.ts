@@ -27,6 +27,7 @@ import {
   validateWorkout,
   type Seconds,
   type UnixSeconds,
+  type Watts,
   type WorkoutBlock,
 } from '@onyourleft/domain';
 
@@ -153,6 +154,19 @@ function workoutBlockFactOf(value: unknown): WorkoutBlockFact | undefined {
     movingTime: movingTime as Seconds,
     ...(figures as Pick<WorkoutBlockFact & { outcome: 'ridden' }, (typeof FIGURES)[number]>),
   };
+}
+
+/**
+ * The threshold a ride's workout was ridden against, as it is kept — #3670:
+ * a finite, positive whole number of watts, or `undefined` for anything else
+ * (`-5`, `NaN`, `"250"`, `250.5`). Never a throw, and never a reason to drop
+ * the ride or its blocks. Used on the way in and on the way out, for a
+ * saved ride's facts and a recording's header alike.
+ */
+export function workoutThresholdOf(value: unknown): Watts | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? (value as Watts)
+    : undefined;
 }
 
 /**

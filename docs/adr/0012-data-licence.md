@@ -332,3 +332,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   *"§4.6 is not the plan"* no longer describes the project: ADR 0065 offers it under ODbL 1.0 and
   decides §4.6 a, the files themselves, as D-4's last paragraph asks a successor to. This ADR's
   decisions for segments are unchanged.
+- **2026-12-13** — **A fourth Publicly Used OSM-derived database is decided: the built-in preset
+  route files on famous US roads, under [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**
+  ([#4334](https://github.com/openzigs/onyourleft/issues/4334), accepted that day). For that one
+  database D-4's *"§4.6 is not the plan"* no longer describes the project: ADR 0112 offers it under
+  ODbL 1.0 and decides §4.6 a, the files themselves, as D-4's last paragraph asks a successor to.
+  This ADR's decisions for segments are unchanged.

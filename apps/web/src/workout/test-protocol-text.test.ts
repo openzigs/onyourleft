@@ -48,21 +48,18 @@ describe('what a threshold test asks of the rider, in one sentence — #3681', (
     );
   });
 
-  it('says the 20-minute test’s rule, and nothing yet about what the trainer holds (#3686)', () => {
+  it('says the 20-minute test’s rule, and that the trainer holds no target — #3686', () => {
     const before =
       '20-minute test: after the warm-up, ride 20 minutes as hard as you can hold for all of ' +
-      'them. You set the pace.';
+      'them. You set the pace: the trainer holds no target.';
     expect(protocolSentence('twenty-minute', 'before', watts(250))).toBe(before);
     expect(protocolSentence('twenty-minute', 'warm-up', watts(250))).toBe(before);
     expect(protocolSentence('twenty-minute', 'effort', watts(250))).toBe(
-      '20 minutes, your pace: as hard as you can hold to the end.',
+      '20 minutes, your pace: as hard as you can hold to the end. The trainer holds no target.',
     );
     expect(protocolSentence('twenty-minute', 'cool-down', watts(250))).toBe(
       'The 20 minutes are over. Spin easy.',
     );
-    for (const stage of STAGES) {
-      expect(protocolSentence('twenty-minute', stage, watts(250))).not.toMatch(/trainer/i);
-    }
   });
 
   it('names no load-metric mark, no three-letter name and no banned word', () => {

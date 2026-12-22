@@ -416,3 +416,21 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   picker (D-8.1). Every decision here still holds for the circuits, D-2.3 included: a circuit ships
   no corridor, and is offered only in the lap race's course picker. This entry is a pointer; the
   supersession is ADR 0065's.
+- **2026-12-13** — **D-1, D-6.2, D-7.2, D-8.1 and the place-name half of D-9.2 are superseded in
+  part by [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**, accepted that day on the owner's rulings quoted in the epic
+  [#4334](https://github.com/openzigs/onyourleft/issues/4334), for the built-in preset routes on
+  famous US roads only. The presets are a third committed dataset derived from OpenStreetMap
+  (D-1); `ODbL-1.0` is admitted at a third directory (D-6.2); USGS 3DEP is their height source
+  too (D-7.2); a preset is offered for a free ride, a workout and any solo ride on a route, not
+  only the lap race's picker (D-8.1); and a preset carries its real name, and its name and places
+  may appear in public text (D-9.2). Every decision here still holds for the circuits, D-9.2's
+  ban on place names included, and D-9.2's ban on coordinates in public text holds for presets
+  too. This entry is a pointer; the supersession is ADR 0112's.
+- **2026-12-20** — **D-8.1's sentence that a built-in circuit *"is never a room's course (ADR 0060
+  D-11.3), never in a room's course list"*, and the test it asks for, are superseded by
+  [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* A built-in circuit may be a room's course. The
+  room names it by its `circuit:` id; no instance is sent or holds its file, its points or its
+  name, so **D-8.2 is kept**, and the credit of D-5.1 and D-5.3 is shown in the room's route list
+  and on the ride. The title's and D-8's *"for solo bot races only"* now describe the solo
+  chooser alone, which is unchanged. This entry is a pointer; the supersession is ADR 0115's.

@@ -286,6 +286,31 @@ export function poisTileOf(count: number): Uint8Array {
   ]);
 }
 
+/**
+ * #4365: `count` traffic signals in the tile, then one bakery inside a
+ * building. A decoder that stopped the whole layer at the signals' bound would
+ * never reach the bakery, and the footprint would have no class.
+ */
+export function signalsTileOf(count: number): Uint8Array {
+  const features: FeatureSpec[] = [];
+  for (let k = 0; k < count; k++) {
+    features.push({
+      type: 1,
+      tags: { kind: 'traffic_signals' },
+      geometry: points([[300 + (k % 3000), 300 + Math.floor(k / 3000) * 8]]),
+    });
+  }
+  features.push({ type: 1, tags: { kind: 'bakery' }, geometry: points([[120, 120]]) });
+  return encodeTile([
+    EARTH,
+    {
+      name: 'buildings',
+      features: [{ type: 3, tags: { kind: 'building' }, geometry: square }],
+    },
+    { name: 'pois', features },
+  ]);
+}
+
 export const HOSTILE_FIXTURES: readonly HostileFixture[] = [
   {
     name: 'a truncated varint at the top level',

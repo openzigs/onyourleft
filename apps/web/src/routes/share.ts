@@ -94,18 +94,28 @@ export const PUBLIC_ROUTE_ZONE_NOTE =
   'A privacy zone hides the roads inside it, but a route that begins inside one cannot be ' +
   'shared at all — it would no longer be the route.';
 
-/** What a shared copy of this route would contain, and whether it is still one. */
-export function routeShare(route: RouteRecord, zones: readonly PrivacyZoneRecord[]): RouteShare {
+/**
+ * What a shared copy of this route would contain, and whether it is still one.
+ *
+ * @param trimKey this device's trim key (#4449), which each zone's edge is
+ *   drawn under; needed only when there is a zone.
+ */
+export async function routeShare(
+  route: RouteRecord,
+  zones: readonly PrivacyZoneRecord[],
+  trimKey?: CryptoKey,
+): Promise<RouteShare> {
   const positions = route.profile.positions;
-  const track = sharedTrack({
-    // The jitter is keyed on (id, zone id) and needs only to be *deterministic*
-    // in the pair — see `trimRadius`. A route's own id is that key here, so two
+  const track = await sharedTrack({
+    // The jitter is drawn from (id, zone id) under the device's trim key — see
+    // `trimRadius`. A route's own id is the first of the pair here, so two
     // shares of the same route are trimmed identically forever, which is the
     // property ADR 0004 decision B asks for.
     activityId: route.id,
     latitude: positions.map((point) => point.latitude),
     longitude: positions.map((point) => point.longitude),
     zones,
+    ...(trimKey === undefined ? {} : { trimKey }),
   });
 
   const faults: RouteShareFault[] = [];

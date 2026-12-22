@@ -57,6 +57,13 @@
 #        * a tag that does not point at a commit, or whose commit is not
 #          reachable from `main`.
 #      There is NO flag, variable or fallback that skips this step.
+#      A deploy only goes forward (#3867): a verified tag whose commit is not
+#      a descendant of the one .deployed records is refused, whether it is
+#      older, on another branch, or merge-base cannot tell. A superseded tag
+#      object put back under its old name is refused when its commit is
+#      behind the one running; at or ahead of it, nothing here tells it from
+#      the tag that replaced it, so a pushed hosted tag name is never signed
+#      again. --rollback is the way back.
 #      A verified tag whose commit `.deployed` already records as deployed is
 #      not built again, and `.deployed` is left as it is, so a second run of
 #      the same tag (a retry after a dropped connection) cannot make the deploy
@@ -675,6 +682,23 @@ verify_local() {
   VERIFIED_COMMIT="${commit}"
 }
 
+# not_backwards <commit> <running>: a deploy only goes forward (#3867).
+# The verified commit must be a descendant of the one running. An ancestor of
+# it (an older commit), a commit on a side branch that is neither behind nor
+# ahead, and a merge-base that cannot answer are all refused: the question is
+# asked so that every answer but "ahead" stops. Nothing is running from a tag
+# (no <running>): nothing to compare. A --rollback never comes here. This
+# does not tell a superseded tag object put back under its old name from the
+# one that replaced it when both are ahead of the running commit
+# (docs/self-hosting/vps.md, section 6.2, step 1).
+not_backwards() {
+  local commit="$1" running="$2"
+  [ -n "${running}" ] || return 0
+  git -C "${ROOT}" merge-base --is-ancestor "${running}" "${commit}" 2> /dev/null ||
+    stop 'tag -- its commit is not ahead of the one running (it is older, on another branch, or could not be compared): a deploy only goes forward. deploy.sh --rollback goes back to the version before; to run older code, revert it on main and sign a new tag'
+  pass 'tag -- its commit is ahead of the one running'
+}
+
 # --- 3. the checkout ----------------------------------------------------------
 
 check_out() {
@@ -1285,6 +1309,7 @@ main() {
     finish "${commit}" "${interrupt}"
     exit 0
   fi
+  not_backwards "${commit}" "$(state commit)"
 
   RESTORE="$(state commit)"
   RESTORE_SAYS='the clone is back on the commit that is running'

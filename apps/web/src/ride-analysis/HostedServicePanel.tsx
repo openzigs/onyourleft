@@ -16,6 +16,10 @@
  *    names what the instance would really send to.
  * 3. **Send a test question** — offered only once both are held.
  *
+ * Under the key, **what the rider has left** of the hosted allowance on the
+ * instance's own key (#4319), only where the instance sends one: a
+ * self-hosted instance that meters nothing sends none, and nothing is drawn.
+ *
  * ⚠️ **Every sentence is in `hosted-consent.ts`**, DRAFT until the owner
  * approves it; nothing rider-facing is written in this file.
  *
@@ -36,9 +40,13 @@ import { Button } from '../design/Button';
 import { KeptVisible } from '../design/KeptVisible';
 import { StatusMessage } from '../design/StatusMessage';
 import {
+  HOSTED_ALLOWANCE_CEILING_REACHED,
+  HOSTED_ALLOWANCE_HEADING,
   HOSTED_ADDRESS_HINT,
   HOSTED_ADDRESS_LABEL,
   HOSTED_AGREED,
+  HOSTED_KEY_CHANGED,
+  hostedConsentKeyOf,
   HOSTED_AGREED_TEXT,
   HOSTED_CHANGE_UNKNOWN,
   HOSTED_KEY_LABEL,
@@ -62,6 +70,7 @@ import {
   HOSTED_UNREADABLE,
   HOSTED_WITHDRAWN,
   hostedAgreeLabel,
+  hostedAllowanceLines,
   hostedConsentElsewhere,
   hostedConsentMoved,
   hostedConsentWithoutKey,
@@ -72,6 +81,7 @@ import {
   hostedWithdrawLabel,
 } from './hosted-consent';
 import type {
+  HostedAllowance,
   HostedSettings,
   HostedSettingsOutcome,
   HostedSettingsPort,
@@ -86,6 +96,33 @@ function hostOf(origin: string): string {
   } catch {
     return origin;
   }
+}
+
+/**
+ * What the rider has left of the hosted allowance on the instance's own key
+ * (#4319), as the instance said it — or nothing where it said none, as a
+ * self-hosted instance with every limit unset does, or where it gives this
+ * rider no counter and its ceiling has room.
+ */
+function AllowanceLeft({ allowance }: { readonly allowance: HostedAllowance | undefined }) {
+  if (allowance === undefined) return null;
+  const lines = hostedAllowanceLines(allowance);
+  if (lines.length === 0 && !allowance.ceilingReached) return null;
+  return (
+    <>
+      <h3>{HOSTED_ALLOWANCE_HEADING}</h3>
+      {lines.length === 0 ? null : (
+        <ul>
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {allowance.ceilingReached ? (
+        <StatusMessage tone="warning">{HOSTED_ALLOWANCE_CEILING_REACHED}</StatusMessage>
+      ) : null}
+    </>
+  );
 }
 
 export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort }): JSX.Element {
@@ -218,6 +255,7 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
         <>
           <h3>Your key</h3>
           <p>{heldKey === null ? HOSTED_NO_KEY : hostedKeyHeldText(heldKey)}</p>
+          <AllowanceLeft allowance={settings.allowance} />
           <form
             className="oyl-trainer__form"
             aria-label={HOSTED_STORE_BUTTON}
@@ -373,8 +411,18 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
                     onChange={(event) => {
                       void (event.target.checked
                         ? run(
-                            () => port.agreeToHostedService(heldKey.origin),
-                            () => ({ tone: 'success', text: HOSTED_AGREED }),
+                            () =>
+                              port.agreeToHostedService(
+                                heldKey.origin,
+                                hostedConsentKeyOf(heldKey),
+                              ),
+                            // #4250: recorded only for the key this page showed.
+                            (now) =>
+                              now.key !== null &&
+                              hostedConsentKeyOf(now.key) === hostedConsentKeyOf(heldKey) &&
+                              now.consent?.origin === heldKey.origin
+                                ? { tone: 'success', text: HOSTED_AGREED }
+                                : { tone: 'warning', text: HOSTED_KEY_CHANGED },
                           )
                         : run(
                             () => port.withdrawHostedAgreement(),

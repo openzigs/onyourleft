@@ -7,6 +7,7 @@ import {
   STARTING_POINT_TYPED_MAXIMUM,
   STARTING_POINT_TYPED_MINIMUM,
   tailorWorkout,
+  TWENTY_MINUTE_TEST_SELF_PACED,
   unixSeconds,
   validateProposal,
   loadPlan,
@@ -258,6 +259,19 @@ describe('a threshold test’s starting point in the address — #3682', () => {
     const offered = offer(queryOf(href));
     expect(offered.status).toBe('offered');
     expect(offered.status === 'offered' ? offered.startingPoint : undefined).toBe(150);
+  });
+
+  it('offers the 20-minute test as it is ridden: self-paced openers from a starting point — #3686', () => {
+    const TWENTY = template('twenty-minute-test');
+    const from = offer(queryOf(hrefForRidingBuiltIn(TWENTY, EMPTY_TAILOR_DRAFT, watts(150))));
+    const own = offer(queryOf(hrefForRidingBuiltIn(TWENTY, EMPTY_TAILOR_DRAFT)), 250);
+    if (from.status !== 'offered' || own.status !== 'offered') throw new Error('not offered');
+    expect(from.record.workout.blocks).toEqual(
+      tailorWorkout(TWENTY_MINUTE_TEST_SELF_PACED.template, {}).blocks,
+    );
+    expect(own.record.workout.blocks).toEqual(tailorWorkout(TWENTY, {}).blocks);
+    // One test, one id, whichever way its openers are ridden.
+    expect(from.record.id).toBe(own.record.id);
   });
 
   it('is absent when the address gives none', () => {

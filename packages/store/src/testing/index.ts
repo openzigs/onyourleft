@@ -63,6 +63,7 @@ export {
   rideWriteUpFor,
   syncBaseFor,
   riderTextFor,
+  trimKeyFor,
   trustedDeviceKeyFor,
   workoutGoalsFor,
   packWorldCorridorFeatures,

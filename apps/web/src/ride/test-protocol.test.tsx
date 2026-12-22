@@ -21,17 +21,13 @@ import {
 } from '@onyourleft/domain';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
 import { activityId, lapId, recordingSessionId } from '@onyourleft/store';
-import {
-  ATHLETE_A,
-  createStoreHarness,
-  seedAthletes,
-  type StoreHarness,
-} from '@onyourleft/store/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ATHLETE_A } from '@onyourleft/store/testing';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { noRecordingStore } from '../testing/no-recording-store';
 import { RideView } from '../views/RideView';
 import {
   builtInRideFromQuery,
@@ -46,18 +42,11 @@ import { simulatedOpenTrainer } from './simulated-trainer-testing';
 
 const THRESHOLD = 250;
 
-let harness: StoreHarness;
 let mounted: Mounted | undefined;
 
-beforeEach(async () => {
-  harness = createStoreHarness();
-  await seedAthletes(harness);
-});
-
-afterEach(async () => {
+afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
-  await harness.destroy();
 });
 
 function template(id: string): WorkoutTemplate {
@@ -84,18 +73,11 @@ async function riding(
   });
   const controller = createRideController({
     transport,
-    store: {
-      putRecordingSession: async (record) =>
-        harness.write(async (store) => store.putRecordingSession(record)),
-      appendRecordingChunk: async (chunk) =>
-        harness.write(async (store) => store.appendRecordingChunk(chunk)),
-      readRecordingSessions: async (owner) =>
-        harness.write(async (store) => store.readRecordingSessions(owner)),
-      recoverRecording: async (owner, recording) =>
-        harness.write(async (store) => store.recoverRecording(owner, recording)),
-      deleteRecordingSession: async (owner, recording) =>
-        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
-    },
+    // #4386: nothing here reads the recording back — the screen is the
+    // subject, and the ride's save has its own stub below. A real store paid
+    // for every second of a ramp ridden to its end in fake-indexeddb writes:
+    // ~1 s here, over 5 s on a loaded CI runner.
+    store: noRecordingStore(),
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('protocol'),
     now: () => bench.now,
@@ -113,8 +95,9 @@ async function riding(
   expect(controller.startWorkout(offered.record, watts(THRESHOLD))).toBe(true);
   const done = (): boolean => {
     const ridden = controller.getSnapshot().workout;
+    // D1, #3833: a test ridden to its end stops and saves itself.
     return untilFinished
-      ? ridden?.status === 'finished'
+      ? ridden?.status === 'finished' || controller.getSnapshot().phase === 'stopped'
       : (ridden?.elapsedSeconds ?? 0) >= forSeconds;
   };
   for (let guard = 0; !done();) {
@@ -219,16 +202,16 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     expect(controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
   });
 
-  it('says the ramp is over once the workout has finished', async () => {
+  it('says nothing more once the ramp has run its course: the ride has saved itself — D1, #3833', async () => {
     const controller = await riding('ramp-test', 0, undefined, true);
-    expect(controller.getSnapshot().workout?.status).toBe('finished');
-    // Ridden to its end, not stopped: no early end, and no "the test is over" notice.
-    expect(controller.getSnapshot().workout?.test).toMatchObject({
-      kind: 'ramp',
-      stage: 'cool-down',
-      endedBy: undefined,
-      over: undefined,
+    // Ridden to its end, not stopped: the cool-down running out is the end
+    // of the ride, so there is no workout left to say anything about.
+    expect(controller.getSnapshot()).toMatchObject({
+      phase: 'stopped',
+      workout: undefined,
+      saveState: 'saved',
     });
+    expect(protocolLines()).toHaveLength(0);
   });
 
   it('says nothing new for a workout that is not a test', async () => {

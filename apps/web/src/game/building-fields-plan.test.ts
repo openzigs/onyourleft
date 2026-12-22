@@ -175,17 +175,18 @@ describe('#1789: an archive without the building fields plans as before', () => 
   it('packs 2 000 footprints with no field set to the bytes version 3 packed, but for the version digit', () => {
     const { buildings } = denseTownFixture(2_000).corridor;
     expect(buildings).toHaveLength(2_000);
-    const packed = (list: readonly BuildingFeature[]) =>
-      JSON.stringify(
-        packedCorridorFeatures({
-          landUse: [],
-          buildings: list,
-          paths: [],
-          streets: [],
-          places: [],
-        }),
-      );
-    expect(packed(buildings).length).toBe(DENSE_TOWN_PACKED_JSON_BYTES_V3);
+    const packedOf = (list: readonly BuildingFeature[]) =>
+      packedCorridorFeatures({
+        landUse: [],
+        buildings: list,
+        paths: [],
+        streets: [],
+        places: [],
+      });
+    const packed = (list: readonly BuildingFeature[]) => JSON.stringify(packedOf(list));
+    // Version 3 was one digit; from version 10 (#4365) the digit is two.
+    const versionDigits = String(packedOf([]).v).length;
+    expect(packed(buildings).length).toBe(DENSE_TOWN_PACKED_JSON_BYTES_V3 + versionDigits - 1);
     // With every field set the fields cost bytes, and only then.
     expect(
       packed(buildings.map((building) => ({ ...building, ...BUILDING_FIELDS_DECODED }))).length,

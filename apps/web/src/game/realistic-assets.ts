@@ -63,6 +63,7 @@ import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import type { RiderBody } from '@onyourleft/store';
 
 import type { BuildingRole, BuiltKind } from './buildings';
+import { GROWN_BARK_NAMES, type GrownBark } from './grown-maps';
 import type { ScatterKind, StructureKind } from './scatter';
 
 /**
@@ -788,6 +789,57 @@ export const REALISTIC_WORDMARK = 'game-wordmark.ktx2';
 export const REALISTIC_SIGN_ATLAS = 'road_signs_atlas.ktx2';
 
 /**
+ * The maps the trees and bushes grown in code wear — #3322: one leaf atlas
+ * of six sprigs with its normal map, and a bark tile with its normal map for
+ * each of the four grown trees, drawn from arithmetic by
+ * `tools/realistic/draw-grown-maps.ts` to the layout `grown-maps.ts` states,
+ * dedicated `CC0-1.0`, and encoded as KTX2. The colour atlas is ETC1S with
+ * its alpha, a bark's colour ETC1S, every normal map UASTC.
+ */
+export const REALISTIC_GROWN_LEAVES = {
+  colour: 'grown_leaves_diff_1024x512.ktx2',
+  normal: 'grown_leaves_nor_gl_512x256.ktx2',
+} as const;
+
+/** Each grown tree's bark, colour and normal. @see REALISTIC_GROWN_LEAVES */
+export const REALISTIC_GROWN_BARK: Readonly<
+  Record<GrownBark, { readonly colour: string; readonly normal: string }>
+> = {
+  lime: { colour: 'grown_bark_lime_diff_256.ktx2', normal: 'grown_bark_lime_nor_gl_256.ktx2' },
+  'field-maple': {
+    colour: 'grown_bark_field_maple_diff_256.ktx2',
+    normal: 'grown_bark_field_maple_nor_gl_256.ktx2',
+  },
+  poplar: {
+    colour: 'grown_bark_poplar_diff_256.ktx2',
+    normal: 'grown_bark_poplar_nor_gl_256.ktx2',
+  },
+  spruce: {
+    colour: 'grown_bark_spruce_diff_256.ktx2',
+    normal: 'grown_bark_spruce_nor_gl_256.ktx2',
+  },
+};
+
+/**
+ * Every file of the grown species' maps, the leaf atlas's two first.
+ *
+ * @test-facing {@link realisticFiles} lists them for the build's sum, and
+ * `realistic-budget.test.ts`, `realistic-textures.test.ts` and
+ * `tools/realistic/provenance.test.ts` read them; the renderer loads each by
+ * its own name
+ */
+export function grownMapFiles(): readonly string[] {
+  return [
+    REALISTIC_GROWN_LEAVES.colour,
+    REALISTIC_GROWN_LEAVES.normal,
+    ...GROWN_BARK_NAMES.flatMap((bark) => [
+      REALISTIC_GROWN_BARK[bark].colour,
+      REALISTIC_GROWN_BARK[bark].normal,
+    ]),
+  ];
+}
+
+/**
  * The house models a mapped footprint may be drawn as — #1585: GildedAge's
  * RVA set and Orzechu's brick building with shop, CC-BY-4.0, each a GLB of
  * geometry alone (`<id>.glb`), every one mapped into the one colour atlas,
@@ -915,9 +967,10 @@ export const REALISTIC_DELIVERY_CAR_ATLAS = 'cars_atlas_256.ktx2';
 export const REALISTIC_DELIVERY_CAR_BODIES = ['saloon', 'hatchback', 'wagon'] as const;
 
 /**
- * The cows, the sheep and the bale in the mapped fields — #3286, since the
- * owner's ruling of 2026-11-28 on #3384 the cow and the sheep of Quaternius's
- * CC0 Farm Animal Pack (ADR 0099 D-1) and a bale the pipeline makes:
+ * The cows, the sheep and the bale in the mapped fields — #3286: since #4387
+ * a cow, a sheep and a bale the pipeline models from its script's own numbers
+ * (from #3384 until then, the cow and the sheep of Quaternius's CC0 Farm
+ * Animal Pack):
  * `field-life-shapes.ts` §`FIELD_LIFE_NODES` names its nodes, each one
  * primitive of positions, normals and a colour a corner, and no material.
  * `three-renderer.ts` §`FieldLifeBelt` bakes a frame's pieces into one mesh.
@@ -992,6 +1045,7 @@ export function realisticFiles(): readonly string[] {
     ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => REALISTIC_BICYCLE_MAPS[map]),
     REALISTIC_WORDMARK,
     REALISTIC_SIGN_ATLAS,
+    ...grownMapFiles(),
     ...REALISTIC_HOUSE_MODEL_IDS.map(houseModelFile),
     REALISTIC_HOUSE_ATLAS,
     REALISTIC_DOWNTOWN_KIT.model,

@@ -79,6 +79,8 @@ import {
 } from './hud-layout-preference';
 import { StreetMap } from './StreetMap';
 import { RaceStandings } from './RaceStandings';
+import { NearbyRiders } from './NearbyRiders';
+import { NEARBY_TEXT, type NearbyRidersView } from './nearby-riders';
 import { LapSplits } from './LapSplits';
 import { LAP_SPLITS_TEXT, lapSplits } from './lap-splits';
 import { planLap } from './plan';
@@ -141,6 +143,14 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly recent?:
     { readonly samples: readonly TraceSample[]; readonly written: number } | undefined;
+  /**
+   * The HUD is out of reach — #4362's review: built under the realistic
+   * world's loading screen, which covers it. Inert, it takes no focus and is
+   * out of the accessibility tree, its live regions with it, so a hidden
+   * *Pause* cannot be pressed and nothing is said from under the screen.
+   * Absent, the HUD is the rider's as always.
+   */
+  readonly inert?: boolean | undefined;
   /** Pauses the ride. Large target — see {@link CONTROL_MINIMUM_PIXELS}. */
   readonly onPause: () => void;
   /**
@@ -224,6 +234,13 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    * ride is.
    */
   readonly sound?: ReactNode;
+  /**
+   * The rider's own draft strength — #4591, the owner's ruling of 2026-12-20
+   * (`DraftStrengthControl.tsx`): a slider, on a group ride in a room that
+   * drafts. `undefined` on every other ride, a race in a room included. In
+   * the actions panel, under the room's row.
+   */
+  readonly draftStrength?: ReactNode;
   /**
    * The paired side camera — #551: one line, and *Stop side camera* while the
    * phone films or the link is lost. `undefined` with no pairing.
@@ -332,6 +349,19 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly lapNotice?: ReactNode;
   /**
+   * A light ride notice — #2388, `ride-notice.ts`: a riding streak, for a few
+   * seconds of ride. ⚠️ **Shown only when the notice cell is otherwise EMPTY
+   * and no lap is in it, and never while *Lock* is on** — it is the notice
+   * with least to say, so it gives way to every other, and `HudCore` decides
+   * from what is rendered, as for {@link lapNotice}.
+   */
+  readonly rideNotice?: ReactNode;
+  /**
+   * Told each time the rider turns *Lock* on or off — #2388: `GameView` holds
+   * a ride notice back while it is on. The lock itself stays the HUD's own.
+   */
+  readonly onTouchLock?: ((locked: boolean) => void) | undefined;
+  /**
    * Whether the climb callout's sentence is a live region — #2593: `true`
    * only where the HUD's one region does NOT say climbs, so the climb is
    * never announced twice (`ClimbCallout.tsx`, `announce-preference.ts`
@@ -346,6 +376,14 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    * connection is lost (`room-ride.ts` §`raceStandings`).
    */
   readonly standings?: RaceStandingsView | undefined;
+  /**
+   * The riders near this one on a free ride — #2386, `nearby-riders.ts`: the
+   * pacer, with no room (ADR 0051 D-3 gives a room's group ride no list).
+   * Drawn in the standings' place, so only where there are no
+   * {@link standings}; `undefined` with nobody else on the road and on a ride
+   * with a mode of its own.
+   */
+  readonly nearby?: NearbyRidersView | undefined;
   /**
    * The map data's credit — #1552, ADR 0054 D-3.6 — on a ride whose world
    * holds map-derived items, and `undefined` on every other (the stylised
@@ -449,6 +487,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
   const {
     workout,
     sound,
+    draftStrength,
     sideCamera,
     simulated,
     ghostStop,
@@ -457,6 +496,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
     keepPlan,
     onReplansOff,
     standings,
+    nearby,
     laps,
     lapPower,
     corridor,
@@ -489,6 +529,12 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
   }, [racePanel]);
   const standingsShown =
     standings !== undefined && panelShown(props.layout ?? DEFAULT_HUD_LAYOUT, 'standings');
+  // #2386: the riders near you, in the standings' place where there is no
+  // race, and not at all when the rider turned them off.
+  const nearbyShown =
+    standings === undefined &&
+    nearby !== undefined &&
+    panelShown(props.layout ?? DEFAULT_HUD_LAYOUT, 'nearby');
   // #2514: a Delivery round's game strip draws no lap table. @see deliveryGame
   const splitsShown =
     laps !== undefined &&
@@ -497,7 +543,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
     planLap(props.profile, props.state.ride.distance) !== undefined &&
     !deliveryGame(props.layout ?? DEFAULT_HUD_LAYOUT, props.delivery);
   const swap = (to: 'standings' | 'laps'): ReactNode =>
-    standingsShown && splitsShown ? (
+    (standingsShown || nearbyShown) && splitsShown ? (
       <button
         ref={swapRef}
         type="button"
@@ -507,7 +553,11 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
           setRacePanel(to);
         }}
       >
-        {to === 'laps' ? LAP_SPLITS_TEXT.showLaps : LAP_SPLITS_TEXT.showStandings}
+        {to === 'laps'
+          ? LAP_SPLITS_TEXT.showLaps
+          : nearbyShown
+            ? NEARBY_TEXT.show
+            : LAP_SPLITS_TEXT.showStandings}
       </button>
     ) : undefined;
   const splits =
@@ -536,7 +586,14 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
       }}
       // #2600: the tab's word for the place a race's standings and a loop's
       // lap splits share — the race's, while a race runs.
-      afterActionsTab={standingsShown ? 'Race' : 'Laps'}
+      // #2386: and the riders near you, on a free ride.
+      afterActionsTab={
+        standingsShown
+          ? 'Race'
+          : nearbyShown && (splits === null || racePanel !== 'laps')
+            ? NEARBY_TEXT.tab
+            : 'Laps'
+      }
       touchLock
       // #2385: the route's map is the figure, and so may be drawn as the
       // compact tile, on every ride but a workout's, whose strip is the figure.
@@ -717,6 +774,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
               )}
             </div>
           )}
+          {draftStrength}
           {sound}
         </>
       )}
@@ -731,7 +789,21 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
         // #2079: and not at all when the rider turned the standings off.
         // #2080: and a loop's lap splits in their place, swapped by the rider.
         standings === undefined || !standingsShown ? (
-          splits
+          nearby === undefined || !nearbyShown ? (
+            splits
+          ) : splits !== null && racePanel === 'laps' ? (
+            splits
+          ) : (
+            // #2386: a free ride's riders near you, in the same place. Where
+            // the splits are drawn too, they sit behind it for a window under
+            // 47 rem tall, where the riders panel is clipped (#2080's ruling).
+            <>
+              <NearbyRiders nearby={nearby} swap={swap('laps')} />
+              {splitsShown && laps !== undefined ? (
+                <LapSplits splits={lapSplits(laps, props.lapSeconds, lapPower)} behindNearby />
+              ) : null}
+            </>
+          )
         ) : splits !== null && racePanel === 'laps' ? (
           splits
         ) : (

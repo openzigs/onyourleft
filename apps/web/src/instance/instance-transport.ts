@@ -606,6 +606,11 @@ export interface SealedCallOptions {
 /** A sealed call's answer: the INNER status and body, and anything the rider must be told. */
 export interface SealedInstanceAnswer extends InstanceAnswer {
   readonly notice?: SealedNotice;
+  /**
+   * #4473: whether the answer came sealed from the instance. `false` for a
+   * plaintext answer, whose status anything between could have written.
+   */
+  readonly sealed?: boolean;
 }
 
 export interface SealedStreamOptions {
@@ -980,7 +985,13 @@ export function sealedInstance(
     method: string,
     path: string,
     options: SealedCallOptions,
-  ): Promise<{ status: number; body: unknown; bytes: Uint8Array; notice?: SealedNotice }> {
+  ): Promise<{
+    status: number;
+    body: unknown;
+    bytes: Uint8Array;
+    sealed: boolean;
+    notice?: SealedNotice;
+  }> {
     if (!isPlainPath(path)) throw new InstanceUnreachableError('refused-path');
     const query = options.query === undefined ? '' : new URLSearchParams(options.query).toString();
     const inner = query === '' ? path : `${path}?${query}`;
@@ -1037,6 +1048,7 @@ export function sealedInstance(
       return {
         status: answer.status,
         body: answer.body,
+        sealed: answer.sealed,
         ...(answer.notice === undefined ? {} : { notice: answer.notice }),
       };
     },

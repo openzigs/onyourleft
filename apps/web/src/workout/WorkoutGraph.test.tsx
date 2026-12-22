@@ -126,9 +126,13 @@ describe('the running workout’s graph — #1307', () => {
       'oyl-workout-graph__rail',
       'oyl-workout-graph__rail-fill',
       'oyl-workout-graph__ticks',
-      'oyl-workout-graph__target',
-      'oyl-workout-graph__target-edge',
+      // #3661: the band to ride in, its edges and its centre, and the newest reading.
+      'oyl-workout-graph__band',
+      'oyl-workout-graph__band-edge',
+      'oyl-workout-graph__band-centre',
       'oyl-workout-graph__power',
+      'oyl-workout-graph__newest-casing',
+      'oyl-workout-graph__newest',
       'oyl-block-chart__band-threshold',
       'oyl-block-chart__free-ride',
     ]) {
@@ -206,20 +210,87 @@ describe('the running workout’s graph — #1307', () => {
     const scale = [...root.querySelectorAll('[data-oyl-lane="plan"] .oyl-workout-graph__scale')];
     expect(scale.map((each) => each.textContent)).toEqual(['50%', '100% · 250\u00a0W']);
     expect(scale.map((each) => each.getAttribute('style'))).toEqual(['top:60.00%', 'top:20.00%']);
-    expect(textOf(root, '.oyl-workout-graph__tick')).toEqual(['0', '10', '15', '25 min']);
+    expect(textOf(root, '[data-oyl-lane="plan"] .oyl-workout-graph__tick')).toEqual([
+      '0',
+      '10',
+      '15',
+      '25 min',
+    ]);
     expect(textOf(root, '.oyl-workout-graph__elapsed')).toEqual(['5:00']);
     expect(root.querySelector('.oyl-workout-graph__elapsed')?.getAttribute('style')).toBe(
       'left:20.00%',
     );
-    expect(textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__caption span')).toEqual([
-      labels.trace.title,
-      'Target 150 W · You 145 W',
+    // #3661: the title, then the target and the power apart, each at the lead size.
+    expect(
+      textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__caption > span:first-child'),
+    ).toEqual([labels.trace.title]);
+    expect(textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__reading--lead')).toEqual([
+      'Target 150 W',
+      'You 145 W',
     ]);
-    // 145–150 W in the window: the lane runs from 110 W to 190 W, and says so.
+    // 145–150 W in the window and the band 142–158 W round 150 W: the lane
+    // runs from 110 W to 190 W and says so, with the target beside its line.
     expect(textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__scale')).toEqual([
-      '190 W',
-      '110 W',
+      '190',
+      '150',
+      '110',
     ]);
+    expect(
+      root
+        .querySelector('[data-oyl-lane="trace"] .oyl-workout-graph__scale--target')
+        ?.getAttribute('style'),
+    ).toBe('top:50.00%');
+    // And the time axis under it, from five minutes ago to now.
+    expect(textOf(root, '[data-oyl-lane="trace"] .oyl-workout-graph__tick')).toEqual([
+      '-5 min',
+      '-4',
+      '-3',
+      '-2',
+      '-1',
+      'now',
+    ]);
+  });
+
+  it('marks a last-lane caption that says more than its two numbers, which keeps the caption’s size — #3661', () => {
+    const readings = (workout: WorkoutGraphInput): Element | null =>
+      rendered(<WorkoutGraph workout={workout} />).querySelector(
+        '[data-oyl-lane="trace"] .oyl-workout-graph__readings',
+      );
+    expect(readings(input())?.hasAttribute('data-oyl-qualified')).toBe(false);
+    expect(readings(input())?.querySelectorAll('.oyl-workout-graph__reading--lead')).toHaveLength(
+      2,
+    );
+    const paused = readings(input({ status: 'paused' }));
+    expect(paused?.getAttribute('data-oyl-qualified')).toBe('');
+    // Its parts are readings, and not in the lead size or the metric type.
+    expect(paused?.querySelectorAll('.oyl-workout-graph__reading')).toHaveLength(2);
+    expect(paused?.querySelectorAll('.oyl-workout-graph__reading--lead')).toHaveLength(0);
+    // Each part in units a line never breaks inside: what the plan asks apart
+    // from the target, so "150" and "W)" stay together (theme.css).
+    const lower = readings(input({ holdingWatts: 100 }));
+    expect(lower?.textContent).toMatch(/^Target 100 W \(plan asks 150 W\) · You \d+ W$/);
+    expect(
+      [...(lower?.querySelectorAll('.oyl-workout-graph__unit') ?? [])].map(
+        (unit) => unit.textContent,
+      ),
+    ).toEqual(['Target 100 W', '(plan asks 150 W)', expect.stringMatching(/^You \d+ W$/)]);
+    // Two numbers alone are two lead readings, with no units.
+    expect(readings(input())?.querySelectorAll('.oyl-workout-graph__unit')).toHaveLength(0);
+  });
+
+  it('draws the newest reading as a dot over its casing, the casing first — #3661', () => {
+    const paths = [
+      ...rendered(<WorkoutGraph workout={input()} />).querySelectorAll(
+        '[data-oyl-lane="trace"] .oyl-workout-graph__svg path',
+      ),
+    ];
+    const names = paths.map((path) => path.getAttribute('class') ?? '');
+    const casing = names.indexOf('oyl-workout-graph__newest-casing');
+    const dot = names.indexOf('oyl-workout-graph__newest');
+    expect(casing).toBeGreaterThan(names.indexOf('oyl-workout-graph__power'));
+    expect(dot).toBe(casing + 1);
+    expect(paths[dot]?.getAttribute('d')).toBe(paths[casing]?.getAttribute('d'));
+    expect(paths[dot]?.getAttribute('d')).toMatch(/h0$/);
   });
 
   it('writes heart rate and the range’s edges on the heart-rate lane, where the band is', () => {
@@ -421,8 +492,9 @@ describe('the HUD’s strip as markup — #1307', () => {
     // The name is still the whole sentence: the strip is smaller, not quieter —
     // all but the plan lane's scale, which the strip does not draw (#3660).
     expect(image?.getAttribute('aria-label')).toBe(workoutStripName(workout));
+    // #3661: and the band to ride in, which the graph's last lane draws and the strip does not.
     expect(workoutGraphText(workout)).toBe(
-      `${workoutStripName(workout)} The plan is drawn as a share of threshold, 250 W.`,
+      `${workoutStripName(workout).replace('150 W.', '150 W. Ride 142–158 W.')} The plan is drawn as a share of threshold, 250 W.`,
     );
     expect(image?.getAttribute('data-oyl-workout-graph')).toBe('hud');
     // `oyl-hud__plan-svg`: the size of the thing it replaces (#1169).

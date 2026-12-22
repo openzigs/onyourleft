@@ -69,6 +69,8 @@ function realPort(open: StoreHarness): RoutePort {
       putRoute: (record) => open.write((store) => store.putRoute(record)),
       deleteRoute: (owner, id) => open.write((store) => store.deleteRoute(owner, id)),
       listPrivacyZones: (owner) => open.write((store) => store.listPrivacyZones(owner)),
+      getTrimKey: (owner) => open.write((store) => store.getTrimKey(owner)),
+      putTrimKey: (record) => open.write((store) => store.putTrimKey(record)),
     },
   };
 }

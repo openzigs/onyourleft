@@ -550,6 +550,140 @@ describe('unchanged where nothing is mapped — #1547', () => {
   });
 });
 
+/** What the levelling may add to a build's heap growth. */
+const LEVELLING_BYTES_PER_BUILD = 4 * 1024;
+/** What a levelled build may cost against the same build with nothing mapped. */
+const LEVELLING_COST_RATIO = 3;
+
+/** Consecutive windows of one kind the settled reading is a mean of. */
+const SETTLED_RUN = 5;
+
+/**
+ * #4577: the settled heap growth a build of one kind — the lowest mean of any
+ * {@link SETTLED_RUN} consecutive windows, in the order they were taken.
+ *
+ * A window reads high for what else the process did inside it, and on a
+ * loaded runner that is more than one window in ten: a merge-queue runner read
+ * six levelled windows of ten at 436–440 KB a build and then four at 409 KB,
+ * its unlevelled ones four at 450–544 KB and then six at 423 KB. Those are the
+ * compiler's tiers arriving late (a cold build on the development machine
+ * reads 810, 640, 499, 436 and then 423 KB, the less-optimised code
+ * allocating more), and the two kinds reach the last tier at different times,
+ * so a mean or a median of all ten compares one kind's earlier tier with the
+ * other's later one. A late tier spoils the FIRST windows of a kind; five
+ * consecutive windows past it are the code as it settles.
+ *
+ * An allocation the levelling makes on only some builds is spread THROUGH the
+ * windows instead: one made every 50th build or more often falls in every run
+ * of five windows of ten builds, so it is in whichever run is read, and it is
+ * seen — #3118's every 50th still fails.
+ *
+ * ⚠️ What it assumes and gives up: the last tier arrives within the first
+ * five windows of each kind. A later one on the levelled kind fails the case;
+ * on the unlevelled kind it widens the limit by what that tier costs. An
+ * allocation made less often than every 50th build may miss the run read.
+ */
+function settledBytesPerBuild(windows: readonly number[]): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  for (let first = 0; first + SETTLED_RUN <= windows.length; first += 1) {
+    const run = windows.slice(first, first + SETTLED_RUN);
+    lowest = Math.min(lowest, run.reduce((sum, each) => sum + each, 0) / SETTLED_RUN);
+  }
+  return lowest;
+}
+
+/** #4577: whether levelled windows allocate no more a build than unlevelled ones. */
+function allocatesNoMore(levelled: readonly number[], unlevelled: readonly number[]): boolean {
+  return (
+    settledBytesPerBuild(levelled) < settledBytesPerBuild(unlevelled) + LEVELLING_BYTES_PER_BUILD
+  );
+}
+
+/**
+ * #4577: whether a levelled build costs less than {@link LEVELLING_COST_RATIO}
+ * times an unlevelled one, on the fastest window of each kind. A window is
+ * only ever slowed — by a load, or by a tier the compiler has not yet
+ * replaced — so the fastest is the build's own cost, and a cost the levelling
+ * adds to every build is in every window, the fastest included.
+ */
+function costsLittle(levelled: readonly number[], unlevelled: readonly number[]): boolean {
+  return Math.min(...levelled) < Math.min(...unlevelled) * LEVELLING_COST_RATIO;
+}
+
+describe('the levelling gate reads past a window spoiled by the runner — #4577', () => {
+  // The merge-queue windows #4577 recorded, in bytes a build, in the order
+  // they were taken.
+  const RECORDED_LEVELLED = [
+    440_101, 439_394, 439_446, 558_444, 629_644, 436_446, 409_138, 409_169, 409_434, 409_055,
+  ];
+  const RECORDED_UNLEVELLED = [
+    450_134, 450_202, 450_144, 544_275, 423_604, 424_674, 423_624, 423_606, 423_538, 423_526,
+  ];
+
+  it('passes the recorded windows that a trimmed mean failed on', () => {
+    // The trimmed mean of all ten read 442696 against 437787: these are the
+    // windows the issue failed on.
+    const trimmed = (values: readonly number[]): number => {
+      const kept = [...values].sort((a, b) => a - b).slice(1, -1);
+      return kept.reduce((sum, each) => sum + each, 0) / kept.length;
+    };
+    expect(trimmed(RECORDED_LEVELLED)).toBeGreaterThan(
+      trimmed(RECORDED_UNLEVELLED) + LEVELLING_BYTES_PER_BUILD,
+    );
+    expect(allocatesNoMore(RECORDED_LEVELLED, RECORDED_UNLEVELLED)).toBe(true);
+  });
+
+  it('fails windows where the levelling allocates on only some builds', () => {
+    // Every 20th levelled build: the windows take turns, 411 and 459 KB a
+    // build (the every-20th run #4577's review read). No run of five windows
+    // is free of it.
+    const settledLevelled = Array.from({ length: 10 }, (_, at) =>
+      at % 2 === 0 ? 411_000 : 459_000,
+    );
+    const settledUnlevelled = Array.from({ length: 10 }, () => 425_600);
+    expect(allocatesNoMore(settledLevelled, settledUnlevelled)).toBe(false);
+    // Every 50th, after a late tier spoiled the first windows: one window in
+    // five carries 1.2 MB, 120 KB a build.
+    const late = RECORDED_LEVELLED.map((each, at) => (at % 5 === 2 ? each + 120_000 : each));
+    expect(allocatesNoMore(late, RECORDED_UNLEVELLED)).toBe(false);
+  });
+
+  it('fails the same windows when the levelling allocates in every one of them', () => {
+    // An array of 2,600 doubles a build: what the levelled kind already
+    // allocates less than the unlevelled one (about 14 KB), and then the limit.
+    const extra = 2_600 * 8;
+    const allocating = RECORDED_LEVELLED.map((each) => each + extra);
+    expect(allocatesNoMore(allocating, RECORDED_UNLEVELLED)).toBe(false);
+    // One window reading low does not hide it.
+    expect(allocatesNoMore([300_000, ...allocating.slice(1)], RECORDED_UNLEVELLED)).toBe(false);
+  });
+
+  // The windows of the time case's #4577 comment, in ms a build: the levelled
+  // code was still on an earlier tier in all four.
+  const RECORDED_SLOW_LEVELLED = [0.74, 0.649, 0.679, 0.739];
+  const RECORDED_SLOW_UNLEVELLED = [0.44, 0.23, 0.41, 0.21];
+
+  it('passes the recorded slow windows once a settled window of each kind follows', () => {
+    // Four windows saw no settled levelled build, and the bound is not
+    // loosened to pass them: they still fail alone. Followed by settled
+    // windows — these two of each are development-machine readings, not CI
+    // ones — they pass.
+    expect(costsLittle(RECORDED_SLOW_LEVELLED, RECORDED_SLOW_UNLEVELLED)).toBe(false);
+    expect(
+      costsLittle(
+        [...RECORDED_SLOW_LEVELLED, 0.29, 0.31],
+        [...RECORDED_SLOW_UNLEVELLED, 0.19, 0.2],
+      ),
+    ).toBe(true);
+  });
+
+  it('fails when every levelled window costs more than the bound', () => {
+    const unlevelled = [...RECORDED_SLOW_UNLEVELLED, 0.19, 0.2];
+    const levelled = [...RECORDED_SLOW_LEVELLED, 0.6, 0.62];
+    expect(costsLittle(levelled, unlevelled)).toBe(false);
+  });
+});
+
 describe('allocation-free per build, and within its time — #1547, #469', () => {
   // The 50 km fixture the issue's budget is stated on, with a town beside the
   // road where the frames are built.
@@ -574,29 +708,35 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
    * a window a collection does not fall in is the usual one.
    */
   const BUILDS_A_WINDOW = 10;
-  /** Heap growth a build over a window, or `undefined` if a collection fell in it. */
+  /**
+   * #4577: heap growth a build over a window, the heap and the memory outside
+   * it, or `undefined` if a collection fell in it or memory outside the heap
+   * was released in it.
+   *
+   * A typed array longer than a few elements keeps its elements outside V8's
+   * heap, so a `Float64Array` of 3,000 made a build read as nothing on the
+   * heap alone. That memory is released by a sweeper running after a
+   * collection, in a window no collection is reported in: one read 250 KB a
+   * build against 459 with a typed array made every 12th build. A window it
+   * fell in reads low, as a window a collection fell in does, and is not kept
+   * either.
+   */
   const heapPerBuild = (land: LandClassMask): number | undefined => {
     const profiler = new GCProfiler();
     profiler.start();
-    const before = getHeapStatistics().used_heap_size;
+    const before = getHeapStatistics();
     builds(land, BUILDS_A_WINDOW);
-    const after = getHeapStatistics().used_heap_size;
-    return profiler.stop().statistics.length > 0 ? undefined : (after - before) / BUILDS_A_WINDOW;
+    const after = getHeapStatistics();
+    const collected = profiler.stop().statistics.length > 0;
+    if (collected || after.external_memory < before.external_memory) return undefined;
+    const grew =
+      after.used_heap_size + after.external_memory - before.used_heap_size - before.external_memory;
+    return grew / BUILDS_A_WINDOW;
   };
-  /** What the levelling may add to a build's heap growth. */
-  const LEVELLING_BYTES_PER_BUILD = 4 * 1024;
-  /** Windows of each kind the means are taken over. */
+  /** Windows of each kind the settled reading is taken over. */
   const WINDOWS = 10;
-  /** Windows tried for them, the two kinds in turn; a window a collection fell in is not kept. */
+  /** Windows tried for them, the two kinds in turn; a window {@link heapPerBuild} does not read is not kept. */
   const ATTEMPTS = 80;
-  /**
-   * The mean of the windows with the largest and the smallest left out: one
-   * window a compiler's one-off spoiled, either way, moves nothing.
-   */
-  const trimmedMean = (values: readonly number[]): number => {
-    const kept = [...values].sort((a, b) => a - b).slice(1, -1);
-    return kept.reduce((sum, each) => sum + each, 0) / kept.length;
-  };
 
   it('allocates no more a build with the town levelled than with nothing mapped', () => {
     // ⚠️ A build allocates already — about 220 KB of small objects, measured
@@ -604,18 +744,21 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     // it: one distance read a vertex, into the lent arrays, and nothing kept.
     builds(NO_LAND_CLASS, 300);
     builds(block.mask, 300);
-    // #3118: held as the mean of ten windows of each, the two kinds taken in
-    // turn, the largest and the smallest of each kind left out. A single window
-    // reads whatever else the process did inside it: a compiler's one-off made
-    // CI read 453 KB a build against 285 KB, and 494 against 450, with nothing
-    // changed — and code it drops reads as the heap shrinking, which could hide
-    // an allocation. One such window of ten is left out. Levelling that
-    // allocates a build is in every window, and one that allocates every 50th
-    // build is in two of them, so the second stays in the mean and it fails.
-    // ⚠️ What it gives up: an allocation made once in 100 builds or rarer is in
-    // one window at most, and is not seen. No window is measured again for
-    // reading high: that would stop at the first clean one, and a recurring
-    // allocation has clean windows.
+    // #3118: held over ten windows of each, the two kinds taken in turn. A
+    // single window reads whatever else the process did inside it: a
+    // compiler's one-off made CI read 453 KB a build against 285 KB, and 494
+    // against 450, with nothing changed. A window a collection fell in is not
+    // kept: what a collection frees reads as the heap shrinking, which could
+    // hide an allocation. No window is measured again for reading high: that
+    // would stop at the first clean one, and a recurring allocation has clean
+    // windows.
+    // #4577: read as the lowest mean of five consecutive windows of each kind
+    // (`settledBytesPerBuild`, which says what it assumes and gives up), not
+    // the trimmed mean of all ten: a late tier spoiled six windows of ten.
+    // Since external memory is counted, a window with no collection could
+    // also read low for an array's store the sweeper released after an
+    // earlier one; none has been seen (the windows of a kind agree to about
+    // 1 KB), and one such window counts at a fifth in the run read.
     const unlevelled: number[] = [];
     const levelled: number[] = [];
     for (
@@ -634,9 +777,8 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
       Math.min(levelled.length, unlevelled.length),
       `a collection fell in too many windows: ${read}`,
     ).toBe(WINDOWS);
-    expect(trimmedMean(levelled), read).toBeLessThan(
-      trimmedMean(unlevelled) + LEVELLING_BYTES_PER_BUILD,
-    );
+    const settled = `settled ${Math.round(settledBytesPerBuild(levelled))} B against ${Math.round(settledBytesPerBuild(unlevelled))} B`;
+    expect(allocatesNoMore(levelled, unlevelled), `${read}: ${settled}`).toBe(true);
   });
 
   it('lends the same four arrays with the town levelled', () => {
@@ -673,6 +815,11 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     // waiting, and the kinds are taken in turn so that what the load does to
     // a core's speed falls on both alike. The fastest window of each kind is
     // the build's own cost; the bound stays three times.
+    // #4577: four windows a kind were too few. A loaded runner read all four
+    // levelled windows at 0.65–0.74 ms with the unlevelled ones at 0.21–0.44:
+    // the levelled code was still on an earlier tier of the compiler in every
+    // one. Twelve shorter windows a kind, the kind taken first alternating,
+    // give the last tier windows of its own to be read in (`costsLittle`).
     const cpuPerBuild = (land: LandClassMask, count: number): number => {
       const before = process.threadCpuUsage();
       builds(land, count);
@@ -681,16 +828,17 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     };
     const levelled: number[] = [];
     const unlevelled: number[] = [];
-    for (let window = 0; window < 4; window += 1) {
-      levelled.push(cpuPerBuild(block.mask, 100));
-      unlevelled.push(cpuPerBuild(NO_LAND_CLASS, 100));
+    for (let window = 0; window < 12; window += 1) {
+      if (window % 2 === 0) levelled.push(cpuPerBuild(block.mask, 50));
+      unlevelled.push(cpuPerBuild(NO_LAND_CLASS, 50));
+      if (window % 2 === 1) levelled.push(cpuPerBuild(block.mask, 50));
     }
     const read = (windows: readonly number[]): string =>
       windows.map((each) => `${each.toFixed(3)} ms`).join(', ');
     expect(
-      Math.min(...levelled),
+      costsLittle(levelled, unlevelled),
       `levelled ${read(levelled)}; unlevelled ${read(unlevelled)}`,
-    ).toBeLessThan(Math.min(...unlevelled) * 3);
+    ).toBe(true);
   });
 });
 

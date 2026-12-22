@@ -56,7 +56,7 @@ export type ButtonKind =
 
 interface ButtonCommonProps {
   readonly children: ReactNode;
-  readonly onClick?: () => void;
+  readonly onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   /**
    * Always `button` unless a form genuinely needs a submit.
    *
@@ -132,7 +132,7 @@ interface ButtonCommonProps {
   readonly size?: 'ride';
   /**
    * A control the touch lock must never stop — #1432: a release of the
-   * trainer's resistance (*End ERG*, *End workout*). Renders
+   * trainer's resistance (*End ERG*, *End workout and save*). Renders
    * `touch-lock.ts` §`TOUCH_LOCK_EXEMPT`, which that file's filter reads.
    */
   readonly touchLockExempt?: boolean;

@@ -471,3 +471,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the list, where D-6 counted 153 source directories), curated to exclude share-alike and
   non-commercial terms. This entry records a fact and changes no decision: D-1's rows stand as
   ADR 0087 left them. (#2959, from the review of #2948)
+- **2026-12-13** — **D-1 item 2 is superseded in part again, by [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**, accepted that day
+  ([#4334](https://github.com/openzigs/onyourleft/issues/4334)), for the built-in preset routes on
+  famous US roads only. Each preset file, committed under ODbL 1.0, holds a line drawn on the
+  project's own archive's streets and its USGS 3DEP heights, so *"No dataset derived from an
+  external source is committed for the game world"* stops being true for those files too. D-1
+  items 1 and 3, every row of D-1's table for the world, and D-3 are unchanged. This entry is a
+  pointer; the supersession is ADR 0112's.

@@ -320,6 +320,13 @@ export interface RoomCourse {
    */
   readonly drafting?: boolean;
   /**
+   * The room's draft strength, 0 to 100 whole percent (#4591, migration 0069,
+   * the owner's ruling of 2026-12-20): chosen by whoever made the room and
+   * fixed for it. Absent on a write is 100, the strength every room was
+   * ridden at before it; always present on a read.
+   */
+  readonly draftStrengthPercent?: number;
+  /**
    * A lap race's laps, items and the room's own seed (#1910, migration 0037):
    * chosen when the room is made and fixed for it. Absent for every room that
    * is not a lap race, on a write and on a read.
@@ -378,6 +385,12 @@ export interface PrivateRoom {
   readonly closedAt: number | null;
   /** Unix seconds: when a PUBLIC room's creator said it starts (#788), or `null` for one shared by its code. */
   readonly startsAt: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115 D-3), or
+   * `null` for a room on its creator's own route, whose file is in the blob
+   * store. A room that names one has no file there.
+   */
+  readonly builtInCourse: string | null;
 }
 
 /** Everything one rider's new room is, written together (#784). */
@@ -392,15 +405,30 @@ export interface NewPrivateRoom {
   /** Unix seconds: a PUBLIC room's start (#788). Absent, or `null`, for a room shared by its code. */
   readonly startsAt?: number | null;
   /**
+   * #4590: the id of the built-in course the room names (ADR 0115 D-3).
+   * Absent, or `null`, for a room on its creator's own route.
+   */
+  readonly builtInCourse?: string | null;
+  /**
    * #788: at most `limit` PUBLIC rooms made by the creator since
    * `sinceSeconds`, this one included — counted in the transaction that
    * writes, so two at once cannot each see room for one more.
    */
   readonly publicCap?: { readonly limit: number; readonly sinceSeconds: number };
+  /**
+   * #4318: at most `limit` rooms of ANY visibility made by the creator since
+   * `sinceSeconds`, this one included — the operator's
+   * `OYL_INSTANCE_ROOMS_PER_DAY`, counted in the same transaction as
+   * {@link publicCap}. Absent: no such limit.
+   */
+  readonly dailyCap?: { readonly limit: number; readonly sinceSeconds: number };
 }
 
-/** What writing a rider's new room came to (#784; `rate-limited`, #788's three a day). */
-export type RoomWritten = 'created' | 'code-taken' | 'rate-limited';
+/**
+ * What writing a rider's new room came to (#784; `rate-limited`, #788's three
+ * a day; `day-limit`, #4318's operator's limit).
+ */
+export type RoomWritten = 'created' | 'code-taken' | 'rate-limited' | 'day-limit';
 
 /**
  * A public room that is not over, as the listing reads it (#788): what a rider
@@ -417,6 +445,8 @@ export interface OpenPublicRoom {
   readonly grades: readonly (readonly [number, number])[];
   readonly ridingPosition: 'upright' | 'hoods' | 'drops';
   readonly drafting: boolean;
+  /** @see RoomCourse.draftStrengthPercent */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   /** A race that left its lobby. */
   readonly raceStarted: boolean;
@@ -755,6 +785,21 @@ export type HostedKeyPut =
   | { readonly outcome: 'stored' }
   /** There is no such athlete on this instance: nothing was written. */
   | { readonly outcome: 'no-athlete' };
+
+/**
+ * Which key a rider's hosted consent is for, as the app showed it to them
+ * (#4250): `shared` for the operator's one key offered in Share mode (#3512),
+ * `own` for any other.
+ */
+export type HostedConsentKind = 'own' | 'shared';
+
+export type HostedConsentPut =
+  | HostedKeyPut
+  /**
+   * The consent was for another key than the one it would be recorded as
+   * given to (#4250): nothing was written.
+   */
+  | { readonly outcome: 'key-changed' };
 
 /**
  * One of the instance's own keys as the store holds it (#1189, ADR 0047 D-5):
@@ -1892,12 +1937,47 @@ export interface ActivityIngestion {
   readonly recordSha256: string;
   /** Unix seconds. The stored `receivedAt` is never earlier than any before it. */
   readonly now: number;
+  /**
+   * The byte length of the original file (#4318, migration 0067), counted
+   * against the athlete's storage. Absent: stored as not measured.
+   */
+  readonly fileBytes?: number;
+  /**
+   * #4318: the operator's limits on the athlete, checked in the transaction
+   * that writes, so two uploads at once cannot each see room for one more. A
+   * file the athlete already holds is a duplicate, and no limit refuses it.
+   */
+  readonly limits?: IngestionLimits;
+}
+
+/** The operator's limits an ingestion is held to (#4318, `rider-limits.ts`). */
+export interface IngestionLimits {
+  /** The most the athlete's synced bytes may be, this ride's file and record included. */
+  readonly storageBytes?: number;
+  /** At most `limit` rides held that arrived at or after `sinceSeconds`, this one included. */
+  readonly rides?: { readonly limit: number; readonly sinceSeconds: number };
 }
 
 /** What ingesting did, and the record the athlete now holds for that file — the first one's on a duplicate. */
 export interface Ingested {
   readonly outcome: PutOutcome;
   readonly record: ActivityRecord;
+}
+
+/** An ingestion a limit refused (#4318): NOTHING was written. */
+export interface IngestRefused {
+  readonly outcome: 'storage-limit' | 'ride-limit';
+}
+
+/** What one athlete's synced rides and items hold (#4318). */
+export interface RiderStorage {
+  /** Bytes: every held ride's file and signed record, and every live item's body. */
+  readonly bytes: number;
+  /**
+   * The content keys of the athlete's rides whose file size is not recorded
+   * (ingested before migration 0067): their files are not in {@link bytes}.
+   */
+  readonly unmeasured: readonly string[];
 }
 
 /** A non-activity item, as a device puts it (#776). */
@@ -1909,6 +1989,12 @@ export interface SyncItemWrite {
   readonly digest: string;
   /** Unix seconds. */
   readonly now: number;
+  /**
+   * #4318: the most the athlete's synced bytes may be after this write,
+   * checked in its transaction. A write that does not grow them (the same
+   * size, or smaller) is never refused. Absent: no limit.
+   */
+  readonly storageBytes?: number;
 }
 
 /** One of an athlete's activities, with its place in the list (#38). */
@@ -2256,25 +2342,49 @@ export interface SqlStore {
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
   getAthleteHostedKey(athleteId: string): Promise<HeldHostedModelKey | undefined>;
   /**
-   * Clear `athleteId`'s own key, scrubbed: `true` if there was one. With
-   * `shared` (#3512, Share mode on): when a key WAS removed and the
-   * operator's key is held for another athlete, the rider now falls back to
-   * that shared key, so in the same transaction their consent, given to
-   * their own key, is withdrawn and their masking list tombstoned at
-   * `shared.at`, Unix seconds. Nothing removed, nothing withdrawn.
+   * Clear `athleteId`'s own key, scrubbed: `true` if there was one. In the
+   * same transaction, with `removal.at` in Unix seconds:
+   *
+   * - **Nothing left to use** (#4301): the athlete holds no key of their own
+   *   now, and the operator's one key is neither held for them nor, with
+   *   `removal.shareMode` off, offered to them. Their masking list is
+   *   tombstoned (#1251, the owner's ruling of 2026-10-26); their consent is
+   *   kept, as a key stored again at its origin keeps it.
+   * - **Share mode** (#3512, `removal.shareMode`): when a key WAS removed and
+   *   the operator's key is held for another athlete, the rider now falls back
+   *   to that shared key, so their consent, given to their own key, is
+   *   withdrawn and their masking list tombstoned.
+   *
+   * The operator's key held for the athlete themselves keeps both.
    */
-  clearAthleteHostedKey(athleteId: string, shared?: { readonly at: number }): Promise<boolean>;
+  clearAthleteHostedKey(
+    athleteId: string,
+    removal: { readonly at: number; readonly shareMode: boolean },
+  ): Promise<boolean>;
   /**
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
    * they had: `no-athlete` and nothing written for an athlete who is not here.
-   * With `shareMode` (#4106), `consent.shared` is not read: it is decided in
-   * the write's own transaction, true only where the athlete holds no key of
-   * their own and the operator's one key is held for ANOTHER athlete at
-   * `consent.origin`, so no key written between a check and the write can
-   * make a consent the shared key's that the rider did not give to it.
+   * Whether it was is decided in the write's own transaction (#4106): true
+   * only with `shareMode` on, where the athlete holds no key of their own and
+   * the operator's one key is held for ANOTHER athlete at `consent.origin`
+   * (read as {@link hostedKeyOriginOf} reads it, #4250), so no key written
+   * between a check and the write can make a consent the shared key's that
+   * the rider did not give to it. `shareMode` is required (#4250): no caller
+   * can leave it to a default.
+   *
+   * With `kind` (#4250), the key the app showed the rider: `own` needs a key
+   * the rider reads as their own (theirs, or the operator's key held for
+   * them), `shared` the operator's key offered to them in Share mode at
+   * `consent.origin`. Without a key of that kind to read, the answer is
+   * `key-changed` and nothing is written. Absent, as an app older than #4250
+   * sends it, the consent is recorded as decided.
    */
-  putHostedConsent(consent: HostedConsent, shareMode?: boolean): Promise<HostedKeyPut>;
+  putHostedConsent(
+    consent: Omit<HostedConsent, 'shared'>,
+    shareMode: boolean,
+    kind?: HostedConsentKind,
+  ): Promise<HostedConsentPut>;
   /**
    * At a start in Share mode (#3991, the Fable review of #3979): every consent
    * naming the origin of the operator's one key, of every rider with no key of
@@ -2290,12 +2400,13 @@ export interface SqlStore {
   /**
    * Withdraw `athleteId`'s hosted consent: `true` if there was one.
    *
-   * With `masking` (#4277), the athlete's masking list is tombstoned at
-   * `masking.at`, Unix seconds, SCRUBBED as {@link deleteSyncItem} is, in the
-   * withdrawal's own transaction, so no consent and list the rider sends
-   * between the two can lose the list while the consent stands.
+   * The athlete's masking list is tombstoned at `masking.at`, Unix seconds,
+   * SCRUBBED as {@link deleteSyncItem} is, in the withdrawal's own
+   * transaction (#4277), so no consent and list the rider sends between the
+   * two can lose the list while the consent stands. Required (#4301): no
+   * consent is withdrawn and its list left.
    */
-  clearHostedConsent(athleteId: string, masking?: { readonly at: number }): Promise<boolean>;
+  clearHostedConsent(athleteId: string, masking: { readonly at: number }): Promise<boolean>;
   /**
    * Withdraw the consent a status read found the shared key refuses (#4156),
    * and tombstone `athleteId`'s masking list at `at`, Unix seconds, in ONE
@@ -2561,7 +2672,20 @@ export interface SqlStore {
    * transaction. The same file from the same athlete is `duplicate` however
    * many requests race — the primary key decides, not a read before the write.
    */
-  ingestActivity(ingestion: ActivityIngestion): Promise<Ingested>;
+  ingestActivity(ingestion: ActivityIngestion): Promise<Ingested | IngestRefused>;
+  /**
+   * #4318: what the athlete's synced rides and items hold, counted against
+   * the operator's storage limit — the athlete's rows alone.
+   */
+  riderStorage(athleteId: string): Promise<RiderStorage>;
+  /**
+   * #4318: record the size of the file of a ride the athlete holds, measured
+   * from the blob for a row ingested before migration 0067. Only a row with
+   * no size yet is written, so a measurement racing a recorded size (a
+   * re-ingest, or another request's measurement) never overwrites it. `false`
+   * when the athlete holds no record of it, or its size is already recorded.
+   */
+  setActivityFileBytes(athleteId: string, contentSha256: string, bytes: number): Promise<boolean>;
   /**
    * Whether ANY athlete — or any but `exceptAthleteId` — holds a record of
    * this file. Not athlete-scoped, by design: a blob is shared by every
@@ -2581,7 +2705,7 @@ export interface SqlStore {
    * these exact bytes. Replacing a live item with different bytes is SCRUBBED
    * as {@link deleteSyncItem} is (#1944): a re-sent masking list drops a zone.
    */
-  putSyncItem(item: SyncItemWrite): Promise<'stored' | 'unchanged'>;
+  putSyncItem(item: SyncItemWrite): Promise<'stored' | 'unchanged' | 'storage-limit'>;
   getSyncItem(athleteId: string, kind: SyncKind, key: string): Promise<SyncItem | undefined>;
   /**
    * #1098: this athlete's LIVE items of one kind, newest first — what the
@@ -2728,7 +2852,10 @@ export interface SqlStore {
   listOpenPrivateRooms(): Promise<readonly OpenPrivateRoom[]>;
   /**
    * How many private rooms other than `exceptRoomId` that are not over ride a
-   * route by this digest — its blob is shared by all of them (#784).
+   * route by this digest — its blob is shared by all of them (#784). A room
+   * that names a built-in course is not counted, whatever digest it carries
+   * (#4590): it has no file, and its digest is its creator's word, so it must
+   * not keep another room's route on the instance.
    */
   countOpenPrivateRoomsWithRoute(routeSha256: string, exceptRoomId: string): Promise<number>;
   /**
@@ -3455,6 +3582,9 @@ export interface SqlStore {
    * synced rides with `efforts` — none withdraws them. Idempotent: an effort
    * already held keeps its id. `no-segment` or `no-ride`, and nothing
    * written, when either is not there; checked in the same transaction.
+   * #4473: a withdrawal (`efforts` empty) does not ask after the segment at
+   * all: a rider's own efforts are deleted whether or not it is still there,
+   * so `no-segment` is never its answer.
    */
   replaceSegmentEfforts(
     athleteId: string,
@@ -3512,8 +3642,12 @@ export interface SqlStore {
   ): Promise<readonly SegmentIntegrityLogEntry[]>;
   /** #68, for the account export: every segment THIS athlete published, oldest first. */
   listSegmentsPublishedBy(athleteId: string): Promise<readonly PublishedSegment[]>;
-  /** #68, for the account export: every effort THIS athlete shared, on any segment. */
-  listSharedEfforts(athleteId: string): Promise<readonly SegmentEffortRow[]>;
+  /**
+   * #68, for the account export: every effort THIS athlete shared, on any
+   * segment — or, with `segmentId` (#4473, `GET /v1/segment-efforts`), on that
+   * one only.
+   */
+  listSharedEfforts(athleteId: string, segmentId?: string): Promise<readonly SegmentEffortRow[]>;
 
   /**
    * Remove every row this athlete owns, the athlete included (#35). Answers
@@ -3739,6 +3873,21 @@ async function raiseFreeWriteUpAddresses(
  * row still reads `to`; once a later admission has raised it past `to`, that
  * admission's count was built on this one's, and the release lowers it by 1,
  * so the inherited part stays (the Fable review of `b8bfa4059`, finding 2).
+ *
+ * ⚠️ **Accepted gap (#4299).** A count an erase carried onto the address
+ * (`raiseFreeWriteUpAddresses`) is held at or past the `to` of an earlier
+ * account's admission on that mailbox, and that account's releases then
+ * lower it: the first by its whole amount when the row still reads its `to`,
+ * the rest by 1 each. So a mailbox can win back the whole allowance, 3 of
+ * the hosted 3, when the earlier account had all three open at the erase
+ * and released them after. It needs one mailbox confirmed by two accounts in
+ * turn, the first's jobs released after the second's erase. That equals the
+ * three a second address already gains.
+ * Closing it would mean recording which account raised each address row,
+ * which puts an account beside the address's fingerprint, and the policy
+ * says that row holds "not your account"; a carried floor without the
+ * account errs the other way, keeping a count the released job inflated.
+ * `sql-store.hosted-ai.test.ts` pins the gap at its bound.
  */
 interface FreeWriteUpRaise {
   readonly to: number;
@@ -3867,6 +4016,26 @@ function originOf(url: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A key's URL's origin exactly as `hosted-key.ts` §`hostedOriginOf` reads it
+ * (#4250), which the store may not import: `undefined` for a URL that is not
+ * `https:`, or that carries a user name, a password, a query or a fragment.
+ * Stricter than {@link originOf}: where a consent is decided to be the shared
+ * key's, a URL its use refuses must match no consent
+ * (`sql-store.shared-key.test.ts` holds the two equal).
+ */
+export function hostedKeyOriginOf(text: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return undefined;
+  if (url.hash !== '' || url.search !== '') return undefined;
+  return url.origin;
 }
 
 /**
@@ -4647,7 +4816,7 @@ const sessionFrom = (row: Selectable<SessionTable>): Session => ({
 const activityRecordFrom = (
   row: Omit<
     Selectable<ActivityRecordTable>,
-    'may_be_raced' | 'race_route_sha256' | 'visibility'
+    'may_be_raced' | 'race_route_sha256' | 'visibility' | 'file_bytes'
   > & {
     readonly visibility?: ActivityVisibility;
   },
@@ -4755,6 +4924,27 @@ async function nextReceivedAt(trx: Kysely<InstanceDatabase>, now: number): Promi
 }
 
 /**
+ * What one athlete's synced rides and items hold, in bytes (#4318): each held
+ * ride's file (`0` while unmeasured) and signed record, and each live item's
+ * body. Filtered on the athlete in both tables: another athlete's copy of the
+ * same file is theirs, and counts against them alone.
+ */
+async function storedBytes(db: Kysely<InstanceDatabase>, athleteId: string): Promise<number> {
+  const rides = await db
+    .selectFrom('activity_record')
+    .select(sql<number>`coalesce(sum(coalesce(file_bytes, 0) + length(signed_record)), 0)`.as('n'))
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirstOrThrow();
+  const items = await db
+    .selectFrom('sync_item')
+    .select(sql<number>`coalesce(sum(length(body)), 0)`.as('n'))
+    .where('athlete_id', '=', athleteId)
+    .where('deleted_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(rides.n) + Number(items.n);
+}
+
+/**
  * Insert a manifest row for an item, after removing whatever row it had. The
  * new `received_at` is taken BEFORE the old row goes, so removing the newest
  * row cannot lower it and put the new row behind a cursor already past the old.
@@ -4820,6 +5010,9 @@ const roomCourseFrom = (row: Selectable<RoomCourseTable>): RoomCourse => ({
   countdownMs: row.countdown_ms,
   rejoinWindowMs: row.rejoin_window_ms,
   drafting: row.drafting === 1,
+  // Read by type, so a database rolled back past 0069 reads as full strength.
+  draftStrengthPercent:
+    typeof row.draft_strength_percent === 'number' ? row.draft_strength_percent : 100,
   // All three or none (0037's CHECK). Read by type, so a database rolled back
   // past 0037 — no such columns — reads as the room it was.
   ...(typeof row.lap_laps === 'number' &&
@@ -4857,6 +5050,7 @@ const privateRoomFrom = (row: Selectable<PrivateRoomTable>): PrivateRoom => ({
   createdAt: row.created_at,
   closedAt: row.closed_at,
   startsAt: row.starts_at,
+  builtInCourse: row.built_in_course,
 });
 
 /**
@@ -6426,12 +6620,16 @@ function storeOver(
     replaceSegmentEfforts: (athleteId, segmentId, contentSha256, efforts, now) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          const segment = await trx
-            .selectFrom('segment')
-            .select('id')
-            .where('id', '=', segmentId)
-            .executeTakeFirst();
-          if (segment === undefined) return 'no-segment' as const;
+          // #4473: only a share needs the segment; taking one's own efforts
+          // off never depends on it.
+          if (efforts.length > 0) {
+            const segment = await trx
+              .selectFrom('segment')
+              .select('id')
+              .where('id', '=', segmentId)
+              .executeTakeFirst();
+            if (segment === undefined) return 'no-segment' as const;
+          }
           const ride = await trx
             .selectFrom('activity_record')
             .select('content_sha256')
@@ -6539,7 +6737,7 @@ function storeOver(
         ).map(publishedSegmentFrom),
       ),
 
-    listSharedEfforts: (athleteId) =>
+    listSharedEfforts: (athleteId, segmentId) =>
       exclusive(async () =>
         (
           await db
@@ -6547,6 +6745,9 @@ function storeOver(
             .selectAll()
             .select(flaggedColumn)
             .where('athlete_id', '=', athleteId)
+            .$if(segmentId !== undefined, (query) =>
+              query.where('segment_id', '=', segmentId as string),
+            )
             .orderBy('segment_id')
             .orderBy('started_at')
             .orderBy('id')
@@ -6713,7 +6914,35 @@ function storeOver(
 
     ingestActivity: (ingestion) =>
       exclusive(() =>
-        db.transaction().execute(async (trx) => {
+        db.transaction().execute(async (trx): Promise<Ingested | IngestRefused> => {
+          const { limits } = ingestion;
+          if (limits !== undefined) {
+            const held = await trx
+              .selectFrom('activity_record')
+              .select('content_sha256')
+              .where('athlete_id', '=', ingestion.athleteId)
+              .where('content_sha256', '=', ingestion.contentSha256)
+              .executeTakeFirst();
+            // #4318: a file the athlete holds already is a duplicate, never refused.
+            if (held === undefined) {
+              if (limits.storageBytes !== undefined) {
+                const after =
+                  (await storedBytes(trx, ingestion.athleteId)) +
+                  (ingestion.fileBytes ?? 0) +
+                  ingestion.signedRecord.byteLength;
+                if (after > limits.storageBytes) return { outcome: 'storage-limit' };
+              }
+              if (limits.rides !== undefined) {
+                const counted = await trx
+                  .selectFrom('activity_record')
+                  .select((eb) => eb.fn.countAll<number>().as('n'))
+                  .where('athlete_id', '=', ingestion.athleteId)
+                  .where('received_at', '>=', limits.rides.sinceSeconds)
+                  .executeTakeFirstOrThrow();
+                if (Number(counted.n) >= limits.rides.limit) return { outcome: 'ride-limit' };
+              }
+            }
+          }
           const receivedAt = await nextReceivedAt(trx, ingestion.now);
           const inserted = await trx
             .insertInto('activity_record')
@@ -6722,6 +6951,7 @@ function storeOver(
               content_sha256: ingestion.contentSha256,
               signed_record: ingestion.signedRecord,
               received_at: receivedAt,
+              file_bytes: ingestion.fileBytes ?? null,
             })
             .onConflict((conflict) =>
               conflict.columns(['athlete_id', 'content_sha256']).doNothing(),
@@ -6749,9 +6979,35 @@ function storeOver(
           return {
             outcome: inserted === undefined ? 'duplicate' : 'stored',
             record: activityRecordFrom(row),
-          } as const;
+          };
         }),
       ),
+
+    riderStorage: (athleteId) =>
+      exclusive(async () => {
+        const unmeasured = await db
+          .selectFrom('activity_record')
+          .select('content_sha256')
+          .where('athlete_id', '=', athleteId)
+          .where('file_bytes', 'is', null)
+          .execute();
+        return {
+          bytes: await storedBytes(db, athleteId),
+          unmeasured: unmeasured.map((row) => row.content_sha256),
+        };
+      }),
+
+    setActivityFileBytes: (athleteId, contentSha256, bytes) =>
+      exclusive(async () => {
+        const updated = await db
+          .updateTable('activity_record')
+          .set({ file_bytes: bytes })
+          .where('athlete_id', '=', athleteId)
+          .where('content_sha256', '=', contentSha256)
+          .where('file_bytes', 'is', null)
+          .executeTakeFirst();
+        return Number(updated.numUpdatedRows) > 0;
+      }),
 
     isContentHeld: (contentSha256, exceptAthleteId) =>
       exclusive(async () => {
@@ -6799,13 +7055,22 @@ function storeOver(
           db.transaction().execute(async (trx) => {
             const held = await trx
               .selectFrom('sync_item')
-              .select(['digest', 'deleted_at'])
+              .select(['digest', 'deleted_at', sql<number | null>`length(body)`.as('bytes')])
               .where('athlete_id', '=', item.athleteId)
               .where('kind', '=', item.kind)
               .where('item_key', '=', item.key)
               .executeTakeFirst();
             if (held !== undefined && held.deleted_at === null && held.digest === item.digest) {
               return 'unchanged' as const;
+            }
+            // #4318: refused only when it would pass the limit AND grow what
+            // the athlete holds, so a rider over a lowered limit can still
+            // replace an item with one no larger.
+            if (item.storageBytes !== undefined) {
+              const before = await storedBytes(trx, item.athleteId);
+              const replaced = held?.deleted_at === null ? Number(held.bytes ?? 0) : 0;
+              const after = before - replaced + item.body.byteLength;
+              if (after > item.storageBytes && after > before) return 'storage-limit' as const;
             }
             await replaceSyncRow(trx, {
               athleteId: item.athleteId,
@@ -6970,6 +7235,7 @@ function storeOver(
           countdown_ms: course.countdownMs,
           rejoin_window_ms: course.rejoinWindowMs,
           drafting: course.drafting === false ? 0 : 1,
+          draft_strength_percent: course.draftStrengthPercent ?? 100,
           ...lapRaceColumns(course.lapRace),
         };
         await db
@@ -7032,6 +7298,19 @@ function storeOver(
               .executeTakeFirstOrThrow();
             if (Number(made.n) >= publicCap.limit) return 'rate-limited';
           }
+          const { dailyCap } = created;
+          if (dailyCap !== undefined) {
+            // #4318: every room the creator made, private and public alike.
+            const made = await trx
+              .selectFrom('room_member')
+              .innerJoin('private_room', 'private_room.room_id', 'room_member.room_id')
+              .select((eb) => eb.fn.countAll<number>().as('n'))
+              .where('room_member.athlete_id', '=', created.creatorAthleteId)
+              .where('room_member.role', '=', 'creator')
+              .where('private_room.created_at', '>', dailyCap.sinceSeconds)
+              .executeTakeFirstOrThrow();
+            if (Number(made.n) >= dailyCap.limit) return 'day-limit';
+          }
           await trx
             .insertInto('room')
             .values({
@@ -7053,6 +7332,7 @@ function storeOver(
               countdown_ms: course.countdownMs,
               rejoin_window_ms: course.rejoinWindowMs,
               drafting: course.drafting === false ? 0 : 1,
+              draft_strength_percent: course.draftStrengthPercent ?? 100,
               ...lapRaceColumns(course.lapRace),
               race_started_at: null,
             })
@@ -7066,6 +7346,7 @@ function storeOver(
               created_at: created.createdAt,
               closed_at: null,
               starts_at: created.startsAt ?? null,
+              built_in_course: created.builtInCourse ?? null,
             })
             .execute();
           await trx
@@ -7208,6 +7489,7 @@ function storeOver(
           .where('room.route_sha256', '=', routeSha256)
           .where('private_room.room_id', '!=', exceptRoomId)
           .where('private_room.closed_at', 'is', null)
+          .where('private_room.built_in_course', 'is', null)
           .executeTakeFirstOrThrow();
         return Number(row.n);
       }),
@@ -7229,6 +7511,7 @@ function storeOver(
               'room_course.grades',
               'room_course.riding_position',
               'room_course.drafting',
+              'room_course.draft_strength_percent',
               'room_course.race_started_at',
             ])
             .where('room.visibility', '=', 'public')
@@ -7248,6 +7531,7 @@ function storeOver(
           grades: JSON.parse(row.grades) as [number, number][],
           ridingPosition: row.riding_position,
           drafting: row.drafting === 1,
+          draftStrengthPercent: row.draft_strength_percent,
           loop: row.route_loop === 1,
           raceStarted: row.race_started_at !== null,
         })),
@@ -10174,7 +10458,7 @@ function storeOver(
             };
       }),
 
-    clearAthleteHostedKey: (athleteId, shared) =>
+    clearAthleteHostedKey: (athleteId, removal) =>
       exclusive(() =>
         scrubbing(() =>
           db.transaction().execute(async (trx) => {
@@ -10183,51 +10467,70 @@ function storeOver(
               .where('athlete_id', '=', athleteId)
               .executeTakeFirst();
             const removed = Number(result.numDeletedRows) > 0;
-            if (!removed || shared === undefined) return removed;
-            // #3512 (the reviews of #3979): the rider falls back to the
-            // operator's key, held for another athlete and offered in Share
-            // mode. Their consent was to their OWN key, and is never carried
-            // over: withdrawn with their list, in the key's own transaction,
-            // so no job is admitted between the two under the old consent.
             const operators = await trx
               .selectFrom('hosted_model_key')
               .select('athlete_id')
               .where('slot', '=', 1)
               .executeTakeFirst();
-            if (operators === undefined || operators.athlete_id === athleteId) return removed;
+            const theirs = operators !== undefined && operators.athlete_id === athleteId;
+            const shared = operators !== undefined && !theirs && removal.shareMode;
+            if (!theirs && !shared) {
+              // #4301: no key left to use, so the list goes (#1251), here and
+              // not after a status read, so a key and list the rider sends
+              // meanwhile are never split.
+              await tombstoneMaskingList(trx, athleteId, removal.at);
+              return removed;
+            }
+            if (!removed || !shared) return removed;
+            // #3512 (the reviews of #3979): the rider falls back to the
+            // operator's key, held for another athlete and offered in Share
+            // mode. Their consent was to their OWN key, and is never carried
+            // over: withdrawn with their list, in the key's own transaction,
+            // so no job is admitted between the two under the old consent.
             const withdrawn = await trx
               .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
               .executeTakeFirst();
             if (Number(withdrawn.numDeletedRows) > 0) {
-              await tombstoneMaskingList(trx, athleteId, shared.at);
+              await tombstoneMaskingList(trx, athleteId, removal.at);
             }
             return removed;
           }),
         ),
       ),
 
-    putHostedConsent: (consent, shareMode) =>
+    putHostedConsent: (consent, shareMode, kind) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          let shared = consent.shared === true;
-          if (shareMode !== undefined) {
-            const own = await trx
-              .selectFrom('athlete_hosted_key')
-              .select('athlete_id')
-              .where('athlete_id', '=', consent.athleteId)
-              .executeTakeFirst();
-            const operators = await trx
-              .selectFrom('hosted_model_key')
-              .select(['url', 'athlete_id'])
-              .where('slot', '=', 1)
-              .executeTakeFirst();
-            shared =
-              shareMode &&
-              own === undefined &&
-              operators !== undefined &&
-              operators.athlete_id !== consent.athleteId &&
-              originOf(operators.url) === consent.origin;
+          const own = await trx
+            .selectFrom('athlete_hosted_key')
+            .select('athlete_id')
+            .where('athlete_id', '=', consent.athleteId)
+            .executeTakeFirst();
+          const operators = await trx
+            .selectFrom('hosted_model_key')
+            .select(['url', 'athlete_id'])
+            .where('slot', '=', 1)
+            .executeTakeFirst();
+          // The kind of key the rider reads now, as `hosted-settings.ts`
+          // §`standing` reads it: their own, or the operator's key held for
+          // them; else the operator's key offered to them in Share mode; else
+          // none.
+          const reads: HostedConsentKind | undefined =
+            own !== undefined ||
+            (operators !== undefined && operators.athlete_id === consent.athleteId)
+              ? 'own'
+              : operators !== undefined && shareMode
+                ? 'shared'
+                : undefined;
+          const shared =
+            reads === 'shared' && hostedKeyOriginOf(operators?.url ?? '') === consent.origin;
+          // #4250: the rider agreed to the key their app showed them; a key
+          // changed since (on another device, say) is not what they read.
+          // `own` needs a key of that kind to read, `shared` the shared key at
+          // the consent's origin: with neither, nothing is written.
+          if (kind !== undefined && (kind === 'shared' ? !shared : reads !== 'own')) {
+            return { outcome: 'key-changed' } as const;
           }
           const written = await sql<{ athlete_id: string }>`
             insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
@@ -10276,21 +10579,22 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId, masking) => {
-      const withdraw = () =>
-        db.transaction().execute(async (trx) => {
-          const result = await trx
-            .deleteFrom('athlete_hosted_consent')
-            .where('athlete_id', '=', athleteId)
-            .executeTakeFirst();
-          // #4277: the list goes in the consent's own transaction, so a
-          // consent and list sent since cannot fall between the two.
-          if (masking !== undefined) await tombstoneMaskingList(trx, athleteId, masking.at);
-          return Number(result.numDeletedRows) > 0;
-        });
+    clearHostedConsent: (athleteId, masking) =>
       // A list holds privacy zones: its body is scrubbed as a sync delete's is (#1796).
-      return exclusive(() => (masking === undefined ? withdraw() : scrubbing(withdraw)));
-    },
+      exclusive(() =>
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            const result = await trx
+              .deleteFrom('athlete_hosted_consent')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            // #4277: the list goes in the consent's own transaction, so a
+            // consent and list sent since cannot fall between the two.
+            await tombstoneMaskingList(trx, athleteId, masking.at);
+            return Number(result.numDeletedRows) > 0;
+          }),
+        ),
+      ),
 
     withdrawRefusedConsent: (athleteId, read, at) =>
       exclusive(() =>

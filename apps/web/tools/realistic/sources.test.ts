@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,8 @@ import {
   assetRecord,
   DELIVERY_CAR_SOURCE,
   FIELD_LIFE_SCRIPT,
-  FIELD_LIFE_SOURCE,
+  FIELD_LIFE_MODELLED_ON,
+  MODELLED_FROM,
   sketchfabVerdict,
   AMBIENTCG_GROUND_TEXTURES,
   AMBIENTCG_PHRASE,
@@ -37,6 +39,7 @@ import {
   encodingWords,
   ktxCreateArguments,
   OUTPUTS,
+  PINNED_BLENDER,
   PINNED_KTX,
   PINNED_KTX_VERSION_LINE,
   polyHavenAuthors,
@@ -66,6 +69,7 @@ import {
 } from './generated-trees';
 import {
   REALISTIC_CHAIN_LINK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_PEOPLE,
   REALISTIC_RIDER,
@@ -80,7 +84,7 @@ import {
   TOWN_STRUCTURE_SURFACES,
 } from '../../src/game/realistic-assets';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
-import { FIELD_LIFE_NODES } from '../../src/game/field-life-shapes';
+import { FIELD_LIFE_NODES, FIELD_LIFE_SHAPE_TRIANGLES } from '../../src/game/field-life-shapes';
 
 const polyHaven = SOURCES.find((source) => source.id === 'farm_field') as AssetSource;
 const makeHuman = SOURCES.find((source) => source.id === 'makehuman') as AssetSource;
@@ -362,9 +366,19 @@ describe('the pipeline’s own table', () => {
         expect(output.from, output.file).toBe(DRAWN_FROM);
         continue;
       }
+      // #3322: and so are the grown species' maps.
+      if (output.recipe.how === 'grown') {
+        expect(output.from, output.file).toBe(DRAWN_FROM);
+        continue;
+      }
       // #966: the wordmark is made from the owner's artwork, committed here.
       if (output.recipe.how === 'wordmark') {
         expect(output.from, output.file).toBe(WORDMARK_FROM);
+        continue;
+      }
+      // #4387: a modelled file is this repository's own work, from no source.
+      if (output.recipe.how === 'modelled') {
+        expect(output.from, output.file).toBe(MODELLED_FROM);
         continue;
       }
       // #1283: a generated tree is this repository's own work, wearing two
@@ -387,7 +401,10 @@ describe('the pipeline’s own table', () => {
     // Non-vacuity: the four bicycle maps, and only they, are drawn.
     expect(OUTPUTS.filter((output) => output.recipe.how === 'drawn')).toHaveLength(4);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'wordmark')).toHaveLength(1);
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'modelled')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'signs')).toHaveLength(1);
+    // #3322: the leaf atlas's two maps and four barks' two each.
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'grown')).toHaveLength(10);
   });
 
   it('downloads nothing it does not use', () => {
@@ -565,6 +582,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       if (recipe.how === 'drawn') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       // #3279: and so is the signs' atlas, whose cells the shader reads by row from the top.
       if (recipe.how === 'signs') expect(recipe.ktx2.origin, output.file).toBe('top-left');
+      // #3322: and the grown species' maps, read from the top row by cell.
+      if (recipe.how === 'grown') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       if (recipe.how === 'blender') {
         // #1585: the house models' atlas is read at their GLBs' own texture
         // coordinates, which `GLTFLoader` never flips, and Blender writes it
@@ -615,14 +634,19 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       const recipe = output.recipe;
       // A generated tree's own file is a GLB; its strips are held below.
       const step =
-        recipe.how === 'verbatim' || recipe.how === 'generated' ? undefined : recipe.ktx2;
+        recipe.how === 'verbatim' || recipe.how === 'generated' || recipe.how === 'modelled'
+          ? undefined
+          : recipe.ktx2;
       if (step === undefined) continue;
       // #624: a roughness map is data — linear, never sRGB colour.
       // #966: the wordmark is a cut-out over its board, so it keeps its alpha.
       // #1274: the chain-link's wire opacity is data too, a number a texel.
       expect(step.encoding, output.file).toBe(
         // #3279: the signs' atlas is cut out by its alpha.
-        recipe.how === 'wordmark' || recipe.how === 'signs'
+        // #3322: and so is the grown species' leaf atlas.
+        recipe.how === 'wordmark' ||
+          recipe.how === 'signs' ||
+          output.file === REALISTIC_GROWN_LEAVES.colour
           ? 'colour-alpha'
           : output.file.includes('_nor_gl_')
             ? 'normal'
@@ -768,8 +792,9 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     );
     for (const file of files) {
       const output = OUTPUTS.find((each) => each.file === file);
-      expect(output?.recipe.how, file).toBe('blender');
-      if (output?.recipe.how !== 'blender') continue;
+      // #4387: or a modelling run, which writes its report as a Blender run does.
+      expect(['blender', 'modelled'], file).toContain(output?.recipe.how);
+      if (output?.recipe.how !== 'blender' && output?.recipe.how !== 'modelled') continue;
       const script = readFileSync(join(PIPELINE, output.recipe.script), 'utf8');
       for (const field of Object.keys(EXPECTED_REPORTS[file] ?? {})) {
         expect(script, `${file}: ${field}`).toContain(`"${field}": `);
@@ -1359,48 +1384,57 @@ describe('the PSX cars: a placed archive with no Sketchfab record — #2847, ADR
   });
 });
 
-describe('the field life: Quaternius’s Farm Animal Pack — #3286, the owner’s ruling of 2026-11-28 on #3384', () => {
-  const source = SOURCES.find((each) => each.id === FIELD_LIFE_SOURCE.id) as AssetSource;
+describe('the field life: modelled here — #3286, and #4387 since the owner’s ruling of 2026-12-14', () => {
   const lock = JSON.parse(
     readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inputs.lock.json'), 'utf8'),
   ) as InputLock;
 
-  it('asks its run for every shape the view reads, by name, and reads only the two FBX files', () => {
+  it('asks its run for every shape the view reads, by name, and reads nothing downloaded', () => {
     const output = OUTPUTS.find((each) => each.file === REALISTIC_FIELD_LIFE);
-    expect(output?.recipe.how).toBe('blender');
-    if (output?.recipe.how !== 'blender') return;
+    expect(output?.recipe.how).toBe('modelled');
+    if (output?.recipe.how !== 'modelled') return;
     expect(output.recipe.script).toBe(FIELD_LIFE_SCRIPT);
     expect(output.recipe.args.map((each) => each.split('|')[0])).toEqual(
       FIELD_LIFE_NODES.map((node) => node.name),
     );
-    // The FBX files, never the pack's `.blend`, which can carry a script.
-    for (const arg of output.recipe.args) expect(arg).not.toMatch(/\.blend/);
-    expect(source.origin.from).toBe('placed');
-    if (source.origin.from !== 'placed') return;
-    expect(source.origin.members.map((member) => member.path).sort()).toEqual([
-      'FBX/Cow.fbx',
-      'FBX/Sheep.fbx',
-    ]);
+    // Each shape is told its kind, its level and the ceiling it is held to.
+    for (const [index, arg] of output.recipe.args.entries()) {
+      const node = FIELD_LIFE_NODES[index] as (typeof FIELD_LIFE_NODES)[number];
+      const [, kind, pose, coat, , level, most] = arg.split('|');
+      expect(kind, node.name).toBe(node.kind);
+      expect(pose, node.name).toBe(node.pose);
+      if (node.kind !== 'bale') {
+        expect(coat, node.name).toBe(node.coat);
+        expect(level, node.name).toBe(node.level);
+      }
+      expect(Number(most), node.name).toBe(
+        FIELD_LIFE_SHAPE_TRIANGLES[node.kind === 'bale' ? 'bale' : node.level],
+      );
+    }
+    // Nothing is downloaded for it: no source, and nothing in the lock.
+    expect(output.from).toBe(MODELLED_FROM);
+    expect(SOURCES.some((each) => each.id === output.from)).toBe(false);
+    expect(lock.sources.some((each) => each.id === 'quaternius-farm-animal-pack')).toBe(false);
   });
 
-  it('is held to its own page’s CC0 line, and records whom it credits', () => {
-    expect(licenceVerdict(source, `<div>${FIELD_LIFE_SOURCE.licencePhrase}</div>`)).toMatchObject({
-      kept: true,
-      licence: 'CC0-1.0',
-    });
-    expect(licenceVerdict(source, '<div>License QAL</div>')).toMatchObject({ kept: false });
+  it('is recorded as this repository’s own CC0 work, its input the script it is modelled by', () => {
     const record = Object.fromEntries(assetRecord(REALISTIC_FIELD_LIFE, lock, 'digest'));
     expect(record.licence).toBe('CC0-1.0');
-    // #3384's review: says who downloaded it, which was not the owner. The
-    // field holds only the who, and the record adds "downloaded by" (#3475).
-    expect(source.origin.from === 'placed' && source.origin.downloadedBy).toBe(
-      'an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
-    );
-    expect(record.source).toMatch(
-      /^itch\.io \(downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286\), /,
-    );
-    expect(record.creator).toBe('Quaternius');
-    expect(record.input).toBe(FIELD_LIFE_SOURCE.licencePage);
+    expect(record.read).toBe(FIELD_LIFE_MODELLED_ON);
+    expect(record.source).toMatch(/^This repository, #4387 \(https:\/\/github\.com\//);
+    expect(record.creator).toBeUndefined();
+    expect(record.input).toBe('apps/web/tools/realistic/blender/process_field_life.py');
     expect(record.script).toBe('apps/web/tools/realistic/blender/process_field_life.py');
+    expect(record.tool).toBe(PINNED_BLENDER);
+    // The digest of the committed script's bytes, read here on their own.
+    expect(record.inputsha256).toBe(
+      createHash('sha256')
+        .update(
+          readFileSync(
+            join(dirname(fileURLToPath(import.meta.url)), 'blender', 'process_field_life.py'),
+          ),
+        )
+        .digest('hex'),
+    );
   });
 });

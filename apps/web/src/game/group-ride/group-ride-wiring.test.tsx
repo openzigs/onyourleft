@@ -27,14 +27,28 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it as vitestIt,
+  vi,
+} from 'vitest';
 
-import { BOT_TACTIC_WHEEL_GAP_METRES, watts, type CueKind } from '@onyourleft/domain';
+import {
+  BOT_TACTIC_WHEEL_GAP_METRES,
+  ROTATION_WINDOW_MS,
+  watts,
+  type CueKind,
+} from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
 import { RIDE_MAY_STOP_SPOKEN } from '../../ride/controller';
-import { GROUP_RIDE_CUE_SOUND, RIDE_CUE_LEVEL } from '../audio-cues';
+import { GROUP_RIDE_CUE_SOUND, GROUP_RIDE_WALKTHROUGH_SOUND, RIDE_CUE_LEVEL } from '../audio-cues';
 import type { CueOutput } from '../audio-port';
 import { recordingOutput, type RecordedCall } from '../audio-testing';
 import { CUES_STORAGE_KEY } from '../cue-preference';
@@ -84,7 +98,16 @@ const seen = vi.hoisted(() => ({
   /** Every `GameSimulation` built, newest last: read, never called. */
   simulations: [] as Pick<GameSimulation, 'draftFactor' | 'state'>[],
   /** Every frame's scene input, in order. */
-  frames: [] as Pick<SceneInput, 'raceBots' | 'steeredLateral' | 'botDistance' | 'state'>[],
+  frames: [] as Pick<
+    SceneInput,
+    | 'raceBots'
+    | 'steeredLateral'
+    | 'botDistance'
+    | 'state'
+    | 'groupRide'
+    | 'sceneryCyclists'
+    | 'movingCars'
+  >[],
   /** The group's session as the ride's newest step left it (#3307): read, never called. */
   session: undefined as GroupRideSession | undefined,
   /** Each cue the group's steps selected (#3306), and the frame whose steps selected it. */
@@ -251,6 +274,23 @@ const renderer: GameRenderer = {
 };
 
 const FRAME_MS = 250;
+/**
+ * The frame a long stretch of ride is ridden in, ms: the rotation's decision
+ * window, **one second**. A ride covers the same time whatever the frame: the
+ * simulation and the line are stepped in twentieths of a second for the time
+ * a frame covers (`simulation.ts` §`SIMULATION_STEP_SECONDS`), and the
+ * rotation decides once a window. What a longer frame saves is the scene and
+ * the HUD drawn on frames no case reads, about four fifths of a
+ * quarter-second frame's cost (#4233). In quarter-second frames the ride to
+ * the front was 402 frames, over half of Vitest's 5 s under coverage (#4233),
+ * and a ride that cues was 200 to 260 (#4432).
+ *
+ * ⚠️ A ride in these frames ends ON a window's boundary, where a press is
+ * taken by the decision itself: a case that presses after one rides an
+ * ordinary frame first (`rideToTheFront`, #3307). A case reads frame by frame
+ * (a camera's ease, the frame after a finish) in quarter-second frames still.
+ */
+const WINDOW_FRAME_MS = ROTATION_WINDOW_MS;
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -346,8 +386,48 @@ function ridePort(
   };
 }
 
+/**
+ * #4432: **a case that times out does not take the next case with it.** A
+ * timeout ends a case in the middle of a ride, and the ride runs on: its
+ * frames ran the next case's callbacks, and what followed it (a `leave()`, a
+ * second mount) unmounted the next case's screen or took its place. On CI the
+ * case after a timed-out one failed in 21 ms with nothing on its picker
+ * (the merge queue's runs of 2026-12-16).
+ *
+ * Two halves, as `model-pacer-wiring.test.tsx` has them (#4257):
+ *
+ * - **the case's own body is kept** ({@link it}), and the teardown waits for
+ *   it ({@link leaveCase}), so the next case starts only once it has stopped;
+ * - **it stops at its next step**: once its teardown has begun
+ *   ({@link caseOver}), every step a case takes through this file's helpers
+ *   throws ({@link stillRiding}) rather than riding on to its end.
+ *
+ * `caseOver` is one flag for the file and needs no more: the next case cannot
+ * begin, and clear it, until the body before it has finished.
+ */
+let caseOver = false;
+/** The body of the case that is running, or of the last one that ran. */
+let caseBody: Promise<unknown> = Promise.resolve();
+
+/** Throws in a case whose teardown has begun: before each step, and after each frame. */
+function stillRiding(): void {
+  if (caseOver) throw new Error('the case that took this step has ended');
+}
+
+/** Vitest's `it`, keeping the case's body so that its teardown can wait for it (#4432). */
+function it(name: string, body: () => void | Promise<void>): void {
+  vitestIt(name, () => {
+    const running = (async () => {
+      await body();
+    })();
+    caseBody = running.catch(() => undefined);
+    return running;
+  });
+}
+
 /** A screen as a case finds it: no ride, the clock at its start, announcements silenced. */
 function freshScreen(): void {
+  caseOver = false;
   seen.simulations.length = 0;
   seen.frames.length = 0;
   seen.session = undefined;
@@ -379,6 +459,7 @@ function freshScreen(): void {
 
 /** Leave a case's ride: unmounted, and nothing it kept on the device or stubbed. */
 function leaveScreen(): void {
+  caseOver = true;
   mounted?.unmount();
   mounted = undefined;
   localStorage.clear();
@@ -386,10 +467,47 @@ function leaveScreen(): void {
   vi.unstubAllGlobals();
 }
 
+/**
+ * Leave the case: at once, so the teardown is never left undone, then wait
+ * for a body a timeout left running, and leave again whatever it did on its
+ * way to its next step (#4432).
+ */
+async function leaveCase(): Promise<void> {
+  leaveScreen();
+  await caseBody;
+  leaveScreen();
+}
+
 beforeEach(freshScreen);
-afterEach(leaveScreen);
+afterEach(leaveCase);
+
+/**
+ * A ride ridden once for the describe it is called in, before its cases: on a
+ * screen as a case finds it, and left as a case leaves it. Under the same
+ * guard as a case's body (#4432, the review of PR #4475): a hook that reaches
+ * its own stop is left riding as a timed-out case is, and Vitest fails the
+ * describe's cases without running them, then runs its `afterAll`. That hook
+ * waits for the ride here, so the next describe's first case starts only once
+ * it has stopped, and it stops at its next step.
+ */
+function riddenOnce(body: () => Promise<void>): void {
+  beforeAll(() => {
+    const running = (async () => {
+      freshScreen();
+      try {
+        await body();
+      } finally {
+        leaveScreen();
+      }
+    })();
+    caseBody = running.catch(() => undefined);
+    return running;
+  });
+  afterAll(leaveCase);
+}
 
 async function clickThrough(element: HTMLElement | undefined): Promise<void> {
+  stillRiding();
   expect(element).toBeDefined();
   await act(async () => {
     element?.click();
@@ -457,6 +575,7 @@ interface Setup {
 }
 
 async function open(setup: Setup = {}): Promise<void> {
+  stillRiding();
   const port: GamePort = {
     listRoutes: () => Promise.resolve([setup.route ?? ROUTE]),
     loadGhost: () => Promise.resolve(undefined),
@@ -494,31 +613,57 @@ async function open(setup: Setup = {}): Promise<void> {
   }
 }
 
-/** Run `frames` quarter-second frames of the ride in progress; the draft factor after each. */
-async function frames(count: number): Promise<number[]> {
+/**
+ * Run `count` frames of the ride in progress, a quarter of a second each
+ * unless said ({@link WINDOW_FRAME_MS} for a long stretch nothing reads frame
+ * by frame); the draft factor after each.
+ */
+async function frames(count: number, ms = FRAME_MS): Promise<number[]> {
   const factors: number[] = [];
   for (let frame = 0; frame < count; frame += 1) {
+    stillRiding();
     // Every callback waiting: the ride's, and since #3307 the one poll the
     // HUD's gamepad reader makes as a group ride mounts it.
     const due = pending;
     if (due.length === 0) break;
     pending = [];
-    nowMs += FRAME_MS;
+    nowMs += ms;
     seen.frame += 1;
     await act(async () => {
       for (const next of due) next(nowMs);
       await Promise.resolve();
     });
+    stillRiding();
     factors.push(seen.simulations.at(-1)?.draftFactor ?? Number.NaN);
   }
   return factors;
 }
 
-/** Open the picker, press *Ride*, and ride. */
-async function ride(setup: Setup, count: number): Promise<number[]> {
+/**
+ * Open the picker, press *Ride* on {@link SHORT}, and ride a group over its
+ * finish: the draft factor after each frame. To within 60 m of the finish in
+ * frames of a second ({@link WINDOW_FRAME_MS}), which no case reads one by
+ * one, and from there for 15 s in quarter-second frames, which the cases do
+ * read: the frame the group ends on, the frames the camera eases over, the
+ * frames ridden alone. All of it in quarter-second frames was 240 of them,
+ * 2.9 and 3.3 s of two cases' 5 s under coverage on CI (#4432).
+ */
+async function rideOverTheFinish(): Promise<number[]> {
+  const factors = await ride({ group: true, route: SHORT, port: ridePort() }, 1);
+  const near = SHORT.profile.totalDistance - 60;
+  for (let frame = 0; frame < 120 && (lastFrame()?.state.ride.distance ?? 0) < near; frame += 1) {
+    factors.push(...(await frames(1, WINDOW_FRAME_MS)));
+  }
+  expect(lastFrame()?.state.ride.distance).toBeLessThan(SHORT.profile.totalDistance);
+  factors.push(...(await frames(60)));
+  return factors;
+}
+
+/** Open the picker, press *Ride*, and ride `count` frames, a quarter of a second each unless said. */
+async function ride(setup: Setup, count: number, ms = FRAME_MS): Promise<number[]> {
   await open(setup);
   await clickThrough(rideButton());
-  return frames(count);
+  return frames(count, ms);
 }
 
 const lastFrame = () => seen.frames.at(-1);
@@ -526,17 +671,18 @@ const lastFrame = () => seen.frames.at(-1);
 /**
  * Ride on until the line waits for the rider and says so: the frames it took.
  * A rider who has eased off ({@link easingRider}) is past the wait's 15 m in
- * about twelve seconds; at most `most` quarter-second frames.
+ * about twelve seconds; at most `most` frames, a quarter of a second each
+ * unless said.
  */
-async function untilRegroup(most = 100): Promise<number> {
+async function untilRegroup(most = 100, ms = FRAME_MS): Promise<number> {
   let ridden = 0;
   while (seen.session?.cue?.kind !== 'regroup' && ridden < most) {
-    await frames(1);
+    await frames(1, ms);
     ridden += 1;
   }
   expect(seen.session?.cue?.kind).toBe('regroup');
   // The HUD draws a cue on the frame after the steps that selected it.
-  await frames(1);
+  await frames(1, ms);
   return ridden + 1;
 }
 
@@ -576,6 +722,26 @@ describe('a group ride started from Your ride puts the group in the ride — #33
     const draft = drafts.at(-1);
     expect(draft?.inDraft).toBe(true);
     expect(draft?.inDraftMetres ?? 0).toBeGreaterThan(0.1 * (draft?.riddenMetres ?? Infinity));
+  });
+
+  it('asks every frame of the group for the oncoming traffic, as a group ride — #4363', async () => {
+    // The consumer of `SceneInput.groupRide`, optional the unsafe way round:
+    // `scene.ts` puts nothing on the road beside bots and a steered rider
+    // unless the frame says it is a group ride's, so a dropped flag shows only here.
+    await ride({ group: true, port: ridePort() }, 40);
+    const drawing = seen.frames.filter((frame) => frame.raceBots !== undefined);
+    expect(drawing.length).toBeGreaterThan(0);
+    for (const frame of drawing) {
+      expect(frame.groupRide).toBe(true);
+      expect(frame.sceneryCyclists).toBe(true);
+      expect(frame.movingCars).toBe(true);
+    }
+  });
+
+  it('says no frame of the same press without the group is a group ride’s — #4363', async () => {
+    await ride({ port: ridePort() }, 40);
+    expect(seen.frames.length).toBeGreaterThan(0);
+    expect(seen.frames.every((frame) => frame.groupRide === false)).toBe(true);
   });
 
   it('shelters a rider who chose no draft in Your ride not at all, and says so — #2967', async () => {
@@ -1142,12 +1308,16 @@ describe('what a group ride is not offered beside — ADR 0101 D-1.5', () => {
     await clickThrough(rideButton());
     // Ride until the lap line is behind the rider, then ten seconds more: no
     // more frames than that, which were this case's cost under coverage
-    // (#3540). The bound only stops a rider who never gets there.
+    // (#3540), and in frames of a second, since no frame on the way is read
+    // (#4432: 3.1 s of its 5 s under coverage on CI in quarter-second ones).
+    // The bound only stops a rider who never gets there.
     const lap = SHORT_LOOP.profile.totalDistance;
     const ridden = () => seen.simulations[0]?.state.ride.distance ?? 0;
-    for (let frame = 0; frame < 240 && ridden() <= lap; frame += 1) await frames(1);
+    for (let frame = 0; frame < 60 && ridden() <= lap; frame += 1) {
+      await frames(1, WINDOW_FRAME_MS);
+    }
     expect(ridden()).toBeGreaterThan(lap);
-    const factors = await frames(40);
+    const factors = await frames(10, WINDOW_FRAME_MS);
     // The group is still there on the second lap: drawn, drafting the rider, and kept.
     expect(lastFrame()?.raceBots).toHaveLength(5);
     expect(Math.min(...factors)).toBeLessThan(1);
@@ -1201,7 +1371,7 @@ describe('what a group ride is not offered beside — ADR 0101 D-1.5', () => {
 
 describe('the group ride ends at the finish — the review of PR #3364', () => {
   it('rides in the line to the finish, and on alone past it: no draft, no bots, nothing more kept', async () => {
-    const factors = await ride({ group: true, route: SHORT, port: ridePort() }, 240);
+    const factors = await rideOverTheFinish();
     const distances = seen.frames.map((frame) => frame.state.ride.distance);
     const finish = SHORT.profile.totalDistance;
     expect(distances.at(-1)).toBeGreaterThan(finish + 30);
@@ -1266,7 +1436,7 @@ describe('the camera shows the line — #3371', () => {
   });
 
   it('eases back to the solo camera over a second and a half once the group is gone at the finish', async () => {
-    await ride({ group: true, route: SHORT, port: ridePort() }, 240);
+    await rideOverTheFinish();
     // The first scene with no bots on it: the group ended a step before.
     const ended = seen.frames.findIndex(
       (frame, index) => index > 0 && frame.raceBots === undefined,
@@ -1522,18 +1692,20 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     heartRate: { value: 140, live: true, paired: true },
   });
 
-  /** One quarter-second frame: every callback waiting, the ride's and the pad's poll. */
-  async function pump(): Promise<void> {
+  /** One frame, a quarter of a second unless said: every callback waiting, the ride's and the pad's poll. */
+  async function pump(ms = FRAME_MS): Promise<void> {
+    stillRiding();
     const due = pending;
     if (due.length === 0) throw new Error('the ride asked for no frame');
     pending = [];
-    nowMs += FRAME_MS;
+    nowMs += ms;
     seen.frame += 1;
     await act(async () => {
       for (const callback of due) callback(nowMs);
       await Promise.resolve();
       await Promise.resolve();
     });
+    stillRiding();
   }
 
   const hudButton = (name: string): HTMLButtonElement | undefined =>
@@ -1552,17 +1724,23 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   /**
    * Start a group of three bots and ride, holding the wheel, until the rider
    * is on the front of a steady line; `each` runs before every frame on the
-   * way. Returns the log the recording had been handed by then.
+   * way, a decision window each ({@link WINDOW_FRAME_MS}), for at most 400 s
+   * of ride, and then one quarter-second frame more. A real frame never ends
+   * on a window's boundary, and a press made on one is taken by the decision
+   * itself: that frame puts a case's press inside a window again, where the
+   * rotation has to hold it for the next decision (the review of PR #4431).
+   * Returns the log the recording had been handed by then.
    */
   async function rideToTheFront(each: () => Promise<void> = () => Promise.resolve()) {
     await open({ group: true, size: '3', port: ridePort(), read: holding });
     await clickThrough(rideButton());
-    for (let frame = 0; frame < 1_600; frame += 1) {
+    for (let frame = 0; frame < 400; frame += 1) {
       if (seen.session?.role === 'on-front' && seen.session.phase === 'steady') {
+        await pump();
         return facts.at(-1)?.log ?? [];
       }
       await each();
-      await pump();
+      await pump(WINDOW_FRAME_MS);
     }
     throw new Error(`the rider never reached the front: ${JSON.stringify(kept())}`);
   }
@@ -1586,41 +1764,63 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   }
 
   /**
-   * The log an unpressed ride to the front was handed, for the lane-key case
-   * to compare its pressed ride with. Every ride here starts from the same
-   * seed, clock and readings, so it is the control case's ride too. Ridden
-   * once, before every case, on a screen as a case finds it and left as a
-   * case leaves it, so the lane-key case rides once in any order and run
-   * alone: riding both in it ran past Vitest's 5 s on CI (#3391). A copy, so
-   * nothing ridden after can reach it.
+   * An unpressed ride to the front and a decision window on, read as the
+   * control case reads it and as the lane-key case compares its pressed ride
+   * with. Every ride here starts from the same seed, clock and readings.
+   * Ridden once, before every case, on a screen as a case finds it and left
+   * as a case leaves it, so the lane-key case rides once in any order and run
+   * alone: riding both in it ran past Vitest's 5 s on CI (#3391). The control
+   * case rides nothing of its own either (#4233): what it asserts is read
+   * here, from the screen, the line and the recording while the ride is
+   * mounted. Copies, so nothing ridden after can reach them.
    */
-  let unpressedLog: Awaited<ReturnType<typeof rideToTheFront>> | undefined;
+  let unpressed:
+    | {
+        /** The log the recording had been handed on reaching the front. */
+        readonly log: Awaited<ReturnType<typeof rideToTheFront>>;
+        /** On reaching the front: whether the HUD's pull-off button is unavailable. */
+        readonly pullOffUnavailable: boolean | undefined;
+        /** A decision window on, nothing pressed: the line, the recording and the frame drawn. */
+        readonly phase: GroupRideSession['phase'] | undefined;
+        readonly role: GroupRideSession['role'] | undefined;
+        readonly kept: ReturnType<typeof kept>;
+        readonly steeredLateral: number | undefined;
+        readonly presses: GroupRideFact['presses'];
+      }
+    | undefined;
 
-  beforeAll(async () => {
-    freshScreen();
+  riddenOnce(async () => {
     noPadsOneLine();
     try {
-      unpressedLog = structuredClone(await rideToTheFront());
+      const log = structuredClone(await rideToTheFront());
+      const pullOffUnavailable = hudButton(PULL_OFF_BUTTON_LABEL)?.hasAttribute('aria-disabled');
+      await aWindowOn();
+      unpressed = structuredClone({
+        log,
+        pullOffUnavailable,
+        phase: seen.session?.phase,
+        role: seen.session?.role,
+        kept: kept(),
+        steeredLateral: lastFrame()?.steeredLateral,
+        presses: facts.at(-1)?.presses,
+      });
     } finally {
       padsAndLineRestored();
-      leaveScreen();
     }
   });
 
-  it('leaves a rider who presses nothing on the front: the control for the three below', async () => {
-    await rideToTheFront();
+  it('leaves a rider who presses nothing on the front: the control for the three below', () => {
+    expect(unpressed).toBeDefined();
     // On the front the button is available, and the rider is drawn in the line's lane.
-    expect(hudButton(PULL_OFF_BUTTON_LABEL)?.hasAttribute('aria-disabled')).toBe(false);
-    await aWindowOn();
-    expect(seen.session?.phase).toBe('steady');
-    expect(seen.session?.role).toBe('on-front');
-    expect(kept()).toMatchObject({ phase: 'steady', role: 'on-front' });
-    expect(lastFrame()?.steeredLateral).toBe(0);
-    expect(facts.at(-1)?.presses).toBeUndefined();
+    expect(unpressed?.pullOffUnavailable).toBe(false);
+    expect(unpressed?.phase).toBe('steady');
+    expect(unpressed?.role).toBe('on-front');
+    expect(unpressed?.kept).toMatchObject({ phase: 'steady', role: 'on-front' });
+    expect(unpressed?.steeredLateral).toBe(0);
+    expect(unpressed?.presses).toBeUndefined();
   });
 
   it('ends the pull on the lane key toward the pull-off side, and hears no key off the front', async () => {
-    const unpressed = unpressedLog;
     expect(unpressed).toBeDefined();
     // The same line again, the key pressed before every frame in every role but on-front…
     const roles = new Set<string>();
@@ -1633,7 +1833,7 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     // …is the unpressed ride: no rotation started, no order changed, the lane never moved.
     expect(roles.has('second-wheel')).toBe(true);
     expect(pressed.length).toBeGreaterThan(4);
-    expect(pressed).toStrictEqual(unpressed);
+    expect(pressed).toStrictEqual(unpressed?.log);
     expect(seen.frames.every((frame) => (frame.steeredLateral ?? 0) === 0)).toBe(true);
 
     // Held on the front: one press, and its repeats.
@@ -1898,48 +2098,47 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
 
   /**
    * How long a ride that cues rides on at most once the line has waited and
-   * the rider pedals again, frames: 2 min. It rides until a second kind of cue
-   * is selected, and a frame more so it is owed: a fixed 25 s until #3633, when
-   * the line at its real length took from 35 s to over a minute, from one run
-   * to the next, to the rider's next cue.
+   * the rider pedals again, frames of a second: 2 min. It rides until a second
+   * kind of cue is selected, and a frame more so it is owed: a fixed 25 s until
+   * #3633, when the line at its real length took from 35 s to over a minute,
+   * from one run to the next, to the rider's next cue.
    */
-  const CUED_RIDE_FRAMES_MOST = 480;
+  const CUED_RIDE_FRAMES_MOST = 120;
+  /** The frames a ride that cues rides on its wheel before the rider eases off: 5 s. */
+  const CUED_RIDE_LEAD_FRAMES = 6;
 
   /**
    * A ride that cues: on a wheel, then the rider eases off so the line waits
-   * for them, and on until a second kind of cue. How many frames it rode on.
+   * for them, and on until a second kind of cue. How many frames it rode once
+   * the rider had eased off.
+   *
+   * **In frames of a second** ({@link WINDOW_FRAME_MS}, #4432): a cue selected
+   * by one frame's steps is offered on the next frame whatever a frame's
+   * length, and no case here reads the frames between. In quarter-second
+   * frames it was 200 to 260 frames, 2.9 to 4.0 s of a case's 5 s under
+   * coverage on CI, and the case that rode it twice timed out there.
    */
   async function cuedRide(setup: Setup): Promise<number> {
     const rider = easingRider();
-    await ride({ group: true, port: ridePort(), read: rider.read, ...setup }, 20);
+    await ride(
+      { group: true, port: ridePort(), read: rider.read, ...setup },
+      CUED_RIDE_LEAD_FRAMES,
+      WINDOW_FRAME_MS,
+    );
     rider.ease();
-    await untilRegroup();
+    let ridden = await untilRegroup(30, WINDOW_FRAME_MS);
     rider.pedal();
-    let ridden = 0;
-    while (
-      new Set(seen.selected.map((each) => each.kind)).size < 2 &&
-      ridden < CUED_RIDE_FRAMES_MOST
+    for (
+      let on = 0;
+      on < CUED_RIDE_FRAMES_MOST && new Set(seen.selected.map((each) => each.kind)).size < 2;
+      on += 1
     ) {
-      await frames(1);
+      await frames(1, WINDOW_FRAME_MS);
       ridden += 1;
     }
-    await frames(1);
+    await frames(1, WINDOW_FRAME_MS);
     return ridden + 1;
   }
-
-  it('plays one sound per selected cue, in order, each its kind’s, with announcements off', async () => {
-    soundsOn();
-    const output = recordingOutput();
-    await cuedRide({ sounds: output });
-    // More than one kind, so the order is a claim.
-    expect(new Set(seen.selected.map((each) => each.kind)).size).toBeGreaterThanOrEqual(2);
-    expect(owed().length).toBeGreaterThanOrEqual(2);
-    // Announcements are off (beforeEach): no sentence is said, and every sound plays.
-    expect(groupSounds(output.calls)).toEqual(owed());
-    expect(
-      output.calls.every((call) => call.kind !== 'playCue' || call.gain === RIDE_CUE_LEVEL),
-    ).toBe(true);
-  });
 
   it('with sounds off: zero calls on the port across a ride that cues', async () => {
     const output = recordingOutput();
@@ -2027,7 +2226,7 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     expect(groupSounds(output.calls)).toEqual(owed());
   });
 
-  it('plays no sound for a walkthrough line (#3425): only the cues selected in it sound', async () => {
+  it('plays its step’s sound for each walkthrough line (#3486), on the frame it is offered', async () => {
     soundsOn();
     const output = recordingOutput();
     await open({ group: true, port: ridePort(), sounds: output });
@@ -2040,33 +2239,100 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     // Show me is the press: the sounds began, and the walkthrough's line was offered.
     expect(output.calls[0]).toEqual({ kind: 'resume' });
     expect(seen.offered).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
-    expect(groupSounds(output.calls)).toEqual(owed());
+    // Every line offered sounded once, in order: a step's sound, or a cue's.
+    const soundOf = new Map<string, string>([
+      ...Object.entries(GROUP_RIDE_CUE_TEXT).map(
+        ([kind, text]) => [text, GROUP_RIDE_CUE_SOUND[kind as CueKind]] as const,
+      ),
+      ...Object.entries(GROUP_RIDE_WALKTHROUGH_TEXT).map(
+        ([step, text]) =>
+          [
+            text,
+            GROUP_RIDE_WALKTHROUGH_SOUND[step as keyof typeof GROUP_RIDE_WALKTHROUGH_SOUND],
+          ] as const,
+      ),
+    ]);
+    expect(groupSounds(output.calls)[0]).toBe('group-hold-place');
+    expect(groupSounds(output.calls)).toEqual(seen.offered.map((text) => soundOf.get(text)));
   });
 
-  it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
-    soundsOn();
-    const withGroup = recordingOutput();
-    const ridden = await cuedRide({ sounds: withGroup });
-    expect(groupSounds(withGroup.calls).length).toBeGreaterThan(0);
-    leave();
-    pending = [];
-    nowMs = 1_000_000;
-    // The device remembers the switch: forget it, so this ride rides alone.
-    localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
-    const alone = recordingOutput();
-    const rider = easingRider();
-    await ride({ port: ridePort(), sounds: alone, read: rider.read }, 20);
-    rider.ease();
-    await frames(ridden);
-    expect(field('In line'), 'the second ride rode with no group').toBeUndefined();
-    // Both rides left, so each one's end is in its calls too.
-    leave();
-    const others = (calls: readonly RecordedCall[]): RecordedCall[] =>
-      calls.filter((call) => call.kind !== 'playCue' || !call.cue.startsWith('group-'));
-    expect(others(withGroup.calls)).toEqual(others(alone.calls));
-    expect(groupSounds(alone.calls)).toEqual([]);
-    // No tone on either: a ride with no workout holds no target.
-    expect(withGroup.count('startTone')).toBe(0);
+  describe('one ride that cues, the sounds on', () => {
+    /**
+     * One ride that cues with the sounds on, read as the first case here reads
+     * it and as the second compares its ride without the group with (#4432).
+     * Ridden once, before the two ({@link riddenOnce}): the second rode it a
+     * second time, and both rides in one case were over 5 s on CI. Copies, so
+     * nothing ridden after can reach them. A describe of their own, so a ride
+     * that fails here fails the two cases that read it and no other (the
+     * review of PR #4475).
+     */
+    let cued:
+      | {
+          /** The kinds of cue the group's steps selected, in order. */
+          readonly kinds: readonly CueKind[];
+          /** The sounds owed when the ride's last frame had run. */
+          readonly owed: readonly string[];
+          /** The port's calls by then, the screen still mounted. */
+          readonly calls: readonly RecordedCall[];
+          /** And once the ride was left, so its end is among them. */
+          readonly left: readonly RecordedCall[];
+          /** The frames it rode once the rider had eased off. */
+          readonly ridden: number;
+        }
+      | undefined;
+
+    riddenOnce(async () => {
+      soundsOn();
+      const output = recordingOutput();
+      const ridden = await cuedRide({ sounds: output });
+      const riding = {
+        kinds: seen.selected.map((each) => each.kind),
+        owed: owed(),
+        calls: [...output.calls],
+      };
+      leave();
+      cued = structuredClone({ ...riding, left: [...output.calls], ridden });
+    });
+
+    it('plays one sound per selected cue, in order, each its kind’s, with announcements off', () => {
+      expect(cued).toBeDefined();
+      // More than one kind, so the order is a claim.
+      expect(new Set(cued?.kinds).size).toBeGreaterThanOrEqual(2);
+      expect(cued?.owed.length).toBeGreaterThanOrEqual(2);
+      // Announcements are off (`freshScreen`): no sentence is said, and every sound plays.
+      expect(groupSounds(cued?.calls ?? [])).toEqual(cued?.owed);
+      expect(
+        cued?.calls.every((call) => call.kind !== 'playCue' || call.gain === RIDE_CUE_LEVEL),
+      ).toBe(true);
+    });
+
+    it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
+      // The ride with the group is the one ridden before this describe's cases ({@link cued}).
+      const withGroup = cued?.left ?? [];
+      expect(cued).toBeDefined();
+      expect(groupSounds(withGroup).length).toBeGreaterThan(0);
+      // The same ride on a device that never switched the group on: the same
+      // clock, the same frames, the rider easing off on the same one.
+      soundsOn();
+      const alone = recordingOutput();
+      const rider = easingRider();
+      await ride(
+        { port: ridePort(), sounds: alone, read: rider.read },
+        CUED_RIDE_LEAD_FRAMES,
+        WINDOW_FRAME_MS,
+      );
+      rider.ease();
+      await frames(cued?.ridden ?? 0, WINDOW_FRAME_MS);
+      expect(field('In line'), 'the second ride rode with no group').toBeUndefined();
+      // Both rides left, so each one's end is in its calls too.
+      leave();
+      const others = (calls: readonly RecordedCall[]): RecordedCall[] =>
+        calls.filter((call) => call.kind !== 'playCue' || !call.cue.startsWith('group-'));
+      expect(others(withGroup)).toEqual(others(alone.calls));
+      expect(groupSounds(alone.calls)).toEqual([]);
+      // No tone on either: a ride with no workout holds no target.
+      expect(withGroup.filter((call) => call.kind === 'startTone')).toEqual([]);
+    });
   });
 });
 
@@ -2114,9 +2380,11 @@ describe('a rider who rides off the front is told why — #3493', () => {
     // Hard from the gun: past the whole line, the seat given up. Since #3498 a
     // rider who rides past the front takes it, and *Your pull* is said; held
     // clear of every bot and riding away for 3 s, that is a real break, and
-    // the role is off the front.
-    for (let frame = 0; frame < 1_200 && seen.session?.role !== 'off-the-front'; frame += 1) {
-      await frames(1);
+    // the role is off the front. In frames of a second, as the ride back to
+    // the line below is: no case reads the frames of either, and the ride back
+    // alone was about 170 quarter-second frames (#4432).
+    for (let frame = 0; frame < 300 && seen.session?.role !== 'off-the-front'; frame += 1) {
+      await frames(1, WINDOW_FRAME_MS);
     }
     expect(seen.session?.role).toBe('off-the-front');
     // The break re-seats the rider at the back of the rotation's order, once (#3498).
@@ -2133,8 +2401,8 @@ describe('a rider who rides off the front is told why — #3493', () => {
     expect(pullOffReason()).toBe(PULL_OFF_AHEAD_SENTENCE);
     // Easing back in: the line comes up to the rider, who is seated again.
     riderWatts = 60;
-    for (let frame = 0; frame < 2_400 && seen.session?.role === 'off-the-front'; frame += 1) {
-      await frames(1);
+    for (let frame = 0; frame < 600 && seen.session?.role === 'off-the-front'; frame += 1) {
+      await frames(1, WINDOW_FRAME_MS);
     }
     expect(seen.session?.role).not.toBe('off-the-front');
     // The HUD draws on the frame after the step (#3633: the line at its real
@@ -2234,10 +2502,14 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
     await open({ group: true, port: ridePort() });
     await clickThrough(showMe());
     await frames(8);
+    // #3486: handed on at Learn with the setup's fade, to the setup's 30 km/h.
     expect(seen.session?.choice).toStrictEqual({
       targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED,
       bots: 3,
       walkthrough: true,
+      level: 'learn',
+      fade: true,
+      chosenSpeed: 30 / 3.6,
     });
     expect(seen.session?.botIds).toHaveLength(3);
     expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
@@ -2255,6 +2527,9 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
       targetSpeed: 0.85 * (27 / 3.6),
       bots: 3,
       walkthrough: true,
+      level: 'learn',
+      fade: true,
+      chosenSpeed: 30 / 3.6,
     });
   });
 
@@ -2268,6 +2543,20 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
     expect(seen.session?.walkthrough?.ended).toBe('completed');
     expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT.done);
     expect(kept().walkthroughSeen).toBe(true);
+    // #3486: and the ride carries on at the speed chosen in the setup, solved
+    // by the ride's own planner and kept with the ride.
+    for (
+      let frame = 0;
+      frame < 40 && seen.session?.road.plan.targetSpeed !== 30 / 3.6;
+      frame += 1
+    ) {
+      await frames(1);
+    }
+    expect(seen.session?.road.plan.targetSpeed).toBe(30 / 3.6);
+    expect(facts.at(-1)?.presses?.at(-1)).toMatchObject({
+      press: 'chosen-speed',
+      targetSpeed: 30 / 3.6,
+    });
     seen.completeWalkthrough = false;
     await reload();
     expect(skip()).toBeUndefined();

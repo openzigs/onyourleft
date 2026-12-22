@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { beatsPerMinute, seconds, watts } from '../quantities';
+import { beatsPerMinute, seconds, watts, type Watts } from '../quantities';
 import {
   HEART_RATE_ZONE_LOWER_FRACTIONS,
   HEART_RATE_ZONE_NAMES,
@@ -10,7 +10,9 @@ import {
   POWER_ZONE_LOWER_FRACTIONS,
   POWER_ZONE_NAMES,
   powerZones,
+  THRESHOLD_POWER_MAXIMUM,
   timeInZones,
+  usableThresholdPower,
   zoneOf,
 } from './zones';
 
@@ -234,5 +236,26 @@ describe('heartRateZones', () => {
     expect(secondZoneStart).toBeCloseTo(137.7, 9);
     expect(zones[2]?.lower).toBeCloseTo(153, 9);
     expect(zoneOf(zones, 200)?.index).toBe(5);
+  });
+});
+
+describe('usableThresholdPower — the threshold power maximum', () => {
+  it('passes a threshold up to the maximum through unchanged', () => {
+    expect(usableThresholdPower(watts(200))).toBe(200);
+    expect(usableThresholdPower(THRESHOLD_POWER_MAXIMUM)).toBe(THRESHOLD_POWER_MAXIMUM);
+  });
+
+  it('reads one above the maximum as not set', () => {
+    expect(usableThresholdPower(watts(THRESHOLD_POWER_MAXIMUM + 1))).toBeUndefined();
+    expect(usableThresholdPower(watts(2000))).toBeUndefined();
+  });
+
+  it('keeps not set as not set', () => {
+    expect(usableThresholdPower(undefined)).toBeUndefined();
+  });
+
+  it('reads a value that is not a positive number as not set', () => {
+    expect(usableThresholdPower(Number.NaN as Watts)).toBeUndefined();
+    expect(usableThresholdPower(0 as Watts)).toBeUndefined();
   });
 });

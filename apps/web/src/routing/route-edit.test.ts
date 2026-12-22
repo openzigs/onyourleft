@@ -57,6 +57,10 @@ import {
   type EditedLine,
 } from './route-edit';
 import { GLO30, scriptedProvider } from './testing';
+import { testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 const OWNER = athleteId('athlete-editing');
 const NOW = unixSeconds(1_800_000_000);
@@ -521,7 +525,7 @@ describe('saving an edit', () => {
     expect(outcome.record.elevation?.dataset).toBe(GLO30.name);
   });
 
-  it('over the original twice: the ramped stretch is counted once, against the route as first opened', () => {
+  it('over the original twice: the ramped stretch is counted once, against the route as first opened', async () => {
     const opened = savedRoute({
       elevation: {
         dataset: GLO30.name,
@@ -531,9 +535,17 @@ describe('saving an edit', () => {
       },
     });
     const edited = detour(lineOf(opened), 50, 120);
-    const first = replaceRouteLine(opened, edited, SAVED_AT, NOW, [], opened);
+    const first = await replaceRouteLine(opened, edited, SAVED_AT, NOW, [], opened, KEY);
     if (first.status !== 'saved') throw new Error(first.refusal.message);
-    const second = replaceRouteLine(first.record, edited, first.record.updatedAt, NOW, [], opened);
+    const second = await replaceRouteLine(
+      first.record,
+      edited,
+      first.record.updatedAt,
+      NOW,
+      [],
+      opened,
+      KEY,
+    );
     if (second.status !== 'saved') throw new Error(second.refusal.message);
     expect(second.record.elevation?.missing).toBeCloseTo(100 + rampedLength(edited), 6);
     expect(second.record.elevation?.missing).toBe(first.record.elevation?.missing);
@@ -560,10 +572,10 @@ describe('saving an edit', () => {
     expect(outcome.status === 'refused' && outcome.refusal.code).toBe('name-required');
   });
 
-  it('over the original: the new line, the same id, a new updatedAt', () => {
+  it('over the original: the new line, the same id, a new updatedAt', async () => {
     const stored = savedRoute();
     const edited = detour(lineOf(stored), 50, 120);
-    const outcome = replaceRouteLine(stored, edited, SAVED_AT, NOW);
+    const outcome = await replaceRouteLine(stored, edited, SAVED_AT, NOW);
     if (outcome.status !== 'saved') throw new Error(outcome.refusal.message);
     expect(outcome.record.id).toBe(stored.id);
     expect(outcome.record.name).toBe(stored.name);
@@ -571,21 +583,21 @@ describe('saving an edit', () => {
     expect(outcome.record.updatedAt).toBe(NOW);
   });
 
-  it('over the original: drops the best lap, a lap of the old line — #2319', () => {
+  it('over the original: drops the best lap, a lap of the old line — #2319', async () => {
     const stored = { ...savedRoute(), bestLap: seconds(287) };
-    const outcome = replaceRouteLine(stored, detour(lineOf(stored), 50, 120), SAVED_AT, NOW);
+    const outcome = await replaceRouteLine(stored, detour(lineOf(stored), 50, 120), SAVED_AT, NOW);
     if (outcome.status !== 'saved') throw new Error(outcome.refusal.message);
     expect(outcome.record.bestLap).toBeUndefined();
     expect(outcome.record.name).toBe(stored.name);
   });
 
-  it('over the original: refused when it was changed somewhere else', () => {
+  it('over the original: refused when it was changed somewhere else', async () => {
     const stored = savedRoute({ updatedAt: unixSeconds(SAVED_AT + 60) });
-    const outcome = replaceRouteLine(stored, lineOf(stored), SAVED_AT, NOW);
+    const outcome = await replaceRouteLine(stored, lineOf(stored), SAVED_AT, NOW);
     expect(outcome.status === 'refused' && outcome.refusal.code).toBe('edited-elsewhere');
   });
 
-  it('over a shared route: refused when its new start lies in a privacy zone', () => {
+  it('over a shared route: refused when its new start lies in a privacy zone', async () => {
     const stored = savedRoute({ visibility: 'public' });
     const home = at(150, -2_000);
     const zone: PrivacyZoneRecord = {
@@ -603,12 +615,18 @@ describe('saving an edit', () => {
       30,
       straightStretch(home, line.profile.positions[30]!, { to: heightAt(line, 30) }),
     );
-    const outcome = replaceRouteLine(stored, moved, SAVED_AT, NOW, [zone]);
+    const outcome = await replaceRouteLine(stored, moved, SAVED_AT, NOW, [zone], stored, KEY);
     expect(outcome.status === 'refused' && outcome.refusal.code).toBe('cannot-be-shared');
     // The same line over a private route is the rider's own business.
-    const mine = replaceRouteLine({ ...stored, visibility: 'private' }, moved, SAVED_AT, NOW, [
-      zone,
-    ]);
+    const mine = await replaceRouteLine(
+      { ...stored, visibility: 'private' },
+      moved,
+      SAVED_AT,
+      NOW,
+      [zone],
+      { ...stored, visibility: 'private' },
+      KEY,
+    );
     expect(mine.status).toBe('saved');
   });
 });
