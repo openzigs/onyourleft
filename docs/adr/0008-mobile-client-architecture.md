@@ -561,3 +561,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   states as tests, including that the eye never enters a building. What still holds, unchanged: the
   fixed chase camera itself, the warning that a free camera is out of scope and a change to D-5, and
   every word of D-5 for route rides. This entry is a pointer and changes nothing here.
+- **2026-12-22** — **The Unreal clause this ADR quotes is out of date from Unreal Engine 5.9.** The
+  *Non-Compatible Licenses* clause quoted in Context, on which D-3 says *"Unreal is foreclosed"*, is
+  from a PDF created in 2022. Unreal Engine 5.9 and later are under a different agreement, *"Last
+  updated: December 10, 2026"*, which does not contain that clause and does not name the GPL. That
+  agreement leaves the earlier versions under the terms they came with, so for 5.8 and before the
+  quotation still holds. ⚠️ The PDF this ADR cites is still served, unchanged: checking only that
+  address shows no change. What was read, how, and what could not be read is in
+  [spike 0050](../spikes/0050-unreal-engine-for-the-realistic-world.md) §1
+  ([#4617](https://github.com/openzigs/onyourleft/issues/4617)). **This records a fact and reverses
+  nothing.** A change of terms is what D-3 says reopens the question; whether the AGPL allows such a
+  combination was not settled, the linking exception stays closed, and Unity is untouched. The owner
+  ruled on 2026-12-22 that Unreal is not pursued.
