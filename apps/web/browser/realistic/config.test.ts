@@ -35,6 +35,7 @@ import {
   parseConfig,
   percentiles,
   rungWithLevers,
+  rungWithPixels,
   seasonWithLevers,
   decorationsWithConfig,
   PROBE_DECORATIONS,
@@ -57,6 +58,7 @@ import {
 import { ANCHOR_KINDS, HOLIDAY_DECORATIONS } from '../../src/game/decorations';
 import { PLACES } from '../../src/demo/synthetic-road';
 import { REALISTIC_TREE_SETS, REALISTIC_TREES_DEFAULT } from '../../src/game/realistic-assets';
+import { QUALITY_LADDER, REALISTIC_LADDER, type QualitySettings } from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 
 describe('the realistic page’s configuration — ADR 0026 D-12', () => {
@@ -1107,5 +1109,87 @@ describe('an ordinary ride’s light and weather on the page — #3281', () => {
     for (const bad of ['clear', 'Dusk', 'snow']) {
       expect(() => parseConfig(`?look=${bad}`)).toThrow(/look is one of overcast/);
     }
+  });
+});
+
+describe('the page’s pixels: an edge smoothing and a render-scale ceiling — #4638', () => {
+  const top = REALISTIC_LADDER[0] as QualitySettings;
+
+  it('reads ?smooth= as the smoothing to draw, and refuses any other name', () => {
+    expect(DEFAULT_CONFIG.smooth).toBeUndefined();
+    expect(parseConfig('?at=700').smooth).toBeUndefined();
+    for (const mode of ['none', 'fxaa', 'msaa'] as const) {
+      expect(parseConfig(`?smooth=${mode}`).smooth).toBe(mode);
+    }
+    for (const bad of ['', 'FXAA', 'smaa', 'taa', '4']) {
+      expect(() => parseConfig(`?smooth=${bad}`), bad).toThrow(/smooth is one of none/);
+    }
+  });
+
+  it('reads ?scale= as a ceiling above 0 and at most 1, and refuses anything else', () => {
+    expect(DEFAULT_CONFIG.scale).toBeUndefined();
+    expect(parseConfig('?scale=0.83').scale).toBe(0.83);
+    expect(parseConfig('?scale=1').scale).toBe(1);
+    for (const bad of ['', ' ', '0', '-0.5', '1.01', '2', 'half', 'NaN']) {
+      expect(() => parseConfig(`?scale=${encodeURIComponent(bad)}`), bad).toThrow(
+        /scale is a render-scale ceiling above 0 and at most 1/,
+      );
+    }
+  });
+
+  it('writes both back into the query a run is reported under', () => {
+    expect(configQuery(parseConfig('?at=700&smooth=fxaa&scale=0.83'))).toBe(
+      '?at=700&smooth=fxaa&scale=0.83',
+    );
+    expect(configQuery(parseConfig('?at=700'))).toBe('?at=700');
+  });
+
+  it('hands the view the rung itself when the URL names neither', () => {
+    expect(rungWithPixels(top, { smooth: undefined, scale: undefined })).toBe(top);
+    // The rung's own smoothing, named: still the rung.
+    expect(rungWithPixels(top, { smooth: 'none', scale: undefined })).toBe(top);
+  });
+
+  it('draws the smoothing named in place of the rung’s own, and nothing else of the rung moves', () => {
+    expect(top.edgeSmoothing).toBe('none');
+    expect(rungWithPixels(top, { smooth: 'fxaa', scale: undefined })).toEqual({
+      ...top,
+      edgeSmoothing: 'fxaa',
+    });
+    expect(rungWithPixels(top, { smooth: 'msaa', scale: undefined })).toEqual({
+      ...top,
+      edgeSmoothing: 'msaa',
+    });
+  });
+
+  it('caps the render scale as the product caps one: a ceiling, never a floor', () => {
+    expect(top.renderScale).toBe(1);
+    expect(rungWithPixels(top, { smooth: undefined, scale: 0.83 })).toEqual({
+      ...top,
+      renderScale: 0.83,
+    });
+    // A rung already under the ceiling is drawn as the ladder says.
+    const floor = QUALITY_LADDER.at(-1) as QualitySettings;
+    expect(floor.renderScale).toBeLessThan(0.83);
+    expect(rungWithPixels(floor, { smooth: undefined, scale: 0.83 })).toBe(floor);
+    expect(rungWithPixels(top, { smooth: 'fxaa', scale: 0.67 })).toEqual({
+      ...top,
+      renderScale: 0.67,
+      edgeSmoothing: 'fxaa',
+    });
+  });
+
+  it('is what the page hands its view, on every rung the ladder moves to', () => {
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toContain(
+      'rungWithPixels(rungWithLevers(worldRung(at), config.leversOff), config)',
+    );
+    // The view is made with it and every later rung is set through it.
+    expect(harness).toContain('threeGameRenderer.create(canvas, drawnRung(state))');
+    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(2);
+    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(2);
   });
 });

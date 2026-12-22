@@ -154,6 +154,7 @@ import {
   parseConfig,
   percentiles,
   rungWithLevers,
+  rungWithPixels,
   seasonWithLevers,
   firPrepassWithLevers,
   nearTreeFadeWithLevers,
@@ -752,7 +753,9 @@ async function run(): Promise<void> {
   };
   // #619: the rung the view draws with, a lever that works through the rung
   // taken back out; the label, cap and scenery the page reports are the rung's.
-  const drawnRung = (at: WorldQualityState) => rungWithLevers(worldRung(at), config.leversOff);
+  // #4638: and with the URL's render-scale ceiling and edge smoothing.
+  const drawnRung = (at: WorldQualityState) =>
+    rungWithPixels(rungWithLevers(worldRung(at), config.leversOff), config);
   const view = threeGameRenderer.create(canvas, drawnRung(state));
   // #1622: the URL's `date`, or this device's day, told once as a ride's start
   // tells it — in either world; `-decorations` drops the holiday.

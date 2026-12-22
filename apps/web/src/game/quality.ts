@@ -50,6 +50,12 @@ import { MAXIMUM_SCENERY_VARIANTS } from './scenery-models';
 /** How hard the renderer is working. Lower is cooler. */
 export type QualityLevel = 0 | 1 | 2 | 3 | 4;
 
+/** The edge smoothings a rung may ask for — #4638. @see QualitySettings.edgeSmoothing */
+export const EDGE_SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const;
+
+/** One of {@link EDGE_SMOOTHINGS}. */
+export type EdgeSmoothing = (typeof EDGE_SMOOTHINGS)[number];
+
 /** What one quality level means to the renderer. */
 export interface QualitySettings {
   /**
@@ -546,6 +552,20 @@ export interface QualitySettings {
    * (`delivery/targets.ts`), well inside either reach.
    */
   readonly mappedBuildingReach: number;
+  /**
+   * How the frame's edges are smoothed — #4638: `none`, the world drawn
+   * straight to the canvas with no antialiasing, as it was before; `fxaa`, one
+   * pass over the finished frame; `msaa`, two samples a pixel
+   * (`three-renderer.ts` §`EdgeSmoother` has what each draws).
+   *
+   * ⚠️ **`none` on every rung.** #4638 measured both on the project's test
+   * tablet on the Central Park loop at the realistic top rung, and neither
+   * kept the frame rate no lower than before, which was the issue's condition
+   * for shipping one; the numbers are in its pull request. Both stay drawable
+   * so that the measurement can be repeated on another device or after the
+   * frame has more room: `apps/web/browser/realistic.html?smooth=fxaa`.
+   */
+  readonly edgeSmoothing: EdgeSmoothing;
   /** A human-readable name, for the diagnostic line #91 asks to be recorded. */
   readonly label: string;
 }
@@ -666,6 +686,7 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
   scenery: ALL_SCENERY,
   nearestTrees: 'full',
   mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+  edgeSmoothing: 'none',
   label: 'reduced resolution and scenery',
 };
 
@@ -766,6 +787,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'full',
   },
   // ⚠️ The scenery goes here, WITH the first resolution step rather than as a
@@ -799,6 +821,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'reduced resolution, scenery and frame rate',
   },
   // ⚠️ The only rung that is flat. Resolution and frame rate are given up
@@ -830,6 +853,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'minimum',
   },
 ];

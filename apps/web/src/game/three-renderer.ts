@@ -152,6 +152,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  type Camera,
   CanvasTexture,
   CircleGeometry,
   Color,
@@ -188,6 +189,7 @@ import {
   NearestFilter,
   NoToneMapping,
   OctahedronGeometry,
+  OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
   PMREMGenerator,
@@ -223,6 +225,7 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
+  WebGLRenderTarget,
   Bone,
   type DepthModes,
   type Material,
@@ -243,6 +246,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // D-2: *"three 0.185.1 already ships PMREMGenerator, the HDR loader, GLTFLoader
 // and KTX2Loader"*), so this adds no dependency and `DEP001` is not engaged.
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+// #4638: three's own FXAA shader, in the same package, for {@link EdgeSmoother}.
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 // ⚠️ **#618: the realistic textures are KTX2**, and three 0.185.1 ships this
 // loader too (ADR 0026 D-2, D-8). Its transcoder is Binomial's Apache-2.0 Basis
 // Universal, vendored inside `three`, which `DEP001` cannot see — so it is
@@ -497,7 +502,7 @@ import {
   type HorizonRelief,
   type TerrainMesh,
 } from './landform';
-import type { QualitySettings } from './quality';
+import type { EdgeSmoothing, QualitySettings } from './quality';
 import { MOTIONS, motionPose } from './gait';
 import {
   ANIMATION_BYTES_PER_TEXEL,
@@ -10782,6 +10787,12 @@ export function readsTextureLodBias(material: Material): boolean {
  *   its own that it cannot see — `PMREMGenerator` (which draws only the
  *   equirectangular sky, never a fogged material) and the shadow map (drawn
  *   with three's depth materials, which take no fog).
+ *   ⚠️ **Since #4638 this file does bind one**: {@link EdgeSmoother} draws
+ *   the fogged world into a target when a rung asks for an edge smoothing
+ *   (none does). That target is marked so that three converts `fogColor` to
+ *   the OUTPUT space for it, as for the canvas, which is what keeps this
+ *   table right; `edge-smoothing.test.ts` holds the mark, and the tripwire
+ *   names that one target and its two binds and still fails on any other.
  * - `oylFogShare`: `realistic-light.ts` §`REALISTIC_FOG_DIRECTION_SHARE`, or 0
  *   where the horizon is not the photographed sky's (#544's control).
  * - `oylSkyTurn`: `realistic-light.ts` §`skyRotation`, so a direction in the
@@ -32636,6 +32647,215 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
   return view instanceof ThreeGameView ? view.sceneMaterials() : [];
 }
 
+/*
+ * Smoother edges for the drawn world, as a pass after it — #4638.
+ *
+ * The world is drawn with no antialiasing (the canvas is made
+ * `antialias: false`), so a leaf card, a lane line and a kerb are stepped.
+ * #4618's spike smoothed them with four samples a pixel in a half-float
+ * target, which halved the test tablet's frame rate. #4638 asks which
+ * smoothing that tablet can afford, so this section holds the two candidates
+ * that need a pass of their own, behind one setting
+ * (`quality.ts` §`QualitySettings.edgeSmoothing`):
+ *
+ * | Mode | What is drawn |
+ * |---|---|
+ * | `none` | the world straight to the canvas, as before. No target, no pass |
+ * | `fxaa` | the world into a target the size of the drawing buffer, then one pass over it: three's own FXAA shader |
+ * | `msaa` | the world into a target of {@link MSAA_SAMPLES} samples a pixel, resolved, then one pass that copies it |
+ *
+ * The third candidate, drawing slightly below full resolution, needs none of
+ * this: it is the ladder's own `renderScale`.
+ *
+ * ## ⚠️ The target is drawn into exactly as the canvas is
+ *
+ * three treats a render target differently from the canvas in three ways:
+ * no tone mapping, the linear working colour space out of every program, and
+ * `fogColor` and every other unlit uniform colour converted to that linear
+ * space. The third is #703's hazard: {@link ATMOSPHERE} hands
+ * every program a fog table converted ONCE, to the output space.
+ *
+ * {@link smoothingTarget} therefore marks its target the way three marks a
+ * WebXR layer's (`isXRRenderTarget`), with the output colour space on its
+ * texture. For such a target three keeps the tone mapping
+ * (`WebGLRenderer.js` §`setProgram`, `WebGLPrograms.js` §`getParameters`),
+ * writes the output space, and converts unlit colours to it
+ * (`UniformsUtils.js` §`getUnlitUniformColorSpace`). So the bytes in the
+ * target are the bytes the canvas would have held, the fog table is still the
+ * fog it was blended from, and the pass after it copies or filters display
+ * values, which is what FXAA is written for. `edge-smoothing.test.ts` holds
+ * the mark.
+ *
+ * ⚠️ That flag is three's internal contract, read at the pinned version
+ * (0.187.0). A three upgrade that changes any of those three sites changes
+ * the picture with a smoothing on. No rung asks for one, so no gate draws
+ * one: #4638's pull request has the picture as it was compared in the pinned
+ * Chromium, and the change that turns a smoothing on owes a browser-gate
+ * case that holds it.
+ */
+
+/**
+ * Samples a pixel in `msaa`: **2**, the issue's own figure. Four is what
+ * #4618 measured and the tablet could not afford.
+ */
+export const MSAA_SAMPLES = 2;
+
+/**
+ * The target a smoothed frame is drawn into: the drawing buffer's size, eight
+ * bits a channel as the canvas is, a depth buffer, and {@link MSAA_SAMPLES}
+ * samples for `msaa`. Drawn into exactly as the canvas is: the section above
+ * {@link MSAA_SAMPLES} says how, and why it must be.
+ *
+ * ⚠️ `internalFormat` is named so that the multisampled buffer and the
+ * texture it resolves into are the same format. Left to three, an sRGB
+ * texture is `SRGB8_ALPHA8` and an XR target's buffer `RGBA8`, and WebGL 2
+ * refuses to resolve one into the other.
+ */
+export function smoothingTarget(
+  mode: Exclude<EdgeSmoothing, 'none'>,
+  width: number,
+  height: number,
+): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(width, height, {
+    samples: mode === 'msaa' ? MSAA_SAMPLES : 0,
+    type: UnsignedByteType,
+    colorSpace: SRGBColorSpace,
+    internalFormat: 'RGBA8',
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+  });
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return target;
+}
+
+/** The pass that copies a resolved frame to the canvas, value for value. */
+const COPY_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = vec4( texture2D( tDiffuse, vUv ).rgb, 1.0 );
+  }`;
+
+/**
+ * Draws a frame with a rung's edge smoothing — #4638. One a view; it holds a
+ * target only while a smoothing is on, sized to the drawing buffer it was
+ * last asked to draw.
+ */
+export class EdgeSmoother {
+  #target: WebGLRenderTarget | undefined;
+  #targetMode: EdgeSmoothing = 'none';
+  readonly #scene = new Scene();
+  readonly #camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #fxaa = new ShaderMaterial({
+    name: 'oyl-edge-fxaa',
+    uniforms: { tDiffuse: { value: null }, resolution: { value: new Vector2(1, 1) } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FXAAShader.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #copy = new ShaderMaterial({
+    name: 'oyl-edge-copy',
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: COPY_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #quad = new Mesh(new PlaneGeometry(2, 2), this.#copy);
+  readonly #size = new Vector2();
+
+  constructor() {
+    this.#quad.frustumCulled = false;
+    this.#scene.add(this.#quad);
+  }
+
+  /**
+   * Draws `scene` to the canvas with `mode`. `none` is `renderer.render` and
+   * nothing else, and lets go of a target a smoothed frame left.
+   *
+   * three's own counters (`renderer.info.render`) hold the world AND the pass
+   * after a smoothed frame: one call and two triangles more than the world.
+   */
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, mode: EdgeSmoothing): void {
+    if (mode === 'none') {
+      this.#release();
+      renderer.render(scene, camera);
+      return;
+    }
+    renderer.getDrawingBufferSize(this.#size);
+    const width = Math.max(1, Math.floor(this.#size.x));
+    const height = Math.max(1, Math.floor(this.#size.y));
+    const target = this.#targetFor(mode, width, height);
+    const material = mode === 'fxaa' ? this.#fxaa : this.#copy;
+    (material.uniforms.tDiffuse as { value: unknown }).value = target.texture;
+    if (mode === 'fxaa') {
+      (this.#fxaa.uniforms.resolution as { value: Vector2 }).value.set(1 / width, 1 / height);
+    }
+    this.#quad.material = material;
+    const counting = renderer.info.autoReset;
+    renderer.info.reset();
+    renderer.info.autoReset = false;
+    try {
+      renderer.setRenderTarget(target);
+      try {
+        renderer.render(scene, camera);
+      } finally {
+        // A frame that throws (`ride-fault.ts`) must not leave the next one
+        // drawing into the target.
+        renderer.setRenderTarget(null);
+      }
+      renderer.render(this.#scene, this.#camera);
+    } finally {
+      renderer.info.autoReset = counting;
+    }
+  }
+
+  /** The target a smoothed frame is being drawn into, or `undefined` with none on. For the tests. */
+  get target(): WebGLRenderTarget | undefined {
+    return this.#target;
+  }
+
+  dispose(): void {
+    this.#release();
+    this.#fxaa.dispose();
+    this.#copy.dispose();
+    this.#quad.geometry.dispose();
+  }
+
+  #targetFor(
+    mode: Exclude<EdgeSmoothing, 'none'>,
+    width: number,
+    height: number,
+  ): WebGLRenderTarget {
+    let target = this.#target;
+    if (target !== undefined && this.#targetMode !== mode) {
+      // Samples are fixed when a target's buffers are made.
+      this.#release();
+      target = undefined;
+    }
+    if (target === undefined) {
+      target = smoothingTarget(mode, width, height);
+      this.#target = target;
+      this.#targetMode = mode;
+    } else if (target.width !== width || target.height !== height) {
+      target.setSize(width, height);
+    }
+    return target;
+  }
+
+  #release(): void {
+    this.#target?.dispose();
+    this.#target = undefined;
+    this.#targetMode = 'none';
+  }
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -32856,6 +33076,8 @@ class ThreeGameView implements GameView {
   /** PR #2522: this frame's shade of the scenery and share of the route's light. @see WeatherShading */
   readonly #weatherShading = new WeatherShading();
   #quality: QualitySettings;
+  /** #4638: draws the frame with the rung's edge smoothing. @see QualitySettings.edgeSmoothing */
+  readonly #edges = new EdgeSmoother();
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -33027,7 +33249,9 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
     }
-    this.#renderer.render(this.#scene, this.#camera);
+    // #4638: with the rung's edge smoothing, which is none on every rung the
+    // product ships. @see EdgeSmoother
+    this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
   }
 
   /** Everything {@link render} does to the scene before it draws it. */
@@ -34297,6 +34521,7 @@ class ThreeGameView implements GameView {
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
     this.#renderer?.forceContextLoss();
+    this.#edges.dispose();
     this.#renderer?.dispose();
   }
 

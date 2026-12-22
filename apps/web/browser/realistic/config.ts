@@ -33,6 +33,8 @@
  * | `race` | #1972: a lap race's worst case on every frame, for #1903's tablet reading (`realistic-budget.ts` §`LAP_RACE_SCENE_DRAW_CALLS`): the rider and seven bots, five of the eight hit, every pick-up point of a three-lap race of 40 m laps and ten puddles (`realistic/lap-race.ts`), drawn by the product's own belt. With `world=stylised`, in the scenery-free STYLISED frame, and REFUSED beside `route`; since #1971 in the realistic world too, on the route's own frame with its scenery (`route=village` is #1689's hold), held to §`LAP_RACE_VILLAGE_DRAW_CALLS`. REFUSED beside `delivery` and `town` in both | `worst`; default none |
  * | `look` | #3281: an ordinary ride's light and weather on every frame (`port.ts` §`SceneFrame.weather`, `ride-sky.ts` §`rideWeatherOf`), the rider's choice before the ride, for the owner's photographs of each look and the frame check in rain at dusk: drawn as a re-lighting, no call and no triangle, but for rain's falling streaks, one call (PR #3409). A frame carrying a round (`delivery`) draws the round's weather instead, as the product does | `overcast`, `rain`, `dusk`, `rain-dusk`; default none, clear daylight |
  * | `cityfar` | #1638: a CANDIDATE for a city centre's far-level cap (`realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`, off in the product): a refill draws up to this many mapped buildings, every one past `MAPPED_BUILDING_MAX`'s 36 a `city-centre` building at its far level, for validation 0002 AE5's third row. A candidate to measure, never the cap: the cap is the number the tablet's rows support, which the owner rules on #1638. REFUSED unless `town=city`, the one town with a city-centre run | a whole number from 37 to 144 (`CITY_FAR_MOST`); default none, the product's cap |
+ * | `smooth` | #4638: the frame's edge smoothing, in place of the rung's own (`quality.ts` §`QualitySettings.edgeSmoothing`, `none` on every rung the product ships), for the tablet's cost rows and the by-eye pictures: `fxaa`, one pass over the finished frame; `msaa`, two samples a pixel (`three-renderer.ts` §`EdgeSmoother`). One draw call and two triangles more than the world, either way | `none`, `fxaa`, `msaa`; default the rung's own |
+ * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
  *
  * ⚠️ **Unknown parameters and values are REFUSED**, as #457's page refused
  * them: a typo in a soak URL would otherwise measure the default under another
@@ -55,6 +57,12 @@ import {
   type Season,
 } from '../../src/game/season';
 import type { NearTreeFade } from '../../src/game/near-tree-fade';
+import {
+  capRenderScale,
+  EDGE_SMOOTHINGS,
+  type EdgeSmoothing,
+  type QualitySettings,
+} from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 import type { DepthPrepassMode, RealisticSurfaces } from '../../src/game/three-renderer';
 
@@ -754,6 +762,10 @@ export interface RealisticPageConfig {
    * §`MAPPED_BUILDING_MAX_CITY_FAR`), which is off.
    */
   readonly cityFar: number | undefined;
+  /** #4638: the edge smoothing drawn in place of the rung's own. `undefined` is the rung's. */
+  readonly smooth: EdgeSmoothing | undefined;
+  /** #4638: a ceiling on the drawn rung's render scale, in (0, 1]. `undefined` is none. */
+  readonly scale: number | undefined;
 }
 
 /** The ride the owner is asked to look at: the realistic world, the ladder running. */
@@ -779,6 +791,8 @@ export const DEFAULT_CONFIG: RealisticPageConfig = {
   weather: undefined,
   look: undefined,
   cityFar: undefined,
+  smooth: undefined,
+  scale: undefined,
 };
 
 const KNOWN = new Set([
@@ -803,6 +817,8 @@ const KNOWN = new Set([
   'look',
   'race',
   'cityfar',
+  'smooth',
+  'scale',
 ]);
 
 /**
@@ -868,6 +884,23 @@ export function rungWithLevers<R extends { readonly textureLodBias: number }>(
   leversOff: readonly Lever[],
 ): R {
   return leversOff.includes('texture-bias') ? { ...rung, textureLodBias: 0 } : rung;
+}
+
+/**
+ * A rung with this run's pixels — #4638: `?scale=`'s ceiling on its render
+ * scale, as the product caps one (`quality.ts` §`capRenderScale`), and
+ * `?smooth=`'s edge smoothing in place of its own. The rung itself, the same
+ * object, when the URL names neither, so every other run hands the view
+ * exactly what it did.
+ */
+export function rungWithPixels(
+  rung: QualitySettings,
+  { smooth, scale }: Pick<RealisticPageConfig, 'smooth' | 'scale'>,
+): QualitySettings {
+  const capped = capRenderScale(rung, scale);
+  return smooth === undefined || capped.edgeSmoothing === smooth
+    ? capped
+    : { ...capped, edgeSmoothing: smooth };
 }
 
 /**
@@ -1314,7 +1347,24 @@ export function parseConfig(search: string): RealisticPageConfig {
       ? oneOf('look', ['overcast', 'rain', 'dusk', 'rain-dusk'] as const, 'dusk')
       : undefined,
     cityFar: params.has('cityfar') ? cityFarFrom(params) : undefined,
+    smooth: params.has('smooth') ? oneOf('smooth', EDGE_SMOOTHINGS, 'none') : undefined,
+    scale: params.has('scale') ? scaleFrom(params.get('scale') ?? '') : undefined,
   };
+}
+
+/**
+ * `?scale=0.83` — #4638: a render-scale ceiling, a number above 0 and at most
+ * 1 as `quality.ts` §`readRenderScaleCap` takes one. Anything else REFUSED: a
+ * typo would otherwise measure full resolution under a smaller one's name.
+ */
+function scaleFrom(value: string): number {
+  const scale = value.trim() === '' ? Number.NaN : Number(value);
+  if (!(scale > 0 && scale <= 1)) {
+    throw new Error(
+      `realistic: scale is a render-scale ceiling above 0 and at most 1, not "${value}"`,
+    );
+  }
+  return scale;
 }
 
 /**
@@ -1507,6 +1557,8 @@ export function configQuery(config: RealisticPageConfig): string {
   if (config.weather !== undefined) params.set('weather', config.weather);
   if (config.look !== undefined) params.set('look', config.look);
   if (config.cityFar !== undefined) params.set('cityfar', String(config.cityFar));
+  if (config.smooth !== undefined) params.set('smooth', config.smooth);
+  if (config.scale !== undefined) params.set('scale', String(config.scale));
   const query = params.toString();
   return query === '' ? '' : `?${query}`;
 }
