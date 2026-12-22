@@ -11,13 +11,7 @@
  * for word.
  */
 
-import {
-  expandWorkout,
-  seconds,
-  thresholdShare,
-  watts,
-  type WorkoutBlock,
-} from '@onyourleft/domain';
+import { expandWorkout, seconds, thresholdShare, type WorkoutBlock } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NO_READING } from '../game/hud/fields';
@@ -262,34 +256,18 @@ describe('the last ten seconds of a block — #3664', () => {
 });
 
 describe('what the card is not — #3658', () => {
-  it('finished: no card, and the lines the section always showed, as they were', async () => {
-    const root = await render(snapshot({ status: 'finished', elapsedSeconds: 1800 }));
-    expect(root.querySelector('[data-oyl-workout-now]')).toBeNull();
-    expect([...root.querySelectorAll(':scope > p')].map((each) => each.textContent)).toEqual([
-      'Finished — 30 min of 30 min',
-      'Now: 2 min at 105%',
-      'Holding 263 W.',
-    ]);
-  });
-
-  it('finished, in a threshold test: the protocol sentence, with the watts, under the status — #3765', async () => {
+  it('finished: the complete card in its place, and none of its lines — #3669', async () => {
     const root = await render(
       snapshot({
         status: 'finished',
         elapsedSeconds: 1800,
-        test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
+        nowRiding: undefined,
+        test: { kind: 'ramp', stage: 'cool-down', endedBy: undefined, over: undefined },
       }),
     );
     expect(root.querySelector('[data-oyl-workout-now]')).toBeNull();
-    const said = protocolSentence('ramp', 'effort', watts(250));
-    expect(said).toMatch(/^Ramp: (about )?\+\d+ W each minute\./);
-    expect([...root.querySelectorAll(':scope > p')].map((each) => each.textContent)).toEqual([
-      'Finished — 30 min of 30 min',
-      said,
-      'Now: 2 min at 105%',
-      'Holding 263 W.',
-    ]);
-    expect(root.querySelector('[data-oyl-test-protocol]')?.textContent).toBe(said);
+    expect(root.querySelector('[data-oyl-workout-done]')).not.toBeNull();
+    expect(root.textContent).not.toMatch(/Holding|Now:|Spin easy|Finished/);
   });
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY, -250, 0])(
@@ -390,32 +368,5 @@ describe('the 20-minute effort says its time left once — #3766', () => {
       ),
     ).toEqual([TARGET_LABEL, LEFT_LABEL]);
     expect(reading(root, LEFT_LABEL).value).toBe('12:00');
-  });
-
-  it('finished: the test’s guidance under the protocol sentence and above "Now: …"', async () => {
-    mounted = await mount(
-      <WorkoutNow
-        workout={snapshot({
-          status: 'finished',
-          elapsedSeconds: 1800,
-          test: { kind: 'twenty-minute', stage: 'cool-down', endedBy: undefined, over: undefined },
-        })}
-        hasControl
-        testGuidance={<p data-oyl-test-cue="">The 20 minutes are done.</p>}
-      />,
-    );
-    await settle();
-    const root = mounted.container;
-    expect(root.querySelector('[data-oyl-workout-now]')).toBeNull();
-    const paragraphs = [...root.querySelectorAll(':scope > p')];
-    expect(paragraphs.map((each) => each.textContent)).toEqual([
-      'Finished — 30 min of 30 min',
-      'The 20 minutes are over. Spin easy.',
-      'The 20 minutes are done.',
-      'Now: 2 min at 105%',
-      // #3832: no "Holding 263 W." in a test's cool-down: the trainer card's
-      // sentence is the one said about the trainer there.
-    ]);
-    expect(paragraphs[2]?.hasAttribute('data-oyl-test-cue')).toBe(true);
   });
 });

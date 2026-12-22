@@ -9,6 +9,7 @@ import { CHART_WIDTH } from '../workouts/block-chart';
 
 import {
   HEART_RATE_LANE_HEIGHT,
+  isFinished,
   PLAN_LANE_HEIGHT,
   RAIL_DRAWING_HEIGHT,
   STRIP_PROFILE_HEIGHT,
@@ -188,7 +189,7 @@ function Caption({ label }: { readonly label: LaneLabel }): JSX.Element {
   return (
     <p className="oyl-workout-graph__caption">
       <span>{label.title}</span>
-      {label.parts === undefined ? (
+      {label.reading === '' ? null : label.parts === undefined ? (
         <span className="oyl-workout-graph__reading">{label.reading}</span>
       ) : (
         // #3661: the live numbers apart, at the `lead` size and in the metric
@@ -272,6 +273,8 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
   const labels = useMemo(() => workoutGraphLabels(workout), [workout]);
   const key = useMemo(() => workoutGraphKey(workout), [workout]);
   const { plan, heartRate, trace } = paths;
+  // #3669: ridden to its end, the whole plan is the picture: no last minutes.
+  const finished = isFinished(workout);
   return (
     <div className="oyl-workout-graph" data-oyl-workout-graph="panel">
       <div role="img" aria-label={text} className="oyl-workout-graph__frame">
@@ -306,14 +309,16 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
                 {/* Each cased mark: the wider `surface` path first, then the `ink` one. */}
                 {optional('oyl-workout-graph__current-casing', plan.current)}
                 {optional('oyl-workout-graph__current', plan.current)}
-                <path className="oyl-workout-graph__now-casing" d={plan.now} />
-                <path
-                  className="oyl-workout-graph__now"
-                  d={plan.now}
-                  data-fraction={plan.nowFraction.toFixed(4)}
-                />
-                <path className="oyl-workout-graph__now-cap-casing" d={plan.nowCap} />
-                <path className="oyl-workout-graph__now-cap" d={plan.nowCap} />
+                {optional('oyl-workout-graph__now-casing', plan.now)}
+                {plan.now === '' ? null : (
+                  <path
+                    className="oyl-workout-graph__now"
+                    d={plan.now}
+                    data-fraction={plan.nowFraction.toFixed(4)}
+                  />
+                )}
+                {optional('oyl-workout-graph__now-cap-casing', plan.nowCap)}
+                {optional('oyl-workout-graph__now-cap', plan.nowCap)}
               </svg>
               {/* The scale's numbers, each beside its rule; 100 % with the rider's watts. */}
               {plan.rules.map((rule) => (
@@ -363,18 +368,20 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
                     {label.text}
                   </span>
                 ))}
-                <span
-                  className={`oyl-workout-graph__elapsed${
-                    plan.elapsed.flipped ? ' oyl-workout-graph__elapsed--flipped' : ''
-                  }`}
-                  style={{ left: `${(plan.elapsed.at * 100).toFixed(2)}%` }}
-                >
-                  {plan.elapsed.text}
-                </span>
+                {plan.elapsed === undefined ? null : (
+                  <span
+                    className={`oyl-workout-graph__elapsed${
+                      plan.elapsed.flipped ? ' oyl-workout-graph__elapsed--flipped' : ''
+                    }`}
+                    style={{ left: `${(plan.elapsed.at * 100).toFixed(2)}%` }}
+                  >
+                    {plan.elapsed.text}
+                  </span>
+                )}
               </div>
             </div>
           </div>
-          {heartRate === undefined || labels.heartRate === undefined ? null : (
+          {finished || heartRate === undefined || labels.heartRate === undefined ? null : (
             <div className="oyl-workout-graph__lane" data-oyl-lane="heart-rate">
               <Caption label={labels.heartRate} />
               <div className="oyl-workout-graph__well">
@@ -400,54 +407,58 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
               </div>
             </div>
           )}
-          <div className="oyl-workout-graph__lane" data-oyl-lane="trace">
-            <Caption label={labels.trace} />
-            <div className="oyl-workout-graph__well">
-              <svg {...laneSvg('trace', TRACE_LANE_HEIGHT)}>
-                {optional('oyl-workout-graph__band', trace.bandArea)}
-                {optional('oyl-workout-graph__band-edge', trace.bandEdges)}
-                {optional('oyl-workout-graph__band-centre', trace.targetEdge)}
-                {optional('oyl-workout-graph__power', trace.power)}
-                {/* The newest reading: the wider `surface` dot first, then the reading's. */}
-                {optional('oyl-workout-graph__newest-casing', trace.newest)}
-                {optional('oyl-workout-graph__newest', trace.newest)}
-              </svg>
-              {/* #3661: the scale's two ends and the target now, in watts. */}
-              <span className="oyl-workout-graph__scale oyl-workout-graph__scale--top">
-                {String(trace.topWatts)}
-              </span>
-              {trace.target === undefined ? null : (
-                <span
-                  className="oyl-workout-graph__scale oyl-workout-graph__scale--target"
-                  style={{ top: `${(trace.target.at * 100).toFixed(2)}%` }}
-                >
-                  {String(trace.target.watts)}
+          {finished ? null : (
+            <div className="oyl-workout-graph__lane" data-oyl-lane="trace">
+              <Caption label={labels.trace} />
+              <div className="oyl-workout-graph__well">
+                <svg {...laneSvg('trace', TRACE_LANE_HEIGHT)}>
+                  {optional('oyl-workout-graph__band', trace.bandArea)}
+                  {optional('oyl-workout-graph__band-edge', trace.bandEdges)}
+                  {optional('oyl-workout-graph__band-centre', trace.targetEdge)}
+                  {optional('oyl-workout-graph__power', trace.power)}
+                  {/* The newest reading: the wider `surface` dot first, then the reading's. */}
+                  {optional('oyl-workout-graph__newest-casing', trace.newest)}
+                  {optional('oyl-workout-graph__newest', trace.newest)}
+                </svg>
+                {/* #3661: the scale's two ends and the target now, in watts. */}
+                <span className="oyl-workout-graph__scale oyl-workout-graph__scale--top">
+                  {String(trace.topWatts)}
                 </span>
-              )}
-              <span className="oyl-workout-graph__scale oyl-workout-graph__scale--bottom">
-                {String(trace.bottomWatts)}
-              </span>
-            </div>
-            {/* #3661: the five-minute lanes' one time axis, under the lowest of them. */}
-            <div className="oyl-workout-graph__timeline oyl-workout-graph__timeline--trace">
-              <div className="oyl-workout-graph__axis">
-                {trace.axis.map((label, index) => (
+                {trace.target === undefined ? null : (
                   <span
-                    key={label.text}
-                    className={[
-                      'oyl-workout-graph__tick',
-                      ...(label.keep ? ['oyl-workout-graph__tick--keep'] : []),
-                      ...(index === 0 ? ['oyl-workout-graph__tick--start'] : []),
-                      ...(index === trace.axis.length - 1 ? ['oyl-workout-graph__tick--end'] : []),
-                    ].join(' ')}
-                    style={{ left: `${(label.at * 100).toFixed(2)}%` }}
+                    className="oyl-workout-graph__scale oyl-workout-graph__scale--target"
+                    style={{ top: `${(trace.target.at * 100).toFixed(2)}%` }}
                   >
-                    {label.text}
+                    {String(trace.target.watts)}
                   </span>
-                ))}
+                )}
+                <span className="oyl-workout-graph__scale oyl-workout-graph__scale--bottom">
+                  {String(trace.bottomWatts)}
+                </span>
+              </div>
+              {/* #3661: the five-minute lanes' one time axis, under the lowest of them. */}
+              <div className="oyl-workout-graph__timeline oyl-workout-graph__timeline--trace">
+                <div className="oyl-workout-graph__axis">
+                  {trace.axis.map((label, index) => (
+                    <span
+                      key={label.text}
+                      className={[
+                        'oyl-workout-graph__tick',
+                        ...(label.keep ? ['oyl-workout-graph__tick--keep'] : []),
+                        ...(index === 0 ? ['oyl-workout-graph__tick--start'] : []),
+                        ...(index === trace.axis.length - 1
+                          ? ['oyl-workout-graph__tick--end']
+                          : []),
+                      ].join(' ')}
+                      style={{ left: `${(label.at * 100).toFixed(2)}%` }}
+                    >
+                      {label.text}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
       {/* Beside the frame on a landscape tablet, under it elsewhere (`theme.css`). */}

@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LapMark } from './laps';
 import {
+  blockCounts,
   blockLogFrom,
   logEnd,
   logTick,
@@ -152,6 +153,29 @@ describe('a workout begun while recording — #1319', () => {
       from: mark(10),
       to: mark(170, 100),
     });
+  });
+});
+
+describe('the counts of a finished workout — #3669', () => {
+  it('counts each outcome of the log, and the eased beside them', () => {
+    expect(blockCounts(riddenTo(241, 10, (elapsed) => elapsed === 90))).toEqual({
+      ridden: 3,
+      cutShort: 0,
+      skipped: 0,
+      eased: 1,
+      of: 3,
+    });
+    // Started 30 s into the second block: the first skipped, that one cut short.
+    let log = blockLogFrom(mark(10), seconds(90));
+    for (let elapsed = 91; elapsed <= 241; elapsed += 1) {
+      log = tick(log, elapsed, mark(elapsed - 80));
+    }
+    expect(blockCounts(log)).toEqual({ ridden: 1, cutShort: 1, skipped: 1, eased: 0, of: 3 });
+  });
+
+  it('says nothing while a block is open, and nothing of a log that saw none', () => {
+    expect(blockCounts(riddenTo(239))).toBeUndefined();
+    expect(blockCounts(NO_BLOCKS)).toBeUndefined();
   });
 });
 

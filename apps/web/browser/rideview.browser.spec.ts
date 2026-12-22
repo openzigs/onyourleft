@@ -5033,3 +5033,99 @@ for (const viewport of TABLETS) {
     expect(off.map((each) => each.part)).toContain('Ride band');
   });
 }
+
+/**
+ * #3669 — a workout ridden to its end: the card that says so, the whole plan
+ * still under the readings, and the two controls that end things, all on a
+ * landscape tablet's screen; and on a phone, at twice the text size too, the
+ * card's two figures one under the other with nothing past its edge.
+ */
+const FINISHED = '?workout=finished';
+const FINISHED_PARTS = {
+  card: '[data-oyl-workout-done]',
+  profile: '.oyl-ride__group--graph .oyl-workout-graph__frame',
+} as const;
+
+for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
+  test(`#3669 — a workout ridden to its end: End workout, Stop, the card and the whole profile are on the screen — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, FINISHED);
+    const seen = await measure(page);
+    expect(seen.scrollY).toBe(0);
+    const fold = viewport.height - insetsOf(viewport).bottom;
+    const margins: Record<string, number> = {};
+    for (const name of ['End workout and save', 'Stop']) {
+      const control = seen.controls.find((each) => each.name === name);
+      if (control === undefined) throw new Error(`no ${name} on the page`);
+      expect(onScreen(control, viewport), describeControl(control)).toBe(true);
+      margins[name] = fold - control.box.bottom;
+      expect(margins[name], name).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+    }
+    for (const [name, selector] of Object.entries(FINISHED_PARTS)) {
+      const box = await page.locator(selector).boundingBox();
+      if (box === null || box.height === 0) throw new Error(`the ${name} is not drawn`);
+      margins[name] = fold - (box.y + box.height);
+      expect(margins[name], name).toBeGreaterThanOrEqual(0);
+    }
+    const note = Object.entries(margins)
+      .map(([name, margin]) => `${name} ${margin.toFixed(1)}`)
+      .join(', ');
+    testInfo.annotations.push({ type: '#3669 margins', description: note });
+    console.log(`#3669 — ${viewport.name} — above the fold: ${note}`);
+
+    // The plan alone, across its frame, with its rail filled from end to end.
+    const lanes = page.locator('.oyl-ride__group--graph [data-oyl-lane]');
+    await expect(lanes).toHaveCount(1);
+    const widths = await page.evaluate(() => {
+      const width = (selector: string): number =>
+        document.querySelector(selector)?.getBoundingClientRect().width ?? 0;
+      return {
+        lane: width('[data-oyl-lane="plan"]'),
+        lanes: width('.oyl-workout-graph__lanes'),
+        track: width('.oyl-workout-graph__rail'),
+        fill: width('.oyl-workout-graph__rail-fill'),
+      };
+    });
+    expect(widths.lane).toBeCloseTo(widths.lanes, 0);
+    expect(widths.fill).toBeGreaterThan(0);
+    expect(widths.fill).toBeCloseTo(widths.track, 0);
+  });
+}
+
+for (const scale of [1, 2] as const) {
+  test(`#3669 — the complete card reflows at ${String(scale * 100)} % text — ${PHONE_390.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_390, FINISHED);
+    if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('[data-oyl-workout-done]');
+      if (card === null) throw new Error('no card');
+      const box = card.getBoundingClientRect();
+      return {
+        right: box.right,
+        spill: card.scrollWidth - card.clientWidth,
+        // The two groups this state changes, and not the page: at twice the
+        // text the app's own bar is wider than a phone in every state.
+        groups: ['trainer', 'graph'].map((name) => {
+          const group = document.querySelector(`.oyl-ride__group--${name}`);
+          return group === null ? Infinity : group.scrollWidth - group.clientWidth;
+        }),
+        figures: [...card.querySelectorAll('[data-oyl-workout-done-figure]')].map((figure) => {
+          const { top, bottom, right } = figure.getBoundingClientRect();
+          return { top, bottom, right };
+        }),
+      };
+    });
+    expect(seen.spill).toBeLessThanOrEqual(0);
+    expect(Math.max(...seen.groups)).toBeLessThanOrEqual(0);
+    expect(seen.right).toBeLessThanOrEqual(PHONE_390.width);
+    expect(seen.figures).toHaveLength(2);
+    for (const figure of seen.figures) expect(figure.right).toBeLessThanOrEqual(seen.right);
+    const [time, blocks] = seen.figures;
+    if (scale === 2) {
+      expect(blocks?.top).toBeGreaterThanOrEqual(time?.bottom ?? Infinity);
+    }
+  });
+}

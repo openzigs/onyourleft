@@ -655,7 +655,8 @@ export function WorkoutPanel({
       // review). The "Now: …" sentence is queued in the same call, so the
       // sound is never offered alone. @see RideAnnouncerProps.onEvent
       onEvent={(kind) => {
-        if (kind === 'interval-now') cues.cue('interval');
+        // #3669: "Workout complete." is of this kind too, and has no sound.
+        if (kind === 'interval-now' && active) cues.cue('interval');
       }}
     />
   );
