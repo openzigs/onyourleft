@@ -17,6 +17,8 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         // #1765: the ride keep-alive, `RideKeepAlive` to the web side.
         bridge?.registerPluginInstance(RideKeepAlivePlugin())
+        // #3604: Apple's accessory sheet on iOS 18+, `AccessorySetup` to the web side.
+        bridge?.registerPluginInstance(AccessorySetupPlugin())
         // #1763: CoreBluetooth state restoration, `RideRestoration` to the web side.
         bridge?.registerPluginInstance(RideRestorationPlugin())
         // #3788: the recovery codes' copy, marked sensitive, `SensitiveClipboard` to the web side.
