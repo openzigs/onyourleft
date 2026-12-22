@@ -66,6 +66,7 @@ const FULL: Required<graph.WorkoutGraphInput> = {
   targetConfirmed: true,
   live: { power: 146, heartRate: 134 },
   raisedFromWatts: 120,
+  ramping: false,
   refused: false,
   test: { stage: 'effort', effort: { endsAt: 900 }, coolDownStartsAt: 900 },
 };
@@ -82,6 +83,7 @@ const CHANGED: { readonly [K in keyof graph.WorkoutGraphInput]?: graph.WorkoutGr
   targetConfirmed: false,
   live: { power: 147, heartRate: 134 },
   raisedFromWatts: 121,
+  ramping: true,
   refused: true,
   test: { stage: 'cool-down', effort: { endsAt: 400 }, coolDownStartsAt: 900 },
 };

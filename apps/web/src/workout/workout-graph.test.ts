@@ -423,6 +423,19 @@ describe('a block the trainer holds at something else — #1297, #1301, #1305', 
     expect(workoutGraphText(inside)).not.toContain('where the plan asks');
   });
 
+  it('waits out a ramp that takes longer than the start of its block — #4552', () => {
+    // Twenty seconds into the 250 W block, on a step of the ramp to it.
+    const step = input({ elapsedSeconds: 620, holdingWatts: 190 });
+    expect(heldInstead({ ...step, ramping: true })).toBeUndefined();
+    // The same number with no ramp climbing is a target held instead.
+    expect(heldInstead({ ...step, ramping: false })).toEqual({
+      heldWatts: 190,
+      plannedWatts: 250,
+      by: 'plan',
+      why: 'different',
+    });
+  });
+
   const tops = (d: string): number => Math.min(...points(d).map(([, y]) => y));
   /** y for a share of threshold on this workout's scale: the lane's top is 125 %. */
   const planY = (share: number): number => Math.round((100 - share * 80) * 100) / 100;
@@ -1408,6 +1421,8 @@ describe('a heart-rate hold’s own target is not held instead — #1307, the ow
       by: 'hold',
       why: 'different',
     });
+    // Unless the ramp is still climbing: a slow trainer's takes longer — #4552.
+    expect(heldInstead({ ...onTheRamp(BLOCK_START_GRACE_SECONDS), ramping: true })).toBeUndefined();
   });
 
   it('needs the trace to say the difference lasted: with no `asked` in it, nothing is marked', () => {

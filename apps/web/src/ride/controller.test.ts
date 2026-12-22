@@ -8378,6 +8378,12 @@ describe('#3620 — a trainer gone quiet mid-workout, with no cadence, is eased 
     // #4425 by the ramp from the floor, which starts under the relief — never
     // straight to the full target, and never above it.
     await ride(rig, DROPOUT_SECONDS);
+    // #4552: a step waits for the one before it to be confirmed, and `ride`
+    // lets a write be answered only ticks later, so the last are still to come.
+    for (let tick = 0; tick < 2 * ERG_STEP_RAMP_SECONDS; tick += 1) {
+      await flushMicrotasks(20);
+      await ride(rig, 1);
+    }
     await flushMicrotasks(20);
     expect(rig.controller.getSnapshot().phase).toBe('recording');
     const after = rig.written.slice(before);
@@ -13907,9 +13913,10 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(paused.marked).toBeUndefined();
     expect([paused.plan.asked, paused.plan.heldArea, paused.plan.heldEdge]).toEqual(['', '', '']);
 
-    // Riding again: the block's target comes back, and so does its caption.
+    // Riding again: the block's target comes back, by its ramp (#4425), and
+    // so does its caption.
     await rig.controller.resume();
-    for (let second = 0; second < 4; second += 1) {
+    for (let second = 0; second < ERG_STEP_RAMP_SECONDS + 1; second += 1) {
       await ride(rig, 1);
       await flushMicrotasks(20);
     }
@@ -16243,8 +16250,13 @@ describe('#1434 — what the target band is drawn from, through the real control
 
   it('a power that goes stale mid-block leaves the average of the live seconds, not a gap — a dropped meter is not a zero', async () => {
     const rig = await riding();
-    await ride(rig, 12);
-    await flushMicrotasks(20);
+    // Into the second block and through the ramp to it, each step confirmed
+    // before the next tick (#4552), so nothing is written from here on.
+    for (let tick = 0; tick < 12 + ERG_STEP_RAMP_SECONDS; tick += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    expect(rig.targetOnTheTrainer()).toBe(200);
     const before = rig.controller.getSnapshot().workout;
     if (before === undefined) throw new Error('no workout');
     expect(before.elapsedSeconds).toBeGreaterThanOrEqual(10);
