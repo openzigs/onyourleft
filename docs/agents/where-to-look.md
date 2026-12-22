@@ -227,6 +227,7 @@ It has the same authority as the root file. Where the text below says "this file
 | Why a long route is warned about rather than simplified, and where the warning belongs | `packages/fit/src/route/course.ts`, `apps/web/src/routes/export.ts` §`LONG_ROUTE_SAMPLES` |
 | Why a TCX course carries a time of zero rather than an estimate | `packages/fit/src/route/tcx-course.ts` |
 | Why a saved workout stores its blocks where a route stores its computed profile | `packages/store/src/records.ts` §`WorkoutRecord`, [`packages/store/README.md`](../../packages/store/README.md) §"Workouts" |
+| Where a saved workout that a sync replaced is marked, by version, what its row or ready card on the Ride screen then says, and when the mark goes | `apps/web/src/workouts/changed-by-sync.ts`, `apps/web/src/workouts/use-changed-by-sync.ts`, `apps/web/src/instance/sync.ts` §9, `apps/web/src/ride/WorkoutPanel.tsx` §`useChangedBySync` |
 | Why the store re-validates a workout on the way out, and what a decoder that trusted the row would hand a trainer | `packages/store/src/persisted.ts` §`fromPersistedWorkout` |
 | Why a target is range-checked twice, and why the brand is not the check | `packages/domain/src/workout/workout.ts` §`assertShare` |
 | Why the gradient driver is in `packages/domain` and not beside the control point | `packages/domain/src/trainer/simulation.ts`, [`packages/sensors/README.md`](../../packages/sensors/README.md) §"Driving simulation mode from a route" |

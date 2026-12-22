@@ -141,6 +141,7 @@ import type { EffortPort } from './efforts/store-port';
 import type { MatchPort } from './segments/match-port';
 import type { SegmentPort } from './segments/store-port';
 import type { RoutePort } from './routes/store-port';
+import { changedBySyncEraser } from './workouts/changed-by-sync';
 import type { WorkoutPort } from './workouts/store-port';
 import type { DetailPort } from './detail/store-port';
 import { browserBasemapConfig } from './map/basemap';
@@ -1146,6 +1147,10 @@ function buildTransferPort(
     trainerTargets: deviceTrainerTargets(),
     // #2669: the sensors the shell remembers, by Bluetooth address.
     rememberedSensors: deviceRememberedSensors(),
+    // The marks on workouts a sync changed go with the workouts.
+    changedWorkouts: changedBySyncEraser(
+      typeof localStorage === 'undefined' ? undefined : localStorage,
+    ),
     // #1063: snapshots held in memory for a ride not yet saved go with an erase.
     ...(heldSnapshots === undefined ? {} : { heldSnapshots }),
     // #1763: the iOS restoration hold and the recording id it names.

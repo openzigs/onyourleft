@@ -573,6 +573,125 @@ test.describe('a workout loaded on the idle Ride screen: one Start — D4, #3836
 });
 
 /**
+ * A saved workout a sync changed (`workouts/changed-by-sync.ts`), sent here
+ * from Workouts: its sentence and the start it describes are on the first
+ * screen TOGETHER, with no scrolling — the ready card's *Start* on the idle
+ * screen (`?ride=idle&sent=saved`), and the first row's *Ride* during a ride
+ * (`?sent=saved`). Where the start is docked to the bottom of the screen
+ * (`ride/FoldDock.tsx`) the sentence is in the dock above it; on the tablet
+ * both are in the page. Once on the page either way.
+ *
+ * ⚠️ `OYL_STILLS` names a directory to write a still of each into; unset,
+ * none is written.
+ */
+const CHANGED_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] = [
+  {
+    viewport: {
+      name: 'tablet in the shell 1280×800, insets 36/32',
+      width: 1280,
+      height: 800,
+      insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+    },
+    text200: false,
+  },
+  {
+    viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+    text200: false,
+  },
+  {
+    viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+    text200: true,
+  },
+  {
+    viewport: { name: 'small phone 360×640', width: 360, height: 640, insets: NO_INSETS },
+    text200: true,
+  },
+];
+
+const CHANGED_STARTS: readonly {
+  readonly where: string;
+  readonly query: string;
+  readonly name: RegExp;
+}[] = [
+  { where: 'the ready card', query: '?ride=idle&sent=saved', name: /^Start$/ },
+  { where: 'the first row', query: '?sent=saved', name: /^Ride Sweet spot, three by twelve$/ },
+];
+
+test.describe('a saved workout a sync changed: its sentence is on the screen with its start', () => {
+  for (const { viewport, text200 } of CHANGED_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    for (const { where, query, name } of CHANGED_STARTS) {
+      test(`${where} — ${size}`, async ({ page }, testInfo) => {
+        // The mark as a sync leaves it — the workout and the version the
+        // harness holds — in this device's storage, before the page reads it.
+        await page.addInitScript(() => {
+          localStorage.setItem(
+            'oyl.workouts.changedBySync.v1',
+            JSON.stringify([['sweet-spot', 1]]),
+          );
+        });
+        await openRideView(page, viewport, query, text200);
+        const line = page.locator('[data-oyl-changed-by-sync]');
+        await expect(line).toHaveCount(1);
+        await expect(line).toHaveText(
+          /^A sync changed this workout: its hardest target is now \d+ W\.$/u,
+        );
+        const start = page.locator('.oyl-ride__group--trainer').getByRole('button', { name });
+        await expect(start).toHaveCount(1);
+        // Described by that one sentence, and by it once.
+        const id = await line.getAttribute('id');
+        const described = ((await start.getAttribute('aria-describedby')) ?? '').split(' ');
+        expect(described.filter((each) => each === id)).toHaveLength(1);
+
+        const fold = await foldOf(page, viewport);
+        const top = (await resolvedInsets(page)).top;
+        // The dock follows a layout change on the next frame, as 200 % text is.
+        await expect
+          .poll(async () => {
+            const box = await start.boundingBox();
+            return box === null ? Number.NaN : box.y + box.height;
+          })
+          .toBeLessThanOrEqual(fold);
+        const pressed = await start.boundingBox();
+        const said = await line.boundingBox();
+        if (pressed === null || said === null) throw new Error('nothing is laid out');
+        const note = `${where}: the sentence is at y ${said.y.toFixed(0)}–${(said.y + said.height).toFixed(0)}, its start at ${pressed.y.toFixed(0)}–${(pressed.y + pressed.height).toFixed(0)}, the fold at ${fold.toFixed(0)} — ${size}`;
+        testInfo.annotations.push({ type: 'changed by sync', description: note });
+        console.log(`changed by sync — ${note}`);
+        expect(await page.evaluate(() => window.scrollY), note).toBe(0);
+        // Both on the first screen, whole, the sentence above its start.
+        expect(said.y, note).toBeGreaterThanOrEqual(top);
+        expect(said.y + said.height, note).toBeLessThanOrEqual(fold);
+        expect(pressed.y, note).toBeGreaterThanOrEqual(top);
+        expect(said.y + said.height, note).toBeLessThanOrEqual(pressed.y + 1);
+        // Nothing drawn over either, and the start keeps its 48 px.
+        expect(await onTop(start), note).toBe(true);
+        expect(
+          await line.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              rect.left + Math.min(rect.width / 2, 20),
+              rect.top + rect.height / 2,
+            );
+            return hit !== null && (hit === element || element.contains(hit));
+          }),
+          note,
+        ).toBe(true);
+        expect(pressed.height, note).toBeGreaterThanOrEqual(48);
+        // Sentence and start together leave most of the screen to the page.
+        expect(pressed.y + pressed.height - said.y, note).toBeLessThanOrEqual(viewport.height / 2);
+
+        const stills = process.env['OYL_STILLS'];
+        if (stills !== undefined && stills !== '') {
+          const file = `${where}-${size}`.replace(/[^a-z0-9]+/giu, '-').toLowerCase();
+          await page.screenshot({ path: `${stills}/${file}.png` });
+        }
+      });
+    }
+  }
+});
+
+/**
  * Owner decision D4, #3837 — the Ride screen while a workout runs
  * (`rideview.html?workout=running`), at the tablet in the shell: the
  * workout's card, *Pause*, *Stop* and the safety notice are all on the screen

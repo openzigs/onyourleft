@@ -1449,6 +1449,7 @@ function ErasePanel({
         instanceAnalysis: port.instanceAnalysis,
         trainerTargets: port.trainerTargets,
         rememberedSensors: port.rememberedSensors,
+        changedWorkouts: port.changedWorkouts,
         restorationHold: port.restorationHold,
         athlete: port.athleteRow,
       });

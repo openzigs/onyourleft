@@ -295,6 +295,8 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         athleteKeys: () => athleteKeysFrom(sealed),
         newDocumentId: dependencies.newDocumentId,
         raceRoute: dependencies.raceRoute,
+        // A workout a sync replaced is marked here, for the Ride screen.
+        storage: dependencies.storage,
       });
       const { afterSync } = dependencies;
       return afterSync === undefined

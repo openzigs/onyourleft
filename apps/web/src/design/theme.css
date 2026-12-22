@@ -5385,6 +5385,22 @@ html:has(.oyl-dock--docked) {
   scroll-padding-bottom: calc(var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
 }
 
+/*
+ * The sentence of a saved workout a sync changed (`ride/WorkoutPanel.tsx`
+ * §`ChangedBySyncLine`): a line of its own above the start it describes. In
+ * a dock it takes the dock's whole width and wraps, so the start under it
+ * keeps its size.
+ */
+.oyl-changed-by-sync {
+  display: block;
+  margin-block: var(--oyl-space-sm);
+}
+
+.oyl-dock--docked > .oyl-changed-by-sync {
+  flex: 0 0 100%;
+  margin-block: 0;
+}
+
 @media (max-width: 37.49rem) and (min-height: 30rem) {
   .oyl-dock {
     bottom: calc(4.5rem + var(--oyl-safe-bottom));
