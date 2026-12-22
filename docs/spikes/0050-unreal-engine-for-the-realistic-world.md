@@ -67,13 +67,42 @@ yet. The reasons and the owner's decisions are at the end.
 | The EULA PDF ADR 0008 cites | `https://cdn2.unrealengine.com/unreal-engine-end-user-license-agreement-d2812e10c642.pdf` | **As bytes.** Still served, still 327 535 bytes, still SHA-256 `f08c6864…2b5ef5f`, PDF created 2022-03-24. ⚠️ **A reader who re-checks only this URL will conclude that nothing changed** |
 | A later EULA PDF, "18.1" | `https://cdn2.unrealengine.com/unreal-engine-end-user-license-agreement-18-1-a8e14000e547.pdf` | As bytes: 326 716 bytes, created 2023-05-03. It still carries the *Non-Compatible Licenses* clause |
 | The release announcement on Epic's forum, *"Unreal Engine 5.9 Released"*, first post dated 2026-12-10 | `https://forums.unrealengine.com/t/unreal-engine-5-9-released/2880274` | Through a fetch tool that returns an extraction of the page. The extraction showed no staff badge on the poster |
-| Epic's news post on the change | `https://www.unrealengine.com/news/whats-changing-in-the-unreal-engine-eula-with-5-9` | ⚠️ **Not read** (HTTP 403). Known only through two press summaries: dev.ua (2026-12-11) and biunivoca.com (2026-12-14). Neither is a primary source, and nothing below rests on them alone |
-| Unreal Engine 5.9 documentation | `https://dev.epicgames.com/documentation/…`, each page named where it is used | Through the same fetch tool. ⚠️ **Its short quotations were not checked character by character against the page**, and two pages titled *5.9* still state 5.8's toolchain |
+| Epic's news post on the change | `https://www.unrealengine.com/news/whats-changing-in-the-unreal-engine-eula-with-5-9` | ⚠️ **Not read** (HTTP 403). Known only through two press summaries: [dev.ua](https://dev.ua/en/news/epic-games-updated-the-unreal-engine-59-license-allowed-public-distribution-of-the-source-code-and-raised-the-revenue-threshold-to-10-million) (2026-12-11) and [biunivoca.com](https://www.biunivoca.com/en/blog/what-s-changing-in-the-unreal-engine-eula-with-5-9) (2026-12-14). Neither is a primary source, and nothing below rests on them alone |
+| Unreal Engine 5.9 documentation | Each page, with its full address, under *Epic's pages and the other addresses* below | Through the same fetch tool. ⚠️ **Its short quotations were not checked character by character against the page**, and two pages titled *5.9* still state 5.8's toolchain |
 | FSF, *Frequently Asked Questions about the GNU Licenses*, dated 2026-01-13 | `https://www.gnu.org/licenses/gpl-faq.en.html` | As bytes |
 | GNU AGPL 3.0 | this repository's [`LICENSE`](../../LICENSE) | The committed file |
 | GitHub-hosted runner sizes | `https://docs.github.com/en/actions/reference/runners/github-hosted-runners` | Through the fetch tool |
 | Godot's licence | `https://godotengine.org/license/` | Through the fetch tool |
 | Our assets, renderer and recorded measurements | [`ASSETS.toml`](../../ASSETS.toml), `apps/web/`, [validation 0002](../validation/0002-android-shell-and-game.md), spikes 0014, 0015 and 0024 | This repository at `a1f700d7` |
+
+### Epic's pages and the other addresses
+
+All read on 2026-12-22. The addresses were added after the pull request's review, by finding and
+reading each page again the same day; where a page is not the one first read, this is the one a
+claim can be checked against. A documentation address with no version in it serves the current
+version, which was 5.9 on the day.
+
+| Page | Address | What rests on it |
+| --- | --- | --- |
+| *Rendering Features Reference* (its mobile table is the *Mobile Rendering Features Reference*) | <https://dev.epicgames.com/documentation/unreal-engine/rendering-features-reference> | §3's feature table |
+| *Using the Desktop Renderer on Mobile* | <https://dev.epicgames.com/documentation/unreal-engine/using-the-desktop-renderer-on-mobile-in-unreal-engine> | §3, the second path |
+| *Using Lumen Global Illumination on Mobile* | <https://dev.epicgames.com/documentation/unreal-engine/using-lumen-global-illumination-on-mobile-in-unreal-engine> | §3 and §4, Lumen |
+| *Frame Pacing for Mobile Devices* | <https://dev.epicgames.com/documentation/unreal-engine/frame-pacing-for-mobile-devices-in-unreal-engine> | §4, frame pacing and 120 Hz |
+| *Importing glTF Files Into Unreal Engine* | <https://dev.epicgames.com/documentation/unreal-engine/importing-gltf-files-into-unreal-engine> | §2, the editor import |
+| *glTF File Format Support* | <https://dev.epicgames.com/documentation/unreal-engine/gltf-file-format-support-in-unreal-engine> | §2, the exporter's extensions |
+| *Importing Assets Using Interchange* | <https://dev.epicgames.com/documentation/unreal-engine/importing-assets-using-interchange-in-unreal-engine> | Could not be confirmed, glTF in a packaged game |
+| *Unreal Engine 5.1 Release Notes* | <https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.1-release-notes?application_version=5.1> | §2, skeletal mesh import |
+| *Supporting Screen Readers* | <https://dev.epicgames.com/documentation/unreal-engine/supporting-screen-readers-in-unreal-engine> | §5, the HUD |
+| *Unreal Engine 5.9 Release Notes* | <https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes> | §5, the browser target: experimental, its browser minimums, what it lacks |
+| *Packaging your project for WebAssembly* | <https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project-for-webassembly> | §5, the `.wasm` size |
+| *Getting started with UE 5.9 on the web (Wasm)*, a community tutorial | <https://dev.epicgames.com/community/learning/tutorials/k8z03/unreal-engine-getting-started-with-ue-5-9-on-the-web-wasm> | §5, *"WebGPU only"* |
+| *Android Quick Start* | <https://dev.epicgames.com/documentation/unreal-engine/android-quick-start> | §5, Android build requirements |
+| *iOS, iPadOS, and tvOS Development Requirements* | <https://dev.epicgames.com/documentation/unreal-engine/ios-ipados-and-tvos-development-requirements-for-unreal-engine> | §5, iOS build requirements |
+| *Hardware and Software Specifications* | <https://dev.epicgames.com/documentation/unreal-engine/hardware-and-software-specifications-for-unreal-engine> | §5, memory and cores |
+| A forum thread of the Unreal 4 years, seen on the re-reading | <https://forums.unrealengine.com/t/why-an-empty-project-weights-about-200mb/474322> | §5, app size |
+| Two Bluetooth Low Energy plugins on Epic's store, seen only through a search summary | <https://www.fab.com/listings/15e6727f-5a7a-4367-bad2-19d5ce60fa74>, <https://www.fab.com/listings/94cca1b1-3ea9-47cd-923c-d4a227d1ca15> | §5, Bluetooth |
+| Godot's documentation for its Android library | <https://docs.godotengine.org/en/stable/tutorials/platform/android/android_library.html> | §5, hosting |
+| GitHub's record of the engine's repository (its `size` field, in KB) | <https://api.github.com/repos/UnrealEngine/UnrealEngine> | §5, CI |
 
 ⚠️ **The author's own knowledge ends before this agreement was published.** Everything said about
 it here comes from the text as read on the day, and nothing from memory of earlier versions is
@@ -516,12 +545,12 @@ something."*
 
 | Part | Today | With an Unreal renderer |
 | --- | --- | --- |
-| **Bluetooth trainer control** | TypeScript in the WebView over the Capacitor BLE plugin; `packages/sensors`; a safety boundary (`CLAUDE.md` §6) | **Must not move.** No BLE client was found in the engine itself, only third-party plugins on Epic's store whose licences were not read. It stays in the WebView, which fixes the shape: **a hybrid, as in spike 0014** |
+| **Bluetooth trainer control** | TypeScript in the WebView over the Capacitor BLE plugin; `packages/sensors`; a safety boundary (`CLAUDE.md` §6) | **Must not move.** There are third-party BLE plugins on Epic's store, whose licences were not read; whether the engine has a BLE client of its own could not be confirmed. It stays in the WebView, which fixes the shape: **a hybrid, as in spike 0014** |
 | **The DOM HUD and its accessibility** | DOM over the canvas; the §4e gate | **Must stay DOM.** Epic's *Supporting Screen Readers* page for 5.9 is marked **Experimental**, covers Windows and iOS VoiceOver, and does not mention Android TalkBack. Spike 0014 needed two lines to keep Godot's view out of the accessibility tree; the equivalent for Unreal is unknown |
 | **Hosting the engine beneath the WebView** | Not applicable | ⚠️ **Could not be confirmed.** Godot publishes an Android library and a fragment for exactly this. No Epic page read today describes Unreal as a view inside another Android activity, or the reverse |
 | **The TypeScript simulation** | 20 Hz physics, the ride, the bots | Stays. Steps at 20 Hz and geometry windows cross a bridge. Spike 0014 measured that bridge: lossless, p95 about 5 ms, but the geometry window cost the JavaScript thread 40–45 ms every 25 m |
 | **Streaming map data** | Range reads, decoding and meshing in TypeScript and workers | Stays in TypeScript; the arrays cross the bridge. The Unreal side builds meshes from arrays at run time, by a route that was not looked up |
-| **The web client and the demo** | The same three.js renderer | ⚠️ **Cannot move.** 5.9's browser target is experimental, WebGPU only (*"Chromium 133"* and *"iOS 27"* as browser minimums), with a `.wasm` of *"about 140 MB"* for a template (26 MB compressed), and no Nanite, virtual shadow maps or ray tracing. **So three.js stays, and there are two renderers for good** |
+| **The web client and the demo** | The same three.js renderer | ⚠️ **Cannot move.** 5.9's browser target is experimental, WebGPU only (*"Chromium 133"* and *"iOS 27"* as browser minimums), with a `.wasm` of *"about 140 MB"* for a template (26 MB compressed), and no Nanite, virtual shadow maps or hardware ray tracing. **So three.js stays, and there are two renderers for good** |
 | **App size** | The realistic set is 38 MB | **No current figure found**; the only numbers are forum posts from the Unreal 4 years. Godot's library added 69.6 MiB to the arm64 APK (26.1 MiB compressed), which tripped spike 0014's K6 |
 | **Build machines** | A laptop; Node and Gradle | Android: Android Studio, NDK r27c, SDK 35, JDK 21. iOS: macOS 15 and Xcode 26. These are the 5.8 values on pages titled 5.9. Epic's hardware page recommends 32 GB of RAM and calls *"at least 12 to 16 cores … a practical local-compile baseline"* |
 | **CI** | Standard GitHub runners only (`CLAUDE.md` §8) | ⚠️ **Very probably not possible.** `ubuntu-latest` and `windows-latest` have 4 CPUs, 16 GB and **14 GB of disk**; `macos-latest` has 3 CPUs and 7 GB. GitHub reports the engine's repository alone at about 6.2 GB before a build. **Inference, not tried.** Larger runners are charged and are banned here |
@@ -600,7 +629,7 @@ difference does not reach a tablet or an iPad in a form it recommends shipping.
 | That the `UnrealEngine` GitHub organisation is Epic's | Epic's page `https://www.unrealengine.com/ue-on-github`, which answered 403. GitHub does not mark the organisation verified. It was created in 2014 and links to `unrealengine.com`, and Epic's forum announcement of 5.9 points to it |
 | What Epic's own FAQ says about copyleft code under the new agreement | `https://www.unrealengine.com/faq`, 403 today. A search summary says the FAQ keeps the engine under the EULA and leaves a developer's own code theirs to license; that is a summary of a summary |
 | Whether Unreal's glTF importer reads `KHR_texture_basisu`, or imports `.ktx2` textures | Epic's Interchange import reference, or one import of one file, which needs the engine |
-| Whether glTF can be loaded in a packaged game | The same reference |
+| Whether glTF can be loaded in a packaged game | The same reference. Epic's Interchange page documents runtime import in a cooked application and says its Blueprint route does not support skeletal mesh or animation data; neither was tried |
 | The licences of the third-party software inside the engine | The engine's own licence folder (§9(b)), which needs the engine |
 | A current minimum APK size | Measurement only |
 | Whether Unreal can be hosted as a view in another Android activity, beneath a WebView | Epic's Android documentation, or the proof of concept's stage 2 |
@@ -610,6 +639,7 @@ difference does not reach a tablet or an iPad in a form it recommends shipping.
 | Any frame figure on an iPad, and whether its WebView is offered 120 Hz | A device run; nothing is recorded in `docs/` |
 | How much of Godot's 30 % was texture compression | The same pair again, now that three.js samples KTX2 |
 | Whether an agent can author and import an Unreal project headless, as it did Godot's | Not looked up |
+| Whether the engine has a Bluetooth Low Energy client of its own | The engine's plugin list, which needs the engine |
 | Whether iOS allows any second-process renderer | Apple's documentation; stated here as inference |
 
 ## Recommended next step
@@ -650,3 +680,20 @@ difference does not reach a tablet or an iPad in a form it recommends shipping.
    for Godot? *Recommendation: no new evidence here argues for it; the licence fact changed, the
    measurements did not.*
 6. **Should the amendment in step 1 be filed?** *Recommendation: yes.*
+
+### The owner's ruling, 2026-12-22
+
+Given [on #4617](https://github.com/openzigs/onyourleft/issues/4617#issuecomment-7948059281) on
+the draft of this file. The recommendations above are left as written; this is what was decided.
+
+| Decision | What the ruling says |
+| --: | --- |
+| 1 | An engine that is not open source is **not ruled out in principle**. ADR 0015 D-4 stands as written until an ADR says otherwise |
+| 2 | Not addressed |
+| 3 | **No lawyer** |
+| 4 | **No licence accepted and no proof of concept** |
+| 5 | Unreal is **not pursued**: with no clear graphics gain and no higher frame rate, above all on tablets, there is no point. The work on looks goes to three.js, starting with [#4618](https://github.com/openzigs/onyourleft/issues/4618). Godot is not addressed |
+| 6 | Not addressed |
+
+The ruling changes no ADR: ADR 0008 D-3 also stands as written. What would reopen the question is
+new evidence of a real gain in looks or frame rate on a tablet.
