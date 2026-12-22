@@ -451,12 +451,12 @@ Thermal status was 0 in every run, and the rung was `realistic` in every minute 
 | S3 surfaces | −0.2 | +1.0 point | +4.6 % | −2 MiB | small, and the same direction again |
 | **S1 to S3 together** | **−1.2 to −1.6** | **+3.3 to +5.0 points** | **+10.6 to +11.9 %** | +10 MiB | **over the lines**: three small costs that add up |
 | **S4 planting** | **−7.0** | **+16.6 points** | +3.7 %, near the top clock | +2 MiB | **dropped**. 16 600 more triangles a frame is what the tablet cannot draw |
-| S5 models | 0.0 | +0.9 points | −0.2 % | +16 MiB | free in frames; the memory is the bench's three unprocessed pictures |
+| S5 models | 0.0 | +0.9 points | −0.2 % | +16 MiB | free in frames; the memory matches the bench's three unprocessed pictures |
 | **S6 rest** | **−17.3** | | at the top clock | **+265 MiB** | **dropped**. Four samples a pixel at 2560 × 1600 |
 
 S2 and S3 add no draw call and no triangle and still cost: they are more arithmetic for every pixel
-of ground and road, and on this tablet the frame is bound by pixels. S1's two texture reads are the
-same kind of cost.
+of ground and road, which suggests the tablet's frame is bound by pixels on this road. S1's two
+texture reads are the same kind of cost. That reading was not tested by drawing fewer pixels.
 
 ### 7. Loading on the tablet (K4)
 
@@ -753,7 +753,7 @@ into the generated world instead, a step at a time, each measured on the tablet 
 3. **The air and the grade (S2).** *Should the sun, fog and grade change?* That is ADR 0026 D-9's
    ground and would need the ADR amended.
 4. **The baked shade (S1).** *Is shade under trees worth a build step and about 71 KB a kilometre
-   for the built-in routes, or 1 to 2 s of working it out when any ride loads?* The second would
+   for the built-in routes, or working it out when any ride loads (1 to 2 s on the Mac)?* The second would
    give it to every road and needs the bake timed on the tablet, which was not done. Either way it
    needs loading a stretch at a time, and the ODbL question answered.
 5. **Planting.** *Should park and avenue roads get rows of large trees from a rule in the
