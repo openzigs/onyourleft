@@ -455,7 +455,7 @@ describe('the rider takes a draft from a bot, through the simulation only — #2
     for (const ride of [on, off]) {
       const measured = ride.speed.filter((value) => value !== undefined);
       expect(measured.length).toBeGreaterThan(30);
-      expect(new Set(measured)).toStrictEqual(new Set([DEFAULT_RIDER.speed as number]));
+      expect(new Set(measured)).toStrictEqual(new Set([DEFAULT_RIDER.speed]));
       // The saved distance is that channel integrated, not the game's odometer.
       expect(ride.distance).toBe(
         measured.reduce((sum, value) => sum + value * ride.sampleInterval, 0),

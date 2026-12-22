@@ -517,7 +517,7 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
     for (const shading of ['lit', 'flat'] as const) {
       belt.setShading(shading);
       expect(batch.material).toBe(meshFor(belt, 'shrub').material);
-      expect(readsStylisedInstances(batch.material as never)).toBe(true);
+      expect(readsStylisedInstances(batch.material)).toBe(true);
       worn.add(batch.material);
     }
     expect(worn.size).toBe(2);

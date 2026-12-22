@@ -1220,16 +1220,14 @@ describe('another rider body is fetched when a ride first draws it, and once —
 
     const failed = renderer.riderBodyOfWorld(world, 'female', loaders);
     // Joined while it is in flight, failed or not: one ask.
-    expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).toBe(failed);
+    expect(renderer.riderBodyOfWorld(world, 'female', loaders)).toBe(failed);
     await expect(failed).rejects.toThrow('offline');
     expect(asks).toBe(1);
     expect(world.otherBodies.size).toBe(0);
 
     // PR #2845's review: kept, the failure drew her as the default rider on
     // every later ride of the visit. The next ask is a new load.
-    await expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).rejects.toThrow(
-      'offline',
-    );
+    await expect(renderer.riderBodyOfWorld(world, 'female', loaders)).rejects.toThrow('offline');
     expect(asks).toBe(2);
   });
 
