@@ -29,9 +29,10 @@ air, soft shade under the trees that were already there, and lamp posts.
 **What does it cost?** On the tablet, at the top rung with the ladder held, `main` draws this road
 at 48.8 frames a second with 21 % of its frames late. Every step together draws 23.9, with the
 graphics chip at its top clock and 82 % more graphics memory. Edge smoothing costs 17 frames a
-second and the hand-set planting 7. With both dropped, what is left still costs 4 frames a second
-and 11 points of late frames. Reading the light's files adds 2.3 s to the load. In the build it is
-small: 142 KB for the 2 km stretch and one 2 MB model. In hand work it is not: 15 rows of planting written and adjusted by eye
+second and the hand-set planting 7. With both dropped, what is left still costs 1 to 4 frames a
+second, growing over ten minutes, and more late frames: 11 points more in the one ten-minute pair,
+whose before started 4.6 °C cooler. The load is 2.3 s later, 2.05 s of it reading the light's
+files. In the build it is small: 142 KB for the 2 km stretch and one 2 MB model. In hand work it is not: 15 rows of planting written and adjusted by eye
 for 2 km of one route.
 
 **Is it worth doing for the other nine built-in routes?** No, not as this spike did it. The kill
@@ -44,8 +45,8 @@ no fixed course and would help every road.
 **One thing found on the way**: there is no frame rate to spare. `main` does not hold 60 on this
 road at the top rung on the tablet.
 
-The owner's look at the before and after is still to come. The decisions that are the owner's are
-at the end.
+The owner has seen four of the before and after pairs, on the Mac, and not the tablet. What the
+owner answered, and what is still open, is at the end, under the decisions.
 
 A spike is a dated measurement that decides nothing (`docs/agents/conventions.md` §7).
 [ADR 0026](../adr/0026-realistic-game-world.md) D-2 pins `WebGLRenderer`, D-4 the asset sources,
@@ -242,7 +243,8 @@ one sun per sky (ADR 0026 D-9), and the light is worked out for that one.
    ([#4617](https://github.com/openzigs/onyourleft/issues/4617), pull request #4625) had taken 0050
    on a branch opened the same morning, so this file was renamed to 0051 and the number in its
    title changed. That, and the plain answer put above the plan, are the only changes above this
-   line since `e3ac4876`; `git diff e3ac4876 -- docs/spikes/` shows them. The visual branch's
+   line since `e3ac4876`; `git diff -M10% e3ac4876 HEAD -- docs/spikes/`, run on this file's branch,
+   shows them (at git's default threshold the rename is not detected). The visual branch's
    commit and its tool headers still say 0050.
 2. **The views' labels are one place out.** The six distances were chosen from a first look and
    the labels were then written beside the wrong rows. What each distance shows:
@@ -367,7 +369,8 @@ else, and the Mac was busy with other work (departure 9).
 | S5 models | 138.6, 132.9, 147.3 | 138.6 | 7.2, 7.5, 6.9 |
 | S6 rest | 106.5, 103.2, 108.7 | **106.5** | 9.4, 9.6, 9.2 |
 
-S1 to S5 are inside the spread of the before's own three runs. **S6 costs a quarter of the Mac's
+No step from S1 to S5 is measurably slower than the before on this Mac: their medians are 137.9 to
+141.3 against 139.2, though single runs fall a little outside the before's own 132.6 to 140.1. **S6 costs a quarter of the Mac's
 frame rate**, and it is the multisampling.
 
 ## Results on the tablet
@@ -479,8 +482,8 @@ all of that; none was tried.
 They are on the Mac that made them, at `~/Development/oyl-4618-screenshots/`, **outside the
 repository and in no branch**: a committed picture needs an `ASSETS.toml` entry and a licence
 decision for a rendering of OpenStreetMap data, and that is not a spike's to make. Every still is
-1280 × 800, the page's own canvas with the clock stopped. The owner's look is on the tablet and is
-still to come.
+1280 × 800, the page's own canvas with the clock stopped. The owner has seen four of the pairs; a
+look on the tablet is still to come.
 
 | File | What it is |
 |---|---|
@@ -546,7 +549,9 @@ K6's line is **411 550 bytes for this stretch** (205 775 bytes a kilometre).
 
 At the park's 70 995 bytes a kilometre, the ten routes' 317.06 km would be **22.5 MB**, and with the
 bench **24.5 MB**, against the **65.2 MB** left under the 100 MiB ceiling. The mountain road came to
-20 888 bytes a kilometre, so the park's figure is the higher of the two measured.
+20 888 bytes a kilometre, so the park's figure is the higher of the two measured. Both divide by the
+2 km ridden. The park's light was baked for 2 480 m, so a kilometre of light is about 57 KB and the
+ten routes about 18 MB: the figures here overstate it by about a quarter, on the safe side for K6.
 
 **Not counted, and why**: the baked map data (862 917 bytes for the park's loop). A ride in the
 product reads its map data from the published archive when it starts; the harness page has no such
@@ -611,19 +616,32 @@ chosen stretch of each, or one or two short courses made for the purpose.
 |---|---|---|---|
 | K1 frame rate | **Tripped.** 23.93 against 48.76 presents a second; late frames 42.57 % against 21.41 %, 21 points over a 0.5-point line; median 23.9 against 50.4. The ladder-free pair was not run | **Tripped.** 44.89 against 48.76 presents a second; late frames 32.22 % against 21.41 %, 10.8 points over the 0.5-point line; median 44.5 against 50.4, 6 lower over a line of 1 | measured on the tablet; the ladder clause **unmeasured** |
 | K2 GPU clock | **Tripped.** 846.3 against 706.8 MHz, +19.7 % over a 10 % line. Thermal status 0 in both | **Not tripped.** 768.3 against 706.8 MHz, +8.7 % under the 10 % line; thermal status 0. (S1 to S3 alone over five minutes read +10.6 to +11.9 % against the five-minute befores) | measured on the tablet |
-| K3 memory | **Tripped.** `Graphics` 650.9 against 358.5 MiB, +81.6 % over a 25 % line. Textures are far under 160 MiB: the page counts 27.4 MB and the spike adds about 27 MB by its own arithmetic | **Not tripped.** `Graphics` 393.2 against 358.5 MiB, +9.7 %. Textures about 54 MB, by the page's count and the spike's arithmetic | measured on the tablet; the spike's own textures worked out, not read |
-| K4 loading | **Tripped.** Median 16 926 against 14 587 ms, 2.3 s later over a line of 1 s. 2.05 s of it is reading the light files | not measured by itself (S6 and S4 add no file) | measured on the tablet with every step on |
+| K3 memory | **Tripped.** `Graphics` 650.9 against 358.5 MiB, +81.6 % over a 25 % line. Textures are about 54 MB without S6, by the page's count (27.4 MB) and the spike's arithmetic (about 27 MB), against 160 MiB (167.8 MB). S6's targets are not in that: about 229 MB at the tablet's size, most of it multisampled storage and not a texture. Counted in, they would trip the texture clause too | **Not tripped.** `Graphics` 393.2 against 358.5 MiB, +9.7 %. Textures about 54 MB, by the page's count and the spike's arithmetic | measured on the tablet; the spike's own textures worked out, not read |
+| K4 loading | **Tripped.** Median 16 926 against 14 587 ms, 2.3 s later over a line of 1 s. 2.05 s of it is reading the light files | not measured by itself. S4 and S6 add no file, and S1's two files alone took a median of 2.05 s to read, over the 1 s line | measured on the tablet with every step on |
 | K5 a frame's ceilings | **Tripped, by one draw call at one view.** V1 makes 44 calls against 37; the line is 6 more. No frame is over 151 383 triangles | **Not tripped.** 2 more draw calls and 3 600 to 4 400 more triangles at every view | measured on the Mac's counters, which count the same calls on any device |
 | K6 the build | **Not tripped** as WebP: 141 990 bytes against 411 550 for the stretch. **Tripped as the page first saved it**: 2 304 756 bytes | the same | measured |
 | K7 repeats | **Not tripped.** The build steps ran on a second built-in route by naming it, with no code changed | the same | measured |
 | K8 licences | **Not tripped.** One new asset, CC0-1.0 from Poly Haven, its source recorded. It is not committed | the same | recorded |
 
 **By the criteria set before building: treating a built-in route as a fixed course is not worth
-doing for the other built-in routes as this spike did it.** Every step together fails K1, K2, K3
-and K5. The steps that survived being judged alone (light, air, surfaces, models) pass K2, K3, K5, K6,
+doing for the other built-in routes as this spike did it.** Every step together fails K1, K2, K3,
+K4 and K5. The steps that survived being judged alone (light, air, surfaces, models) pass K2, K3, K5, K6,
 K7 and K8 and **fail K1**: 4 frames a second and 11 points of late frames, on a road where the
 before is already short of 60. K1's ladder clause and K4 are unmeasured for that set, so by rule 2
 it would have had no go-signal even if K1 had passed.
+
+**How "the steps that survived" were chosen was a judgement, and not the plan's rule to the
+letter.** The plan drops a step whose own cost trips K1 to K6. What was dropped is the two steps
+whose cost is far outside the before's own spread, S4 and S6. By the letter:
+
+- **S1 as built trips K4 by itself**: reading its two files took a median of 2 052 ms, over the 1 s
+  line. It was kept.
+- **S1, S2, S3 and S5 each add 0.9 to 2.8 points of late frames**, over K1's 0.5-point line. That
+  line, taken from spikes 0015 and 0024, is finer than a five-minute run can resolve here: one run
+  of the before differs from another by 1.66 points. K1 also asks for ten minutes, so by rule 1 it
+  is unmeasured for each step alone.
+
+Read strictly, fewer steps survive, which makes the "no" firmer and does not change it.
 
 ## What was not measured, and why
 
@@ -647,7 +665,8 @@ it would have had no go-signal even if K1 had passed.
   time. None was built.
 - **A second composed route.** K7's second route ran the build steps only. Nobody composed
   planting for it.
-- **The owner's look.** No picture was scored here.
+- **The owner's look on the tablet.** No picture was scored here. What the owner said of the
+  pictures on the Mac is under the decisions.
 
 ## The tablet, as it was left
 
@@ -767,3 +786,30 @@ into the generated world instead, a step at a time, each measured on the tablet 
    an issue?*
 8. **The spike's app** is still on the tablet beside the owner's. *Keep it for the look, or remove
    it* (`adb uninstall dev.openzigs.onyourleft.spike4618`).
+
+### The owner's answers, 2026-12-22
+
+*Added after the decisions were put to the owner. The recommendation and the eight decisions above
+are left as they were written.*
+
+- **The look (decision 1), in part.** The owner saw four before and after pairs of every step
+  together, taken on the Mac, said "the detail is much better", and asked how to get closer to a
+  commercial game's look. **The cheaper set (`pair-kept-`) has not been judged by the owner, and the
+  spike has not been looked at on the tablet.**
+- **What happens next.** The owner agreed to the epic
+  [#4637](https://github.com/openzigs/onyourleft/issues/4637), issues #4638 to #4645. It puts most
+  of the gains into the world every route uses, starting with frame time. It also keeps two steps
+  for the built-in routes alone, light worked out offline (#4641) and a composed Central Park
+  stretch (#4645), which goes further than the recommendation above.
+- **Decisions 2 to 7 are carried by those issues**, each with its own measurement:
+
+  | Decision | Carried by |
+  |---|---|
+  | 2, the road's colour | [#4639](https://github.com/openzigs/onyourleft/issues/4639) |
+  | 3, the air and the grade | #4639, with the ADR that D-9 needs |
+  | 4, the baked shade | #4639 on the device, for every route; [#4641](https://github.com/openzigs/onyourleft/issues/4641) from files, for the built-in routes, with the ODbL question |
+  | 5, planting | [#4640](https://github.com/openzigs/onyourleft/issues/4640) for the cost of a tree; [#4645](https://github.com/openzigs/onyourleft/issues/4645) for composed planting |
+  | 6, edge smoothing | [#4638](https://github.com/openzigs/onyourleft/issues/4638) |
+  | 7, `main`'s frame rate on this route | #4638 |
+
+- **Still open: decision 8.** Whether the spike's app stays on the tablet has not been answered.
