@@ -44,7 +44,12 @@ import { mount, settle, type Mounted } from '../testing/mount';
 import { workoutStub } from '../workouts/testing';
 
 import { HOLD_LABEL, holdSentence, type WorkoutHold } from './hold-text';
-import { workoutGraphText, workoutStripName, type WorkoutTraceSample } from './workout-graph';
+import {
+  workoutGraphText,
+  workoutStripName,
+  type WorkoutGraphInput,
+  type WorkoutTraceSample,
+} from './workout-graph';
 import { WORKOUT_GRAPH_PAINTS, WORKOUT_STRIP_PAINTS } from './WorkoutGraph';
 
 const ATHLETE = athleteId('athlete-a');
@@ -207,12 +212,18 @@ describe.each([
     const named = images().map((image) => image.getAttribute('aria-label'));
     // The strip's name: the graph's, without the plan's scale it does not draw (#3660).
     expect(named).toContain(workoutStripName(workout(held)));
-    // The strip's one line is inside the image, and the image's name says its numbers.
+    // The strip's readings and its one line are inside the image, hidden, and
+    // the image's name says the same (#3662): a second set of live numbers
+    // would be read twice beside the HUD's own tiles.
     const strip = document.querySelector('[data-oyl-workout-graph="hud"]');
     expect(strip?.querySelector('p')?.getAttribute('aria-hidden')).toBe('true');
-    expect(strip?.querySelector('p')?.textContent).toBe(
-      held ? '142 bpm, range 130–140 · Target 142 W' : 'Target 150 W · 5:00 left in block',
-    );
+    expect(strip?.querySelector('dl')?.getAttribute('aria-hidden')).toBe('true');
+    expect(strip?.querySelector('p')?.textContent).toBe('Next 2 min free riding');
+    expect(workoutStripName(workout(held))).toContain('Next: 2 min free riding.');
+    expect([...(strip?.querySelectorAll('dd') ?? [])].map((each) => each.textContent)).toEqual([
+      held ? '142 W' : '150 W',
+      '5:00',
+    ]);
     // Every image on the HUD has a name, and no two share one.
     expect(named.every((name) => name !== null && name !== '')).toBe(true);
     expect(new Set(named).size).toBe(named.length);
@@ -335,9 +346,16 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
     });
   }
 
-  // The HUD's strip draws on the HUD panel's own surface, and no mark of it
-  // is a filled area another crosses.
+  // The HUD's strip draws on the HUD panel's own surface. A casing IS that
+  // surface (#3662): it holds nothing against it, and keeps the mark it
+  // cases off the zone fills under it.
   for (const { className, token } of WORKOUT_STRIP_PAINTS) {
+    if (className.endsWith('-casing')) {
+      it(`${className}: is the HUD panel's own surface`, () => {
+        expect(token).toBe('hudSurface');
+      });
+      continue;
+    }
     it(`${className}: ${token} on hudSurface is a pair the contrast gate walks`, () => {
       expect(token.startsWith('hud')).toBe(true);
       expect(
@@ -347,6 +365,64 @@ describe('the graph’s marks are declared contrast pairs — #1307', () => {
       ).toBe(true);
     });
   }
+});
+
+/**
+ * #3662 — the HUD strip: its name says the target, the time left and the
+ * next block; every zone of its profile holds 3:1 on the panel, computed from
+ * `tokens.ts`; and the tick is cased because `hudInk` on a zone would not.
+ */
+describe('the HUD strip’s profile and name — #3662', () => {
+  const hud = paletteColours('dark');
+  const zones = WORKOUT_STRIP_PAINTS.filter((each) => each.className.includes('__zone--'));
+
+  it('names the target, the time left in the block and the next block', () => {
+    const workout = {
+      elapsedSeconds: 450,
+      timeline: expandWorkout({
+        name: 'named',
+        blocks: [
+          { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+          { kind: 'steady', seconds: seconds(120), target: thresholdShare(0.55) },
+        ],
+      }),
+      holdingWatts: 150,
+      thresholdWatts: 250,
+      trace: [],
+    } satisfies WorkoutGraphInput;
+    const name = workoutStripName(workout);
+    expect(name).toContain('Target the trainer last confirmed: 150 W.');
+    expect(name).toContain('2:30 left in this block.');
+    expect(name).toContain('Next: 2 min at 55%.');
+  });
+
+  it('draws all seven zones in the HUD’s zone colours', () => {
+    expect(zones.map((each) => each.token)).toEqual([
+      'hudZone1',
+      'hudZone2',
+      'hudZone3',
+      'hudZone4',
+      'hudZone5',
+      'hudZone6',
+      'hudZone7',
+    ]);
+  });
+
+  for (const { className, token } of zones) {
+    it(`${className}: ${token} on hudSurface at ${contrastRatio(hud[token], hud.hudSurface).toFixed(2)}:1`, () => {
+      expect(contrastRatio(hud[token], hud.hudSurface)).toBeGreaterThanOrEqual(
+        AA_LARGE_TEXT_OR_NON_TEXT,
+      );
+    });
+  }
+
+  it('cases the tick and the dot: uncased, hudInk on some zone is under 3:1', () => {
+    const lowest = Math.min(...zones.map(({ token }) => contrastRatio(hud.hudInk, hud[token])));
+    expect(lowest).toBeLessThan(AA_LARGE_TEXT_OR_NON_TEXT);
+    expect(contrastRatio(hud.hudInk, hud.hudSurface)).toBeGreaterThanOrEqual(
+      AA_LARGE_TEXT_OR_NON_TEXT,
+    );
+  });
 });
 
 /**
