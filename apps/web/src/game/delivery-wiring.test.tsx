@@ -51,7 +51,7 @@ import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it as vitestIt, vi } from 'vitest';
 
-import { seconds, watts } from '@onyourleft/domain';
+import { buildGhostTrack, seconds, watts, type GhostTrack } from '@onyourleft/domain';
 import { openSimulatedController } from '@onyourleft/sensors/protocol/testing';
 import { createOpenBikeControlClient } from '@onyourleft/sensors/web-bluetooth';
 import { bluetoothOverSimulatedController } from '@onyourleft/sensors/web-bluetooth/testing';
@@ -178,9 +178,12 @@ const roundSteps = vi.hoisted(() => ({
 /**
  * #4554: which cars a round's traffic is planned from. The fixture's own road
  * is a country lane whose first car is past the end of these rides, so a case
- * that needs cars asks for a main road's; `none` is the same ride without any.
+ * that needs cars asks for a main road's; `bare` is a main road's in a round
+ * that placed nothing to rule one out, and `none` the same ride without any.
  */
-const trafficPlan = vi.hoisted((): { roads: 'own' | 'main' | 'none' } => ({ roads: 'own' }));
+const trafficPlan = vi.hoisted((): { roads: 'own' | 'main' | 'bare' | 'none' } => ({
+  roads: 'own',
+}));
 /**
  * #4554: the rung a case holds the quality ladder at, where it holds one. A
  * scripted frame is 200 ms, which the ladder reads as a struggling tablet.
@@ -204,7 +207,9 @@ vi.mock('./delivery/traffic', async (importOriginal) => {
       if (trafficPlan.roads === 'none') return { oncomingAt: () => [], crossingAt: () => [] };
       return actual.deliveryTraffic(
         trafficPlan.roads === 'own' ? road : { ...road, setting: () => 'major' as const },
-        round,
+        trafficPlan.roads === 'bare'
+          ? { ...round, obstacles: [], targets: [], noDeliveryTargets: [] }
+          : round,
       );
     },
   };
@@ -3972,9 +3977,22 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
       ...Array.from({ length: 14 }, (_, each) => 219 + each),
     ]);
     const LEFT = LANE_OFFSETS_METRES[0] as number;
+    /** Past the first car of the delivery town's road, met about 6 s in. */
+    const TOWN_FRAMES = 50;
 
     /** One ride of the fixture level's round with the traffic `roads` gives it. */
-    async function driven(roads: 'main' | 'none', rung: 0 | 2 = 0) {
+    async function driven(
+      roads: 'main' | 'none',
+      {
+        rung = 0,
+        lanes = LANES,
+        frames: riding = FRAMES,
+      }: {
+        readonly rung?: 0 | 2;
+        readonly lanes?: ReadonlyMap<number, SteerIntent>;
+        readonly frames?: number;
+      } = {},
+    ) {
       trafficPlan.roads = roads;
       ladder.held = rung;
       roundSteps.kept = [];
@@ -3987,17 +4005,21 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
           'normal',
           MOVING_LEVEL,
           EARLY_CRASH_SEEDS['oncoming-rider'],
-          FRAMES,
+          riding,
           FRAME_MS,
           THROWS,
           FINE,
           frames,
-          LANES,
+          lanes,
         );
         // From the first frame the rider was drawn in the left lane.
         const from = steeredInputs.indexOf(LEFT);
+        // Which frame of the script each input is: the last ones built are the last pumped.
+        let index = -1;
+        const pumped = frameSteps(FINE, riding).map((step) => (index += step));
         return {
           ...ridden,
+          indexes: pumped.slice(from - steeredInputs.length),
           frames,
           steps: roundSteps.kept,
           steered: steeredInputs.slice(from),
@@ -4045,8 +4067,114 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
       expect(Math.abs(ride.sway.at(-1) ?? 1)).toBeLessThan(0.05);
     });
 
+    it('leans the bicycle into no lane change while a car holds the rider in the middle â€” #4554', async () => {
+      // The same ride, but back in the middle before the car comes, and the left
+      // lane asked for again as the hold begins.
+      const eased = await withCars();
+      const holds = eased.indexes[eased.steered.indexOf(0)] as number;
+      const ride = await driven('main', {
+        lanes: new Map<number, SteerIntent>([
+          ...LANES,
+          [holds - 7, 'lane-right'],
+          [holds - 1, 'lane-left'],
+        ]),
+        frames: holds + 8,
+      });
+      const pressed = ride.indexes.indexOf(holds);
+      const drawn = ride.steered.slice(pressed);
+      const sways = ride.sway.slice(pressed);
+      // The round is steering them across on the first of those frames, and has them there after.
+      const steps = ride.steps.slice(pressed - ride.steered.length).map((step) => step.steered);
+      expect(steps[0]).toBeLessThan(0);
+      expect(steps[0]).toBeGreaterThan(LEFT);
+      expect(steps.at(-1)).toBe(LEFT);
+      // They are drawn in the middle while the car passes, upright, and the bars straight.
+      const held = drawn.findIndex((lateral) => lateral !== 0);
+      expect(held).toBeGreaterThan(0);
+      for (const sway of sways.slice(0, held)) expect(sway).toBeCloseTo(0, 9);
+      // And once it is past they do cross, and lean into that.
+      expect(Math.min(...sways.map((sway) => sway ?? 0))).toBeLessThan(-0.3);
+      expect(drawn.at(-1)).toBe(LEFT);
+    });
+
+    /**
+     * One ride of a round on the rider's own route, in the realistic world and
+     * steered to the left lane, on a main road whose cars nothing the round
+     * placed rules out: past the first of them. A level offers no ghost.
+     */
+    async function townRide(ghost: GhostTrack | undefined) {
+      pending = [];
+      nowMs = START_MS;
+      writeRealisticWorldChoice(localStorage, true);
+      trafficPlan.roads = 'bare';
+      ladder.held = 0;
+      steeredInputs.length = 0;
+      const drawn: SceneFrame[] = [];
+      stubSeed(script.seed);
+      try {
+        mounted = await mount(
+          <GameView
+            port={{
+              ...port(),
+              listRoutes: () => Promise.resolve([{ ...ROUTE, attempts: 1 }]),
+              loadGhost: () => Promise.resolve(ghost),
+            }}
+            renderer={() =>
+              Promise.resolve({
+                ...capturingRenderer(drawn),
+                loadRealisticWorld: () => Promise.resolve({ loaded: true }),
+              })
+            }
+            now={() => nowMs}
+            delivery
+          />,
+        );
+        await settle();
+        if (ghost !== undefined) {
+          const label = queryAll<HTMLLabelElement>(mounted.container, 'label').find((each) =>
+            (each.textContent ?? '').includes('Race your own'),
+          );
+          await clickThrough(label?.querySelector('input') ?? undefined);
+        }
+        await clickThrough(buttonStarting('Ride '));
+        for (
+          let held = 0;
+          held < 10 && document.body.textContent?.includes(REALISTIC_LOADING_TEXT);
+          held += 1
+        ) {
+          await pump(0);
+          await settle();
+        }
+        await pressSteer('lane-left');
+        await pressSteer('lane-left');
+        for (let index = 0; index < TOWN_FRAMES; index += 1) await pump(FRAME_MS);
+        return { drawn, steered: steeredInputs.slice(steeredInputs.indexOf(LEFT)) };
+      } finally {
+        trafficPlan.roads = 'own';
+        ladder.held = undefined;
+      }
+    }
+
+    it('draws the rider where they steered beside a ghost, whose ride draws no car, and carries none', async () => {
+      const raced = await townRide(
+        buildGhostTrack({ elapsedSeconds: [0, 1_000], distanceMetres: [0, 9_000] }),
+      );
+      const ghosts = raced.drawn.filter((frame) =>
+        frame.markers.some((marker) => marker.kind === 'ghost'),
+      );
+      expect(ghosts.length).toBeGreaterThan(20);
+      expect(raced.drawn.some((frame) => frame.movingCars !== undefined)).toBe(false);
+      expect(new Set(raced.steered)).toEqual(new Set([LEFT]));
+      mounted?.unmount();
+      mounted = undefined;
+      // The control: the same ride with nobody to race is eased for a car.
+      const alone = await townRide(undefined);
+      expect(alone.drawn.some((frame) => frame.movingCars !== undefined)).toBe(true);
+      expect(alone.steered).toContain(0);
+    });
+
     it('draws the rider where they steered on a rung that draws no car, and carries none', async () => {
-      const ride = await driven('main', 2);
+      const ride = await driven('main', { rung: 2 });
       expect(ride.frames.some((frame) => frame.movingCars !== undefined)).toBe(false);
       // It draws people still, so the cars are what is gone, and every car's ease with them.
       expect(SCENERY_STOPS_AT.parkedCars).toBe(2);

@@ -2,8 +2,8 @@
 
 /**
  * Where the chase camera's eye stands across the road beside a parked car, and
- * since #4554 beside a moving one — #2396, the owner's comment of 2026-11-09 on #2378's round-5 screenshots:
- * "the camera must not clip into an obstacle".
+ * since #4554 beside a moving one — #2396, the owner's comment of 2026-11-09
+ * on #2378's round-5 screenshots: "the camera must not clip into an obstacle".
  *
  * The chase camera stands {@link CAMERA_BEHIND_RIDER_METRES} behind the rider
  * and follows them across the road (`scene.ts` §`cameraPose`, #499). A rider
@@ -36,11 +36,11 @@
  *
  * The eye's place decides nothing: no crash, no score, no grade. This module
  * imports only `obstacles.ts`' types and footprints and the cars' lane and
- * box, and
- * `delivery-cannot-reach-trainer.test.ts` holds that for the whole folder
- * (ADR 0059 D-2). The camera's distance behind is written here, not imported,
- * and the test pins it to `camera.ts`, for `obstacles.ts`' reason: that module
- * imports `bicycle.ts`, and this one may reach nothing it does not need.
+ * box, and `delivery-cannot-reach-trainer.test.ts` holds that for the whole
+ * folder (ADR 0059 D-2). The camera's distance behind is written here, not
+ * imported, and the test pins it to `camera.ts`, for `obstacles.ts`' reason:
+ * that module imports `bicycle.ts`, and this one may reach nothing it does not
+ * need.
  *
  * Nothing here formats a position into a string (CLAUDE.md §6, ADR 0004 D).
  */

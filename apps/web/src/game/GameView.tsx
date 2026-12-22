@@ -6554,12 +6554,13 @@ function GameScreen({
           roomRaceDrawn?.steeringSpeed ??
           (deliverySteered === undefined || deliveryRef.current === undefined
             ? 0
-            : sidewaysSpeedOf(deliveryRef.current.steer) +
-              // #4554: and the ease clear of a car, turned into as a lane change is.
+            : // #4554: and the ease clear of a car, turned into as a lane change
+              // is, less what of a lane change the ease holds back.
               trafficSway(
                 roundTraffic ?? [],
                 roundDrawnDistance,
                 deliverySteered,
+                sidewaysSpeedOf(deliveryRef.current.steer),
                 simulation.state.ride.speed,
               ));
         const swaySeconds = steeredSwayAt === undefined ? 0 : (at - steeredSwayAt) / 1000;
@@ -6733,8 +6734,8 @@ function GameScreen({
           // the move and out of it. Optional the unsafe way round too.
           steeredSwayRate,
           // #2396: and the camera's eye moved off any parked car, and since
-          // #4554 any moving one, it is alongside, so it never passes through one. A drawing only.
-          // Optional the unsafe way round (`scene.ts`), so
+          // #4554 any moving one, it is alongside, so it never passes through
+          // one. A drawing only. Optional the unsafe way round (`scene.ts`), so
           // `delivery-wiring.test.tsx` reads it back off every frame's input.
           cameraLateral:
             roundLateral === undefined || deliveryRef.current === undefined

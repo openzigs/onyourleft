@@ -420,7 +420,13 @@ describe('moving cars on an ordinary ride — #3283', () => {
 /** #4554: the cars a Delivery round that placed nothing has on {@link ROAD}. */
 const ROUND_TRAFFIC = deliveryTraffic(
   trafficRoadOf({ profile: ROAD.profile, origin: ROAD.origin, worldCorridor: ROAD.corridor }),
-  { obstacles: [], targets: [], throwWindow: DEFAULT_THROW_WINDOW, widerWindows: false },
+  {
+    obstacles: [],
+    targets: [],
+    noDeliveryTargets: [],
+    throwWindow: DEFAULT_THROW_WINDOW,
+    widerWindows: false,
+  },
 );
 
 /** #4554: what a round's frame at `at` says, as `GameView` says it, the rider steered to `steered`. */

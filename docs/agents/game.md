@@ -1683,10 +1683,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         adds or moves one: off every obstacle's stretch
                         (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
                         obstacle must state), off an oncoming-side house's
-                        window and 40 m lead, and wherever the ease or a tight
-                        bend would bring the rider and a car or an obstacle
-                        together. §`clearOfTraffic` is the ease, left lane to
-                        middle, a function of the drawn distance. `GameView`
+                        window and 40 m lead (one that must NOT get a parcel
+                        too), wherever the ease or a tight bend would bring the
+                        rider and a car or an obstacle together, and at a
+                        route's own ends (ADR 0114's Amendments).
+                        §`clearOfTraffic` is the ease, left lane to middle, a
+                        function of the drawn distance; §`trafficSway` leans
+                        the bicycle by what of a lane change is drawn. `GameView`
                         plans it once a round and hands each frame its oncoming
                         cars (`scene.ts` §`SceneInput.roundTraffic`; crossing
                         ones are #4555), on a rung that draws them, or the
