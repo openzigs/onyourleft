@@ -16606,6 +16606,24 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     rig.controller.dispose();
   });
 
+  it.each<readonly [string, (rig: Bench) => unknown]>([
+    ['End workout and save', (rig) => rig.controller.finishAndSave()],
+    ['Keep riding without the workout', (rig) => rig.controller.endWorkout()],
+    ['End ERG', (rig) => rig.controller.clearTargetPower()],
+    ['another workout in its place', (rig) => rig.controller.startWorkout(threeBlocks, THRESHOLD)],
+  ])('#3669: ended part way by %s, no snapshot says it finished', async (_name, end) => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 6);
+    const said: (string | undefined)[] = [];
+    rig.controller.subscribe(() => said.push(rig.controller.getSnapshot().workout?.status));
+    await end(rig);
+    await flushMicrotasks();
+    expect(said.length).toBeGreaterThan(0);
+    expect(said).not.toContain('finished');
+    rig.controller.dispose();
+  });
+
   it('#3669: a workout started after its warm-up counts the warm-up as skipped', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');

@@ -835,10 +835,8 @@ describe('a workout ridden to its end — #3669', () => {
     expect(view.container.querySelector('[data-oyl-workout-now]')).not.toBeNull();
   });
 
-  it('draws no card for a workout the rider ended, which unloads it', async () => {
-    const view = await render({ workout: undefined });
-    expect(card(view.container)).toBeNull();
-  });
+  // A workout the rider ENDS is `threshold-end.store.test.tsx` §"#3669": what
+  // decides it is what the real controller publishes, which no prop here can say.
 });
 
 describe('what a workout puts under More, so its own card stays on the screen — #4589', () => {

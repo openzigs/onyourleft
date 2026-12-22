@@ -211,6 +211,8 @@ describe('a workout ridden to its end is said once — #3669', () => {
     expect(announcer()?.textContent).toBe('');
   });
 
+  // The announcer's half only. That the controller goes straight from running to
+  // none, never by `finished`, is `threshold-end.store.test.tsx` §"#3669".
   it('is not said when the rider ends the workout, which unloads it', async () => {
     mounted = await mount(panel(running()));
     await settle();
