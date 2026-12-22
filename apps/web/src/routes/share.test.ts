@@ -217,13 +217,33 @@ describe('the warning a rider sees before publishing', () => {
   });
 });
 
-describe('the trim key a route’s share is drawn under (#4449)', () => {
-  it('draws the zone’s edge under the key it is handed: a start at the true radius is out under one and in under another', async () => {
-    // The route starts exactly the zone's radius north of its centre, so
-    // whether its start is withheld turns on which side of 500 m the draw falls.
+describe('whether a route is still usable is decided on the widest edge a zone can have', () => {
+  it('gives a start at the zone’s own radius one answer under every trim key: withheld', async () => {
+    // The route starts exactly the zone's radius north of its centre. The
+    // trimmed geometry's edge falls inside 500 m under one key and outside it
+    // under the other; the answer about the start is the same under both.
     const route = northRoute(1000, 500);
     const { below, above } = await keysEitherSide(zone().radius, route.id, zone().id);
-    expect((await routeShare(route, [zone()], below)).usable).toBe(true);
-    expect((await routeShare(route, [zone()], above)).usable).toBe(false);
+    for (const key of [below, above]) {
+      const share = await routeShare(route, [zone()], key);
+      expect(share.usable).toBe(false);
+      expect(share.faults).toEqual(['start-withheld']);
+    }
+  });
+
+  it('withholds a start or an end between the radius and the widest edge, and neither just past it', async () => {
+    // A 500 m zone's edge is drawn at 562.5 m at the furthest.
+    const { below } = await keysEitherSide(zone().radius, routeId('route-1'), zone().id);
+    // Starts 550 m north of the centre and runs away from it.
+    expect((await routeShare(northRoute(1000, 550), [zone()], below)).faults).toEqual([
+      'start-withheld',
+    ]);
+    // Ends 550 m south of the centre, having run toward it.
+    expect((await routeShare(northRoute(1000, -1550), [zone()], below)).faults).toEqual([
+      'end-withheld',
+    ]);
+    // 570 m is past every edge: still the route.
+    expect((await routeShare(northRoute(1000, 570), [zone()], below)).usable).toBe(true);
+    expect((await routeShare(northRoute(1000, -1570), [zone()], below)).usable).toBe(true);
   });
 });

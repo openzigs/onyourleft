@@ -87,10 +87,16 @@
  * written against.
  */
 
-import { distanceBetween, type GeographicPosition } from '@onyourleft/domain';
+import {
+  degreesLatitude,
+  degreesLongitude,
+  distanceBetween,
+  geographicPosition,
+  type GeographicPosition,
+} from '@onyourleft/domain';
 import type { PrivacyZoneRecord } from '@onyourleft/store';
 
-import { trimRadius } from '../detail/privacy';
+import { TRIM_JITTER_FRACTION, trimRadius } from '../detail/privacy';
 
 /**
  * Every geographic position anywhere inside `value`, with the path it was found
@@ -186,4 +192,49 @@ export async function insideZone(
 ): Promise<readonly CoordinateAt[]> {
   const radius = await trimRadius(zone.radius, id, zone.id, key);
   return positions.filter((each) => distanceBetween(each.position, zone.centre) < radius);
+}
+
+/**
+ * Positions within the WIDEST radius `zone` can be drawn at.
+ *
+ * {@link insideZone} is the bound for a payload that was TRIMMED: a point may
+ * survive a trim down to the radius that trim drew. This is the bound for
+ * something that is REFUSED rather than trimmed — a room's route, a route's
+ * own start and end — where the answer does not turn on a draw at all, so
+ * nothing that left may lie nearer than the furthest any draw reaches.
+ */
+export function withinWidestZone(
+  positions: readonly CoordinateAt[],
+  zone: PrivacyZoneRecord,
+): readonly CoordinateAt[] {
+  const reach = zone.radius * (1 + TRIM_JITTER_FRACTION);
+  return positions.filter((each) => distanceBetween(each.position, zone.centre) <= reach);
+}
+
+/**
+ * Whether the road through `road`, in order, comes within the widest radius
+ * `zone` can be drawn at ANYWHERE along it — between two of its points as
+ * well as on one. Walked in steps of half a metre along each leg, so it
+ * shares no arithmetic with the check it is an oracle for.
+ */
+export function roadEntersWidestZone(
+  road: readonly GeographicPosition[],
+  zone: PrivacyZoneRecord,
+): boolean {
+  const reach = zone.radius * (1 + TRIM_JITTER_FRACTION);
+  for (let index = 0; index < road.length; index += 1) {
+    const from = road[index];
+    const to = road[index + 1] ?? from;
+    if (from === undefined || to === undefined) continue;
+    const steps = Math.max(1, Math.ceil(distanceBetween(from, to) / 0.5));
+    for (let step = 0; step <= steps; step += 1) {
+      const along = step / steps;
+      const at = geographicPosition(
+        degreesLatitude(from.latitude + (to.latitude - from.latitude) * along),
+        degreesLongitude(from.longitude + (to.longitude - from.longitude) * along),
+      );
+      if (distanceBetween(at, zone.centre) <= reach) return true;
+    }
+  }
+  return false;
 }

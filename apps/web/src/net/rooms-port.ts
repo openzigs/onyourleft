@@ -399,11 +399,6 @@ export interface RoomsPortOptions {
   /** The rider's privacy zones, read from this device's store. */
   readonly zones: () => Promise<readonly PrivacyZoneRecord[]>;
   /**
-   * This device's trim key (#4449, `@onyourleft/store` §`ensureTrimKey`),
-   * asked for only when the rider has a zone.
-   */
-  readonly trimKey: () => Promise<CryptoKey>;
-  /**
    * #4590, ADR 0115: the road of a built-in course, by its id, from this
    * device's own bundle (`rooms/built-in-course.ts` §`loadBuiltInCourse`) —
    * `undefined` for an id this app does not have. Required, so a build that
@@ -666,12 +661,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
         shared = built;
       } else {
         // First, before anything is sent: a route in a privacy zone never leaves.
-        const zones = await options.zones();
-        const own = await sharedRoomRoute(
-          request.route,
-          zones,
-          zones.length === 0 ? undefined : await options.trimKey(),
-        );
+        const own = sharedRoomRoute(request.route, await options.zones());
         if (own.kind === 'refused') return own;
         // The bytes this device sends, digested here rather than taken from the answer.
         shared = { ...own, routeSha256: await routeDigest(own.gpx) };

@@ -70,6 +70,17 @@ export function widestTrimRadius(zone: RaceZone): number {
   return zone.radius * (1 + TRIM_JITTER_FRACTION);
 }
 
+/**
+ * Whether `position` is within the widest trim of any of `zones`: the one
+ * radius per zone a refusal is decided at, whichever radius a trim drew.
+ */
+export function withinWidestTrim(
+  position: GeographicPosition,
+  zones: readonly RaceZone[],
+): boolean {
+  return zones.some((zone) => distanceBetween(zone.centre, position) <= widestTrimRadius(zone));
+}
+
 const RADIANS_PER_DEGREE = Math.PI / 180;
 
 /** `point` in metres east and north of `origin`, in a flat frame around it. */

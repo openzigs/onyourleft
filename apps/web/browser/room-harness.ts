@@ -60,7 +60,6 @@ import { ensureDeviceSigningKey, openActivityStore } from '@onyourleft/store';
 import { planPath, routePlan } from '../src/game/hud/plan';
 import type { LoadedFrom } from '../src/instance/instance-pin';
 import { createInstancePort, type ConnectOutcome } from '../src/instance/instance-port';
-import { testTrimKey } from '../src/detail/trim-key-testing';
 import type { InstanceSend } from '../src/instance/instance-transport';
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../src/local-athlete';
 import { createRoomPort, type RoomConnection } from '../src/net/room-port';
@@ -251,7 +250,6 @@ function roomsPort() {
     ...sealing,
     storage: localStorage,
     zones: () => Promise.resolve([]),
-    trimKey: testTrimKey,
     builtInCourse: () => Promise.resolve(undefined),
   });
 }
@@ -269,7 +267,6 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
     }).create({ kind: 'group', ridingPosition: 'hoods', drafting: true, route: ownRoute() });
     if (answer.kind !== 'created') {
@@ -287,7 +284,6 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
       ...(tamper ? { send: tampering } : {}),
     }).join(code);
@@ -389,7 +385,6 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
       builtInCourse: () => Promise.resolve(undefined),
     }).start(joinedRoomId);
     return answer.kind === 'refused' ? `refused: ${answer.reason}` : answer.kind;
