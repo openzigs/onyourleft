@@ -524,9 +524,7 @@ describe('two-way sync through the real instance (#776)', () => {
     // (#835), though B's reads differently once B knows the rider's weight.
     expect(pulled).toMatchObject({ summariesPushed: 0 });
     await b.harness.write((store) => store.setAthleteMass(LOCAL_ATHLETE, kilograms(70)));
-    const onB = await b.harness.read((store) =>
-      rideSummaryOf(store as unknown as RideSummaryStore, LOCAL_ATHLETE)(ids[0]!),
-    );
+    const onB = await b.harness.read((store) => rideSummaryOf(store, LOCAL_ATHLETE)(ids[0]!));
     expect(onB).not.toBe(JSON.stringify(await instanceItem(a, 'ride-summary', ids[0]!)));
     const bAgain = await b.harness.write((store) => syncWithInstance(syncDependencies(b, store)));
     expect(bAgain).toMatchObject({

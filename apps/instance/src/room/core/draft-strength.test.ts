@@ -84,7 +84,7 @@ function modelTick(
       advance(
         ride,
         { ...STEP, power: watts(powers[index] as number) },
-        ridingConditions(kilograms(70), 'hoods', k[index] as number),
+        ridingConditions(kilograms(70), 'hoods', k[index]),
       ),
     ),
     draftPercents: k.map((each) => Math.round((1 - each) * 100)),
@@ -166,7 +166,7 @@ describe('a race is ridden at the room’s strength — #4591', () => {
         advance(
           ride,
           { ...STEP, power: watts(power[index] as number) },
-          ridingConditions(kilograms(70), 'hoods', k[index] as number),
+          ridingConditions(kilograms(70), 'hoods', k[index]),
         ),
       );
       second(room, t, { 1: power[0] as number, 2: power[1] as number });
