@@ -934,6 +934,8 @@ async function run(): Promise<void> {
       nearbyStreetsOff: !nearbyStreetsWithLevers(config.leversOff),
       // #2972's pair: the mapped footways and zebras undrawn.
       footwaysOff: config.leversOff.includes('footways'),
+      // #4631's pair: every tree where its placer stood it, on a footway if that is where.
+      walkedGroundOff: config.leversOff.includes('walked-ground'),
       // #1972: a lap race's bots in the pacer's place, on the scenery-free
       // frame `LAP_RACE_SCENE_DRAW_CALLS` is the ceiling of.
       ...(config.race === undefined

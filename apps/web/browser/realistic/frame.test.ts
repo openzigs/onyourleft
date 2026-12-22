@@ -80,6 +80,36 @@ describe('the realistic page’s `-settlement-clearing` lever leaves the settlem
   });
 });
 
+describe('the realistic page’s `-walked-ground` lever stands every tree where its placer stood it — #4631', () => {
+  it('draws what a ride draws without it, and only puts back what the rule left out', () => {
+    const top = REALISTIC_LADDER[0] as QualitySettings;
+    const village = villageRoute();
+    const villageOrigin = corridorOrigin(village);
+    let putBack = 0;
+    for (let distance = 0; distance < village.totalDistance; distance += 150) {
+      const key = (item: { kind: string; x: number; z: number }): string =>
+        `${item.kind} ${String(item.x)} ${String(item.z)}`;
+      // On the wooded ground of `route=village`, where a tree stands close
+      // behind a pavement: the scenery the rule has something to say about.
+      const wooded = {
+        profile: village,
+        origin: villageOrigin,
+        distance,
+        elapsed: 10,
+        rung: top,
+        settlementsWooded: true,
+      };
+      const ride = rideFrame(wooded);
+      const lever = rideFrame({ ...wooded, walkedGroundOff: true });
+      const drawn = new Set(lever.scatter.map(key));
+      for (const item of ride.scatter) expect(drawn.has(key(item)), key(item)).toBe(true);
+      putBack += lever.scatter.length - ride.scatter.length;
+    }
+    // The control: the page's route has a tree in leaf over a pavement to leave out.
+    expect(putBack).toBeGreaterThan(0);
+  });
+});
+
 describe('the realistic page’s `-people` lever places nobody — #1541', () => {
   it('puts people on the village road’s pavements at the top rung, and none with the lever', () => {
     const village = villageRoute();

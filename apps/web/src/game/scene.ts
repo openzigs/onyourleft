@@ -184,7 +184,7 @@ import {
   type JunctionScan,
   type SideRoad,
 } from './cross-streets';
-import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
+import { footwayGround, footwaysInView, NO_FOOTWAY_GROUND, NO_FOOTWAYS } from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
 import {
   NO_RIDDEN_SPANS,
@@ -211,6 +211,7 @@ import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
+import { clearOfWalkedGround, type WalkedGround } from './walked-ground';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import { lotGardensOf } from './lot-gardens';
@@ -784,6 +785,15 @@ export interface SceneInput {
    */
   readonly footwaysOff?: boolean | undefined;
   /**
+   * #4631's rule left off: every tree, shrub and rock where its placer stood
+   * it, on a mapped footway or a pavement if that is where
+   * (`walked-ground.ts`) — the realistic page's `-walked-ground` lever, the
+   * before of its by-eye pair, and `trees-on-surfaces.test.ts`' control.
+   * Nothing else. Optional the safe way round, for {@link centreline}'s
+   * reason: a ride that forgot it keeps its trees off the footways.
+   */
+  readonly walkedGroundOff?: boolean | undefined;
+  /**
    * Where a Delivery round has steered the rider across the road, in metres
    * right of the centre line — #1820, `delivery/steer.ts`
    * §`steeredLateralFor`. It takes the racing line's place for the RIDER
@@ -1236,6 +1246,30 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #4349: the side streets on the ground this frame draws, not on the
   // nearest stretch's, which may be another pass of the route.
   layOnDrawnGround(sideRoads, ground);
+  // #4631: what a person walks, rides or drives on, which every tree, shrub
+  // and rock is kept off, whoever placed it: every pass of the road, the
+  // corridor's mapped footways (all of them, not the pieces this frame has in
+  // reach, so none is cleared as the rider nears) and these streets' paving.
+  const walked: WalkedGround | undefined =
+    input.walkedGroundOff === true
+      ? undefined
+      : {
+          profile: input.profile,
+          origin: input.origin,
+          seed,
+          land: input.landClass ?? NO_LAND_CLASS,
+          footways:
+            input.worldCorridor === undefined || input.footwaysOff === true
+              ? NO_FOOTWAY_GROUND
+              : footwayGround(
+                  input.worldCorridor,
+                  input.profile,
+                  input.origin,
+                  seed,
+                  input.landClass ?? NO_LAND_CLASS,
+                ),
+          streets,
+        };
   const { scatter: items, billboards } = scenery(
     corridor,
     input,
@@ -1243,6 +1277,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     sideRoads,
     reached,
+    walked,
     // #3319: the trees along those streets' pavements, cleared as the natural
     // scenery is — each street's planted against its own road. Only those
     // over this frame's ground, as the scatter is below (#2099): a street
@@ -2734,6 +2769,12 @@ function scenery(
   /** #3095: the ways out this frame reaches. @see waysReached */
   reached: readonly ReachedWay[],
   /**
+   * #4631: what a person walks, rides or drives on (`walked-ground.ts`), which
+   * every tree, shrub and rock below is kept off before anything else is
+   * asked of it; `undefined` is the control, {@link SceneInput.walkedGroundOff}.
+   */
+  walked: WalkedGround | undefined,
+  /**
    * #3319: the street trees of the streets in view (`street-trees.ts`), and
    * since the owner's ruling of 2026-12-02 a mapped town's verge and garden
    * trees (`town-trees.ts`).
@@ -2831,6 +2872,13 @@ function scenery(
   // stops where it runs out (`three-renderer.ts` §`ScatterBelt.setBudget`,
   // §`RealisticVegetationBelt.setBudget`), and keeps the street trees then.
   const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
+  // #4631: the ONE check that keeps a tree, a shrub and a rock off the road,
+  // the mapped footways and the pavements — asked of every source below,
+  // FIRST: a planted tree it moves off a footway is then cleared off the
+  // buildings, driveways and side roads where it now stands, and no slot of
+  // the budget goes to one it leaves out.
+  const offWalked = (items: readonly ScatterItem[]): readonly ScatterItem[] =>
+    walked === undefined || items.length === 0 ? items : clearOfWalkedGround(items, walked);
   const plantedClear = (
     trees: readonly ScatterItem[],
     roads: readonly SideRoad[],
@@ -2840,7 +2888,11 @@ function scenery(
       : clearOfBillboards(
           clearOfBuildings(
             clearOfSideRoads(
-              clearOfMappedBuildings(trees, input.mappedBuildings, sideRoadNaturalMargin),
+              clearOfMappedBuildings(
+                offWalked(trees),
+                input.mappedBuildings,
+                sideRoadNaturalMargin,
+              ),
               roads,
               SCENERY_CLEARANCE,
               sideRoadNaturalMargin,
@@ -2910,11 +2962,13 @@ function scenery(
       : naturalAt(scatterBudget - planted.length);
   // #1549: and off every mapped building's ground, by #1534's rule — whose
   // control (`settlementsWooded`) leaves both standing.
+  // #4631: off the walked ground first, as the planted trees are.
+  const grown = offWalked(natural);
   const cleared = clearOfSideRoads(
     input.settlementsWooded === true
-      ? natural
+      ? grown
       : clearOfMappedBuildings(
-          clearOfSettlements(natural, footprints, land),
+          clearOfSettlements(grown, footprints, land),
           input.mappedBuildings,
           // #2428: off a driveway by its drawn reach, as off a side road.
           sideRoadNaturalMargin,
