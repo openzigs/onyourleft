@@ -150,6 +150,7 @@ import { durationText } from '../workouts/library';
 import { bandLimits } from './band-limits';
 import { nowNext, plannedElapsed, stepSentence } from './now-next';
 import { ERG_STEP_RAMP_SECONDS } from './session';
+import { WORKOUT_COMPLETE } from './workout-done-text';
 
 /** How far back the third lane reaches: five minutes. */
 export const TRACE_WINDOW_SECONDS = 300;
@@ -462,7 +463,10 @@ export interface PlanLanePaths {
    * would hide its dashes.
    */
   readonly current: string;
-  /** Now: a line the height of the lane, and the cap on top of it. Each is drawn over its casing. */
+  /**
+   * Now: a line the height of the lane, and the cap on top of it. Each is
+   * drawn over its casing. Both empty once {@link isFinished}: there is no now.
+   */
   readonly now: string;
   readonly nowCap: string;
   /** Where now is, 0 to 1 across the lane — for a test to read rather than parse a path. */
@@ -476,8 +480,12 @@ export interface PlanLanePaths {
   readonly axisStepSeconds: number;
   /** The numbers under the ticks, at most {@link AXIS_MAX_LABELS}; the last says "min". */
   readonly axis: readonly AxisLabel[];
-  /** Now's clock, under the rail beside the line: on its left past {@link ELAPSED_FLIP_FRACTION}. */
-  readonly elapsed: { readonly at: number; readonly text: string; readonly flipped: boolean };
+  /**
+   * Now's clock, under the rail beside the line: on its left past
+   * {@link ELAPSED_FLIP_FRACTION}. `undefined` once {@link isFinished}.
+   */
+  readonly elapsed:
+    { readonly at: number; readonly text: string; readonly flipped: boolean } | undefined;
 }
 
 /** The heart-rate lane. */
@@ -675,6 +683,13 @@ export function heldNow(input: WorkoutGraphInput): number | undefined {
     ? undefined
     : input.holdingWatts;
 }
+
+/**
+ * Whether the workout was ridden to its end — #3669. The plan stays on the
+ * screen, ridden whole: the rail filled to its end and no mark of a now. The
+ * lanes of the last minutes are not drawn, because there is no target.
+ */
+export const isFinished = (input: WorkoutGraphInput): boolean => input.status === 'finished';
 
 /** Whether the workout is paused: its clock, and so its lanes, are stopped. */
 const isPaused = (input: WorkoutGraphInput): boolean => input.status === 'paused';
@@ -890,11 +905,12 @@ function outlineOf(paths: BlockChartPaths): string {
 
 function planLane(input: WorkoutGraphInput): PlanLanePaths {
   const total = input.timeline.totalSeconds;
+  const finished = isFinished(input);
   // #3845: where the marks stand is the written timeline's place; the clock
   // written beside the line is the ride's own.
-  const elapsed = Math.min(Math.max(0, planElapsed(input)), Math.max(0, total));
+  const elapsed = Math.min(Math.max(0, finished ? total : planElapsed(input)), Math.max(0, total));
   const clock = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
-  const held = heldInstead(input);
+  const held = finished ? undefined : heldInstead(input);
   // ⚠️ No step for a target that was NOT SENT: whatever the trainer holds
   // then is from before this block, and a step here would draw it as this
   // block's confirmed target.
@@ -990,15 +1006,17 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
       label: `${String(Math.round(share * 100))}%`,
       watts: share === 1 && threshold !== undefined ? watts(Math.round(threshold)) : undefined,
     })),
-    current: held === undefined ? currentOutline(input, span, y) : '',
-    now: `M${coordinate(x)} 0L${coordinate(x)} ${coordinate(PLAN_LANE_HEIGHT)}`,
-    nowCap: `M${coordinate(x - CAP_HALF_WIDTH)} 0L${coordinate(x + CAP_HALF_WIDTH)} 0L${coordinate(
-      x,
-    )} ${coordinate(CAP_HEIGHT)}Z`,
+    current: held === undefined && !finished ? currentOutline(input, span, y) : '',
+    now: finished ? '' : `M${coordinate(x)} 0L${coordinate(x)} ${coordinate(PLAN_LANE_HEIGHT)}`,
+    nowCap: finished
+      ? ''
+      : `M${coordinate(x - CAP_HALF_WIDTH)} 0L${coordinate(x + CAP_HALF_WIDTH)} 0L${coordinate(
+          x,
+        )} ${coordinate(CAP_HEIGHT)}Z`,
     nowFraction: fraction,
     railTrack: `M0 0H${coordinate(CHART_WIDTH)}V${coordinate(RAIL_HEIGHT)}H0Z`,
     railFill: fraction > 0 ? riddenBars(elapsed, skippedByTest(input), span, RAIL_HEIGHT) : '',
-    ...timeAxis(span, fraction, clock),
+    ...timeAxis(span, fraction, finished ? undefined : clock),
   };
 }
 
@@ -1036,11 +1054,12 @@ export function axisStepSeconds(totalSeconds: number): number {
 function timeAxis(
   span: number,
   fraction: number,
-  elapsed: number,
+  elapsed: number | undefined,
 ): Pick<PlanLanePaths, 'ticks' | 'axisStepSeconds' | 'axis' | 'elapsed'> {
   const step = axisStepSeconds(span);
   const flipped = fraction > ELAPSED_FLIP_FRACTION;
-  const elapsedLabel = { at: fraction, text: formatDuration(elapsed), flipped };
+  const elapsedLabel =
+    elapsed === undefined ? undefined : { at: fraction, text: formatDuration(elapsed), flipped };
   if (!(span > 0) || !Number.isFinite(span)) {
     return { ticks: '', axisStepSeconds: step, axis: [], elapsed: elapsedLabel };
   }
@@ -1053,8 +1072,10 @@ function timeAxis(
   const labelEvery = Math.ceil(ticked.length / AXIS_MAX_LABELS);
   const labelled = ticked.filter((_, index) => index % labelEvery === 0);
   const middle = Math.round((labelled.length - 1) / 2);
-  /** The stretch of the lane a text covers, `share` a character, beside now's line. */
+  /** The stretch of the lane now's clock covers, `share` a character, beside its line. */
   const clock = (share: number): readonly [number, number] => {
+    // #3669: no clock on a finished workout, so nothing meets it.
+    if (elapsedLabel === undefined) return [Infinity, Infinity];
     const width = (elapsedLabel.text.length + 0.5) * share;
     return flipped ? [fraction - width, fraction] : [fraction, fraction + width];
   };
@@ -1692,7 +1713,7 @@ export function graphKeySkipped(skipped: { readonly from: number }): string {
 
 /** Everything said under the graph, or an empty string when there is nothing to explain. */
 export function workoutGraphKey(input: WorkoutGraphInput): string {
-  const held = heldInstead(input);
+  const held = isFinished(input) ? undefined : heldInstead(input);
   const skipped = skippedByTest(input);
   return [
     ...(skipped === undefined ? [] : [graphKeySkipped(skipped)]),
@@ -1775,6 +1796,7 @@ export function leftInBlock(input: WorkoutGraphInput): string | undefined {
 /** A lane's caption: what the lane is, and the numbers that matter in it now. */
 export interface LaneLabel {
   readonly title: string;
+  /** Empty where the title says it all: a finished workout's plan (#3669). */
   readonly reading: string;
   /**
    * #3661: {@link reading} in its parts, where the caption sets them apart
@@ -1889,10 +1911,12 @@ export function workoutGraphLabels(input: WorkoutGraphInput): {
   const lane = rangedSamples(windowed(input)).length > 0;
   const power = finite(now.power) ? `You ${String(Math.round(now.power))} W` : 'No power reading';
   return {
-    plan: {
-      title: GRAPH_TITLE_PLAN,
-      reading: planReading(input),
-    },
+    plan: isFinished(input)
+      ? { title: `${WORKOUT_COMPLETE} · ${formatDuration(input.elapsedSeconds)}`, reading: '' }
+      : {
+          title: GRAPH_TITLE_PLAN,
+          reading: planReading(input),
+        },
     heartRate: !lane
       ? undefined
       : {
@@ -1948,6 +1972,18 @@ export function workoutStripLines(input: WorkoutGraphInput): readonly [string, .
   return left === undefined ? [target] : [target, `${left} left in block`];
 }
 
+/** The threshold the plan lane's scale is a share of, in words; nothing without one. */
+function planScaleText(input: WorkoutGraphInput): readonly string[] {
+  return finite(input.thresholdWatts) && input.thresholdWatts > 0
+    ? [`The plan is drawn as a share of threshold, ${String(Math.round(input.thresholdWatts))} W.`]
+    : [];
+}
+
+/** That an outline is what a re-plan replaced; nothing where nothing was. */
+function replacedText(input: WorkoutGraphInput): readonly string[] {
+  return (input.replaced ?? []).length > 0 ? [GRAPH_KEY_REPLACED] : [];
+}
+
 /**
  * What the graph shows, in words — its text equivalent (SC 1.1.1), and the
  * name of the image. It says the numbers the picture is drawn from and
@@ -1965,13 +2001,20 @@ export function workoutGraphText(
   // range, so its name does not give one. It still draws the heart rate.
   const withRange = options.range ?? true;
   const parts = [
-    `Workout graph.${isPaused(input) ? ' Paused.' : ''} ${durationText(
+    `Workout graph.${
+      isFinished(input) ? ` ${WORKOUT_COMPLETE}.` : isPaused(input) ? ' Paused.' : ''
+    } ${durationText(
       Math.max(0, input.elapsedSeconds),
     )} of ${durationText(input.timeline.totalSeconds)} ridden.`,
   ];
   const skipped = skippedByTest(input);
   if (skipped !== undefined) {
     parts.push(graphKeySkipped(skipped));
+  }
+  if (isFinished(input)) {
+    // #3669: the plan alone is drawn, so its scale and what a re-plan
+    // replaced are all there is left to say: no target, no live reading.
+    return [...parts, ...planScaleText(input), ...replacedText(input)].join(' ');
   }
   const block = blockNumber(input);
   if (block !== undefined) {
@@ -2014,10 +2057,8 @@ export function workoutGraphText(
   }
   // The plan lane's scale writes it beside its 100 % rule (#3660). `scale:
   // false` is the HUD strip, which draws no plan.
-  if (options.scale !== false && finite(input.thresholdWatts) && input.thresholdWatts > 0) {
-    parts.push(
-      `The plan is drawn as a share of threshold, ${String(Math.round(input.thresholdWatts))} W.`,
-    );
+  if (options.scale !== false) {
+    parts.push(...planScaleText(input));
   }
   // ⚠️ While the heart-rate lane is DRAWN — a hold inside the window — and
   // not only while one is running: the name says every number on the image.
@@ -2032,10 +2073,7 @@ export function workoutGraphText(
         : `No heart rate${chosen}.`,
     );
   }
-  if ((input.replaced ?? []).length > 0) {
-    parts.push(GRAPH_KEY_REPLACED);
-  }
-  return parts.join(' ');
+  return [...parts, ...replacedText(input)].join(' ');
 }
 
 /** The HUD strip's name: the graph's, without what the strip does not draw. */

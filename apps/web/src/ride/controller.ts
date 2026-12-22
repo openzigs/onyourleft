@@ -166,10 +166,12 @@ import {
   type RideSaveStore,
 } from '../recording/finish';
 import {
+  blockCounts,
   blockLogFrom,
   logEnd,
   logTick,
   NO_BLOCKS,
+  type BlockCounts,
   type BlockLog,
 } from '../recording/workout-blocks';
 import {
@@ -674,6 +676,11 @@ export interface RideWorkoutSnapshot {
    * switched off. {@link holdingWatts} is `undefined` while it does.
    */
   readonly flatRoad?: boolean | undefined;
+  /**
+   * What became of the blocks, from the block log this ride saves (#1319) —
+   * #3669. Only once {@link status} is `finished` and the log has closed.
+   */
+  readonly done?: BlockCounts | undefined;
 }
 
 /**
@@ -4930,6 +4937,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? undefined
           : blockText(shown.workout.blocks[segment.block] ?? EMPTY_BLOCK),
       cadence: segment?.cadence,
+      done: state.player.status === 'finished' ? blockCounts(workout.blocks) : undefined,
       fault: state.lastFault,
       // #1305's second pass: the session's, which words a relief that lowers
       // nothing as such.

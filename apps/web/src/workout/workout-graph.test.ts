@@ -271,7 +271,7 @@ describe('the plan lane — #1307, #3660', () => {
     // not written, nor the 25 that "30 min" reaches back over.
     expect(middle.axis.map((label) => label.text)).toEqual(['0', '5', '10', '30 min']);
     const late = workoutGraphPaths(input({ elapsedSeconds: 1700 })).plan;
-    expect(late.elapsed.flipped).toBe(true);
+    expect(late.elapsed?.flipped).toBe(true);
     // Flipped, what is left of the line is kept clear: the end, the 25 under
     // the clock, and the 20 once "min" has widened it. The last written says "min".
     expect(late.axis.map((label) => label.text)).toEqual(['0', '5', '10', '15 min']);
@@ -1964,7 +1964,7 @@ describe('after a test’s effort ends early, the plan lane is in the cool-down 
     expect(Math.min(...xs(plan.current))).toBe(across(600));
     expect(Math.max(...xs(plan.current))).toBe(CHART_WIDTH);
     // The clock beside the line is the ride's: what was ridden.
-    expect(plan.elapsed.text).toBe(formatDuration(410));
+    expect(plan.elapsed?.text).toBe(formatDuration(410));
   });
 
   it('fills the rail to where the effort ended and from the cool-down, never over the skipped steps', () => {
@@ -2031,5 +2031,59 @@ describe('after a test’s effort ends early, the plan lane is in the cool-down 
     expect(skippedByTest(inEffort)).toBeUndefined();
     expect(workoutGraphPaths(inEffort).plan.nowFraction).toBeCloseTo(380 / 720, 6);
     expect(bars(workoutGraphPaths(inEffort).plan.railFill)).toEqual([[0, across(380)]]);
+  });
+});
+
+describe('ridden to its end: the whole plan, ridden, and nothing of now — #3669', () => {
+  const finished = (overrides: Partial<WorkoutGraphInput> = {}): WorkoutGraphInput =>
+    input({ status: 'finished', elapsedSeconds: 1800, ...overrides });
+
+  it('fills the rail to its end, and draws no now line, no cap, no outline and no clock', () => {
+    const { plan } = workoutGraphPaths(finished());
+    expect(bars(plan.railFill)).toEqual([[0, CHART_WIDTH]]);
+    expect([plan.now, plan.nowCap, plan.current, plan.asked, plan.heldArea]).toEqual([
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    expect(plan.elapsed).toBeUndefined();
+    // No clock at the end, so the axis's last number is written.
+    expect(plan.axis.at(-1)?.text).toBe('30 min');
+    // The plan itself is what it was while it was ridden.
+    expect(plan.blocks).toEqual(workoutGraphPaths(input({ elapsedSeconds: 0 })).plan.blocks);
+  });
+
+  it('a clock that stopped a moment short of the end still fills the rail', () => {
+    const { plan } = workoutGraphPaths(finished({ elapsedSeconds: 1799.4 }));
+    expect(bars(plan.railFill)).toEqual([[0, CHART_WIDTH]]);
+    expect(plan.now).toBe('');
+  });
+
+  it('the steps a test skipped stay unfilled', () => {
+    const { plan } = workoutGraphPaths(stalled({ status: 'finished', elapsedSeconds: 510 }));
+    expect(bars(plan.railFill)).toEqual([
+      [0, across(390)],
+      [across(600), CHART_WIDTH],
+    ]);
+  });
+
+  it('the caption is that it is complete and its time', () => {
+    expect(workoutGraphLabels(finished()).plan).toEqual({
+      title: 'Workout complete · 30:00',
+      reading: '',
+    });
+  });
+
+  it('its name says so in words, with no target and no live reading', () => {
+    expect(
+      workoutGraphText(
+        finished({ holdingWatts: 0, live: { power: 180, heartRate: 140 }, refused: true }),
+      ),
+    ).toBe(
+      'Workout graph. Workout complete. 30 min of 30 min ridden. The plan is drawn as a share of threshold, 250 W.',
+    );
+    expect(workoutGraphKey(finished({ refused: true }))).toBe('');
   });
 });

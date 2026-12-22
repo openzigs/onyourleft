@@ -398,7 +398,8 @@ function LiveRide({
   const sideCamera = useSideCamera(sidePairing);
   // D4, #3837: a workout loaded and not finished — the screen is the
   // workout's, so Lap, Zoom, Sensors and manual ERG are put away, and the
-  // safety notice stands. The same test the graph below is drawn on.
+  // safety notice stands. The graph below stays past it, until the workout is
+  // unloaded (#3669).
   const workoutRuns = snapshot.workout !== undefined && snapshot.workout.status !== 'finished';
   // The owner's ruling of 2026-12-15: the notice only while the workout HAS
   // the trainer — hidden while control is lost or the link is being got back
@@ -822,10 +823,10 @@ function LiveRide({
         SCREEN": on a landscape tablet under the readings on the left, where
         it is on screen without scrolling (the owner's ruling on #1307 — at
         the foot of the trainer column a notice pushed it under the fold);
-        upright, under the trainer group in its column. Shown exactly while
-        `WorkoutPanel` shows a workout as running: loaded and not finished.
+        upright, under the trainer group in its column. Shown while a workout
+        is loaded; ridden to its end it stays, as the whole plan ridden (#3669).
       */}
-      {snapshot.workout !== undefined && snapshot.workout.status !== 'finished' ? (
+      {snapshot.workout !== undefined ? (
         <div className="oyl-ride__group oyl-ride__group--graph">
           <WorkoutGraph workout={snapshot.workout} />
         </div>

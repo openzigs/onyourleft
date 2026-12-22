@@ -16564,6 +16564,66 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     rig.controller.dispose();
   });
 
+  it('#3669: what is written to the trainer up to and through the finish, byte for byte', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    // On past the end: nothing is written after the release.
+    await ride(rig, 5);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.status).toBe('finished');
+    // Recorded on `main` before #3669, whose card only reads.
+    expect(rig.written).toEqual([
+      [0x00],
+      [0x05, 150, 0],
+      [0x05, 170, 0],
+      [0x05, 125, 0],
+      [0x05, 0, 0],
+      [0x08, 0x01],
+    ]);
+    rig.controller.dispose();
+  });
+
+  it('#3669: says what became of the blocks once finished, from the log, and nothing before that', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const said: (readonly [string, RideWorkoutSnapshot['done']])[] = [];
+    rig.controller.subscribe(() => {
+      const workout = rig.controller.getSnapshot().workout;
+      if (workout !== undefined) said.push([workout.status, workout.done]);
+    });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    const done = { ridden: 3, cutShort: 0, skipped: 0, eased: 0, of: 3 };
+    expect(rig.controller.getSnapshot().workout?.done).toEqual(done);
+    // Every snapshot on the way: none while running, and none that says the
+    // last block was cut short because its log had not closed yet.
+    expect(said.filter(([status]) => status === 'running').length).toBeGreaterThan(5);
+    for (const [status, each] of said) {
+      if (status === 'finished' && each !== undefined) expect(each).toEqual(done);
+      if (status !== 'finished') expect(each).toBeUndefined();
+    }
+    rig.controller.dispose();
+  });
+
+  it('#3669: a workout started after its warm-up counts the warm-up as skipped', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(threeBlocks, THRESHOLD, undefined, { startAt: seconds(4) }),
+    ).toBe(true);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    expect(rig.controller.getSnapshot().workout?.done).toEqual({
+      ridden: 2,
+      cutShort: 0,
+      skipped: 1,
+      eased: 0,
+      of: 3,
+    });
+    rig.controller.dispose();
+  });
+
   it('#3616: started at a step, the blocks before it are skipped and the one it starts in carries the offset', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');

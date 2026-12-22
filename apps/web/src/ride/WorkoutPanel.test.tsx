@@ -805,6 +805,42 @@ describe('what a stalled rider sees first — #605', () => {
   });
 });
 
+describe('a workout ridden to its end — #3669', () => {
+  const DONE = { ridden: 1, cutShort: 0, skipped: 0, eased: 0, of: 1 };
+  const card = (root: Element): Element | null => root.querySelector('[data-oyl-workout-done]');
+
+  it('puts the complete card after End workout, and draws no Now card and no band', async () => {
+    const view = await render({
+      workout: running({
+        status: 'finished',
+        elapsedSeconds: 600,
+        nowRiding: undefined,
+        done: DONE,
+      }),
+    });
+    const end = buttonSaying(view.container, 'End workout');
+    const done = card(view.container);
+    if (end === undefined || done === null) throw new Error('the finished section lacks a part');
+    expect(
+      (end.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      'the card is before the control',
+    ).toBe(true);
+    expect(view.container.querySelector('[data-oyl-workout-now]')).toBeNull();
+    expect(view.container.querySelector('[data-oyl-target-band]')).toBeNull();
+  });
+
+  it.each(['running', 'paused'] as const)('draws no card while %s', async (status) => {
+    const view = await render({ workout: running({ status }) });
+    expect(card(view.container)).toBeNull();
+    expect(view.container.querySelector('[data-oyl-workout-now]')).not.toBeNull();
+  });
+
+  it('draws no card for a workout the rider ended, which unloads it', async () => {
+    const view = await render({ workout: undefined });
+    expect(card(view.container)).toBeNull();
+  });
+});
+
 describe('what a workout puts under More, so its own card stays on the screen — #4589', () => {
   const VENDOR: Partial<TrainerSnapshot> = {
     controlChoice: {
