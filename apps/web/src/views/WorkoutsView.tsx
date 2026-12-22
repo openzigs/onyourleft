@@ -24,7 +24,7 @@ import type { WorkoutId, WorkoutRecord } from '@onyourleft/store';
 import { useOwnThresholds } from '../analysis/own-thresholds';
 import type { AnalysisPort } from '../analysis/store-port';
 import { ConfirmDialog } from '../design/ConfirmDialog';
-import { Button } from '../design/Button';
+import { Button, ButtonLink } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { FileDrop } from '../design/FileDrop';
 import { Reading } from '../design/Reading';
@@ -62,6 +62,7 @@ import {
   type WorkoutRow,
 } from '../workouts/library';
 import { ProfileChart } from '../workouts/ProfileChart';
+import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 import { exportedWorkout, workoutFromFile } from '../workouts/transfer';
 import { WorkoutCard } from '../workouts/WorkoutCard';
@@ -107,11 +108,9 @@ import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWo
  * that the pane always holds. A workout not in the list the screen read is
  * read on its own (`store-port.ts` §`getWorkout`, whose first caller this is).
  *
- * ⚠️ **Nothing here rides a workout.** Choosing one and running it against a
- * trainer is the ride screen's, and it is the remaining slice of #14: this
- * screen is the library and the builder. The loop that would run it exists and
- * is tested (`workout/session.ts`); what is missing is the control on the ride
- * screen that starts it.
+ * ⚠️ **Nothing here rides a workout.** *Ride it* (#2306, and #3667 for a saved
+ * one) is a link to the Ride screen with the workout offered first; the press
+ * there is the one that takes control of the trainer.
  */
 
 /** The words for a block kind, in the order the picker offers them (`library.ts` §`BLOCK_KIND_WORDS`). */
@@ -750,8 +749,8 @@ export function WorkoutsView({
         </h2>
         {/*
           #3666: heading, facts, the profile with its scale, its zone key,
-          the blocks table, then the two occasional actions on one row. The
-          actions are not ride controls, so the picture rides above them
+          the blocks table, then the two occasional actions on one row. Those
+          are not ride controls, so the picture rides above them
           (until then it sat under them, #1043's "pushes none of them down").
         */}
         <dl className="oyl-activity-card__facts">
@@ -784,6 +783,16 @@ export function WorkoutsView({
             </dd>
           </div>
         </dl>
+        {/*
+          #3667: the pane's one primary, and before the profile and the table so
+          that it is on the first screen on a phone. It starts nothing. 48 px
+          tall, the owner's ruling for a control that starts the way to a ride.
+        */}
+        <p>
+          <ButtonLink href={hrefForRidingSaved(shown.entry.record.id)} size="ride">
+            Ride it<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+          </ButtonLink>
+        </p>
         <WorkoutBlockChart blocks={shown.entry.record.workout.blocks} />
         <BlocksTable entry={shown.entry} />
 
