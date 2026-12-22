@@ -24,6 +24,10 @@ import {
   routeDigest,
   sharedRoomRoute,
 } from './share';
+import { keysEitherSide, testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 const METRES_PER_DEGREE_LATITUDE = 111_194.93;
 const HOME = geographicPosition(degreesLatitude(51.5074), degreesLongitude(-0.1278));
@@ -58,9 +62,9 @@ function northRoute(length: number, every = 20): RouteProfile {
 }
 
 describe('the route a room rides — #784', () => {
-  it('shares a route clear of every zone as GPX with no name, and everybody rides what the GPX reads back as', () => {
+  it('shares a route clear of every zone as GPX with no name, and everybody rides what the GPX reads back as', async () => {
     const route = { id: 'route-1', profile: northRoute(3_000) };
-    const shared = sharedRoomRoute(route, [zone(10_000)]);
+    const shared = await sharedRoomRoute(route, [zone(10_000)], KEY);
     if (shared.kind !== 'shared') throw new Error(`refused: ${shared.reason}`);
     expect(shared.gpx).not.toMatch(/<name>/);
     expect(shared.gpx).not.toMatch(/<time>/);
@@ -73,48 +77,56 @@ describe('the route a room rides — #784', () => {
     expect(shared.course.grades[0]?.[0]).toBe(0);
   });
 
-  it('refuses a route that starts inside a zone with the route share’s own sentence, and builds nothing', () => {
-    const answer = sharedRoomRoute({ id: 'route-1', profile: northRoute(3_000) }, [zone(0)]);
+  it('refuses a route that starts inside a zone with the route share’s own sentence, and builds nothing', async () => {
+    const answer = await sharedRoomRoute(
+      { id: 'route-1', profile: northRoute(3_000) },
+      [zone(0)],
+      KEY,
+    );
     expect(answer).toEqual({ kind: 'refused', reason: 'start-in-a-zone' });
     expect(ROOM_ROUTE_REFUSAL_TEXT['start-in-a-zone']).toBe(
       ROUTE_SHARE_FAULT_TEXT['start-withheld'],
     );
   });
 
-  it('refuses a route that ends inside a zone, or passes through one on the way', () => {
+  it('refuses a route that ends inside a zone, or passes through one on the way', async () => {
     const route = { id: 'route-1', profile: northRoute(3_000) };
-    expect(sharedRoomRoute(route, [zone(3_000)])).toEqual({
+    expect(await sharedRoomRoute(route, [zone(3_000)], KEY)).toEqual({
       kind: 'refused',
       reason: 'end-in-a-zone',
     });
-    expect(sharedRoomRoute(route, [zone(1_500)])).toEqual({
+    expect(await sharedRoomRoute(route, [zone(1_500)], KEY)).toEqual({
       kind: 'refused',
       reason: 'through-a-zone',
     });
   });
 
-  it('refuses a route too long for the instance before a byte is sent', () => {
+  it('refuses a route too long for the instance before a byte is sent', async () => {
     // 200 km on the profile's 10 m grid: twenty thousand points, past 900 KiB of GPX.
-    const answer = sharedRoomRoute({ id: 'long', profile: northRoute(200_000, 500) }, []);
+    const answer = await sharedRoomRoute(
+      { id: 'long', profile: northRoute(200_000, 500) },
+      [],
+      KEY,
+    );
     expect(answer).toEqual({ kind: 'refused', reason: 'too-long' });
     expect(MAXIMUM_ROOM_ROUTE_BYTES).toBe(900 * 1024);
   });
 
-  it('what departs carries no point inside any zone the rider has, anywhere in it', () => {
+  it('what departs carries no point inside any zone the rider has, anywhere in it', async () => {
     const zones = [zone(10_000)];
-    const shared = sharedRoomRoute({ id: 'route-1', profile: northRoute(3_000) }, zones);
+    const shared = await sharedRoomRoute({ id: 'route-1', profile: northRoute(3_000) }, zones, KEY);
     if (shared.kind !== 'shared') throw new Error('refused');
     // The GPX is text, which the walk cannot read, so its points are read back
     // out of it and walked as the departing boundary they are.
     const points = coordinatesIn(decodeGpxRoute(shared.gpx).profile.positions);
     expect(points.length).toBeGreaterThan(0);
-    for (const each of zones) expect(insideZone(points, each, 'route-1')).toEqual([]);
+    for (const each of zones) expect(await insideZone(points, each, 'route-1', KEY)).toEqual([]);
   });
 });
 
 describe('a route that came from the room — #784', () => {
   it('rides a route whose bytes are the room’s routeRef, and refuses one that is not', async () => {
-    const shared = sharedRoomRoute({ id: 'route-1', profile: northRoute(2_000) }, []);
+    const shared = await sharedRoomRoute({ id: 'route-1', profile: northRoute(2_000) }, [], KEY);
     if (shared.kind !== 'shared') throw new Error('refused');
     const sha = await routeDigest(shared.gpx);
     const ridden = await roomRouteFrom(shared.gpx, sha, false);
@@ -126,5 +138,30 @@ describe('a route that came from the room — #784', () => {
     expect(
       await roomRouteFrom('not a route', await routeDigest('not a route'), false),
     ).toBeUndefined();
+  });
+});
+
+describe('the trim key a room’s route is checked under (#4449)', () => {
+  it('draws each zone’s edge under the key it is handed: a route at the true radius leaves under one and is refused under another', async () => {
+    // A zone whose centre is 300 m east of the route's line, level with one of
+    // its samples: the route's nearest point is exactly the zone's radius away.
+    const beside: PrivacyZoneRecord = {
+      ...zone(1_000),
+      id: privacyZoneId('beside'),
+      centre: geographicPosition(
+        degreesLatitude(HOME.latitude + 1_000 / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(
+          HOME.longitude +
+            300 / (METRES_PER_DEGREE_LATITUDE * Math.cos((HOME.latitude * Math.PI) / 180)),
+        ),
+      ),
+    };
+    const route = { id: 'route-1', profile: northRoute(3_000) };
+    const { below, above } = await keysEitherSide(beside.radius, route.id, beside.id);
+    expect((await sharedRoomRoute(route, [beside], below)).kind).toBe('shared');
+    expect(await sharedRoomRoute(route, [beside], above)).toEqual({
+      kind: 'refused',
+      reason: 'through-a-zone',
+    });
   });
 });

@@ -543,3 +543,16 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   A crash on a level, as on a rider's own route, also stops the drawn rider
   on a distance the trainer never reads. D-11's first sentence, that nothing a level does changes
   what the trainer is sent or when, and its tests stand unchanged. This entry is a pointer.
+- **2026-12-17** — **D-10.2's moving hazards (*"dogs, cars pulling out and other riders"*) gain a
+  fourth kind, the slow car ahead, by
+  [ADR 0114](0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**
+  ([#2971](https://github.com/openzigs/onyourleft/issues/2971)) D-10, **Accepted** by the owner on
+  that date. It keeps D-10.1 and every rule of D-10.5 to D-10.10. Nothing else in this ADR changes. This entry is
+  a pointer.
+- **2026-12-20** — **D-8.1's words that a level is *"never a room's course and never in a room's
+  course list"* are superseded by [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)**
+  ([#4590](https://github.com/openzigs/onyourleft/issues/4590)), **Accepted** by the owner on that date, on their ruling of the same day: *"All courses should allow group rides."* **No level is offered in a room yet**: a level is
+  still ridden as a Delivery round and as nothing else (the rest of D-8.1), and a round in a room
+  still needs what DL9 and ADR 0038 D-3.4 say. ADR 0115 D-6 says so and its D-9 Q1 asked the owner
+  whether a level's road is to be offered as a plain room course: not yet. Nothing else in this ADR changes.
+  This entry is a pointer.

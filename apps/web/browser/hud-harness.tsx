@@ -707,6 +707,7 @@ function Harness(): JSX.Element {
                         muted: false,
                         tone: false,
                         blockNotes: true,
+                        countdown: true,
                       }}
                       onChange={() => undefined}
                     />

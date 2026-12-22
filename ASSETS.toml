@@ -104,85 +104,8 @@
 # Regenerate the corpus and update them in the same commit.
 
 [[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-hdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "08cc34ad7713fe7ed58bceaa37b2387b670c53cd60264b4bd6442db3098e75dc"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-mdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "5cf98b4451bd99b20df26f9e608a46946118be6b0ae90762f9ca1786a30c76ff"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "22f87e1e3bc89aa01a7dbc39c9a4db058cd0bf4ad3fe9f55712bf69eb997f4bf"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "42aa26392546fcdee1b8d3ac6d4b41bfcceb41dc6a4f3a3c30c24a8a8f4db862"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xxxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "60393ce8636fd263e4e1fea3fd4ab2de948c6295e898fda9b50ac4e5283be809"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-hdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "c5015f4ba3628392b538386c5e210f0b94f352a3160adab934fd0311972137ca"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-mdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "07fa579e1c83e04ba7f9cbcbfcf41b68e15fe3638f2c44a04e58b809103e6b69"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "b73049cb37fe76d6c11b87a796766bf6af0c85483b31eb6a921657b0d764a4b9"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "0c7f1212f25b7b90e9a6e1d320013e4ff3d3e03e634cbb07b7b7981cac51627f"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xxxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "3db071a03b2f8ffe0dfd4170fc59842d53cd15bba5e88af59401d58efabf7827"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "5cf98b4451bd99b20df26f9e608a46946118be6b0ae90762f9ca1786a30c76ff"
-
-[[asset]]
 path = "apps/mobile/android/gradle/wrapper/gradle-wrapper.jar"
-source = "Gradle 8.14.3 wrapper, supplied with the same `npx cap add android` template — https://services.gradle.org/distributions/gradle-8.14.3-all.zip"
+source = "Gradle 8.14.3 wrapper, supplied with the `npx cap add android` template of @capacitor/cli 8.5.1 — https://services.gradle.org/distributions/gradle-8.14.3-all.zip"
 licence = "Apache-2.0"
 read = "2026-09-16"
 sha256 = "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172"
@@ -1426,8 +1349,8 @@ path = "apps/web/public/realistic/rider.glb"
 source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"
 read = "2026-11-19"
-sha256 = "4eb82791a7a973183c90d567b9a7b3bb36c10a44c0ca1435c0446dfdecbffeab"
-modified = "the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at its default gender, age and ethnic mix with muscle at 85 % and weight at 25 % — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses and eyes leave of 8 998 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet (a plain shell with closed vents, and straps laid along the head) and glasses (forward-facing lenses, and arms along the temples) built round the head’s own vertices, with an eyeball in each socket (#2495) — the front of a ball at the centre and radius of MakeHuman’s own CC0 eye helper, looking along its own eye bone, drawn in a pupil, an iris and a white from the numbers in apps/web/tools/realistic/blender/rider_kit.py, 168 triangles — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493): the skeleton posed at each of the moments in apps/web/tools/realistic/blender/rider_crash.py — thrown, landed, down and rising, between the riding pose at the start and the end — on the timeline of src/game/delivery/crash-look.ts and from the riding joints src/game/bicycle.ts gives (read by apps/web/tools/realistic/rider-crash.ts), as src/game/three-renderer.ts poses the rider, every bone's rotation and the root's position at each. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is"
+sha256 = "93a41f20b2b0d20e012498a3df703cac71d05acf16d235dd48924145d429d950"
+modified = "the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at its default gender, age and ethnic mix with muscle at 85 % and weight at 25 % — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses and eyes leave of 8 998 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet (a plain shell with closed vents, and straps laid along the head) and glasses (forward-facing lenses, and arms along the temples) built round the head’s own vertices, with an eyeball in each socket (#2495) — the front of a ball at the centre and radius of MakeHuman’s own CC0 eye helper, looking along its own eye bone, drawn in a pupil, an iris and a white from the numbers in apps/web/tools/realistic/blender/rider_kit.py, 168 triangles — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493): the skeleton posed at each of the moments in apps/web/tools/realistic/blender/rider_crash.py — thrown, landed and down, then (#3022) getting back on: rolling and sitting up off the road, crouching, lifting the bicycle by its saddle and bar, a leg over and seated, between the riding pose at the start and the end — on the timeline of src/game/delivery/crash-look.ts and from the riding joints src/game/bicycle.ts gives (read by apps/web/tools/realistic/rider-crash.ts), as src/game/three-renderer.ts poses the rider, every bone's rotation and the root's position at each. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
 script = "apps/web/tools/realistic/blender/process_rider.py"
@@ -1435,11 +1358,13 @@ tool = "Blender 4.4.3"
 
 [[asset]]
 path = "apps/web/public/realistic/rider_kit_1024.ktx2"
-source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
+source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html, wearing the owner's shield mark (#965's brand art, generated with Google Gemini and licensed by the owner as CC-BY-4.0), from apps/mobile/android/app/src/main/res/drawable-xxxhdpi/oyl_splash_mark.png, cut and resampled by apps/web/tools/brand/jersey-mark.ts (#968); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC-BY-4.0"
 read = "2026-11-19"
-sha256 = "dd7b7ff76d4ffacbf87b469101c8a85c37113fb629eab981fcd4b96e600f0962"
-modified = "the On Your Left house kit's colour map, drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and this app's own two-chevron mark from apps/web/tools/icons/generate-icons.ts, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009) and dedicated CC0-1.0 as the app icons are (ADR 0024 D-5); then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+sha256 = "4f17a3a3d5bda11a4038bab0bacedfc33142b44b38c4573885ca4f9b033b6c48"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the On Your Left house kit's colour map, drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and on the upper back the owner's shield mark (#968), box-filtered to about a texel a pixel and printed in its own colours, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009); the mark is the owner's CC-BY-4.0 art, so this map is CC-BY-4.0; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
 script = "apps/web/tools/realistic/blender/process_rider.py"
@@ -1459,11 +1384,13 @@ tool = "Blender 4.4.3, then KTX-Software v4.4.2"
 
 [[asset]]
 path = "apps/web/public/realistic/rider_orm_1024.ktx2"
-source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
+source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html, wearing the owner's shield mark (#965's brand art, generated with Google Gemini and licensed by the owner as CC-BY-4.0), from apps/mobile/android/app/src/main/res/drawable-xxxhdpi/oyl_splash_mark.png, cut and resampled by apps/web/tools/brand/jersey-mark.ts (#968); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC-BY-4.0"
 read = "2026-11-19"
-sha256 = "4e7e3309e63a05a5ff7051235d6a9afd68d72676dbe189645f0759eac9de778d"
-modified = "ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+sha256 = "968d66178ae94dc40cf45faa07ed626a686625c79f47ce09efcd188265616af0"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py; the blue channel is cut by the owner's shield mark (#968), so this map is CC-BY-4.0; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
 script = "apps/web/tools/realistic/blender/process_rider.py"
@@ -1474,7 +1401,7 @@ path = "apps/web/public/realistic/rider_female.glb"
 source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"
 read = "2026-11-19"
-sha256 = "7cdc001a48730131df4748707963b3f73d83371baaa3e66b56df1a98b2bf2bb1"
+sha256 = "9126dc9e0a4cfe5d6ab1fa985342d950df3891418847217030b374475d05af90"
 modified = "the female rider (#2839): the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at the female end of its gender slider, with its default age and ethnic mix, muscle at 70 % and weight at 30 % — and her figure: MakeHuman’s own breast targets at its breast size slider’s 65 % and firmness slider’s 60 %, by its own arithmetic, and its own shape targets for narrower shoulders, waist and neck, wider hips and a softer jaw and brow, at the shares in apps/web/tools/realistic/blender/rider_kit.py — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses, eyes and hair leave of 8 996 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet, glasses and an eyeball in each socket (168 triangles) built round this head’s own vertices exactly as the rider’s are, and her hair — a ponytail laid down the back of the neck from under the helmet’s back rim, and a band under the rim — from the numbers in apps/web/tools/realistic/blender/rider_kit.py — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493), posed from the moments in apps/web/tools/realistic/blender/rider_crash.py on the riding joints read by apps/web/tools/realistic/rider-crash.ts, as the rider’s is. It carries no map: it wears the rider’s three at MakeHuman’s own texture coordinates. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
@@ -2464,6 +2391,126 @@ script = "apps/web/tools/realistic/draw-sign-atlas.ts"
 tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
 
 [[asset]]
+path = "apps/web/public/realistic/grown_leaves_diff_1024x512.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "8112f6fab8932e6f682bc394aecff5e425d79fe2c8a0ca9c6662535773528eed"
+modified = "the grown species’ one leaf atlas, drawn from arithmetic: four cells by two, a sprig in each of six — a lime’s heart-shaped leaves, a field maple’s five blunt lobes, a poplar’s rounded triangles on long stalks, a spruce’s needled frond, a thorn’s small narrow-lobed leaves and a laurel’s long dark ellipses — each on a twig laid out from a seeded hash, its foot at the middle of its cell’s bottom edge, every texel the coverage of sixteen samples; no photograph, scan or other product’s picture was used; then encoded as KTX2 (Basis Universal ETC1S with alpha, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#leaves-colour"
+inputsha256 = "6a5c0960448d61a744c74a69361c5d624ad2a0f27ab0a956698e567403c9b256"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_leaves_nor_gl_512x256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "396682a78eb9d6a078dc72d37ef279374b717116b9d166ec1a91faa4927ffcb3"
+modified = "the grown species’ one leaf atlas, drawn from arithmetic: four cells by two, a sprig in each of six — a lime’s heart-shaped leaves, a field maple’s five blunt lobes, a poplar’s rounded triangles on long stalks, a spruce’s needled frond, a thorn’s small narrow-lobed leaves and a laurel’s long dark ellipses — each on a twig laid out from a seeded hash, its foot at the middle of its cell’s bottom edge, every texel the coverage of sixteen samples; no photograph, scan or other product’s picture was used; this is its normal map, made from the same drawing; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#leaves-normal"
+inputsha256 = "d4caccaef3b64a0545acb062671a2546b33f8520abc787076532e4b2cc28c994"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_lime_diff_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "af9ce3011d564f5768aff6071be013d87ae4242b5d6484dfb35b15167c6fa75b"
+modified = "a lime’s bark, drawn from arithmetic: grey-brown with long shallow vertical fissures, from lattice noise that repeats at the tile’s edges; no photograph or scan was used; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#lime-colour"
+inputsha256 = "77607b43fe5658f7590fc31e02db9736eed0dcb2842e2442f1566d9f14276608"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_lime_nor_gl_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "f4fe6ddb55ced6b284860229f138378fc27fd514f7b342f46157ad9252bcc64c"
+modified = "a lime’s bark, drawn from arithmetic: grey-brown with long shallow vertical fissures, from lattice noise that repeats at the tile’s edges; no photograph or scan was used; this is its normal map, made from the same drawing; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#lime-normal"
+inputsha256 = "183d979e6a1413308911a8c022e649c3e27f019717a0fbbc545980c73e55ebbb"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_field_maple_diff_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "ea45c8677f9d3577f496594aff898010fec8043429fea40337de9b8026ee167c"
+modified = "a field maple’s bark, drawn from arithmetic: pale brown and corky, cracked into small upright plates, from lattice noise that repeats at the tile’s edges; no photograph or scan was used; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#field-maple-colour"
+inputsha256 = "66b0fe808fd488beaca1d70a2b919c4a1af7452a7e3af61b0a742c454963ff6d"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_field_maple_nor_gl_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "5e6d472e59029b2d2a0ee7c0c2129774e9622ce670f1cded53971797cdcec268"
+modified = "a field maple’s bark, drawn from arithmetic: pale brown and corky, cracked into small upright plates, from lattice noise that repeats at the tile’s edges; no photograph or scan was used; this is its normal map, made from the same drawing; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#field-maple-normal"
+inputsha256 = "cf87324c5ff3971766c277503e861ad04ded45ba67f81d08fc0af173a2905a80"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_poplar_diff_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "ceebb998cba0c63f269d330cfc34044b5c61ecddf3a3d888daac30b9102796f0"
+modified = "a poplar’s bark, drawn from arithmetic: smooth pale grey-green with dark diamond marks and a few fissures, from lattice noise and hashed cells that repeat at the tile’s edges; no photograph or scan was used; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#poplar-colour"
+inputsha256 = "2415b1bef3d74f331ce787d78afbbca3b393f34da485003953329fdda6e204ce"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_poplar_nor_gl_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "a2c79e1e22033ed3bf196995e9f945c9477ede68796dd271f1b2ea6e9b8d42db"
+modified = "a poplar’s bark, drawn from arithmetic: smooth pale grey-green with dark diamond marks and a few fissures, from lattice noise and hashed cells that repeat at the tile’s edges; no photograph or scan was used; this is its normal map, made from the same drawing; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#poplar-normal"
+inputsha256 = "c233e24b16fbed6d60a304155ee2499016f742a0c83f92b9ee2341866a23757c"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_spruce_diff_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "b818daa3e951b99b68f589cefe1d9299ffc81e83545031b6604c5257567bde72"
+modified = "a spruce’s bark, drawn from arithmetic: red-brown round scales with dark seams, from hashed cells that repeat at the tile’s edges; no photograph or scan was used; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#spruce-colour"
+inputsha256 = "d92447de5fbd93589dd288f6ff70065885cd0700b0e5509e88338308ba15e1f3"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
+path = "apps/web/public/realistic/grown_bark_spruce_nor_gl_256.ktx2"
+source = "This repository, #3322 — drawn from arithmetic by apps/web/tools/realistic/draw-grown-maps.ts for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
+licence = "CC0-1.0"
+read = "2026-12-18"
+sha256 = "a3059039ce9f39743bae4ef11a6164cfd12062a730cf133ba2f61303f4405658"
+modified = "a spruce’s bark, drawn from arithmetic: red-brown round scales with dark seams, from hashed cells that repeat at the tile’s edges; no photograph or scan was used; this is its normal map, made from the same drawing; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "apps/web/tools/realistic/draw-grown-maps.ts#spruce-normal"
+inputsha256 = "7b9bb5b88f8eaa89b060dee0e1ac11001611e5d72b52f1d9ff6560795301e94a"
+script = "apps/web/tools/realistic/draw-grown-maps.ts"
+tool = "Node.js 24 (.nvmrc), then KTX-Software v4.4.2"
+
+[[asset]]
 path = "apps/web/public/realistic/game-wordmark.ktx2"
 source = "The On Your Left brand artwork (gemini-assets-v2.jpeg), by the project's owner, generated with Google Gemini — whose terms (ai.google.dev/gemini-api/terms, Use of Generated Content) claim no ownership of generated content — and licensed by the owner as CC-BY-4.0 (#965, #966)"
 licence = "CC-BY-4.0"
@@ -2896,22 +2943,18 @@ inputsha256 = "505cd49d795d386a3803342cca96cd8848ec708e6d60937cf180a67446f4ad9c"
 script = "apps/web/tools/realistic/blender/process_downtown_kit.py"
 tool = "Blender 4.4.3, then KTX-Software v4.4.2"
 
-# #3286: the cows and sheep in the mapped fields, Quaternius's CC0 Farm Animal Pack, and a round bale made by the pipeline (ADR 0099 D-1).
-# The pack's own page (`input`) read "License CC0" on 2026-11-28, and its itch.io page (`url`) reads "CC0 License". The archive carries no licence file.
-# The archive was downloaded through that itch.io page's own free download by the agent working #3384, under the owner's ruling (the pack's Drive folder answered "Quota exceeded"),
-# placed by hand and never committed (ADR 0049 D-11): "Farm Animals Animated  by Quaternius.zip", 6 963 285 bytes,
-# SHA-256 b4bc5f209368cafc21962934e7d676cf1cfb1f746a363086cd9f45c4385db70e, pinned in inputs.lock.json. Only its two FBX files are read.
+# #3286, #4387: the cows, the sheep and the bale in the mapped fields, all three modelled by the pipeline from the numbers
+# in its script since #4387: nothing is downloaded for them, and the input is the script itself. From #3384 until #4387 the
+# cow and the sheep were Quaternius's CC0 Farm Animal Pack's (ADR 0099 D-1, ADR 0107), which this file no longer reads.
 [[asset]]
 path = "apps/web/public/realistic/field_life.glb"
-source = "itch.io (downloaded by an agent of this repository under the owner’s ruling of 2026-11-28 on #3384, #3286), quaternius-farm-animal-pack by Quaternius; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+source = "This repository, #4387 (https://github.com/openzigs/onyourleft/issues/4387) — modelled in Blender from the numbers in apps/web/tools/realistic/blender/process_field_life.py. Nothing was downloaded, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)"
 licence = "CC0-1.0"
-read = "2026-11-28"
-sha256 = "d31632a5cfce7cf712a174e7d313f2d42e595bfdefb7635e324ea9ae9fd2934c"
-creator = "Quaternius"
-url = "https://quaternius.itch.io/lowpoly-animated-animals"
-modified = "the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to 560 triangles, one colour a corner; the round bale is this repository's own"
-input = "https://quaternius.com/packs/farmanimal.html"
-inputsha256 = "614a098bc6e112e8963ef8d1dbfbc5ec558ea1fff7239248ec788b472a106b00"
+read = "2026-12-14"
+sha256 = "bdcb385231ecbcf93269ac53ccfca99048296077e47f9d41ba815f116b0b6cf4"
+modified = "a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most 1200 triangles near and 150 far, one colour a corner; and a round bale. Since #4388 each animal corner's part is its colour's fourth channel, and each near, head-up animal's node carries the points and the angle its parts turn about and by"
+input = "apps/web/tools/realistic/blender/process_field_life.py"
+inputsha256 = "e2bf6bac4f653f9112768da5dfa159e7e77f267ed1daa48c8bf2df5dbc5c0fc8"
 script = "apps/web/tools/realistic/blender/process_field_life.py"
 tool = "Blender 4.4.3"
 
@@ -3001,6 +3044,142 @@ modified = "the archive's street lines round a start, clipped to their tiles and
 input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
 inputsha256 = "3712a11785134d1a96ef6e05892c595a4c65bd78b01abf076eb27284d256d651"
 script = "apps/web/tools/circuits/author-circuit.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+# ⚠️ **The built-in preset routes on famous US roads (#4335, ADR 0112) are
+# DATABASES too**, the third ODbL one. Each preset's line follows streets drawn
+# from this project's own basemap archive, so each file is offered under
+# `ODbL-1.0` (D-4), with the licence fields inside it and `LICENCE-ODbL.txt`
+# beside it. `ASSET004` admits `ODbL-1.0` for `.json` files directly in
+# `apps/web/src/game/presets/data/` and, beyond the circuits' and the levels'
+# directories, nowhere else (D-6.2). Each preset file gets a row in the shape
+# of the circuits' rows, with `script = "apps/web/tools/presets/author-preset.ts"`
+# and the `sha256` and `inputsha256` that script prints (D-6.3); #4335 shipped
+# none, and #4336 to #4345 add one each.
+# Since #4404 the script also interpolates across the elevation model's
+# artefacts (`apps/web/tools/presets/artefacts.ts`), and the rows' `modified`
+# says so. The files drawn before it were repaired with `--artefacts-only`,
+# which reads no archive and no 3DEP: their lines, segments and `inputsha256`
+# are as drawn, and only their heights and `sha256` changed.
+
+[[asset]]
+path = "apps/web/src/game/presets/data/central-park.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4343)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "5a7daaa6285758040ace8821f067e2db0ec7bdad14b1748bd4f43f0145596379"
+modified = "the archive's pedestrian ways along the park's drives, joined through the author's stops into one closed loop ridden counter-clockwise, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "4af3b145f0b92ec7833f21b39970ab02916e8dd7ae6176abc1768abf709a2124"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/mount-diablo.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4336)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "d1674cadfb390881801dc4a88594beac0d1841aba3fbfbce47d4646a9906015c"
+modified = "the archive's street lines from the foot of the climb to the summit, joined through the author's stops into one line, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "7fe1e79cd3576528660cd0f6c7f8c46687f9f7f61ed6b03219f3f7613b84bc85"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/mount-lemmon.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4337)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "107965befa08e6e2c9f6e29250ec47e1366dfce3e7b1281a645c10bc2b6bf51c"
+modified = "the archive's street lines from the foot of the climb to the ski valley, joined through the author's stops into one line, with one trainer segment as a start and an end distance along it, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-3, D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "5f6abc9ae7fcf74ce491f47bcb4d729edacbb6b7e20c00be75004a8f65ca9af5"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/mount-blue-sky.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4338)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "fa76f731f4a8a6b75eb9b12f49c9fca22cf3a66f2bd2da23b68053eecb1472f3"
+modified = "the archive's street lines from the town at the foot of the climb to the summit, joined through the author's stops into one line, with one trainer segment as a start and an end distance along it, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-3, D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "9d601d391e1425175850f18bba0b61aa6768488c7f5b771f4f7704a037c46760"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/hurricane-ridge.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4339)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "76d6ced7da6fdc243bb96e3daf653c8fe08a2fc7b82a809d46501986efe45d6f"
+modified = "the archive's street lines from the town at the foot of the climb to the visitor centre, its tunnels kept, joined through the author's stops into one line, with one trainer segment as a start and an end distance along it, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-3, D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "e50803c2c06cd64ad1152cef975464b2a298ac18d09c11c5fea8ad1d8ea1d7e7"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/tunnel-of-trees.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4340)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "7a4f89b32dd84847b0d35d1c85a0e4c5db9ee30f2d1a07878bac9758a84ab17c"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "83d8e3f0a4587fa8ef84806096b6fbda19563eec16b53275d9248eadbf3695db"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/natchez-trace-parkway.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4341)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "747768d0a8cdec4106bde49438bf76986fcb160adc342037c932f6b4f5a15985"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "6664df4d95ab5f240cda68e099312487ac8c4e9986793e0ec9863b7b7713b275"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/brasstown-bald.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4342)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "953f9e026aaea533d08ec32f042a8296987241780a1ba1911e58506980c135d8"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "7e029d7e0951d9a79b1d65c27f8841e7699e0c294243dfd1ef1ddbcfa562ffdc"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/kancamagus-highway.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4344)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "9da6a3e19fa41138f7cd25d1f6c23068e1211b902bb54563e8d78cabe108e5cc"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "e5665398b6f7a4b9efcc49c92b58c95efa5cb0caff976a3fe828528417a98c5e"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
+[[asset]]
+path = "apps/web/src/game/presets/data/chuckanut-drive.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4345)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "2e782844e51e1b75ec8e708d9663f113506ffa12bd69325ad71645e4b7af8f61"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1); then every step the elevation model made more than 12 percentage points steeper or shallower than the 100 m round it, where the profile comes back to the road's grade within 200 m or the step leaves the grade of the 50 m on each side of it, interpolated across, two such stretches a step or two apart joined into one, by the rule in the authoring script's artefacts.ts (#4404)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "2d98b46758996e3a96d62fc15ae8aa1bdefe158753a3a26dca497dadc4913b60"
+script = "apps/web/tools/presets/author-preset.ts"
 tool = "Node.js 26.13.0, pmtiles 4.5.0"
 
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the

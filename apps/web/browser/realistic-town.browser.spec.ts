@@ -123,6 +123,10 @@ test.describe('the realistic page’s holiday decorations, stylised — #1624', 
     expect(on.page.decorations?.triangles ?? 0).toBeGreaterThan(0);
     expect(on.page.decorations?.triangles ?? 0).toBeLessThanOrEqual(REALISTIC_DECORATION_TRIANGLES);
     expect(off.page.decorations?.triangles).toBe(0);
+    // #2389: no course dressing in reach of the village hold, so the belt's
+    // one call is the pumpkins' alone. A station is held where no village can
+    // be, `course-dressing.ts` says why.
+    expect(on.page.decorations?.dressing).toBe(0);
     expect(on.result.lastFrame.calls - off.result.lastFrame.calls).toBe(1);
     // The same triangles more, and no others: the belt is all that differs.
     expect(on.result.lastFrame.triangles - off.result.lastFrame.triangles).toBe(
@@ -223,6 +227,9 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
     );
     expect(wooded.result.lastFrame.calls).toBeLessThanOrEqual(REALISTIC_WOODED_DRAW_CALLS);
     expect(wooded.result.lastFrame.calls).toBe(FRAME_DRAW_CALLS_AT_2550);
+    // #2389: and the wooded hold has a station of course dressing in view,
+    // which is that frame's one decoration call: no village is in reach.
+    expect(wooded.page.decorations?.dressing ?? 0).toBeGreaterThan(0);
 
     // #1626: the winter lights on the same hold, against the same frame with
     // no holiday. ⚠️ **One load shared, not one each**: this shard's loads are

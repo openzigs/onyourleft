@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { INSTANCE_SESSION_STORAGE_KEY } from './instance-port';
 import type { InstanceSend } from './instance-transport';
+import { readInstanceAccount } from './sign-in';
 import {
   createOperatePort,
   OPERATOR_LOG_PAGE,
@@ -106,8 +107,8 @@ describe('who owns the instance — #2603', () => {
     expect(await port.log()).toEqual({ kind: 'no-keys' });
   });
 
-  it('is signed-out when the instance no longer accepts this device’s session', async () => {
-    const { owner } = await operatedWorld();
+  it('is signed-out when the instance no longer accepts this device’s sign-in', async () => {
+    const { owner, world } = await operatedWorld();
     const { storage } = owner.dependencies;
     const held = JSON.parse(storage.getItem(INSTANCE_SESSION_STORAGE_KEY) ?? 'null') as {
       token: string;
@@ -115,6 +116,13 @@ describe('who owns the instance — #2603', () => {
     storage.setItem(
       INSTANCE_SESSION_STORAGE_KEY,
       JSON.stringify({ ...held, token: 'a-session-the-instance-never-issued' }),
+    );
+    // #4514: a session the instance does not hold is signed in again with the device key.
+    expect(await createOperatePort(owner.dependencies).standing()).toBe('owner');
+    // The account erased, the sign-in itself is refused: signed-out.
+    const athleteId = readInstanceAccount(storage)?.instanceAthleteId ?? '';
+    await world.freshRead((store) =>
+      (store as unknown as { eraseAthlete(id: string): Promise<unknown> }).eraseAthlete(athleteId),
     );
     const port = createOperatePort(owner.dependencies);
     expect(await port.standing()).toBe('signed-out');

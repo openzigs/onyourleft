@@ -11,7 +11,7 @@
  * both palettes.
  */
 
-import { unixSeconds, watts } from '@onyourleft/domain';
+import { unixSeconds, watts, type Watts } from '@onyourleft/domain';
 import { athleteId } from '@onyourleft/store';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,8 @@ import {
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
 
 const OWNER = athleteId('athlete-a');
+/** 3 December 2026, midday UTC: the clock a Set is dated by (#3689). */
+const SET_AT = unixSeconds(1_796_299_200);
 
 const ESTIMATE: TestRideEstimate = {
   test: 'ramp',
@@ -67,12 +69,16 @@ async function offer(
   given: TestRideEstimate,
   store = true,
 ): Promise<ReturnType<typeof stubAnalysis>> {
-  const analysis = stubAnalysis(OWNER, [], {
-    id: OWNER,
-    displayName: 'A',
-    createdAt: unixSeconds(1),
-    thresholdPower: watts(230),
-  });
+  const analysis = {
+    ...stubAnalysis(OWNER, [], {
+      id: OWNER,
+      displayName: 'A',
+      createdAt: unixSeconds(1),
+      thresholdPower: watts(230),
+    }),
+    // #3689: the clock a Set is dated by.
+    now: () => SET_AT,
+  };
   mounted = await mount(
     <main>
       <h1>Ride</h1>
@@ -105,13 +111,51 @@ async function press(text: string): Promise<void> {
 }
 
 describe('the threshold-estimate offer — #2307', () => {
+  it('shows an estimate above the threshold maximum without offering to set it, and says why', async () => {
+    const high: TestRideEstimate = {
+      ...ESTIMATE,
+      estimate: {
+        ...ESTIMATE.estimate,
+        thresholdPower: watts(650),
+      } as TestRideEstimate['estimate'],
+    };
+    const analysis = await offer(high);
+    const section = document.querySelector('[data-oyl-threshold-offer]');
+    expect(queryAll(section as HTMLElement, 'button').map((each) => each.textContent)).toEqual([
+      THRESHOLD_OFFER_TEXT.keep(watts(230)),
+    ]);
+    expect(section?.querySelector('[data-oyl-threshold-too-high]')?.textContent).toBe(
+      THRESHOLD_OFFER_TEXT.tooHigh(watts(650)),
+    );
+    // Still one primary on the offer, and the page still passes the audit.
+    expect(queryAll(section as HTMLElement, PRIMARY_BUTTON_SELECTOR)).toHaveLength(1);
+    expect(audit()).toBe('');
+    await press(THRESHOLD_OFFER_TEXT.keep(watts(230)));
+    expect(analysis.thresholdWrites).toHaveLength(0);
+  });
+
+  it('offers to set an estimate at the maximum itself', async () => {
+    await offer({
+      ...ESTIMATE,
+      estimate: {
+        ...ESTIMATE.estimate,
+        thresholdPower: watts(600),
+      } as TestRideEstimate['estimate'],
+    });
+    expect(
+      queryAll(document, 'button').some(
+        (each) => each.textContent === THRESHOLD_OFFER_TEXT.accept(watts(600)),
+      ),
+    ).toBe(true);
+  });
+
   it('offers an estimate with two answers named by what they do, under its own heading', async () => {
     await offer(ESTIMATE);
     const section = document.querySelector('[data-oyl-threshold-offer]');
     expect(section?.getAttribute('aria-labelledby')).toBe(section?.querySelector('h3')?.id);
     expect(queryAll(section as HTMLElement, 'button').map((each) => each.textContent)).toEqual([
       'Set my threshold to 247 W',
-      THRESHOLD_OFFER_TEXT.keep,
+      THRESHOLD_OFFER_TEXT.keep(watts(230)),
     ]);
     expect(section?.querySelectorAll('[role="status"]')).toHaveLength(0);
     expect(audit()).toBe('');
@@ -144,9 +188,21 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(analysis.thresholdWrites).toHaveLength(1);
   });
 
+  it.each([
+    ['ramp', 'ramp-test'],
+    ['twenty-minute', 'twenty-minute-test'],
+  ] as const)(
+    'Set stores which test the number came from, a %s test as %s, dated by the clock — #3689',
+    async (test, how) => {
+      const analysis = await offer({ ...ESTIMATE, test });
+      await press('Set my threshold to 247 W');
+      expect(analysis.thresholdWrites.map((each) => each.setBy)).toEqual([{ how, at: SET_AT }]);
+    },
+  );
+
   it('says the answer to Keep once, live, and writes nothing', async () => {
     const analysis = await offer(ESTIMATE);
-    await press(THRESHOLD_OFFER_TEXT.keep);
+    await press(THRESHOLD_OFFER_TEXT.keep(watts(230)));
     // The owner's ruling of 2026-11-07 (b): the sentence alone, no "Done:" before it.
     expect(queryAll(document, '[role="status"]').map((each) => each.textContent)).toEqual([
       THRESHOLD_OFFER_TEXT.kept,
@@ -261,7 +317,11 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(document.body.textContent).toContain(AT_LEAST_NEXT_TEXT);
     await press('Set my threshold to 225 W');
     expect(analysis.thresholdWrites).toEqual([
-      { thresholdPower: 225, thresholdHeartRate: undefined },
+      {
+        thresholdPower: 225,
+        thresholdHeartRate: undefined,
+        setBy: { how: 'ramp-test', at: SET_AT },
+      },
     ]);
     expect(audit()).toBe('');
   });
@@ -354,4 +414,54 @@ describe('a way on from a starting point is pressed on as the app’s own — #3
       expect(globalThis.history.state ?? null).toBeNull();
     },
   );
+});
+
+describe('the number big, and Set the one primary — Owner decision D2, #3834', () => {
+  async function drawn(props: { current?: Watts | undefined; primary?: boolean }): Promise<void> {
+    mounted = await mount(
+      <main>
+        <h1>Ride</h1>
+        <h2>Live</h2>
+        <ThresholdOffer
+          offer={ESTIMATE}
+          current={props.current}
+          analysis={stubAnalysis(OWNER, [])}
+          onAccepted={() => undefined}
+          {...(props.primary === undefined ? {} : { primary: props.primary })}
+        />
+      </main>,
+    );
+    await settle();
+  }
+
+  it('draws the estimate at the metric cards’ size, Set as the primary, Keep naming the threshold now', async () => {
+    await drawn({ current: watts(230) });
+    const reading = document.querySelector('[data-oyl-threshold-reading] .oyl-reading');
+    expect(reading?.classList).toContain('oyl-reading--metric');
+    expect(reading?.textContent).toBe('247 W');
+    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR).map((each) => each.textContent)).toEqual([
+      'Set my threshold to 247 W',
+    ]);
+    expect(queryAll(document, 'button').map((each) => each.textContent)).toEqual([
+      'Set my threshold to 247 W',
+      'Keep 230 W',
+    ]);
+    expect(audit()).toBe('');
+  });
+
+  it('with no threshold set, the second answer says it stays unset', async () => {
+    await drawn({ current: undefined });
+    expect(queryAll(document, 'button').map((each) => each.textContent)).toEqual([
+      'Set my threshold to 247 W',
+      'Leave my threshold unset',
+    ]);
+    expect(audit()).toBe('');
+  });
+
+  it('beside a new ride (primary off), nothing in it is primary', async () => {
+    await drawn({ current: watts(230), primary: false });
+    expect(queryAll(document, PRIMARY_BUTTON_SELECTOR)).toHaveLength(0);
+    expect(queryAll(document, 'button')).toHaveLength(2);
+    expect(audit()).toBe('');
+  });
 });

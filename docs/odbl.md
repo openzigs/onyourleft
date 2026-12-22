@@ -48,7 +48,8 @@ A frame drawn from map data is treated as a **Produced Work** (ADR 0032 D-5, ADR
   is in frame: the notice is for the work. Since #2293 it has a second key: a ride on a **built-in
   circuit** shows it for the whole ride in every world, because the road itself is the circuit's
   line (ADR 0064 D-5.3), and since #2362 so does a ride on a **built-in Delivery level**, whose
-  line and buildings are its file's (ADR 0065 D-6.5). A ride on the rider's own route drawn wholly from the procedural world (the
+  line and buildings are its file's (ADR 0065 D-6.5), and since #4335 so does a ride on a
+  **built-in preset route**, whose line is its file's (ADR 0112 D-5.3). A ride on the rider's own route drawn wholly from the procedural world (the
   stylised world, no archive, map tiles off, offline with nothing kept, outside coverage, a read
   still running at the press) shows **no** credit, because it owes none and saying otherwise is
   false.
@@ -110,8 +111,9 @@ synthetic road and draws no OpenStreetMap data.
 ⚠️ **The on-device store is unchanged.** ADR 0054 D-3.5 still binds `worldCorridors` whole: nothing
 in it leaves the device, the bake never reads it, and the share-alike reasoning in the section above
 still holds for it. The bundle is a separate database, made at build time from the archive. Beside
-the routing graph, since #2293 the built-in circuits and since #2362 the built-in Delivery levels
-below, it is one of the four OpenStreetMap-derived databases this project publishes.
+the routing graph, since #2293 the built-in circuits, since #2362 the built-in Delivery levels and
+since #4335 the built-in preset routes below, it is one of the five OpenStreetMap-derived databases
+this project publishes.
 
 ## The routing graph for the in-browser measurement (#2320)
 
@@ -161,8 +163,14 @@ for the tablet measurement [#2009](https://github.com/openzigs/onyourleft/issues
 - **Where attribution is shown.** Beside the circuits in the course picker, with a link to the
   credits screen, whose *Map data* entry says the app ships them and reads their notice in place;
   and on the ride screen for the whole of a ride on a circuit, in every world.
-- **Solo races only.** A circuit's id is in a `circuit:` namespace no route id may carry; it is never
-  saved as a route, synced, exported, shared or a room's course.
+- **Never copied off the device.** A circuit's id is in a `circuit:` namespace no route id may
+  carry; it is never saved as a route, synced, exported or shared. Since ADR 0115 it may be a room's
+  course: the room names it by that id, and no instance is sent or holds its file. What the instance
+  is sent and stores for such a room is the id, a SHA-256 of the road, the course's length and its
+  whole list of grade steps (distance and gradient to 0.1 %, at the profile's own spacing: 3,069
+  steps, about 76 KB, for the longest course shipped at ADR 0115). No position, name or height is
+  sent. ADR 0115 D-3.7 gives the reading of that list under the licence, as its author's reading and
+  not a legal opinion.
 - **The on-device store is unchanged.** A circuit's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `circuit:` key and the owner, and never leaves the
   device.
@@ -189,6 +197,43 @@ for the tablet measurement [#2009](https://github.com/openzigs/onyourleft/issues
 - **Solo rounds only.** A level's id is in a `level:` namespace no route id may carry; it is never
   saved as a route, synced, exported, shared or a room's course, and nothing of it is kept in the
   on-device corridor store.
+
+## The built-in preset routes on famous US roads
+
+ADR 0112, *Preset routes on famous US roads* (its pull request is
+[#4346](https://github.com/openzigs/onyourleft/pull/4346)), **Accepted** on 2026-12-13 on the
+owner's rulings of that day, quoted in the epic
+[#4334](https://github.com/openzigs/onyourleft/issues/4334). The format, loader, chooser, credits and
+authoring script are #4335's; the ten route files are #4336 to #4345.
+
+- **What is in it.** About ten routes on famous public roads, one JSON file each, in
+  `apps/web/src/game/presets/data/` (format `onyourleft-preset`, `presets/preset-file.ts`): the
+  route's line, point to point or a closed loop, drawn on the project's own archive's streets by
+  `apps/web/tools/presets/author-preset.ts` (run by hand, never in CI); its heights from USGS 3DEP,
+  never Copernicus, with the elevation model's artefact steps interpolated across
+  (`tools/presets/artefacts.ts`, #4404); its real name; and its trainer segments as start and end distances along the
+  same line, not a second copy of the points. No corridor, no OSM identifier, no street name, no
+  address. Committed, named in `ASSETS.toml` with a digest each, and shipped inside the app, each
+  file a chunk of its own loaded when the game first lists them, precached for offline use.
+- **Its licence.** As the circuits': each file is offered under ODbL 1.0 with the licence fields
+  inside it and a `LICENCE-ODbL.txt` beside it, copied byte for byte into
+  `apps/web/public/licences/` as `presets-ODbL.txt`. `ASSET004` admits `ODbL-1.0` for that
+  directory's `.json` files, and `presets.test.ts` holds the fields and the notice. §4.6 a is the
+  files themselves, in the repository and in every build.
+- **Where attribution is shown.** Beside the presets in the ride setup's chooser, with a link to the
+  credits screen, whose *Map data* entry says the app ships them, credits USGS 3DEP and reads their
+  notice in place; and on the ride screen for the whole of a ride on a preset, in every world.
+- **Never copied off the device.** A preset's id is in a `preset:` namespace no route id may carry;
+  it is never saved as a route, synced, exported or shared. Since ADR 0115 it may be a room's
+  course: the room names it by that id, and no instance is sent or holds its file. What the instance
+  is sent and stores for such a room is the id, a SHA-256 of the road, the course's length and its
+  whole list of grade steps (distance and gradient to 0.1 %, at the profile's own spacing: 3,069
+  steps, about 76 KB, for the longest course shipped at ADR 0115). No position, name or height is
+  sent. ADR 0115 D-3.7 gives the reading of that list under the licence, as its author's reading and
+  not a legal opinion. A ride on one saves as an activity like any other ride.
+- **The on-device store is unchanged.** A preset's corridor, with the realistic world chosen, is
+  read and kept like any route's, under its `preset:` key and the owner, and never leaves the
+  device.
 
 ## What does not change
 

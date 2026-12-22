@@ -610,6 +610,167 @@ describe('AnalysisView — the threshold editor (#76 criterion 6, and #78\u2019s
     // The rider does not lose what they typed while being told it is wrong.
     expect(fieldNamed('Threshold power').value).toBe('-40');
   });
+
+  it('refuses a threshold power above the maximum, saying so, and writes nothing', async () => {
+    const port = stubAnalysis(OWNER, [ride('ride-1', { power: steadyPower(200, 600) })], athlete);
+
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+
+    await typeInto(fieldNamed('Threshold power'), '2000');
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+
+    expect(port.thresholdWrites).toHaveLength(0);
+    expect(mounted.container.textContent).toContain('must be at most 600 W');
+    expect(fieldNamed('Threshold power').value).toBe('2000');
+  });
+
+  it('shows a stored threshold above the maximum, unused, so a save cannot clear it unseen', async () => {
+    // Saved before the maximum existed. The zones are the assumed default's;
+    // the box holds the stored number, so the rider sees it and corrects it.
+    const port = stubAnalysis(OWNER, [ride('ride-1', { power: steadyPower(200, 600) })], {
+      ...athlete,
+      thresholdPower: watts(2000),
+    });
+
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+
+    expect(fieldNamed('Threshold power').value).toBe('2000');
+    expect(mounted.container.textContent).toContain('assumed threshold power');
+
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+    expect(port.thresholdWrites).toHaveLength(0);
+    expect(mounted.container.textContent).toContain('must be at most 600 W');
+  });
+});
+
+describe('AnalysisView — how and when the threshold was set (#3689)', () => {
+  /** 3 December 2026, midday UTC. */
+  const SET_AT = unixSeconds(1_796_299_200);
+  const DAY = 86_400;
+  const ramp = {
+    id: OWNER,
+    displayName: 'A',
+    createdAt: unixSeconds(1_700_000_000),
+    thresholdPower: watts(250),
+    thresholdHeartRate: beatsPerMinute(170),
+    thresholdPowerSetBy: { how: 'ramp-test', at: SET_AT },
+  } as const;
+
+  async function screen(
+    athlete: Parameters<typeof stubAnalysis>[2],
+    days: number,
+  ): Promise<ReturnType<typeof stubAnalysis>> {
+    const port = {
+      ...stubAnalysis(OWNER, [ride('ride-1', { power: steadyPower(200, 600) })], athlete),
+      now: () => unixSeconds(SET_AT + days * DAY),
+    };
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+    return port;
+  }
+
+  const line = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-oyl-threshold-set-by]');
+
+  function powerField(): HTMLInputElement {
+    const input = document.querySelector<HTMLInputElement>('#oyl-threshold-power');
+    if (input === null) throw new Error('no threshold power field');
+    return input;
+  }
+
+  it('says it under the power field, plain text that describes the field, never announced', async () => {
+    await screen(ramp, 10);
+    const said = line();
+    expect(said?.textContent).toBe('Set from a ramp test on 3 December 2026.');
+    const described = (powerField().getAttribute('aria-describedby') ?? '').split(' ');
+    expect(described[0]).toBe(said?.id);
+    expect(described).toHaveLength(2);
+    expect(said?.closest('[aria-live], [role="status"], [role="alert"], details')).toBeNull();
+    // After the power field, before the heart-rate one.
+    const heartRate = document.querySelector('#oyl-threshold-heart-rate');
+    expect(
+      powerField().compareDocumentPosition(said as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      (said as Node).compareDocumentPosition(heartRate as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ['twenty-minute-test', 'Set from a 20-minute test on 3 December 2026.'],
+    ['from-rides', 'Set from your rides on 3 December 2026.'],
+    ['typed', 'Typed in on 3 December 2026.'],
+  ] as const)('says a threshold set as %s: %s', async (how, said) => {
+    await screen({ ...ramp, thresholdPowerSetBy: { how, at: SET_AT } }, 3);
+    expect(line()?.textContent).toBe(said);
+  });
+
+  it('at 56 days says nothing more; past them, the whole weeks and a fresh test, then the link', async () => {
+    await screen(ramp, 56);
+    expect(line()?.textContent).toBe('Set from a ramp test on 3 December 2026.');
+    mounted?.unmount();
+
+    await screen(ramp, 57);
+    expect(line()?.textContent).toBe(
+      'Set from a ramp test on 3 December 2026. That was 8 weeks ago. A fresh test keeps ' +
+        'workout targets right for you.',
+    );
+    // #3688's Find your threshold link is what follows it.
+    const next = line()?.nextElementSibling;
+    expect(next?.querySelector('a')?.textContent).toBe('Find your threshold');
+    mounted?.unmount();
+
+    await screen(ramp, 63);
+    expect(line()?.textContent).toContain('That was 9 weeks ago.');
+  });
+
+  it('an older row, with no record of how: no line, and the field described as before', async () => {
+    await screen(
+      {
+        id: ramp.id,
+        displayName: ramp.displayName,
+        createdAt: ramp.createdAt,
+        thresholdPower: ramp.thresholdPower,
+        thresholdHeartRate: ramp.thresholdHeartRate,
+      },
+      400,
+    );
+    expect(line()).toBeNull();
+    expect(powerField().getAttribute('aria-describedby')).toBe('oyl-thresholds-hint');
+    expect(document.body.textContent).not.toContain('weeks ago');
+  });
+
+  it('a power typed and saved is written as typed, on the clock’s day', async () => {
+    const port = await screen(ramp, 70);
+    await typeInto(powerField(), '262');
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+    await settle();
+    expect(port.thresholdWrites.at(-1)?.setBy).toEqual({
+      how: 'typed',
+      at: unixSeconds(SET_AT + 70 * DAY),
+    });
+    expect(line()?.textContent).toBe(
+      `Typed in on ${new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' }).format(
+        new Date((SET_AT + 70 * DAY) * 1000),
+      )}.`,
+    );
+  });
+
+  it('a save of the heart rate alone writes no source, and the test it came from stays', async () => {
+    const port = await screen(ramp, 10);
+    const heartRate = document.querySelector<HTMLInputElement>('#oyl-threshold-heart-rate');
+    if (heartRate === null) throw new Error('no threshold heart rate field');
+    await typeInto(heartRate, '165');
+    await activateWithKeyboard(buttonNamed('Save thresholds'));
+    await settle();
+    expect(port.thresholdWrites.at(-1)).toEqual({
+      thresholdPower: 250,
+      thresholdHeartRate: 165,
+    });
+    expect(line()?.textContent).toBe('Set from a ramp test on 3 December 2026.');
+  });
 });
 
 /** A button by its visible label. */

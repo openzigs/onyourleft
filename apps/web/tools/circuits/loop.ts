@@ -597,7 +597,15 @@ export function searchLoops(
   return best;
 }
 
-/** A loop's points with no gap over `maxStep` metres; `bridge[i]` says whether point `i` is on a bridge. */
+/**
+ * A loop's points with no gap over `maxStep` metres; `bridge[i]` says whether point `i` is on a bridge.
+ *
+ * Only a bridge's two ends are ground (#4359): a vertex between two bridge
+ * edges is on the deck, so {@link bridgeHeights} ramps the whole bridge from
+ * one end to the other rather than dipping to the valley floor at a mapped
+ * vertex mid-span. The loop is closed, so the first edge follows the last.
+ * The same rule as the presets' `densifyLine` (`../presets/line.ts`).
+ */
 export function densify(
   points: readonly LocalPoint[],
   bridge: readonly boolean[],
@@ -608,13 +616,15 @@ export function densify(
   points.forEach((a, at) => {
     const b = points[(at + 1) % points.length] as LocalPoint;
     const isBridge = bridge[at] === true;
+    const joinsBridge = isBridge && bridge[(at - 1 + points.length) % points.length] === true;
     const steps = Math.max(1, Math.ceil(distance(a, b) / maxStep));
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
       out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
       // A point is on the bridge when the segment it starts is, except the
-      // segment's first point, which is where the bridge meets the ground.
-      onBridge.push(isBridge && step > 0);
+      // segment's first point where the edge before it is not a bridge:
+      // that is where the bridge meets the ground.
+      onBridge.push(isBridge && (step > 0 || joinsBridge));
     }
   });
   return { points: out, bridge: onBridge };

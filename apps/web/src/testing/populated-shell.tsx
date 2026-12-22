@@ -96,8 +96,9 @@ import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
 import type { RiderTextPort } from '../rider-text/rider-text-port';
 import { memoryRiderText } from '../rider-text/testing';
 import type { WorkoutGoalsPort } from '../workout-goals/workout-goals-port';
-import type { WorkoutGoalsRecord } from '@onyourleft/store';
+import type { ThresholdPowerSetBy, WorkoutGoalsRecord } from '@onyourleft/store';
 import { workoutStub } from '../workouts/testing';
+import { FIXTURE_WORKOUT_THRESHOLD, SEVEN_BLOCKS } from '../detail/workout-blocks-fixture';
 import { browserSecureWindow } from '../camera/secure-window-testing';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
@@ -556,8 +557,14 @@ const POPULATED_HEART_RATE = Array.from({ length: POPULATED_SAMPLES }, () => bea
  * read failed (`list-detail.browser.spec.ts` §"#2194"). `undefined` refuses
  * nothing.
  */
-function detailPort(populated: boolean, failedRead?: StreamChannel): ReturnType<typeof stubDetail> {
-  const port = readyDetailPort(populated);
+function detailPort(
+  populated: boolean,
+  failedRead?: StreamChannel,
+  rideWorkout = false,
+): ReturnType<typeof stubDetail> {
+  const port = rideWorkout
+    ? withRideWorkout(readyDetailPort(populated))
+    : readyDetailPort(populated);
   if (failedRead === undefined) return port;
   return {
     ...port,
@@ -567,6 +574,33 @@ function detailPort(populated: boolean, failedRead?: StreamChannel): ReturnType<
         asked === failedRead
           ? Promise.reject(new Error('The stored channel is corrupt.'))
           : port.store.getStreamChannel(owner, id, asked),
+    },
+  };
+}
+
+/**
+ * #3670: the ride's page with the synthetic seven-block workout and the
+ * threshold it was ridden against, so the browser gate lays out its blocks
+ * chart. Only on request: every other walk keeps `ride-0` as it was.
+ */
+function withRideWorkout(port: ReturnType<typeof stubDetail>): ReturnType<typeof stubDetail> {
+  return {
+    ...port,
+    store: {
+      ...port.store,
+      getActivity: async (owner, id) => {
+        const found = await port.store.getActivity(owner, id);
+        return found === undefined
+          ? undefined
+          : {
+              ...found,
+              rideFacts: {
+                ...found.rideFacts,
+                workoutBlocks: SEVEN_BLOCKS,
+                workoutThreshold: FIXTURE_WORKOUT_THRESHOLD,
+              },
+            };
+      },
     },
   };
 }
@@ -621,7 +655,7 @@ function readyDetailPort(populated: boolean): ReturnType<typeof stubDetail> {
       summary: SIDE_REPORT_OBSERVED,
       observations: [
         SIDE_OBSERVATION_SENTENCES.torso.decreased,
-        SIDE_OBSERVATION_SENTENCES.knee.increased,
+        SIDE_OBSERVATION_SENTENCES.head.increased,
       ],
       pose: null,
     },
@@ -950,23 +984,42 @@ export type PopulatedShellExtras = Pick<
     >
   >;
 
+/**
+ * #3689: a threshold set by a 20-minute test ten weeks before the fixture's
+ * clock, so Analysis says when and that a fresh test keeps targets right — its
+ * longest line, for the browser gate to lay out.
+ */
+export const STALE_SET_BY: ThresholdPowerSetBy = {
+  how: 'twenty-minute-test',
+  at: unixSeconds(NOW - 70 * 86_400),
+};
+
 /** The real `AppShell` over the empty or the populated fixture. */
 export function PopulatedShell({
   populated,
   capabilities = NO_BLUETOOTH,
   failedRead,
+  rideWorkout = false,
   thresholdPower,
+  thresholdPowerSetBy,
   ...extras
 }: {
   readonly populated: boolean;
   /** #2261: a channel of the ride whose every read fails. @see detailPort */
   readonly failedRead?: StreamChannel | undefined;
+  /** #3670: the ride carries a workout's blocks and threshold. @see withRideWorkout */
+  readonly rideWorkout?: boolean | undefined;
   /**
    * #3665: the rider's own threshold power, read through the analysis port.
    * Neither walk sets one, so Workouts' threshold card says "Find your
    * threshold" (#3838) in both; a caller sets it for "Test my threshold".
    */
   readonly thresholdPower?: Watts | undefined;
+  /**
+   * #3689: how and when that threshold was set, so Analysis lays out the line
+   * under it. The analysis port's clock is the fixture's `NOW`.
+   */
+  readonly thresholdPowerSetBy?: ThresholdPowerSetBy | undefined;
 } & PopulatedShellExtras): JSX.Element {
   // Before anything below renders, so a route builder mounted in this same
   // render reads it; once, so a re-render never rewrites a rider's edits.
@@ -1010,40 +1063,50 @@ export function PopulatedShell({
       // account that owns nothing.
       operate={scriptedOperate({ standing: populated ? 'owner' : 'not-owner', pageSize: 2 }).port}
       library={stubLibrary(ATHLETE, rides)}
-      detail={detailPort(populated, failedRead)}
+      detail={detailPort(populated, failedRead, rideWorkout)}
       instanceAnalysis={instanceAnalysisPort(populated)}
-      analysis={stubAnalysis(
-        ATHLETE,
-        rides.map((activity) =>
-          activity.id === RIDE_ID
-            ? {
-                // #2069: the populated ride's own streams, so its page and
-                // Analysis both draw its time in zone (the reflow and look
-                // walks lay it out). At 21 s a sample they cover the whole of
-                // its 10:23:45 moving time, which Home's walk holds on one
-                // line: a ride whose sensors went quiet is
-                // `AnalysisView.test.tsx`'s case, not the walk's.
-                activity: {
-                  ...activity,
-                  effortWeightedPower: watts(210),
-                  loadCoveredTime: seconds(3600),
+      analysis={{
+        // #3689: the clock a threshold's "set on" is measured against.
+        now: () => unixSeconds(NOW),
+        ...stubAnalysis(
+          ATHLETE,
+          rides.map((activity) =>
+            activity.id === RIDE_ID
+              ? {
+                  // #2069: the populated ride's own streams, so its page and
+                  // Analysis both draw its time in zone (the reflow and look
+                  // walks lay it out). At 21 s a sample they cover the whole of
+                  // its 10:23:45 moving time, which Home's walk holds on one
+                  // line: a ride whose sensors went quiet is
+                  // `AnalysisView.test.tsx`'s case, not the walk's.
+                  activity: {
+                    ...activity,
+                    effortWeightedPower: watts(210),
+                    loadCoveredTime: seconds(3600),
+                  },
+                  power: POPULATED_POWER,
+                  heartRate: POPULATED_HEART_RATE,
+                  sampleInterval: 21,
+                }
+              : {
+                  activity: {
+                    ...activity,
+                    effortWeightedPower: watts(210),
+                    loadCoveredTime: seconds(3600),
+                  },
                 },
-                power: POPULATED_POWER,
-                heartRate: POPULATED_HEART_RATE,
-                sampleInterval: 21,
-              }
+          ),
+          thresholdPower === undefined
+            ? undefined
             : {
-                activity: {
-                  ...activity,
-                  effortWeightedPower: watts(210),
-                  loadCoveredTime: seconds(3600),
-                },
+                id: ATHLETE,
+                displayName: 'You',
+                createdAt: unixSeconds(NOW),
+                thresholdPower,
+                ...(thresholdPowerSetBy === undefined ? {} : { thresholdPowerSetBy }),
               },
         ),
-        thresholdPower === undefined
-          ? undefined
-          : { id: ATHLETE, displayName: 'You', createdAt: unixSeconds(NOW), thresholdPower },
-      )}
+      }}
       segments={stubSegments(
         ATHLETE,
         populated ? [{ activity: ride(0), track: segmentTrack }] : [],

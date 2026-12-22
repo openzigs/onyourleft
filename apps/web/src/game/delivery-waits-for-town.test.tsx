@@ -22,6 +22,12 @@
  * And the owner's ruling of 2026-11-09: while the round waits, the HUD says
  * {@link TOWN_LOADING_TEXT} in its notices and its one region says it once,
  * and the notice goes when the round begins, however it begins.
+ *
+ * ⚠️ #4362 (the owner's ruling of 2026-12-14): a realistic ride now waits for
+ * its world on a loading screen before anything starts, so the town is always
+ * here when the ride begins and the round never waits on a ride. The cases
+ * below hold #2392's promise in that shape: no round, score or sentence while
+ * the town loads, and a round from the start once it is here.
  */
 
 import { act } from 'react';
@@ -44,7 +50,6 @@ import { TOWN_LOADING_TEXT } from './hud/delivery-announce';
 import type { GameRenderer, SceneFrame } from './port';
 import {
   FRAME_MS_REDUCE_ABOVE,
-  REALISTIC_ARRIVAL_LIMIT_MS,
   REALISTIC_LADDER,
   REALISTIC_SETTLING_SAMPLES,
   SUSTAINED_SAMPLES,
@@ -57,6 +62,7 @@ import { GameSimulation } from './simulation';
 import { corridorOrigin } from './terrain';
 import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
 import { writeRealisticWorldChoice } from './world-preference';
+import { REALISTIC_LOADING_TEXT } from './realistic-start';
 
 /** Every sentence the real announcer said, in order. */
 const said = vi.hoisted((): string[] => []);
@@ -242,18 +248,13 @@ function loadingSaid(): number {
   return said.filter((text) => text === TOWN_LOADING_TEXT).length;
 }
 
-/**
- * How many frames of this file's ride carry the rider past the close of the
- * first house's window on the round a press would have begun: the ride's own
- * simulation, built as `GameView` builds one, and the round's own pick.
- */
-const FRAMES_PAST_FIRST_HOUSE = framesPastHouse('first');
-
 /** #2513: a frame a whole second long, so riding past a round's last house costs few frames. */
 const LONG_FRAME_MS = 1000;
 
 /**
- * #2513: the same count past the LAST house of a round begun at the press,
+ * #2513: how many frames of this file's ride carry the rider past the close of
+ * the LAST house's window on a round begun at the start — the ride's own
+ * simulation, built as `GameView` builds one, and the round's own pick —
  * where the round is over and nothing on the ride needs the realistic world.
  */
 const FRAMES_PAST_LAST_HOUSE = framesPastHouse('last', LONG_FRAME_MS);
@@ -307,6 +308,21 @@ const TABLET: GameTrainerPort = {
   watchRide: () => () => undefined,
 };
 
+/**
+ * #4362: a realistic ride's held frames, at the press's instant, until the
+ * ride has started — so the frames a case pumps after it are the ride's own.
+ */
+async function started(): Promise<void> {
+  for (
+    let held = 0;
+    held < 10 && (mounted?.container.textContent ?? '').includes(REALISTIC_LOADING_TEXT);
+    held += 1
+  ) {
+    await pump(0);
+    await settle();
+  }
+}
+
 /** Mount the game with a round on and the realistic world chosen, and press Ride. */
 async function pressRide(
   renderer: GameRenderer,
@@ -328,46 +344,40 @@ async function pressRide(
 }
 
 describe('a Delivery round waits for the realistic town before counting a house — #2392', () => {
-  it('scores and misses nothing while the town loads, then counts from where the rider is', async () => {
+  // ⚠️ #4362 moved the wait in front of the ride: a realistic ride waits for
+  // its town on the loading screen, before it is built, so no round can begin
+  // — and no house be scored or missed — in a stylised world drawn while the
+  // town arrives. What #2392 asked is still asked here, of the new shape.
+
+  it('scores and misses nothing while the town loads — there is no ride — then counts from the start', async () => {
     const drawn: SceneFrame[] = [];
     const arriving = arrivingRenderer(drawn);
     await pressRide(arriving.renderer);
-    for (let index = 0; index < FRAMES_PAST_FIRST_HOUSE; index += 1) await pump();
-    await settle();
-    // Non-vacuity: the load was asked for and the stylised world was drawn meanwhile.
+    // Non-vacuity: the load was asked for.
     expect(arriving.asked()).toBe(true);
-    expect(drawn.length).toBeGreaterThan(10);
-    // No round while it loads: none begun, none on the HUD, none drawn, none said.
+    // No round while it loads: none begun, no HUD, nothing drawn, nothing said.
+    expect(pending).toEqual([]);
     expect(begunAt).toEqual([]);
     expect(field('Houses')).toBeUndefined();
-    expect(mounted?.container.querySelector('[aria-label="Throw a parcel"]')).toBeNull();
-    expect(drawn.every((frame) => frame.delivery === undefined)).toBe(true);
-    expect(said.filter((text) => /^(Delivered|Missed|Crashed|Round over)/.test(text))).toEqual([]);
-    // The owner's ruling of 2026-11-09: the wait is said in words, on the HUD
-    // and once, politely, through the one region.
-    expect(notices()).toContain(TOWN_LOADING_TEXT);
-    expect(loadingSaid()).toBe(1);
-    expect(region()?.getAttribute('role')).toBe('status');
-    const loadedFrom = drawn.length;
+    expect(drawn).toEqual([]);
+    expect(mounted?.container.textContent).toContain(REALISTIC_LOADING_TEXT);
 
     await arriving.settleLoad({ loaded: true });
+    await started();
     for (let index = 0; index < 3; index += 1) await pump();
     await settle();
-    // Begun once, past where a round begun at the press would already have missed a house.
-    expect(begunAt).toHaveLength(1);
-    expect(begunAt[0]).toBeGreaterThan(0);
+    // Begun once, where the ride starts, in the town.
+    expect(begunAt).toEqual([0]);
     expect(field('Houses')).toEqual({
       value: String(WEEK.houses),
-      detail: '0 delivered, 0 missed',
+      detail: '0\u00a0delivered, 0\u00a0missed',
     });
     expect(mounted?.container.querySelector('[aria-label="Throw a parcel"]')).not.toBeNull();
-    const after = drawn.slice(loadedFrom);
-    expect(after.length).toBeGreaterThan(0);
-    expect(after.every((frame) => (frame.delivery?.markers.length ?? 0) > 0)).toBe(true);
-    expect(said.filter((text) => text.startsWith('Missed'))).toEqual([]);
-    // The town is here, so the notice is gone, and it was never said again.
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((frame) => (frame.delivery?.markers.length ?? 0) > 0)).toBe(true);
+    // The town was never loading on a ride, so it was never said to be.
     expect(notices()).not.toContain(TOWN_LOADING_TEXT);
-    expect(loadingSaid()).toBe(1);
+    expect(loadingSaid()).toBe(0);
 
     // A ride ended now has passed no house of its round, so the week is as it was.
     await clickThrough(buttonStarting('End ride'));
@@ -379,47 +389,26 @@ describe('a Delivery round waits for the realistic town before counting a house 
     ['fails', { loaded: false, offline: true, detail: 'offline' }],
     ['rejects', new Error('the set could not be read')],
   ] as const)(
-    'begins the round in the stylised world the ride falls back to when the load %s',
+    'begins the round at the press in the stylised world the ride falls back to when the load %s',
     async (_how, outcome) => {
       const drawn: SceneFrame[] = [];
       const arriving = arrivingRenderer(drawn);
       await pressRide(arriving.renderer);
-      for (let index = 0; index < 10; index += 1) await pump();
       expect(begunAt).toEqual([]);
-      expect(field('Houses')).toBeUndefined();
-      expect(notices()).toContain(TOWN_LOADING_TEXT);
-
       await arriving.settleLoad(outcome);
-      // D-7's fallback is said, the wait is over, and the round is ridden in that world.
-      expect(notices()).not.toContain(TOWN_LOADING_TEXT);
+      // D-7's fallback is said, and the round is ridden in that world from the start.
       expect(notices().length).toBeGreaterThan(0);
+      expect(notices()).not.toContain(TOWN_LOADING_TEXT);
       for (let index = 0; index < 3; index += 1) await pump();
       await settle();
-      expect(begunAt).toHaveLength(1);
-      expect(begunAt[0]).toBeGreaterThan(0);
+      expect(begunAt).toEqual([0]);
       expect(field('Houses')).toEqual({
         value: String(WEEK.houses),
-        detail: '0 delivered, 0 missed',
+        detail: '0\u00a0delivered, 0\u00a0missed',
       });
       expect(drawn.at(-1)?.delivery?.markers.length).toBeGreaterThan(0);
     },
   );
-
-  it('holds the round no longer than the arrival window when the load never settles', async () => {
-    const arriving = arrivingRenderer([]);
-    await pressRide(arriving.renderer);
-    for (let index = 0; index < 5; index += 1) await pump();
-    // One frame short of the window: still waiting.
-    await pump(REALISTIC_ARRIVAL_LIMIT_MS - 6 * FRAME_MS);
-    await settle();
-    expect(begunAt).toEqual([]);
-    expect(notices()).toContain(TOWN_LOADING_TEXT);
-    await pump(2 * FRAME_MS);
-    await settle();
-    expect(begunAt).toHaveLength(1);
-    expect(notices()).not.toContain(TOWN_LOADING_TEXT);
-    expect(loadingSaid()).toBe(1);
-  });
 
   it('begins the round when the renderer module itself fails to load', async () => {
     const arriving = arrivingRenderer([]);
@@ -431,60 +420,23 @@ describe('a Delivery round waits for the realistic town before counting a house 
     expect(notices()).not.toContain(TOWN_LOADING_TEXT);
   });
 
-  it('never says the town is loading once it has arrived, if the region had not said it yet', async () => {
-    const arriving = arrivingRenderer([]);
-    await pressRide(arriving.renderer);
-    expect(arriving.asked()).toBe(true);
-    expect(loadingSaid()).toBe(0);
-    // The town arrives before the ride's first frame, so before the region spoke.
-    await arriving.settleLoad({ loaded: true });
-    for (let index = 0; index < 5; index += 1) await pump();
-    await settle();
-    expect(begunAt).toHaveLength(1);
-    expect(notices()).not.toContain(TOWN_LOADING_TEXT);
-    expect(said).not.toContain(TOWN_LOADING_TEXT);
-  });
-
-  it('never says the town is loading once it has arrived, when the sentence was waiting inside the announcer', async () => {
-    // The tablet's ordering on Busy Round: the throw controls at 1.80 s, the
-    // region taking the town's sentence at 3.31 s.
+  it('never says the town is loading on the owner’s tablet, whose first sentence is the screen’s', async () => {
+    // The tablet's ride (2026-11-09): no trainer, and a ride that may stop if
+    // the screen goes off. Until #4362 the town's sentence waited behind the
+    // screen's and was said after the round had begun.
     const arriving = arrivingRenderer([]);
     await pressRide(arriving.renderer, undefined, TABLET);
-    for (let index = 0; index < 4; index += 1) await pump();
-    // Non-vacuity: the region has said the screen sentence, and the town's,
-    // still owed and offered on every frame, has been handed to the announcer
-    // and waits there for the window.
-    expect(said).toEqual(['Keep the screen on: your ride may stop without it.']);
-    expect(notices()).toContain(TOWN_LOADING_TEXT);
-
     await arriving.settleLoad({ loaded: true });
-    expect(begunAt).toHaveLength(1);
-    // Past the window, and on: the region never takes it.
+    await started();
     for (let index = 0; index < 30; index += 1) {
       await pump();
       expect(region()?.textContent).not.toBe(TOWN_LOADING_TEXT);
     }
     await settle();
+    expect(said[0]).toBe('Keep the screen on: your ride may stop without it.');
+    expect(begunAt).toEqual([0]);
     expect(field('Houses')?.value).toBe(String(WEEK.houses));
     expect(said).not.toContain(TOWN_LOADING_TEXT);
-  });
-
-  it('lets the region go of the town’s sentence when the town arrives inside its announce window', async () => {
-    // The tablet's ordering on Morning Round: said, and the round begun within one poll.
-    const arriving = arrivingRenderer([]);
-    await pressRide(arriving.renderer);
-    await pump();
-    expect(region()?.textContent).toBe(TOWN_LOADING_TEXT);
-
-    await arriving.settleLoad({ loaded: true });
-    expect(begunAt).toHaveLength(1);
-    expect(region()?.textContent).not.toBe(TOWN_LOADING_TEXT);
-    for (let index = 0; index < 30; index += 1) {
-      await pump();
-      expect(region()?.textContent).not.toBe(TOWN_LOADING_TEXT);
-    }
-    expect(loadingSaid()).toBe(1);
-    expect(field('Houses')?.value).toBe(String(WEEK.houses));
   });
 
   it('begins the round at the press on a ride in the standard world, which loads nothing', async () => {
@@ -526,6 +478,7 @@ describe('a Delivery round holds the realistic world while it runs — #2513', (
     const arriving = arrivingRenderer(drawn, told);
     await pressRide(arriving.renderer);
     await arriving.settleLoad({ loaded: true });
+    await started();
     for (let index = 0; index < SLOW_FRAMES; index += 1) await pump(SLOW_MS);
     await settle();
     // Non-vacuity: the round is running, and the ladder did step down.
@@ -543,6 +496,7 @@ describe('a Delivery round holds the realistic world while it runs — #2513', (
     const arriving = arrivingRenderer([], told);
     await pressRide(arriving.renderer);
     await arriving.settleLoad({ loaded: true });
+    await started();
     // Every frame here is slow (a second, over the ladder's limit), so the
     // ladder sits at realism's floor, held there by the round, until the last
     // house is passed and missed; then it leaves on the next slow frame.
@@ -574,6 +528,7 @@ describe('a Delivery round holds the realistic world while it runs — #2513', (
     const arriving = arrivingRenderer([], told);
     await pressRide(arriving.renderer, undefined, undefined, false);
     await arriving.settleLoad({ loaded: true });
+    await started();
     for (let index = 0; index < SLOW_FRAMES; index += 1) await pump(SLOW_MS);
     await settle();
     expect(begunAt).toEqual([]);

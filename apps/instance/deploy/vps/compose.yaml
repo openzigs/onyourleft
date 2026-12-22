@@ -196,6 +196,13 @@ services:
       # the provider is picked.
       OYL_INSTANCE_HOSTED: ${OYL_INSTANCE_HOSTED:-}
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-off}
+      # #4318 (ADR 0105 D-3.3): 2 GB of storage per rider, the owner's answer
+      # of 2026-11-29, fixed here because changing it is an owner ruling. An
+      # upload that would pass it is refused and nothing the rider holds is
+      # touched (D-3.4). The rides a month and rooms a day are built
+      # (OYL_INSTANCE_RIDES_PER_MONTH, OYL_INSTANCE_ROOMS_PER_DAY) and NOT set
+      # here, so neither limits anybody: their figures wait on ADR 0105 Q5.
+      OYL_INSTANCE_STORAGE_PER_RIDER_MB: '2000'
     volumes:
       - data:/data
       # The instance's secrets, on THIS service only: not `backup` (so no

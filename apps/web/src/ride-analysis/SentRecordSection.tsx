@@ -61,7 +61,9 @@ export const SENT_RECORD_LEAD =
 export const SENT_PART_LABEL: Readonly<Record<SentPart['from'], string>> = {
   instructions: 'The app’s instructions to the model',
   ride: 'Your ride, and what the model was asked',
-  model: 'The model’s own words, sent back to it',
+  // Heads a marker, not words (#4193): the instance keeps none of the
+  // model's replies. Draft wording, the owner's to approve.
+  model: 'The model’s earlier reply',
   tool: 'What a tool answered',
 };
 

@@ -32,6 +32,7 @@
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
  * | `RideSnapshot.keepAliveFailed`, when it appears (#647) | `screen-off-risk` | `controller.ts` §`RIDE_MAY_STOP_SPOKEN` |
+ * | a workout taking the trainer: loaded, not finished, and in control (#3837, `workoutInControl`) | `workout-control` | `workout/workout-control-text.ts` §`WORKOUT_CONTROL_SPOKEN`, the words the Ride screen's notice shows |
  * | `TrainerSnapshot.ergHeld`, per press, announcements ON only (#655) | `erg-held` | "Held: …", `TrainerPanel` §`heldSentence` |
  * | `RideWorkoutSnapshot.hold`, when its sentence changes, announcements ON only, at most once a minute (#1240) | `hold-changed` | "Heart-rate hold: …", `workout/hold-text.ts` |
  * | `RideWorkoutSnapshot.replan.waiting`, once for each accepted re-plan, announcements ON only, never above threshold power (#1244) | `plan-changed` | "Plan change: …", `workout/replan-text.ts` |
@@ -113,6 +114,7 @@ import {
 
 import { planChangeAnnouncement, planDiscardedAnnouncement } from '../workout/replan-text';
 import { carryOnSentence } from '../workout/carry-on-text';
+import { WORKOUT_CONTROL_SPOKEN, workoutInControl } from '../workout/workout-control-text';
 
 import { RIDE_MAY_STOP_SPOKEN, type RideWorkoutSnapshot, type TrainerSnapshot } from './controller';
 import { upcomingBlock } from './lookahead';
@@ -225,6 +227,20 @@ interface Seen {
   readonly sideCamera: SideControlState | undefined;
   readonly keepAliveFailed: boolean;
   /**
+   * #3837: a workout is loaded, not finished and has the trainer, so the
+   * Ride screen's safety notice stands (`workoutInControl`). Said once, as it
+   * becomes true; a screen that mounts with a workout already running does
+   * not say it again (#394's rule). Control lost and got back stands the
+   * notice up again, and it is said again: the notice is back on the screen.
+   * ⚠️ Except after #2669's carry-on: a held workout's `resumed` arrives in
+   * the same render as the notice, and its rank-1 "Trainer reconnected,
+   * workout resumed." takes the window; the notice's sentence is dropped, not
+   * held, so nothing more is said after a reconnect. The resumed sentence
+   * stands in for it. Gone again while it waits for the window, it is
+   * withdrawn (the review of `25bc075c1`).
+   */
+  readonly controlNotice: boolean;
+  /**
    * #655: which *Set* the rescue last held, by its press number — a second
    * press of the same target is a new number — and what answers it.
    */
@@ -251,6 +267,7 @@ function seenIn(
     testOver: workout?.test?.over,
     sideCamera,
     keepAliveFailed,
+    controlNotice: workoutInControl(trainer, workout),
     heldPress: trainer.ergHeld?.press,
     heldText:
       trainer.ergHeld === undefined
@@ -332,6 +349,11 @@ function changes(before: Seen, now: Seen): AnnouncementEvent[] {
   // the screen for that — and not again until it has cleared and come back.
   if (now.keepAliveFailed && !before.keepAliveFailed) {
     events.push(SCREEN_OFF_RISK);
+  }
+  // #3837: a workout has the trainer — once, as it takes it, never on every
+  // render; again only when the notice comes back after control was lost.
+  if (now.controlNotice && !before.controlNotice) {
+    events.push({ kind: 'workout-control', text: WORKOUT_CONTROL_SPOKEN });
   }
   return events;
 }
@@ -495,6 +517,9 @@ export function RideAnnouncer({
   const testStage = workout?.test?.stage;
   const effortEndsAt = workout?.test?.effort?.endsAt;
   const coolDownStartsAt = workout?.test?.coolDownStartsAt;
+  // #3686: what the trainer does through a free ride, said at each change of mode.
+  const flatRoad = trainer.canSimulate;
+  const ergOff = workout?.ergSwitch === 'off';
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
@@ -515,6 +540,7 @@ export function RideAnnouncer({
     manualEased,
     nowRiding,
     testOver,
+    controlNotice,
     heldPress,
     heldText,
   } = seenIn(trainer, workout, sideCamera, keepAliveFailed);
@@ -532,6 +558,7 @@ export function RideAnnouncer({
       testOver,
       sideCamera,
       keepAliveFailed,
+      controlNotice,
       heldPress,
       heldText,
     });
@@ -567,6 +594,15 @@ export function RideAnnouncer({
     ) {
       announcer.current = withdrawPending(announcer.current, isEasedAnnouncement);
     }
+    // #3837, the review of `25bc075c1`: the notice gone while its sentence
+    // waited for the window (control lost again, the workout ended or left)
+    // — it is no longer on the screen, so it is not said.
+    if (seen.current.controlNotice && !controlNotice) {
+      announcer.current = withdrawPending(
+        announcer.current,
+        (event) => event.kind === 'workout-control',
+      );
+    }
     // #647: the service came up while its sentence waited — it is no longer
     // true, so it is not said.
     if (seen.current.keepAliveFailed && !keepAliveFailed) {
@@ -588,6 +624,7 @@ export function RideAnnouncer({
       testOver,
       sideCamera,
       keepAliveFailed,
+      controlNotice,
       heldPress,
       heldText,
     };
@@ -677,6 +714,7 @@ export function RideAnnouncer({
               effort: effortEndsAt === undefined ? undefined : { endsAt: effortEndsAt },
               coolDownStartsAt,
             },
+        { flatRoad, ergOff },
       );
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
@@ -696,6 +734,7 @@ export function RideAnnouncer({
     testOver,
     sideCamera,
     keepAliveFailed,
+    controlNotice,
     heldPress,
     heldText,
     preference,
@@ -706,6 +745,8 @@ export function RideAnnouncer({
     testStage,
     effortEndsAt,
     coolDownStartsAt,
+    flatRoad,
+    ergOff,
     status,
     holdText,
     waitingPlan,

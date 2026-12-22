@@ -49,6 +49,9 @@
  * Under the master switch, **the tone** sounds only where the rider also
  * turned `tone` on (off by default: a continuous sound is the one that tires),
  * and **the interval sound** only where `blockNotes` is on (on by default).
+ * #3664's **countdown note** — one short note at 3, 2 and 1 s before a block
+ * changes, played by `ride/WorkoutPanel.tsx` — only where `countdown` is on
+ * (on by default), whatever `blockNotes` says, and the reverse.
  * Both are decided here, so no caller can forget one. The distance sound and
  * the group ride's cue sounds follow the master switch alone, as before.
  *
@@ -77,7 +80,8 @@
  *   past its limit comes back as a quiet mark, which is no cue, so it has
  *   neither sentence nor sound; and with no power reading no cue is selected.
  *   A line of the first-ride walkthrough (#3425) is offered the announcer as
- *   a cue is, and has no sound ({@link groupRideLineSound}). In *Quiet*
+ *   a cue is, and since #3486 plays the sound of the cue that names the
+ *   change it explains ({@link GROUP_RIDE_WALKTHROUGH_SOUND}). In *Quiet*
  *   (#3422) there is no cue line, and every cue still offered plays its sound.
  *
  * A rider with the sound off loses nothing.
@@ -95,7 +99,7 @@ import type { CueKind } from '@onyourleft/domain';
 
 import type { CueName, CueOutput, GroupRideCueName } from './audio-port';
 import type { CuePreference } from './cue-preference';
-import type { GroupRideLineShown } from './hud/group-ride-hud';
+import type { GroupRideLineShown, WalkthroughLine } from './hud/group-ride-hud';
 
 /** The tone's pitch on target: A4. */
 export const TONE_CENTRE_HZ = 440;
@@ -150,13 +154,38 @@ export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> =
 };
 
 /**
- * The sound for what the cue line has just put up (#3306, #3425): a cue's
- * kind's, and **none for a line of the first-ride walkthrough**, which is no
- * cue kind (ADR 0101 D-5.2 gives sounds to kinds) and is read at the rider's
- * own pace, with no event to hear.
+ * The sound each line of the first-ride walkthrough plays — #3486, the third
+ * of #3425's deferred items. **Each step plays the sound of the cue that
+ * names the same change once the walkthrough is over**, so the rider hears,
+ * a step before it happens, the sound the ordinary ride will use for it:
+ * *your turn is coming* is `next-up`'s, *on the front* is `your-pull`'s, and
+ * so on. *Hold the wheel* is `hold-place`'s (hold where you are); *you did
+ * it*, back on a wheel, is `back-in-line`'s; and the sentence that ends it
+ * when the rider sits in is the coaching fade's, the one sound that says the
+ * coaching changed and asks nothing. No new note sequence: ADR 0101 D-5.2
+ * gives sounds to cue kinds, and the walkthrough teaches those.
+ * ⚠️ The pairing is a draft for the owner's ear.
  */
-export function groupRideLineSound(line: GroupRideLineShown): GroupRideCueName | undefined {
-  return 'kind' in line ? GROUP_RIDE_CUE_SOUND[line.kind] : undefined;
+export const GROUP_RIDE_WALKTHROUGH_SOUND: Readonly<Record<WalkthroughLine, GroupRideCueName>> = {
+  'hold-wheel': 'group-hold-place',
+  'turn-coming': 'group-next-up',
+  'on-front': 'group-your-pull',
+  'pull-off': 'group-pull-off',
+  ease: 'group-ease',
+  'last-wheel': 'group-last-wheel',
+  done: 'group-back-in-line',
+  'sat-in': 'group-coaching-fades',
+};
+
+/**
+ * The sound for what the cue line has just put up (#3306, #3425): a cue's
+ * kind's, or, for a line of the first-ride walkthrough, its step's (#3486,
+ * {@link GROUP_RIDE_WALKTHROUGH_SOUND}).
+ */
+export function groupRideLineSound(line: GroupRideLineShown): GroupRideCueName {
+  return 'kind' in line
+    ? GROUP_RIDE_CUE_SOUND[line.kind]
+    : GROUP_RIDE_WALKTHROUGH_SOUND[line.walkthrough];
 }
 
 /**
@@ -266,8 +295,10 @@ export class RideCues {
   /** One short sound — only alongside its sentence. @see the module note */
   cue(name: CueName): void {
     if (!this.#audible()) return;
-    // #3663: the block-change notes have their own switch; no other cue does.
+    // #3663: the block-change notes have their own switch, and #3664's
+    // countdown note its own; no other cue does. Neither silences the other.
     if (name === 'interval' && !this.#preference.blockNotes) return;
+    if (name === 'countdown' && !this.#preference.countdown) return;
     this.#output.playCue(name, RIDE_CUE_LEVEL);
   }
 

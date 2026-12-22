@@ -248,6 +248,12 @@ export interface MapProbe {
   readonly samples: readonly string[];
   /** The distinct colours in the box at the frame's centre, where the line is. */
   readonly centreColours: readonly string[];
+  /**
+   * Pixels of the whole drawing buffer in the line's colour (#3183). The
+   * planner's chevrons are drawn in it, so a map with them reads more than
+   * the same map without; `undefined` when there was no canvas to read.
+   */
+  readonly trackInkPixels: number | undefined;
   /** `addProtocol` calls so far, read from the shipping registry. */
   readonly registrations: number;
 }
@@ -467,6 +473,28 @@ function preserveTheDrawingBuffer(): void {
 interface CurrentStyle {
   readonly theme: Theme;
   readonly options: MapViewOptions;
+}
+
+/** How many pixels of the drawing buffer are in `colour`, within {@link INK_TOLERANCE}. */
+function trackInk(container: HTMLDivElement, colour: string): number | undefined {
+  const canvas = container.querySelector('canvas');
+  const gl = canvas?.getContext('webgl2') ?? canvas?.getContext('webgl') ?? null;
+  const ink = parseHex(colour);
+  if (canvas === null || gl === null || canvas.width === 0 || ink === undefined) return undefined;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  let count = 0;
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (
+      Math.abs((pixels[offset] ?? 0) - ink[0]) <= INK_TOLERANCE &&
+      Math.abs((pixels[offset + 1] ?? 0) - ink[1]) <= INK_TOLERANCE &&
+      Math.abs((pixels[offset + 2] ?? 0) - ink[2]) <= INK_TOLERANCE
+    ) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 /** What one read of the drawing buffer found. */
@@ -899,6 +927,7 @@ function run(): void {
       trackColour: options.trackColour,
       samples: read?.samples ?? [],
       centreColours: read?.centreColours ?? [],
+      trackInkPixels: trackInk(container, options.trackColour),
       registrations: mapLibrePort.protocol.registrations,
     };
   };

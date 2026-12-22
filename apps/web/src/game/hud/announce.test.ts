@@ -316,9 +316,11 @@ describe('priority is an ORDER, not a politeness', () => {
   });
 
   it('puts the safety events first, in the order #395 decided', () => {
-    expect(PRIORITY.slice(0, 4)).toEqual([
+    expect(PRIORITY.slice(0, 5)).toEqual([
       'trainer-lost',
       'workout-fault',
+      // #3837: a workout has the trainer — the Ride screen's safety notice.
+      'workout-control',
       'interval-now',
       'interval-ahead',
     ]);
@@ -329,7 +331,7 @@ describe('priority is an ORDER, not a politeness', () => {
     // #1812: and none of a Delivery round's four, by the owner's ruling of
     // 2026-10-28 (`delivery-announce.test.ts`). That ruling is not about `lap-ended`.
     expect(ALWAYS_SPOKEN).toEqual([
-      ...PRIORITY.slice(0, 3),
+      ...PRIORITY.slice(0, 4),
       'side-camera-lost',
       'room-lost',
       'room-race',
@@ -446,6 +448,43 @@ describe('an open-world ride’s next junction — #2898', () => {
     expect(run([{ now: 0, events: [junction] }], { ...ON, enabled: false }).said).toEqual([
       'Junction ahead.',
     ]);
+  });
+});
+
+describe('a level’s hazard and "Control lost" with announcements off — #2395', () => {
+  const OFF: AnnouncementPreference = { ...ON, enabled: false };
+  const hazard = {
+    kind: 'delivery-obstacle-ahead',
+    text: 'A bin ahead, in the left lane.',
+  } as const;
+  const lost = { kind: 'trainer-lost', text: 'Control lost' } as const;
+
+  it('takes the slot from a hazard sentence still waiting for it', () => {
+    // A sentence said at 0 holds the window; the hazard waits, then "Control lost" comes.
+    const { said } = run(
+      [
+        { now: 0, events: [{ kind: 'interval-now', text: 'Interval now.' }] },
+        { now: 1, events: [hazard] },
+        { now: 2, events: [lost] },
+        { now: 3 },
+        { now: 6 },
+      ],
+      OFF,
+    );
+    expect(said).toEqual(['Interval now.', undefined, undefined, 'Control lost', undefined]);
+  });
+
+  it('says "Control lost" up to the window late behind a hazard sentence already said, as the rank 5g note states', () => {
+    const { said } = run(
+      [
+        { now: 0, events: [hazard] },
+        { now: 0.5, events: [lost] },
+        { now: 2.9 },
+        { now: ANNOUNCE_WINDOW_SECONDS },
+      ],
+      OFF,
+    );
+    expect(said).toEqual(['A bin ahead, in the left lane.', undefined, undefined, 'Control lost']);
   });
 });
 

@@ -39,7 +39,12 @@
  *    ⚠️ Since #2728 also any of them over the open water the scene
  *    DRAWS (`waterways.ts` §`onOpenWater`), which a mapped lake's
  *    shores can lay over mapped land: tested once rule 4 has found the road
- *    each point is beside.
+ *    each point is beside. ⚠️ Since #3595 **water anywhere under it**, not
+ *    only at those points: any mapped water cell the drawn ring meets
+ *    (`land-class.ts` §`ringMeetsWater`), and the drawn water read along the
+ *    whole drawn outline
+ *    ({@link outlineOnOpenWater}). A footprint with a corner on each bank of
+ *    a narrow river, and none in it, was built across the river.
  * 3. **The road** (D-5.4): any edge within `landform.ts`
  *    §`ROAD_CLEARANCE_METRES` of ANY stretch of the drawn road, and it is
  *    dropped — `on-road`. The `settlements.ts` §`footprintClearance` measure,
@@ -476,6 +481,7 @@ import {
   insidePark,
   kindAt,
   parkProperNear,
+  ringMeetsWater,
   type LandClass,
   type LandClassMask,
 } from './land-class';
@@ -485,7 +491,13 @@ import {
   ridesARoadTwice,
   terrainHeightAt,
 } from './landform';
-import { inWater, onOpenWater, waterways } from './waterways';
+import {
+  inWater,
+  onOpenWater,
+  OPEN_WATER_STEP_METRES,
+  openWaterNear,
+  waterways,
+} from './waterways';
 import {
   CHURCH,
   CHURCH_FEATURES,
@@ -6845,6 +6857,28 @@ interface Measured {
   readonly draws: number;
 }
 
+/**
+ * Whether `wet` holds anywhere along `ring`'s outline, read every
+ * `waterways.ts` §`OPEN_WATER_STEP_METRES` along each edge — #3595. Water the
+ * scene draws that meets a footprint's inside meets its outline: a stream's
+ * surface runs out to `waterways.ts` §`STREAM_REACH_METRES` and a lake or a
+ * channel is longer than a footprint the map draws across one.
+ */
+function outlineOnOpenWater(ring: Ring, wet: (x: number, z: number) => boolean): boolean {
+  for (let at = 0, before = ring.length - 2; at + 1 < ring.length; before = at, at += 2) {
+    const ax = ring[before] as number;
+    const az = ring[before + 1] as number;
+    const dx = (ring[at] as number) - ax;
+    const dz = (ring[at + 1] as number) - az;
+    const steps = Math.ceil(Math.hypot(dx, dz) / OPEN_WATER_STEP_METRES);
+    // From the edge's start, its end being the next edge's start.
+    for (let step = 0; step < steps; step += 1) {
+      if (wet(ax + (dx * step) / steps, az + (dz * step) / steps)) return true;
+    }
+  }
+  return false;
+}
+
 /** One footprint, measured, or the verdict that dropped it: rules 1 to 6 and its height. */
 function measureFootprint(
   building: BuildingFeature,
@@ -6894,6 +6928,9 @@ function measureFootprint(
 
   // 6, ahead of its turn: the ring the rules below measure is the one drawn.
   const drawn = simplifyRing(outer, FOOTPRINT_SIMPLIFY_METRES, maxVertices);
+  // #3595: and mapped water anywhere under what is drawn. Its corners on each
+  // bank of a narrow river, and none in it, and it was built across the river.
+  if (ringMeetsWater(land, drawn)) return 'on-excluded-land';
   const radius = radiusAbout(drawn, centroid.x, centroid.z);
 
   // 3. The road: every stretch of it near enough to matter.
@@ -6967,9 +7004,15 @@ function measureFootprint(
   };
   if (ways.lakes.length + ways.crossings.length > 0) {
     if (wet(centroid.x, centroid.z)) return 'on-excluded-land';
+    // #3595: whether any water is near enough along the road to meet its outline.
+    let near = openWaterNear(ways, profile, beside.along, radius);
     for (let i = 0; i + 1 < outer.length; i += 2) {
       if (wet(outer[i] as number, outer[i + 1] as number)) return 'on-excluded-land';
+      near ||= openWaterNear(ways, profile, beside.along, radius);
     }
+    // #3595: and every point of the drawn outline, not only its corners: a
+    // mapped stream's channel is a metre or three across, and passed between them.
+    if (near && outlineOnOpenWater(drawn, wet)) return 'on-excluded-land';
   }
 
   // 5. The size, as mapped.

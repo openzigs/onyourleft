@@ -108,6 +108,8 @@ export interface ScriptedStack {
    * with {@link CHARACTERISTIC_NOT_FOUND_MESSAGE} — while `connect` has
    * already resolved, which is what the plugin's *"Already connected."* does on
    * the tablet. Absent, the table is there the moment `connect` resolves.
+   * #3740: `getServices` answers that empty table too, as `BluetoothLe.kt`'s
+   * does — it reads `gatt.services` and lists whatever is there.
    */
   readonly discoveryWaitsFor?: Promise<void>;
   /**
@@ -343,6 +345,10 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       }
       if (stack.servicesRejectWith !== undefined) {
         return reject(stack.servicesRejectWith);
+      }
+      // #3740: the table discovery has not filled yet. @see discoveryWaitsFor
+      if (!discovered) {
+        return [];
       }
       return stack.services ?? [];
     },

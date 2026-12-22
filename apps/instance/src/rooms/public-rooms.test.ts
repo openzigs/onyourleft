@@ -268,10 +268,22 @@ describe('the listing — #788, ADR 0028 D-7.1', () => {
         (name) => made[name],
       ),
     );
+    // #4591: each race's own draft strength, and full for one that named none.
+    w.clock.ms += 1000;
+    const weak = await madePublicRoom(w, (await adultIn(w)).token, 0, {
+      startsAt: base + 120 * 60,
+      draftStrengthPercent: 35,
+    });
+    const strengths = new Map(
+      (await listed(w, viewer.token)).map((each) => [each.roomId, each.draftStrengthPercent]),
+    );
+    expect(strengths.get(weak.roomId)).toBe(35);
+    expect(strengths.get(made.middle as string)).toBe(100);
     // What a listed room says — and no slot, flag or score besides.
     for (const room of rooms) {
       expect(Object.keys(room).sort()).toEqual([
         'climbMetres',
+        'draftStrengthPercent',
         'drafting',
         'kind',
         'lengthMetres',
@@ -347,6 +359,7 @@ describe('joining from the listing — #788', () => {
       kind: 'race',
       ridingPosition: 'hoods',
       drafting: true,
+      draftStrengthPercent: 100,
       loop: false,
       routeSha256: room.routeSha256,
       creator: false,

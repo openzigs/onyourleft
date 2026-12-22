@@ -38,11 +38,12 @@ describe('which Lucide icons a module imports — #673', () => {
       'utf8',
     );
     expect(importedIcons(source).icons).toEqual([
-      'Bike',
       'Ellipsis',
       // #2292: the Games tab.
       'Gamepad2',
       'House',
+      // lucide-react 1.90.0: `Bike` is an alias, so NavIcon imports `PersonCycling`.
+      'PersonCycling',
       'RotateCcwClock',
       'Route',
     ]);

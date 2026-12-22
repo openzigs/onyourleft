@@ -60,6 +60,7 @@ import { scriptedEmbedder } from '../history/history-testing.ts';
 import { createSegments, type Segments } from '../segments/segments.ts';
 import { createSync, type Sync } from '../sync/sync.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
+import { openUnsyncedSqlStore } from '../store/testing/index.ts';
 import type { SqlStore } from '../store/sql-store.ts';
 import type { InstanceProbes } from '../route-kit.ts';
 import { createRooms, type RoomLimits, type Rooms } from '../rooms/rooms.ts';
@@ -86,7 +87,7 @@ import {
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
-import type { RateLimit } from './rate-limit.ts';
+import { createRateLimiters, type RateLimit } from './rate-limit.ts';
 
 /** The origin every test instance states. */
 export const TEST_ORIGIN = 'https://ride.example';
@@ -215,9 +216,14 @@ export interface IdentityInstance {
    * context, anything else as it is, as a proxy's page would be — and hands
    * everything else to the real handler (#1192). For a client's test of an
    * answer only the instance could now give: since every moderator and sync
-   * route is sealed, nobody on the way can write one.
+   * route is sealed, nobody on the way can write one. With `sealed` (#4473),
+   * an answer of any status is sealed back, as the instance itself answers.
    */
-  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
+  answeringAs(
+    path: string,
+    answer: () => Response,
+    options?: { readonly sealed?: boolean },
+  ): (request: Request) => Promise<Response>;
   /** Challenge, sign, sign in: the session the device gets. */
   signIn(
     device: TestDevice,
@@ -322,6 +328,13 @@ export async function startIdentityInstance(
      * test of what migrating writes into the file, the ledger's stamps.
      */
     migrateHere?: boolean;
+    /**
+     * #4485: the world's store, and each {@link IdentityInstance.freshRead}'s,
+     * on connections whose commits are not synced to the disk
+     * (`openUnsyncedSqlStore`): for a case that sets up, or sends, hundreds of
+     * writes, each its own transaction.
+     */
+    unsynced?: boolean;
     /** What `/ready`, `/metrics` and a room's start answer (#780). */
     probes?: InstanceProbes;
     /**
@@ -364,7 +377,7 @@ export async function startIdentityInstance(
      * Analysis jobs (#1095), built over the world's own store and clock by
      * this function — a test hands the engine and whatever else it sets.
      */
-    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now'>;
+    analysis?: Omit<AnalysisJobsOptions, 'store' | 'now' | 'limiters'>;
     /**
      * The hosted allowance (#3513), built over the world's own store and clock
      * as `instance.ts` builds it, and handed to the jobs and the hosted
@@ -464,6 +477,7 @@ export async function startIdentityInstance(
   const notices: { address: string; subject: string; text: string }[] = [];
   const {
     migrateHere,
+    unsynced = false,
     emailRecovery,
     storeSeenBy,
     probes,
@@ -498,7 +512,8 @@ export async function startIdentityInstance(
     ...rest
   } = options;
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
-  const store = await openSqlStore(path);
+  const openStore = unsynced ? openUnsyncedSqlStore : openSqlStore;
+  const store = await openStore(path);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
@@ -575,6 +590,8 @@ export async function startIdentityInstance(
       history.schedule();
     },
     ghostRider: nameFor,
+    // #4318: the configuration's limits, as `instance.ts` hands them.
+    ...(config?.riderLimits === undefined ? {} : { limits: config.riderLimits }),
   });
   // #68: over the same store and clock, as `instance.ts` builds it.
   const segments = createSegments({ store, now: () => clock.ms });
@@ -599,6 +616,9 @@ export async function startIdentityInstance(
       return held?.ok === true && held.value.publicRooms.eligible;
     },
     ...(voice === undefined ? {} : { voice }),
+    ...(config?.riderLimits?.roomsPerDay === undefined
+      ? {}
+      : { roomsPerDay: config.riderLimits.roomsPerDay }),
   });
   /** The origin the keys state (#2613): Operate's rotation makes them over the log's transaction with it. */
   const keyOrigin: { value?: string } = {};
@@ -640,6 +660,8 @@ export async function startIdentityInstance(
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
+  // The analysis's and the routing's limiters, in one set as `instance.ts` makes them (#4469).
+  const riderLimiters = createRateLimiters(() => clock.ms);
   const allowance =
     allowanceOptions === undefined
       ? undefined
@@ -651,6 +673,7 @@ export async function startIdentityInstance(
           hold: raceHold,
           ...(allowance === undefined ? {} : { allowance }),
           ...analysis,
+          limiters: riderLimiters,
           store,
           now: () => clock.ms,
         });
@@ -662,6 +685,7 @@ export async function startIdentityInstance(
     store,
     origin: TEST_ORIGIN,
     hold: raceHold,
+    limiters: riderLimiters,
     now: () => clock.ms,
   });
   // A rider's own hosted key and consent (#1199), under the same secret as the keys.
@@ -687,6 +711,7 @@ export async function startIdentityInstance(
     store,
     secret: () => hostedSecret,
     ...(shareModelKey === true ? { sharedKey: true } : {}),
+    limiters: riderLimiters,
     now: () => clock.ms,
     // As `instance.ts` builds them: the store's consent, key and masking item.
     sources: {
@@ -749,6 +774,7 @@ export async function startIdentityInstance(
         createRouting({
           engine: routingOptions?.engine,
           log,
+          limiters: riderLimiters,
           now: () => clock.ms,
           ...(routingOptions?.routeLimit === undefined
             ? {}
@@ -987,7 +1013,7 @@ export async function startIdentityInstance(
     notices,
     call,
     request,
-    answeringAs: (path, answer) => async (request) => {
+    answeringAs: (path, answer, options) => async (request) => {
       if (new URL(request.url).pathname !== SEALED_PATH) return instance.handler(request);
       let parsed: unknown;
       try {
@@ -1018,11 +1044,15 @@ export async function startIdentityInstance(
       const inner = (typeof named === 'string' ? named : '').split('?')[0];
       if (inner !== path) return instance.handler(request);
       const replaced = answer();
-      if (replaced.status !== 200) return replaced;
+      if (replaced.status !== 200 && options?.sealed !== true) return replaced;
       const writer = await sealedReplyWriter(instanceHpkePrimitives, opened.context, binding);
       const body = new Uint8Array(await replaced.arrayBuffer());
       return Response.json(
-        await writer.reply(200, replaced.headers.get('content-type') ?? 'application/json', body),
+        await writer.reply(
+          replaced.status,
+          replaced.headers.get('content-type') ?? 'application/json',
+          body,
+        ),
       );
     },
     holds: (device, token) => {
@@ -1045,7 +1075,7 @@ export async function startIdentityInstance(
       return parts.join('');
     },
     freshRead: async (read) => {
-      const fresh = await openSqlStore(path);
+      const fresh = await openStore(path);
       try {
         return await read(fresh);
       } finally {

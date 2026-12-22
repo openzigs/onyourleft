@@ -7,7 +7,15 @@
  */
 
 import { metres, seconds, unixSeconds, watts, type UnixSeconds } from '@onyourleft/domain';
-import { activityId, routeId, type ActivitySummary, type RideFacts } from '@onyourleft/store';
+import {
+  activityId,
+  circuitRouteId,
+  levelRouteId,
+  presetRouteId,
+  routeId,
+  type ActivitySummary,
+  type RideFacts,
+} from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
 import { stubActivity } from '../detail/testing';
@@ -149,6 +157,19 @@ describe('firsts', () => {
       ['route', rides[3]?.id],
       ['ghost', rides[4]?.id],
     ]);
+  });
+
+  it('counts no built-in course as a saved route — #4351', () => {
+    const rides = [
+      ride(9, { routeId: presetRouteId('fixture-climb') }),
+      ride(8, { routeId: circuitRouteId('fixture-loop') }),
+      ride(7, { routeId: levelRouteId('fixture-round') }),
+      ride(6, { routeId: routeId('r-1') }),
+    ];
+    const firsts = kinds(deriveProgress(rides, NOW).badges, 'first').filter(
+      (badge) => badge.kind === 'first' && badge.first === 'route',
+    );
+    expect(firsts.map((badge) => badge.activityId)).toEqual([rides[3]?.id]);
   });
 });
 

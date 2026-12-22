@@ -27,6 +27,10 @@ import { describe, expect, it } from 'vitest';
 import { sharedTrack, trimRadius, type TrackSegment } from '../detail/privacy';
 
 import { trackBounds, trackFeature, trackGeometry } from './track';
+import { testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 const ATHLETE = athleteId('athlete-a');
 const HOME = geographicPosition(degreesLatitude(51.5074), degreesLongitude(-0.1278));
@@ -112,7 +116,7 @@ describe('trackBounds — computed from what is drawn, never from the stored tra
     expect(trackBounds(undefined)).toBeUndefined();
   });
 
-  it('boxes the trimmed track, not the true one — ADR 0004 decision C', () => {
+  it('boxes the trimmed track, not the true one — ADR 0004 decision C', async () => {
     // The ADR names a bounding box among the position-derived summaries that
     // must not be computed from the true track: a box around the untrimmed ride
     // has a corner near the front door, and it would leak what the trimming
@@ -133,8 +137,20 @@ describe('trackBounds — computed from what is drawn, never from the stored tra
       createdAt: unixSeconds(1),
     };
 
-    const whole = sharedTrack({ activityId: 'ride-1', latitude, longitude, zones: [] });
-    const trimmed = sharedTrack({ activityId: 'ride-1', latitude, longitude, zones: [zone] });
+    const whole = await sharedTrack({
+      trimKey: KEY,
+      activityId: 'ride-1',
+      latitude,
+      longitude,
+      zones: [],
+    });
+    const trimmed = await sharedTrack({
+      trimKey: KEY,
+      activityId: 'ride-1',
+      latitude,
+      longitude,
+      zones: [zone],
+    });
     const wholeBox = trackBounds(trackGeometry(whole.segments));
     const trimmedBox = trackBounds(trackGeometry(trimmed.segments));
 
@@ -146,7 +162,7 @@ describe('trackBounds — computed from what is drawn, never from the stored tra
 });
 
 describe('criterion 6 — the coordinate array the map receives carries no in-zone point', () => {
-  it('holds nothing inside the trim radius, walked position by position', () => {
+  it('holds nothing inside the trim radius, walked position by position', async () => {
     const count = 200;
     const latitude = Array.from({ length: count }, (_unused, index) =>
       degreesLatitude(HOME.latitude + (index * 10) / METRES_PER_DEGREE_LATITUDE),
@@ -163,9 +179,15 @@ describe('criterion 6 — the coordinate array the map receives carries no in-zo
       createdAt: unixSeconds(1),
     };
 
-    const trimmed = sharedTrack({ activityId: 'ride-1', latitude, longitude, zones: [zone] });
+    const trimmed = await sharedTrack({
+      trimKey: KEY,
+      activityId: 'ride-1',
+      latitude,
+      longitude,
+      zones: [zone],
+    });
     const geometry = trackGeometry(trimmed.segments);
-    const radius = trimRadius(metres(500), 'ride-1', 'home');
+    const radius = await trimRadius(metres(500), 'ride-1', 'home', KEY);
 
     expect(trimmed.trimmedPoints).toBeGreaterThan(0);
     const drawn = geometry?.coordinates.flat() ?? [];

@@ -60,6 +60,7 @@ import { ensureDeviceSigningKey, openActivityStore } from '@onyourleft/store';
 import { planPath, routePlan } from '../src/game/hud/plan';
 import type { LoadedFrom } from '../src/instance/instance-pin';
 import { createInstancePort, type ConnectOutcome } from '../src/instance/instance-port';
+import { testTrimKey } from '../src/detail/trim-key-testing';
 import type { InstanceSend } from '../src/instance/instance-transport';
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../src/local-athlete';
 import { createRoomPort, type RoomConnection } from '../src/net/room-port';
@@ -246,7 +247,13 @@ function joinRoom(
 
 /** This page's rooms port, for the rider signed in last. */
 function roomsPort() {
-  return createRoomsPort({ ...sealing, storage: localStorage, zones: () => Promise.resolve([]) });
+  return createRoomsPort({
+    ...sealing,
+    storage: localStorage,
+    zones: () => Promise.resolve([]),
+    trimKey: testTrimKey,
+    builtInCourse: () => Promise.resolve(undefined),
+  });
 }
 
 window.__oylRoom = {
@@ -262,6 +269,8 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
     }).create({ kind: 'group', ridingPosition: 'hoods', drafting: true, route: ownRoute() });
     if (answer.kind !== 'created') {
       return {
@@ -278,6 +287,8 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       ...(tamper ? { send: tampering } : {}),
     }).join(code);
     if (answer.kind !== 'joined') {
@@ -378,6 +389,8 @@ window.__oylRoom = {
       ...sealing,
       storage: localStorage,
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
     }).start(joinedRoomId);
     return answer.kind === 'refused' ? `refused: ${answer.reason}` : answer.kind;
   },

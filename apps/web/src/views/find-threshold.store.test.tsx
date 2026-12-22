@@ -153,6 +153,8 @@ describe('From your rides — #3683', () => {
     // Only the power changed: the threshold heart rate is the one set before.
     const athlete = await harness.read((store) => store.getAthlete(ATHLETE_A));
     expect(athlete?.thresholdHeartRate).toBe(170);
+    // #3689: stored as from the rider's rides, on the screen's clock.
+    expect(athlete?.thresholdPowerSetBy).toStrictEqual({ how: 'from-rides', at: NOW });
   });
 
   it('pressing nothing: the threshold is unchanged on a fresh store', async () => {
@@ -160,6 +162,16 @@ describe('From your rides — #3683', () => {
     await openScreen();
     expect(card()).not.toBeNull();
     expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_BEFORE));
+  });
+
+  it('an estimate from rides above the threshold maximum is not offered', async () => {
+    // 700 W held for the window estimates above 600 W, which the store would
+    // refuse; the card is not drawn, so there is no *Set* that can only fail.
+    await writeRide(ATHLETE_A, 3, 700);
+    await openScreen();
+    expect(card()).toBeNull();
+    const onDisk = await harness.read((store) => store.getAthlete(ATHLETE_A));
+    expect(onDisk?.thresholdPower).toBe(THRESHOLD_BEFORE);
   });
 
   it('with no rides, there is no "From your rides" section at all', async () => {

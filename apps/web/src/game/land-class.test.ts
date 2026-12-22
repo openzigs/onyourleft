@@ -438,9 +438,15 @@ describe('nothing grows on mapped built-up land or water', () => {
       state: { ...input.state, ride: { ...input.state.ride, distance: metres(2_500) } },
     };
     const drawn = sceneFrame({ ...riding, landClass: mask }).scatter;
+    // #4385: a lot's garden is planted on built-up land by design, as a
+    // mapped house's is (`lot-gardens.ts`); never on water.
+    const planted = (item: (typeof drawn)[number]): boolean =>
+      item.setting === 'garden' && mask.classAt(item.x, item.z) === 'built-up';
+    expect(drawn.some(planted)).toBe(true);
     expect(
       drawn
         .filter((item) => VEGETATION_KINDS.has(item.kind) || BOUNDARY_KINDS.has(item.kind))
+        .filter((item) => !planted(item))
         .filter(onBuiltOrWater),
     ).toStrictEqual([]);
     const today = sceneFrame(riding).scatter;

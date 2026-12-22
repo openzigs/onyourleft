@@ -382,6 +382,8 @@ describe('what cannot become a route', () => {
         getActivity: async (owner, id) => store.getActivity(owner, id),
         getStreamChannel: async (owner, id, channel) => store.getStreamChannel(owner, id, channel),
         listPrivacyZones: async (owner) => store.listPrivacyZones(owner),
+        getTrimKey: async (owner) => store.getTrimKey(owner),
+        putTrimKey: async (record) => store.putTrimKey(record),
         putRoute: async () => Promise.reject(new Error('QuotaExceededError')),
       }),
     });
@@ -399,6 +401,8 @@ describe('what cannot become a route', () => {
         getActivity: async (owner, id) => store.getActivity(owner, id),
         getStreamChannel: async () => Promise.reject(new Error('stream blob is corrupt')),
         listPrivacyZones: async (owner) => store.listPrivacyZones(owner),
+        getTrimKey: async (owner) => store.getTrimKey(owner),
+        putTrimKey: async (record) => store.putTrimKey(record),
         putRoute: async (record) => store.putRoute(record),
       }),
     });

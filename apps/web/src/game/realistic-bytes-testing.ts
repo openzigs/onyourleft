@@ -370,13 +370,16 @@ export function chainLinkFacts(path: string): ChainLinkFacts {
  * reads a model, with its `TEXCOORD_0` — #1274's reader, shared since #3286.
  */
 function namedPrimitives(path: string): {
-  readonly named: (name: string) => RoadsideFacts & { readonly uv: Float32Array };
+  readonly named: (
+    name: string,
+  ) => RoadsideFacts & { readonly uv: Float32Array; readonly fourth: Float32Array };
   readonly nodes: readonly {
     readonly name?: string;
     readonly mesh?: number;
     readonly translation?: readonly number[];
     readonly rotation?: readonly number[];
     readonly scale?: readonly number[];
+    readonly extras?: Readonly<Record<string, unknown>>;
   }[];
 } {
   const file = readGlb(path);
@@ -387,6 +390,7 @@ function namedPrimitives(path: string): {
       readonly translation?: readonly number[];
       readonly rotation?: readonly number[];
       readonly scale?: readonly number[];
+      readonly extras?: Readonly<Record<string, unknown>>;
     }[];
     readonly meshes?: readonly {
       readonly primitives: readonly {
@@ -402,7 +406,9 @@ function namedPrimitives(path: string): {
     readonly materials?: readonly unknown[];
     readonly images?: readonly unknown[];
   };
-  const named = (name: string): RoadsideFacts & { readonly uv: Float32Array } => {
+  const named = (
+    name: string,
+  ): RoadsideFacts & { readonly uv: Float32Array; readonly fourth: Float32Array } => {
     const node = (json.nodes ?? []).find((each) => each.name === name);
     const primitives = json.meshes?.[node?.mesh ?? -1]?.primitives ?? [];
     const [primitive] = primitives;
@@ -426,7 +432,10 @@ function namedPrimitives(path: string): {
     const normal = new Float32Array(order.length * 3);
     const colour = new Float32Array(order.length * 3);
     const uv = new Float32Array(uvs.size === 0 ? 0 : order.length * 2);
+    // #4388: the colour's fourth channel, a number a corner; empty where it has three.
+    const fourth = new Float32Array(colours.size < 4 ? 0 : order.length);
     order.forEach((vertex, at) => {
+      if (colours.size >= 4) fourth[at] = colours.values[vertex * colours.size + 3] as number;
       for (let axis = 0; axis < 3; axis += 1) {
         position[at * 3 + axis] = positions.values[vertex * 3 + axis] as number;
         normal[at * 3 + axis] = normals.values[vertex * 3 + axis] as number;
@@ -442,6 +451,7 @@ function namedPrimitives(path: string): {
       normal,
       colour,
       uv,
+      fourth,
       triangles: order.length / 3,
       attributes: Object.keys(primitive.attributes).sort(),
       materials: (json.materials ?? []).length,
@@ -453,9 +463,20 @@ function namedPrimitives(path: string): {
 
 /** The committed field life — #3286: every shape by its node's name, and each node's place. */
 export interface FieldLifeFacts {
-  readonly shapes: ReadonlyMap<string, RoadsideFacts>;
-  /** Every node's name, and whether it stands where its mesh is: no translation, rotation or scale. */
-  readonly nodes: readonly { readonly name: string; readonly identity: boolean }[];
+  /**
+   * Each shape, and since #4388 the fourth channel of its colour, a number a
+   * corner as the fraction it stands for (an animal corner's part).
+   */
+  readonly shapes: ReadonlyMap<string, RoadsideFacts & { readonly fourth: Float32Array }>;
+  /**
+   * Every node's name, whether it stands where its mesh is (no translation,
+   * rotation or scale), and since #4388 its `extras`, where it has any.
+   */
+  readonly nodes: readonly {
+    readonly name: string;
+    readonly identity: boolean;
+    readonly extras?: Readonly<Record<string, unknown>>;
+  }[];
 }
 
 /**
@@ -464,13 +485,18 @@ export interface FieldLifeFacts {
  */
 export function fieldLifeFacts(path: string): FieldLifeFacts {
   const { named, nodes } = namedPrimitives(path);
-  const shapes = new Map<string, RoadsideFacts>();
-  const places: { readonly name: string; readonly identity: boolean }[] = [];
+  const shapes = new Map<string, RoadsideFacts & { readonly fourth: Float32Array }>();
+  const places: {
+    readonly name: string;
+    readonly identity: boolean;
+    readonly extras?: Readonly<Record<string, unknown>>;
+  }[] = [];
   for (const node of nodes) {
     if (node.name === undefined || node.mesh === undefined) continue;
     shapes.set(node.name, named(node.name));
     places.push({
       name: node.name,
+      ...(node.extras === undefined ? {} : { extras: node.extras }),
       identity:
         (node.translation ?? [0, 0, 0]).every((each) => each === 0) &&
         (node.rotation ?? [0, 0, 0, 1]).every((each, at) => each === (at === 3 ? 1 : 0)) &&

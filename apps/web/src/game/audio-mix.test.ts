@@ -200,6 +200,7 @@ describe('the old switches keep their bus in step until #2056', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     output.resume();
     expect(cues.gain.value).toBe(0.9);
@@ -209,6 +210,7 @@ describe('the old switches keep their bus in step until #2056', () => {
       muted: true,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     output.resume();
     expect(cues.gain.value).toBe(0);
@@ -222,6 +224,7 @@ describe('the old switches keep their bus in step until #2056', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     const { fake, output } = start(store);
     const cues = busOf(fake, output, 'interval');
@@ -238,6 +241,7 @@ describe('the old switches keep their bus in step until #2056', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     output.resume();
     output.resume();
@@ -253,6 +257,7 @@ describe('the old switches keep their bus in step until #2056', () => {
       muted: false,
       tone: false,
       blockNotes: true,
+      countdown: true,
     });
     const { fake, output } = start(store);
     expect(levels(fake, output)).toMatchObject({ effects: 0.7, cues: 0.2 });
@@ -262,7 +267,14 @@ describe('the old switches keep their bus in step until #2056', () => {
 describe('what a device stores, read field by field', () => {
   const legacy = () => ({
     effects: effectsBus({ enabled: true, volume: 0.7 }),
-    cues: cueBus({ enabled: false, volume: 0.5, muted: false, tone: false, blockNotes: true }),
+    cues: cueBus({
+      enabled: false,
+      volume: 0.5,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+      countdown: true,
+    }),
   });
 
   it('takes a bus it cannot read from its old key, and keeps the rest', () => {

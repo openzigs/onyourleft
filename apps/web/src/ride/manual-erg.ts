@@ -246,6 +246,9 @@ export function createManualErg(options: {
   readonly onChange: () => void;
 }): ManualErg {
   const { control, powerFloor, onFault, onChange } = options;
+  // No threshold ceiling: the rider types this target in watts, so no share
+  // of a mistyped threshold can reach it. The device range and its 2000 W cap
+  // bound it (`erg-writer.ts` §"A per-ride ceiling").
   const writer: ErgWriter = createErgWriter(control);
   const latch: ErgRescue = createErgRescue();
 

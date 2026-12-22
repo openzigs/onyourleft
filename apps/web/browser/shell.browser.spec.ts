@@ -2373,9 +2373,10 @@ test.describe('#397 — the announcement controls', () => {
     // Twenty-nine since #2425's Draft on your own switch, which carries it too.
     // Thirty-one since #3663's two workout-sound switches: the block notes' in
     // the Sounds panel, the tone's under Look and sound's Advanced disclosure.
+    // Thirty-two since #3664's countdown notes' switch, under the block notes'.
     expect(seen.filter((each) => each.name === 'LABEL')).toHaveLength(22);
     expect(seen.filter((each) => each.name === 'SELECT')).toHaveLength(0);
-    expect(seen.length).toBe(31);
+    expect(seen.length).toBe(32);
     for (const control of seen) {
       expect(control.width, control.name).toBeGreaterThanOrEqual(MINIMUM_TARGET_PIXELS);
       expect(control.height, control.name).toBeGreaterThanOrEqual(MINIMUM_TARGET_PIXELS);

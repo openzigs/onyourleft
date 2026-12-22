@@ -113,10 +113,10 @@ import { extendedRoute, sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import {
   ROAD_WIDTH_METRES,
+  corridorNormals,
   corridorOrigin,
   drawnRoadFrame,
   drawnRoadPosition,
-  ribbonNormals,
   type CorridorOrigin,
   type CorridorPoint,
   type RoadCorridor,
@@ -667,7 +667,6 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
   if (land.bytes === 0 && land.waterLines.length === 0) return invented;
   const origin = corridorOrigin(profile);
   const mapped = mappedLakes(profile, origin, land);
-  const channels = mappedChannels(profile, origin, land, mapped);
   const kept = invented.lakes.filter((lake) => !lakeMapped(profile, origin, land, lake));
   const lines = mappedCrossings(profile, origin, land);
   // #3105: on an open-world view, the water the map draws under the road too,
@@ -683,6 +682,11 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
           MAPPED_CROSSING_SPACING_METRES,
       ),
   );
+  const crossings = [...bridged, ...unmapped]
+    .slice(0, MAXIMUM_WATERWAYS)
+    .sort((a, b) => a.distance - b.distance);
+  // #4348: after the crossings, which a channel ends at the banks of.
+  const channels = mappedChannels(profile, origin, land, mapped, crossings);
   if (
     mapped.length === 0 &&
     channels.length === 0 &&
@@ -693,11 +697,35 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
     return invented;
   }
   return {
-    crossings: [...bridged, ...unmapped]
-      .slice(0, MAXIMUM_WATERWAYS)
-      .sort((a, b) => a.distance - b.distance),
-    lakes: [...mapped, ...channels, ...kept].slice(0, MAXIMUM_WATERWAYS),
+    crossings,
+    lakes: [...mapped, ...nearestChannels(channels, mapped.length, kept.length), ...kept].slice(
+      0,
+      MAXIMUM_WATERWAYS,
+    ),
   };
+}
+
+/**
+ * The channels {@link MAXIMUM_WATERWAYS} has room for after `mapped` mapped
+ * lakes, nearest the route's start first — #4348. Since a channel's pieces
+ * past its crossings count once against {@link MAXIMUM_CHANNELS}, a route
+ * lined with drains on both sides can find more pieces than that bound has
+ * room for. Cut in the order they were found, side by side, the right side
+ * kept its far pieces and the left lost its near ones; so they are cut by
+ * where they begin along the route (a route's waterways are found once, not
+ * per rider, so its start is the one place they can be nearest to), and both
+ * sides keep the water the rider reaches first.
+ *
+ * ⚠️ **And `kept` invented lakes keep the room they had.** Before #4348 the
+ * channels took at most {@link MAXIMUM_CHANNELS} places, so an invented lake
+ * had whatever was left after the mapped lakes and those. It still has: the
+ * pieces past the first {@link MAXIMUM_CHANNELS} take only room no invented
+ * lake wants.
+ */
+function nearestChannels(channels: readonly Lake[], mapped: number, kept: number): Lake[] {
+  const room = Math.max(0, MAXIMUM_WATERWAYS - mapped);
+  const invented = Math.min(kept, Math.max(0, room - Math.min(channels.length, MAXIMUM_CHANNELS)));
+  return [...channels].sort((a, b) => a.from - b.from).slice(0, room - invented);
 }
 
 /**
@@ -1299,7 +1327,11 @@ export const CHANNEL_PARALLEL_COSINE = Math.cos(Math.PI / 6);
  */
 export const CHANNEL_JUMP_METRES = 8;
 
-/** #2974: the most channels one route carries, within {@link MAXIMUM_WATERWAYS}. */
+/**
+ * #2974: the most channels one route counts, within {@link MAXIMUM_WATERWAYS}.
+ * The pieces one channel is cut into at crossings count once (#4348), so a
+ * route can carry more channel lakes than this.
+ */
 export const MAXIMUM_CHANNELS = 32;
 
 /**
@@ -1333,6 +1365,12 @@ interface ChannelRun {
   readonly nears: number[];
   readonly fars: number[];
   readonly levels: number[];
+  /**
+   * #4348: whether it goes on a channel that ended at a crossing's bank, past
+   * the far one: a piece of that channel, not counted again against
+   * {@link MAXIMUM_CHANNELS}.
+   */
+  readonly continues: boolean;
 }
 
 /**
@@ -1348,15 +1386,28 @@ interface ChannelRun {
  * banks the map draws as water is the lake it already is; none on road the
  * map was not read beside.
  *
+ * ⚠️ **And none on a crossing's banks** — #4348, {@link onCrossingBank}. A
+ * channel's water follows the road, and a crossing's banks fall from the
+ * road to its bed ({@link waterShaping}), so a drain run on past the top of
+ * one was drawn standing over the falling ground, 0.45 m above it and then
+ * 0.93 m, and over the stream's own water under the bridge 3.5 m above its
+ * bed. A channel ends where the bank begins, as it ends where its line turns
+ * away, and the water in the bed is the crossing's.
+ *
  * Bounded twice: at most {@link MAXIMUM_CHANNELS}, and at most
  * {@link MAPPED_CHANNEL_MAX_WORK} cells and segment tests, so a corridor of
- * hostile lines costs its budget and not the press.
+ * hostile lines costs its budget and not the press. The pieces one channel is
+ * cut into at crossings count once against the first bound (#4348), so a
+ * long drain past many bridges keeps its water past the thirty-second; every
+ * piece still counts against {@link MAXIMUM_WATERWAYS}, where
+ * {@link nearestChannels} cuts them nearest the start first.
  */
 function mappedChannels(
   profile: RouteProfile,
   origin: CorridorOrigin,
   land: LandClassMask,
   lakes: readonly Lake[],
+  crossings: readonly Crossing[],
 ): readonly Lake[] {
   if (land.waterLines.length === 0) return [];
   let work = MAPPED_CHANNEL_MAX_WORK;
@@ -1446,16 +1497,26 @@ function mappedChannels(
     }
   }
   const channels: Lake[] = [];
+  // #4348: the channels counted against the bound, each split one once.
+  let counted = 0;
   for (const side of [1, -1] as const) {
     let run: ChannelRun | undefined;
-    const finish = (): void => {
+    // #4348: the channel that ended at a crossing's bank and may go on past
+    // the far one — its kind and its line's place — while the road is between.
+    let carried: { readonly kind: WaterLineFeature['kind']; readonly lateral: number } | undefined;
+    const finish = (atBank: boolean): void => {
       if (run === undefined) return;
-      const { from, to, kind } = run;
+      const { from, to, kind, lateral, continues } = run;
       const nears = middles(run.nears);
       const fars = middles(run.fars);
       const levels = run.levels;
       run = undefined;
-      if (to - from < CHANNEL_MIN_LENGTH_METRES || channels.length >= MAXIMUM_CHANNELS) return;
+      const long = to - from >= CHANNEL_MIN_LENGTH_METRES;
+      const kept = long && (continues || counted < MAXIMUM_CHANNELS);
+      // A piece too short to draw between two banks still carries its channel on.
+      carried = atBank && (kept || continues) ? { kind, lateral } : undefined;
+      if (!kept) return;
+      if (!continues) counted += 1;
       channels.push({
         from,
         to,
@@ -1480,30 +1541,46 @@ function mappedChannels(
       let near = 0;
       let far = 0;
       let found = false;
+      // #4348: the line is there, but the road is between a crossing's banks.
+      let banked = false;
       if (kind !== undefined) {
         const shape = CHANNEL_SHAPES[kind];
         near = Math.max(CHANNEL_NEAR_METRES, lateral - shape.halfWidth);
         far = lateral + shape.halfWidth;
-        found =
-          far - near >= shape.halfWidth &&
-          !inMappedLake(lakes, profile, at, side, near, far) &&
-          coveredBeside(profile, origin, land, at, side, (near + far) / 2);
+        const open =
+          far - near >= shape.halfWidth && !inMappedLake(lakes, profile, at, side, near, far);
+        banked = open && onCrossingBank(crossings, profile, at);
+        found = open && !banked && coveredBeside(profile, origin, land, at, side, (near + far) / 2);
       }
       if (
         run !== undefined &&
         (!found || kind !== run.kind || Math.abs(lateral - run.lateral) > CHANNEL_JUMP_METRES)
       ) {
-        finish();
+        finish(banked && kind === run.kind);
       }
+      if (!found && !banked) carried = undefined;
       if (!found || kind === undefined) continue;
-      run ??= { from: at, to: at, kind, lateral, nears: [], fars: [], levels: [] };
+      run ??= {
+        from: at,
+        to: at,
+        kind,
+        lateral,
+        nears: [],
+        fars: [],
+        levels: [],
+        continues:
+          carried !== undefined &&
+          carried.kind === kind &&
+          Math.abs(lateral - carried.lateral) <= CHANNEL_JUMP_METRES,
+      };
+      carried = undefined;
       run.to = at;
       run.lateral = lateral;
       run.nears.push(near);
       run.fars.push(far);
       run.levels.push(elevationAt(profile, at) - CHANNEL_SHAPES[kind].belowRoad);
     }
-    finish();
+    finish(false);
   }
   return channels;
 }
@@ -1525,6 +1602,22 @@ function inMappedLake(
     }
   }
   return false;
+}
+
+/**
+ * Whether the road at `at` runs between a crossing's banks — #4348: nearer
+ * its middle along the road than {@link CHANNEL_BANK_METRES} past its own
+ * width, where {@link waterShaping}'s bank has not yet climbed back to the
+ * road. A channel beside the road there would stand over the falling ground.
+ */
+function onCrossingBank(
+  crossings: readonly Crossing[],
+  profile: RouteProfile,
+  at: number,
+): boolean {
+  return crossings.some(
+    (crossing) => alongFromChannel(profile, at, crossing) < CHANNEL_BANK_METRES,
+  );
 }
 
 /** Whether the map was read `lateral` metres out on `side` of the road at `at`. */
@@ -1849,6 +1942,39 @@ export function onOpenWater(
     if (shore !== undefined && lateral >= shore.near - past && lateral <= shore.far + past) {
       return true;
     }
+  }
+  return false;
+}
+
+/**
+ * How far apart a building's outline is read against {@link onOpenWater}, in
+ * metres: **0.5** — #3595. Narrower than any water the scene draws: a mapped
+ * drain's channel is 1 m across ({@link CHANNEL_SHAPES}).
+ */
+export const OPEN_WATER_STEP_METRES = 0.5;
+
+/**
+ * Whether any open water {@link onOpenWater} reports lies within `reach`
+ * metres along the route of `wrapped`, on either side of the road — #3595. One
+ * pass over the waterways, which spares a building far from any water the
+ * {@link OPEN_WATER_STEP_METRES} reading of its whole outline: a lot is asked
+ * about every frame.
+ */
+export function openWaterNear(
+  ways: Waterways,
+  profile: RouteProfile,
+  wrapped: number,
+  reach: number,
+): boolean {
+  for (const crossing of ways.crossings) {
+    if (alongFromChannel(profile, wrapped, crossing) <= STREAM_SURFACE_HALF_WIDTH_METRES + reach) {
+      return true;
+    }
+  }
+  for (const lake of ways.lakes) {
+    if (lake.wetland === true) continue;
+    const start = routeOffset(profile, wrapped, lake.from);
+    if (start >= -reach && start <= lake.to - lake.from + reach) return true;
   }
   return false;
 }
@@ -2225,7 +2351,8 @@ export function waterSurface(
   }
 
   if (ways.lakes.length > 0) {
-    const normals = ribbonNormals(centre);
+    // #4594: the ground's cross-sections, which are the road's.
+    const normals = corridorNormals(corridor);
     for (const lake of ways.lakes) {
       // #2658: a wetland is wet ground, and its water is not drawn over it.
       if (lake.wetland === true) continue;
@@ -2502,6 +2629,145 @@ export function bridgeParts(
 }
 
 /**
+ * The longest deck that stands on its two abutments alone, in metres: **40**
+ * — #4452. A stream's bridge is 24 m, and a mapped river's is its water's
+ * width longer (`crossingWiden`): until then a deck 270 m long over a wide
+ * river was one slab with nothing under it, and read as a floating plank.
+ */
+export const PIER_FREE_DECK_METRES = 40;
+
+/**
+ * How far apart a long deck's piers stand, in metres, as near as divides the
+ * deck into equal bays: **24**, a stream bridge's own span.
+ */
+export const PIER_SPACING_METRES = 24;
+
+/**
+ * The most piers under one deck: **12**. The longest deck is 60 boxes and its
+ * ends 12 ({@link BRIDGE_MAX_PIECES}), so the longest bridge is 84 of the
+ * belt's {@link MAXIMUM_BRIDGE_PARTS} where the belt has the room
+ * ({@link bridgePiers}); a deck too long for twelve at
+ * {@link PIER_SPACING_METRES} has its bays longer instead.
+ */
+export const PIER_MAX = 12;
+
+/** How long a pier is along the road, in metres: **1.4**. */
+export const PIER_LENGTH_METRES = 1.4;
+
+/**
+ * How wide a pier is across the road, in metres: **6**. Half a metre inside
+ * the carriageway's edge each side, and 0.85 m inside the slab's, so the slab
+ * oversails it as a deck does its piers.
+ */
+export const PIER_WIDTH_METRES = ROAD_WIDTH_METRES - 1;
+
+/** No piers: a view with no long deck. */
+const NO_PIERS: readonly BridgePart[] = [];
+
+/**
+ * The piers under the long decks among `ways`' crossings in `corridor`'s
+ * view — #4452, in at most `room` boxes: {@link deckPiers}, a crossing at a
+ * time in {@link bridgeParts}' order.
+ *
+ * ⚠️ **Apart from {@link bridgeParts}, and the LAST boxes added to the belt**
+ * (`scene.ts` §`water`): after every deck and its ends, the mapped spans'
+ * parapets, the mapped roads crossing over and under, and the side streets'
+ * decks. On the first head each bridge's piers followed its own deck, so in
+ * a full belt the first bridge's piers, which a rider on the deck never sees,
+ * took boxes from all of those. A pier takes only what they leave.
+ */
+export function bridgePiers(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  ways: Waterways,
+  room: number,
+): readonly BridgePart[] {
+  if (!(room > 0)) return NO_PIERS;
+  let parts: BridgePart[] | undefined;
+  const first = corridor.centre[0] as CorridorPoint;
+  const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
+  for (const crossing of ways.crossings) {
+    const widen = crossingWiden(crossing);
+    const halfSpan = BRIDGE_HALF_SPAN_METRES + widen;
+    if (!(halfSpan * 2 > PIER_FREE_DECK_METRES)) continue;
+    for (const centre of occurrences(
+      profile,
+      crossing.distance,
+      first.along,
+      last.along,
+      widen,
+    ).slice(0, 1)) {
+      const bottom = crossing.waterElevation - STREAM_DEPTH_METRES - origin.elevation - 1;
+      parts ??= [];
+      deckPiers(profile, origin, corridor, centre - halfSpan, centre + halfSpan, bottom, parts);
+      if (parts.length >= room) return parts.slice(0, room);
+    }
+  }
+  return parts ?? NO_PIERS;
+}
+
+/**
+ * A long deck's piers from odometer `from` to `to`, pushed onto `parts` —
+ * #4452: none under a deck of {@link PIER_FREE_DECK_METRES} or less, else one
+ * at the end of each equal bay but the last, a box a pier, in the bridge's
+ * own stone ({@link BridgePart.finish} absent), so the belt's one draw call.
+ * {@link bridgePiers} is what calls it.
+ *
+ * - **Under the slab, not under the road.** A slab is straight between its
+ *   piece's two ends (`deckPieces`), and on a bend the road bows off it; a
+ *   pier stands at its place along that straight line, square to it, so the
+ *   slab is over the whole of it.
+ * - **Plumb, and its top inside the slab**: level, half the slab's depth
+ *   under the slab's top there, so it meets the slab with no gap on any grade
+ *   a road has, and is nowhere near the road's surface.
+ * - **Down to `bottom`**, a metre under the bed, as the abutments are: its
+ *   foot is in the bed under the water and in the bank beside it.
+ */
+function deckPiers(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  from: number,
+  to: number,
+  bottom: number,
+  parts: BridgePart[],
+): void {
+  const span = to - from;
+  if (!(span > PIER_FREE_DECK_METRES)) return;
+  // More than 40 m is two bays of 24 m or more, so one pier at the least.
+  const bays = Math.min(PIER_MAX + 1, Math.round(span / PIER_SPACING_METRES));
+  const { under } = roadUnder(profile, origin, corridor);
+  // The deck's own pieces, as `deckPieces` cuts it.
+  const pieces = Math.min(BRIDGE_MAX_PIECES, Math.ceil(span / BRIDGE_PIECE_METRES));
+  const step = span / pieces;
+  for (let bay = 1; bay < bays; bay += 1) {
+    const along = (span * bay) / bays;
+    const piece = Math.min(pieces - 1, Math.floor(along / step));
+    const top = under(from + piece * step, from + (piece + 1) * step);
+    const dx = top.far.x - top.near.x;
+    const dz = top.far.z - top.near.z;
+    const flat = Math.hypot(dx, dz);
+    if (!(flat > 0)) continue;
+    const share = (along - piece * step) / step;
+    const crown = top.near.y + (top.far.y - top.near.y) * share - DECK_DEPTH_METRES / 2;
+    const height = crown - bottom;
+    if (!(height > 0)) continue;
+    parts.push({
+      x: top.near.x + dx * share,
+      y: bottom + height / 2,
+      z: top.near.z + dz * share,
+      axisX: dx / flat,
+      axisY: 0,
+      axisZ: dz / flat,
+      length: PIER_LENGTH_METRES,
+      width: PIER_WIDTH_METRES,
+      height,
+    });
+  }
+}
+
+/**
  * Where along the road the bridges in view of this frame's corridor carry
  * their parapets, as odometer readings — #3284: {@link bridgeParts}' decks,
  * each crossing's middle less and plus its half-span, once a crossing for
@@ -2536,8 +2802,9 @@ export function bridgeSpans(
  * six pieces of {@link BRIDGE_PIECE_METRES}; a mapped river's is longer, and
  * past twelve pieces each piece is longer instead, so the longest bridge is
  * 60 boxes of the belt's {@link MAXIMUM_BRIDGE_PARTS}, and its abutments and
- * approaches (12 more), the rest of a mapped span's parapets and a side
- * street's deck beside it still fit. A piece is then a straight chord of up
+ * approaches (12 more), the rest of a mapped span's parapets, a side street's
+ * deck beside it and then its piers (up to {@link PIER_MAX}, #4452,
+ * {@link bridgePiers}) still fit. A piece is then a straight chord of up
  * to 25 m of a 300 m river's bridge: on a bridge that bends, its parapet
  * stands a few decimetres off the carriageway's edge at the chord's middle.
  */
@@ -2596,6 +2863,19 @@ function roadUnder(
  * {@link BRIDGE_MAX_PIECES} pieces, each {@link BRIDGE_PIECE_METRES} or longer
  * (`options.pieceMetres` where a caller cuts its own), and no slab where
  * `options.slab` is `false`: a deck with the ground under it.
+ *
+ * ⚠️ **A parapet runs on to meet the next round the outside of a bend.** Each
+ * piece is a box along a straight chord of the road, cut square at both ends,
+ * so where two pieces meet on a bend the outer wall stood open in a wedge:
+ * 0.63 m at its outer face where a 45° corner's valley floor is bridged, and
+ * 1.5 m at a 90° one. On the outside of each join a parapet and its coping
+ * are now longer by {@link joinReach}, so their outer faces meet on one
+ * line. No box more, and nothing nearer the carriageway: the longer end lies
+ * along the piece's own chord, which the road has turned away from. The
+ * inside of a bend is as it was, where the square ends already overlap.
+ * `options.neighbours` says how long the piece before `from` and after `to`
+ * is, where a caller lays a deck a piece a call (`mapped-spans.ts`); a
+ * deck's own two ends are square.
  */
 export function deckPieces(
   profile: RouteProfile,
@@ -2604,7 +2884,13 @@ export function deckPieces(
   from: number,
   to: number,
   parts: BridgePart[],
-  options: { readonly pieceMetres?: number; readonly slab?: boolean } = {},
+  options: {
+    readonly pieceMetres?: number;
+    readonly slab?: boolean;
+    readonly neighbours?: { readonly before?: number; readonly after?: number };
+    /** #4451: how much further below the road each parapet wall is carried, in metres. */
+    readonly foot?: number;
+  } = {},
 ): void {
   const { roadAt, under } = roadUnder(profile, origin, corridor);
   const span = to - from;
@@ -2612,15 +2898,29 @@ export function deckPieces(
   const pieceMetres = Math.max(BRIDGE_PIECE_METRES, options.pieceMetres ?? BRIDGE_PIECE_METRES);
   const pieces = Math.min(BRIDGE_MAX_PIECES, Math.ceil(span / pieceMetres));
   const step = span / pieces;
+  const before = options.neighbours?.before;
+  const after = options.neighbours?.after;
+  const foot = Math.max(0, options.foot ?? 0);
+  /** The road where the piece before the deck begins and the piece after it ends. */
+  const lead = before === undefined ? undefined : roadAt(from - before);
+  const trail = after === undefined ? undefined : roadAt(to + after);
+  /** The road at each join, the deck's two ends included: one reading a join. */
+  const joins: RoadPoint[] = [];
+  for (let join = 0; join <= pieces; join += 1) joins.push(roadAt(from + join * step));
   for (let piece = 0; piece < pieces; piece += 1) {
-    const start = roadAt(from + piece * step);
-    const end = roadAt(from + (piece + 1) * step);
+    const start = joins[piece] as RoadPoint;
+    const end = joins[piece + 1] as RoadPoint;
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dz = end.z - start.z;
     const length = Math.hypot(dx, dy, dz);
     if (!(length > 0)) continue;
     const flat = Math.hypot(dx, dz);
+    // How the road turns where this piece meets the one before and the one after.
+    const previous = joins[piece - 1] ?? lead;
+    const next = joins[piece + 2] ?? trail;
+    const turnIn = previous === undefined ? 0 : turnBetween(previous, start, end);
+    const turnOut = next === undefined ? 0 : turnBetween(start, end, next);
     const ax = dx / length;
     const ay = dy / length;
     const az = dz / length;
@@ -2631,27 +2931,37 @@ export function deckPieces(
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2, z: (start.z + end.z) / 2 };
     for (const side of [1, -1]) {
       const out = ROAD_HALF_WIDTH_METRES + PARAPET_THICKNESS_METRES / 2;
+      /** A wall `width` across, its middle `lateral` out, run on round the outside of each join. */
+      const wall = (lateral: number, width: number): { along: number; length: number } => {
+        const outer = lateral + width / 2;
+        // In plan; along the piece's own slope it is `length / flat` longer.
+        const back = (joinReach(turnIn, side, outer, flat) * length) / flat;
+        const on = (joinReach(turnOut, side, outer, flat) * length) / flat;
+        return { along: (on - back) / 2, length: length + back + on };
+      };
+      const parapet = wall(out, PARAPET_THICKNESS_METRES);
       parts.push({
-        x: mid.x + nx * out * side,
-        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05,
-        z: mid.z + nz * out * side,
+        x: mid.x + nx * out * side + ax * parapet.along,
+        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 - foot / 2 + ay * parapet.along,
+        z: mid.z + nz * out * side + az * parapet.along,
         axisX: ax,
         axisY: ay,
         axisZ: az,
-        length,
+        length: parapet.length,
         width: PARAPET_THICKNESS_METRES,
-        height: PARAPET_HEIGHT_METRES + 0.1,
+        height: PARAPET_HEIGHT_METRES + 0.1 + foot,
       });
       // #501: the coping along its top, a little proud of its outer face.
       const coping = out + COPING_OVERHANG_METRES / 2;
+      const stone = wall(coping, PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES);
       parts.push({
-        x: mid.x + nx * coping * side,
-        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2,
-        z: mid.z + nz * coping * side,
+        x: mid.x + nx * coping * side + ax * stone.along,
+        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2 + ay * stone.along,
+        z: mid.z + nz * coping * side + az * stone.along,
         axisX: ax,
         axisY: ay,
         axisZ: az,
-        length,
+        length: stone.length,
         width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
         height: COPING_DEPTH_METRES,
       });
@@ -2669,6 +2979,45 @@ export function deckPieces(
     );
     if (slab !== undefined) parts.push(slab);
   }
+}
+
+/** A point of the road, as {@link roadUnder}'s `roadAt` gives it. */
+interface RoadPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/**
+ * How the road turns in plan from the chord `a`→`b` to the chord `b`→`c`, as
+ * the tangent of half the angle: positive towards the road's right
+ * (`terrain.ts`'s normal), negative towards its left. Not a number where a
+ * chord has no length in plan, which {@link joinReach} reads as no turn.
+ */
+function turnBetween(a: RoadPoint, b: RoadPoint, c: RoadPoint): number {
+  const ux = b.x - a.x;
+  const uz = b.z - a.z;
+  const vx = c.x - b.x;
+  const vz = c.z - b.z;
+  const lengths = Math.hypot(ux, uz) * Math.hypot(vx, vz);
+  const cos = (ux * vx + uz * vz) / lengths;
+  // The right-hand normal of `u` is (−uz, ux): `v` leans to it by this sine.
+  const sin = (ux * vz - uz * vx) / lengths;
+  // Past any real bend where the road doubles back: `joinReach` bounds it.
+  return sin / Math.max(1 + cos, 1e-6);
+}
+
+/**
+ * How much longer, in plan, a wall on `side` of the road (1 its right, −1 its
+ * left) is at a join the road turns through by `turn` ({@link turnBetween}),
+ * so that its `outer` face, that far from the road's middle, meets the next
+ * wall's: `outer` × tan(half the angle) on the outside of the bend, and
+ * nought on the inside, where square ends already overlap. Never more than
+ * half the piece's own length in plan, `flat`.
+ */
+function joinReach(turn: number, side: number, outer: number, flat: number): number {
+  const outside = -side * turn;
+  return outside > 0 ? Math.min(outside * outer, flat / 2) : 0;
 }
 
 /** How long an abutment is along the road, either side of its middle: 1.5 m. */

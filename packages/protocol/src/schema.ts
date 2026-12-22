@@ -217,6 +217,17 @@ export const LINE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
 /** A ride leader's pace steps (ADR 0104 D-3.7): one down or one up, and nothing else. */
 export const PACE_STEPS = ['down', 'up'] as const;
 
+/**
+ * A draft strength at its fullest, in whole percent (#4591): the model's own
+ * `k`. `0` is no draft.
+ */
+export const MAXIMUM_DRAFT_STRENGTH_PERCENT = 100;
+
+const DRAFT_STRENGTH = {
+  kind: 'integer',
+  minimum: 0,
+  maximum: MAXIMUM_DRAFT_STRENGTH_PERCENT,
+} as const;
 const LANE = { kind: 'integer', minimum: 0, maximum: LANE_COUNT - 1 } as const;
 /** A rider's speed and the line's: whole centimetres a second, 360 km/h at most. */
 const SPEED = { kind: 'integer', minimum: 0, maximum: 10_000 } as const;
@@ -270,6 +281,12 @@ export const MESSAGE_FIELDS = {
       },
     },
   },
+  // #4591: a group ride's rider's own draft strength. An input, as a lane is.
+  'draft-strength': {
+    sequence: { shape: COUNT },
+    atMs: { shape: COUNT },
+    percent: { shape: DRAFT_STRENGTH },
+  },
   welcome: {
     riderId: { shape: RIDER_ID },
     routeRef: {
@@ -289,6 +306,8 @@ export const MESSAGE_FIELDS = {
           reportIntervalMs: { shape: { kind: 'integer', minimum: 100, maximum: 60_000 } },
           frameIntervalMs: { shape: { kind: 'integer', minimum: 100, maximum: 60_000 } },
           drafting: { shape: { kind: 'enum', values: ['on', 'off'] } },
+          // #4591, version 7: absent is full strength.
+          draftStrengthPercent: { shape: DRAFT_STRENGTH, optional: true },
           lapRace: {
             shape: {
               kind: 'object',
@@ -472,6 +491,7 @@ export const CLIENT_MESSAGE_TYPES: readonly ClientMessage['type'][] = [
   'line-press',
   'line-pace',
   'line-order',
+  'draft-strength',
 ];
 
 /**

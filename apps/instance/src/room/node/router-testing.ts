@@ -30,6 +30,7 @@ export function ridePlan(roomId: string, overrides: Partial<RoomPlan> = {}): Roo
     countdownMs: 0,
     rejoinWindowMs: null,
     drafting: true,
+    draftStrengthPercent: 100,
     startedBy: 'any-seated-rider',
     ...overrides,
   };

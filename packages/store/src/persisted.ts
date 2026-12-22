@@ -67,6 +67,7 @@ import type {
   ReplanRecord,
   RouteProfile,
   Seconds,
+  ThresholdTestKind,
   Workout,
   WorkoutBlock,
 } from '@onyourleft/domain';
@@ -78,6 +79,7 @@ import {
   cameraFrameId,
   lapId,
   privacyZoneId,
+  ridableRouteId,
   routeId,
   segmentId,
   workoutId,
@@ -87,8 +89,10 @@ import type {
   ActivityCaloriesBasis,
   ActivityRecord,
   DraftSpan,
+  DraftStrengthFact,
   GroupRideCorrection,
   GroupRideFact,
+  ThresholdTestFact,
   GroupRideLogEntry,
   GroupRidePress,
   PacerModelFact,
@@ -127,6 +131,7 @@ import {
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
+  parseThresholdPowerSetBy,
   RIDE_WRITE_UP_SOURCES,
   RIDERLESS_SYNC_BASE_KINDS,
   SYNC_BASE_KINDS,
@@ -137,7 +142,7 @@ import { parseKitColour } from './kit-colour';
 import { parseRiderBody } from './rider-body';
 import { parseUnitSystem } from './unit-system';
 import { DEFAULT_VISIBILITY, parseVisibility } from './visibility';
-import { workoutBlockFactsOf } from './workout-block-persisted';
+import { workoutBlockFactsOf, workoutThresholdOf } from './workout-block-persisted';
 
 // --- On-disk shapes ---------------------------------------------------------
 
@@ -147,6 +152,8 @@ export interface PersistedAthlete {
   displayName: string;
   createdAt: number;
   thresholdPower?: number;
+  /** @see AthleteRecord.thresholdPowerSetBy — #3689, its source as its bare word. */
+  thresholdPowerSetBy?: { how: string; at: number };
   thresholdHeartRate?: number;
   mass?: number;
   /** @see AthleteRecord.calorieSex — #2432, stored as its bare word. */
@@ -212,10 +219,14 @@ export interface PersistedRideFacts {
    * shape, re-read whole on the way in and out: @see workoutBlockFactsOf
    */
   workoutBlocks?: unknown[];
+  /** @see RideFacts.workoutThreshold — #3670. Re-read on the way in and out: @see workoutThresholdOf */
+  workoutThreshold?: unknown;
   /** @see RideFacts.drafted — #2451. */
   drafted?: boolean;
   /** @see RideFacts.draftSpans — #2451. Re-read whole on the way in and out: @see draftSpansOf */
   draftSpans?: unknown[];
+  /** @see RideFacts.draftStrength — #4591. Re-read whole on the way in and out: @see draftStrengthOf */
+  draftStrength?: { minimumPercent: number; maximumPercent: number };
   /** @see RideFacts.openWorld — #3088. */
   openWorld?: boolean;
   /**
@@ -259,6 +270,13 @@ export interface PersistedRideFacts {
     routeId: unknown;
     position: unknown;
     wind?: { speedMetresPerSecond: unknown; fromBearing: unknown };
+  };
+  /** @see RideFacts.thresholdTest — #3834. Re-read whole on the way in and out: @see thresholdTestFactOf */
+  thresholdTest?: {
+    test: unknown;
+    firstBlock: unknown;
+    thresholdWatts?: unknown;
+    against?: unknown;
   };
 }
 
@@ -547,6 +565,12 @@ export function toPersistedAthlete(record: AthleteRecord): PersistedAthlete {
   if (record.thresholdPower !== undefined) {
     row.thresholdPower = record.thresholdPower;
   }
+  if (record.thresholdPowerSetBy !== undefined) {
+    row.thresholdPowerSetBy = {
+      how: record.thresholdPowerSetBy.how,
+      at: record.thresholdPowerSetBy.at,
+    };
+  }
   if (record.thresholdHeartRate !== undefined) {
     row.thresholdHeartRate = record.thresholdHeartRate;
   }
@@ -596,12 +620,27 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
   // Present is still validated, on the same terms as every other field: a
   // negative threshold on disk is a `StoreDecodeError` rather than a zone
   // table with a negative boundary.
+  //
+  // ⚠️ One above `THRESHOLD_POWER_MAXIMUM` is NOT refused here, though
+  // `setAthleteThresholds` will not write one. A row saved before the maximum
+  // existed may hold it, and every other athlete setting's write (units, mass
+  // and the rest) rebuilds the row from this decode: dropping it here would
+  // erase it from disk on the next such save, and refusing it would make the
+  // whole row unreadable. It is read as it is, kept, exported, and ignored by
+  // every reader that sets zones or a trainer target (`@onyourleft/domain` §`usableThresholdPower`).
   if (row.thresholdPower !== undefined) {
     record.thresholdPower = decoded(
       'athlete.thresholdPower',
       decodedNumber('athlete.thresholdPower', row.thresholdPower),
       watts,
     );
+  }
+  // #3689. Absent stays absent for the reason above; present but not a
+  // source and an instant reads as unset, for `calorieSex`' reason below —
+  // `records.ts` §`parseThresholdPowerSetBy`.
+  const setBy = parseThresholdPowerSetBy(row.thresholdPowerSetBy);
+  if (setBy !== undefined) {
+    record.thresholdPowerSetBy = setBy;
   }
   if (row.thresholdHeartRate !== undefined) {
     record.thresholdHeartRate = decoded(
@@ -750,10 +789,16 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   // back is written — and one that does not is left out, never the ride.
   const blocks = workoutBlockFactsOf(facts.workoutBlocks);
   if (blocks !== undefined) row.workoutBlocks = [...blocks];
+  // #3670: the same reader both ways; a value that does not read is left out.
+  const threshold = workoutThresholdOf(facts.workoutThreshold);
+  if (threshold !== undefined) row.workoutThreshold = threshold;
   // #2451: and the draft, the spans through their reader as the blocks are.
   if (facts.drafted !== undefined) row.drafted = facts.drafted;
   const spans = draftSpansOf(facts.draftSpans);
   if (spans !== undefined) row.draftSpans = spans.map(({ from, to }) => ({ from, to }));
+  // #4591: and the draft strength ridden in a room, through its reader.
+  const strength = draftStrengthOf(facts.draftStrength);
+  if (strength !== undefined) row.draftStrength = { ...strength };
   // #3088: the open world, which keeps the ride off every segment.
   if (facts.openWorld !== undefined) row.openWorld = facts.openWorld;
   // #2710: a race with AI bots, each record through its reader on the way in
@@ -778,11 +823,14 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
         ? {}
         : {
             // #3631: a `pull-length` press is kept with the length chosen.
-            // #3424: a `slower` or `faster` press with the target it set and when it was taken.
+            // #3424: a `slower` or `faster` press with the target it set and when it was taken;
+            // #3486: and a walkthrough's `chosen-speed`, the same way.
             presses: group.presses.map((each) =>
               each.press === 'pull-length'
                 ? { at: each.at, press: each.press, seconds: each.seconds }
-                : each.press === 'slower' || each.press === 'faster'
+                : each.press === 'slower' ||
+                    each.press === 'faster' ||
+                    each.press === 'chosen-speed'
                   ? {
                       at: each.at,
                       press: each.press,
@@ -823,7 +871,49 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
           }),
     };
   }
+  // #3834: the threshold test, through its reader on the way in too.
+  const test = thresholdTestFactOf(facts.thresholdTest);
+  if (test !== undefined) {
+    row.thresholdTest = {
+      test: test.test,
+      firstBlock: test.firstBlock,
+      ...(test.thresholdWatts === undefined ? {} : { thresholdWatts: test.thresholdWatts }),
+      ...(test.against === undefined ? {} : { against: test.against }),
+    };
+  }
   return row;
+}
+
+/** The threshold tests a ride can have been ridden as: `@onyourleft/domain` §`ThresholdTestKind`. */
+const THRESHOLD_TEST_FACT_KINDS: readonly ThresholdTestKind[] = ['ramp', 'twenty-minute'];
+
+/**
+ * A ride's threshold test (#3834) as it reads, or `undefined` — never a throw:
+ * a fact that does not read is dropped whole, never the ride. It reads when
+ * its test is one of the two, its first block is a whole number nought or
+ * more, its threshold (when it has one) a finite number above nought, and
+ * what that was ridden against (when it says) one of the two words.
+ */
+export function thresholdTestFactOf(value: unknown): ThresholdTestFact | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { test, firstBlock, thresholdWatts, against } = value as Record<string, unknown>;
+  if (!THRESHOLD_TEST_FACT_KINDS.includes(test as ThresholdTestKind)) return undefined;
+  if (typeof firstBlock !== 'number' || !Number.isInteger(firstBlock) || firstBlock < 0) {
+    return undefined;
+  }
+  if (
+    thresholdWatts !== undefined &&
+    (typeof thresholdWatts !== 'number' || !Number.isFinite(thresholdWatts) || thresholdWatts <= 0)
+  ) {
+    return undefined;
+  }
+  if (against !== undefined && against !== 'own' && against !== 'starting-point') return undefined;
+  return {
+    test: test as ThresholdTestKind,
+    firstBlock,
+    ...(thresholdWatts === undefined ? {} : { thresholdWatts }),
+    ...(against === undefined ? {} : { against }),
+  };
 }
 
 /** The longest route id a pacer log may name: **200** characters, far past a UUID's 36. */
@@ -1154,6 +1244,21 @@ export function draftSpansOf(value: unknown): readonly DraftSpan[] | undefined {
 }
 
 /**
+ * A ride's draft strength (#4591), or `undefined` when there is none or it
+ * does not read — dropped, never the ride: two whole percents from 0 to 100,
+ * the lowest not above the highest, and nothing else.
+ */
+export function draftStrengthOf(value: unknown): DraftStrengthFact | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { minimumPercent, maximumPercent } = value as Record<string, unknown>;
+  const percent = (each: unknown): each is number =>
+    typeof each === 'number' && Number.isInteger(each) && each >= 0 && each <= 100;
+  if (!percent(minimumPercent) || !percent(maximumPercent)) return undefined;
+  if (minimumPercent > maximumPercent) return undefined;
+  return { minimumPercent, maximumPercent };
+}
+
+/**
  * A room's id as the client takes one (`apps/web` §`instance-transport.ts`
  * `isRoomId`): an instance's own are 32 hex characters, an operator's may be
  * any short name of letters, digits, `_` and `-`.
@@ -1313,14 +1418,20 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
   const races = racesOf(facts.races);
   // #1319: never a throw either. @see workoutBlockFactsOf
   const workoutBlocks = workoutBlockFactsOf(facts.workoutBlocks);
+  // #3670: never a throw either, and never the blocks. @see workoutThresholdOf
+  const workoutThreshold = workoutThresholdOf(facts.workoutThreshold);
   // #2451: never a throw either. @see draftSpansOf
   const draftSpans = draftSpansOf(facts.draftSpans);
+  // #4591: nor here. @see draftStrengthOf
+  const draftStrength = draftStrengthOf(facts.draftStrength);
   // #2710: never a throw either. @see lapRacesOf
   const lapRaces = lapRacesOf(facts.lapRaces);
   // #2712: never a throw either. @see pacerModelOf
   const pacerModel = pacerModelOf(facts.pacerModel);
   // #3303: never a throw either. @see groupRideOf
   const groupRide = groupRideOf(facts.groupRide);
+  // #3834: never a throw either. @see thresholdTestFactOf
+  const thresholdTest = thresholdTestFactOf(facts.thresholdTest);
   return {
     ...(facts.ascent === undefined
       ? {}
@@ -1367,16 +1478,19 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
     ...replans,
     ...(races === undefined ? {} : { races }),
     ...(workoutBlocks === undefined ? {} : { workoutBlocks }),
+    ...(workoutThreshold === undefined ? {} : { workoutThreshold }),
     ...(facts.drafted === undefined
       ? {}
       : { drafted: decodedBoolean('activity.rideFacts.drafted', facts.drafted) }),
     ...(draftSpans === undefined ? {} : { draftSpans }),
+    ...(draftStrength === undefined ? {} : { draftStrength }),
     ...(lapRaces === undefined ? {} : { lapRaces }),
     ...(pacerModel === undefined ? {} : { pacerModel }),
     ...(groupRide === undefined ? {} : { groupRide }),
     ...(facts.openWorld === undefined
       ? {}
       : { openWorld: decodedBoolean('activity.rideFacts.openWorld', facts.openWorld) }),
+    ...(thresholdTest === undefined ? {} : { thresholdTest }),
   };
 }
 
@@ -1407,8 +1521,12 @@ export function fromPersistedActivity(row: PersistedActivity): ActivityRecord {
   // `fromPersistedWorkout` gives: a row is untyped until something checks it,
   // and an id that reached the database as the wrong kind of string is exactly
   // what a ghost lookup would then query with.
+  // #4351: a built-in course's id too — a circuit's, a level's or a
+  // preset's — which `routeId` refuses because no saved route may carry one.
   const linkedRoute =
-    row.routeId === undefined ? undefined : routeId(decodedString('activity.routeId', row.routeId));
+    row.routeId === undefined
+      ? undefined
+      : ridableRouteId(decodedString('activity.routeId', row.routeId));
   const record: ActivityRecord = {
     id: activityId(decodedString('activity.id', row.id)),
     athleteId: athleteId(decodedString('activity.athleteId', row.athleteId)),

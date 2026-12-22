@@ -39,6 +39,7 @@ import {
   snapshotFor,
   streamSetFor,
   syncBaseFor,
+  trimKeyFor,
   trustedDeviceKeyFor,
   workoutFor,
   workoutGoalsFor,
@@ -75,6 +76,7 @@ export async function seedEveryTable(harness: StoreHarness, owner: AthleteId): P
     updatedAt: unixSeconds(FIXTURE_EPOCH),
   };
   const { record: deviceKey, key } = await extractableDeviceKey(owner);
+  const trimKey = await trimKeyFor(owner);
   const signed = await signedRecordFor(ride, key);
 
   await harness.write(async (store) => {
@@ -91,6 +93,8 @@ export async function seedEveryTable(harness: StoreHarness, owner: AthleteId): P
       await store.appendRecordingChunk(chunk);
     }
     await store.putDeviceKey(deviceKey);
+    // #4449. The trim key is a device secret, erased with the athlete.
+    await store.putTrimKey(trimKey);
     await store.putActivityRecord(signed);
     await store.putMatchCheckpoint(checkpoint);
     // #384. A kept picture is the most sensitive row this store holds, and the

@@ -39,6 +39,14 @@
  * plugin manager's own `onPause`/`onResume` run in Java before the `eval` and
  * are unaffected.
  *
+ * One `pause` listener is admitted, and it is not Capacitor's (#4526): the
+ * menu loop's own `<audio>` element hears its media `pause` when another app
+ * takes audio focus (spike 0049 §3). Capacitor dispatches its event at
+ * `document`, and an event dispatched at `document` never reaches a listener
+ * on an element inside it, so that listener hears no lifecycle event. It is
+ * pinned by its exact line, so a second listener — or this one moved onto
+ * `document` or `window` — is a red run.
+ *
  * ⚠️ **Both halves are asserted, because each is a premise that can move.** A
  * Capacitor bump that sent a lifecycle event some OTHER way, or a screen here
  * that started listening for `pause`/`resume`, would turn "harmless" into "a
@@ -166,6 +174,11 @@ describe('the lifecycle events the shell sends a page — #480', () => {
       (root) => filesUnder(root, (name) => /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)),
     );
     expect(sources.length).toBeGreaterThan(100);
-    expect(linesMatching(sources, /addEventListener\(\s*['"`](pause|resume)['"`]/)).toEqual([]);
+    expect(linesMatching(sources, /addEventListener\(\s*['"`](pause|resume)['"`]/)).toEqual([
+      // #4526: the menu loop's own `<audio>` element's media `pause` (another
+      // app took audio focus), on the element, so Capacitor's `document`
+      // event never reaches it. The header says why; nothing else is admitted.
+      "menu-music.ts: made.addEventListener('pause', () => {",
+    ]);
   });
 });

@@ -10,7 +10,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { BlockChart } from '../workouts/BlockChart';
+import { ProfileChart } from '../workouts/ProfileChart';
 import type { BuiltInCard } from '../workouts/built-in';
 import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
 import { hardestShare, percentOf } from '../workouts/library';
@@ -364,7 +364,7 @@ export function TailorBuiltIn({ card, thresholds, onSaveCopy }: TailorBuiltInPro
             </li>
           ))}
         </ol>
-        <BlockChart segments={timeline.segments} />
+        <ProfileChart segments={timeline.segments} />
       </section>
 
       {/*

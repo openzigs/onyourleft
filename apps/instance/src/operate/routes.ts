@@ -16,7 +16,7 @@ import { errorResponse } from '../errors.ts';
 import { RECENT_PROBLEMS_KEPT } from '../log.ts';
 import type { Readiness } from '../readiness.ts';
 import { OPERATOR_ACTIONS, ROOM_END_REASONS } from '../store/sql-store.ts';
-import { json, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import { json, PAGE_QUERY, type Route, type RouteContext, type Schema } from '../route-kit.ts';
 import type { Operate, OperateOwner } from './operate.ts';
 
 function operateOf(context: RouteContext): Operate {
@@ -917,6 +917,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/log',
     sealed: 'only',
     operationId: 'getOperatorLog',
+    query: PAGE_QUERY,
     reaches: 'owner',
     admin: 'read',
     summary:

@@ -23,6 +23,7 @@ export type {
   ClientMessage,
   Countdown,
   Drafting,
+  DraftStrength,
   DropRule,
   Finish,
   Frame,
@@ -65,6 +66,7 @@ export {
   FLAG_COASTING,
   FLAG_FINISHED,
   FLAG_PLAUSIBILITY,
+  DRAFT_STRENGTH_PROTOCOL_VERSION,
   FRAME_INTERVAL_MS,
   INSTANCE_FULL_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
@@ -82,6 +84,7 @@ export {
   LINE_PHASES,
   LINE_PRESSES,
   LINE_ROLES,
+  MAXIMUM_DRAFT_STRENGTH_PERCENT,
   MAXIMUM_GAP_DECISECONDS,
   MAXIMUM_ITEM_EVENTS,
   MAXIMUM_LAPS,
@@ -109,3 +112,9 @@ export {
   REFUSAL_REASONS,
   utf8ByteLength,
 } from './codec';
+
+export {
+  BUILT_IN_COURSE_NAMESPACES,
+  isBuiltInCourseId,
+  type BuiltInCourseNamespace,
+} from './built-in-course';

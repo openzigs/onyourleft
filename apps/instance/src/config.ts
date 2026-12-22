@@ -69,6 +69,7 @@ import {
   type RawAllowanceSettings,
   type RawShareSettings,
 } from './analysis/allowance-settings.ts';
+import { readRiderLimits, type RawRiderLimits, type RiderLimits } from './rider-limits.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
 import { configuredHostProblem, isAddressLiteral } from './history/address.ts';
@@ -137,7 +138,8 @@ export interface RawConfig
     RawTermsSettings,
     RawSecurityTxtSettings,
     RawAllowanceSettings,
-    RawShareSettings {
+    RawShareSettings,
+    RawRiderLimits {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
@@ -389,6 +391,11 @@ export interface Config {
    * allowance. Absent: a hosted job runs on the rider's own key alone.
    */
   readonly shareModelKey?: true;
+  /**
+   * What one rider may keep and make (#4318, `rider-limits.ts`): absent on an
+   * instance whose operator set none of them, which limits nothing.
+   */
+  readonly riderLimits?: RiderLimits;
 }
 
 /**
@@ -639,6 +646,8 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
   const allowance = readAllowanceSettings(raw, problems);
   // #3512: Share mode, honoured only on the declared hosted instance.
   const share = readShareSettings(raw, allowance, problems);
+  // #4318: a rider's storage, rides a month and rooms a day; unset, no limit.
+  const riderLimits = readRiderLimits(raw, problems);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -681,6 +690,7 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       securityTxt,
       ...(allowance === undefined ? {} : { allowance }),
       ...(share.shareModelKey ? { shareModelKey: true as const } : {}),
+      ...(riderLimits === undefined ? {} : { riderLimits }),
     },
   };
 }

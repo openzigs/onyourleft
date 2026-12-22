@@ -40,6 +40,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { NO_LAND_CLASS, type LandClassMask } from '../land-class';
+import { HORIZON_SEGMENTS } from '../landform';
 import { NEARBY_STREETS_PER_FRAME } from '../nearby-streets';
 import {
   PORTAL_CLEAR_METRES,
@@ -67,7 +68,10 @@ import {
   BRIDGE_CLEARANCE_METRES,
   BRIDGE_HALF_SPAN_METRES,
   MAXIMUM_BRIDGE_PARTS,
+  PARAPET_HEIGHT_METRES,
   PARAPET_THICKNESS_METRES,
+  PIER_SPACING_METRES,
+  PIER_WIDTH_METRES,
   STREAM_HALF_WIDTH_METRES,
   WATER_UNDER_ROAD_MAX_METRES,
   inWater,
@@ -905,7 +909,7 @@ describe('a side street on a bridge is drawn as a deck, not dropped — #3105', 
   });
 });
 
-describe('a route ride is drawn as it was: the same map, on a profile that is not anchored — #3105', () => {
+describe('a route ride on the same map, on a profile that is not anchored — #3105, #4451', () => {
   /**
    * The open world's own view, corridor and mask, on a copy of the profile
    * that is drawn in the same frame and anchored to no ride: what `scene.ts`,
@@ -944,23 +948,40 @@ describe('a route ride is drawn as it was: the same map, on a profile that is no
     ).toHaveLength(1);
   });
 
-  it('stands no parapet along the mapped span and no portal at the tunnel', () => {
+  it('stands the mapped span’s parapets along both edges of the road, and no portal at the tunnel — #4451', () => {
     const seen = see(route, 200);
     const beside = parapets(seen.bridges).filter(
       (part) => Math.abs(Math.abs(part.x - xOf(0)) - ROAD_WIDTH_METRES / 2) < 1,
     );
-    // The stream's own bridge at the river's middle, and the span's ends bare.
-    expect(
-      gaps(beside, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES).length,
-    ).toBeGreaterThan(0);
+    // From one end of the mapped bridge to the other, on both edges: the
+    // stream's own bridge at the river's middle and the span's either side.
+    for (const side of [1, -1]) {
+      const edgeParts = beside.filter((part) => Math.sign(part.x - xOf(0)) === side);
+      expect(
+        gaps(edgeParts, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES),
+      ).toStrictEqual([]);
+    }
+    // No portal: a route's ground is its own heights, and no hill is over its tunnel.
     for (const north of [200, TUNNEL.south - 80]) {
       expect(see(route, north).bridges.filter((part) => part.finish === 'concrete')).toStrictEqual(
         [],
       );
     }
-    // Control: the anchored profile's frame, from the same place, has both.
+    // Control: the anchored profile's frame, from the same place, has a portal.
     const anchored = see(world, TUNNEL.south - 80);
     expect(anchored.bridges.filter((part) => part.finish === 'concrete').length).toBeGreaterThan(0);
+    // Control: the same route on a map with no bridge has the stream's bridge
+    // alone, and the span's ends bare.
+    const flatCorridor: World = {
+      ...route,
+      corridor: openWorldStreetCorridor(FRAME, [
+        { ...route.block, tiles: route.block.tiles.map((each) => ({ ...each, streets: [] })) },
+      ]),
+    };
+    const bare = parapets(see(flatCorridor, 200).bridges);
+    expect(
+      gaps(bare, BRIDGE.south + SPAN_SAMPLE_METRES, BRIDGE.north - SPAN_SAMPLE_METRES).length,
+    ).toBeGreaterThan(0);
   });
 
   it('draws no side street’s bridge as a deck', () => {
@@ -1040,9 +1061,116 @@ describe('the budgets hold on a long bridge — #3105', () => {
       2 * BRIDGE_HALF_SPAN_METRES + 250 - 2 * STREAM_HALF_WIDTH_METRES - 20,
     );
   });
+
+  it('stands the long bridge on piers in the river, and a route ride’s stream bridge on none — #4452', () => {
+    const piers = (parts: readonly BridgePart[]): BridgePart[] =>
+      stone(parts).filter((part) => part.width === PIER_WIDTH_METRES);
+    // The 250 m river: its deck is the water's width and a stream's banks,
+    // and its piers stand at the ends of equal bays of about 24 m.
+    const river = waterways(
+      wide.profile,
+      scatterSeed(wide.profile),
+      wide.land ?? NO_LAND_CLASS,
+    ).crossings.find((crossing) => crossing.halfWidth !== undefined);
+    const deck = 2 * (BRIDGE_HALF_SPAN_METRES + (river?.halfWidth ?? 0) - STREAM_HALF_WIDTH_METRES);
+    expect(deck).toBeGreaterThan(230);
+    const bays = Math.round(deck / PIER_SPACING_METRES);
+    // From the approach, where a rider sees them: the bank 300 m short of the river's middle.
+    const seen = see(wide, 0);
+    const found = piers(seen.bridges).sort((a, b) => a.z - b.z);
+    // One at the end of every bay but the last, less any where this road,
+    // which climbs out of a valley across the river, is down at the water.
+    expect(found.length).toBeGreaterThanOrEqual(bays - 3);
+    expect(found.length).toBeLessThanOrEqual(bays - 1);
+    for (const [index, pier] of found.entries()) {
+      // Under the ridden road, and in the water between the river's banks.
+      expect(Math.abs(pier.x - xOf(0))).toBeLessThan(0.5);
+      expect(between(northOf(pier), RIVER.south, RIVER.south + 250)).toBe(true);
+      const next = found[index + 1];
+      if (next !== undefined) {
+        expect(next.z - pier.z).toBeCloseTo(deck / bays, 1);
+      }
+      if (pier.height <= 0) {
+        throw new Error('a pier with no height');
+      }
+    }
+    expect(seen.bridges.length).toBeLessThanOrEqual(MAXIMUM_BRIDGE_PARTS);
+    // LAST of all the belt's boxes: after the deck and its ends (72 boxes),
+    // the mapped span's parapets beside the road and the side streets'
+    // decks, so a pier takes only the boxes those leave.
+    const tail = seen.bridges.slice(seen.bridges.length - found.length);
+    expect(piers(tail)).toHaveLength(found.length);
+    expect(piers(seen.bridges.slice(0, seen.bridges.length - found.length))).toStrictEqual([]);
+    // Non-vacuity: a side street's deck is in this view, and the box before
+    // the first pier is its parapet (`sideDeckParts`: a wall of the bare height).
+    const before = seen.bridges[seen.bridges.length - found.length - 1];
+    expect(before?.width).toBe(PARAPET_THICKNESS_METRES);
+    expect(before?.height).toBe(PARAPET_HEIGHT_METRES);
+    // ⚠️ And on the deck, where the side street's deck beside it and the
+    // roads crossing fill the belt, those have every box and no pier has one:
+    // a rider on the deck cannot see a pier under it. Half-way on, the piers
+    // have the four boxes that are left.
+    const onDeck = see(wide, 300);
+    expect(onDeck.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    expect(piers(onDeck.bridges)).toStrictEqual([]);
+    const sideWalls = (parts: readonly BridgePart[]): number =>
+      parts.filter(
+        (part) => part.width === PARAPET_THICKNESS_METRES && part.height === PARAPET_HEIGHT_METRES,
+      ).length;
+    expect(sideWalls(onDeck.bridges)).toBeGreaterThan(0);
+    const partFull = see(wide, 100);
+    expect(partFull.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    expect(piers(partFull.bridges).length).toBeGreaterThan(0);
+    expect(piers(partFull.bridges).length).toBeLessThan(found.length);
+    // The 60 m river's deck is 76 m: two piers, a third of the way along
+    // each, seen from the approach.
+    expect(piers(see(world, 100).bridges)).toHaveLength(2);
+    // A route ride crosses the same river at a stream's width: its 24 m bridge has none.
+    const profile = { ...world.profile };
+    drawProfileIn(profile, FRAME);
+    const route = see({ ...world, profile }, 200);
+    expect(stone(route.bridges).length).toBeGreaterThan(0);
+    expect(piers(route.bridges)).toStrictEqual([]);
+  });
 });
 
 /** The road's height at a view distance, in the profile's own datum. */
 function drawnRoadHeight(profile: RouteProfile, along: number): number {
   return elevationAt(profile, along);
 }
+
+describe('an open-world ride’s river is no sea on its horizon — #4065', () => {
+  /** The horizon's sea shares with the rider `north`, read off the frame the scene builds. */
+  function seaAt(world: World, north: number): number[] {
+    const { profile } = world;
+    const start = atStartLine(profile);
+    const frame = sceneFrame({
+      profile,
+      origin: corridorOrigin(profile),
+      state: { ...start, ride: { ...start.ride, distance: metres(alongOf(north)) } },
+      worldCorridor: world.corridor,
+      landClass: world.land,
+      structureItems: REALISTIC_STRUCTURE_ITEMS,
+    });
+    return [...frame.terrain.horizon.sea];
+  }
+
+  it('keeps the hills past a river 60 m across, whose far bank this mask calls unknown', () => {
+    const world = worldOf();
+    // The rider 300 m short of the river: every line north crosses it, and
+    // the land past it reads `unknown` on an open-world ride's mask.
+    const shares = seaAt(world, 0);
+    expect(shares).toHaveLength(HORIZON_SEGMENTS);
+    // A line that crosses 60 m of river at a slant, past the ground's edge,
+    // holds six points of it in 35 at the most.
+    expect(Math.max(...shares)).toBeLessThan(0.25);
+  });
+
+  it('still counts the water its tiles hold: a river 700 m across is open water to the north', () => {
+    const world = worldOf({ riverNorth: RIVER.south + 700 });
+    const shares = seaAt(world, 0);
+    expect(Math.max(...shares)).toBeGreaterThan(0.5);
+    // And none of it behind the rider, where there is no water at all.
+    expect(Math.min(...shares)).toBe(0);
+  });
+});

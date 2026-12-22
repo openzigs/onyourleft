@@ -77,6 +77,7 @@ import {
   RAMP_TEST,
   seconds,
   tailorWorkout,
+  TEST_OVER_REASON,
   thresholdShare,
   TWENTY_MINUTE_TEST,
   unixSeconds,
@@ -482,6 +483,30 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
   },
   /*
+   * #3664: `stepped` 7 s before its third effort ends (900 s): the Now card's
+   * countdown, "Next in 0:07" and the same next step `stepped` names, so the
+   * two cards can be measured against each other.
+   */
+  countdown: {
+    name: 'Two-minute efforts',
+    blocks: [
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.6) },
+      {
+        kind: 'intervals',
+        repeats: 5,
+        hardSeconds: seconds(120),
+        hardTarget: thresholdShare(1.05),
+        easySeconds: seconds(120),
+        easyTarget: thresholdShare(0.55),
+      },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 893,
+    holdingWatts: 263,
+    nowRiding: '2 min at 105%',
+    target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
+  },
+  /*
    * #3658: the widest the Now card's two readings can be — a four-digit
    * confirmed target and a block with more than an hour left (`1:39:59`) —
    * for the reflow cases, as `?readings=widest` is the live cards'.
@@ -498,6 +523,14 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     target: () => 1888,
   },
 };
+
+/**
+ * `rideview.html?workout=…&power=N` — #3659: the rider's last three seconds
+ * at N W, so the target gauge can be drawn under, in, over and past either
+ * end of its bar from one fixture. Absent, the fixture's own power.
+ */
+const POWER_PARAMETER = new URLSearchParams(window.location.search).get('power');
+const POWER_NOW = POWER_PARAMETER === null ? undefined : Number(POWER_PARAMETER);
 
 function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workout']> {
   const timeline = expandWorkout({ name: fixture.name, blocks: fixture.blocks });
@@ -520,6 +553,12 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
       // A hold that is running asked for exactly what the trainer confirmed.
       asked: range === undefined ? undefined : target,
     });
+  }
+  if (POWER_NOW !== undefined && Number.isFinite(POWER_NOW)) {
+    for (const index of [trace.length - 3, trace.length - 2, trace.length - 1]) {
+      const sample = trace[index];
+      if (sample !== undefined) trace[index] = { ...sample, power: POWER_NOW };
+    }
   }
   const last = trace.at(-1);
   return {
@@ -979,6 +1018,9 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'ramp-test') {
     return { ...riding, workout: rampTestWorkout() };
   }
+  if (WORKOUT_STATE === 'ramp-cool-down') {
+    return { ...riding, workout: rampCoolDownWorkout() };
+  }
   if (WORKOUT_STATE === 'twenty-test' || WORKOUT_STATE === 'twenty-test-cue') {
     return { ...riding, workout: twentyTestWorkout(WORKOUT_STATE === 'twenty-test-cue') };
   }
@@ -1029,6 +1071,24 @@ function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
     thresholdWatts: 237,
     test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
     trace: graphTrace(199),
+  };
+}
+
+/**
+ * `rideview.html?workout=ramp-cool-down` — Owner decision D1 (#3833): the
+ * ramp's cool-down after *Stop the test* on step 10, the one state that puts
+ * *Finish and save ride* and the panel's *Discard ride* on the screen. Its
+ * *More* is opened once the page is up, so *Keep riding without the workout*
+ * is on it too (`ride-targets.browser.spec.ts` finds every listed control).
+ */
+function rampCoolDownWorkout(): NonNullable<RideSnapshot['workout']> {
+  const ramp = rampTestWorkout();
+  return {
+    ...ramp,
+    elapsedSeconds: 480 + 9 * 60 + 30,
+    holdingWatts: undefined,
+    nowRiding: 'Cool-down, at your own pace',
+    test: { kind: 'ramp', stage: 'cool-down', endedBy: 'done', over: TEST_OVER_REASON },
   };
 }
 
@@ -2030,7 +2090,7 @@ function restoreAsShipped(): void {
   const notice = easedElement();
   const section = notice?.closest('section');
   const end = [...(section?.querySelectorAll('button') ?? [])].find(
-    (each) => textOf(each) === 'End workout',
+    (each) => textOf(each) === 'End workout and save',
   );
   const glyph = notice?.querySelector('.oyl-status__glyph')?.cloneNode(true);
   const label = notice?.querySelector('.oyl-status__label')?.cloneNode(true);
@@ -2148,6 +2208,15 @@ async function run(): Promise<void> {
     await until('the sensor banner', () => document.querySelector('[data-oyl-sensor-banner]'));
   } else if (RIDE_STATE === 'saved') {
     await until('the result card', () => document.querySelector('[data-oyl-result-card]'));
+  } else if (RIDE_STATE === 'idle' && STARTING_POINT !== null) {
+    // D4, #3836: idle with a test in the address, the ready-to-ride card's
+    // *Start* is the screen's one primary, and *Start recording* is under
+    // *More options*, not drawn until that is opened.
+    await until('the ready-to-ride card’s Start', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Start',
+      ),
+    );
   } else if (RIDE_STATE === 'idle' || RIDE_STATE === 'armed') {
     const awaited = RIDE_STATE === 'idle' ? 'Start recording' : 'Keep riding';
     await until(awaited, () =>
@@ -2169,10 +2238,24 @@ async function run(): Promise<void> {
         (each) => textOf(each) === 'Keep the plan',
       ),
     );
+  } else if (WORKOUT_STATE === 'ramp-cool-down') {
+    await until('Finish and save ride', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Finish and save ride',
+      ),
+    );
+    const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+    if (more === null) throw new Error('rideview harness: the cool-down has no More');
+    more.open = true;
+    await until('Keep riding without the workout', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
+        (each) => textOf(each) === 'Keep riding without the workout',
+      ),
+    );
   } else if (REPLAN_STATE !== undefined) {
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === 'End workout',
+        (each) => textOf(each) === 'End workout and save',
       ),
     );
   } else if (
@@ -2189,7 +2272,7 @@ async function run(): Promise<void> {
       WORKOUT_STATE === 'twenty-test' ||
       WORKOUT_STATE === 'twenty-test-cue'
         ? 'Stop the test'
-        : 'End workout';
+        : 'End workout and save';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
         (each) => textOf(each) === ends,

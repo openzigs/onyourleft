@@ -19,16 +19,19 @@
  * parameter, so no caller can hand it another rider's id.
  */
 
-import type { BeatsPerMinute, Watts } from '@onyourleft/domain';
+import { usableThresholdPower, type BeatsPerMinute, type Watts } from '@onyourleft/domain';
 import type { ActivityStore } from '@onyourleft/store';
 
 import { LOCAL_ATHLETE } from '../local-athlete';
 
-/** `GamePort.ownThresholdPower` over a store: `undefined` when none is set. */
+/**
+ * `GamePort.ownThresholdPower` over a store: `undefined` when none is set, or
+ * when the one set is above the maximum (`usableThresholdPower`).
+ */
 export function ownThresholdPowerFrom(
   store: Pick<ActivityStore, 'getAthlete'>,
 ): () => Promise<Watts | undefined> {
-  return async () => (await store.getAthlete(LOCAL_ATHLETE))?.thresholdPower;
+  return async () => usableThresholdPower((await store.getAthlete(LOCAL_ATHLETE))?.thresholdPower);
 }
 
 /**

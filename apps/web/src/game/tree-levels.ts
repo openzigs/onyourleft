@@ -97,7 +97,8 @@ export interface TreeLevels {
    * Which trees are ranked: `'visible'` only those the camera can see (the
    * product), `'in-view'` every tree the scatter belt keeps, down to 60 m
    * behind the rider — the ranking before #617's review, and the browser
-   * gate's control for it.
+   * gate's control for it. Since #4385 the shrubs' nearest meshes are ranked
+   * by it too (`three-renderer.ts` §`RealisticVegetationBelt`).
    */
   readonly rankOnly: 'visible' | 'in-view';
 }

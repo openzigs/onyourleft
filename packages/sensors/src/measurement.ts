@@ -82,7 +82,9 @@ export interface MeasurementEnvelope<Capability extends MeasurementCapability> {
    * and #43 difference those counters with
    * `@onyourleft/domain`'s `eventTimeIntervalSeconds`, which already knows about
    * the wrap; this field is the receive instant and is what a recorder should
-   * align samples on.
+   * align samples on — placed first on the sensor's own clock with
+   * `@onyourleft/domain`'s `createArrivalSmoother` (#4129), because delivery is
+   * late by a varying amount and a raw receive instant leaves seconds empty.
    *
    * Measurements fanned out from a single composite notification (FTMS Indoor
    * Bike Data carries power, cadence and speed together) all carry the **same**

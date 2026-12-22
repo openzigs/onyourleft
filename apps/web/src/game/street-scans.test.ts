@@ -19,6 +19,7 @@ import { JUNCTION_SLICE_UNITS, JunctionScan, mappedJunctions } from './cross-str
 import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
 import { pavementSides } from './footways';
 import { NO_LAND_CLASS } from './land-class';
+import { terrainCorridor } from './landform';
 import {
   NEARBY_STREET_SLICE_UNITS,
   NearbyStreetScan,
@@ -32,7 +33,7 @@ import { scatterSeed, WaysOutPlacing } from './scatter';
 import { sceneFrame } from './scene';
 import { anchorScenery } from './scenery-anchor';
 import { atStartLine } from './simulation';
-import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
+import { corridorOrigin, drawnRoadFrame, roadCorridor, type CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** Six kilometres of level road due north, and the same road again as another view of it. */
@@ -372,7 +373,16 @@ describe('one ride’s junctions, read a slice a frame — #3107', () => {
 describe('what a frame no longer reads — #3107', () => {
   it('reads no junction for the footways of a corridor that has none', () => {
     const { corridor, asked } = counted(TOWN);
-    expect(footwaysInView(corridor, ROAD, ORIGIN, SEED, NO_LAND_CLASS, 0, 0, [])).toBe(NO_FOOTWAYS);
+    const ground = terrainCorridor(
+      ROAD,
+      ORIGIN,
+      roadCorridor(ROAD, ORIGIN, 0),
+      SEED,
+      NO_LAND_CLASS,
+    );
+    expect(footwaysInView(corridor, ROAD, ORIGIN, SEED, NO_LAND_CLASS, 0, 0, [], ground)).toBe(
+      NO_FOOTWAYS,
+    );
     expect(footwayWalks(corridor, ROAD, ORIGIN, NO_LAND_CLASS)).toHaveLength(0);
     // Neither asked the corridor about a point of a street.
     expect(asked()).toBe(0);

@@ -107,7 +107,7 @@ describe('a route edited and saved over itself', () => {
       }),
     );
     const fresh = await open.read(async (store) => store.getRoute(ATHLETE_A, ID));
-    const outcome = replaceRouteLine(fresh!, edited, opened.updatedAt, NOW);
+    const outcome = await replaceRouteLine(fresh!, edited, opened.updatedAt, NOW);
     if (outcome.status !== 'saved') throw new Error(outcome.refusal.message);
 
     const read = await open.roundTrip(

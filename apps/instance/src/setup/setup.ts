@@ -83,7 +83,7 @@ import { adminCodeSha256 } from '../admin/code.ts';
 import { ADMIN_CONTENT_SECURITY_POLICY, adminResponse } from '../admin/headers.ts';
 import { INVITE_LIFETIME_SECONDS, readableCode } from '../auth/identity.ts';
 import type { OwnerClaim } from '../auth/owner-claim.ts';
-import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from '../auth/rate-limit.ts';
+import { clientKey, createRateLimiters, type RateLimit } from '../auth/rate-limit.ts';
 import {
   analysisModelNameProblem,
   REGISTRATION_MODES,
@@ -401,8 +401,10 @@ export function createExampleAddressSetup(options: {
 export function createSetup(options: SetupOptions): Setup {
   const { store } = options;
   const limits = options.limits ?? DEFAULT_SETUP_LIMITS;
-  const perAddress = createRateLimiter(limits.perAddress, options.now);
-  const overall = createRateLimiter(limits.overall, options.now);
+  // Each swept as it is made (#4469): no list to leave one off.
+  const rateLimiters = createRateLimiters(options.now);
+  const perAddress = rateLimiters.make(limits.perAddress);
+  const overall = rateLimiters.make(limits.overall);
   const seconds = (): number => Math.floor(options.now() / 1000);
   const origin = `http://localhost:${String(options.port)}`;
   const host = `localhost:${String(options.port)}`;
@@ -1139,9 +1141,8 @@ export function createSetup(options: SetupOptions): Setup {
     },
 
     sweepRateLimits() {
-      perAddress.sweep();
-      overall.sweep();
+      rateLimiters.sweep();
     },
-    rateLimitSweepPeriodMs: sweepPeriodMs([limits.perAddress, limits.overall]),
+    rateLimitSweepPeriodMs: rateLimiters.periodMs(),
   };
 }

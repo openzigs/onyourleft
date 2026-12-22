@@ -66,6 +66,8 @@
  */
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import {
   REALISTIC_BICYCLE_MAPS,
@@ -88,6 +90,8 @@ import {
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_FIELD_LIFE,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   houseModelFile,
   type HouseModelId,
   type RealisticBicycleMap,
@@ -104,6 +108,11 @@ import {
   WORDMARK_SOURCE_WORDS,
   WORDMARK_URL,
 } from '../brand/game-wordmark';
+import {
+  JERSEY_MARK_CREATOR,
+  JERSEY_MARK_SOURCE_WORDS,
+  JERSEY_MARK_URL,
+} from '../brand/jersey-mark';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
 import {
   KIT_ATLAS_PIXELS,
@@ -140,6 +149,14 @@ import {
   pixelDigest,
 } from './draw-bicycle-maps';
 import { drawSignAtlas, SIGN_ATLAS_WORDS, signAtlasDigest } from './draw-sign-atlas';
+import { GROWN_BARK_NAMES } from '../../src/game/grown-maps';
+import {
+  drawGrownMap,
+  GROWN_MAP_WORDS,
+  grownMapDigest,
+  type GrownMapKind,
+  type GrownSubject,
+} from './draw-grown-maps';
 
 /** The licences a realistic asset may carry: the two ADR 0026 D-4 admits under `apps/`. */
 export type KeptLicence = 'CC0-1.0' | 'CC-BY-4.0';
@@ -1722,62 +1739,51 @@ export const DOWNTOWN_KIT_SOURCE = {
 } as const;
 
 /**
- * The cows and sheep in the fields — #3286, the owner's ruling of 2026-11-28
- * on pull request #3384 (*"Replace the blocky cows, sheep and plain 8-sided
- * bales with real CC0 low-poly models"*), under ADR 0099 D-1: the cow and the
- * sheep of Quaternius's **Farm Animal Pack** (June 2018, seven animals).
+ * The cows and sheep in the fields — #3286, and since #4387 MODELLED by
+ * {@link FIELD_LIFE_SCRIPT} from the numbers committed in it: no pack, no
+ * download, nothing in the lock. From #3384 (the owner's ruling of 2026-11-28)
+ * until #4387 they were Quaternius's CC0 Farm Animal Pack's cow and sheep, cut
+ * to 560 triangles; on 2026-12-14 the owner judged them unrealistic (cows like
+ * folded paper on spike legs, far sheep like grey rocks) and asked for proper
+ * models. The pack's page stays in {@link QUATERNIUS_KIT_PAGES}, as admitted
+ * (ADR 0107), and nothing is taken from it.
  *
- * - `licencePage` is the pack's OWN page, whose details panel reads
- *   *"License CC0"* with a link to the CC0 1.0 deed, read on 2026-11-28.
- *   `realistic:fetch` reads it and refuses the pack unless it still says so.
- * - `page` is the pack's itch.io page, *"LowPoly Animated Animals"*, whose
- *   description reads *"6 Animated Animals … in FBX , OBJ and Blend format.
- *   CC0 License https://creativecommons.org/publicdomain/zero/1.0/"* and whose
- *   one download is `archive`. ⚠️ The names differ and the archive is the
- *   pack: its `Blends/`, `FBX/` and `OBJ/` hold the seven animals the pack's
- *   own page names (Cow, Horse, Llama, Pig, Pug, Sheep, Zebra), dated
- *   2018-06-08. The archive carries no licence file; the two pages state the
- *   grant. Quaternius's FAQ: *"none of the assets have any AI usage at all"*
- *   (ADR 0049 D-2, read for ADR 0099).
- * - The pack's own download, a shared Drive folder, answered *"Quota
- *   exceeded"* on 2026-11-28, as #3334 found for the kits. The archive was
- *   taken through itch.io's own free download, and is placed under
- *   `build/raw/<id>/`, unrenamed; its digest is in the lock.
- *
- * {@link FIELD_LIFE_SCRIPT} reads the two FBX files, never the pack's `.blend`
- * files, which can carry a script.
- *
- * ⚠️ **The bale is not the pack's.** No CC0 source ADR 0099 admits publishes
- * a round bale, of those read on 2026-11-28: this pack, the Ultimate
- * Animated Animal Pack, the Farm Buildings and Ultimate Crops packs, the
- * Medieval Village MegaKit and the Fantasy Props MegaKit (Quaternius), and
- * Poly Haven's models. The Medieval Village Pack has a `Hay.blend`, behind the
- * same exhausted Drive quota, and it is a `.blend`. So the script makes the
- * bale, and it is this repository's own work.
+ * ⚠️ **The bale was never the pack's.** No CC0 source ADR 0099 admits
+ * publishes a round bale, of those read on 2026-11-28: the Farm Animal Pack,
+ * the Ultimate Animated Animal Pack, the Farm Buildings and Ultimate Crops
+ * packs, the Medieval Village MegaKit and the Fantasy Props MegaKit
+ * (Quaternius), and Poly Haven's models. So the script has made the bale since
+ * #3384, and it is this repository's own work, as the animals now are.
  */
-export const FIELD_LIFE_SOURCE = {
-  id: 'quaternius-farm-animal-pack',
-  licencePage: 'https://quaternius.com/packs/farmanimal.html',
-  licencePhrase:
-    'License<div class="text-right"><a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" >CC0</a>',
-  page: 'https://quaternius.itch.io/lowpoly-animated-animals',
-  archive: 'Farm Animals Animated  by Quaternius.zip',
-  models: { cow: 'FBX/Cow.fbx', sheep: 'FBX/Sheep.fbx' },
-} as const;
+export const FIELD_LIFE_MODELLED_ON = '2026-12-14';
 
-/** One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s `<shape>`. */
+/**
+ * One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s
+ * `<shape>`, `name|kind|pose|coat|size|level|triangles`.
+ */
 export function fieldLifeShapeArgument(node: FieldLifeNode): string {
   if (node.kind === 'bale') {
-    return `${node.name}|made|lying|-|${String(BALE_SIZE.diameter)}|${String(FIELD_LIFE_SHAPE_TRIANGLES.bale)}`;
+    return `${node.name}|bale|lying|-|${String(BALE_SIZE.diameter)}|near|${String(FIELD_LIFE_SHAPE_TRIANGLES.bale)}`;
   }
   return [
     node.name,
-    FIELD_LIFE_SOURCE.models[node.kind],
+    node.kind,
     node.pose,
     node.coat,
     String(FIELD_LIFE_LENGTH_METRES[node.kind]),
+    node.level,
     String(FIELD_LIFE_SHAPE_TRIANGLES[node.level]),
   ].join('|');
+}
+
+/**
+ * The digest of a MODELLED output's input — #4387: the script itself, whose
+ * numbers are the model, read from this checkout. Its row's `inputsha256`.
+ */
+export function modelledDigest(script: string): string {
+  return createHash('sha256')
+    .update(readFileSync(fileURLToPath(new URL(script, import.meta.url))))
+    .digest('hex');
 }
 
 /** The picture {@link DOWNTOWN_KIT_SCRIPT} writes beside the kit's GLB, before `encode-ktx2.ts` — #3334. */
@@ -2091,23 +2097,6 @@ export const SOURCES: readonly AssetSource[] = [
       ],
     },
   },
-  // #3286: the cows and sheep in the fields (ADR 0099 D-1), taken through itch.io.
-  {
-    id: FIELD_LIFE_SOURCE.id,
-    licencePage: FIELD_LIFE_SOURCE.licencePage,
-    licencePhrase: FIELD_LIFE_SOURCE.licencePhrase,
-    licence: 'CC0-1.0',
-    author: 'Quaternius',
-    origin: {
-      from: 'placed',
-      host: 'itch.io',
-      issue: 3286,
-      downloadedBy: 'an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
-      archive: FIELD_LIFE_SOURCE.archive,
-      page: FIELD_LIFE_SOURCE.page,
-      members: Object.values(FIELD_LIFE_SOURCE.models).map((path) => ({ path })),
-    },
-  },
 ];
 
 /** The Blender version every derived asset was made with, and the one a re-run must use. */
@@ -2343,6 +2332,30 @@ export type OutputRecipe =
    * `inputsha256`.
    */
   | { readonly how: 'signs'; readonly ktx2: Ktx2Step }
+  /**
+   * A map the trees and bushes grown in code wear — #3322:
+   * {@link GROWN_MAPS_SCRIPT} draws its RGBA pixels from arithmetic and
+   * {@link KTX2_SCRIPT} encodes them, as the road signs' atlas is made. No
+   * upstream input; the pixels' digest is the row's `inputsha256`.
+   */
+  | {
+      readonly how: 'grown';
+      readonly subject: GrownSubject;
+      readonly map: GrownMapKind;
+      readonly ktx2: Ktx2Step;
+    }
+  /**
+   * A model this repository MAKES — #4387: its script builds it in Blender
+   * from the numbers committed in the script itself. No upstream input and
+   * nothing in the lock; the script is the input, and its digest
+   * ({@link modelledDigest}) is the row's `inputsha256`.
+   */
+  | {
+      readonly how: 'modelled';
+      readonly script: string;
+      /** The arguments after the output paths — which shapes, what budget. */
+      readonly args: readonly string[];
+    }
   /** Made by a Blender script: {@link inputDigest} of the source's locked files is its input. */
   | {
       readonly how: 'blender';
@@ -2371,8 +2384,9 @@ export type OutputRecipe =
        */
       readonly alsoReads?: readonly string[];
       /**
-       * #623: the app's mark, drawn by `tools/icons/generate-icons.ts`
-       * §`drawMark` at this many pixels and handed to the run as a PNG, last.
+       * #623: the app's mark at this many pixels, handed to the run as a PNG,
+       * last — since #968 the owner's shield, `tools/brand/jersey-mark.ts`
+       * §`committedJerseyMark`.
        */
       readonly mark?: number;
       /**
@@ -2427,6 +2441,12 @@ export interface AlsoWritten {
   readonly ktx2?: Ktx2Step;
   /** What it is, in words, where it is not a tree's impostor strip — #623. */
   readonly modified?: string;
+  /**
+   * #968: it carries the owner's mark — the rider's colour map, which prints
+   * it, and the occlusion/roughness map, whose main-colour channel it cuts —
+   * so it is CC-BY-4.0 and credits the owner, whatever its source's licence.
+   */
+  readonly wearsOwnersMark?: true;
 }
 
 /** A second file that IS encoded: every tree's impostor strip. */
@@ -2494,6 +2514,12 @@ export const DRAW_SCRIPT = 'draw-bicycle-maps.ts';
  */
 export const DRAWN_FROM = 'this repository';
 
+/**
+ * What a modelled output's {@link OutputSpec.from} names: no {@link SOURCES}
+ * entry, because nothing was downloaded — #4387.
+ */
+export const MODELLED_FROM = 'this repository, modelled';
+
 /** The tools a drawn map is made with: the drawing runs under the repository's own Node. */
 export const DRAWN_TOOL = `Node.js 24 (.nvmrc), then ${PINNED_KTX}`;
 
@@ -2513,6 +2539,42 @@ export const SIGNS_DRAWN_ON = '2026-11-27';
  * script draws them, and a KTX2 is never flipped on load.
  */
 export const SIGN_ATLAS_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: 'top-left' };
+
+/** Where the grown species' maps are drawn — #3322. @see OutputRecipe */
+export const GROWN_MAPS_SCRIPT = 'draw-grown-maps.ts';
+
+/** The date #3322's maps were drawn and dedicated — their rows' `read`. */
+export const GROWN_MAPS_DRAWN_ON = '2026-12-18';
+
+/**
+ * How each of the grown species' maps is encoded — #3322: the leaf atlas's
+ * colour as ETC1S with its alpha, because every sprig is a cut-out; a bark's
+ * colour as ETC1S; a normal map as UASTC. None is flipped: a grown card reads
+ * its picture from the top row (`src/game/grown-maps.ts`
+ * §`leafCellTransform`), and a bark tile repeats whichever way up it is.
+ */
+export function grownMapKtx2(subject: GrownSubject, map: GrownMapKind): Ktx2Step {
+  if (map === 'normal') return { encoding: 'normal', origin: 'top-left' };
+  return { encoding: subject === 'leaves' ? 'colour-alpha' : 'colour', origin: 'top-left' };
+}
+
+/** The file one of the grown species' maps ships as. */
+export function grownMapFile(subject: GrownSubject, map: GrownMapKind): string {
+  return subject === 'leaves' ? REALISTIC_GROWN_LEAVES[map] : REALISTIC_GROWN_BARK[subject][map];
+}
+
+/** Every map of the grown species: the leaf atlas's two, then each bark's two. */
+export const GROWN_MAP_OUTPUTS: readonly {
+  readonly subject: GrownSubject;
+  readonly map: GrownMapKind;
+}[] = (['leaves', ...GROWN_BARK_NAMES] as const).flatMap((subject) =>
+  (['colour', 'normal'] as const).map((map) => ({ subject, map })),
+);
+
+/** The digest of the pixels one grown map's encoder reads — its row's `inputsha256`. */
+export function grownDigest(subject: GrownSubject, map: GrownMapKind): string {
+  return grownMapDigest(drawGrownMap(subject, map));
+}
 
 /** What a wordmark output's {@link OutputSpec.from} names — #966: the owner's committed artwork. */
 export const WORDMARK_FROM = 'the owner';
@@ -2555,14 +2617,15 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
   // body or found the moving vertices differently is not this one.
   [REALISTIC_RIDER_PACK.lod]: { triangles: 1998, vertices: 1352, moving: 361, phases: 32 },
   // #2495: the rider's eyes, paid for out of the body's share of its 9 000.
-  [REALISTIC_RIDER]: { eyeTriangles: RIDER_EYE_TRIANGLES, triangles: 8996, crashMoments: 6 },
+  // #3022: and the crash clip's moments, the get-back-on's among them.
+  [REALISTIC_RIDER]: { eyeTriangles: RIDER_EYE_TRIANGLES, triangles: 8996, crashMoments: 96 },
   // #2839: the female rider, held to the same eyes and the same crash clip.
   [REALISTIC_RIDER_FEMALE]: {
     eyeTriangles: RIDER_EYE_TRIANGLES,
     // #2839's second round: and her hair, paid for out of her body's share.
     hairTriangles: 212,
     triangles: 8994,
-    crashMoments: 6,
+    crashMoments: 96,
   },
   // The people (PR #2844): the thigh's faces dropped under the one skirt, and
   // the vertices the fingers' curl moved, over all three. A run that found a
@@ -2579,9 +2642,9 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
     sourceTriangles: 9567,
     repeatedTrianglesDropped: 0,
   },
-  // #3286: the field life's shapes. A run that lost a shape, or cut one
-  // differently, is not this one.
-  [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 3712 },
+  // #3286: the field life's shapes. A run that lost a shape, or modelled one
+  // differently (#4387), is not this one.
+  [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 6672 },
   [REALISTIC_DELIVERY_CAR]: {
     triangles: 1222,
     sourceTriangles: 1198,
@@ -2619,7 +2682,7 @@ export const RIDER_CRASH = `${PIPELINE_DIRECTORY}blender/rider_crash.py`;
 export const RIDER_CRASH_POSE = `${PIPELINE_DIRECTORY}rider-crash.ts`;
 /** The side of each of the rider's three maps, in texels — #623. */
 export const RIDER_TEXTURE_PIXELS = 1024;
-/** The side of the mark's picture `process_rider.py` samples. */
+/** The side of the mark's picture `process_rider.py` samples (`brand/jersey-mark.ts`). */
 export const RIDER_MARK_PIXELS = 256;
 /** The PNGs the rider's run writes, which the encoder turns into {@link REALISTIC_RIDER_MAPS}. */
 export const RIDER_MADE = {
@@ -2767,7 +2830,8 @@ export const OUTPUTS: readonly OutputSpec[] = [
           file: REALISTIC_RIDER_MAPS.colour,
           made: RIDER_MADE.colour,
           ktx2: { encoding: 'colour', origin: 'top-left' },
-          modified: `the On Your Left house kit's colour map, drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT} onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and this app's own two-chevron mark from apps/web/tools/icons/generate-icons.ts, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009) and dedicated CC0-1.0 as the app icons are (ADR 0024 D-5)`,
+          modified: `the On Your Left house kit's colour map, drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT} onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and on the upper back the owner's shield mark (#968), box-filtered to about a texel a pixel and printed in its own colours, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009); the mark is the owner's CC-BY-4.0 art, so this map is CC-BY-4.0`,
+          wearsOwnersMark: true,
         },
         {
           file: REALISTIC_RIDER_MAPS.normal,
@@ -2779,11 +2843,12 @@ export const OUTPUTS: readonly OutputSpec[] = [
           file: REALISTIC_RIDER_MAPS.orm,
           made: RIDER_MADE.orm,
           ktx2: { encoding: 'data', origin: 'top-left' },
-          modified: `ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT}`,
+          modified: `ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT}; the blue channel is cut by the owner's shield mark (#968), so this map is CC-BY-4.0`,
+          wearsOwnersMark: true,
         },
       ],
     },
-    modified: `the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at its default gender, age and ethnic mix with muscle at 85 % and weight at 25 % — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses and eyes leave of 8 998 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet (a plain shell with closed vents, and straps laid along the head) and glasses (forward-facing lenses, and arms along the temples) built round the head’s own vertices, with an eyeball in each socket (#2495) — the front of a ball at the centre and radius of MakeHuman’s own CC0 eye helper, looking along its own eye bone, drawn in a pupil, an iris and a white from the numbers in ${RIDER_KIT}, ${String(RIDER_EYE_TRIANGLES)} triangles — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493): the skeleton posed at each of the moments in ${RIDER_CRASH} — thrown, landed, down and rising, between the riding pose at the start and the end — on the timeline of src/game/delivery/crash-look.ts and from the riding joints src/game/bicycle.ts gives (read by ${RIDER_CRASH_POSE}), as src/game/three-renderer.ts poses the rider, every bone's rotation and the root's position at each. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is`,
+    modified: `the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at its default gender, age and ethnic mix with muscle at 85 % and weight at 25 % — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses and eyes leave of 8 998 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet (a plain shell with closed vents, and straps laid along the head) and glasses (forward-facing lenses, and arms along the temples) built round the head’s own vertices, with an eyeball in each socket (#2495) — the front of a ball at the centre and radius of MakeHuman’s own CC0 eye helper, looking along its own eye bone, drawn in a pupil, an iris and a white from the numbers in ${RIDER_KIT}, ${String(RIDER_EYE_TRIANGLES)} triangles — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493): the skeleton posed at each of the moments in ${RIDER_CRASH} — thrown, landed and down, then (#3022) getting back on: rolling and sitting up off the road, crouching, lifting the bicycle by its saddle and bar, a leg over and seated, between the riding pose at the start and the end — on the timeline of src/game/delivery/crash-look.ts and from the riding joints src/game/bicycle.ts gives (read by ${RIDER_CRASH_POSE}), as src/game/three-renderer.ts poses the rider, every bone's rotation and the root's position at each. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is`,
   },
   // #2839: the female rider — the same run at `process_rider.py` §`BUILDS`'
   // female build. It draws and bakes its own three maps into the scratch
@@ -2874,6 +2939,16 @@ export const OUTPUTS: readonly OutputSpec[] = [
     recipe: { how: 'signs', ktx2: SIGN_ATLAS_KTX2 },
     modified: `${SIGN_ATLAS_WORDS}; then ${encodingWords(SIGN_ATLAS_KTX2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
   },
+  // #3322: the maps the species grown in code wear, drawn here.
+  ...GROWN_MAP_OUTPUTS.map(({ subject, map }): OutputSpec => {
+    const ktx2 = grownMapKtx2(subject, map);
+    return {
+      file: grownMapFile(subject, map),
+      from: DRAWN_FROM,
+      recipe: { how: 'grown', subject, map, ktx2 },
+      modified: `${GROWN_MAP_WORDS[subject]}${map === 'normal' ? '; this is its normal map, made from the same drawing' : ''}; then ${encodingWords(ktx2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
+    };
+  }),
   // #966: the game's wordmark, made from the owner's committed artwork.
   {
     file: REALISTIC_WORDMARK,
@@ -2961,18 +3036,17 @@ export const OUTPUTS: readonly OutputSpec[] = [
     modified: `${String(KIT_PIECES.length)} facade pieces from ${String(downtownKitFiles().length)} of the kit's models (each named in inputs.lock.json; their names are too long to break on a narrow Credits screen), each read from its glTF: the faces nobody outside a building sees dropped (the kit's MI_InteriorWall, MI_FakeInterior, MI_InteriorFloor and MI_InteriorRoof), the roof piece stood upright, a door frame's opening closed with the kit's own door leaf or a pane of glass, its texture coordinates replaced by a projection straight onto the wall's plane into its cell of the pieces' atlas, a second set added that carries each face's colour class (wall, trim, accent or fixed), faces of no area dissolved and every face shaded flat, and its materials, pictures and vertex colours dropped; ${String(KIT_PIECES.filter((piece: KitPiece) => piece.mesh !== undefined).length)} of the pieces are another's mesh in a second cell of the atlas (the brick pieces walled in the kit's concrete) and have no mesh of their own; four are not the kit's: an awning, a sign band and a ladder made by this repository's script of a few boxes and quads, and a slab it lays under the kit's own railing; one mesh a piece named by its id, geometry and texture coordinates only, the picture in the atlas`,
     credit: { creator: 'Quaternius', url: DOWNTOWN_KIT_SOURCE.page },
   },
-  // #3286: the cows, the sheep and the bale in the fields (ADR 0099 D-1).
+  // #3286: the cows, the sheep and the bale in the fields; since #4387 all
+  // three modelled here, from the script's own numbers.
   {
     file: REALISTIC_FIELD_LIFE,
-    from: FIELD_LIFE_SOURCE.id,
+    from: MODELLED_FROM,
     recipe: {
-      how: 'blender',
+      how: 'modelled',
       script: FIELD_LIFE_SCRIPT,
       args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
     },
-    // Kept short: the Credits screen lays it in a column (#2067's height case).
-    modified: `the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles, one colour a corner; the round bale is this repository's own`,
-    credit: { creator: 'Quaternius', url: FIELD_LIFE_SOURCE.page },
+    modified: `a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, one colour a corner; and a round bale. Since #4388 each animal corner's part is its colour's fourth channel, and each near, head-up animal's node carries the points and the angle its parts turn about and by`,
   },
 ];
 
@@ -3526,6 +3600,24 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       ['tool', DRAWN_TOOL],
     ];
   }
+  if (output.recipe.how === 'modelled') {
+    const script = `${PIPELINE_DIRECTORY}${output.recipe.script}`;
+    return [
+      ['path', `${OUTPUT_DIRECTORY}/${file}`],
+      [
+        'source',
+        `This repository, #4387 (https://github.com/openzigs/onyourleft/issues/4387) — modelled in Blender from the numbers in ${script}. Nothing was downloaded, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
+      ],
+      ['licence', 'CC0-1.0'],
+      ['read', FIELD_LIFE_MODELLED_ON],
+      ['sha256', sha256],
+      ['modified', output.modified ?? ''],
+      ['input', script],
+      ['inputsha256', modelledDigest(output.recipe.script)],
+      ['script', script],
+      ['tool', PINNED_BLENDER],
+    ];
+  }
   if (output.recipe.how === 'signs') {
     return [
       ['path', `${OUTPUT_DIRECTORY}/${file}`],
@@ -3540,6 +3632,26 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       ['input', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
       ['inputsha256', signAtlasDigest(drawSignAtlas())],
       ['script', `${PIPELINE_DIRECTORY}${SIGN_ATLAS_SCRIPT}`],
+      ['tool', DRAWN_TOOL],
+    ];
+  }
+  if (output.recipe.how === 'grown') {
+    return [
+      ['path', `${OUTPUT_DIRECTORY}/${file}`],
+      [
+        'source',
+        `This repository, #3322 — drawn from arithmetic by ${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT} for the trees and bushes grown in code, to the layout src/game/grown-maps.ts states. Nothing was downloaded, photographed, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
+      ],
+      ['licence', 'CC0-1.0'],
+      ['read', GROWN_MAPS_DRAWN_ON],
+      ['sha256', sha256],
+      ['modified', output.modified ?? ''],
+      [
+        'input',
+        `${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}#${output.recipe.subject}-${output.recipe.map}`,
+      ],
+      ['inputsha256', grownDigest(output.recipe.subject, output.recipe.map)],
+      ['script', `${PIPELINE_DIRECTORY}${GROWN_MAPS_SCRIPT}`],
       ['tool', DRAWN_TOOL],
     ];
   }
@@ -3645,8 +3757,15 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
   const placed = SOURCES.find((each) => each.id === source.id)?.origin;
   // #2540: a CC0 file whose output names a credit records it too, as the
   // stylised world's Kenney rows do, though CC0 asks for none.
-  const credit =
-    source.licence !== 'CC-BY-4.0' && output.credit === undefined
+  // #968: a map that carries the owner's mark credits the owner, under the
+  // mark's licence, whatever its source's.
+  const owners = impostor?.wearsOwnersMark === true;
+  const credit = owners
+    ? [
+        ['creator', JERSEY_MARK_CREATOR],
+        ['url', JERSEY_MARK_URL],
+      ]
+    : source.licence !== 'CC-BY-4.0' && output.credit === undefined
       ? []
       : [
           ['creator', output.credit?.creator ?? source.authors],
@@ -3659,9 +3778,9 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
     ['path', path],
     [
       'source',
-      `${origin}, ${titled(source.id, by)}${alsoFrom}; made by this repository's asset pipeline (#430) from the files inputs.lock.json records`,
+      `${origin}, ${titled(source.id, by)}${alsoFrom}${owners ? `, wearing ${JERSEY_MARK_SOURCE_WORDS}` : ''}; made by this repository's asset pipeline (#430) from the files inputs.lock.json records`,
     ],
-    ['licence', source.licence],
+    ['licence', owners ? 'CC-BY-4.0' : source.licence],
     ['read', source.read],
     ['sha256', sha256],
     ...(credit as [string, string][]),

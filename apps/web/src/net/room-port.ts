@@ -7,7 +7,7 @@
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method on
  * a port interface (WIRE003) and every export of this file (WIRE002). The
  * production implementation, {@link createRoomPort}, is exported from HERE so
- * that `main.tsx` is the only production code that names it — and deleting
+ * that `late-ports.ts` is the only production code that names it — and deleting
  * that wiring is a red `check:wiring`, not a game that quietly never joins.
  *
  * ## Where the socket is — ADR 0036 D-3 (a)
@@ -63,6 +63,7 @@ import {
 } from '../instance/instance-transport';
 import {
   RoomSession,
+  type RoomDraftStrength,
   type RoomLapRace,
   type RoomLink,
   type RoomRace,
@@ -122,6 +123,19 @@ export interface RoomConnection {
    * room's newest frame, `1` alone or with drafting off. The room corrects it.
    */
   draftFactor(): number;
+  /**
+   * The draft strength this rider is ridden at, and whether they may move it
+   * — #4591: the room's and fixed in a race, the rider's own in a group ride
+   * that drafts. `undefined` in a room with drafting off, one that says no
+   * strength, and while not joined. @see RoomSession.draftStrength
+   */
+  draftStrength(): RoomDraftStrength | undefined;
+  /**
+   * The rider moved their draft strength to `percent`, a whole number from 0
+   * to 100 — #4591: an input the room validates again. Changes nothing where
+   * {@link draftStrength} is not `adjustable`.
+   */
+  setDraftStrength(percent: number): void;
   /**
    * A lap race, as the room has said it — #1911: its laps and items, and its
    * newest frame's offsets, lanes, held items, laps and item events.
@@ -336,6 +350,10 @@ export function roomPortOver(
         own: () => session.own(),
         standings: () => session.standings(),
         draftFactor: () => session.draftFactor(),
+        draftStrength: () => session.draftStrength(),
+        setDraftStrength: (percent) => {
+          session.setDraftStrength(percent);
+        },
         lapRace: () => session.lapRace(),
         useItem: () => session.useItem(),
         changeLane: (lane) => session.changeLane(lane),
@@ -355,7 +373,7 @@ export function roomPortOver(
   };
 }
 
-/** The production {@link RoomPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link RoomPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createRoomPort(options: RoomPortOptions): RoomPort {
   // One clock for the port's life (ADR 0047 D-9), whichever room it joins.
   const accountSession = heldAccountSession({

@@ -112,7 +112,7 @@ function stubWith(sideCamera?: SideCameraReportRecord | 'unreadable'): DetailPor
 
 const OBSERVED = [
   SIDE_OBSERVATION_SENTENCES.torso.decreased,
-  SIDE_OBSERVATION_SENTENCES.knee.increased,
+  SIDE_OBSERVATION_SENTENCES.head.increased,
 ];
 
 describe('only for a ride the side camera filmed', () => {
@@ -163,6 +163,24 @@ describe('it renders only what the vocabulary file can say', () => {
     );
     expect(section?.textContent).not.toContain('142');
     expect(section?.textContent).toContain(SIDE_OBSERVATION_SENTENCES.elbow.increased);
+    expect(section?.textContent).toContain(SIDE_REPORT_WITHHELD);
+  });
+
+  it('withholds a knee or saddle sentence an earlier build saved, and keeps the rest (#3030)', async () => {
+    const section = await open(
+      stubWith(
+        report([
+          SIDE_OBSERVATION_SENTENCES.torso.decreased,
+          SIDE_OBSERVATION_SENTENCES.knee.increased,
+          SIDE_OBSERVATION_SENTENCES.saddle.decreased,
+        ]),
+      ),
+    );
+    expect([...(section?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+      SIDE_OBSERVATION_SENTENCES.torso.decreased,
+    ]);
+    expect(section?.textContent).not.toContain('pedal stroke');
+    expect(section?.textContent).not.toContain('on the saddle');
     expect(section?.textContent).toContain(SIDE_REPORT_WITHHELD);
   });
 
@@ -262,6 +280,8 @@ describe('read back from the real store (docs/agents/quality-gate.md §5)', () =
         getStreamChannel: async (owner, id, channel) => store.getStreamChannel(owner, id, channel),
         listLaps: async (owner, id) => store.listLaps(owner, id),
         listPrivacyZones: async (owner) => store.listPrivacyZones(owner),
+        getTrimKey: async (owner) => store.getTrimKey(owner),
+        putTrimKey: async (record) => store.putTrimKey(record),
         getSideCameraReport: async (owner, id) => {
           await new Promise<void>((resolve) => {
             setTimeout(resolve, SLOW_READ_MILLISECONDS);
