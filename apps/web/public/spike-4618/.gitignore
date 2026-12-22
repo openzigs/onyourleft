@@ -1,0 +1,7 @@
+# Spike 4618: rebuilt by tools/spike-4618/, never committed.
+*.bin
+*.json
+*.txt
+*.png
+*.webp
+models/

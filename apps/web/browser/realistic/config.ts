@@ -698,6 +698,8 @@ export interface RealisticPageConfig {
     | 'footways'
     | 'water'
     | 'pois'
+    // Spike #4618, never merged: the Central Park preset's own line and baked map data.
+    | 'central-park'
     | 'settings'
     | undefined;
   /**
@@ -1295,6 +1297,7 @@ export function parseConfig(search: string): RealisticPageConfig {
             'water',
             'pois',
             'settings',
+            'central-park',
           ] as const,
           'mixed',
         )
