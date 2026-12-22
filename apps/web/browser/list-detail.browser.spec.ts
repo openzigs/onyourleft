@@ -509,6 +509,27 @@ test.describe('#3667 — a saved workout’s Ride it is on the first screen', ()
     });
   }
 
+  for (const viewport of [TABLET_IN_THE_SHELL, PHONE]) {
+    test(`at ${viewport.name} a long name with no space in it stays clear of the button`, async ({
+      page,
+    }) => {
+      const workouts = routeById('workouts');
+      await open(page, viewport);
+      await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+      const read = await page.evaluate(() => {
+        const lead = document.querySelector('main .oyl-workout-lead');
+        const name = lead?.querySelector('h2');
+        if (!(name instanceof HTMLElement)) return undefined;
+        name.textContent = 'Overunders'.repeat(12);
+        return {
+          spill: name.scrollWidth - name.clientWidth,
+          page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(read).toEqual({ spill: 0, page: 0 });
+    });
+  }
+
   test(`the control — after the blocks table it is off the first screen at ${PHONE.name}`, async ({
     page,
   }) => {

@@ -2251,11 +2251,6 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
- * A saved workout's two actions — #3666: *Export* and *Delete* on one row,
- * each as wide as its one word, and the destructive one last with two
- * spacing steps before it, so it is never pressed for its neighbour.
- */
-/*
  * A SAVED WORKOUT'S NAME AND ITS *RIDE IT* — #3667 (`WorkoutsView.tsx`). On one
  * line, the name wrapping beside the button, because a line of its own put the
  * profile below the top half of a tablet (#3666, `list-detail.browser.spec.ts`).
@@ -2271,12 +2266,19 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-workout-lead > h2 {
   flex: 1 1 10rem;
   min-width: 0;
+  /* A name with no space in it breaks, instead of running under the button. */
+  overflow-wrap: anywhere;
 }
 
 .oyl-workout-lead > .oyl-button {
   flex: none;
 }
 
+/*
+ * A saved workout's two actions — #3666: *Export* and *Delete* on one row,
+ * each as wide as its one word, and the destructive one last with two
+ * spacing steps before it, so it is never pressed for its neighbour.
+ */
 .oyl-workout-actions {
   align-items: center;
   display: flex;
