@@ -16946,12 +16946,15 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       expect(await savedThreshold()).toBe(250);
       // The wire traffic is the plan's shares of 250 W, as on main: noting the
       // threshold is a write to the recording, never to the trainer.
-      // The 0 is the workout's end letting the trainer go, as on main.
+      // ⚠️ #4615: EVERY write, in order, repeats and all. This read a set, so a
+      // stray write of a number the trainer was sent anyway could not be seen.
+      // The two 0s are the machine's floor, once as the workout ends and once
+      // as the ride does, each letting the trainer go.
       // #4425: the 100 W rise from 150 toward 250 is written as a ramp, and
       // this 6 s block ends before the ramp does, so what lies between is a
       // rising run above 150 that never passes 250.
-      const written = [...new Set(targetsWritten(rig))];
-      const rise = written.slice(1, -2);
+      const written = targetsWritten(rig);
+      const rise = written.slice(1, -3);
       expect(written[0]).toBe(150);
       expect(rise.length).toBeGreaterThan(0);
       // Each step is the ramp's own: 150 plus k/N of the 100 W rise, rising.
@@ -16960,7 +16963,7 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
         (_, k) => 150 + ((k + 1) * 100) / ERG_STEP_RAMP_SECONDS,
       );
       expect(rise).toEqual(steps.slice(0, rise.length));
-      expect(written.slice(-2)).toEqual([125, 0]);
+      expect(written.slice(-3)).toEqual([125, 0, 0]);
       rig.controller.dispose();
     });
 
