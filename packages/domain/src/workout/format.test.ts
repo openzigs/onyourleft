@@ -385,6 +385,15 @@ describe('the meaning checks are validateWorkout, not a second copy of it', () =
     expect(refusedWith(reserialised(document))).toBe('invalid-duration');
   });
 
+  it('refuses a duration longer than a block may last through the same path', () => {
+    const document = documentOf();
+    const blocks = document['blocks'] as Record<string, unknown>[];
+    // JSON writes the number as it is, so the text a file would carry is `1e+308`.
+    blocks[0] = { ...blocks[0], seconds: 1e308 };
+    expect(reserialised(document)).toContain('1e+308');
+    expect(refusedWith(reserialised(document))).toBe('invalid-duration');
+  });
+
   it('refuses a file whose blocks would expand past the segment bound', () => {
     // The resource-exhaustion case, and the reason the bound is in
     // `validateWorkout` rather than here: a hand-edited store row reaches it by

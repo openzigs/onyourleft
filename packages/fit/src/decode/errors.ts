@@ -31,6 +31,8 @@
  * to tell a truncation from a bad checksum without matching on a message.
  */
 export type FitFaultCode =
+  /** More bytes than the decoder reads. Thrown, before any of them is read. */
+  | 'file-too-large'
   /** Fewer bytes than the smallest legal file header. Thrown. */
   | 'file-too-short'
   /** The header's own size byte is not a size a header can have. Thrown. */
@@ -49,6 +51,29 @@ export type FitFaultCode =
   | 'missing-file-crc'
   /** A data message names a local type no definition has bound. Collected. */
   | 'undefined-local-message-type'
+  /**
+   * A definition message declares no field with a size. Collected, once for
+   * the file; the data messages against such a definition carry nothing and
+   * are left out, and everything else is read.
+   */
+  | 'empty-definition'
+  /**
+   * The file holds more messages, or more field descriptions, than a decoded
+   * activity keeps. Collected, once for each of the two; what was read before
+   * the limit is kept and the rest is left out.
+   *
+   * @see MAXIMUM_FIT_MESSAGES
+   * @see MAXIMUM_FIT_FIELD_DESCRIPTIONS
+   */
+  | 'too-many-messages'
+  /**
+   * The file holds more developer field values than a decoded activity keeps.
+   * Collected, once; every message is kept, and the developer field values
+   * past the limit are left out.
+   *
+   * @see MAXIMUM_FIT_DEVELOPER_FIELDS
+   */
+  | 'too-many-developer-fields'
   /** A compressed-timestamp record arrived before any full timestamp. Collected. */
   | 'compressed-timestamp-without-reference'
   /**

@@ -14,10 +14,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { RouteError } from '@onyourleft/domain';
+import type { RoutePoint } from '@onyourleft/domain';
+import { RouteError, routeLengthMetres } from '@onyourleft/domain';
 
 import { ActivityXmlError } from '../xml/errors';
-import { decodeGpxRoute } from './gpx-route';
+import { decodeGpx } from '../xml/gpx';
+import { trackPointsOf } from '../xml/track';
+import { decodeGpxRoute, gpxRouteLengthMetres } from './gpx-route';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 const OPEN = '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">';
@@ -69,6 +72,160 @@ describe('a document that is not a route', () => {
   it('a single point is refused rather than becoming a route of length zero', () => {
     const error = raised(() => decodeGpxRoute(route(`<rte>${points(1, 'rtept')}</rte>`)));
     expect((error as RouteError).code).toBe('too-few-points');
+  });
+});
+
+describe('a route longer than a profile is built for', () => {
+  /** Points on the equator at the longitudes given, a metre up. */
+  function equator(longitudes: readonly number[]): string {
+    return route(
+      `<rte>${longitudes
+        .map((longitude) => `<rtept lat="0" lon="${String(longitude)}"><ele>1</ele></rtept>`)
+        .join('')}</rte>`,
+    );
+  }
+
+  it('is refused by its length, in a sentence with no place in it', () => {
+    // Two points 91 degrees of longitude apart: about 10 100 km.
+    const error = raised(() => decodeGpxRoute(equator([0.25, 91.25])));
+    expect(error).toBeInstanceOf(RouteError);
+    expect((error as RouteError).code).toBe('too-long');
+    expect((error as RouteError).message).not.toMatch(/0\.25|91\.25/);
+  });
+
+  it('is refused by the length of its whole line, wherever its ends are', () => {
+    const longitudes = Array.from({ length: 31 }, (_, index) => (index % 2 === 0 ? 0 : 9));
+    expect((raised(() => decodeGpxRoute(equator(longitudes))) as RouteError).code).toBe('too-long');
+  });
+
+  it('can be measured without building anything, to the length its profile would have', () => {
+    const text = route(`<rte>${points(40, 'rtept')}</rte>`);
+    expect(gpxRouteLengthMetres(text)).toBeCloseTo(decodeGpxRoute(text).profile.totalDistance, 6);
+    expect(gpxRouteLengthMetres(equator([0, 91]))).toBeGreaterThan(10_000_000);
+    expect(gpxRouteLengthMetres(route('<rte></rte>'))).toBe(0);
+  });
+
+  it('measures only the points that are a place', () => {
+    const text = route(
+      '<rte><rtept lat="0" lon="0"><ele>1</ele></rtept><rtept><ele>1</ele></rtept>' +
+        '<rtept lat="0" lon="0.001"><ele>1</ele></rtept></rte>',
+    );
+    expect(gpxRouteLengthMetres(text)).toBeGreaterThan(100);
+    expect(gpxRouteLengthMetres(text)).toBeLessThan(120);
+  });
+});
+
+describe('a route’s length, read on its own', () => {
+  /** The length the points `decodeGpx` hands a route would measure. */
+  function lengthFromTheDecoder(text: string): number {
+    const places: RoutePoint[] = [];
+    for (const point of trackPointsOf(decodeGpx(text).activity)) {
+      if (point.position !== undefined) {
+        places.push({ position: point.position, elevation: undefined });
+      }
+    }
+    return routeLengthMetres(places);
+  }
+
+  const at = (element: string, latitude: string, longitude: string, inside = ''): string =>
+    `<${element} lat="${latitude}" lon="${longitude}">${inside}</${element}>`;
+  const A = at('trkpt', '0.5', '0.5');
+  const B = at('trkpt', '0.5', '0.51');
+  const C = at('trkpt', '0.52', '0.51');
+  const R1 = at('rtept', '0.1', '0.1');
+  const R2 = at('rtept', '0.1', '0.3');
+
+  it.each([
+    ['one segment', `<trk><trkseg>${A}${B}${C}</trkseg></trk>`],
+    [
+      'two segments, joined end to start',
+      `<trk><trkseg>${A}${B}</trkseg><trkseg>${C}${A}</trkseg></trk>`,
+    ],
+    ['two tracks', `<trk><trkseg>${A}${B}</trkseg></trk><trk><trkseg>${C}</trkseg></trk>`],
+    ['a route alone', `<rte>${R1}${R2}</rte>`],
+    ['two routes', `<rte>${R1}${R2}</rte><rte>${R2}${R1}</rte>`],
+    ['a track and a route: the track', `<rte>${R1}${R2}</rte><trk><trkseg>${A}${B}</trkseg></trk>`],
+    [
+      'an empty segment and a route: the track, which is no line',
+      `<trk><trkseg/></trk><rte>${R1}${R2}</rte>`,
+    ],
+    [
+      'a track with no segment and a route: the route',
+      `<trk><name>n</name></trk><rte>${R1}${R2}</rte>`,
+    ],
+    ['points outside any segment', `<trk>${A}${B}<trkseg>${B}${C}</trkseg>${A}</trk>`],
+    ['a route point inside a segment', `<trk><trkseg>${A}${R2}${C}</trkseg></trk>`],
+    ['a point inside a point', `<trk><trkseg>${at('trkpt', '0.5', '0.5', B)}${C}</trkseg></trk>`],
+    [
+      'a segment inside a point',
+      `<trk><trkseg>${A}${at('trkpt', '0.6', '0.6', `<trkseg>${B}</trkseg>`)}${C}</trkseg></trk>`,
+    ],
+    ['a segment inside a segment', `<trk><trkseg>${A}<trkseg>${B}</trkseg>${C}</trkseg></trk>`],
+    ['a route inside a segment', `<trk><trkseg>${A}<rte>${R1}${R2}</rte>${C}</trkseg></trk>`],
+    [
+      'a point with children',
+      `<trk><trkseg>${at('trkpt', '0.5', '0.5', '<ele>x</ele><time>never</time><extensions><power>x</power></extensions>')}${B}</trkseg></trk>`,
+    ],
+    [
+      'a latitude that is not a number',
+      `<trk><trkseg>${A}${at('trkpt', 'north', '0.6')}${C}</trkseg></trk>`,
+    ],
+    [
+      'a longitude that is not finite',
+      `<trk><trkseg>${A}${at('trkpt', '0.6', 'Infinity')}${C}</trkseg></trk>`,
+    ],
+    ['an empty latitude', `<trk><trkseg>${A}${at('trkpt', ' ', '0.6')}${C}</trkseg></trk>`],
+    [
+      'half a position',
+      `<trk><trkseg>${A}<trkpt lat="0.6"/><trkpt lon="0.6"/><trkpt/>${C}</trkseg></trk>`,
+    ],
+    [
+      'a latitude past the pole',
+      `<trk><trkseg>${A}${at('trkpt', '90.0001', '0.6')}${at('trkpt', '-90.0001', '0.6')}${C}</trkseg></trk>`,
+    ],
+    [
+      'a longitude past the antimeridian',
+      `<trk><trkseg>${A}${at('trkpt', '0.6', '180.0001')}${at('trkpt', '0.6', '-181')}${C}</trkseg></trk>`,
+    ],
+    [
+      'the poles and the antimeridian themselves',
+      `<trk><trkseg>${at('trkpt', '90', '180')}${at('trkpt', '-90', '-180')}${at('trkpt', ' 0 ', '+1e1')}</trkseg></trk>`,
+    ],
+    [
+      'a number written in hexadecimal',
+      `<trk><trkseg>${A}${at('trkpt', '0x1', '0.6')}${C}</trkseg></trk>`,
+    ],
+    [
+      'a prefixed coordinate before a plain one',
+      `<trk><trkseg>${A}<trkpt xmlns:x="u" x:lat="0.7" lat="0.6" lon="0.6"/>${C}</trkseg></trk>`,
+    ],
+    ['no points at all', '<metadata><name>n</name></metadata>'],
+  ])('is the length of the line the decoder’s points draw: %s', (_what, body) => {
+    const text = route(body);
+    expect(gpxRouteLengthMetres(text)).toBeCloseTo(lengthFromTheDecoder(text), 6);
+  });
+
+  it('is not nothing for the cases above that draw a line', () => {
+    expect(gpxRouteLengthMetres(route(`<trk><trkseg>${A}${B}${C}</trkseg></trk>`))).toBeGreaterThan(
+      3_000,
+    );
+    expect(gpxRouteLengthMetres(route(`<trk><trkseg/></trk><rte>${R1}${R2}</rte>`))).toBe(0);
+    expect(
+      gpxRouteLengthMetres(route(`<trk><name>n</name></trk><rte>${R1}${R2}</rte>`)),
+    ).toBeGreaterThan(20_000);
+  });
+
+  it.each([
+    ['a document cut short', `${HEAD}${OPEN}<trk><trkseg>${A}`],
+    ['a document of another kind', '<kml/>'],
+    ['a document that declares a DOCTYPE', `<!DOCTYPE gpx>${route('')}`],
+    ['text that is not a document', 'not a route'],
+  ])('refuses %s exactly as the decoder does', (_what, text) => {
+    const fromTheDecoder = raised(() => decodeGpx(text)) as ActivityXmlError;
+    const error = raised(() => gpxRouteLengthMetres(text)) as ActivityXmlError;
+    expect(error).toBeInstanceOf(ActivityXmlError);
+    expect(error.code).toBe(fromTheDecoder.code);
+    expect(error.characterOffset).toBe(fromTheDecoder.characterOffset);
   });
 });
 

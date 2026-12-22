@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   beatsPerMinute,
   expandWorkout,
+  MAXIMUM_BLOCK_DURATION_SECONDS,
   seconds,
   thresholdShare,
   type WorkoutBlock,
@@ -240,7 +241,15 @@ describe('the plan lane — #1307, #3660', () => {
     expect(axisStepSeconds(90 * 60)).toBe(10 * 60);
     expect(axisStepSeconds(200 * 60)).toBe(30 * 60);
     for (const minutes of [8, 45, 90, 200, 10_000]) {
-      const long = expandWorkout({ name: 'long', blocks: [steady(minutes * 60, 0.6)] });
+      // One block where a block may last that long (48 hours), and equal
+      // blocks otherwise: 10 000 minutes is four of 2 500. The axis is drawn
+      // from the total, which is the same either way.
+      const count = Math.ceil((minutes * 60) / MAXIMUM_BLOCK_DURATION_SECONDS);
+      const long = expandWorkout({
+        name: 'long',
+        blocks: Array.from({ length: count }, () => steady((minutes * 60) / count, 0.6)),
+      });
+      expect(long.totalSeconds, `${String(minutes)} min`).toBe(minutes * 60);
       // Now at the very start, so no number is left out for now's clock but the first.
       const { plan } = workoutGraphPaths(
         input({ timeline: long, elapsedSeconds: 0, holdingWatts: undefined }),

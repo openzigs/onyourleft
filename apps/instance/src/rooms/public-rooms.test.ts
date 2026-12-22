@@ -176,11 +176,13 @@ describe('making a public room — #788', () => {
     // A private room first: it is not one of the three.
     await madeRoom(w, anna.token);
     for (let n = 0; n < PUBLIC_ROOMS_PER_ATHLETE_PER_DAY; n += 1) {
-      await madePublicRoom(w, anna.token, 30, { gpx: `${roomBody().gpx as string}${String(n)}` });
+      await madePublicRoom(w, anna.token, 30, {
+        gpx: `${roomBody().gpx as string}<!-- ${String(n)} -->`,
+      });
     }
     const fourth = await w.call('POST', '/v1/rooms', {
       token: anna.token,
-      body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}-4` }),
+      body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}<!-- 4 -->` }),
     });
     expect(fourth.status).toBe(429);
     // Nothing of the fourth is kept: not a room, not its route (the
@@ -195,7 +197,7 @@ describe('making a public room — #788', () => {
       (
         await w.call('POST', '/v1/rooms', {
           token: anna.token,
-          body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}-5` }),
+          body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}<!-- 5 -->` }),
         })
       ).status,
     ).toBe(200);

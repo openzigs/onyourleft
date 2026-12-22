@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { encodeUtf8 } from '../encode/utf8';
 import { decodeFitString, decodeUtf8, REPLACEMENT_CHARACTER } from './utf8';
 
 function encode(...values: number[]): Uint8Array {
@@ -61,6 +62,34 @@ describe('decodeUtf8', () => {
     for (let byte = 0; byte <= 0xff; byte += 1) {
       expect(() => decodeUtf8(encode(byte))).not.toThrow();
       expect(() => decodeUtf8(encode(byte, byte, byte, byte, byte))).not.toThrow();
+    }
+  });
+});
+
+describe('a range longer than a FIT field', () => {
+  const utf8 = encodeUtf8;
+
+  it('decodes back what this package’s encoder wrote, across every piece', () => {
+    // 8 191 ASCII characters, then one above the BMP: its two UTF-16 code
+    // units fall either side of the first piece's end.
+    const text = `${'a'.repeat(8_191)}\u{1F6B2}${'né'.repeat(9_000)}\u{10FFFF}z`;
+    expect(decodeUtf8(utf8(text))).toBe(text);
+  });
+
+  it('keeps every replacement where it was, in a long range of bad bytes', () => {
+    const bytes = new Uint8Array(20_000).fill(0xff);
+    bytes[10_000] = 0x41;
+    const decoded = decodeUtf8(bytes);
+    expect(decoded).toHaveLength(20_000);
+    expect(decoded.indexOf('A')).toBe(10_000);
+    expect(decoded.replaceAll(REPLACEMENT_CHARACTER, '')).toBe('A');
+  });
+
+  it('decodes every character above the BMP to its surrogate pair', () => {
+    for (const codePoint of [0x10000, 0x1f6b2, 0x10ffff]) {
+      const text = String.fromCodePoint(codePoint);
+      expect(decodeUtf8(utf8(text))).toBe(text);
+      expect(decodeUtf8(utf8(text))).toHaveLength(2);
     }
   });
 });

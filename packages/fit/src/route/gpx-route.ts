@@ -20,12 +20,25 @@
  * and the refusals below.
  */
 
-import type { RouteProfile, RouteProfileOptions, RoutePoint } from '@onyourleft/domain';
-import { RouteError, routeProfile } from '@onyourleft/domain';
+import type {
+  GeographicPosition,
+  RouteProfile,
+  RouteProfileOptions,
+  RoutePoint,
+} from '@onyourleft/domain';
+import {
+  degreesLatitude,
+  degreesLongitude,
+  distanceBetween,
+  geographicPosition,
+  RouteError,
+  routeProfile,
+} from '@onyourleft/domain';
 
 import type { FitDecodeError } from '../decode/errors';
-import type { ActivityXmlError } from '../xml/errors';
+import { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
+import { parseXml } from '../xml/parse';
 import { trackPointsOf } from '../xml/track';
 import type { RouteCoursePoint } from './course-point';
 import { isPlausibleRouteElevation } from './plausible-elevation';
@@ -113,4 +126,116 @@ export function decodeGpxRoute(text: string, options?: RouteProfileOptions): Dec
     coursePoints: [],
     faults,
   };
+}
+
+/** A `lat` or `lon` attribute as a number in its range, or `undefined`. */
+function coordinateOf(text: string | undefined, most: number): number | undefined {
+  if (text === undefined) return undefined;
+  const trimmed = text.trim();
+  if (trimmed === '') return undefined;
+  const value = Number(trimmed);
+  return value >= -most && value <= most ? value : undefined;
+}
+
+/** The line through one run of points, as far as its length needs it. */
+interface Line {
+  first: GeographicPosition | undefined;
+  last: GeographicPosition | undefined;
+  metres: number;
+}
+
+function extend(line: Line, position: GeographicPosition): void {
+  if (line.last === undefined) line.first = position;
+  else line.metres += distanceBetween(line.last, position);
+  line.last = position;
+}
+
+/**
+ * The length of the line a GPX route draws, in metres, with no profile built.
+ *
+ * The points {@link decodeGpxRoute} would build its profile from — every one
+ * that is a place, in order, a `<trk>` before any `<rte>` — and the sum its
+ * profile would measure, so a caller that only has to decide whether a route
+ * is one it will take does not pay for the profile. `0` for a document with
+ * fewer than two such points.
+ *
+ * It reads the document with the same reader and for this one number only: a
+ * point's place is read from its `lat` and `lon` and no other value of the
+ * document is, nothing is kept but the running sum, and a value that cannot
+ * be read is passed over where `decodeGpx` would record a fault.
+ * `gpx-route.test.ts` holds the two to the same line.
+ *
+ * @throws {ActivityXmlError} exactly as {@link decodeGpxRoute} does.
+ */
+export function gpxRouteLengthMetres(text: string): number {
+  const track: Line = { first: undefined, last: undefined, metres: 0 };
+  const route: Line = { first: undefined, last: undefined, metres: 0 };
+  let trackSegments = 0;
+  // The same three pieces of state `decodeGpx` walks with: the segment being
+  // filled, the point being read, and whether the root has been checked.
+  let segment: Line | undefined;
+  let point: { position: GeographicPosition | undefined } | undefined;
+  let rootChecked = false;
+
+  parseXml(text, {
+    startElement(element) {
+      if (!rootChecked) {
+        rootChecked = true;
+        if (element.local !== 'gpx') {
+          throw new ActivityXmlError(
+            'wrong-root-element',
+            element.characterOffset,
+            'the document’s root element is not <gpx>, so it is not a GPX file',
+          );
+        }
+      }
+      if (element.local === 'trkseg' || element.local === 'rte') {
+        segment = { first: undefined, last: undefined, metres: 0 };
+      }
+      if (element.local === 'trkpt' || element.local === 'rtept') {
+        let latitude: string | undefined;
+        let longitude: string | undefined;
+        for (const attribute of element.attributes) {
+          if (attribute.local === 'lat') latitude ??= attribute.value;
+          else if (attribute.local === 'lon') longitude ??= attribute.value;
+        }
+        const north = coordinateOf(latitude, 90);
+        const east = coordinateOf(longitude, 180);
+        point = {
+          position:
+            north === undefined || east === undefined
+              ? undefined
+              : geographicPosition(degreesLatitude(north), degreesLongitude(east)),
+        };
+      }
+    },
+
+    endElement(element) {
+      const local = element.local;
+      if (point !== undefined) {
+        if (local === 'trkpt' || local === 'rtept') {
+          if (segment !== undefined && point.position !== undefined) {
+            extend(segment, point.position);
+          }
+          point = undefined;
+        }
+        return;
+      }
+      if (segment !== undefined && (local === 'trkseg' || local === 'rte')) {
+        // Segments follow one another on one line, as laps' points do.
+        const whole = local === 'rte' ? route : track;
+        if (segment.first !== undefined && segment.last !== undefined) {
+          extend(whole, segment.first);
+          whole.metres += segment.metres;
+          whole.last = segment.last;
+        }
+      }
+      if (local === 'trkseg' || local === 'rte') {
+        if (local === 'trkseg') trackSegments += 1;
+        segment = undefined;
+      }
+    },
+  });
+
+  return trackSegments > 0 ? track.metres : route.metres;
 }
