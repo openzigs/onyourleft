@@ -27,11 +27,11 @@ changes no ADR and no application code.
    product is ours to license as we choose. That is a change to Epic's terms, which is the one event
    ADR 0008 D-3 says reopens Unreal, so **the question is reopened; the answer is not yet yes**.
    Three things still stand in the way of a shipped client: the surviving sentence read against the
-   AGPL, which needs a lawyer; the AGPL itself, which Epic's change does not touch; and this
-   project's own rule that a non-OSI licence fails everywhere
-   ([ADR 0015](../adr/0015-dependency-licences.md) D-4). A local proof of concept that is never
-   distributed and combines no AGPL code looks possible on the text, but it starts with accepting
-   the agreement, which is an act of the owner's.
+   AGPL's own terms, which Epic's change does not touch and which needs a lawyer; the owner's
+   standing ruling against a linking exception (ADR 0008 D-3); and this project's own rule that a
+   non-OSI licence fails everywhere ([ADR 0015](../adr/0015-dependency-licences.md) D-4). A
+   local proof of concept that is never distributed and combines no AGPL code looks possible on the
+   text, but it starts with accepting the agreement, which is an act of the owner's.
 2. **Can we reuse the models?** **The files, mostly yes; the world, mostly no.** The 44 realistic
    `.glb` files and their source pictures are CC0-1.0 or CC-BY-4.0 and may be used in any engine.
    Unreal imports glTF. Whether it reads the KTX2/Basis textures we ship could not be confirmed, so
@@ -44,19 +44,23 @@ changes no ADR and no application code.
    Lumen and virtual shadow maps "No"** on it. What it does offer that our world does not draw
    today is whole-scene sun shadows, anti-aliasing and screen-space effects. Godot draws the same
    whole-scene shadows, and spike 0015 measured that the tablet can afford them in a native
-   renderer.
-4. **Would it be faster?** **Not a higher frame rate on the tablet: it already draws at the
-   display's 60 Hz**, and no renderer goes above the display. A native engine can buy *headroom*
-   (a cooler tablet, room for shadows): Godot measured the GPU clock 30 % lower, a figure that was
-   never attributed between the engine and its compressed textures. Nothing published supports a
-   number for Unreal on our scene, and this file predicts none.
+   renderer, in a five-minute run of one test route.
+4. **Would it be faster?** **Not above 60 on the tablet, and no gain is shown below it.** The
+   display is 60 Hz and no renderer goes above it. three.js held that rate in the recorded
+   20-minute runs of one test route (spikes 0015 and 0024, September and October). That is not
+   shown for today's `main` or for the built-in routes. Where a route falls short of 60, a
+   renderer with more headroom might draw more frames; nobody has measured that. A native
+   engine can buy *headroom* (a cooler tablet, room for shadows): Godot measured the GPU clock 30 %
+   lower, a figure that was never attributed between the engine and its compressed textures. Nothing
+   published supports a number for Unreal on our scene, and this file predicts none.
 5. **What would it take?** A second renderer beside three.js, for good, because the web client
    cannot move; a bridge from the TypeScript simulation; every procedural mesh and every shader
    written again; a build that standard GitHub runners very probably cannot do; a lawyer; and three
    superseding ADRs. §"The smallest honest proof of concept" sets its kill criteria in advance.
 
 **Recommended next step**: record the changed fact, and do not build an Unreal proof of concept
-yet. The reasons and the owner's decisions are at the end.
+yet. The reasons and the owner's decisions are at the end. **The owner ruled the same day that
+Unreal is not pursued** (*The owner's ruling*, at the end).
 
 ## How each source was read
 
@@ -93,9 +97,8 @@ version, which was 5.9 on the day.
 | *Importing Assets Using Interchange* | <https://dev.epicgames.com/documentation/unreal-engine/importing-assets-using-interchange-in-unreal-engine> | Could not be confirmed, glTF in a packaged game |
 | *Unreal Engine 5.1 Release Notes* | <https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.1-release-notes?application_version=5.1> | §2, skeletal mesh import |
 | *Supporting Screen Readers* | <https://dev.epicgames.com/documentation/unreal-engine/supporting-screen-readers-in-unreal-engine> | §5, the HUD |
-| *Unreal Engine 5.9 Release Notes* | <https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes> | §5, the browser target: experimental, its browser minimums, what it lacks |
+| *Unreal Engine 5.9 Release Notes* | <https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes> | §5, the browser target: experimental, WebAssembly and WebGPU, its browser minimums, what it lacks |
 | *Packaging your project for WebAssembly* | <https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project-for-webassembly> | §5, the `.wasm` size |
-| *Getting started with UE 5.9 on the web (Wasm)*, a community tutorial | <https://dev.epicgames.com/community/learning/tutorials/k8z03/unreal-engine-getting-started-with-ue-5-9-on-the-web-wasm> | §5, *"WebGPU only"* |
 | *Android Quick Start* | <https://dev.epicgames.com/documentation/unreal-engine/android-quick-start> | §5, Android build requirements |
 | *iOS, iPadOS, and tvOS Development Requirements* | <https://dev.epicgames.com/documentation/unreal-engine/ios-ipados-and-tvos-development-requirements-for-unreal-engine> | §5, iOS build requirements |
 | *Hardware and Software Specifications* | <https://dev.epicgames.com/documentation/unreal-engine/hardware-and-software-specifications-for-unreal-engine> | §5, memory and cores |
@@ -153,10 +156,13 @@ only licensed to use the source code as Licensed Technology under the terms of t
 this Agreement."*
 
 **§8(a)** limits all of this to new versions: *"Each version of the Licensed Technology is governed
-by the Unreal Engine End User License Agreement that Epic originally provided with such version."*
+by the Unreal Engine End User License Agreement that Epic originally provided with such version,
+however you obtain that Licensed Technology."* A product that includes several versions is governed,
+for all of them, by the agreement of *"the most recently released version"* used in it.
 Epic's forum announcement says the same: versions *"starting with UE 5.9"* are under *"the updated
 EULA of Dec 10, 2026"*, and *"The old Unreal Engine Github repo continues to be available under
-previous EULA terms."* **Unreal Engine 5.8 and earlier are still under the clause ADR 0008 quotes.**
+previous EULA terms."* **A product built only on Unreal Engine 5.8 or earlier is still under the
+clause ADR 0008 quotes.**
 
 ### What changed, set side by side
 
@@ -378,7 +384,7 @@ Unreal out.
 ### What the realistic world ships
 
 Counted on `main` at `a1f700d7` from [`ASSETS.toml`](../../ASSETS.toml) and the files themselves.
-`apps/web/public/realistic/` is 38 MB.
+`apps/web/public/realistic/` is 37.8 MiB (39.6 MB).
 
 | What | Count | Format | Licence | Where it came from |
 | --- | --: | --- | --- | --- |
@@ -404,9 +410,9 @@ Read from the `.glb` files' own headers:
 
 | Asset | Into Unreal | Loss or rework |
 | --- | --- | --- |
-| `.glb` meshes with plain materials | **Documented.** *"You can import glTF Assets into Unreal Engine the same way you import other Assets"*, as `.gltf` or `.glb`, through the editor (*Importing glTF Files*, *glTF File Format Support in Unreal Engine*, 5.9) | It is an **editor import**. The pages describe nothing that loads a glTF in a packaged game. So models become Unreal's own asset files at build time, a second copy of the set |
+| `.glb` meshes with plain materials | **Documented.** *"You can import glTF Assets into Unreal Engine the same way you import other Assets"*, as `.gltf` or `.glb`, through the editor (*Importing glTF Files*, *glTF File Format Support in Unreal Engine*, 5.9) | The two glTF pages describe an **editor import**. Epic's Interchange page does describe importing at run time in a cooked application, and says its Blueprint route does not support skeletal mesh or animation data; whether that loads our glTF was not tried (see *Could not be confirmed*). Planned as an editor import, models become Unreal's own asset files at build time, a second copy of the set |
 | The 11 `.glb` that require `KHR_texture_basisu`, and the 72 loose `.ktx2` | ⚠️ **Could not be confirmed.** Epic's page lists the extensions its *exporter* writes, and Basis is not among them; it gives no list for the importer | **Assume not.** Our pipeline encodes KTX2 as its last step (`apps/web/tools/realistic/encode-ktx2.ts`), so the pictures exist as PNG or JPEG one step earlier. Re-exporting is a pipeline switch and re-authors nothing. Unreal would then be expected to compress for the device itself, which was not checked. **Not run** |
-| Skinned riders | Skeletal mesh import from glTF is documented in the 5.1 release notes, seen only through a search summary | **The pose is the cost.** Spike 0015 imported `rider.glb` into Godot and drew it *"standing in its A-pose at the bicycle's origin"*, and the owner found it poor. Parity means porting `riderJoints` and the split lean, or sending posed bones over the bridge every frame |
+| Skinned riders | Skeletal mesh and animation import from glTF is documented in the 5.1 release notes | **The pose is the cost.** Spike 0015 imported `rider.glb` into Godot and drew it *"standing in its A-pose at the bicycle's origin"*, and the owner found it poor. Parity means porting `riderJoints` and the split lean, or sending posed bones over the bridge every frame |
 | The `crash` clip | As an animation sequence, by the same documentation | `RealisticRiderBelt` blends the body toward the clip by the crash's share, and that blend is TypeScript |
 | `rider_pack_vat.bin` | **No importer: the layout is ours** | A reader and a material written new, or the engine's own instanced skinning |
 | `farm_field_2k.hdr` | Not checked today | Our lighting solves the sky's strength at load (`realistic-light.ts`). Spike 0015 worked Godot's convention out by hand and may have been off by a constant |
@@ -487,8 +493,8 @@ tablet.
   shadow map: one rung casts the riders' shadows and nothing else (`three-renderer.ts`
   §`setCasting`, ADR 0026 D-9). Cascaded shadow maps are on both mobile renderers. This is the
   largest visible difference on offer, and **spike 0015 already measured that the tablet can afford
-  it in a native renderer**: Godot held 60 Hz with whole-scene sun shadows at a GPU clock of
-  657 MHz, under three.js's unshadowed 708.
+  it in a native renderer**: in a five-minute run of the same test route (§4), Godot held 60 Hz
+  with whole-scene sun shadows at a GPU clock of 657 MHz, under three.js's unshadowed 708.
 - **Anti-aliasing.** Spike 0024 found temporal anti-aliasing took three.js on WebGPU from 59 to 48
   frames a second on the tablet, and ambient occlusion to 40. Whether Unreal's mobile TAA or MSAA
   fits the same budget is unmeasured.
@@ -508,29 +514,32 @@ mobile renderer that sentence holds for Unreal too.
 | Limit | Recorded |
 | --- | --- |
 | **The display** | The tablet is 60 Hz. The top rungs *"draw at the display's rate — 60 Hz on the tablet, and never above it"* (validation 0002) |
-| Do we reach it? | **Yes, on every recorded run at the realistic top rung.** 59.57 fps over 20 minutes, present p99 16.75 ms, 0.12 % of intervals over 20 ms (spike 0015, 2026-09-26). The same with a later, larger scene (spike 0024, 2026-10-11). On the owner's phone, *"59–60 fps: median 16.7 ms, p99 21.5–24.7 ms"* (validation 0002 Part AK, 2026-11-06) |
+| Do we reach it? | **Yes, on one test route, on the dates measured; not shown for the routes riders use today.** Every recorded 20-minute three.js run of the realistic world is the test page `realistic.html` with no HUD panels, looping one fixture route (`realistic/route.ts` then, `apps/web/src/demo/synthetic-road.ts` §`realisticRoute` now). The two spikes held the top rung and rode it from 2 550 m at 9 m/s: 59.57 fps, present p99 16.75 ms, 0.12 % of intervals over 20 ms (spike 0015, 2026-09-26), and 59.55 fps, p99 16.73 ms, 0.24 % (spike 0024, 2026-10-11, a lighter frame: 196 050 triangles against 266 742). Shorter readings differ: 57–59 fps on the Android test tablet on 2026-11-29 (ADR 0108, not a soak), and about 5 fps on `main` on 2026-11-08 (ADR 0068 D-2, which names neither the device nor the route). On the owner's phone, *"59–60 fps: median 16.7 ms, p99 21.5–24.7 ms"* (validation 0002 Part AK, 2026-11-06). **No frame measurement recorded in `docs/` names a built-in route** |
 | **GPU headroom** | Thin. The GPU clock averaged 708 MHz in spike 0015 and 795 MHz in spike 0024, where temporal anti-aliasing ran *"with the GPU's clock pinned at its top step"* and cost 11 frames a second |
-| **CPU** | 163 to 175 % of a core across the app and the WebView's renderer process, which builds a whole frame 60 times a second on the JavaScript thread BLE notifications also land on (ADR 0008 D-2) |
+| **CPU** | 163 to 175 % of a core across the app and the WebView's renderer process, which builds a whole frame for every one drawn on the JavaScript thread BLE notifications also land on (ADR 0008 D-2) |
 | **The WebView** | Not shown to be the limit. Spike 0024: *"The renderer's API is not what limits this scene on this tablet"*; WebGPU moved the GPU clock by 1.3 % |
 | Heat | Thermal status 0 on every recorded run. Since #2289 the quality ladder ignores heat by the owner's ruling |
 
-⚠️ **Three gaps in our own record.** The newest 20-minute tablet pair in `docs/` is from
+⚠️ **Four gaps in our own record.** The newest 20-minute tablet pair in `docs/` is from
 2026-10-11, and the renderer has grown from 13 278 to 34 684 lines since, so **that today's `main`
 still holds 60 Hz for 20 minutes on the tablet could not be confirmed from the repository**.
-**No iPad frame measurement is recorded in `docs/` at all.** And nothing has been measured on
+**Every 20-minute three.js run is of one fixture route**, so none of them speaks for a built-in
+route, a city or a ride with the HUD on. **The only iPad reading is a short one**: 55–60 fps at a
+render scale of 0.67 on 2026-11-29 (ADR 0108), not a soak. And nothing has been measured on
 ADR 0008 D-4's floor device, which spike 0015 called *"the one place a 30 % GPU margin would decide
 something."*
 
 ### Would Unreal be higher?
 
-- **On a 60 Hz tablet that already draws 60: no.** There is no higher rate to reach. Epic's own
-  page defines frame pacing as restricting an application *"to rendering frames at a lower
-  framerate than a device's native refresh rate."*
+- **On a 60 Hz tablet, where three.js already draws 60: no.** There is no higher rate to reach.
+  That is shown for one test route only. Where a route falls short of 60, whether Unreal would
+  draw more frames is unknown. Epic's own page defines frame pacing as restricting an application
+  *"to rendering frames at a lower framerate than a device's native refresh rate."*
 - **On a 120 Hz iPad: unknown for both renderers.** Epic documents a setting that *"allows 120Hz on
   iOS devices"*. Whether our WebView is offered 120 Hz, and whether either renderer could fill it
   with this scene, has no measurement behind it.
 - **Headroom is the real question**, and the only evidence is Godot's. Over 20 minutes on the
-  realistic world it ran the GPU clock 30 % lower (494 against 708 MHz), used 0.7 of a core less
+  same test route it ran the GPU clock 30 % lower (494 against 708 MHz), used 0.7 of a core less
   CPU and ended 1.8 °C cooler. Two cautions from that file still apply. The CPU saving *"is
   structural"*: a native side interpolates 20 Hz steps where three.js builds every frame, and a
   three.js renderer fed the same way would recover part of it. And the GPU gap *"was not
@@ -538,7 +547,7 @@ something."*
   has sampled compressed KTX2 since 2026-09-27** (ADR 0026's amendment), and the comparison was
   never run again.
 - **Published figures.** None that applies was found. Epic's mobile pages give no frame rates. Its
-  Lumen page says only that the desktop renderer *"adds a significant performance cost"* and Lumen
+  Lumen page says only that the desktop renderer *"incurs a significant performance cost"* and Lumen
   more. **This file predicts no number for Unreal.**
 
 ## 5. What is involved
@@ -550,8 +559,8 @@ something."*
 | **Hosting the engine beneath the WebView** | Not applicable | ⚠️ **Could not be confirmed.** Godot publishes an Android library and a fragment for exactly this. No Epic page read today describes Unreal as a view inside another Android activity, or the reverse |
 | **The TypeScript simulation** | 20 Hz physics, the ride, the bots | Stays. Steps at 20 Hz and geometry windows cross a bridge. Spike 0014 measured that bridge: lossless, p95 about 5 ms, but the geometry window cost the JavaScript thread 40–45 ms every 25 m |
 | **Streaming map data** | Range reads, decoding and meshing in TypeScript and workers | Stays in TypeScript; the arrays cross the bridge. The Unreal side builds meshes from arrays at run time, by a route that was not looked up |
-| **The web client and the demo** | The same three.js renderer | ⚠️ **Cannot move.** 5.9's browser target is experimental, WebGPU only (*"Chromium 133"* and *"iOS 27"* as browser minimums), with a `.wasm` of *"about 140 MB"* for a template (26 MB compressed), and no Nanite, virtual shadow maps or hardware ray tracing. **So three.js stays, and there are two renderers for good** |
-| **App size** | The realistic set is 38 MB | **No current figure found**; the only numbers are forum posts from the Unreal 4 years. Godot's library added 69.6 MiB to the arm64 APK (26.1 MiB compressed), which tripped spike 0014's K6 |
+| **The web client and the demo** | The same three.js renderer | ⚠️ **Cannot move.** 5.9's browser target is experimental, on WebAssembly and WebGPU (*"Chromium 133"* and *"iOS 27"* as browser minimums), with a `.wasm` of 140 MB for the Third Person template (26 MB compressed), and no Nanite, virtual shadow maps or hardware ray tracing. **So three.js stays, and there are two renderers for good** |
+| **App size** | The realistic set is 37.8 MiB | **No current figure found**; the only numbers are forum posts from the Unreal 4 years. Godot's library added 69.6 MiB to the arm64 APK (26.1 MiB compressed), which tripped spike 0014's K6 |
 | **Build machines** | A laptop; Node and Gradle | Android: Android Studio, NDK r27c, SDK 35, JDK 21. iOS: macOS 15 and Xcode 26. These are the 5.8 values on pages titled 5.9. Epic's hardware page recommends 32 GB of RAM and calls *"at least 12 to 16 cores … a practical local-compile baseline"* |
 | **CI** | Standard GitHub runners only (`CLAUDE.md` §8) | ⚠️ **Very probably not possible.** `ubuntu-latest` and `windows-latest` have 4 CPUs, 16 GB and **14 GB of disk**; `macos-latest` has 3 CPUs and 7 GB. GitHub reports the engine's repository alone at about 6.2 GB before a build. **Inference, not tried.** Larger runners are charged and are banned here |
 | **The gates** | Browser gate, wiring gate, accessibility gate, `three-seam.test.ts` | *"A native renderer is invisible to the browser gate"* (spike 0014). A second renderer needs gates of its own, on a device |
@@ -595,7 +604,7 @@ bind every line: a run length stated is the run length measured, and unmeasured 
 | U7 | **It has no route to a gate.** The package cannot be built on a standard GitHub-hosted runner, and no other repeatable check is proposed in its place | `CLAUDE.md` §8. A renderer no gate can see is how a regression ships |
 | U8 | **A licence in the shipped binary is not admissible.** Any third-party component is copyleft, or is one the owner will not rule on | Spike 0014's K8. ⚠️ **The engine's own agreement trips ADR 0015 D-4 today, as written.** That is P2, and it is why P2 comes first |
 | U9 | *(Stage 2)* **The DOM HUD loses its input or its accessibility**: a tap does not reach a DOM control, or with TalkBack on the tree is anything but the DOM | Spike 0014's K2 |
-| U10 | *(Stage 2)* **The bridge cannot carry the steps**: over at least ten minutes, p95 over 50 ms, or more than 1 % of steps more than 50 ms late | Spike 0014's K3, which Godot tripped twice |
+| U10 | *(Stage 2)* **The bridge cannot carry the steps**: over at least ten minutes, p95 over 50 ms, or more than 1 % of steps more than 50 ms late | Spike 0014's K3, which Godot tripped in spike 0015 and left unmeasured as written in spike 0014 |
 
 **What does not kill it, said now**: the iPad not being reached, though then nothing may be said
 about the iPad; a different-looking scene with the same placement; and Nanite, Lumen and virtual
@@ -609,8 +618,8 @@ The goal is a better-looking world at the frame rate we have, or the same world 
 | --- | --- | --- | --- |
 | **Licence** | MIT. Nothing to decide | MIT, compatible with the AGPL in one process. Nine permissive licences inside it await an ADR 0015 ruling (K8) | A proprietary agreement. A lawyer (L2 to L7), the owner's ruling on a linking exception, and ADRs 0008 D-3, 0015 D-4 and 0026 D-2 superseded |
 | **Fees** | None | None | None for a free app from a small publisher; 5 % above $1,000,000 of a product's revenue |
-| **Visual gain** | Whatever fits a thin GPU margin. Whole-scene shadows are unmeasured. WebGPU's temporal anti-aliasing and ambient occlusion were measured and do not fit | Whole-scene sun shadows, **measured to fit** at 60 Hz. The rider was not at parity | The same class as Godot's on the mobile renderer, by Epic's table. Nothing measured. Nanite, Lumen and virtual shadow maps: no |
-| **Frame rate** | 60 Hz on the tablet, held | 60 Hz, held; GPU clock 30 % lower, not attributed | Unknown. No higher than the display |
+| **Visual gain** | Whatever fits a thin GPU margin. Whole-scene shadows are unmeasured. WebGPU's temporal anti-aliasing and ambient occlusion were measured and do not fit | Whole-scene sun shadows, **measured to fit** at 60 Hz in a five-minute run of one test route. The rider was not at parity | The same class as Godot's on the mobile renderer, by Epic's table. Nothing measured. Nanite, Lumen and virtual shadow maps: no |
+| **Frame rate** | 60 Hz on the tablet, held for 20 minutes on one test route; not recorded for the built-in routes | 60 Hz, held on the same route; GPU clock 30 % lower, not attributed | Unknown. No higher than the display |
 | **Web client** | The same code | three.js kept; two renderers | three.js kept; two renderers |
 | **Effort** | Incremental, inside epic #615 | A second renderer and a bridge. An agent built each spike headless in a day from published parts | A second renderer and a bridge, on a far larger engine. No published library for hosting it in an Android app was found, CI very probably cannot build it, and every builder accepts an agreement |
 | **Known to trip** | Nothing | K3, K5, K6 and K8 in spike 0015 | P2, and U8 as written, before a line of code |
@@ -635,8 +644,8 @@ difference does not reach a tablet or an iPad in a form it recommends shipping.
 | Whether Unreal can be hosted as a view in another Android activity, beneath a WebView | Epic's Android documentation, or the proof of concept's stage 2 |
 | Whether Nanite or virtual shadow maps run on the desktop renderer on a phone or a tablet | Epic's Nanite and shadow pages for 5.9; the two pages read do not say |
 | Any published Unreal frame figure for a mid-range tablet | None found on Epic's pages |
-| Whether today's `main` still holds 60 Hz for 20 minutes on the tablet | A run of validation 0002's soak |
-| Any frame figure on an iPad, and whether its WebView is offered 120 Hz | A device run; nothing is recorded in `docs/` |
+| Whether today's `main` still holds 60 Hz for 20 minutes on the tablet, and whether it does on a built-in route | A run of validation 0002's soak, and the same on a built-in route |
+| A sustained frame figure on an iPad, and whether its WebView is offered 120 Hz | A device run; `docs/` holds only a short reading, 55–60 fps at render scale 0.67 (ADR 0108) |
 | How much of Godot's 30 % was texture compression | The same pair again, now that three.js samples KTX2 |
 | Whether an agent can author and import an Unreal project headless, as it did Godot's | Not looked up |
 | Whether the engine has a Bluetooth Low Energy client of its own | The engine's plugin list, which needs the engine |
@@ -653,9 +662,11 @@ difference does not reach a tablet or an iPad in a form it recommends shipping.
    acceptance. This spike edits no ADR.
 2. **Do not start the proof of concept**, for four reasons that do not depend on a lawyer:
    - What would make Unreal look different in kind is not offered on our targets (§3).
-   - The tablet already draws at its display's rate (§4).
-   - The headroom a native engine buys has been measured twice with Godot, under MIT, and the owner
-     ruled against a native renderer with those numbers in hand.
+   - In the recorded 20-minute runs of one test route the tablet already draws at its display's
+     rate (§4), and nothing published shows Unreal doing better where a route falls short of it.
+   - The headroom a native engine buys has been measured with Godot, under MIT (none to speak of on
+     the stylised world, a 30 % lower GPU clock on the realistic one), and the owner ruled against a
+     native renderer with those numbers in hand.
    - The web client cannot move, so it would be a second renderer for good (§5).
 3. **If the goal is a better-looking ride on the tablet, the cheapest informative measurement is
    whole-scene shadows in three.js.** Spike 0014 names it as never run, and it is the one feature
