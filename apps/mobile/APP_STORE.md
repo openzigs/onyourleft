@@ -112,6 +112,7 @@ bytes, so the notes are plain ASCII.
 ```text
 ABOUT THE APP
 On Your Left controls Bluetooth smart trainers and reads Bluetooth cycling sensors (power, cadence, heart rate) through CoreBluetooth, records rides on the device, and draws a 3D world along the route. It needs no account, and its source code is public.
+On iOS and iPadOS 18 and later, each sensor is paired through the system accessory sheet (AccessorySetupKit), opened only when the rider presses a pairing button on "More" > "Devices". The app's own list of nearby devices stays behind a second button for each kind of sensor.
 
 SIGN-IN
 Nothing in the app needs a sign-in, and the app has no sign-up or sign-in anywhere: it creates no account. Rides, routes and workouts are kept on the device.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { Fragment, useMemo, type JSX } from 'react';
+import { Fragment, memo, useMemo, type JSX } from 'react';
 
 import { RenderBoundary } from '../design/ChartSlot';
 import { BAND_TOKENS, type ColourToken } from '../design/tokens';
@@ -11,17 +11,17 @@ import {
   HEART_RATE_LANE_HEIGHT,
   PLAN_LANE_HEIGHT,
   RAIL_DRAWING_HEIGHT,
-  STRIP_PROGRESS_HEIGHT,
+  STRIP_PROFILE_HEIGHT,
   TRACE_LANE_HEIGHT,
   workoutGraphKey,
   workoutGraphLabels,
   workoutGraphMemoKey,
   workoutGraphPaths,
   workoutGraphText,
+  workoutStripNext,
   workoutStripPaths,
-  workoutStripLines,
   workoutStripName,
-  STRIP_SEPARATOR,
+  workoutStripReadings,
   type LaneLabel,
   type WorkoutGraphInput,
 } from './workout-graph';
@@ -75,29 +75,55 @@ export const WORKOUT_GRAPH_PAINTS: readonly {
   { className: 'oyl-workout-graph__newest', token: 'accentText', property: 'stroke' },
 ];
 
+/** The HUD's zone colours, zone 1 to 7: the profile's blocks, lowest band first (#3662). */
+const HUD_ZONE_TOKENS = [
+  'hudZone1',
+  'hudZone2',
+  'hudZone3',
+  'hudZone4',
+  'hudZone5',
+  'hudZone6',
+  'hudZone7',
+] as const satisfies readonly ColourToken[];
+
+/** Band 0 → `oyl-workout-strip__zone--1`. */
+function stripZoneClass(band: number): string {
+  return `oyl-workout-strip__zone--${String(band + 1)}`;
+}
+
 /**
  * The HUD strip's table, for the same reason. ⚠️ **The HUD's own tokens, on
  * the HUD panel's own surface**: the strip paints no well. The first pass
  * painted the page's light `surface`, which made a near-white box the
  * brightest thing in a dark corner of the ride. Every token here is a pair
- * `tokens.ts` already holds against `hudSurface`, and no mark is drawn over
- * another's fill — nothing on the strip is a filled area a line crosses.
+ * `tokens.ts` holds against `hudSurface`.
  *
- * Not colour alone (SC 1.4.1): what is ASKED — the target, the range — is
- * dashed, and what the rider is doing is a solid line; the bar's ridden part
- * is filled and the rest is an outline.
+ * Not colour alone (SC 1.4.1): what is ASKED — the band, the range — is
+ * dashed, and what the rider is doing is a solid line ending in a dot. The
+ * profile's zones are told apart by their HEIGHT as well as their colour,
+ * and what is ridden by the tick and the line under it, not by colour or
+ * opacity (#3662). ⚠️ `hudInk` on a zone fill is as low as 1.24:1 (zone 4),
+ * so the tick and the dot are cased in `hudSurface` and no text is drawn on a
+ * block.
  */
 export const WORKOUT_STRIP_PAINTS: readonly {
   readonly className: string;
   readonly token: ColourToken;
   readonly property: 'fill' | 'stroke';
 }[] = [
-  { className: 'oyl-workout-strip__target', token: 'hudInkMuted', property: 'stroke' },
+  { className: 'oyl-workout-strip__band', token: 'hudInkMuted', property: 'stroke' },
   { className: 'oyl-workout-strip__power', token: 'hudInk', property: 'stroke' },
+  { className: 'oyl-workout-strip__newest-casing', token: 'hudSurface', property: 'stroke' },
+  { className: 'oyl-workout-strip__newest', token: 'hudInk', property: 'stroke' },
   { className: 'oyl-workout-strip__range', token: 'hudInkMuted', property: 'stroke' },
   { className: 'oyl-workout-strip__heart-rate', token: 'hudInk', property: 'stroke' },
-  { className: 'oyl-workout-strip__track', token: 'hudBorder', property: 'stroke' },
-  { className: 'oyl-workout-strip__done', token: 'hudInkMuted', property: 'fill' },
+  ...HUD_ZONE_TOKENS.map((token, index) => ({
+    className: stripZoneClass(index),
+    token,
+    property: 'fill' as const,
+  })),
+  { className: 'oyl-workout-strip__ridden', token: 'hudInk', property: 'stroke' },
+  { className: 'oyl-workout-strip__now-casing', token: 'hudSurface', property: 'stroke' },
   { className: 'oyl-workout-strip__now', token: 'hudInk', property: 'stroke' },
 ];
 
@@ -138,14 +164,22 @@ export function WorkoutGraph(props: WorkoutGraphProps): JSX.Element {
   );
 }
 
-/** The game HUD's compact strip — #1307. @see WORKOUT_STRIP_PAINTS */
-export function WorkoutStrip(props: WorkoutGraphProps): JSX.Element {
+/**
+ * The game HUD's compact strip — #1307, redrawn by #3662. @see WORKOUT_STRIP_PAINTS
+ *
+ * ⚠️ **`memo`, on the snapshot object**: the HUD renders every animation
+ * frame, and the workout it hands over is a new object about once a second
+ * (`GameView` copies it out each second, #3153). The same object is the same
+ * picture, so a frame does not render the strip at all; a new object with the
+ * same values is caught one step in, by `useDrawnInput`, and builds nothing.
+ */
+export const WorkoutStrip = memo(function WorkoutStrip(props: WorkoutGraphProps): JSX.Element {
   return (
     <RenderBoundary fallback={null}>
       <Strip {...props} />
     </RenderBoundary>
   );
-}
+});
 
 const optional = (className: string, d: string): JSX.Element | null =>
   d === '' ? null : <path className={className} d={d} />;
@@ -429,14 +463,16 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
 function Strip(props: WorkoutGraphProps): JSX.Element {
   const workout = useDrawnInput(props.workout);
   const paths = useMemo(() => workoutStripPaths(workout), [workout]);
-  // ⚠️ Named WITHOUT what a re-plan replaced (#1244's review). The strip is
-  // the last five minutes and a progress bar and draws no outline, and
-  // `workoutGraphText` ends "The dotted outline is the plan before it was
-  // changed." whenever it is handed one: a name describing a picture that
-  // is not there, from the first accepted move to the end of the workout.
+  // ⚠️ Named WITHOUT what a re-plan replaced (#1244's review). The strip draws
+  // no outline, and `workoutGraphText` ends "The dotted outline is the plan
+  // before it was changed." whenever it is handed one: a name describing a
+  // picture that is not there, from the first accepted move to the end.
   const name = useMemo(() => workoutStripName(workout), [workout]);
-  const lines = useMemo(() => workoutStripLines(workout), [workout]);
-  const { lane, progress } = paths;
+  const readings = useMemo(() => workoutStripReadings(workout), [workout]);
+  const line = useMemo(() => workoutStripNext(workout), [workout]);
+  const { lane, profile } = paths;
+  // ⚠️ At most 24 elements, whatever the workout (#3662): every one is laid
+  // out again when the strip renders, once a second, beside the 3D world.
   return (
     <div
       role="img"
@@ -447,6 +483,14 @@ function Strip(props: WorkoutGraphProps): JSX.Element {
       data-oyl-workout-graph="hud"
       data-oyl-lane={lane.kind}
     >
+      {/* #3662: the two numbers a rider wants, in the HUD's own reading and
+          label classes — the size the *To go* tile's are (`theme.css`). */}
+      <dl aria-hidden="true" className="oyl-workout-strip__readings">
+        <dt className="oyl-hud__label">Target</dt>
+        <dd className="oyl-hud__value">{readings.target}</dd>
+        <dt className="oyl-hud__label">Left</dt>
+        <dd className="oyl-hud__value">{readings.left}</dd>
+      </dl>
       <svg
         aria-hidden="true"
         className="oyl-workout-strip__lane"
@@ -456,8 +500,10 @@ function Strip(props: WorkoutGraphProps): JSX.Element {
       >
         {lane.kind === 'power' ? (
           <>
-            {optional('oyl-workout-strip__target', lane.target)}
+            {optional('oyl-workout-strip__band', lane.band)}
             {optional('oyl-workout-strip__power', lane.power)}
+            {optional('oyl-workout-strip__newest-casing', lane.newest)}
+            {optional('oyl-workout-strip__newest', lane.newest)}
           </>
         ) : (
           <>
@@ -468,34 +514,26 @@ function Strip(props: WorkoutGraphProps): JSX.Element {
       </svg>
       <svg
         aria-hidden="true"
-        className="oyl-workout-strip__progress"
+        className="oyl-workout-strip__profile"
         focusable="false"
         preserveAspectRatio="none"
-        viewBox={`0 0 ${String(CHART_WIDTH)} ${String(STRIP_PROGRESS_HEIGHT)}`}
+        viewBox={`0 0 ${String(CHART_WIDTH)} ${String(STRIP_PROFILE_HEIGHT)}`}
       >
-        <path
-          className="oyl-workout-strip__track"
-          d={`M0 0H${String(CHART_WIDTH)}V${String(STRIP_PROGRESS_HEIGHT)}H0Z`}
-        />
-        {optional('oyl-workout-strip__done', progress.done)}
+        {profile.zones.map((d, band) =>
+          d === '' ? null : <path key={band} className={stripZoneClass(band)} d={d} />,
+        )}
+        {optional('oyl-workout-strip__ridden', profile.ridden)}
+        <path className="oyl-workout-strip__now-casing" d={profile.now} />
         <path
           className="oyl-workout-strip__now"
-          d={progress.now}
-          data-fraction={progress.nowFraction.toFixed(4)}
+          d={profile.now}
+          data-fraction={profile.nowFraction.toFixed(4)}
         />
       </svg>
-      {/* One line where the strip is wide enough, two on a phone (#1313):
-          `theme.css` hides the separator and stacks the parts there. Its text
-          is `workoutStripText` either way. */}
+      {/* One line, "Next 2 min at 55%". In a part of its own so that #1313's
+          phone layout, which sets a part on a line of its own, still applies. */}
       <p aria-hidden="true" className="oyl-workout-strip__text">
-        {lines.map((line, index) => (
-          <span key={index} className="oyl-workout-strip__part">
-            {index === 0 ? null : (
-              <span className="oyl-workout-strip__separator">{STRIP_SEPARATOR}</span>
-            )}
-            {line}
-          </span>
-        ))}
+        <span className="oyl-workout-strip__part">{line}</span>
       </p>
     </div>
   );

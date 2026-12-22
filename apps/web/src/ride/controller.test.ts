@@ -6829,6 +6829,131 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
       expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
       rig.controller.dispose();
     });
+
+    // #4551: the drop is the reconnect's alone. The end of a ride pays, so a
+    // debt is never let go of there without a Stop or a notice.
+    it('still sends the Stop at the end of a ride, and gives the game no control by it — #4551', async () => {
+      const rig = await rideWithTheAllowanceSpent();
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      const handle = rig.controller.simulationControl();
+      await endTheRide(rig);
+
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+      expect(port.readTrainer().kind).toBe('no-control');
+      await expect(handle?.setSimulationParameters(CLIMB)).rejects.toThrow();
+      expect(opcodes(rig)).not.toContain(SIMULATION);
+      rig.controller.dispose();
+    });
+
+    it('says so at the end of a ride when the machine will not give control back — #4551', async () => {
+      const rig = await rideWithTheAllowanceSpent();
+      rig.anotherAppKeepsControl(true);
+      gameTrainerPortOver(rig.controller).gameRideBegan?.();
+      await endTheRide(rig);
+
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+      rig.controller.dispose();
+    });
+  });
+
+  // #4551: the reconnect came first, so the payment's Request Control is on
+  // the wire when the game ride opens. The Stop still goes (#4361); what the
+  // grant may not do is let the game write to a machine nobody asked for.
+  describe('a game ride opened while the owed Stop’s Request Control is unanswered — #4551', () => {
+    const SIMULATION = 0x11;
+    const CLIMB = { grade: gradePercent(6) };
+
+    for (const recorded of [false, true]) {
+      it(`does not end with the game holding control (${recorded ? 'recorded' : 'no recording'})`, async () => {
+        const rig = await owedStopBeingPaid();
+        const port = gameTrainerPortOver(rig.controller);
+        port.gameRideBegan?.();
+        if (recorded) {
+          expect(await rig.controller.startNewRide()).toBe(true);
+          await rig.controller.start();
+        }
+        const handle = rig.controller.simulationControl();
+        rig.holdControlAnswers(false);
+        rig.deliverHeldControlAnswer();
+        await flushMicrotasks(40);
+
+        // The Stop followed the grant, and the other app's 300 W is gone.
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+        expect(rig.targetOnTheTrainer()).toBeUndefined();
+        // FTMS has no way to hand control back, so the client still says it
+        // holds it. The game is told it does not, and its gradients are refused
+        // as they are for a machine that has granted nothing.
+        expect(rig.trainerControl()?.hasControl()).toBe(true);
+        expect(port.readTrainer()).toMatchObject({ kind: 'no-control', control: undefined });
+        await expect(handle?.setSimulationParameters(CLIMB)).rejects.toMatchObject({
+          code: 'control-not-held',
+        });
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+
+        // The rider's own press is what makes it ready.
+        await port.askForControlOnRide();
+        expect(port.readTrainer().kind).toBe('ready');
+        await handle?.setSimulationParameters(CLIMB);
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP, REQUEST_CONTROL, SIMULATION]);
+        rig.controller.dispose();
+      });
+    }
+
+    it('is ready when the rider asked for control while the payment was waiting', async () => {
+      const rig = await owedStopBeingPaid();
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      // What a press on *Ride* does for a trainer without control (#503).
+      const asking = port.askForControlOnRide();
+      rig.holdControlAnswers(false);
+      rig.deliverHeldControlAnswer();
+      await asking;
+      await flushMicrotasks(40);
+
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      const found = port.readTrainer();
+      expect(found.kind).toBe('ready');
+      await found.control?.setSimulationParameters(CLIMB);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, REQUEST_CONTROL, STOP, SIMULATION]);
+      rig.controller.dispose();
+    });
+
+    it('is ready when the rider’s own request was ahead of the payment’s', async () => {
+      const rig = await rideWithTheAllowanceSpent();
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      rig.holdControlAnswers(true);
+      const asking = rig.controller.requestTrainerControl();
+      const ending = endTheRide(rig);
+      await flushMicrotasks(20);
+      rig.holdControlAnswers(false);
+      rig.deliverHeldControlAnswer();
+      await asking;
+      await ending;
+
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, REQUEST_CONTROL, STOP]);
+      expect(port.readTrainer().kind).toBe('ready');
+      rig.controller.dispose();
+    });
+
+    it('changes nothing once the game ride has ended before the answer', async () => {
+      const rig = await owedStopBeingPaid();
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      port.gameRideEnded(undefined);
+      rig.holdControlAnswers(false);
+      rig.deliverHeldControlAnswer();
+      await flushMicrotasks(40);
+
+      // As a payment with no game ride near it: #4297, #4361.
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      expect(port.readTrainer().kind).toBe('ready');
+      rig.controller.dispose();
+    });
   });
 
   it('sends the Stop when a discarded ride ends too', async () => {
@@ -13377,7 +13502,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
     expect(asRunning.kind === 'heart-rate' ? asRunning.range : '').not.toBe('');
     expect(workoutStripName(paused)).toMatch(/Heart rate: \d+ bpm\./);
     expect(workoutStripName(paused)).not.toContain('chosen range');
-    expect(strip.progress.done).not.toBe('');
+    expect(strip.profile.ridden).not.toBe('');
 
     // And everything is back on resume, through the same controller.
     await rig.controller.resume();

@@ -71,9 +71,9 @@ jobs:
       - name: Mint the App token
         if: steps.configured.outputs.ready == 'true'
         id: app-token
-        # Pinned to a full commit SHA (v3.3.0, released 2026-10-12):
-        #   gh api repos/actions/create-github-app-token/git/ref/tags/v3.3.0 --jq .object.sha
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        # Pinned to a full commit SHA (v3.5.0, released 2026-12-18):
+        #   gh api repos/actions/create-github-app-token/git/ref/tags/v3.5.0 --jq .object.sha
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.ROADMAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.ROADMAP_APP_PRIVATE_KEY }}

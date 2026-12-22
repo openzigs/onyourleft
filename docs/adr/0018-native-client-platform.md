@@ -235,3 +235,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   that could build them, [#1756](https://github.com/openzigs/onyourleft/issues/1756), whose `ios`
   job builds them unsigned for the simulator on `macos-latest` in CI. A local build on that Mac
   meets *"the pull request that can build them"* as well as CI does. (#1754)
+- **2026-12-22** — **The entry of 2026-12-01 points to the owner's D-7 on #15 as the ruling on the
+  Bluetooth bridge, and for iOS pairing that ruling is no longer the whole of it.**
+  [ADR 0111](0111-ios-18-pairs-sensors-through-accessorysetupkit.md), accepted by the owner on
+  2026-12-22, supersedes D-7 for iOS pairing only: on iOS and iPadOS 18 and later a sensor is paired
+  through Apple's AccessorySetupKit sheet, with the plugin's list as fallback.
+  `@capacitor-community/bluetooth-le` still does every GATT call, and D-9 (iOS and iPadOS 17 as the
+  minimum) is kept. No decision of this ADR changes. (#3604)
