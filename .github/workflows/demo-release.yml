@@ -146,7 +146,7 @@ jobs:
       # The whole demo output, unchanged (docs/demo-embedding.md §"The files"),
       # baked routes and their notice included. Not under `$RUNNER_TEMP`:
       # this is what `build:demo` wrote, read back by nothing in between.
-      #   gh api repos/actions/upload-pages-artifact/git/ref/tags/v5.0.0 --jq .object.sha
+      #   gh api repos/actions/upload-pages-artifact/git/ref/tags/v5.0.1 --jq .object.sha
       - name: Upload the demo for GitHub Pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
