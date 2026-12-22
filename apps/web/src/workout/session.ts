@@ -418,7 +418,11 @@ export interface WorkoutSessionState {
   /**
    * Whether what the trainer holds is a step this session chose on the way up
    * to the block's target — #4552: from the first step the trainer confirms
-   * until the target itself is answered. So a graph can wait for as long as
+   * until the target itself is answered. After a {@link WorkoutSession.resume}
+   * also from the press, when the trainer is still at the floor the pause
+   * eased it to and nothing is written yet, until the first target is answered
+   * (#4580, the owner's ruling of 2026-12-19: the way back up after a Resume is
+   * like the way up at a block's start). So a graph can wait for as long as
    * the ramp takes, which ticks far apart or a slow trainer make longer than
    * {@link ERG_STEP_RAMP_SECONDS}. `false` as soon as a step is refused or not
    * answered, and after an ease, a free stretch or a lost link: then what the
@@ -671,6 +675,13 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    * the trainer.
    */
   let raiseRefused = false;
+  /**
+   * The rider has resumed and no target has been answered since — #4580. Ended
+   * by any answer, a refusal included, and by an ease or a free stretch, after
+   * which the floor is where the trainer is meant to be.
+   * @see WorkoutSessionState.ramping
+   */
+  let resuming = false;
   /** @see WorkoutSessionState.raisedFrom */
   let raisedFrom: Watts | undefined;
   /**
@@ -767,8 +778,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     raisedFrom: writer.lastWritten() === powerFloor ? raisedFrom : undefined,
     raiseRefused,
     ramping:
-      lastOffered !== undefined &&
-      (lastOffered.landed === undefined ? lastOffered.fromStep : lastOffered.ramped),
+      resuming ||
+      (lastOffered !== undefined &&
+        (lastOffered.landed === undefined ? lastOffered.fromStep : lastOffered.ramped)),
     cadenceRetained: cadence.length,
     lastFault: raiseRefused ? raiseRefusedText(powerFloor) : lastFault,
     ergOff,
@@ -845,6 +857,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     // sentence (and "raised from") must not outlive it (#1305).
     raiseRefused = false;
     raisedFrom = undefined;
+    resuming = false;
     if (released) {
       return;
     }
@@ -883,6 +896,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     // As in `ease`: a free stretch ends any refusal and any raise (#1305).
     raiseRefused = false;
     raisedFrom = undefined;
+    resuming = false;
     // #4552: and any ramp. The first target after a free stretch on a flat
     // road has none confirmed, and is written at once (owner, 2026-12-19).
     ergStep = undefined;
@@ -1166,6 +1180,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     const ask = asks;
     void writer.offer(target).then((outcome) => {
       const current = ask === asks;
+      if (current) {
+        resuming = false;
+      }
       switch (outcome.kind) {
         case 'written':
           // #1764: the first target to land after the iOS app was in the
@@ -1391,6 +1408,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     },
 
     resume(now: Seconds): void {
+      // Only a paused workout is on its way back: a resume the player ignores
+      // is followed by no write, so nothing would end it.
+      resuming = player.state().status === 'paused';
       player.resume(now);
       changed();
     },

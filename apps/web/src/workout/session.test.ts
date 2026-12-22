@@ -852,6 +852,109 @@ describe('each step of an ERG ramp is at most the planned step above the last co
   });
 });
 
+// #4580: display only. `ramping` is what keeps the graph from marking the way
+// back up; what a Resume writes is pinned by the cases above and below.
+describe('a Resume is on its way back to the target from the press — #4580', () => {
+  /** Ridden 9 s into a 250 W block, paused, and eased to the 25 W floor. */
+  async function pausedInTheBlock(timeline = () => expandWorkout(workout([steady(60, 1.0)]))) {
+    const { trainer, session } = await loop(timeline, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await ride(session, 0, 9);
+    session.pause(seconds(10));
+    await session.settled();
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(session.state().ramping).toBe(false);
+    return { trainer, session };
+  }
+
+  it('says so from the press until the target is answered', async () => {
+    const { trainer, session } = await pausedInTheBlock();
+    session.resume(seconds(20));
+    // Nothing written yet: the floor, and on the way up from it.
+    expect(session.state().holding).toBe(FLOOR_WATTS);
+    expect(session.state().ramping).toBe(true);
+    for (let second = 20; second < 20 + ERG_STEP_RAMP_SECONDS - 1; second += 1) {
+      await ride(session, second, second);
+      expect(session.state().ramping, `at ${String(second)} s`).toBe(true);
+    }
+    await ride(session, 20 + ERG_STEP_RAMP_SECONDS - 1, 20 + ERG_STEP_RAMP_SECONDS - 1);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('says so of a rise small enough to be written at once, until it is answered', async () => {
+    // 60 W from the 25 W floor: one write, and no ramp.
+    const { trainer, session } = await pausedInTheBlock(() =>
+      expandWorkout(workout([steady(60, 0.24)])),
+    );
+    session.resume(seconds(20));
+    expect(session.state().ramping).toBe(true);
+    await ride(session, 20, 20);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(60);
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('stops saying so when the trainer refuses, so the graph can say what it holds', async () => {
+    const { trainer, session } = await pausedInTheBlock();
+    session.resume(seconds(20));
+    trainer.handle().script({ kind: 'control-permission-lost' });
+    await ride(session, 20, 21);
+    expect(session.state().lastFault).toBeDefined();
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('stops saying so when the rider resumes into a stall: the floor is where it is meant to be', async () => {
+    const { trainer, session } = await pausedInTheBlock();
+    const before = trainer.wire.length;
+    // Not pedalling, before the press and after it: the stall rescue holds the
+    // floor from the first tick, so no target is ever written to end it.
+    for (let second = 11; second < 20; second += 1) {
+      session.observeCadence({ at: seconds(second), cadence: revolutionsPerMinute(0) });
+    }
+    session.resume(seconds(20));
+    await ride(session, 20, 22, (second) => ({
+      at: seconds(second),
+      cadence: revolutionsPerMinute(0),
+    }));
+    expect(targetsWritten(trainer, before)).toStrictEqual([]);
+    expect(session.state().rescue?.kind).toBe('floor');
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('says nothing of a resume pressed while the workout is running', async () => {
+    const { trainer, session } = await loop();
+    session.start(seconds(0));
+    await ride(session, 0, 2);
+    session.resume(seconds(3));
+    await ride(session, 3, 4);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(150);
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('stops saying so in a stretch ridden free at the floor', async () => {
+    // 160 % for 15 s is short and hard, so it is ridden free — at the floor on
+    // this machine, which cannot ride a flat road.
+    const { trainer, session } = await pausedInTheBlock(() =>
+      expandWorkout(workout([steady(10, 1.0), steady(15, 1.6), steady(60, 1.0)])),
+    );
+    session.resume(seconds(20));
+    await ride(session, 20, 24);
+    expect(session.state().player.segment?.from).toBe(1.6);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(session.state().ramping).toBe(false);
+
+    // And on one that can, where the stretch is a flat road and not the floor.
+    const flat = await flatLoop([steady(10, 1.0), steady(15, 1.6), steady(60, 1.0)]);
+    flat.session.start(seconds(0));
+    await ride(flat.session, 0, 9);
+    flat.session.pause(seconds(10));
+    flat.session.resume(seconds(20));
+    await ride(flat.session, 20, 24);
+    expect(flat.session.state().flatRoad).toBe(true);
+    expect(flat.session.state().ramping).toBe(false);
+  });
+});
+
 describe('the trainer is eased whenever the rider is not riding to a target — #441', () => {
   // ⚠️ This block was "the trainer is let go", and every case asserted a Stop
   // and a machine that dropped its target on one. On the trainer #372 was

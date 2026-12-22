@@ -525,7 +525,8 @@ export interface RideWorkoutSnapshot {
   readonly raisedFromWatts?: number | undefined;
   /**
    * Whether {@link holdingWatts} is a step of a ramp up to the block's target
-   * (#4552), so the graph does not call it a different target. The session's
+   * (#4552), or the floor a pause left and the way back up has yet to begin
+   * (#4580), so the graph does not call it a different target. The session's
    * `ramping`, unchanged. Optional, for a fixture with no ramp in it.
    */
   readonly ramping?: boolean | undefined;
