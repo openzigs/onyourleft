@@ -387,7 +387,9 @@ describe('scenery cyclists are scenery only — #2722', () => {
     // #3283: and the moving cars' placing, which keeps a car clear of the
     // cyclists by their own encounters (`moving-cars.test.ts` holds that file
     // to the same rule: read by the frame and the drawing alone).
+    // #4553: a Delivery round's traffic names only the towns' type, and decides nothing.
     expect(importers.sort()).toEqual([
+      'game/delivery/traffic.ts',
       'game/moving-cars.ts',
       'game/port.ts',
       'game/scene.ts',
