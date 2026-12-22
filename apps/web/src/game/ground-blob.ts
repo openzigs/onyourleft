@@ -545,9 +545,9 @@ let boxedMesh: TerrainMesh | undefined;
  * again. The numbers are kept in one array, grown only when a mesh has more
  * rows, so a frame allocates nothing (#1674).
  *
- * @test-facing read by `ground-blob-boxes.test.ts`, which holds that one
- * array serves one mesh after another; the search asks through
- * {@link sheetUnder}
+ * Exported for `ground-blob-boxes.test.ts`, which holds that one array serves
+ * one mesh after another; the search itself asks from
+ * {@link nearestQuadAnywhere}.
  */
 export function rowBoxes(mesh: TerrainMesh): Float64Array {
   if (boxedMesh === mesh) return boxes;
