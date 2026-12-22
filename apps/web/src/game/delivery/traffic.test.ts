@@ -44,7 +44,8 @@ import {
   type OncomingInReach,
 } from '../moving-cars';
 import { PARKED_CAR_BOX } from '../parked-cars';
-import { lineOffsetAt, racingLine } from '../racing-line';
+import { lineOffsetAt } from '../racing-line';
+import { drawnLine } from '../drawn-line';
 import { nearestOnDrawnRoad } from '../road-grid';
 import { northRoute, outAndBackRoute, windingRoute } from '../route-fixtures-testing';
 import { scatterSeed } from '../scatter';
@@ -78,8 +79,10 @@ import { startDeliveryRide, type DeliveryRide, type DeliveryRideStart } from './
 import { LANE_OFFSETS_METRES } from './steer';
 import { ASSISTED_THROW_SCALE, DEFAULT_THROW_WINDOW, DELIVERY_TICK_SECONDS } from './throw';
 import {
+  TRAFFIC_EASE_METRES,
   clearOfTraffic,
   deliveryTraffic,
+  trafficSway,
   TRAFFIC_HOUSE_LEAD_METRES,
   type DeliveryTraffic,
   type RoundPlacement,
@@ -97,7 +100,7 @@ interface Place {
   readonly mask: ReturnType<typeof landClassMask>;
   readonly urban: ReturnType<typeof urbanClassMap>;
   readonly buildings: MappedBuildings;
-  readonly line: ReturnType<typeof racingLine>;
+  readonly line: ReturnType<typeof drawnLine>;
   readonly level?: DeliveryRideStart['level'];
 }
 
@@ -111,7 +114,7 @@ function placeOf(
   const urban = urbanClassMap(corridor, mask, profile);
   const { plans } = footprintPlans(corridor, mask, profile, origin, FOOTPRINT_MAX_VERTICES, urban);
   const buildings = mappedBuildingsOf(plans);
-  return { profile, origin, corridor, mask, urban, buildings, line: racingLine(profile), level };
+  return { profile, origin, corridor, mask, urban, buildings, line: drawnLine(profile), level };
 }
 
 const TOWN_METRES = 4_000;
@@ -237,6 +240,7 @@ function placement(more: Partial<RoundPlacement> = {}): RoundPlacement {
   return {
     obstacles: [],
     targets: [],
+    noDeliveryTargets: [],
     throwWindow: DEFAULT_THROW_WINDOW,
     widerWindows: false,
     ...more,
@@ -412,6 +416,68 @@ describe('no car comes near the rider, whatever lane they steer to — ADR 0114 
     expect(held).toBeGreaterThan(20);
     // And back in the lane they steer to when nothing is near.
     expect(clearOfTraffic([], 100, LEFT)).toBe(LEFT);
+  });
+
+  it('sways the rider into the ease and out of it by how fast it moves them, and never otherwise — #4554', () => {
+    const road = straightRoad(2_000);
+    const traffic = deliveryTraffic(road, placement());
+    const speed = 9;
+    const [left, middle, right] = LANE_OFFSETS_METRES as readonly [number, number, number];
+    let across = 0;
+    let most = 0;
+    for (let rider = 0; rider < 2_000; rider += 0.1) {
+      const cars = traffic.oncomingAt(rider);
+      const sway = trafficSway(cars, rider, left, 0, speed);
+      const moved = clearOfTraffic(cars, rider + 0.1, left) - clearOfTraffic(cars, rider, left);
+      across = Math.max(across, Math.abs(moved - (sway * 0.1) / speed));
+      most = Math.max(most, sway);
+      if (trafficSway(cars, rider, middle, 0, speed) !== 0) across = Infinity;
+      if (trafficSway(cars, rider, right, 0, speed) !== 0) across = Infinity;
+    }
+    expect(across).toBeLessThan(1e-9);
+    // Toward the middle, 1.75 m over the ease's distance: a lane change's own speed at 12 m/s.
+    expect(most).toBeCloseTo((-left / TRAFFIC_EASE_METRES) * speed, 6);
+    expect(trafficSway([], 100, left, 0, speed)).toBe(0);
+  });
+
+  it('sways a lane change by what of it is drawn: whole with no car near or in the rider’s own half, none of it in the hold — #4554', () => {
+    const road = straightRoad(2_000);
+    const traffic = deliveryTraffic(road, placement());
+    const speed = 9;
+    const seconds = 0.001;
+    /** How far over the ease has a rider at `rider`, read off where the left lane is drawn. */
+    const shareAt = (rider: number) =>
+      1 - clearOfTraffic(traffic.oncomingAt(rider), rider, LEFT) / LEFT;
+    let held = 0;
+    let eased = 0;
+    let whole = 0;
+    for (let rider = 0.5; rider < 2_000; rider += 0.5) {
+      const share = shareAt(rider);
+      // Not where the ease begins or ends within a step: its rate has two answers there.
+      if (Math.abs(shareAt(rider - 0.11) + shareAt(rider + 0.11) - 2 * share) > 1e-6) continue;
+      const cars = traffic.oncomingAt(rider);
+      for (const steering of [-SIDEWAYS_METRES_PER_SECOND, SIDEWAYS_METRES_PER_SECOND]) {
+        for (const steered of [LEFT + 0.05, -1, -0.05, 0, 0.05, 1]) {
+          const sway = trafficSway(cars, rider, steered, steering, speed);
+          // How fast the drawn rider does move, the ride and the steering both going on.
+          const here = clearOfTraffic(cars, rider, steered);
+          const next = clearOfTraffic(cars, rider + speed * seconds, steered + steering * seconds);
+          expect(Math.abs(sway - (next - here) / seconds)).toBeLessThan(0.05);
+          const intoLeft = steered < 0 || (steered === 0 && steering < 0);
+          if (!intoLeft || share === 0) {
+            expect(sway).toBe(steering);
+            whole += 1;
+          } else if (share === 1) {
+            expect(sway).toBeCloseTo(0, 9);
+            held += 1;
+          } else eased += 1;
+        }
+      }
+    }
+    // Held in the middle, no lane change leans them; and all three were met.
+    expect(held).toBeGreaterThan(20);
+    expect(eased).toBeGreaterThan(20);
+    expect(whole).toBeGreaterThan(20);
   });
 
   it('never eases for a car that comes onto a route, or leaves it, beside the rider', () => {
@@ -677,8 +743,13 @@ function crossingsOf(
 }
 
 describe('no car across a parcel stop — ADR 0114 D-2.3', () => {
+  it('leads each house by the 40 m the ADR gives', () => {
+    // The number itself: every sweep below reads the constant, whatever it is.
+    expect(TRAFFIC_HOUSE_LEAD_METRES).toBe(40);
+  });
+
   for (const name of PLACES) {
-    it(`keeps every oncoming car off the stretch of every oncoming-side house on ${name}, from its lead to its window's end`, () => {
+    it(`keeps every oncoming car off the stretch of every oncoming-side house on ${name}, one that must not get a parcel too, from its lead to its window's end`, () => {
       const at = place(name);
       let across = 0;
       let unruledAcross = 0;
@@ -688,10 +759,14 @@ describe('no car across a parcel stop — ADR 0114 D-2.3', () => {
         for (const widerWindows of [false, true]) {
           const ride = { ...roundOn(at, 200 + index), obstacles: [], widerWindows };
           const ruled = deliveryTraffic(road, ride);
-          const unruled = deliveryTraffic(road, { ...ride, targets: [] });
+          const unruled = deliveryTraffic(road, {
+            ...ride,
+            targets: [],
+            noDeliveryTargets: [],
+          });
           const { beforeMetres, afterMetres } = ride.throwWindow;
           const after = afterMetres * (widerWindows ? ASSISTED_THROW_SCALE : 1);
-          for (const { distance, side } of ride.targets) {
+          for (const { distance, side } of [...ride.targets, ...ride.noDeliveryTargets]) {
             if (side === 1) continue;
             houses += 1;
             const end = distance + after;
@@ -714,6 +789,32 @@ describe('no car across a parcel stop — ADR 0114 D-2.3', () => {
       expect(unruledAcross).toBeGreaterThan(0);
     });
   }
+
+  it('keeps the same cars off a house that must not get a parcel as off one that must — #2365', () => {
+    const at = place(TOWN);
+    let oncoming = 0;
+    let crossing = 0;
+    SCENERY_SEEDS.forEach((seed, index) => {
+      const road = roadOf(at, seed);
+      const junctions = junctionsOf(at, seed);
+      const houses = roundOn(at, 300 + index).targets;
+      const read = (round: RoundPlacement) => {
+        const traffic = deliveryTraffic(road, round);
+        return {
+          oncoming: [...meetings(traffic.oncomingAt, 0, TOWN_METRES)],
+          crossing: [...crossingsOf(road, traffic, junctions).keys()],
+        };
+      };
+      const skipped = read(placement({ noDeliveryTargets: houses }));
+      expect(skipped).toEqual(read(placement({ targets: houses })));
+      const none = read(placement());
+      oncoming += none.oncoming.length - skipped.oncoming.length;
+      crossing += none.crossing.length - skipped.crossing.length;
+    });
+    // Not vacuous: the houses take cars of each kind away.
+    expect(oncoming).toBeGreaterThan(0);
+    expect(crossing).toBeGreaterThan(0);
+  });
 
   it('drops no oncoming car for a house on the rider’s own side', () => {
     const at = place(TOWN);
@@ -740,7 +841,7 @@ describe('no car across a parcel stop — ADR 0114 D-2.3', () => {
       const ruled = crossingsOf(road, deliveryTraffic(road, ride), junctions);
       const unruled = crossingsOf(road, deliveryTraffic(road, placement()), junctions);
       const near = (junction: number) =>
-        ride.targets.filter(
+        [...ride.targets, ...ride.noDeliveryTargets].filter(
           ({ distance }) =>
             junction >= distance - ride.throwWindow.beforeMetres - TRAFFIC_HOUSE_LEAD_METRES &&
             junction <= distance + ride.throwWindow.afterMetres,
@@ -917,7 +1018,7 @@ describe('traffic is scenery only — ADR 0114 D-1.1, D-3.6', () => {
       }
     };
     walk(src, '');
-    // Phase 1 draws nothing; #4554 is what asks for a round's cars.
-    expect(importers).toEqual([]);
+    // The frame's builder alone (#4554): not `ride-round.ts`, nor the simulation.
+    expect(importers).toEqual(['game/GameView.tsx']);
   });
 });
