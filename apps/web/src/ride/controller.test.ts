@@ -13926,6 +13926,60 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     rig.controller.dispose();
   });
 
+  // The owner's ruling of 2026-12-19 on #4580: the way back to the block's
+  // target after a Resume is like the way up to it at the block's start.
+  it('does not mark the way back to the block’s target after a Resume mid-block — #4580', async () => {
+    const rig = await riding({ machine: { minTargetPower: watts(50) } });
+    rig.controller.startWorkout(
+      savedWorkout([
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(1) },
+      ]),
+      watts(250),
+    );
+    const rideFlushed = async (ticks: number): Promise<void> => {
+      for (let tick = 0; tick < ticks; tick += 1) {
+        await ride(rig, 1);
+        await flushMicrotasks(20);
+      }
+    };
+    await rideFlushed(24);
+    const settled = said(rig).workout;
+    expect(settled.holdingWatts).toBe(250);
+    // Well past the wait at the block's own start, so that is not what hides it.
+    expect(settled.elapsedSeconds).toBeGreaterThanOrEqual(6 + BLOCK_START_GRACE_SECONDS);
+
+    await rig.controller.pause();
+    await flushMicrotasks(20);
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(50);
+
+    // ⚠️ EVERY snapshot from the press on: the first is the floor the pause
+    // eased to, before anything has been written.
+    const seen: { status: string; holding: number | undefined; marked: boolean; name: string }[] =
+      [];
+    const stop = rig.controller.subscribe(() => {
+      const { workout, marked, name } = said(rig);
+      seen.push({
+        status: workout.status,
+        holding: workout.holdingWatts,
+        marked: marked !== undefined,
+        name,
+      });
+    });
+    await rig.controller.resume();
+    await rideFlushed(8);
+    stop();
+
+    // The apparatus: the floor and every step of the ramp were seen running.
+    const running = seen.filter((each) => each.status === 'running');
+    expect([...new Set(running.map((each) => each.holding))]).toEqual([50, 90, 130, 170, 210, 250]);
+    expect(running.filter((each) => each.marked)).toEqual([]);
+    expect(running.filter((each) => each.name.includes('where the plan asks'))).toEqual([]);
+    rig.controller.dispose();
+  });
+
   it('after control is lost the workout holds its place, short of the block change: no mark, no sentence, no write — #1307’s third review, #3616', async () => {
     // ⚠️ #3616 changed this case's premise. It rode on PAST the block change
     // and its grace with control lost, because the next tick used to resume a
@@ -16892,12 +16946,15 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       expect(await savedThreshold()).toBe(250);
       // The wire traffic is the plan's shares of 250 W, as on main: noting the
       // threshold is a write to the recording, never to the trainer.
-      // The 0 is the workout's end letting the trainer go, as on main.
+      // ⚠️ #4615: EVERY write, in order, repeats and all. This read a set, so a
+      // stray write of a number the trainer was sent anyway could not be seen.
+      // The two 0s are the machine's floor, once as the workout ends and once
+      // as the ride does, each letting the trainer go.
       // #4425: the 100 W rise from 150 toward 250 is written as a ramp, and
       // this 6 s block ends before the ramp does, so what lies between is a
       // rising run above 150 that never passes 250.
-      const written = [...new Set(targetsWritten(rig))];
-      const rise = written.slice(1, -2);
+      const written = targetsWritten(rig);
+      const rise = written.slice(1, -3);
       expect(written[0]).toBe(150);
       expect(rise.length).toBeGreaterThan(0);
       // Each step is the ramp's own: 150 plus k/N of the 100 W rise, rising.
@@ -16906,7 +16963,7 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
         (_, k) => 150 + ((k + 1) * 100) / ERG_STEP_RAMP_SECONDS,
       );
       expect(rise).toEqual(steps.slice(0, rise.length));
-      expect(written.slice(-2)).toEqual([125, 0]);
+      expect(written.slice(-3)).toEqual([125, 0, 0]);
       rig.controller.dispose();
     });
 

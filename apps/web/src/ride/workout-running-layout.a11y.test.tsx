@@ -203,6 +203,24 @@ describe('while a workout runs: no manual ERG, Lap, Zoom or Sensors — D4, #383
     expect(notice()).toBeNull();
   });
 
+  it('the tablet layout is on while a workout is loaded, finished or not, and goes on the press — #4589', async () => {
+    // `theme.css` §"A WORKOUT ON A LANDSCAPE TABLET" hangs on this attribute.
+    // Off at the finish, it would move Pause and Stop with no press at all.
+    const layout = (): string | null | undefined =>
+      document.querySelector('.oyl-ride')?.getAttribute('data-oyl-workout');
+    const stub = await screen(ridingSnapshot());
+    expect(layout()).toBeNull();
+    stub.set({ workout: ordinary(400, '10 min at 90%') });
+    await settle();
+    expect(layout()).toBe('');
+    stub.set({ workout: ordinary(1200, '5 min at 50%', 'finished') });
+    await settle();
+    expect(layout()).toBe('');
+    stub.set({ workout: undefined });
+    await settle();
+    expect(layout()).toBeNull();
+  });
+
   it('putting the ERG form away and bringing it back writes nothing to the trainer', async () => {
     const stub = await screen(ridingSnapshot());
     for (const workout of [

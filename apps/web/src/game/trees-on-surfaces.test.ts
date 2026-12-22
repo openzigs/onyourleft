@@ -212,7 +212,7 @@ describe('the sources of trees and shrubs — #4631', () => {
       ...frame,
       aNewPlacersTrees: [{ kind: 'tree-broadleaf', x: 1, y: 0, z: 2 }],
     };
-    expect(treesIn(elsewhere as typeof frame)).toHaveLength(counted + 1);
+    expect(treesIn(elsewhere)).toHaveLength(counted + 1);
   });
 });
 

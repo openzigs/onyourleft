@@ -114,6 +114,21 @@ export const MAXIMUM_REPEATS = 100;
 export const MAXIMUM_SEGMENTS = 10_000;
 
 /**
+ * The longest one block, or one interval of a repeat, may last: **48 hours**.
+ *
+ * {@link MAXIMUM_SEGMENTS} bounds how many segments a workout expands into,
+ * and this bounds each one, so the two together bound a workout's total time:
+ * at most 10 000 segments of 48 hours.
+ *
+ * Like {@link MAXIMUM_SHARE} it is a bound on absurdity and not a design
+ * limit. How the number was chosen: the builder lets a rider type a block of
+ * at most four hours, every workout in the library is under three hours in
+ * all, and 48 hours is the longest ride the app places on a timeline. A block
+ * longer than that is a duration in the wrong unit, or not a duration.
+ */
+export const MAXIMUM_BLOCK_DURATION_SECONDS = 48 * 60 * 60;
+
+/**
  * How many segments a block becomes, without building any of them.
  *
  * The counted-loop shape `analysis/fitness.ts` uses for `dayCount`: the size is
@@ -564,6 +579,14 @@ function assertDuration(value: Seconds, where: string): void {
     throw new WorkoutError(
       'invalid-duration',
       `${where} lasts ${String(value)} seconds; a block must last longer than zero`,
+    );
+  }
+  if (value > MAXIMUM_BLOCK_DURATION_SECONDS) {
+    throw new WorkoutError(
+      'invalid-duration',
+      `${where} lasts ${String(value)} seconds; a block may last at most ` +
+        `${String(MAXIMUM_BLOCK_DURATION_SECONDS)} seconds, which is ` +
+        `${String(MAXIMUM_BLOCK_DURATION_SECONDS / 3600)} hours`,
     );
   }
 }

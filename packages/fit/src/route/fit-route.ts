@@ -59,6 +59,7 @@ import { streamFitContainer } from '../decode/container';
 import { FitDecodeError } from '../decode/errors';
 import type { FitFaultCode } from '../decode/errors';
 import { FIELD, GLOBAL_MESSAGE } from '../decode/profile';
+import { faultList } from '../fault-list';
 import type { RouteCoursePoint } from './course-point';
 import { coursePointKindOfFitType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
@@ -168,7 +169,7 @@ function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint[
  * records, none with a position, or no plausible elevation anywhere.
  */
 export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions): DecodedRoute {
-  const faults: FitDecodeError[] = [];
+  const faults = faultList<FitDecodeError>();
   const points: RoutePoint[] = [];
   const coursePoints: RouteCoursePoint[] = [];
   let records = 0;

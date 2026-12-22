@@ -307,6 +307,7 @@ import {
   trafficSettingAt,
   type CrossingInReach,
   type OncomingCar,
+  type OncomingInReach,
   type TrafficSettingAt,
 } from './moving-cars';
 import type { MovingCar } from './moving-car-frame';
@@ -711,13 +712,14 @@ export interface SceneInput {
    * (`moving-cars.ts`): oncoming in the other lane and crossing ahead at a
    * mapped crossroads. `GameView` says so on a free ride or a workout, and
    * since #4363 beside the pacer and in a group ride, as it says
-   * {@link sceneryCyclists}, and on nothing else: never in a lap race, a room,
-   * a Delivery round, or beside a ghost. They are placed only on a route ride
+   * {@link sceneryCyclists}, and since #4554 in a Delivery round, whose own
+   * {@link roundTraffic} says which: never in a lap race, a room, or beside a
+   * ghost. They are placed only on a route ride
    * with map data ({@link worldCorridor}, and never an open-world view, which
    * #2916 decides for), at a rung that draws {@link people}, and never where
    * {@link ghost} or {@link remoteRiders} is given, or {@link raceBots} or
-   * {@link steeredLateral} without {@link groupRide}, whatever this says.
-   * Never over a drawn rider (#4363, {@link placedMovingCars}). Scenery only:
+   * {@link steeredLateral} without {@link groupRide} or {@link roundTraffic},
+   * whatever this says. Never over a drawn rider (#4363, {@link placedMovingCars}). Scenery only:
    * no simulation, event or trainer reads a car.
    *
    * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
@@ -725,6 +727,18 @@ export interface SceneInput {
    * §"#3283" reads it back off what `GameView` asked `sceneFrame` for.
    */
   readonly movingCars?: boolean | undefined;
+  /**
+   * A Delivery round's oncoming cars at this frame's drawn distance — #4554,
+   * ADR 0114: `delivery/traffic.ts` §`DeliveryTraffic.oncomingAt`, the plan's
+   * own cars less those the round rules out. A frame that carries them places
+   * these and no other car: no crossing one, and none hidden or remembered
+   * from frame to frame (D-3.4). Read only where {@link movingCars} says so.
+   *
+   * ⚠️ **Optional the safe way round**: a round that forgot it has no traffic
+   * at all, never cars its houses and obstacles did not rule on.
+   * `delivery-wiring.test.tsx` reads the cars back off the frames of a round.
+   */
+  readonly roundTraffic?: readonly OncomingInReach[] | undefined;
   /**
    * Whether this frame is a group ride's — #4363: #3303's bots, drawn as
    * {@link raceBots}, and the rider where the ride steers them
@@ -800,6 +814,10 @@ export interface SceneInput {
    * only, in {@link lateralOf}; nobody else is steered. A drawing, never
    * physics: `simulation.ts` never reads it.
    *
+   * #4554, ADR 0114 D-1.3: less the ease that draws a rider steering into the
+   * oncoming half in the middle while a car passes (`delivery/traffic.ts`
+   * §`clearOfTraffic`), on a stretch where no obstacle can meet them.
+   *
    * The rider is drawn there exactly, the offset the obstacles meet, and a
    * bot or ghost level with them makes the room instead (#1853,
    * {@link lateralOf}) — or just behind them, until it is behind the camera
@@ -844,8 +862,8 @@ export interface SceneInput {
    * Where the chase camera's EYE stands across the road, in metres right of
    * the centre line, where it is not behind the rider — #2396,
    * `delivery/camera-clear.ts` §`eyeLateralBesideParkedCars`: a Delivery
-   * round moves it off a parked car it is alongside, so the camera never
-   * passes through one. The camera still looks at the road on the rider's
+   * round moves it off a parked or a moving car it is alongside, so the
+   * camera never passes through one. The camera still looks at the road on the rider's
    * line ({@link cameraPose}). Absent, the eye is behind the rider, as on
    * every ride before #2396.
    *
@@ -2171,7 +2189,7 @@ function movingCarsOf(cars: readonly MovingCar[]): { movingCars?: readonly Movin
  * route ride with map data and not an open-world view, its rung draws people,
  * and nothing on the road means something. #4363: the pacer may ride with
  * them, and of the rides that draw bots or steer the rider, a group ride
- * alone. @see SceneInput.movingCars
+ * and, since #4554, a Delivery round that hands its own. @see SceneInput.movingCars
  */
 function movingCarsAllowed(
   input: SceneInput,
@@ -2183,7 +2201,8 @@ function movingCarsAllowed(
     (input.people ?? 0) > 0 &&
     input.ghost === undefined &&
     input.remoteRiders === undefined &&
-    ((input.raceBots === undefined && input.steeredLateral === undefined) ||
+    ((input.raceBots === undefined &&
+      (input.steeredLateral === undefined || input.roundTraffic !== undefined)) ||
       input.groupRide === true)
   );
 }
@@ -2337,7 +2356,7 @@ let lastTraffic:
  * ones it was read from, so a stretch of road is read off the map once.
  */
 function trafficOf(
-  input: SceneInput,
+  input: Pick<SceneInput, 'profile' | 'origin' | 'mappedTown'>,
   corridor: WorldCorridor,
   seed: number,
 ): { readonly setting: TrafficSettingAt; readonly town: TownAt } {
@@ -2358,6 +2377,41 @@ function trafficOf(
   return lastTraffic;
 }
 
+/**
+ * The road a ride's moving cars drive on, for a Delivery round to plan its own
+ * from — #4554 (`delivery/traffic.ts` §`TrafficRoad`): the same seed, settings,
+ * towns and line {@link placedMovingCars} reads on an ordinary ride, so a round
+ * only ever drops cars that ride would have (ADR 0114 D-2.6).
+ *
+ * ⚠️ The line is the DRAWN one ({@link easingLine}'s), not the racing line a
+ * round's own riders take: the model drops a car by the line it is given, and
+ * by the racing line a round had cars the ordinary ride does not. `GameView`
+ * has it solved while the rider chooses (§`readsDrawnPath`).
+ */
+export function trafficRoadOf(
+  input: Pick<SceneInput, 'profile' | 'origin' | 'mappedTown'> & {
+    readonly worldCorridor: WorldCorridor;
+  },
+): Pick<SceneInput, 'profile' | 'origin'> & {
+  readonly seed: number;
+  readonly setting: TrafficSettingAt;
+  readonly town: TownAt;
+  readonly lineAt: (along: number) => number;
+} {
+  const { profile, origin } = input;
+  const seed = scatterSeed(profile);
+  const { setting, town } = trafficOf(input, input.worldCorridor, seed);
+  const line = drawnLine(profile);
+  return {
+    profile,
+    origin,
+    seed,
+    setting,
+    town,
+    lineAt: (along) => lineOffsetAt(line, along),
+  };
+}
+
 /** How far apart a car's axles are taken to be when its pitch is read off the road, metres: **2.6**. */
 const MOVING_PITCH_SPAN_METRES = 2.6;
 
@@ -2376,6 +2430,9 @@ const MOVING_PITCH_SPAN_METRES = 2.6;
  * the same corridor) way. What a ride remembers from frame to frame — what it
  * hid, and what placed each crossing under way ({@link crossingCarsHeld}) —
  * is in the {@link SceneInput.movingCarMemory} its caller hands in.
+ *
+ * #4554: in a Delivery round, the round's own oncoming cars
+ * ({@link SceneInput.roundTraffic}) and nothing else, placed the same way.
  *
  * Its own export for {@link placedCyclists}' reason: a test sweeping
  * thousands of rider positions places them without building the scenery.
@@ -2406,7 +2463,9 @@ export function placedMovingCars(
   const steered = input.raceBots !== undefined || input.steeredLateral !== undefined;
   const shared = riders.length > 1 || steered;
   const placed: PlacedMovingCar[] = [];
-  for (const each of oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
+  const round = input.roundTraffic;
+  for (const each of round ??
+    oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
     if (each.along < first.along || each.along > last.along) continue;
     const at = (along: number): RiderMarker =>
       markerAt(
@@ -2439,6 +2498,11 @@ export function placedMovingCars(
         curvature: each.curvature,
       },
     });
+  }
+  // #4554: a round's cars were ruled on whole when it began, so none is hidden here.
+  if (round !== undefined) {
+    placed.sort((a, b) => a.distance - b.distance);
+    return placed.slice(0, MOVING_CARS_MAX).map((each) => each.car);
   }
   const junctions = mappedJunctions(
     input.worldCorridor,

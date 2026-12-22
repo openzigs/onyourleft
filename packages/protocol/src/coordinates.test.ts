@@ -101,7 +101,7 @@ function coordinateNamed(paths: readonly string[]): string[] {
 }
 
 const EVERY_NAME = Object.entries(MESSAGE_FIELDS).flatMap(([type, fields]) =>
-  namesIn(fields as Readonly<Record<string, Field>>, type),
+  namesIn(fields, type),
 );
 
 describe('no message carries a coordinate or a place name — #768, #1908', () => {

@@ -1679,18 +1679,29 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         same channels
     src/game/delivery/traffic.ts
                         which of `moving-cars.ts`' cars a round has, and where
-                        its rider is drawn while one passes (#4553, ADR 0114
-                        phase 1): SCENERY, read by nothing that decides the
+                        its rider is drawn while one passes (#4553, #4554,
+                        ADR 0114): SCENERY, read by nothing that decides the
                         round. ⚠️ **It only drops the model's cars**, never
                         adds or moves one: off every obstacle's stretch
                         (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
                         obstacle must state), off an oncoming-side house's
-                        window and 40 m lead, and wherever the ease or a tight
-                        bend would bring the rider and a car or an obstacle
-                        together. §`clearOfTraffic` is the ease, left lane to
-                        middle, a function of the drawn distance. ⚠️ **Nothing
-                        draws it yet**: #4554 does, and takes the `@unwired`
-                        off
+                        window and 40 m lead (one that must NOT get a parcel
+                        too), wherever the ease or a tight bend would bring the
+                        rider and a car or an obstacle together, and at a
+                        route's own ends (ADR 0114's Amendments).
+                        §`clearOfTraffic` is the ease, left lane to middle, a
+                        function of the drawn distance; §`trafficSway` leans
+                        the bicycle by what of a lane change is drawn. `GameView`
+                        plans it once a round and hands each frame its oncoming
+                        cars (`scene.ts` §`SceneInput.roundTraffic`; crossing
+                        ones are #4555), on a rung that draws them, or the
+                        rider is not eased. Drawn by `DeliveryBelt` as
+                        instances of the obstacles' call, no call of their own,
+                        obstacles and cars together ≤
+                        `DELIVERY_OBSTACLE_INSTANCES_MAX` (20);
+                        `camera-clear.ts` holds the eye off them. ⚠️ **Nothing
+                        flows back**: `delivery-wiring.test.tsx` rides one
+                        round with and without them, step for step the same
     src/game/delivery/in-view.ts
                         what a Delivery frame draws (#1814): a marker on each
                         house still EXPECTING a parcel, a parcel only while it
@@ -2683,9 +2694,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         gap along the road, or where the rider's own line comes
                         within it at an apex; the cyclists are never moved.
                         Only on a route ride with map data, at a rung that
-                        draws people, and never in a lap race, a room, a
-                        Delivery round, beside a ghost, or on an open-world
-                        ride (#2916). #4363: beside the pacer and in a group
+                        draws people, and never in a lap race, a room, beside
+                        a ghost, or on an open-world ride (#2916); a Delivery
+                        round has its own pick of them
+                        (`delivery/traffic.ts`, #4554). #4363: beside the pacer and in a group
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
@@ -2701,7 +2713,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         frame (`realistic-budget.ts`
                         §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
                         said by `SceneInput.movingCars` (`GameView`: a free ride,
-                        a workout, the pacer, a group ride — `groupRide`).
+                        a workout, the pacer, a group ride — `groupRide` — and
+                        a Delivery round).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as

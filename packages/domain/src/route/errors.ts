@@ -32,7 +32,9 @@ export type RouteErrorCode =
   /** A construction option is outside what the profile can honour. */
   | 'invalid-option'
   /** `loop` was asserted for a route whose two ends are not the same place. */
-  | 'not-a-loop';
+  | 'not-a-loop'
+  /** The line is longer than the longest route a profile is built for. */
+  | 'too-long';
 
 /** Raised while building a route profile. @see RouteErrorCode */
 export class RouteError extends Error {

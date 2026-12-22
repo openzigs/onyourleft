@@ -952,7 +952,7 @@ describe('the hosted source (#1251)', () => {
         call: async (method, path, options) => {
           const unknown =
             path === '/v1/analysis/jobs'
-              ? Object.keys((options.body ?? {}) as object).find((key) => !known.includes(key))
+              ? Object.keys(options.body ?? {}).find((key) => !known.includes(key))
               : undefined;
           if (unknown !== undefined) {
             scripted.requests.push({ method, path, body: options.body });

@@ -805,8 +805,77 @@ describe('what a stalled rider sees first — #605', () => {
   });
 });
 
+describe('what a workout puts under More, so its own card stays on the screen — #4589', () => {
+  const VENDOR: Partial<TrainerSnapshot> = {
+    controlChoice: {
+      kind: 'fitness-machine',
+      service: '00001826-0000-1000-8000-00805f9b34fb',
+      controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
+      vendorAlsoPresent: true,
+    },
+  };
+
+  const soundsOn = (): PreferenceStorage => {
+    const storage = new Map<string, string>();
+    const kept: PreferenceStorage = {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => {
+        storage.set(key, value);
+      },
+    };
+    writeCuePreference(kept, { ...DEFAULT_CUES, enabled: true });
+    return kept;
+  };
+
+  const moreOf = (root: ParentNode): HTMLDetailsElement | null =>
+    root.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+
+  it('the sounds and the control-point sentence are one press away, and Switch ERG off is never put away', async () => {
+    const view = await render({
+      announcements: soundsOn(),
+      sounds: recordingOutput(),
+      trainer: trainer(VENDOR),
+      workout: running({ ergSwitch: 'on' }),
+      onErgSwitch: () => undefined,
+      onEndAndSave: () => undefined,
+    });
+    const ergOff = buttonSaying(view.container, 'Switch ERG off');
+    expect(ergOff, 'Switch ERG off').toBeDefined();
+    expect(ergOff?.closest('details')).toBeNull();
+    expect(buttonSaying(view.container, 'Mute sounds')).toBeUndefined();
+    expect(view.container.textContent).not.toContain('manufacturer’s own control point');
+
+    const more = moreOf(view.container);
+    if (more === null) throw new Error('no More');
+    more.open = true;
+    more.dispatchEvent(new Event('toggle'));
+    await settle();
+    expect(buttonSaying(more, 'Mute sounds')).toBeDefined();
+    expect(more.querySelector('input[type="range"]')).not.toBeNull();
+    expect(more.textContent).toContain('manufacturer’s own control point');
+    // Last, away from where a rider muting a sound is about to press.
+    expect(queryAll<HTMLButtonElement>(more, 'button').at(-1)?.textContent).toBe(
+      'Keep riding without the workout',
+    );
+  });
+
+  it('is there for the sounds alone, and not at all with nothing to put in it', async () => {
+    // A threshold test's effort offers no *Keep riding without the workout*;
+    // the mute must still be on the ride (WCAG 2.2 SC 1.4.2).
+    const view = await render({
+      announcements: soundsOn(),
+      sounds: recordingOutput(),
+      workout: running(),
+    });
+    expect(moreOf(view.container)).not.toBeNull();
+    view.unmount();
+    const silent = await render({ workout: running() });
+    expect(moreOf(silent.container)).toBeNull();
+  });
+});
+
 describe('the Now card, in #605’s order — #3658', () => {
-  it('comes after End workout, the notices and the sounds, and before the band', async () => {
+  it('comes after End workout and the notices, and before the band', async () => {
     const storage = new Map<string, string>();
     const announcements = {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -829,15 +898,12 @@ describe('the Now card, in #605’s order — #3658', () => {
     const section = view.container.querySelector('section');
     const end = buttonSaying(section ?? view.container, 'End workout');
     const notice = section?.querySelector('.oyl-status');
-    const sounds = section?.querySelector('[role="group"][aria-label="Sounds"]');
     const card = section?.querySelector('[data-oyl-workout-now]');
     const band = section?.querySelector('[data-oyl-target-band]');
     if (
       end === undefined ||
       notice === null ||
       notice === undefined ||
-      sounds === null ||
-      sounds === undefined ||
       card === null ||
       card === undefined ||
       band === null ||
@@ -848,8 +914,9 @@ describe('the Now card, in #605’s order — #3658', () => {
     const follows = (a: Node, b: Node): boolean =>
       (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(end, notice)).toBe(true);
-    expect(follows(notice, sounds)).toBe(true);
-    expect(follows(sounds, card)).toBe(true);
+    expect(follows(notice, card)).toBe(true);
+    // #4589: the sounds a rider turned on are under *More*, not in the column.
+    expect(section?.querySelector('[role="group"][aria-label="Sounds"]')).toBeNull();
     expect(follows(card, band)).toBe(true);
     // Every sentence the section read before is in the card.
     expect(card.textContent).toContain('Now: 10 min at 60%');

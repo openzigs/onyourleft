@@ -1621,6 +1621,7 @@ function sourcesOf(files: FileList | null): readonly ImportSource[] {
     // the filename `undefined`, typed as a `string` the whole way down into
     // `originalFile.key`. The store's own validation is what caught it.
     fileName: file.webkitRelativePath || file.name,
+    byteLength: file.size,
     bytes: async () => new Uint8Array(await file.arrayBuffer()),
   }));
 }
