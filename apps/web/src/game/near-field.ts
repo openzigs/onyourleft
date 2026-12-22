@@ -108,7 +108,7 @@ import {
 import type { PeopleInView, Person } from './people';
 import type { QualitySettings } from './quality';
 import type { SceneryKind, ScatterItem, StructureKind } from './scatter';
-import { drawnScale } from './scenery-plan';
+import { drawnScale, instanceLean, leanShift } from './scenery-plan';
 import { LOT_PORCH_FOOTPRINT, STRUCTURE_FOOTPRINTS } from './settlements';
 
 /** Which world a frame is drawn in. @see QualitySettings.world */
@@ -144,8 +144,8 @@ function natural(across: number, top: number): Reach {
  * |---|--:|---|--:|---|
  * | `tree-broadleaf` | 2.2 / 4.4 | the fallback sphere; `tree_oak`, 1.75 m | 3.0 / 4.5 | `island_tree_02` and `generated_oak_a`, 2.97 m; `tree_small_02`, 4.42 m |
  * | `tree-conifer` | 2.45 / 7 | `tree_pineRoundD`, 2.40 m | 3.65 / 7.1 | `fir_sapling_medium_a`, 3.55 m and 7.03 m |
- * | `shrub` | 1.15 / 1.6 | `plant_bush`, 1.13 m; the sphere, 1.4 m | 1.1 / 1.6 | `shrub_02_c`, 1.03 m; `shrub_02_a`, 1.54 m |
- * | `rock` | 1.3 / 1.8 | `stone_largeC`, 1.25 m; the octahedron | 1.15 / 1.0 | `boulder_01`, 1.10 m and 0.98 m |
+ * | `shrub` | 1.15 / 1.6 | `plant_bush`, 1.13 m; the sphere, 1.4 m | 1.1 / 1.65 | `fern_02_b`, 1.08 m; `othonna_cerarioides_d`, 1.63 m |
+ * | `rock` | 1.3 / 1.8 | `stone_largeC`, 1.25 m; the octahedron | 1.25 / 1.5 | `rock_moss_block`, 1.23 m and 1.50 m |
  * | `post` | 0.1 / 1.1 | the five-sided post, radius 0.07 m | 0.1 / 1.1 | the same post, ADR 0022 D-3 |
  *
  * ⚠️ **Two tables, because the realistic trees are why one would not do.** A
@@ -173,6 +173,16 @@ function natural(across: number, top: number): Reach {
  * 7.1 m**, which are still the conifer's bound because the scans still ship:
  * the two committed are 4.03 m and 3.84 m across about the trunk and 6.91 m
  * and 6.75 m tall, and the world fits either to 7 m.
+ *
+ * ⚠️ **#4669's scans moved the realistic shrub's top and the rock's bound.**
+ * A shrub was 1.1 / 1.6 for `shrub_02`; the upright bush is taller than it
+ * is wide and its thinned cards, each grown about its own centre, reach a
+ * little over the scan's own height — 1.607 m fitted — so its top is 1.65.
+ * A rock was 1.15 / 1 for `boulder_01`; `rock_moss_block` is 1.225 m
+ * about its pivot and 1.495 m tall and `rock_field_block` 1.204 m tall, so it
+ * is 1.25 / 1.5. A larger bound clears more, never less, and the side road's
+ * margin reads the larger of the two worlds', which is still the stylised
+ * rock's 1.3 m (`scene.ts` §`sideRoadNaturalMargin`).
  */
 const NATURAL_REACH: Readonly<Record<DrawnWorld, Readonly<Record<NaturalKind, Reach>>>> = {
   stylised: {
@@ -185,8 +195,8 @@ const NATURAL_REACH: Readonly<Record<DrawnWorld, Readonly<Record<NaturalKind, Re
   realistic: {
     'tree-broadleaf': natural(3, 4.5),
     'tree-conifer': natural(3.65, 7.1),
-    shrub: natural(1.1, 1.6),
-    rock: natural(1.15, 1),
+    shrub: natural(1.1, 1.65),
+    rock: natural(1.25, 1.5),
     post: natural(0.1, 1.1),
   },
 };
@@ -488,9 +498,13 @@ export function intrudes(item: ScatterItem, pyramid: NearPyramid, world: DrawnWo
   const reach = itemReach(item, world);
   // #3252's review: the size it is DRAWN at, across and up, as the renderer sizes it.
   const { across: s, up } = drawnScale(item);
+  // #4669: a tree or a bush of the realistic world leans, and its box is
+  // widened every way by as far as that carries its top. The stylised world
+  // draws none, and a rock, a structure and a post have none: 0.
+  const lean = world === 'realistic' ? leanShift(item, reach.top * up) : 0;
   const eye = pyramid.points[0] as RigPoint;
   // Let go on distance first: nearly every item is metres away.
-  const plan = Math.hypot(reach.x, Math.max(-reach.back, reach.front)) * s;
+  const plan = Math.hypot(reach.x, Math.max(-reach.back, reach.front)) * s + Math.SQRT2 * lean;
   if (Math.hypot(eye.x - item.x, eye.z - item.z) > plan + pyramid.radius) return false;
   const cos = Math.cos(item.rotation);
   const sin = Math.sin(item.rotation);
@@ -502,9 +516,13 @@ export function intrudes(item: ScatterItem, pyramid: NearPyramid, world: DrawnWo
       for (const y of [reach.bottom, reach.top]) {
         corners.push(
           vector(
-            item.x + (across.x * x + along.x * z) * s,
+            item.x +
+              across.x * (x * s + Math.sign(x) * lean) +
+              along.x * (z * s + Math.sign(z) * lean),
             item.y + y * up,
-            item.z + (across.z * x + along.z * z) * s,
+            item.z +
+              across.z * (x * s + Math.sign(x) * lean) +
+              along.z * (z * s + Math.sign(z) * lean),
           ),
         );
       }
@@ -775,6 +793,8 @@ export function shapeMeets(
   item: ScatterItem,
   shape: ShapeTriangles,
   pyramid: NearPyramid,
+  /** #4669: the world it is drawn in — only the realistic one leans an item. */
+  world: DrawnWorld = 'stylised',
 ): boolean {
   // #3252's review: the size it is DRAWN at, across and up, as the renderer sizes it.
   const { across: s, up } = drawnScale(item);
@@ -783,12 +803,20 @@ export function shapeMeets(
   const { triangles, spheres } = preparedOf(shape);
   const cos = Math.cos(item.rotation);
   const sin = Math.sin(item.rotation);
+  // #4669: its lean, as `three-renderer.ts` §`RealisticVegetationBelt` tips
+  // it — about its own foot, after its yaw. Nothing for an item that has none.
+  const lean = world === 'realistic' ? instanceLean(item, LEAN) : NO_LEAN;
+  const leanCos = Math.cos(lean.tilt);
+  const leanSin = Math.sin(lean.tilt);
+  const axisX = Math.cos(lean.azimuth);
+  const axisZ = Math.sin(lean.azimuth);
   const eye = pyramid.points[0] as RigPoint;
   // The eye in the shape's own frame: the placement below, undone.
-  const dx = eye.x - item.x;
-  const dz = eye.z - item.z;
+  tip(eye.x - item.x, eye.y - item.y, eye.z - item.z, axisX, axisZ, leanCos, -leanSin);
+  const dx = TIPPED[0] as number;
+  const dz = TIPPED[2] as number;
   const ex = (dx * cos - dz * sin) / s;
-  const ey = (eye.y - item.y) / up;
+  const ey = (TIPPED[1] as number) / up;
   const ez = (dx * sin + dz * cos) / s;
   // The pyramid's sphere in the shape's frame is an ellipsoid when the item
   // is drawn taller than wide: its longest half-axis lets nothing go wrongly.
@@ -808,14 +836,44 @@ export function shapeMeets(
         const x = (triangles[at + corner] as number) * s;
         const y = (triangles[at + corner + 1] as number) * up;
         const z = (triangles[at + corner + 2] as number) * s;
-        TRIANGLE[corner] = item.x + x * cos + z * sin;
-        TRIANGLE[corner + 1] = item.y + y;
-        TRIANGLE[corner + 2] = item.z - x * sin + z * cos;
+        tip(x * cos + z * sin, y, -x * sin + z * cos, axisX, axisZ, leanCos, leanSin);
+        TRIANGLE[corner] = item.x + (TIPPED[0] as number);
+        TRIANGLE[corner + 1] = item.y + (TIPPED[1] as number);
+        TRIANGLE[corner + 2] = item.z + (TIPPED[2] as number);
       }
       if (packedTriangleMeets(pyramid)) return true;
     }
   }
   return false;
+}
+
+/** An item that does not lean, and the one lean {@link shapeMeets} reads. */
+const NO_LEAN = { tilt: 0, azimuth: 0 } as const;
+const LEAN = { tilt: 0, azimuth: 0 };
+
+/** Where {@link tip} writes: one array for the whole program, as {@link TRIANGLE} is. */
+const TIPPED = new Float64Array(3);
+
+/**
+ * `(x, y, z)` turned about the horizontal axis `(axisX, 0, axisZ)` by the
+ * angle whose cosine and sine are given, into {@link TIPPED} — #4669,
+ * Rodrigues' rotation, which is what three's `Quaternion.setFromAxisAngle`
+ * turns a vector by. A sine of 0 and a cosine of 1 write the vector as it
+ * came, to the bit.
+ */
+function tip(
+  x: number,
+  y: number,
+  z: number,
+  axisX: number,
+  axisZ: number,
+  cos: number,
+  sin: number,
+): void {
+  const along = (axisX * x + axisZ * z) * (1 - cos);
+  TIPPED[0] = x * cos - axisZ * y * sin + axisX * along;
+  TIPPED[1] = y * cos + (axisZ * x - axisX * z) * sin;
+  TIPPED[2] = z * cos + axisX * y * sin + axisZ * along;
 }
 
 /**
@@ -883,7 +941,7 @@ export function clearOfTheCamera(
       cut = shapes === undefined;
       // A loop rather than `some`, which would make a closure per item.
       for (let shape = 0; !cut && shapes !== undefined && shape < shapes.length; shape += 1) {
-        cut = shapeMeets(item, shapes[shape] as ShapeTriangles, pyramid);
+        cut = shapeMeets(item, shapes[shape] as ShapeTriangles, pyramid, world);
       }
     }
     if (cut) {

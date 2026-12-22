@@ -1722,8 +1722,9 @@ function fillCell(
               uniform(base, STREAM_SCALE) * (SCATTER_SCALE_HIGHEST - SCATTER_SCALE_LOWEST)) *
             (stone ? STONE_SCALE : 1),
           // #3321: spruce over fir in the boreal belt, where the setting grows one.
+          // #4669: and a hardy bush over a tender one there.
           variant:
-            kind === 'tree-conifer'
+            kind === 'tree-conifer' || kind === 'shrub'
               ? regionalVariant(kind, setting, variant, place.latitude)
               : variant,
           // ⚠️ Always the key, `undefined` where nothing planted it — #3319:

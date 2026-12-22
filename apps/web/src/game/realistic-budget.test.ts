@@ -491,10 +491,26 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
     // was before the bake — `process_rock.py` only adds a colour — and the
     // colour is on every vertex without splitting one (a CORNER bake would
     // have split 2 103 vertices into 4 095 and nearly doubled the file).
+    // #4669: and so is each of its five rocks, at its own count — every one
+    // lighter than the boulder, the group of five stones as heavy as it.
+    const counts: Readonly<Record<string, readonly [triangles: number, most: number]>> = {
+      'boulder_01.glb': [2_400, 2_400],
+      'rock_moss_slab.glb': [1_798, 1_800],
+      'rock_moss_block.glb': [1_799, 1_800],
+      'rock_field_low.glb': [1_800, 1_800],
+      'rock_field_block.glb': [1_800, 1_800],
+      'rock_stone_group.glb': [2_399, 2_400],
+    };
+    expect(REALISTIC_VEGETATION.rock.map((model) => model.file).sort()).toEqual(
+      Object.keys(counts).sort(),
+    );
     for (const model of REALISTIC_VEGETATION.rock) {
       const path = at(model.file);
       const facts = modelFacts(path);
-      expect(facts.triangles, model.file).toBe(2_400);
+      const [triangles, most] = counts[model.file] ?? [0, 0];
+      expect(facts.triangles, model.file).toBe(triangles);
+      expect(facts.triangles, model.file).toBeLessThanOrEqual(most);
+      expect(most, model.file).toBeLessThanOrEqual(REALISTIC_TRIANGLES.rock);
       expect(facts.images, model.file).toEqual([
         { width: 512, height: 512 },
         { width: 512, height: 512 },
@@ -516,7 +532,13 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
       const position = json.accessors[attributes['POSITION'] ?? -1];
       expect(colour, `${model.file} carries no baked occlusion`).toBeDefined();
       expect(colour?.count).toBe(position?.count);
-      expect(position?.count).toBe(2_103);
+      // No vertex split by the bake: a closed stone has about half as many
+      // vertices as triangles, and a seam of its maps adds a few — a corner
+      // bake would have made three a triangle.
+      const vertices = position?.count ?? 0;
+      if (model.file === 'boulder_01.glb') expect(vertices).toBe(2_103);
+      expect(vertices, model.file).toBeGreaterThan(triangles / 2);
+      expect(vertices, model.file).toBeLessThan(triangles);
       // Normalized UNSIGNED_SHORT RGBA — what Blender 4.4.3 writes for the
       // ACTIVE byte-colour attribute when no node reads it, 8 bytes a vertex
       // where the node-wired FLOAT RGB it wrote first cost 12 (#686's review;
@@ -535,7 +557,7 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
           glb.binary.byteOffset + start + (view?.byteLength ?? 0),
         ),
       );
-      expect(values.length).toBe(4 * 2_103);
+      expect(values.length).toBe(4 * vertices);
       let sum = 0;
       let low = 1;
       let high = 0;

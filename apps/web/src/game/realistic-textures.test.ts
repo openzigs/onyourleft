@@ -4230,7 +4230,9 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(barks.size).toBe(GROWN_BARK_NAMES.length);
         expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(7);
         expect(belt.levelsOf('tree-conifer').full).toHaveLength(3);
-        expect(belt.levelsOf('shrub').full).toHaveLength(4);
+        // #4669: six scanned shrubs and the two grown, and six rocks.
+        expect(belt.levelsOf('shrub').full).toHaveLength(8);
+        expect(belt.levelsOf('rock').full).toHaveLength(6);
       }
       // And the triangles drawn are the committed files', variant by variant
       // — the broadleaves', and since #1294 the conifers', which differ
