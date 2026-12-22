@@ -680,3 +680,16 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and its world is kept for the next ride of the visit. The download of the renderer itself (the
   `three` chunk) still cannot be aborted. No sentence the rider sees changes, and nothing else in
   this ADR's decisions changes.
+- **2026-12-22** — **D-9's light on a clear day, the road's colour and where baked light comes
+  from are changed in part by
+  [ADR 0117](0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md),
+  Proposed.** It is **Proposed** for the owner's acceptance on
+  [#4639](https://github.com/openzigs/onyourleft/issues/4639)'s pull request, and changes nothing
+  here until it is accepted. It supersedes in part: D-9's light as solved to the stylised world's
+  at an exposure of 1, on a clear day only; D-9's second bullet, that baked lighting is produced
+  by D-5's pipeline, which may also be worked out on the device
+  ([#4682](https://github.com/openzigs/onyourleft/issues/4682)); and *What does not change*'s
+  sentence that a photographic road modulates the gradient tint and never replaces it, where the
+  tint keeps its luminance exactly and takes the photograph's hue. D-9's three statements about
+  light classes, D-10 and the gradient cue's contrast are unchanged. Nothing else in this ADR's
+  decisions changes.

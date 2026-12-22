@@ -128,6 +128,7 @@ import {
   mappedBlobsShownOf,
   overhangShadowsOf,
   realisticLookOf,
+  realisticSurfaceKeysOf,
   realisticSurfacesOf,
   realisticTextureReport,
   setRealisticRoadside,
@@ -239,6 +240,11 @@ export interface RungCost {
   readonly calls: number;
   /** Triangles, counted there too. */
   readonly triangles: number;
+  /**
+   * #4639: the photographic road's and ground's program keys as the scene's
+   * meshes hold them at this rung. @see realisticSurfaceKeysOf
+   */
+  readonly surfaces: readonly string[];
   /** The rung's last frame as a PNG data URL, when asked for. */
   readonly photo?: string;
 }
@@ -393,6 +399,8 @@ declare global {
      * @see RungCost
      */
     __oylRealisticRungs?: (frames: number, photograph?: boolean) => readonly RungCost[];
+    /** #4639: the surfaces' program keys as the scene holds them now. @see realisticSurfaceKeysOf */
+    __oylRealisticSurfaces?: () => readonly string[];
     __oylRealisticRound?: (leads: readonly number[]) => {
       /** The houses on the round: the fixture level's own `round.houses`. */
       readonly houses: number;
@@ -1116,6 +1124,7 @@ async function run(): Promise<void> {
   // `frames` times, and what the last draw of each submitted. The levers that
   // live on the realistic belts are applied again after each rung, as the
   // loop applies them after the ladder moves.
+  window.__oylRealisticSurfaces = () => realisticSurfaceKeysOf(view);
   window.__oylRealisticRungs = (frames, photograph = false) => {
     const along = config.at;
     if (along === undefined) throw new Error('the rungs are measured on the held frame of ?at=');
@@ -1155,7 +1164,13 @@ async function run(): Promise<void> {
         calls = counter.takeCalls();
         triangles = counter.takeTriangles();
       }
-      const cost = { rung: rung.label, world: drawnWorldOf(view), calls, triangles };
+      const cost = {
+        rung: rung.label,
+        world: drawnWorldOf(view),
+        calls,
+        triangles,
+        surfaces: realisticSurfaceKeysOf(view),
+      };
       // Before the next rung draws over it.
       return photograph ? { ...cost, photo: canvas.toDataURL('image/png') } : cost;
     });

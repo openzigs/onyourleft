@@ -2,7 +2,7 @@
 
 /**
  * The realistic world's look on a clear day, as arithmetic: #4639,
- * [ADR 0116](../../../../docs/adr/0116-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
+ * [ADR 0117](../../../../docs/adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
  * (Proposed). Spike 0051 measured each part on the tablet; this is those parts
  * written for every realistic ride.
  *
@@ -78,7 +78,7 @@ export interface RealisticShares {
  * warm white, the sky's fill at **0.78**, leaves lit **1.35** by the sun and
  * **0.8** by the sky, the haze at **0.62** of its density and the exposure up
  * **6 %**. Spike 0051's step S2, as the owner saw it on 2026-12-22. This
- * project's own numbers, for the owner's approval in ADR 0116.
+ * project's own numbers, for the owner's approval in ADR 0117.
  *
  * A horizontal surface now receives `0.78 · 0.4 + 1.5 · 0.6 = 1.212` where D-9
  * solved 1. {@link peakLitInput} is what the brightest face comes to.
@@ -233,7 +233,11 @@ function transformed(matrix: readonly number[], colour: LinearColour): LinearCol
  * {@link gradedLook} in the look's place, as {@link gradedToneMapping}'s
  * function does.
  */
-export function agxToneMapped(colour: LinearColour, exposure: number, graded: boolean): LinearColour {
+export function agxToneMapped(
+  colour: LinearColour,
+  exposure: number,
+  graded: boolean,
+): LinearColour {
   const exposed: LinearColour = [colour[0] * exposure, colour[1] * exposure, colour[2] * exposure];
   const inset = transformed(AGX.inset, transformed(AGX.toRec2020, exposed));
   const curved = inset.map((channel) => {

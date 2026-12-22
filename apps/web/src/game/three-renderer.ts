@@ -22003,9 +22003,7 @@ ${blended ? groundBlendShares(bounded) : ''}
   material.customProgramCacheKey = () =>
     blended
       ? `${
-          bounded
-            ? 'oyl-photographic-ground-blended'
-            : 'oyl-photographic-ground-blended-unbounded'
+          bounded ? 'oyl-photographic-ground-blended' : 'oyl-photographic-ground-blended-unbounded'
         }${varied ? '|varied' : ''}`
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
@@ -32460,6 +32458,19 @@ export function realisticLookOf(view: GameView, on: boolean): void {
 }
 
 /**
+ * The cache keys of the photographic road's and ground's programs as the
+ * scene holds them — #4639: read off the meshes the frame draws, not off the
+ * settings the view was handed, so it is red when a rung or a lever builds a
+ * surface and the mesh is left wearing the old one. Sorted; none in the
+ * stylised world.
+ *
+ * @test-facing the browser gate's rung walk (`browser/realistic-rungs.ts`).
+ */
+export function realisticSurfaceKeysOf(view: GameView): readonly string[] {
+  return view instanceof ThreeGameView ? view.realisticSurfaceKeys() : [];
+}
+
+/**
  * The uniforms the GPU holds for the realistic road's and ground's programs as
  * last drawn, by name and sorted — read from WebGL, not from the material, so
  * it is what was compiled and linked. `undefined` where the view has no
@@ -34404,6 +34415,23 @@ class ThreeGameView implements GameView {
       this.#road.material = drawing.road;
       this.#terrain.setPhotographic(drawing.ground);
     }
+  }
+
+  /** @see realisticSurfaceKeysOf */
+  realisticSurfaceKeys(): readonly string[] {
+    const keys = new Set<string>();
+    this.#scene.traverse((node) => {
+      const { material } = node as { material?: Material | Material[] };
+      for (const each of Array.isArray(material)
+        ? material
+        : material === undefined
+          ? []
+          : [material]) {
+        const key = each.customProgramCacheKey();
+        if (key.startsWith('oyl-photographic-')) keys.add(key);
+      }
+    });
+    return [...keys].sort();
   }
 
   /** @see realisticLookOf */

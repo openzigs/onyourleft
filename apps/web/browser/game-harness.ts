@@ -219,6 +219,7 @@ import {
   valleyHazeFactor,
   type LinearColour,
 } from '../src/game/realistic-light';
+import { CLEAR_DAY_LIGHT } from '../src/game/realistic-look';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -12260,11 +12261,21 @@ function airValleyRoute(): ReturnType<typeof northRoute> {
   });
 }
 
-/** Where on the valley's floor the air is read: the road's middle, this far along the route. */
-const AIR_PROBE_ALONG_METRES = 760;
-
 /** Where the rider is for #622's probe: on the descent, above the middle of the route's elevation. */
 const AIR_RIDER_ALONG_METRES = 520;
+
+/**
+ * Where on the valley's floor the air is read: the road's middle, this far
+ * along the route. 240 m ahead of the rider in the haze #622 was written in,
+ * and — #4639 — as much further as a clear day's haze is thinner
+ * (`realistic-look.ts` §`CLEAR_DAY_LIGHT.fog`): about 387 m ahead, still on
+ * the floor, which runs to 1 300 m. So the fog has taken what it had taken of
+ * the road there, and the lean the probe predicts is still several bytes: at
+ * 240 m in the thinner haze the fog had taken 38 % and the away probe's
+ * largest predicted shift was 3.4 bytes, under the 4 the
+ * spec asks of it (`game.browser.spec.ts` §`AIR_SHIFT_FLOOR`).
+ */
+const AIR_PROBE_ALONG_METRES = AIR_RIDER_ALONG_METRES + 240 / CLEAR_DAY_LIGHT.fog;
 
 /** The mean output-space colour of a square of the drawing buffer. */
 function outputAround(
@@ -12302,8 +12313,8 @@ function tableOf(flat: readonly number[]): LinearColour[] {
 /**
  * The realistic air, read off a real drawing buffer — #622.
  *
- * One point on a valley floor — the road's middle, 240 m ahead of a rider on
- * the descent and about 90 m below the eye — read in two frames that differ ONLY in which way the sun
+ * One point on a valley floor — the road's middle, {@link AIR_PROBE_ALONG_METRES}
+ * along, ahead of a rider on the descent and about 90 m below the eye — read in two frames that differ ONLY in which way the sun
  * stands: turned towards the point, and turned away from it, at the same
  * elevation. The road there is lit as facing straight up
  * (`photographicRoadMaterial`), so a sun turned about the vertical lights it

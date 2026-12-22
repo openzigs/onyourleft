@@ -12,6 +12,14 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0117 is [ADR 0117](../adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)**,
+  taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
+  realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's
+  hue at the gradient tint's luminance, and soft shade worked out on the device (#4682).
+  **Proposed**, for the owner's acceptance on #4639's pull request. It supersedes in part ADR 0026
+  D-9 and one sentence of its *What does not change*; ADR 0026 gained one dated `## Amendments`
+  pointer. It skipped **0116**, which the open pull request #4636 claims for #4408. The next free
+  number is **0118**.
   ⚠️ **0115 is [ADR 0115](../adr/0115-every-built-in-course-may-be-a-rooms-course.md)**, taken by
   [#4590](https://github.com/openzigs/onyourleft/issues/4590) on 2026-12-20 for every built-in
   course being allowed as a room's course, named to the instance by its id and never sent, on the
@@ -19,7 +27,7 @@ It has the same authority as the root file. Where the text below says "this file
   questions put to the owner and their answers. It supersedes in part ADR 0060 D-11.3, ADR 0064 D-8.1, ADR 0065 D-8.1, ADR 0112
   D-8.1 and ADR 0028 D-7.1, each for its room clause only, and a statement of fact in ADR 0104 D-7
   row 4; each gained one dated `## Amendments` pointer. 0111 is still claimed by the open pull
-  request #4323. The next free number is **0116**.
+  request #4323. The next free number was then **0116**.
   ⚠️ **0114 is [ADR 0114](../adr/0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**,
   taken by [#2971](https://github.com/openzigs/onyourleft/issues/2971) on 2026-12-17 for driving
   traffic in a Delivery round as scenery the rider is drawn clear of, and a slow car ahead as a

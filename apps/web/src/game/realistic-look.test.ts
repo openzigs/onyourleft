@@ -34,11 +34,7 @@ import {
   wornVerge,
 } from './realistic-look';
 import { MAXIMUM_WEAR_SHARE } from './road-wear';
-import {
-  ROAD_COLOUR,
-  ROAD_COLOUR_STEEPEST_CLIMB,
-  ROAD_COLOUR_STEEPEST_DESCENT,
-} from './terrain';
+import { ROAD_COLOUR, ROAD_COLOUR_STEEPEST_CLIMB, ROAD_COLOUR_STEEPEST_DESCENT } from './terrain';
 import {
   photographicGroundMaterial,
   photographicRoadMaterial,
@@ -112,9 +108,9 @@ describe('the light a realistic frame is drawn with — #4639', () => {
       PEAK_IRRADIANCE,
       12,
     );
-    expect(
-      peakLitInput(WEATHER_LIGHT, SUN_AMBIENT_SHARE, peakDirect) * 10,
-    ).toBeLessThan(AGX_WHITE_INPUT);
+    expect(peakLitInput(WEATHER_LIGHT, SUN_AMBIENT_SHARE, peakDirect) * 10).toBeLessThan(
+      AGX_WHITE_INPUT,
+    );
   });
 });
 
@@ -142,8 +138,7 @@ describe('the grade inside AgX — #4639', () => {
     expect(luminance(grey)).toBeCloseTo(0.5 ** REALISTIC_GRADE.power, 2);
     const colour: LinearColour = [0.6, 0.4, 0.3];
     const graded = gradedLook(colour);
-    const spread = (c: LinearColour): number =>
-      (Math.max(...c) - Math.min(...c)) / luminance(c);
+    const spread = (c: LinearColour): number => (Math.max(...c) - Math.min(...c)) / luminance(c);
     expect(spread(graded)).toBeGreaterThan(spread(colour));
   });
 
@@ -178,9 +173,9 @@ describe('the grade inside AgX — #4639', () => {
   });
 
   it('refuses a chunk whose AgX, look’s place or hook has moved', () => {
-    expect(() => gradedToneMapping('vec3 CustomToneMapping( vec3 color ) { return color; }')).toThrow(
-      /no AgXToneMapping/,
-    );
+    expect(() =>
+      gradedToneMapping('vec3 CustomToneMapping( vec3 color ) { return color; }'),
+    ).toThrow(/no AgXToneMapping/);
     expect(() =>
       gradedToneMapping(THREE_CHUNK.replace('color = agxDefaultContrastApprox( color );', '')),
     ).toThrow(/no place to go/);
@@ -195,9 +190,9 @@ describe('the grade inside AgX — #4639', () => {
 describe('AgX on the CPU — #4639', () => {
   /** Every number literal of a piece of GLSL, in order. */
   const numbers = (source: string): number[] =>
-    [
-      ...source.replaceAll('vec3', '').matchAll(/-\s*\d[\d.]*(?:e-?\d+)?|\d[\d.]*(?:e-?\d+)?/g),
-    ].map((match) => Number(match[0].replace(/\s+/g, '')));
+    [...source.replaceAll('vec3', '').matchAll(/-\s*\d[\d.]*(?:e-?\d+)?|\d[\d.]*(?:e-?\d+)?/g)].map(
+      (match) => Number(match[0].replace(/\s+/g, '')),
+    );
   const between = (from: string, to: string): string => {
     const start = THREE_CHUNK.indexOf(from);
     const end = THREE_CHUNK.indexOf(to, start);
@@ -441,7 +436,15 @@ const ALL_SURFACES = {
 
 const ground = (blend: GroundBlend | undefined, varied = true) =>
   compiled(
-    photographicGroundMaterial(texture(), texture(), { value: 90 }, { value: 1 }, blend, true, varied),
+    photographicGroundMaterial(
+      texture(),
+      texture(),
+      { value: 90 },
+      { value: 1 },
+      blend,
+      true,
+      varied,
+    ),
   );
 
 describe('the road’s program — #4639', () => {
@@ -519,14 +522,18 @@ describe('the ground’s program — #4639', () => {
     expect(fragment).toContain(
       'diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));',
     );
-    expect(fragment).toContain('diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));');
+    expect(fragment).toContain(
+      'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
+    );
   });
 
   it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
     const { fragment } = ground(ALL_SURFACES);
     const varied = fragment.indexOf('diffuseColor.rgb *= oylGrassTone(');
     const worn = fragment.indexOf('diffuseColor.rgb = oylWornGround(');
-    const mixed = fragment.indexOf('diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;');
+    const mixed = fragment.indexOf(
+      'diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;',
+    );
     expect(varied).toBeGreaterThan(fragment.indexOf('#include <color_fragment>'));
     expect(worn).toBeGreaterThan(varied);
     expect(mixed).toBeGreaterThan(worn);

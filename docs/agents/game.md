@@ -887,7 +887,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the arithmetic that makes its sky and sun one sky —
                         and since #622 its air: the fog leaning towards the
                         sky in the direction looked, a valley haze, and why
-                        there is no grade.
+                        there was no grade until #4639 (`realistic-look.ts`:
+                        the clear day's light, the grade inside AgX, the
+                        road's hue and the surfaces' variation, ADR 0117).
                         ⚠️ **Since #618 its textures stay compressed on the
                         GPU** (ADR 0026 D-8's 2026-09-27 amendment): KTX2,
                         transcoded by three's `KTX2Loader` to ETC2 and ASTC on
