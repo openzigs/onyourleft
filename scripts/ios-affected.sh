@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# ios-affected.sh — can this change affect the iOS app? #3615.
+# ios-affected.sh — does this change ask for the iOS build? #3615, #4676.
 #
 # `.github/workflows/rules.yml`'s `ios` shard builds the app for the iOS
 # Simulator on the one standard macOS runner label, and on 2026-12-01 that pool
 # left the job unassigned until GitHub gave up on it, again and again, turning
 # the required check red on changes that could not touch the app (#3615). The
-# owner's decision on #3615: the shard runs only when a change CAN affect the
-# iOS app, and when it is skipped the required check still passes. The nightly
+# owner's decision on #3615: the shard runs only on some changes, and when it
+# is skipped the required check still passes. The nightly
 # workflow and ios-release.yml build the app every time, whatever changed.
 #
 # This is the decision. It writes `ios=true` or `ios=false` to $GITHUB_OUTPUT,
@@ -19,34 +19,33 @@
 # with the reason, never a skip. A skip is earned only by a diff that was read
 # and holds no path below.
 #
-# The rule: a change can affect the iOS app when it changes any of
+# The rule since #4676 (the owner, 2026-12-22): a change asks for the build
+# when it changes any of
 #
 #   apps/mobile/**          the Capacitor project, the native project under
 #                           ios/ and the CI tool the shard runs (tools/), its
 #                           Markdown included: the `Built product` step reads
 #                           apps/mobile/RELEASE.md's export-compliance answer
-#   apps/web/**             the app IS the web build, copied in by `cap sync`
-#                           -- except its Markdown, which no build reads
-#   packages/**             every workspace package is a dependency of
-#                           apps/web or apps/mobile (ios-affected.test.sh
-#                           derives that) -- except its Markdown
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
-#                           what the install resolves, its policies and the
-#                           Node the job sets up
-#   tsconfig.json  tsconfig.base.json
-#                           what apps/web's tsconfig extends, which Vite reads
-#   ASSETS.toml             imported raw into the web build's credits page
+#   apps/web/package.json  packages/*/package.json
+#                           the install: its manifests, what it resolves, its
+#                           policies and the Node it runs on
 #   .github/workflows/rules.yml  .github/workflows/ios-release.yml
 #                           the job itself, and the release build beside it
 #   scripts/ios-affected.sh this rule: a change to it is seen to build
 #
-# and cannot when it changes only what is outside that: docs/, apps/instance/
-# (apps/web imports nothing from it), the other workflows, the repository's
-# checkers under scripts/, Markdown outside apps/mobile/, and the lint, format
-# and test configuration at the root.
+# and not for anything else.
+#
+# ⚠️ `apps/web/` and `packages/` SOURCE does not ask for it, although the app is
+# the web build, copied in by `cap sync`, and could break on it. Until #4676 it
+# did. The owner accepted the cost: a break in the iOS app that only web code
+# causes is found by that night's build rather than before the merge. So
+# `ios=false` says "this change does not ask for the build", not "this change
+# cannot affect the app". .github/workflows/nightly.yml builds the app too and
+# is not in the rule: a pull request that changes it runs its own `ios` job.
 #
 # Every path of the diff is read with `--no-renames`, so a file moved out of
-# apps/web/ counts as the deletion there that it is.
+# apps/mobile/ counts as the deletion there that it is.
 #
 # Usage:
 #   EVENT=<github.event_name> QUEUE_BASE=<merge_group.base_sha> \
@@ -61,21 +60,21 @@
 
 set -uo pipefail
 
-# affects <path> -- 0 when a change to the path can affect the iOS app.
+# affects <path> -- 0 when a change to the path asks for the iOS build. A case
+# pattern's `*` matches a slash too, so a package.json at any depth under
+# packages/ counts: towards building.
 affects() {
   case "$1" in
     apps/mobile/*) return 0 ;;
-    apps/web/*.md | packages/*.md) return 1 ;;
-    apps/web/* | packages/*) return 0 ;;
+    apps/web/package.json | packages/*/package.json) return 0 ;;
     package.json | pnpm-lock.yaml | pnpm-workspace.yaml | .npmrc | .nvmrc) return 0 ;;
-    tsconfig.json | tsconfig.base.json | ASSETS.toml) return 0 ;;
     .github/workflows/rules.yml | .github/workflows/ios-release.yml) return 0 ;;
     scripts/ios-affected.sh) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-# classify -- paths on stdin; prints the first that affects the app, if any.
+# classify -- paths on stdin; prints the first that asks for the build, if any.
 first_affecting() {
   local path
   while IFS= read -r path; do
@@ -104,7 +103,7 @@ decide() {
   if [ "$1" = true ]; then
     line="iOS simulator build: runs. $2"
   else
-    line="iOS simulator build: SKIPPED. $2 The required check passes without it; the nightly run and ios-release.yml build the app whatever changed (#3615)."
+    line="iOS simulator build: SKIPPED. $2 The required check passes without it; the nightly run and ios-release.yml build the app whatever changed (#3615, #4676)."
   fi
   printf '%s\n' "${line}"
   printf '%s\n' "${line}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -138,6 +137,6 @@ count=0
 [ -n "${changed}" ] && count="$(grep -c '' <<< "${changed}")"
 
 if hit="$(first_affecting <<< "${changed}")"; then
-  decide true "${count} paths changed against ${base}, among them ${hit}, which can affect the iOS app."
+  decide true "${count} paths changed against ${base}, among them ${hit}, which asks for the iOS build."
 fi
-decide false "${count} paths changed against ${base} and none can affect the iOS app (scripts/ios-affected.sh names the paths that can)."
+decide false "${count} paths changed against ${base} and none asks for the iOS build (scripts/ios-affected.sh names the paths that do)."

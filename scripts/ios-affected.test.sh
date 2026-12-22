@@ -4,10 +4,11 @@
 # Tests for scripts/ios-affected.sh -- #3615.
 #
 # The filter decides whether the required check builds the iOS app, so the
-# case worth spending on is the skip it must not give: a change that can
-# affect the app read as one that cannot. The rule is pinned path by path,
-# each kind of path it names and each it leaves out, and the derived case
-# holds that every workspace package the app is built from is inside it. The
+# case worth spending on is the skip it must not give: a change to the native
+# project or the install read as one that asks for no build. The rule is pinned
+# path by path, each kind of path it names and each it leaves out, and since
+# #4676 the derived case holds, for every workspace package the app is built
+# from, that its manifest asks for the build and its source does not. The
 # git cases run the script for real against a throwaway repository, one per
 # event, and the ones that cannot read their base must build.
 #
@@ -45,7 +46,7 @@ assert_classify() {
 
 # --- The rule, path by path ---------------------------------------------------
 
-# What the app is built from: each kind of path the rule names.
+# What asks for the build: each kind of path the rule names.
 assert_classify true apps/mobile/ios/App/App/Info.plist
 assert_classify true apps/mobile/ios/App/App.xcodeproj/project.pbxproj
 assert_classify true apps/mobile/capacitor.config.ts
@@ -53,26 +54,30 @@ assert_classify true apps/mobile/tools/ios-ci.mjs
 assert_classify true apps/mobile/package.json
 # The `Built product` step reads its export-compliance answer.
 assert_classify true apps/mobile/RELEASE.md
-assert_classify true apps/web/src/main.tsx
-assert_classify true apps/web/index.html
-assert_classify true apps/web/vite.config.ts
-assert_classify true apps/web/public/licences/third-party.txt
 assert_classify true apps/web/package.json
-assert_classify true packages/sensors/src/index.ts
 assert_classify true packages/domain/package.json
 assert_classify true package.json
 assert_classify true pnpm-lock.yaml
 assert_classify true pnpm-workspace.yaml
 assert_classify true .npmrc
 assert_classify true .nvmrc
-assert_classify true tsconfig.json
-assert_classify true tsconfig.base.json
-assert_classify true ASSETS.toml
 assert_classify true .github/workflows/rules.yml
 assert_classify true .github/workflows/ios-release.yml
 assert_classify true scripts/ios-affected.sh
 
-# What it is not built from.
+# What does not: web code first, which the app is built from and which the
+# nightly build covers instead since #4676.
+assert_classify false apps/web/src/main.tsx
+assert_classify false apps/web/index.html
+assert_classify false apps/web/vite.config.ts
+assert_classify false apps/web/public/licences/third-party.txt
+assert_classify false apps/web/browser/ride.browser.spec.ts
+assert_classify false packages/sensors/src/index.ts
+assert_classify false packages/sensors/vitest.config.ts
+assert_classify false tsconfig.json
+assert_classify false tsconfig.base.json
+assert_classify false ASSETS.toml
+assert_classify false apps/instance/package.json
 assert_classify false docs/agents/ci.md
 assert_classify false docs/adr/0018-capacitor-for-native.md
 assert_classify false apps/instance/src/server.ts
@@ -95,23 +100,25 @@ assert_classify false LICENSE
 
 # A prefix is a directory, not the start of a name.
 assert_classify false apps/mobile-notes.txt
-assert_classify false apps/webby/src/x.ts
+assert_classify false apps/webby/package.json
+assert_classify false apps/web/package.json.bak
+assert_classify false packages/package.jsonc
 assert_classify false packages.txt
-assert_classify false docs/apps/web/x.ts
+assert_classify false docs/apps/mobile/x.ts
 assert_classify false .github/workflows/rules.yml.bak
 
 # One affecting path among many is enough, wherever it is in the list.
-assert_classify true docs/a.md apps/instance/src/x.ts apps/web/src/x.ts
-assert_classify true apps/web/src/x.ts docs/a.md
-assert_classify false docs/a.md apps/instance/src/x.ts README.md
+assert_classify true docs/a.md apps/web/src/x.ts apps/mobile/ios/x.swift
+assert_classify true pnpm-lock.yaml apps/web/src/x.ts docs/a.md
+assert_classify false docs/a.md apps/web/src/x.ts packages/domain/src/x.ts README.md
 # Nothing changed is nothing that can affect it.
 assert_classify false ''
 
-# --- Derived: every package the app is built from is inside the rule ----------
+# --- Derived: the manifest of every package the app is built from -------------
 #
 # Read from the manifests, not written down here: a workspace package that
 # apps/web or apps/mobile comes to depend on, outside packages/, would be a
-# skip the rule did not mean.
+# manifest of the install that the rule left out.
 derived=0
 for manifest in apps/web/package.json apps/mobile/package.json; do
   while IFS= read -r name; do
@@ -126,10 +133,10 @@ for manifest in apps/web/package.json apps/mobile/package.json; do
     derived=$((derived + 1))
     if [ -z "${dir}" ]; then
       not_ok "${manifest}: ${name} is in the workspace" '     no package.json names it'
-    elif [ "$(printf '%s\n' "${dir}/src/index.ts" | bash "${FILTER}" --classify)" = true ]; then
-      ok "${manifest}: ${name} (${dir}) can affect the iOS app"
     else
-      not_ok "${manifest}: ${name} (${dir}) can affect the iOS app" '     the rule leaves it out'
+      assert_classify true "${dir}/package.json"
+      # apps/web depends on apps/mobile too, where every path counts.
+      [ "${dir}" = apps/mobile ] || assert_classify false "${dir}/src/index.ts"
     fi
   done < <(grep -oE '"@onyourleft/[a-z0-9-]+": "workspace:' "${ROOT}/${manifest}" | cut -d'"' -f2)
 done
@@ -142,11 +149,7 @@ fi
 # And every package under packages/, whoever depends on it.
 for dir in "${ROOT}"/packages/*/; do
   rel="${dir#"${ROOT}/"}"
-  if [ "$(printf '%s\n' "${rel}package.json" | bash "${FILTER}" --classify)" = true ]; then
-    ok "${rel} can affect the iOS app"
-  else
-    not_ok "${rel} can affect the iOS app" '     the rule leaves it out'
-  fi
+  assert_classify true "${rel}package.json"
 done
 
 # --- The decision, against a real repository ---------------------------------
@@ -195,31 +198,37 @@ run_filter 'a push of docs and the instance alone skips, and says so' false \
 
 before_web="$(g rev-parse HEAD)"
 commit_file apps/web/src/main.tsx > /dev/null
-run_filter 'a push that changes apps/web builds, naming the path' true \
-  'among them apps/web/src/main.tsx' EVENT=push PUSH_BASE="${before_web}"
+commit_file packages/sensors/src/index.ts > /dev/null
+run_filter 'a push of apps/web and packages source alone skips (#4676)' false \
+  'SKIPPED. 2 paths changed' EVENT=push PUSH_BASE="${before_web}"
 
-# A move out of the app is a deletion in it.
+before_mobile="$(g rev-parse HEAD)"
+commit_file apps/mobile/src/main.ts > /dev/null
+run_filter 'a push that changes apps/mobile builds, naming the path' true \
+  'among them apps/mobile/src/main.ts' EVENT=push PUSH_BASE="${before_mobile}"
+
+# A move out of the project is a deletion in it.
 moved_from="$(g rev-parse HEAD)"
 mkdir -p "${REPO}/docs/old"
-g mv apps/web/src/main.tsx docs/old/main.tsx && g commit --quiet -m move
-run_filter 'a file moved out of apps/web builds: the deletion counts' true \
-  'among them apps/web/src/main.tsx' EVENT=push PUSH_BASE="${moved_from}"
+g mv apps/mobile/src/main.ts docs/old/main.ts && g commit --quiet -m move
+run_filter 'a file moved out of apps/mobile builds: the deletion counts' true \
+  'among them apps/mobile/src/main.ts' EVENT=push PUSH_BASE="${moved_from}"
 
 # A path git would quote (non-ASCII bytes) must still be read, not skipped.
 quoted_from="$(g rev-parse HEAD)"
-commit_file 'apps/web/src/caf'$'\303\251''.ts' > /dev/null
-run_filter 'a push that adds a non-ASCII path under apps/web builds' true \
-  'among them apps/web/src/caf' EVENT=push PUSH_BASE="${quoted_from}"
+commit_file 'apps/mobile/src/caf'$'\303\251''.ts' > /dev/null
+run_filter 'a push that adds a non-ASCII path under apps/mobile builds' true \
+  'among them apps/mobile/src/caf' EVENT=push PUSH_BASE="${quoted_from}"
 
 # merge_group: against the queue's base, so an entry ahead of this one counts.
 queue_base="$(g rev-parse HEAD)"
-commit_file packages/sensors/src/index.ts > /dev/null
+commit_file pnpm-lock.yaml > /dev/null
 commit_file docs/only-this-entry.md > /dev/null
-run_filter 'a queue entry builds when an entry ahead of it changed a package' true \
-  'among them packages/sensors/src/index.ts' EVENT=merge_group QUEUE_BASE="${queue_base}"
+run_filter 'a queue entry builds when an entry ahead of it changed the lockfile' true \
+  'among them pnpm-lock.yaml' EVENT=merge_group QUEUE_BASE="${queue_base}"
 queue_base="$(g rev-parse HEAD)"
-commit_file README.md > /dev/null
-run_filter 'a queue entry of Markdown alone skips' false \
+commit_file apps/web/src/other.ts > /dev/null
+run_filter 'a queue entry of apps/web source alone skips (#4676)' false \
   'SKIPPED. 1 paths changed' EVENT=merge_group QUEUE_BASE="${queue_base}"
 
 # pull_request: the checkout is the test merge, whose first parent is the base.
@@ -237,6 +246,12 @@ g checkout --quiet main
 g merge --quiet --no-ff --no-edit topic
 run_filter 'a pull request that changes apps/mobile builds' true \
   'among them apps/mobile/capacitor.config.ts' EVENT=pull_request
+g checkout --quiet topic
+commit_file apps/web/src/topic.ts > /dev/null
+g checkout --quiet main
+g merge --quiet --no-ff --no-edit topic
+run_filter 'a pull request of apps/web source alone skips (#4676)' false \
+  'SKIPPED. 1 paths changed against HEAD^1' EVENT=pull_request
 
 # Fails towards building: what it cannot read is never a skip.
 run_filter 'a push with no base (a new branch) builds' true \

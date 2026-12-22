@@ -1127,7 +1127,7 @@ And these are enforced with no toolchain at all, by `scripts/check-repo-rules.sh
 | `XML003` / `XML004` | a CDATA section or a processing instruction that is never closed. #229: both are regions that SUPPRESS scanning, so an unclosed one switched `XML001` and `XML002` off for the remainder of the file and it reported clean. Closure is decided where the region opens, which is what lets the file report the unclosed region *and* the violations after it |
 | `ENV001` | a source file reads an environment variable `.env.example` does not list, or `.env.example` is missing |
 
-**All of them run in CI**, on every pull request and every push to `main`, from
+**All of them run in CI**, on every pull request and in the merge queue, from
 [`.github/workflows/rules.yml`](../.github/workflows/rules.yml). Before that workflow existed the
 rules were checkable but unchecked — a distinction worth keeping in mind about every other row in
 this document that says "enforced".

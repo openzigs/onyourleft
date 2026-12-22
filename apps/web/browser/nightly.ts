@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Which browser-gate checks run NIGHTLY rather than on every pull request —
+ * Which browser-gate checks run NIGHTLY rather than before every merge —
  * #866, and the owner's ruling of 2026-09-29.
  *
  * ⚠️ **A nightly check cannot block a merge.** `main` requires one status

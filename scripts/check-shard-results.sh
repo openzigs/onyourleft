@@ -28,15 +28,15 @@
 # ONE exception, since #3615: a shard named in SKIP_ALLOWED may end as
 # `skipped`, and passes then. The `rules` job sets it to `ios` when, and only
 # when, the `changes` job succeeded and its filter (scripts/ios-affected.sh)
-# found no path that can affect the iOS app, so the `ios` shard's `if:` was
+# found no path that asks for the iOS build, so the `ios` shard's `if:` was
 # false ON PURPOSE. It allows `skipped` and nothing else: an allowed shard that
 # ran and failed, or was cancelled, still fails here. Unset or empty, every
 # shard must succeed, as before. The `changes` job is itself a shard, so a
 # filter that failed fails the check rather than allowing anything.
 #
-# Since #3767 the list can name ten: on a PULL REQUEST whose filter
-# (scripts/web-affected.sh) wrote `web=false`, the `rules` job adds the four
-# Vitest shards and the five browser shards. Under `merge_group` and `push` it
+# Since #4676 the list can name ten: on a PULL REQUEST, whose tests the merge
+# queue runs, the `rules` job adds the four Vitest shards and the five browser
+# shards when the `changes` job succeeded. Under `merge_group` and `push` it
 # adds none of them, so a skipped test shard fails there. The list is
 # space-separated, and a leading or doubled space is no entry.
 #
@@ -47,8 +47,8 @@
 # says no runner ever took it: runner id 0 and no step. That is the
 # `macos-latest` pool giving up after about fifteen minutes ("The job was not
 # acquired by Runner of type hosted even after multiple attempts"), which ran
-# no line of the app and so cannot be a failure of it; the pull request's own
-# run, which the queue requires to be green, built it. It allows `abandoned`
+# no line of the app and so cannot be a failure of it; the own run of the pull
+# request that asked for the build, which the queue requires green, built it. It allows `abandoned`
 # and nothing else: a named shard that failed, was cancelled (a runner took it
 # and it ran past its stop, or the run was cancelled) or was skipped without
 # SKIP_ALLOWED still fails here. Unset or empty, `abandoned` fails as before.
@@ -121,7 +121,7 @@ while IFS= read -r entry; do
   shard="$(sed -E 's/^"([^"]+)".*/\1/' <<< "${entry}")"
   result="$(sed -E 's/.*"result":"([^"]*)"$/\1/' <<< "${entry}")"
   if [ "${result}" = 'skipped' ] && may_skip "${shard}"; then
-    printf '%s: skipped, as allowed: the change cannot affect what it checks (SKIP_ALLOWED, #3615)\n' "${shard}"
+    printf '%s: skipped, as allowed: not run for this change on this event (SKIP_ALLOWED, #3615, #4676)\n' "${shard}"
     continue
   fi
   if [ "${result}" = 'abandoned' ] && never_ran "${shard}"; then
