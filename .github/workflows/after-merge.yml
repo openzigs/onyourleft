@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# What a push to `main` runs -- #4676.
+#
+# The merge queue runs all of rules.yml on a merge commit and then puts that
+# very commit on `main`, so the full run rules.yml used to do on the push was
+# the same jobs on the same SHA (the last fourteen pushes read on 2026-12-22,
+# every one). The owner's decision of that day: do not repeat it.
+#
+#   proved      scripts/queue-proved.sh: did a merge-queue run of rules.yml
+#               conclude `success` on this SHA?
+#   everything  all of rules.yml, unless the answer is exactly 'true'. A commit
+#               that reached `main` past the queue, one whose queue run did not
+#               succeed (an iOS build no runner took, #3924, among them), and
+#               an answer that could not be read each get the full run.
+#   box-git     the one thing only a run on `main` does: save the box's git
+#               package where every branch can restore it (#3884). A cache saved
+#               in the queue is visible to that queue entry alone. The other
+#               cache in rules.yml, the iOS Swift packages, is saved from
+#               `main` by the nightly `ios` job under the same key.
+#
+# Not a required check, and it cannot hold a merge back: the merge has
+# happened. nightly-split.test.ts holds each of these.
+name: After a merge to main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# No `concurrency` here: rules.yml has its own, a group per commit on a push,
+# and a second one of the same name would wait for itself.
+
+jobs:
+  proved:
+    name: Did the merge queue pass this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # `actions: read` lists the queue's runs. It writes nothing.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proved: ${{ steps.queue.outputs.proved }}
+    steps:
+      - name: Check out the repository
+        # Pinned to a full commit SHA, as in rules.yml, which has the provenance.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look up the merge queue's run of this commit
+        id: queue
+        env:
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/queue-proved.sh
+
+  # `always()`: without it a `proved` job that failed or never got a runner
+  # would SKIP this, which is the one way a commit could go untested.
+  everything:
+    name: Everything
+    needs: proved
+    if: always() && needs.proved.outputs.proved != 'true'
+    # What rules.yml's own `rules` job asks for; a called workflow gets no more
+    # than its caller grants.
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/rules.yml
+    secrets:
+      PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+
+  # The step is the `vps` shard's, key and path alike, and the wrapper fetches,
+  # verifies and keeps the package before it runs the command it is given.
+  box-git:
+    name: Keep the box's git package for every branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache the box's git package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/box-git
+          key: box-git-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/with-box-git.pin') }}
+
+      - name: Fetch and verify the package
+        env:
+          WITH_BOX_GIT_CACHE: ${{ runner.temp }}/box-git
+        run: bash scripts/with-box-git.sh git --version

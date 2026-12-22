@@ -170,7 +170,8 @@ top of an issue **supersedes its body**.
 ## 4. Commands
 
 Every command and what it enforces is [`docs/agents/commands.md`](docs/agents/commands.md) §4a; what CI
-runs is [`docs/agents/ci.md`](docs/agents/ci.md) §4c. The ones nearly every change needs:
+runs is [`docs/agents/ci.md`](docs/agents/ci.md) §4c: **a pull request runs no Vitest or browser
+test**, so run them first:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -195,9 +196,9 @@ not.
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required
 > check never reports, which makes every subsequent pull request unmergeable — including the one
-> doing the renaming. Since #1285 that job only fails unless every shard (`checks`, `tests`,
-> `browser`) succeeded. Put a new gate inside a shard; a job it does not `needs` reports under a
-> different context and its failure would not block a merge (§4c).
+> doing the renaming. That job only judges the shards' results. Put a new
+> gate inside a shard; a job it does not `needs` reports under a different
+> context and its failure would not block a merge (§4c).
 
 ---
 
