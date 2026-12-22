@@ -52,7 +52,9 @@
 #   PUSH_BASE=<event.before> scripts/ios-affected.sh
 #       pull_request  the checkout is the test merge, so the base is HEAD^1:
 #                     the target branch as merged with
-#       merge_group   QUEUE_BASE, the queue's base: every entry ahead counts
+#       merge_group   QUEUE_BASE, the commit this entry is queued on: the
+#                     entry ahead of it, or `main`. So it is read against its
+#                     OWN change; an entry ahead is judged by its own run
 #       push          PUSH_BASE, the commit `main` was on before the push
 #       anything else builds
 #   scripts/ios-affected.sh --classify   (paths on stdin; prints true/false)

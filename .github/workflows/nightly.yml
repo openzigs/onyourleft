@@ -973,9 +973,13 @@ jobs:
     # `result` rather than `failure()`: a job stopped by its timeout-minutes
     # ends `cancelled`, not `failed`, and a hung run must be reported too.
     # (A run cancelled by hand is reported as well; that is the cheaper error.)
+    # `abandoned` is what `needs` calls a job no runner ever took (#3924), which
+    # happened to `ios` on 2026-12-22: that night built no app, and since #4676
+    # this is where a break in it from web code is found, so it is reported too.
     if: >-
       always() && github.event_name != 'pull_request' &&
-      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||
+       contains(needs.*.result, 'abandoned'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # This job's token may write issues and nothing else -- not contents, not
@@ -997,12 +1001,14 @@ jobs:
         # One issue for every nightly failure, so the body names the step that
         # went red: since #1280 a test that fails only under coverage lands
         # here beside a browser check and a fuzz case. `cancelled` as well as
-        # `failure`, for the step a job's stop cut short. A read that fails
+        # `failure`, for the step a job's stop cut short. A job that ended that
+        # way with no such step is named itself: one no runner took has no step
+        # at all (#4676). A read that fails
         # must not cost the issue itself, so it falls back to saying so.
         run: |
           title='Nightly heavy checks failed'
           steps=$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
-            --jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "- \($job): \(.name) (\(.conclusion))"' || true)
+            --jq 'def red: .conclusion == "failure" or .conclusion == "cancelled"; .jobs[] | .name as $job | [.steps[] | select(red)] as $steps | if ($steps | length) > 0 then $steps[] | "- \($job): \(.name) (\(.conclusion))" elif red then "- \($job): \(.conclusion), with no step to name\(if (.steps | length) == 0 then "; no runner took it, so none of it ran" else "" end)" else empty end' || true)
           body="The nightly run failed on ${HEAD_SHA}: ${RUN_URL}
 
           What went red:

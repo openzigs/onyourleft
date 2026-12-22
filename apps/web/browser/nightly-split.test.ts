@@ -1003,7 +1003,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     expect(needs.sort()).toEqual([...jobs.keys()].filter((id) => id !== 'report').sort());
     // Over every job it needs, not one named job's result.
     expect(report).toContain(
-      "(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+      "(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||\n       contains(needs.*.result, 'abandoned'))",
     );
   });
 
@@ -1176,7 +1176,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
       'gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs"',
     );
     expect(report).toContain(
-      `--jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "- \\($job): \\(.name) (\\(.conclusion))"'`,
+      `--jq 'def red: .conclusion == "failure" or .conclusion == "cancelled"; .jobs[] | .name as $job | [.steps[] | select(red)] as $steps | if ($steps | length) > 0 then $steps[] | "- \\($job): \\(.name) (\\(.conclusion))" elif red then "- \\($job): \\(.conclusion), with no step to name\\(if (.steps | length) == 0 then "; no runner took it, so none of it ran" else "" end)" else empty end'`,
     );
     // What it read is in the body it files, and a read that failed says so
     // rather than filing an issue that names nothing.
@@ -1312,11 +1312,13 @@ describe('the required check is one job over every shard — #1285', () => {
     // its reads falls back to the queue's own field or sits behind an
     // event_name test -- the #3205 describe below holds that. `Secret paths
     // added in the range` (#3738) reads the same range the same way, and the
-    // #3738 describe below holds that one.
+    // #3738 describe below holds that one. And the queue-commit guard (#4676)
+    // reads the head, which its script asks for on a pull request alone.
     const withoutIdentity = workflow
       .replace(/^\s*#.*\n/gm, '')
       .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '')
-      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '');
+      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '')
+      .replace(/^ {6}- name: The head is not a merge-queue commit\n(?: {8}.*\n)+/m, '');
     expect(withoutIdentity).not.toMatch(
       /github\.event\.pull_request|github\.(base|head)_ref|GITHUB_(BASE|HEAD)_REF/,
     );
@@ -1349,10 +1351,12 @@ describe('the required check is one job over every shard — #1285', () => {
     // The verdict is the checker over ALL of `needs`, so a shard added to
     // `needs:` is judged without a second edit; its suite holds that failure,
     // cancelled and skipped each fail, and so does no shard at all. Before it,
-    // since #3924, the one lookup that may name an `abandoned` it then passes.
+    // since #3924, the one lookup that may name an `abandoned` it then passes;
+    // after it, since #4676, the guard that can only fail.
     expect(commandsOf(aggregate)).toEqual([
       NEVER_ACQUIRED_LOOKUP,
       'bash scripts/check-shard-results.sh',
+      'bash scripts/not-queue-commit.sh',
     ]);
     expect(aggregate).toMatch(/^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
     expect([...shards.values()].flatMap(commandsOf)).toContain(
@@ -1489,6 +1493,34 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(SKIP_ALLOWED).toContain(
       `github.event_name == 'pull_request' && needs.changes.result == 'success' && '${WEB_SHARDS.join(' ')}' || ''`,
     );
+  });
+
+  it('refuses a pull request whose head is a merge-queue commit — #4676', () => {
+    // The required check is matched by name on a commit, and a pull request's
+    // has no tests behind it. The step has no condition (the case above counts
+    // them), so it cannot be skipped; its suite holds what it refuses.
+    const guard = stepsOf(aggregate).find((step) => step.includes('not-queue-commit.sh')) ?? '';
+    expect(guard).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    // Through `env`, never spliced into the shell; the head, not the merge.
+    expect(guard).toMatch(/^ {10}HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+    expect(guard).toMatch(/^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m);
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/not-queue-commit.test.sh',
+    );
+  });
+
+  it('runs the two files that pin these workflows on a pull request too, in `lint` — #4676', () => {
+    const { scripts } = JSON.parse(read(ROOT, 'package.json')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['test:workflows']).toBe(
+      'vitest run apps/web/browser/nightly-split.test.ts apps/mobile/tools/ios-ci.test.mjs',
+    );
+    // `lint` has no condition (the case above), and runs nothing at the same
+    // time as this step, so no case shares its CPU (#651).
+    const lint = jobs.get('lint') ?? '';
+    expect(commandsOf(lint).filter((one) => one === 'pnpm run test:workflows')).toHaveLength(1);
+    expect(lint).not.toContain('run-concurrently');
   });
 
   it('runs every command the one job ran, each in exactly one shard — nothing left the required check', () => {

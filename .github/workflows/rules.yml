@@ -159,7 +159,7 @@ jobs:
       # CI accumulating private knowledge is how a contributor's local green
       # becomes CI's red with no explanation.
       #
-      # ⚠️ One step below, `Checks, concurrently`, runs thirty-two §4a commands
+      # ⚠️ One step below, `Checks, concurrently`, runs thirty-three §4a commands
       # AT ONCE through scripts/run-concurrently.sh (#651), and a reviewer who
       # remembers one step per command is reading the old file. Those commands
       # are single-threaded and none makes a timing assertion, so side by side
@@ -170,7 +170,7 @@ jobs:
       # by itself, fails the step if ANY command failed, and prints each failed
       # command's whole output again at the end. Its own suite runs first,
       # before anything is trusted to it: a runner that swallowed a failure
-      # would make that step thirty-two gates removed, and look green.
+      # would make that step thirty-three gates removed, and look green.
       - name: Concurrency runner tests
         run: bash scripts/run-concurrently.test.sh
 
@@ -501,6 +501,7 @@ jobs:
           'runner acquisition script tests' 'bash scripts/never-acquired.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
           'queue proof lookup tests' 'bash scripts/queue-proved.test.sh'
+          'queue commit guard tests' 'bash scripts/not-queue-commit.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
           'box git wrapper tests' 'bash scripts/with-box-git.test.sh'
 
@@ -617,6 +618,15 @@ jobs:
       - name: Lint runner tests
         run: bash scripts/lint.test.sh
 
+      # #4676. The two Vitest files that pin the shape of these workflows, here
+      # because no pull request runs a Vitest shard and a workflow change is
+      # where a reviewer most needs them: 3 s of cases, nothing beside them.
+      # They run again in `tests-2` and `tests-3` in the queue; this step is a
+      # copy, so `check:test-split`, which divides the shards' run, neither
+      # counts it nor lets those shards leave them out.
+      - name: Workflow shape tests
+        run: pnpm run test:workflows
+
       # Two lanes since #3878: the job reached 431 and 452 s of the 420 s its
       # 720 s stop allows (nightly-split.test.ts holds every stop five minutes
       # clear), and the ESLint processes, one after another, were 248 to 357 s
@@ -677,7 +687,8 @@ jobs:
   # shards -- #3548" has the measurements.
   #
   # `check:test-split` (in the `checks` shard) is what holds that every test
-  # file runs exactly once across this workflow and the nightly one: it asks
+  # file runs exactly once across this workflow's shards and the nightly one
+  # (`lint`'s copy of two files, #4676, is outside it): it asks
   # Vitest what `test:a11y`, `test:required` and `test:uninstrumented` each
   # select and fails a file in none or in two, and since #2154 that the
   # required run's parts, `test:required:shard-1` to `-3`, are each
@@ -1436,8 +1447,7 @@ jobs:
   # launch background in each appearance (#1759); and the app installed in a
   # booted iPad simulator is still running thirty seconds after launch.
   # apps/mobile/tools/ios-ci.mjs is all of them, and its suite
-  # (ios-ci.test.mjs) runs in `tests-2`, so in the queue and not here on a
-  # pull request (#4676).
+  # (ios-ci.test.mjs) runs in `tests-2`, and on a pull request in `lint` (#4676).
   ios:
     name: iOS simulator build
     needs: changes
@@ -1825,8 +1835,11 @@ jobs:
   #   on both events, so the pull request that made the change had built it.
   #   #4676 left that true, because `ios` still runs on a pull request.
   #   A failed `ios`, a `cancelled` one (a runner took it and it ran past its
-  #   `timeout-minutes`), and an `abandoned` one on a pull
-  #   request or a push still fail. No timeout is raised by it.
+  #   `timeout-minutes`), and an `abandoned` one on a pull request or a push
+  #   still fail. No timeout is raised by it.
+  #
+  #   After the verdict, scripts/not-queue-commit.sh refuses a pull request
+  #   whose head is a merge-queue commit (#4676).
   #
   #   `actions: read` is the lookup's: it lists this run attempt's jobs. It is
   #   this job's alone, and reads only.
@@ -1841,7 +1854,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # A checkout, one API call and one bash script: seconds. Five minutes is a stop.
+    # A checkout, two API calls and three bash scripts: seconds. Five minutes is a stop.
     timeout-minutes: 5
     steps:
       - name: Check out the repository
@@ -1866,3 +1879,17 @@ jobs:
           NEVER_ACQUIRED: ${{ steps.acquired.outputs.shards }}
           SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
         run: bash scripts/check-shard-results.sh
+
+      # #4676. `main` matches this job's name on a commit, not on an event, and
+      # on a pull request the name comes without the tests. So a pull request
+      # whose head IS a merge-queue commit is refused: it could otherwise put a
+      # green one on a commit the queue is still testing. The script says what
+      # that covers and what it does not. Last, so it reads the queue as late
+      # as it can. The head is the payload's, empty on every other event, where
+      # the script asks nothing.
+      - name: The head is not a merge-queue commit
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/not-queue-commit.sh

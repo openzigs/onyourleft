@@ -228,6 +228,11 @@ bash scripts/never-acquired.test.sh
 # writes `proved=true`. Bash and `gh` only. Its suite stubs `gh`.
 bash scripts/queue-proved.test.sh
 
+# Is a pull request's head a merge-queue commit (#4676, §4c)? The last step of
+# the `Repository rules` job; it fails when it is, or when it cannot tell. Bash
+# and `gh` only. Its suite stubs `gh`.
+bash scripts/not-queue-commit.test.sh
+
 # The iOS change filter (#3615, #4676, §4c §"The iOS shard"): does this change
 # ask for the iOS build? Paths on stdin, `true` or `false` out. In CI it reads the diff
 # itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
@@ -375,6 +380,11 @@ bash scripts/check-test-split.test.sh
 # these files: `test:required` and `test:coverage` exclude them, so they are
 # not in the report.
 pnpm run test:a11y
+
+# The two Vitest files that pin the shape of rules.yml, nightly.yml and
+# after-merge.yml (#4676). A copy: `test` runs them too. CI's `lint` job runs
+# this on every pull request, which runs no other Vitest file. Seconds.
+pnpm run test:workflows
 
 # What proves that gate selects every accessibility test there is (#142). Runs
 # `vitest list` with the same selector `test:a11y` uses — read out of

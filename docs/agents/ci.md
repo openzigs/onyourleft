@@ -3026,8 +3026,8 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
   when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
   app counts as the deletion it is, against the test merge's first parent on a pull request (the
-  base it merges into, not its own history), the queue's `base_sha` on a merge group (so an entry
-  ahead of it counts) and `github.event.before` on a push to `main`. **What it cannot read builds**:
+  base it merges into, not its own history), the queue's `base_sha` on a merge group (the
+  entry ahead of it or `main`, so its own change alone) and `github.event.before` on a push to `main`. **What it cannot read builds**:
   another event, a base of zeros or none, a base it cannot fetch, a diff that fails.
 - **The rule, and why.** A change asks for the build when it touches `apps/mobile/**` (Markdown
   included: `built-app` reads `RELEASE.md`'s export-compliance answer); the install, which is the root
@@ -3168,12 +3168,19 @@ the main delay.
   wide or that you cannot bound;
 - `pnpm run test:a11y` for a route, a view or a token, and the browser specs of a layout, map, game or
   offline change (`pnpm run test:browser`, or the one spec);
-- `apps/web/browser/nightly-split.test.ts` and `apps/mobile/tools/ios-ci.test.mjs` for a change under
-  `.github/workflows/`: **they are Vitest, so a pull request that breaks what they pin is green and is
-  thrown out of the queue.** The same goes for a document or a script a test reads: `ASSETS.toml`,
-  anything directly under `docs/`, this file.
+- the tests that read a document, a script or a workflow you changed (`ASSETS.toml`, anything directly
+  under `docs/`, `ios-release.yml`): **a pull request that breaks one is green and is thrown out of the
+  queue.** The two that pin `rules.yml` and `nightly.yml` are the exception: `pnpm run test:workflows`,
+  a step of `lint`, runs them on every pull request, and the queue's shards run them again.
 - For a change to web code that could break only the iOS app, `gh workflow run nightly.yml --ref
   <branch>` builds it before the merge (red, it opens the nightly issue as any night's run does).
+
+⚠️ **A stacked pull request runs no Vitest or browser test at all until it targets `main`**: its base
+has no merge queue. Its tests first run when it, or the pull request below it, is queued for `main`.
+
+⚠️ **The `main merge queue` ruleset is now the only thing that runs those tests before `main`.** While
+it is off, or for a merge that goes past it, a green `Repository rules` merges with none of them run,
+and the first run is `after-merge.yml`'s, on `main`. Do not switch it off to land something faster.
 
 What is missed there is found in the queue: the pull request leaves it, the entries behind it are
 tested again without it, and `main` never sees it.
@@ -3189,6 +3196,14 @@ tested again without it, and `main` never sees it.
 - **What holds it.** `nightly-split.test.ts` pins the nine `if:`s, that they need nothing, that the
   other shards have no condition, and the `SKIP_ALLOWED` line; `check-shard-results.test.sh`, in
   `checks` and so on every pull request, holds what that list passes and what it does not.
+- **A pull request may not vouch for a queue commit.** GitHub matches the required check by name on a
+  commit, not by event, and the queue's commits are public while it tests them, so a pull request with
+  one as its head could put an untested green `Repository rules` on it. Whether GitHub would merge on
+  that was not tried. The last step of the `rules` job,
+  [`scripts/not-queue-commit.sh`](../../scripts/not-queue-commit.sh), fails when the head is the tip of
+  a `gh-readonly-queue/` branch, or when it cannot read them (re-run it). It does not stop someone with
+  write access who runs an edited `rules.yml` from another base branch, and its refusal is a red check
+  on that commit, which may drop the entry: queue it again.
 - **What went.** From [#3767](https://github.com/openzigs/onyourleft/issues/3767) to #4676 a second
   filter, `web-affected.sh`, chose which pull requests ran the nine. No pull request does now, so it
   decided nothing and it is deleted with its suite.

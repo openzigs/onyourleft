@@ -220,11 +220,12 @@ commit_file 'apps/mobile/src/caf'$'\303\251''.ts' > /dev/null
 run_filter 'a push that adds a non-ASCII path under apps/mobile builds' true \
   'among them apps/mobile/src/caf' EVENT=push PUSH_BASE="${quoted_from}"
 
-# merge_group: against the queue's base, so an entry ahead of this one counts.
+# merge_group: against the commit the entry is queued on, whatever number of
+# commits its own change has. An entry ahead of it is in that base.
 queue_base="$(g rev-parse HEAD)"
 commit_file pnpm-lock.yaml > /dev/null
 commit_file docs/only-this-entry.md > /dev/null
-run_filter 'a queue entry builds when an entry ahead of it changed the lockfile' true \
+run_filter 'a queue entry builds when any commit since its base changed the lockfile' true \
   'among them pnpm-lock.yaml' EVENT=merge_group QUEUE_BASE="${queue_base}"
 queue_base="$(g rev-parse HEAD)"
 commit_file apps/web/src/other.ts > /dev/null

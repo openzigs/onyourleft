@@ -22,8 +22,7 @@
 #   * the event is `merge_group`. The queue only takes a pull request whose
 #     own run passed the required check, and `ios` is judged there by the same
 #     filter (scripts/ios-affected.sh) with no lookup, so the pull request
-#     whose change asked for this build, this entry's or one ahead of it in the
-#     queue, had built it. ⚠️ That holds for `ios` ALONE: since #4676 a pull
+#     whose change asked for this build had built it. ⚠️ That holds for `ios` ALONE: since #4676 a pull
 #     request does not run the Vitest and browser shards at all, so the queue's
 #     run is their first and one no runner took must fail. Never name another
 #     shard here. A pull-request run and a push to `main` are never looked up:
