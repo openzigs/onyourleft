@@ -20,9 +20,13 @@
 #
 # What it names: the shard, and only when ALL of these hold --
 #   * the event is `merge_group`. The queue only takes a pull request whose
-#     own run passed the required check, so that run built the app (or the
-#     filter skipped it as allowed). A pull-request run and a push to `main`
-#     are never looked up: there `abandoned` still fails, as before;
+#     own run passed the required check, and `ios` is judged there by the same
+#     filter (scripts/ios-affected.sh) with no lookup, so the pull request
+#     whose change asked for this build had built it. ⚠️ That holds for `ios` ALONE: since #4676 a pull
+#     request does not run the Vitest and browser shards at all, so the queue's
+#     run is their first and one no runner took must fail. Never name another
+#     shard here. A pull-request run and a push to `main` are never looked up:
+#     there `abandoned` still fails, as before;
 #   * RESULT, the shard's `needs.<id>.result`, is `abandoned`. A `cancelled`
 #     one is a job a runner took and stopped at its `timeout-minutes` (a hung
 #     build), or a run someone cancelled, and is never looked up: it fails;
@@ -90,7 +94,7 @@ steps="$(cut -f 4 <<< "${matches}")"
 if [ "${conclusion}" = 'cancelled' ] && { [ "${runner}" = '0' ] || [ -z "${runner}" ]; } \
    && [ "${steps}" = '0' ]; then
   named="${shard}"
-  printf "::warning::%s: '%s' was abandoned before any runner took it (runner id %s, no step), so none of it ran. A merge-queue run passes it (#3924): the pull request's own run built it, and the nightly builds it again.\n" \
+  printf "::warning::%s: '%s' was abandoned before any runner took it (runner id %s, no step), so none of it ran. A merge-queue run passes it (#3924): the pull request that asked for the build built it on its own run, and the nightly builds it again.\n" \
     "${shard}" "${job}" "${runner:-none}"
   finish
 fi

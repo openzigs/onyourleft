@@ -29,6 +29,7 @@
     "test:coverage:shard-5": "pnpm run test:coverage apps/instance/ apps/mobile/ packages/analysis/ packages/domain/ packages/fit/ packages/map-features/ packages/operate-text/ packages/physics/ packages/protocol/ packages/sensors/ packages/store/ --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-5.json",
     "test:coverage:merge": "vitest run --merge-reports=coverage-blobs --coverage",
     "test:uninstrumented": "vitest run apps/web/src/game/near-field.test.ts packages/fit/tools/fuzz/decode-fuzz.test.ts apps/web/src/game/realistic-textures.test.ts apps/web/tools/demo/preset-bake-archive.test.ts",
+    "test:workflows": "vitest run apps/web/browser/nightly-split.test.ts apps/mobile/tools/ios-ci.test.mjs",
     "test:a11y": "vitest run --project web .a11y.test.",
     "test:browser": "pnpm --filter @onyourleft/web run test:browser",
     "test:browser:nightly": "pnpm --filter @onyourleft/web run test:browser:nightly",

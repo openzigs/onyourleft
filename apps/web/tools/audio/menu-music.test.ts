@@ -7,8 +7,8 @@
  * (Freesound serves it only to a signed-in account), and a pinned FFmpeg, which
  * CI does not install. So CI does not re-encode: `--check` is run by hand and
  * quoted in the pull request that changes the file, the shape
- * `tools/brand/provenance.test.ts` has for its pipeline. What runs here, on
- * every pull request, reads the committed bytes:
+ * `tools/brand/provenance.test.ts` has for its pipeline. What runs here,
+ * before every merge, reads the committed bytes:
  *
  * 1. **The seam.** The loop is an exact 16 bars at 123 bpm, and `<audio
  *    loop>` replays what the file decodes to, so a single sample of padding at
