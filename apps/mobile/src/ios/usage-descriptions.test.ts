@@ -152,6 +152,17 @@ const info = parsePlist(readFileSync(INFO_PLIST, 'utf8')) as Record<string, unkn
 const NATIVE_USED = scan(NATIVE_FILES, 'native');
 const WEB_USED = scan(WEB_FILES, 'web');
 
+/**
+ * The resources the app reaches where the text scan cannot see, each with the
+ * file and the code that reaches it. The local network: the side camera's
+ * picture goes to the rider's own computer at a LAN address through
+ * `CapacitorHttp`, a `URLSession` request iOS asks about (#1774), and nothing
+ * in the code names the address's kind.
+ */
+const UNSCANNED: Readonly<Record<string, { file: string; use: RegExp }>> = {
+  localNetwork: { file: 'apps/mobile/src/http/analysis-http.ts', use: /\bhttp\.request\(/ },
+};
+
 describe('Info.plist usage descriptions — what the app reaches', () => {
   it('scans the sources it is meant to', () => {
     // A walk that found nothing would pass every case below.
@@ -192,8 +203,16 @@ describe('Info.plist usage descriptions — what the app reaches', () => {
     expect([...WEB_USED.keys()].sort()).toEqual(['camera']);
   });
 
+  it('still reaches each resource the scan cannot see, where it says', () => {
+    // An entry whose use has gone would keep a usage description alive.
+    for (const { file, use } of Object.values(UNSCANNED)) {
+      const path = join(ROOT, file);
+      expect(typeScriptCode(readFileSync(path, 'utf8'), path), file).toMatch(use);
+    }
+  });
+
   it('declares a usage description for each, and for nothing else', () => {
-    const used = new Set([...NATIVE_USED.keys(), ...WEB_USED.keys()]);
+    const used = new Set([...NATIVE_USED.keys(), ...WEB_USED.keys(), ...Object.keys(UNSCANNED)]);
     expect(usageDescriptionFaults(info, used)).toEqual([]);
     // A key this table does not know would escape the "nothing else" half.
     expect(unknownUsageKeys(info)).toEqual([]);
