@@ -127,6 +127,7 @@ import {
   loadSceneryModels,
   mappedBlobsShownOf,
   overhangShadowsOf,
+  realisticLookOf,
   realisticSurfacesOf,
   realisticTextureReport,
   setRealisticRoadside,
@@ -159,6 +160,7 @@ import {
   firPrepassWithLevers,
   nearTreeFadeWithLevers,
   nearbyStreetsWithLevers,
+  lookWithLevers,
   surfacesWithLevers,
   roadsideWithLevers,
   litterWithLevers,
@@ -364,8 +366,10 @@ declare global {
      * #3281: the page's last frame, its round and race taken off, drawn
      * again as an ordinary ride in each look the setup offers: its calls and
      * triangles and what it was drawn with. Absent until the first frame.
+     * #4639: `solved` draws each without the realistic world's look, ADR 0026
+     * D-9's solved light under three's own AgX, and puts the page's own back.
      */
-    __oylRealisticLooks?: () => Readonly<
+    __oylRealisticLooks?: (solved?: boolean) => Readonly<
       Record<
         RideLook,
         {
@@ -785,6 +789,9 @@ async function run(): Promise<void> {
   // setting of the view's, so it survives a rung change; and set BEFORE the
   // crag below, because a ground rebuilt with its blend starts at every share.
   realisticSurfacesOf(view, surfacesWithLevers(config.leversOff));
+  // #4639's by-eye and cost pair: the world in its look, or as ADR 0026 D-9
+  // solved it under three's own AgX. A setting of the view's, as the surfaces' is.
+  realisticLookOf(view, lookWithLevers(config.leversOff));
   // #1659's cost pair: the mapped windows without their reveals, the term out
   // of the facade's program. A setting of the module's, read at every compile.
   windowRevealsOf(view, windowRevealsWithLevers(config.leversOff));
@@ -1189,8 +1196,9 @@ async function run(): Promise<void> {
   const LOOKS_SETTLE_FRAMES = 30;
   // #3281: the last frame as an ordinary ride, in each look. Each is drawn
   // twice and the second counted: a look's first frame grades its sky.
-  window.__oylRealisticLooks = () => {
+  window.__oylRealisticLooks = (solved = false) => {
     if (drawn === undefined) throw new Error('no frame has been drawn yet');
+    if (solved) realisticLookOf(view, false);
     const bare: SceneFrame = { ...drawn, delivery: undefined, lapRace: undefined };
     // Settled first: a tree moves between its levels a step a frame
     // (`tree-levels.ts` §`TreeHandOver`), so a frame drawn after others at
@@ -1210,10 +1218,12 @@ async function run(): Promise<void> {
         weather: deliveryWeatherOf(view),
       };
     };
-    return Object.fromEntries(RIDE_LOOKS.map((look) => [look, read(look)])) as Record<
+    const looks = Object.fromEntries(RIDE_LOOKS.map((look) => [look, read(look)])) as Record<
       RideLook,
       ReturnType<typeof read>
     >;
+    if (solved) realisticLookOf(view, lookWithLevers(config.leversOff));
+    return looks;
   };
   // #2513: a real round on the page's town — the product's own pick, markers
   // and HUD words — its rider held before each house in turn, in route order,

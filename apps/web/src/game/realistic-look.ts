@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The realistic world's look on a clear day, as arithmetic: #4639,
+ * [ADR 0116](../../../../docs/adr/0116-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
+ * (Proposed). Spike 0051 measured each part on the tablet; this is those parts
+ * written for every realistic ride.
+ *
+ * ## Three things, and where each number comes from
+ *
+ * 1. **The light of a clear day** ({@link CLEAR_DAY_LIGHT}). ADR 0026 D-9
+ *    solved the sun and the sky so that a horizontal surface receives what the
+ *    stylised world gives it. That is an even light: the sky fills every shadow
+ *    to 40 %. A clear day has a stronger sun against a weaker sky. The shares
+ *    are spike 0051's, the ones the owner saw, and they are this project's own
+ *    numbers and not a measurement of a sky.
+ * 2. **A colour grade inside AgX** ({@link REALISTIC_GRADE}). AgX leaves a place
+ *    for a look between its contrast curve and its outset matrix, and writes
+ *    its own two looks there as a slope, a power and a saturation. The grade is
+ *    one more of those, so it is a few instructions in programs that already
+ *    tone-map and no pass of its own.
+ * 3. **The road's colour from its photograph** ({@link tarmacColour}). The
+ *    road's vertex tint is how a rider reads the climb ahead, and it reads by
+ *    luminance alone (`terrain.ts` §`MINIMUM_TINT_CONTRAST_RATIO`). So the
+ *    tint keeps its luminance, exactly, and takes its hue from the mean of the
+ *    asphalt photograph the road already samples. Nothing is set by eye: a
+ *    different photograph is a different road colour.
+ *
+ * and the surfaces' variation: the tarmac's tone ({@link TARMAC_TONE_SHARE}),
+ * the grass's ({@link grassTone}) and the verge worn to dry earth
+ * ({@link wornVerge}).
+ *
+ * ## What it does not change
+ *
+ * Dusk, rain and an overcast keep the sun, the sky, the haze and the
+ * brightness the owner ruled on (`realistic-light.ts`, `weather-look.ts`).
+ * {@link realisticSharesIn} hands them {@link WEATHER_LIGHT}: every share 1, and
+ * the one exposure that puts a mid-grey back where it was before the grade
+ * ({@link GRADE_NEUTRAL_EXPOSURE}), solved and not chosen.
+ *
+ * Each piece of GLSL here is a function, so that a unit test evaluates the
+ * text three is handed against its TypeScript twin (`glsl-testing.ts`).
+ *
+ * Pure: no three, no DOM. `three-renderer.ts` applies what this decides.
+ */
+
+import type { DeliveryWeatherFrame } from './port';
+import type { LinearColour } from './realistic-light';
+
+/** Rec. 709 luminance of linear RGB, the weights `design/contrast.ts` uses. */
+function luminance(colour: LinearColour): number {
+  return 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
+}
+
+/* ============================================================================
+ * THE LIGHT
+ * ========================================================================== */
+
+/** How a realistic frame's light departs from ADR 0026 D-9's solved one. */
+export interface RealisticShares {
+  /** The sun's lamp, as a share of `world.ts`'s direct intensity. */
+  readonly sun: number;
+  /** The sky's fill (the environment map), as a share of the solved intensity. */
+  readonly sky: number;
+  /** The same two for the foliage, which the lamps do not reach. */
+  readonly leafSun: number;
+  readonly leafSky: number;
+  /** The haze, as a share of `world.ts`'s fog density. */
+  readonly fog: number;
+  /** The exposure, as a share of `realistic-light.ts` §`REALISTIC_EXPOSURE`. */
+  readonly exposure: number;
+  /** The sun's colour, packed sRGB, or `undefined` for the weather's own. */
+  readonly sunColour: number | undefined;
+}
+
+/**
+ * The light of a clear day: the sun at **1.5** of its solved intensity and a
+ * warm white, the sky's fill at **0.78**, leaves lit **1.35** by the sun and
+ * **0.8** by the sky, the haze at **0.62** of its density and the exposure up
+ * **6 %**. Spike 0051's step S2, as the owner saw it on 2026-12-22. This
+ * project's own numbers, for the owner's approval in ADR 0116.
+ *
+ * A horizontal surface now receives `0.78 · 0.4 + 1.5 · 0.6 = 1.212` where D-9
+ * solved 1. {@link peakLitInput} is what the brightest face comes to.
+ */
+export const CLEAR_DAY_LIGHT: RealisticShares = {
+  sun: 1.5,
+  sky: 0.78,
+  leafSun: 1.35,
+  leafSky: 0.8,
+  fog: 0.62,
+  exposure: 1.06,
+  sunColour: 0xfffcf6,
+};
+
+/** The light as ADR 0026 D-9 solved it: every share 1, the weather's own sun. */
+export const SOLVED_LIGHT: RealisticShares = {
+  sun: 1,
+  sky: 1,
+  leafSun: 1,
+  leafSky: 1,
+  fog: 1,
+  exposure: 1,
+  sunColour: undefined,
+};
+
+/** The colour grade, written as AgX writes its own looks. @see realisticLookGlsl */
+export const REALISTIC_GRADE = {
+  /** Multiplied in first: a little red in, a little blue out. */
+  slope: [1.012, 1, 0.982] as LinearColour,
+  /** Then a power: above 1 deepens the mid-tones. */
+  power: 1.2,
+  /** Then each channel moved away from the luminance by this much. */
+  saturation: 1.18,
+} as const;
+
+/**
+ * The grade's GLSL: `vec3 oylLook( vec3 color )`, applied to AgX's
+ * log-encoded colour after its contrast curve. @see gradedToneMapping
+ */
+export function realisticLookGlsl(): string {
+  const { slope, power, saturation } = REALISTIC_GRADE;
+  return `vec3 oylLook( vec3 color ) {
+	vec3 sloped = pow( max( color * vec3( ${glsl(slope[0])}, ${glsl(slope[1])}, ${glsl(slope[2])} ), vec3( 0.0 ) ), vec3( ${glsl(power)} ) );
+	float luma = dot( sloped, vec3( 0.2126, 0.7152, 0.0722 ) );
+	return luma + ${glsl(saturation)} * ( sloped - luma );
+}`;
+}
+
+/** {@link realisticLookGlsl}'s twin. */
+export function gradedLook(colour: LinearColour): LinearColour {
+  const { slope, power, saturation } = REALISTIC_GRADE;
+  const sloped = [0, 1, 2].map((channel) =>
+    Math.pow(Math.max((colour[channel] as number) * (slope[channel] as number), 0), power),
+  ) as unknown as LinearColour;
+  const luma = luminance(sloped);
+  return [
+    luma + saturation * (sloped[0] - luma),
+    luma + saturation * (sloped[1] - luma),
+    luma + saturation * (sloped[2] - luma),
+  ];
+}
+
+/** A number as a GLSL float literal. */
+function glsl(value: number): string {
+  return Number.isInteger(value) ? `${String(value)}.0` : String(value);
+}
+
+/** Where AgX leaves room for a look: the line after which three's own comment says one goes. */
+const AGX_LOOK_PLACE = 'color = agxDefaultContrastApprox( color );';
+
+/** three's empty hook for a tone mapping of the application's own. */
+const CUSTOM_TONE_MAPPING_STUB = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+
+/**
+ * three's `tonemapping_pars_fragment` chunk with `CustomToneMapping` written
+ * as **three's own AgX with the grade in its look's place**: the function's
+ * text is taken from the chunk it is handed, renamed, and given one line. So a
+ * renderer whose `toneMapping` is `CustomToneMapping` draws AgX graded, one
+ * whose `toneMapping` is `AgXToneMapping` draws three's AgX untouched, and
+ * nothing of AgX is copied into this repository.
+ *
+ * `CustomToneMapping` is three's documented hook for exactly this: the chunk
+ * ships it as a function that returns its argument, for an application to
+ * replace.
+ *
+ * Throws when the chunk has no AgX, no look's place or no hook: a three
+ * upgrade that moved any of them must fail here and not draw an ungraded
+ * world in silence. Handed a chunk it has already written, it returns it.
+ */
+export function gradedToneMapping(chunk: string): string {
+  if (chunk.includes('vec3 oylLook(')) return chunk;
+  const agx = /vec3 AgXToneMapping\( vec3 color \) \{[\s\S]*?\n\}/.exec(chunk);
+  if (agx === null) {
+    throw new Error('three’s tone mapping chunk has no AgXToneMapping to grade');
+  }
+  if (!agx[0].includes(AGX_LOOK_PLACE)) {
+    throw new Error('three’s AgX has moved: the grade has no place to go');
+  }
+  if (!chunk.includes(CUSTOM_TONE_MAPPING_STUB)) {
+    throw new Error('three’s tone mapping chunk has no CustomToneMapping to replace');
+  }
+  const graded = agx[0]
+    .replace('vec3 AgXToneMapping(', 'vec3 CustomToneMapping(')
+    .replace(AGX_LOOK_PLACE, `${AGX_LOOK_PLACE}\n\tcolor = oylLook( color );`);
+  // After AgX, whose matrices and curve the graded copy reads.
+  return chunk
+    .replace(CUSTOM_TONE_MAPPING_STUB, '')
+    .replace(agx[0], `${agx[0]}\n${realisticLookGlsl()}\n${graded}`);
+}
+
+/* ----------------------------------------------------------------------------
+ * AgX, on the CPU: for the one exposure the weather needs, and for the tests.
+ * -------------------------------------------------------------------------- */
+
+/**
+ * three 0.187.0's AgX, as numbers: the two colour-space matrices and the inset
+ * and outset matrices (each **column by column**, as GLSL's `mat3` takes
+ * them), the exposure range and the contrast curve's polynomial, highest power
+ * first. Transcribed from `tonemapping_pars_fragment`;
+ * `realistic-look.test.ts` reads every number back out of the chunk three
+ * ships, so a three upgrade that changes one fails there.
+ */
+export const AGX = {
+  toRec2020: [0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.088, 0.0433, 0.0113, 0.8956],
+  inset: [
+    0.856627153315983, 0.137318972929847, 0.11189821299995, 0.0951212405381588, 0.761241990602591,
+    0.0767994186031903, 0.0482516061458583, 0.101439036467562, 0.811302368396859,
+  ],
+  outset: [
+    1.1271005818144368, -0.1413297634984383, -0.14132976349843826, -0.11060664309660323,
+    1.157823702216272, -0.11060664309660294, -0.016493938717834573, -0.016493938717834257,
+    1.2519364065950405,
+  ],
+  toSrgb: [1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187],
+  minEv: -12.47393,
+  maxEv: 4.026069,
+  curve: [15.5, -40.14, 31.96, -6.868, 0.4298, 0.1191, -0.00232],
+} as const;
+
+/** A column-major `mat3` times a colour, as GLSL multiplies them. */
+function transformed(matrix: readonly number[], colour: LinearColour): LinearColour {
+  const at = (row: number): number =>
+    (matrix[row] as number) * colour[0] +
+    (matrix[3 + row] as number) * colour[1] +
+    (matrix[6 + row] as number) * colour[2];
+  return [at(0), at(1), at(2)];
+}
+
+/**
+ * What three's AgX puts out for a linear scene colour at `exposure`, in linear
+ * display light: {@link AGX} step for step. `graded` applies
+ * {@link gradedLook} in the look's place, as {@link gradedToneMapping}'s
+ * function does.
+ */
+export function agxToneMapped(colour: LinearColour, exposure: number, graded: boolean): LinearColour {
+  const exposed: LinearColour = [colour[0] * exposure, colour[1] * exposure, colour[2] * exposure];
+  const inset = transformed(AGX.inset, transformed(AGX.toRec2020, exposed));
+  const curved = inset.map((channel) => {
+    const encoded = (Math.log2(Math.max(channel, 1e-10)) - AGX.minEv) / (AGX.maxEv - AGX.minEv);
+    const x = Math.min(1, Math.max(0, encoded));
+    return AGX.curve.reduce((sum, coefficient) => sum * x + coefficient, 0);
+  }) as unknown as LinearColour;
+  const looked = graded ? gradedLook(curved) : curved;
+  const display = transformed(AGX.outset, looked).map((channel) =>
+    Math.pow(Math.max(0, channel), 2.2),
+  ) as unknown as LinearColour;
+  return transformed(AGX.toSrgb, display).map((channel) =>
+    Math.min(1, Math.max(0, channel)),
+  ) as unknown as LinearColour;
+}
+
+/** Photography's middle grey, the scene value a frame's brightness is judged at. */
+export const MIDDLE_GREY = 0.18;
+
+/**
+ * The exposure at which the graded AgX draws a middle grey exactly as bright
+ * as three's AgX draws it at an exposure of 1: about **1.3**. Solved by
+ * bisection, because the grade's power deepens the mid-tones and the frames
+ * the owner ruled on (dusk, rain, an overcast) must not go darker for it.
+ * @see WEATHER_LIGHT
+ */
+export const GRADE_NEUTRAL_EXPOSURE = ((): number => {
+  const grey: LinearColour = [MIDDLE_GREY, MIDDLE_GREY, MIDDLE_GREY];
+  const wanted = luminance(agxToneMapped(grey, 1, false));
+  let low = 1;
+  let high = 4;
+  for (let step = 0; step < 60; step += 1) {
+    const middle = (low + high) / 2;
+    if (luminance(agxToneMapped(grey, middle, true)) < wanted) low = middle;
+    else high = middle;
+  }
+  return (low + high) / 2;
+})();
+
+/**
+ * The light under dusk, rain or an overcast: D-9's solved light and the
+ * weather's own sun, at the exposure that undoes the grade's darkening of a
+ * middle grey. What the grade still changes there is contrast and saturation.
+ */
+export const WEATHER_LIGHT: RealisticShares = {
+  ...SOLVED_LIGHT,
+  exposure: GRADE_NEUTRAL_EXPOSURE,
+};
+
+/**
+ * The light a realistic frame under `weather` is drawn with:
+ * {@link CLEAR_DAY_LIGHT} on a clear day, {@link WEATHER_LIGHT} at dusk, in
+ * rain and under an overcast. `on === false` is the world before #4639,
+ * {@link SOLVED_LIGHT}, which only the owner's page asks for.
+ */
+export function realisticSharesIn(weather?: DeliveryWeatherFrame, on = true): RealisticShares {
+  if (!on) return SOLVED_LIGHT;
+  const clear = weather?.dusk !== true && weather?.rain !== true && weather?.overcast !== true;
+  return clear ? CLEAR_DAY_LIGHT : WEATHER_LIGHT;
+}
+
+/**
+ * The brightest input a lit surface of albedo 1 can hand the tone mapping
+ * under `light`: the sky's share of `ambient` plus the sun's share of
+ * `peakDirect`, times the exposure. ADR 0026 D-10's clipping statement is that
+ * this stays far under `realistic-light.ts` §`AGX_WHITE_INPUT`;
+ * `realistic-look.test.ts` holds it to `world.ts`'s own constants.
+ */
+export function peakLitInput(light: RealisticShares, ambient: number, peakDirect: number): number {
+  return (light.sky * ambient + light.sun * peakDirect) * light.exposure;
+}
+
+/* ============================================================================
+ * THE ROAD
+ * ========================================================================== */
+
+/**
+ * The road's colour: `tinted`'s luminance in `mean`'s hue. `tinted` is the
+ * gradient tint times the photograph's grain, and `mean` the asphalt
+ * photograph's mean colour, its smallest mip.
+ *
+ * ⚠️ **The luminance is the tint's, to the last digit**: the result's
+ * luminance is `luminance(tinted) · luminance(mean) / luminance(mean)`. So
+ * every contrast `terrain.test.ts` and `road-wear.test.ts` hold between a
+ * climb and a descent is the contrast it was. Only the hue moves: from the
+ * tint's slate blue to whatever the photograph is.
+ */
+export function tarmacColour(tinted: LinearColour, mean: LinearColour): LinearColour {
+  const share = luminance(tinted) / Math.max(luminance(mean), 0.001);
+  return [share * mean[0], share * mean[1], share * mean[2]];
+}
+
+/** {@link tarmacColour} in GLSL: `vec3 oylTarmac( vec3 tinted, vec3 mean )`. */
+export const TARMAC_GLSL = `vec3 oylTarmac( vec3 tinted, vec3 mean ) {
+	vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+	return dot( tinted, luma ) * mean / max( dot( mean, luma ), 0.001 );
+}`;
+
+/**
+ * How much the tarmac's tone drifts along the road, as a share either way:
+ * **0.03**, over patches about 9 m and 37 m across ({@link TARMAC_TONE_SCALES}).
+ *
+ * ⚠️ It is one more term of the road's wear, inside the wear's own clamp
+ * (`road-wear.ts` §`MAXIMUM_WEAR_SHARE`, 0.04), so with a wheel track or a
+ * patch it still cannot lighten or darken the carriageway by more than the
+ * gradient cue's arithmetic allows. Spike 0051 drew 14 % and held no such
+ * bound.
+ */
+export const TARMAC_TONE_SHARE = 0.03;
+
+/** The tarmac tone's two noise scales, in cycles a metre. @see TARMAC_TONE_SHARE */
+export const TARMAC_TONE_SCALES: readonly [number, number] = [0.11, 0.027];
+
+/** Where the tarmac's tone fades out, metres from the camera: its patches alias past it. */
+export const TARMAC_TONE_FADE_METRES: readonly [number, number] = [60, 160];
+
+/**
+ * The tarmac's tone at a noise value `macro` in [0, 1], seen with `near` of
+ * it left (1 beside the camera, 0 past {@link TARMAC_TONE_FADE_METRES}): a
+ * share to ADD to the wear, from −{@link TARMAC_TONE_SHARE} to +it.
+ */
+export function tarmacTone(macro: number, near: number): number {
+  return TARMAC_TONE_SHARE * (macro * 2 - 1) * near;
+}
+
+/** {@link tarmacTone} in GLSL. */
+export const TARMAC_TONE_GLSL = `float oylTarmacTone( float macro, float near ) {
+	return ${glsl(TARMAC_TONE_SHARE)} * ( macro * 2.0 - 1.0 ) * near;
+}`;
+
+/* ============================================================================
+ * THE GROUND
+ * ========================================================================== */
+
+/**
+ * The grass where it is lush and where it is dry, as what the route's own
+ * ground colour is multiplied by. Their midpoint is exactly 1 in every
+ * channel, so the variation is around the colour `world.ts` chose for the
+ * route and does not move it (#627: the world's colour leads).
+ */
+export const GRASS_TONE_LUSH: LinearColour = [0.8, 0.9, 0.92];
+export const GRASS_TONE_DRY: LinearColour = [1.2, 1.1, 1.08];
+
+/** The grass tone's two noise scales, in cycles a metre: patches about 22 m and 77 m across. */
+export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
+
+/** Where the grass's tone fades to the plain colour, metres from the camera. */
+export const GRASS_TONE_FADE_METRES: readonly [number, number] = [90, 300];
+
+/** The grass's tone at a noise value `macro` in [0, 1]. @see GRASS_TONE_LUSH */
+export function grassTone(macro: number): LinearColour {
+  return [0, 1, 2].map(
+    (channel) =>
+      (GRASS_TONE_LUSH[channel] as number) * (1 - macro) +
+      (GRASS_TONE_DRY[channel] as number) * macro,
+  ) as unknown as LinearColour;
+}
+
+/** {@link grassTone} in GLSL. */
+export const GRASS_TONE_GLSL = `vec3 oylGrassTone( float macro ) {
+	return mix( vec3( ${GRASS_TONE_LUSH.map(glsl).join(', ')} ), vec3( ${GRASS_TONE_DRY.map(glsl).join(', ')} ), macro );
+}`;
+
+/**
+ * Where the grass beside the road is worn, measured from the road's edge in
+ * metres: fully from the edge to **0.9**, where #627's verge of earth and
+ * gravel ends (`ground-blend.ts` §`VERGE_BLEND_METRES`), and grass again by
+ * **3.2**.
+ */
+export const WORN_VERGE_METRES: readonly [number, number] = [0.9, 3.2];
+
+/** The most of the grass the worn verge replaces: **0.55**, so it is thinned grass and not bare earth. */
+export const WORN_VERGE_SHARE = 0.55;
+
+/** What worn grass is multiplied by, and what is added: dry earth showing through. */
+export const WORN_VERGE_TINT: LinearColour = [1.05, 0.9, 0.62];
+export const WORN_VERGE_EARTH: LinearColour = [0.03, 0.022, 0.012];
+
+/**
+ * How much of the grass is worn to earth `fromEdge` metres from the road's
+ * edge, where a noise in [0, 1] reads `breakup` and the winter's slush is
+ * `slush` (`world.ts` §`vergeSlushIn`): none under slush, which covers it.
+ */
+export function wornVerge(fromEdge: number, breakup: number, slush: number): number {
+  const [from, to] = WORN_VERGE_METRES;
+  const t = Math.min(1, Math.max(0, (fromEdge - from) / (to - from)));
+  const band = 1 - t * t * (3 - 2 * t);
+  return WORN_VERGE_SHARE * band * (0.55 + 0.45 * breakup) * (1 - slush);
+}
+
+/** `grass` worn by `worn` of itself. @see wornVerge */
+export function wornGround(grass: LinearColour, worn: number): LinearColour {
+  return [0, 1, 2].map((channel) => {
+    const own = grass[channel] as number;
+    const earth =
+      own * (WORN_VERGE_TINT[channel] as number) + (WORN_VERGE_EARTH[channel] as number);
+    return own * (1 - worn) + earth * worn;
+  }) as unknown as LinearColour;
+}
+
+/** {@link wornVerge} and {@link wornGround} in GLSL. */
+export const WORN_VERGE_GLSL = `float oylWornVerge( float fromEdge, float breakup, float slush ) {
+	float band = 1.0 - smoothstep( ${glsl(WORN_VERGE_METRES[0])}, ${glsl(WORN_VERGE_METRES[1])}, fromEdge );
+	return ${glsl(WORN_VERGE_SHARE)} * band * ( 0.55 + 0.45 * breakup ) * ( 1.0 - slush );
+}
+vec3 oylWornGround( vec3 grass, float worn ) {
+	return mix( grass, grass * vec3( ${WORN_VERGE_TINT.map(glsl).join(', ')} ) + vec3( ${WORN_VERGE_EARTH.map(glsl).join(', ')} ), worn );
+}`;

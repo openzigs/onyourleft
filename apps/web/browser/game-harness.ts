@@ -10423,10 +10423,19 @@ const NO_SURFACE_PROGRAMS: SurfaceProgramMeasurement = {
   roadWearOff: NO_SURFACES,
 };
 
+/** The realistic surfaces as the product builds them: every shader, bounded. */
+const SURFACES_DRAWN: RealisticSurfaces = {
+  groundBlend: true,
+  roadWear: true,
+  bounded: true,
+  tarmacHue: true,
+  variation: true,
+};
+
 /** @see SurfaceProgramMeasurement */
 function surfaceProgramProbe(view: GameView, frame: SceneFrame): SurfaceProgramMeasurement {
   const read = (groundBlend: boolean, roadWear: boolean): SurfaceUniforms => {
-    realisticSurfacesOf(view, { groundBlend, roadWear, bounded: true });
+    realisticSurfacesOf(view, { ...SURFACES_DRAWN, groundBlend, roadWear });
     view.render(frame);
     return realisticSurfaceUniformsOf(view) ?? NO_SURFACES;
   };
@@ -10520,7 +10529,7 @@ function surfaceBoundsProbe(
     view.render(frame);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
-  const product: RealisticSurfaces = { groundBlend: true, roadWear: true, bounded: true };
+  const product = SURFACES_DRAWN;
   const read = (frame: SceneFrame | undefined): SurfaceBoundsFrame => {
     if (frame === undefined) return NO_BOUNDS_FRAME;
     const reference = whole(frame, { ...product, bounded: false });

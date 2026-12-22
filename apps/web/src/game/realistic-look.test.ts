@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { describe, expect, it } from 'vitest';
+
+import { glslFunction } from './glsl-testing';
+import { AGX_WHITE_INPUT, type LinearColour } from './realistic-light';
+import {
+  AGX,
+  agxToneMapped,
+  CLEAR_DAY_LIGHT,
+  GRADE_NEUTRAL_EXPOSURE,
+  GRASS_TONE_DRY,
+  GRASS_TONE_GLSL,
+  GRASS_TONE_LUSH,
+  gradedLook,
+  gradedToneMapping,
+  grassTone,
+  MIDDLE_GREY,
+  peakLitInput,
+  REALISTIC_GRADE,
+  realisticSharesIn,
+  realisticLookGlsl,
+  SOLVED_LIGHT,
+  TARMAC_GLSL,
+  TARMAC_TONE_GLSL,
+  TARMAC_TONE_SHARE,
+  tarmacColour,
+  tarmacTone,
+  WEATHER_LIGHT,
+  WORN_VERGE_GLSL,
+  WORN_VERGE_METRES,
+  WORN_VERGE_SHARE,
+  wornGround,
+  wornVerge,
+} from './realistic-look';
+import { MAXIMUM_WEAR_SHARE } from './road-wear';
+import {
+  ROAD_COLOUR,
+  ROAD_COLOUR_STEEPEST_CLIMB,
+  ROAD_COLOUR_STEEPEST_DESCENT,
+} from './terrain';
+import {
+  photographicGroundMaterial,
+  photographicRoadMaterial,
+  toneMappingChunks,
+  WorldLamps,
+} from './three-renderer';
+import { PEAK_IRRADIANCE, SUN_AMBIENT_SHARE, type SunStyle } from './world';
+
+const luminance = (colour: LinearColour): number =>
+  0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
+
+/** A packed sRGB colour in linear light, as three decodes a vertex colour. */
+const linear = (packed: number): LinearColour => {
+  const decode = (channel: number): number => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return [decode((packed >> 16) & 0xff), decode((packed >> 8) & 0xff), decode(packed & 0xff)];
+};
+
+const vec3Of = (value: number | readonly [number, number, number]): LinearColour => {
+  if (typeof value === 'number') throw new Error('the GLSL returned a float');
+  return value;
+};
+
+/** three's own chunk as it ships, which only the seam may import three to read. */
+const THREE_CHUNK = toneMappingChunks().shipped;
+
+describe('the light a realistic frame is drawn with — #4639', () => {
+  it('is the clear day’s on a clear day, and the solved light at the neutral exposure in any weather', () => {
+    expect(realisticSharesIn(undefined)).toBe(CLEAR_DAY_LIGHT);
+    expect(realisticSharesIn({ rain: false, dusk: false })).toBe(CLEAR_DAY_LIGHT);
+    expect(realisticSharesIn({ rain: false, dusk: false, overcast: false })).toBe(CLEAR_DAY_LIGHT);
+    for (const weather of [
+      { rain: false, dusk: true },
+      { rain: true, dusk: false },
+      { rain: false, dusk: false, overcast: true },
+      { rain: true, dusk: true, overcast: true },
+    ]) {
+      expect(realisticSharesIn(weather), JSON.stringify(weather)).toBe(WEATHER_LIGHT);
+    }
+    // The weather's frames keep D-9's sun, sky and haze, and the weather's own sun colour.
+    expect({ ...WEATHER_LIGHT, exposure: 1 }).toEqual(SOLVED_LIGHT);
+    expect(WEATHER_LIGHT.sunColour).toBeUndefined();
+  });
+
+  it('is the solved light, every share 1, when the look is switched off', () => {
+    expect(realisticSharesIn(undefined, false)).toBe(SOLVED_LIGHT);
+    expect(realisticSharesIn({ rain: false, dusk: true }, false)).toBe(SOLVED_LIGHT);
+    expect(Object.values(SOLVED_LIGHT).filter((share) => share !== undefined)).toEqual([
+      1, 1, 1, 1, 1, 1,
+    ]);
+  });
+
+  it('has a stronger sun against a weaker sky on a clear day, and thinner haze', () => {
+    expect(CLEAR_DAY_LIGHT.sun).toBeGreaterThan(1);
+    expect(CLEAR_DAY_LIGHT.sky).toBeLessThan(1);
+    expect(CLEAR_DAY_LIGHT.fog).toBeLessThan(1);
+    // The shaded side is still lit: ADR 0026 D-9's floor, `world.test.ts`'s readable shaded face.
+    expect(CLEAR_DAY_LIGHT.sky * SUN_AMBIENT_SHARE).toBeGreaterThan(0.25);
+  });
+
+  it('cannot clip a lit surface: the brightest face stays an order of magnitude under AgX’s white', () => {
+    // D-10's statement, for the new light: `PEAK_IRRADIANCE` is the ambient
+    // share plus the direct intensity at the lowest sun `world.ts` allows.
+    const peakDirect = PEAK_IRRADIANCE - SUN_AMBIENT_SHARE;
+    const peak = peakLitInput(CLEAR_DAY_LIGHT, SUN_AMBIENT_SHARE, peakDirect);
+    expect(peak).toBeGreaterThan(PEAK_IRRADIANCE);
+    expect(peak * 10).toBeLessThan(AGX_WHITE_INPUT);
+    expect(peakLitInput(SOLVED_LIGHT, SUN_AMBIENT_SHARE, peakDirect)).toBeCloseTo(
+      PEAK_IRRADIANCE,
+      12,
+    );
+    expect(
+      peakLitInput(WEATHER_LIGHT, SUN_AMBIENT_SHARE, peakDirect) * 10,
+    ).toBeLessThan(AGX_WHITE_INPUT);
+  });
+});
+
+describe('the grade inside AgX — #4639', () => {
+  it('is the GLSL three is handed: slope, power, then saturation about the luminance', () => {
+    const look = glslFunction(realisticLookGlsl(), 'oylLook');
+    for (const colour of [
+      [0.5, 0.5, 0.5],
+      [0.2, 0.6, 0.9],
+      [0.9, 0.1, 0.4],
+      [0, 0, 0],
+      [1, 1, 1],
+    ] as LinearColour[]) {
+      const drawn = vec3Of(look(colour));
+      const twin = gradedLook(colour);
+      for (const channel of [0, 1, 2] as const) {
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 9);
+      }
+    }
+  });
+
+  it('deepens the mid-tones and moves a colour away from grey', () => {
+    const grey = gradedLook([0.5, 0.5, 0.5]);
+    expect(luminance(grey)).toBeLessThan(0.5);
+    expect(luminance(grey)).toBeCloseTo(0.5 ** REALISTIC_GRADE.power, 2);
+    const colour: LinearColour = [0.6, 0.4, 0.3];
+    const graded = gradedLook(colour);
+    const spread = (c: LinearColour): number =>
+      (Math.max(...c) - Math.min(...c)) / luminance(c);
+    expect(spread(graded)).toBeGreaterThan(spread(colour));
+  });
+
+  it('writes CustomToneMapping as three’s own AgX with one line more, and leaves AgX itself alone', () => {
+    const graded = gradedToneMapping(THREE_CHUNK);
+    const agx = /vec3 AgXToneMapping\( vec3 color \) \{[\s\S]*?\n\}/.exec(THREE_CHUNK)?.[0] ?? '';
+    expect(agx).not.toBe('');
+    // three's AgX is still there, byte for byte.
+    expect(graded).toContain(agx);
+    const custom = /vec3 CustomToneMapping\( vec3 color \) \{[\s\S]*?\n\}/.exec(graded)?.[0] ?? '';
+    // The hook is AgX's own text with the look in the look's place and nothing else changed.
+    expect(custom.replace('\n\tcolor = oylLook( color );', '')).toBe(
+      agx.replace('vec3 AgXToneMapping(', 'vec3 CustomToneMapping('),
+    );
+    expect(custom).toContain(
+      'color = agxDefaultContrastApprox( color );\n\tcolor = oylLook( color );\n\tcolor = AgXOutsetMatrix * color;',
+    );
+    // Declared once, after what it reads and before the hook that calls it.
+    expect(graded.split('vec3 CustomToneMapping(')).toHaveLength(2);
+    expect(graded.indexOf('vec3 oylLook(')).toBeGreaterThan(graded.indexOf(agx));
+    expect(graded.indexOf('vec3 oylLook(')).toBeLessThan(graded.indexOf('vec3 CustomToneMapping('));
+    // Written twice, it is written once.
+    expect(gradedToneMapping(graded)).toBe(graded);
+  });
+
+  it('is what a program compiled now reads: the renderer’s module installed it as it loaded', () => {
+    const { shipped, installed } = toneMappingChunks();
+    expect(shipped).toContain('vec3 CustomToneMapping( vec3 color ) { return color; }');
+    expect(shipped).not.toContain('oylLook');
+    expect(installed).toBe(gradedToneMapping(shipped));
+    expect(installed).toContain('color = oylLook( color );');
+  });
+
+  it('refuses a chunk whose AgX, look’s place or hook has moved', () => {
+    expect(() => gradedToneMapping('vec3 CustomToneMapping( vec3 color ) { return color; }')).toThrow(
+      /no AgXToneMapping/,
+    );
+    expect(() =>
+      gradedToneMapping(THREE_CHUNK.replace('color = agxDefaultContrastApprox( color );', '')),
+    ).toThrow(/no place to go/);
+    expect(() =>
+      gradedToneMapping(
+        THREE_CHUNK.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', ''),
+      ),
+    ).toThrow(/no CustomToneMapping/);
+  });
+});
+
+describe('AgX on the CPU — #4639', () => {
+  /** Every number literal of a piece of GLSL, in order. */
+  const numbers = (source: string): number[] =>
+    [
+      ...source.replaceAll('vec3', '').matchAll(/-\s*\d[\d.]*(?:e-?\d+)?|\d[\d.]*(?:e-?\d+)?/g),
+    ].map((match) => Number(match[0].replace(/\s+/g, '')));
+  const between = (from: string, to: string): string => {
+    const start = THREE_CHUNK.indexOf(from);
+    const end = THREE_CHUNK.indexOf(to, start);
+    if (start < 0 || end < 0) throw new Error(`three’s chunk has no ${from}`);
+    return THREE_CHUNK.slice(start + from.length, end);
+  };
+
+  it('holds the matrices, the range and the curve three ships', () => {
+    expect(numbers(between('LINEAR_SRGB_TO_LINEAR_REC2020 = mat3(', ');'))).toEqual([
+      ...AGX.toRec2020,
+    ]);
+    expect(numbers(between('LINEAR_REC2020_TO_LINEAR_SRGB = mat3(', ');'))).toEqual([
+      ...AGX.toSrgb,
+    ]);
+    expect(numbers(between('AgXInsetMatrix = mat3(', ');'))).toEqual([...AGX.inset]);
+    expect(numbers(between('AgXOutsetMatrix = mat3(', ');'))).toEqual([...AGX.outset]);
+    expect(numbers(between('const float AgxMinEv =', ';'))).toEqual([AGX.minEv]);
+    expect(numbers(between('const float AgxMaxEv =', ';'))).toEqual([AGX.maxEv]);
+    // `+ 15.5 * x4 * x2 - 40.14 * x4 * x …`: the coefficient leads each term.
+    const curve = between('return + 15.5', ';');
+    const coefficients = [15.5, ...numbers(curve).filter((value) => ![2, 4].includes(value))];
+    expect(coefficients).toEqual([...AGX.curve]);
+    expect(AGX_WHITE_INPUT).toBe(2 ** AGX.maxEv);
+  });
+
+  it('draws black as black, more light as brighter, and its white input as white', () => {
+    expect(luminance(agxToneMapped([0, 0, 0], 1, false))).toBeLessThan(0.001);
+    let before = -1;
+    for (const value of [0.01, 0.05, 0.18, 0.5, 1, 4, 16]) {
+      const drawn = luminance(agxToneMapped([value, value, value], 1, false));
+      expect(drawn).toBeGreaterThan(before);
+      before = drawn;
+    }
+    expect(luminance(agxToneMapped([20, 20, 20], 1, false))).toBeGreaterThan(0.97);
+    // A middle grey lands near the middle of the display's range, which is what AgX is for.
+    const grey = luminance(agxToneMapped([MIDDLE_GREY, MIDDLE_GREY, MIDDLE_GREY], 1, false));
+    expect(grey).toBeGreaterThan(0.12);
+    expect(grey).toBeLessThan(0.3);
+  });
+
+  it('solves the exposure at which the graded middle grey is as bright as the ungraded one', () => {
+    const grey: LinearColour = [MIDDLE_GREY, MIDDLE_GREY, MIDDLE_GREY];
+    const before = luminance(agxToneMapped(grey, 1, false));
+    // The grade alone darkens it, which is why the weather's frames need the exposure.
+    expect(luminance(agxToneMapped(grey, 1, true))).toBeLessThan(before * 0.9);
+    expect(luminance(agxToneMapped(grey, GRADE_NEUTRAL_EXPOSURE, true))).toBeCloseTo(before, 9);
+    expect(GRADE_NEUTRAL_EXPOSURE).toBeGreaterThan(1.1);
+    expect(GRADE_NEUTRAL_EXPOSURE).toBeLessThan(1.6);
+    expect(WEATHER_LIGHT.exposure).toBe(GRADE_NEUTRAL_EXPOSURE);
+  });
+});
+
+describe('the road’s colour from its photograph — #4639', () => {
+  /** A warm grey, as an asphalt photograph's mean is. */
+  const ASPHALT: LinearColour = [0.21, 0.2, 0.185];
+
+  it('is the GLSL three is handed', () => {
+    const tarmac = glslFunction(TARMAC_GLSL, 'oylTarmac');
+    for (const tint of [ROAD_COLOUR, ROAD_COLOUR_STEEPEST_CLIMB, ROAD_COLOUR_STEEPEST_DESCENT]) {
+      const drawn = vec3Of(tarmac(linear(tint), ASPHALT));
+      const twin = tarmacColour(linear(tint), ASPHALT);
+      for (const channel of [0, 1, 2] as const) {
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+      }
+    }
+  });
+
+  it('keeps the tint’s luminance exactly, so the gradient cue’s contrast is what it was', () => {
+    const climb = linear(ROAD_COLOUR_STEEPEST_CLIMB);
+    const descent = linear(ROAD_COLOUR_STEEPEST_DESCENT);
+    for (const tint of [linear(ROAD_COLOUR), climb, descent]) {
+      expect(luminance(tarmacColour(tint, ASPHALT))).toBeCloseTo(luminance(tint), 12);
+    }
+    const ratio = (a: LinearColour, b: LinearColour): number =>
+      (luminance(a) + 0.05) / (luminance(b) + 0.05);
+    expect(ratio(tarmacColour(descent, ASPHALT), tarmacColour(climb, ASPHALT))).toBeCloseTo(
+      ratio(descent, climb),
+      12,
+    );
+  });
+
+  it('takes the photograph’s hue and none of the tint’s', () => {
+    const flat = linear(ROAD_COLOUR);
+    // The tint is a slate blue: its blue leads its red by half again.
+    expect(flat[2] / flat[0]).toBeGreaterThan(1.5);
+    const drawn = tarmacColour(flat, ASPHALT);
+    expect(drawn[2] / drawn[0]).toBeCloseTo(ASPHALT[2] / ASPHALT[0], 12);
+    expect(drawn[1] / drawn[0]).toBeCloseTo(ASPHALT[1] / ASPHALT[0], 12);
+    // A different photograph is a different road: nothing here is a constant colour.
+    const red = tarmacColour(flat, [0.3, 0.15, 0.1]);
+    expect(red[0] / red[2]).toBeCloseTo(3, 12);
+  });
+
+  it('draws a photograph with no light in it as black and not as a division by nought', () => {
+    expect(tarmacColour(linear(ROAD_COLOUR), [0, 0, 0])).toEqual([0, 0, 0]);
+  });
+});
+
+describe('the tarmac’s tone — #4639', () => {
+  it('is the GLSL three is handed, and fades with distance', () => {
+    const tone = glslFunction(TARMAC_TONE_GLSL, 'oylTarmacTone');
+    for (const [macro, near] of [
+      [0, 1],
+      [1, 1],
+      [0.5, 1],
+      [0.8, 0.4],
+      [0.2, 0],
+    ] as const) {
+      expect(tone(macro, near)).toBeCloseTo(tarmacTone(macro, near), 12);
+    }
+    expect(tarmacTone(0, 1)).toBeCloseTo(-TARMAC_TONE_SHARE, 12);
+    expect(tarmacTone(1, 1)).toBeCloseTo(TARMAC_TONE_SHARE, 12);
+    expect(tarmacTone(0.5, 1)).toBeCloseTo(0, 12);
+    expect(tarmacTone(1, 0)).toBe(0);
+  });
+
+  it('fits inside the wear’s clamp, which is what keeps the gradient cue', () => {
+    expect(TARMAC_TONE_SHARE).toBeGreaterThan(0);
+    expect(TARMAC_TONE_SHARE).toBeLessThanOrEqual(MAXIMUM_WEAR_SHARE);
+  });
+});
+
+describe('the grass’s tone and the worn verge — #4639', () => {
+  it('is the GLSL three is handed', () => {
+    const tone = glslFunction(GRASS_TONE_GLSL, 'oylGrassTone');
+    const verge = glslFunction(WORN_VERGE_GLSL, 'oylWornVerge');
+    const ground = glslFunction(WORN_VERGE_GLSL, 'oylWornGround');
+    for (const macro of [0, 0.25, 0.5, 1]) {
+      const drawn = vec3Of(tone(macro));
+      const twin = grassTone(macro);
+      for (const channel of [0, 1, 2] as const) {
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+      }
+    }
+    for (const [fromEdge, breakup, slush] of [
+      [0, 1, 0],
+      [0.9, 0.5, 0],
+      [2, 0.3, 0],
+      [2, 0.3, 0.5],
+      [3.2, 1, 0],
+      [10, 1, 0],
+    ] as const) {
+      expect(verge(fromEdge, breakup, slush)).toBeCloseTo(wornVerge(fromEdge, breakup, slush), 12);
+    }
+    const grass: LinearColour = [0.12, 0.25, 0.08];
+    for (const worn of [0, 0.3, WORN_VERGE_SHARE]) {
+      const drawn = vec3Of(ground(grass, worn));
+      const twin = wornGround(grass, worn);
+      for (const channel of [0, 1, 2] as const) {
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+      }
+    }
+  });
+
+  it('varies the grass about the route’s own colour and does not move it', () => {
+    for (const channel of [0, 1, 2] as const) {
+      expect((GRASS_TONE_LUSH[channel] + GRASS_TONE_DRY[channel]) / 2).toBeCloseTo(1, 12);
+    }
+    expect(grassTone(0.5)).toEqual([1, 1, 1]);
+    expect(luminance(grassTone(0))).toBeLessThan(1);
+    expect(luminance(grassTone(1))).toBeGreaterThan(1);
+  });
+
+  it('wears the grass most at the verge’s edge, never past the band, and not under slush', () => {
+    const [from, to] = WORN_VERGE_METRES;
+    expect(wornVerge(from, 1, 0)).toBeCloseTo(WORN_VERGE_SHARE, 12);
+    expect(wornVerge(0, 1, 0)).toBeCloseTo(WORN_VERGE_SHARE, 12);
+    expect(wornVerge((from + to) / 2, 1, 0)).toBeCloseTo(WORN_VERGE_SHARE / 2, 12);
+    expect(wornVerge(to, 1, 0)).toBe(0);
+    expect(wornVerge(to + 5, 1, 0)).toBe(0);
+    // Broken up, never bare everywhere, and never gone where the noise is low.
+    expect(wornVerge(from, 0, 0)).toBeCloseTo(WORN_VERGE_SHARE * 0.55, 12);
+    expect(wornVerge(from, 1, 1)).toBe(0);
+  });
+
+  it('turns worn grass toward dry earth: less green and less blue for the red it has', () => {
+    const grass: LinearColour = [0.12, 0.25, 0.08];
+    expect(wornGround(grass, 0)).toEqual(grass);
+    const worn = wornGround(grass, WORN_VERGE_SHARE);
+    expect(worn[0]).toBeGreaterThan(grass[0]);
+    expect(worn[1] / worn[0]).toBeLessThan(grass[1] / grass[0]);
+    expect(worn[2] / worn[0]).toBeLessThan(grass[2] / grass[0]);
+  });
+});
+
+/* ----------------------------------------------------------------------------
+ * The programs three is handed. A texture nothing reads stands for each map:
+ * `onBeforeCompile` is run over the chunks the surfaces' injections replace.
+ * -------------------------------------------------------------------------- */
+
+type RoadTexture = Parameters<typeof photographicRoadMaterial>[0];
+type GroundBlend = NonNullable<Parameters<typeof photographicGroundMaterial>[4]>;
+const texture = (): RoadTexture => ({}) as RoadTexture;
+
+const FRAGMENT = [
+  '#include <common>',
+  '#include <normalmap_pars_fragment>',
+  '#include <fog_pars_fragment>',
+  'void main() {',
+  '#include <map_fragment>',
+  '#include <color_fragment>',
+  '#include <alphamap_fragment>',
+  '#include <roughnessmap_fragment>',
+  '#include <normal_fragment_begin>',
+  '#include <normal_fragment_maps>',
+  '#include <lights_physical_fragment>',
+  '#include <fog_fragment>',
+  '}',
+].join('\n');
+const VERTEX = [
+  '#include <common>',
+  '#include <fog_pars_vertex>',
+  'void main() {',
+  '#include <begin_vertex>',
+  '#include <uv_vertex>',
+  '#include <fog_vertex>',
+  '}',
+].join('\n');
+
+function compiled(material: {
+  onBeforeCompile: unknown;
+  customProgramCacheKey: () => string;
+  dispose: () => void;
+}): { readonly fragment: string; readonly key: string } {
+  const shader = { vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: {}, defines: {} };
+  (material.onBeforeCompile as (s: typeof shader) => void)(shader);
+  const key = material.customProgramCacheKey();
+  material.dispose();
+  return { fragment: shader.fragmentShader, key };
+}
+
+const road = (worn = true, bounded = true, tarmacHue = true, varied = true) =>
+  compiled(photographicRoadMaterial(texture(), texture(), worn, bounded, tarmacHue, varied));
+
+const ALL_SURFACES = {
+  verge: { colour: texture(), normal: texture() },
+  rock: { colour: texture(), normal: texture() },
+  crag: { colour: texture(), normal: texture() },
+  treeLine: { value: 123 },
+} satisfies GroundBlend;
+
+const ground = (blend: GroundBlend | undefined, varied = true) =>
+  compiled(
+    photographicGroundMaterial(texture(), texture(), { value: 90 }, { value: 1 }, blend, true, varied),
+  );
+
+describe('the road’s program — #4639', () => {
+  it('draws the tint in the photograph’s hue with the function this file’s twin matches', () => {
+    const { fragment } = road();
+    const tarmac = glslFunction(fragment, 'oylTarmac');
+    const tint = linear(ROAD_COLOUR);
+    const mean: LinearColour = [0.21, 0.2, 0.185];
+    const drawn = vec3Of(tarmac(tint, mean));
+    const twin = tarmacColour(tint, mean);
+    for (const channel of [0, 1, 2] as const) expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+  });
+
+  it('reads the mean the grain already read, after the vertex tint and before the wear, and spares the paint', () => {
+    const { fragment } = road();
+    // The mean is the photograph's smallest mip, read once, for the grain and the hue.
+    expect(fragment.split('textureLod(map, vec2(0.5), 16.0)')).toHaveLength(2);
+    expect(fragment).toContain('oylRoadMean = oylMeanTexel;');
+    const tinted = fragment.indexOf('#include <color_fragment>');
+    const hued = fragment.indexOf(
+      'diffuseColor.rgb = mix(oylTarmac(diffuseColor.rgb, oylRoadMean), diffuseColor.rgb, oylPainted);',
+    );
+    const worn = fragment.indexOf('float oylTrackShare = 0.0;');
+    expect(tinted).toBeGreaterThan(-1);
+    expect(hued).toBeGreaterThan(tinted);
+    expect(worn).toBeGreaterThan(hued);
+    // Paint is told from tarmac as the wear tells it: by the vertex colour's luminance.
+    expect(fragment).toContain(
+      'float oylPainted = smoothstep(0.35, 0.55, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)));',
+    );
+  });
+
+  it('adds the tarmac’s tone to the wear before the wear’s clamp, so the clamp still bounds the carriageway', () => {
+    const { fragment } = road();
+    const tone = fragment.indexOf('oylWorn += oylTarmacTone(');
+    const clamp = fragment.indexOf(
+      `clamp(oylWorn, -${String(MAXIMUM_WEAR_SHARE)}, ${String(MAXIMUM_WEAR_SHARE)})`,
+    );
+    expect(tone).toBeGreaterThan(-1);
+    expect(clamp).toBeGreaterThan(tone);
+    expect(glslFunction(fragment, 'oylTarmacTone')(1, 1)).toBeCloseTo(TARMAC_TONE_SHARE, 12);
+    // Switched off with the rest of the wear by the wear's own switch.
+    expect(fragment).toMatch(/oylToneNear\) \* roadWear;/);
+  });
+
+  it('builds each part out of the program when it is off, under a key of its own', () => {
+    const drawn = road();
+    const noHue = road(true, true, false, true);
+    const noTone = road(true, true, true, false);
+    const bare = road(true, true, false, false);
+    expect(noHue.fragment).not.toContain('oylTarmac(');
+    expect(noHue.fragment).not.toContain('oylRoadMean');
+    expect(noHue.fragment).toContain('oylTarmacTone(');
+    expect(noTone.fragment).not.toContain('oylTarmacTone');
+    expect(noTone.fragment).toContain('oylTarmac(');
+    expect(bare.fragment).not.toContain('oylTarmac');
+    expect(new Set([drawn.key, noHue.key, noTone.key, bare.key]).size).toBe(4);
+    // The road before #4639 is the program it was, under the key it had.
+    expect(bare.key).toBe('oyl-photographic-road-worn|oyl-texture-lod-bias|oyl-atmosphere');
+    // With no wear there is no tone to add: the same program whatever is asked.
+    expect(road(false, true, true, true).key).toBe(road(false, true, true, false).key);
+    expect(road(false, true, true, true).fragment).not.toContain('oylTarmacTone');
+    expect(road(false, true, true, true).fragment).toContain('oylTarmac(');
+  });
+});
+
+describe('the ground’s program — #4639', () => {
+  it('varies and wears the grass with the functions this file’s twins match', () => {
+    const { fragment } = ground(ALL_SURFACES);
+    expect(vec3Of(glslFunction(fragment, 'oylGrassTone')(0.5))).toEqual([1, 1, 1]);
+    expect(glslFunction(fragment, 'oylWornVerge')(WORN_VERGE_METRES[0], 1, 0)).toBeCloseTo(
+      WORN_VERGE_SHARE,
+      12,
+    );
+    expect(fragment).toContain(
+      'diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));',
+    );
+    expect(fragment).toContain('diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));');
+  });
+
+  it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
+    const { fragment } = ground(ALL_SURFACES);
+    const varied = fragment.indexOf('diffuseColor.rgb *= oylGrassTone(');
+    const worn = fragment.indexOf('diffuseColor.rgb = oylWornGround(');
+    const mixed = fragment.indexOf('diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;');
+    expect(varied).toBeGreaterThan(fragment.indexOf('#include <color_fragment>'));
+    expect(worn).toBeGreaterThan(varied);
+    expect(mixed).toBeGreaterThan(worn);
+  });
+
+  it('builds both out of the program when the variation is off, under the key the ground had', () => {
+    const drawn = ground(ALL_SURFACES);
+    const plain = ground(ALL_SURFACES, false);
+    expect(plain.fragment).not.toContain('oylGrassTone');
+    expect(plain.fragment).not.toContain('oylWornVerge');
+    expect(plain.fragment).not.toContain('oylWornGround');
+    expect(plain.key).not.toBe(drawn.key);
+    expect(plain.key).toMatch(/^oyl-photographic-ground-blended\|oyl-surface-detail-ground/);
+    // A ground built without its blend has no verge to wear and no varying to read.
+    const unblended = ground({ treeLine: { value: 123 } });
+    expect(unblended.fragment).not.toContain('oylGrassTone');
+    expect(unblended.key).toBe(ground({ treeLine: { value: 123 } }, false).key);
+  });
+});
+
+describe('the sun’s lamp — #4639', () => {
+  it('is lit at the share it is handed, and at exactly the solved intensity with none', () => {
+    const lamps = new WorldLamps();
+    const sun: SunStyle = { x: 0.3, y: 0.8, z: 0.52, ambient: SUN_AMBIENT_SHARE, direct: 0.7 };
+    lamps.apply(sun, 0);
+    const solved = lamps.lamps[1].intensity;
+    expect(solved).toBeGreaterThan(0);
+    lamps.apply(sun, 0, 0xffffff, CLEAR_DAY_LIGHT.sun);
+    expect(lamps.lamps[1].intensity).toBeCloseTo(solved * CLEAR_DAY_LIGHT.sun, 12);
+    // The ambient lamp is not the sun's: the realistic world's fill is its sky.
+    expect(lamps.lamps[0].intensity).toBe(0);
+    lamps.apply(sun, 0);
+    expect(lamps.lamps[1].intensity).toBe(solved);
+  });
+});

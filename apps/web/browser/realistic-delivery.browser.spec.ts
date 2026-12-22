@@ -86,6 +86,11 @@ import {
   realisticExposureShareIn,
   realisticSkyShareIn,
 } from '../src/game/realistic-light';
+import {
+  CLEAR_DAY_LIGHT,
+  GRADE_NEUTRAL_EXPOSURE,
+  realisticSharesIn,
+} from '../src/game/realistic-look';
 import { rideWeatherOf, type RideLook } from '../src/game/ride-sky';
 import {
   DUSK_WINDOW_GLOW,
@@ -151,14 +156,19 @@ async function looksOnThePage(page: Page): Promise<void> {
     if (raining) expect(look.triangles, `${name}: triangles`).toBeGreaterThan(clear.triangles);
     else expect(look.triangles, `${name}: triangles`).toBe(clear.triangles);
     expect(look.weather.rain, `${name}: falling rain`).toBe(raining);
-    expect(look.weather.readback?.fogDensity, `${name}: the haze`).toBe(
-      clear.weather.readback?.fogDensity,
-    );
     const weather = rideWeatherOf(name as RideLook);
+    // #4639: the route's own haze under every look, but thinner on a clear day.
+    const shares = realisticSharesIn(weather);
+    expect(
+      (look.weather.readback?.fogDensity ?? Number.NaN) / shares.fog,
+      `${name}: the haze`,
+    ).toBeCloseTo((clear.weather.readback?.fogDensity ?? Number.NaN) / CLEAR_DAY_LIGHT.fog, 9);
     expect(look.weather.exposure, `${name}: exposure`).toBeCloseTo(
-      REALISTIC_EXPOSURE * realisticExposureShareIn(weather),
+      REALISTIC_EXPOSURE * realisticExposureShareIn(weather) * shares.exposure,
       6,
     );
+    // #4639: every look is toned by the graded AgX.
+    expect(look.weather.readback?.lit?.graded, `${name}: the grade`).toBe(true);
     // Wet in rain, the dry photograph otherwise.
     expect(look.weather.readback?.realisticRoad, `${name}: the road`).toEqual(
       raining
@@ -180,11 +190,68 @@ async function looksOnThePage(page: Page): Promise<void> {
   expect(clear.calls).toBeGreaterThan(0);
   expect(clear.weather.readback?.realisticRoad?.roughness).toBeGreaterThan(WET_ROAD_ROUGHNESS);
   expect(silhouette).toBeGreaterThan(0);
-  expect(clear.weather.exposure).toBeCloseTo(REALISTIC_EXPOSURE, 6);
+  expect(clear.weather.exposure).toBeCloseTo(REALISTIC_EXPOSURE * CLEAR_DAY_LIGHT.exposure, 6);
   expect(looks.dusk.weather.exposure).toBeCloseTo(
-    REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE,
+    REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE * GRADE_NEUTRAL_EXPOSURE,
     6,
   );
+  await lookAgainstSolved(page, looks);
+}
+
+/**
+ * #4639: each look read off the scene against the same frame drawn WITHOUT
+ * the realistic world's look (`realisticLookOf`, the owner's `-clear-light`):
+ * on a clear day the sun's lamp, the sky's fill, the leaves' two uniforms, the
+ * haze and the exposure stand at `CLEAR_DAY_LIGHT`'s shares of the solved
+ * frame's; at dusk, in rain and under an overcast everything is the solved
+ * frame's but the exposure that undoes the grade's darkening. Read from the
+ * lamp, the scene and the renderer, not from the shares the view was handed.
+ */
+async function lookAgainstSolved(
+  page: Page,
+  looks: Awaited<ReturnType<NonNullable<Window['__oylRealisticLooks']>>>,
+): Promise<void> {
+  const solved = await page.evaluate(() => {
+    const draw = window.__oylRealisticLooks;
+    if (draw === undefined) throw new Error('the page published no looks');
+    return draw(true);
+  });
+  for (const [name, look] of Object.entries(looks)) {
+    const before = solved[name as RideLook];
+    const shares = realisticSharesIn(rideWeatherOf(name as RideLook));
+    const lit = look.weather.readback?.lit;
+    const was = before.weather.readback?.lit;
+    console.log(`#4639 look ${name}: ${JSON.stringify({ lit, was })}`);
+    if (lit === undefined || was === undefined) throw new Error(`${name}: no light was read`);
+    // The control: with the look off it is three's own AgX at the exposure it had.
+    expect(was.graded, `${name}: the solved frame's tone mapping`).toBe(false);
+    expect(before.weather.exposure, `${name}: the solved frame's exposure`).toBeCloseTo(
+      REALISTIC_EXPOSURE * realisticExposureShareIn(rideWeatherOf(name as RideLook)),
+      6,
+    );
+    expect(was.sun, `${name}: the solved sun`).toBeGreaterThan(0);
+    expect(lit.sun / was.sun, `${name}: the sun's lamp`).toBeCloseTo(shares.sun, 6);
+    expect(lit.sky / was.sky, `${name}: the sky's fill`).toBeCloseTo(shares.sky, 6);
+    expect(lit.leafSun / was.leafSun, `${name}: the leaves' sun`).toBeCloseTo(shares.leafSun, 6);
+    expect(lit.leafSky / was.leafSky, `${name}: the leaves' sky`).toBeCloseTo(shares.leafSky, 6);
+    expect(
+      (look.weather.readback?.fogDensity ?? Number.NaN) /
+        (before.weather.readback?.fogDensity ?? Number.NaN),
+      `${name}: the haze`,
+    ).toBeCloseTo(shares.fog, 6);
+    // The sky drawn behind the world is as bright as it was: only its fill is less.
+    expect(look.weather.readback?.skyShare, `${name}: the drawn sky`).toBeCloseTo(
+      before.weather.readback?.skyShare ?? Number.NaN,
+      6,
+    );
+  }
+  // Non-vacuity: a clear day's shares are not the solved ones, and the weather's are.
+  expect(realisticSharesIn(rideWeatherOf('clear'))).toBe(CLEAR_DAY_LIGHT);
+  expect(CLEAR_DAY_LIGHT.sun).not.toBe(1);
+  expect(realisticSharesIn(rideWeatherOf('dusk')).sun).toBe(1);
+  // And the page is back in its look for whatever reads it next.
+  const again = await page.evaluate(() => window.__oylRealisticLooks?.());
+  expect(again?.clear.weather.readback?.lit?.graded).toBe(true);
 }
 
 async function seenFromAfar(page: Page, testInfo: TestInfo, world: string): Promise<void> {
@@ -317,12 +384,15 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
     // #2366: the rain was drawn, in its one call, and the realistic world's exposure dimmed for dusk
     // — since PR #3409 the darker of the dusk's and the rain's.
     expect(level.page.weather?.rain).toBe(true);
+    // #4639: and at the one exposure that undoes the grade's darkening of a middle grey.
     expect(level.page.weather?.exposure).toBeCloseTo(
-      REALISTIC_EXPOSURE * realisticExposureShareIn({ rain: true, dusk: true }),
+      REALISTIC_EXPOSURE *
+        realisticExposureShareIn({ rain: true, dusk: true }) *
+        GRADE_NEUTRAL_EXPOSURE,
       6,
     );
     expect(level.page.weather?.exposure).toBeLessThan(
-      REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE,
+      REALISTIC_EXPOSURE * REALISTIC_DUSK_EXPOSURE_SHARE * GRADE_NEUTRAL_EXPOSURE,
     );
     // PR #2522: the plants, the hedges and the far impostors went down with the
     // ground — darker, and warm — and no streak stood by the camera.
