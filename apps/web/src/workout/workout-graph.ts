@@ -240,7 +240,9 @@ export const HELD_GRACE_SECONDS = 3;
  * written as (`session.ts` §`ERG_STEP_RAMP_SECONDS`), which is written on the
  * ramp's last tick. Until then the trainer truthfully holds a step of the
  * ramp: a write on its way, as in the second after any block change, and not
- * a clamp, a refusal or an ease. ⚠️ Only for the start of a block: a hold
+ * a clamp, a refusal or an ease. A ramp that takes longer — ticks far apart,
+ * a trainer slow to answer (#4552) — is waited out for as long as it lasts
+ * ({@link WorkoutGraphInput.ramping}). ⚠️ Only for the start of a block: a hold
  * stuck on a target ({@link holdMismatchHasLasted}) is still told after
  * {@link HELD_GRACE_SECONDS}, because a hold's own changes are not ramped.
  */
@@ -356,6 +358,12 @@ export interface WorkoutGraphInput {
    * the raise has landed, and true on a ramp too.
    */
   readonly raisedFromWatts?: number | undefined;
+  /**
+   * What the trainer holds is a step of a ramp up to the block's target, and
+   * the ramp is still climbing — #4552 (`session.ts`
+   * §`WorkoutSessionState.ramping`). Absent is read as no ramp.
+   */
+  readonly ramping?: boolean | undefined;
   /** No target is being sent for this block: it would be a large raise (#1305). */
   readonly refused?: boolean | undefined;
   /**
@@ -745,7 +753,8 @@ function holdMismatchHasLasted(input: WorkoutGraphInput, holdingWatts: number): 
  *    ⚠️ And not in the first {@link BLOCK_START_GRACE_SECONDS} seconds of a
  *    block, when the trainer still holds the block before because the new
  *    write has not been acknowledged yet, or a step of the ramp a large rise
- *    is written as (#4425).
+ *    is written as (#4425), nor while such a ramp is still climbing
+ *    ({@link WorkoutGraphInput.ramping}, #4552).
  *
  * ## ⚠️ A heart-rate hold's own target is not "held instead"
  *
@@ -799,13 +808,16 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
   if (held === undefined) {
     return undefined;
   }
+  // The write for this block may still be on its way, or on its ramp.
+  // @see BLOCK_START_GRACE_SECONDS
+  const onItsWay = at - segment.startsAt < BLOCK_START_GRACE_SECONDS || input.ramping === true;
   if (holdRunning(input)) {
     if (input.rescue !== undefined) {
       return { heldWatts: held, plannedWatts: undefined, by: 'hold', why: 'eased' };
     }
     const asked = input.hold.target;
     if (
-      at - segment.startsAt < BLOCK_START_GRACE_SECONDS ||
+      onItsWay ||
       !Number.isFinite(asked) ||
       Math.abs(held - asked) <= HELD_TOLERANCE_WATTS ||
       !holdMismatchHasLasted(input, held)
@@ -822,9 +834,7 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
       why: 'different',
     };
   }
-  if (at - segment.startsAt < BLOCK_START_GRACE_SECONDS) {
-    // The write for this block may still be on its way, or on its ramp.
-    // @see BLOCK_START_GRACE_SECONDS
+  if (onItsWay) {
     return undefined;
   }
   const low = Math.min(segment.from, segment.to) * thresholdWatts;
@@ -1723,6 +1733,7 @@ export function workoutGraphMemoKey(input: WorkoutGraphInput): string {
     // newest sample's are read (`readingsNow`).
     input.live === undefined ? 'no live' : [input.live.power, input.live.heartRate],
     input.raisedFromWatts,
+    input.ramping,
     input.refused,
     // #3832: the time left in the block is the cool-down's once a test's
     // effort has ended (`leftInBlock`, through `now-next.ts`).

@@ -523,6 +523,12 @@ export interface RideWorkoutSnapshot {
    * The session's `raisedFrom`, unchanged.
    */
   readonly raisedFromWatts?: number | undefined;
+  /**
+   * Whether {@link holdingWatts} is a step of a ramp up to the block's target
+   * (#4552), so the graph does not call it a different target. The session's
+   * `ramping`, unchanged. Optional, for a fixture with no ramp in it.
+   */
+  readonly ramping?: boolean | undefined;
   /** The block being ridden, in the words `library.ts` writes. */
   readonly nowRiding: string | undefined;
   /**
@@ -4903,6 +4909,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       timeline: shown,
       holdingWatts: state.holding,
       raisedFromWatts: state.raisedFrom,
+      ramping: state.ramping,
       // #1307: the graph's one source for what the trainer holds, and the
       // readings it writes, all live — see each field.
       hasControl: control()?.hasControl() === true,

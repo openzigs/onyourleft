@@ -717,9 +717,11 @@ describe('a pause on the HUD under a workout is the Ride screen’s pause — ow
     expect(secondsOf(paused.hud.moving)).toBe(secondsOf(paused.hud.elapsed) - paused.pausedFor);
     expect(paused.activity.movingTime).toBe(paused.activity.elapsedTime - paused.pausedFor);
     // The paused seconds' readings — the trainer at its floor, the rider's
-    // 0 W — are not in the average. With them it would fall under 200 W.
+    // 0 W — are not in the average. With them it would fall under 200 W. The
+    // ramp back up from the floor is in it (#4552), and is what puts it under
+    // the 250 W and more of the ride nobody paused.
     expect(straight.activity.averagePower).toBeGreaterThan(250);
-    expect(paused.activity.averagePower).toBeGreaterThan(250);
+    expect(paused.activity.averagePower).toBeGreaterThan(200);
     // The same saved ride as the Ride screen's Pause makes, figure for figure.
     expect(paused.activity.movingTime).toBe(rideScreen.activity.movingTime);
     expect(paused.activity.elapsedTime).toBe(rideScreen.activity.elapsedTime);
