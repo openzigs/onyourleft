@@ -18,7 +18,18 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { EDGE_SMOOTHINGS, QUALITY_LADDER, REALISTIC_LADDER } from './quality';
+import {
+  EDGE_SMOOTHINGS,
+  QUALITY_LADDER,
+  REALISTIC_FLOOR,
+  REALISTIC_LADDER,
+  RENDER_SCALE_STORAGE_KEY,
+  SMOOTHED_RENDER_SCALE,
+  capRenderScale,
+  smoothedRung,
+  startingEdgeSmoothing,
+  type QualitySettings,
+} from './quality';
 import { EdgeSmoother, MSAA_SAMPLES, smoothingTarget } from './three-renderer';
 
 type Render = EdgeSmoother['render'];
@@ -225,7 +236,7 @@ describe('EdgeSmoother.render — #4638', () => {
 });
 
 describe('the rungs and the view — #4638', () => {
-  it('asks for no smoothing on any rung the product ships', () => {
+  it('asks for no smoothing on any rung of either ladder: it is the device’s to start with', () => {
     expect(EDGE_SMOOTHINGS).toEqual(['none', 'fxaa', 'msaa']);
     const rungs = [...REALISTIC_LADDER, ...QUALITY_LADDER];
     expect(rungs.length).toBeGreaterThanOrEqual(10);
@@ -238,5 +249,66 @@ describe('the rungs and the view — #4638', () => {
       'this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);',
     );
     expect(view).toContain('this.#edges.dispose();');
+  });
+});
+
+const nothing = { getItem: () => null };
+const storing = (value: string) => ({
+  getItem: (key: string) => (key === RENDER_SCALE_STORAGE_KEY ? value : null),
+});
+
+describe('the smoothing a ride starts with — #4638', () => {
+  it('is fxaa in the Android app from two pixels a CSS pixel, and none everywhere else', () => {
+    expect(startingEdgeSmoothing(nothing, { shell: 'android', devicePixelRatio: 2 })).toBe('fxaa');
+    expect(startingEdgeSmoothing(nothing, { shell: 'android', devicePixelRatio: 2.625 })).toBe(
+      'fxaa',
+    );
+    expect(startingEdgeSmoothing(undefined, { shell: 'android', devicePixelRatio: 3 })).toBe(
+      'fxaa',
+    );
+    // A screen of fewer pixels, where 0.83 of them is a softer picture.
+    expect(startingEdgeSmoothing(nothing, { shell: 'android', devicePixelRatio: 1.5 })).toBe(
+      'none',
+    );
+    // The iOS app starts at 0.67, and nobody timed the pass there; nor in a browser.
+    expect(startingEdgeSmoothing(nothing, { shell: 'ios', devicePixelRatio: 2 })).toBe('none');
+    expect(startingEdgeSmoothing(nothing, { shell: undefined, devicePixelRatio: 2 })).toBe('none');
+  });
+
+  it('is none on a device that stored a render-scale ceiling, which is how the ladder’s own frame is drawn again', () => {
+    const tablet = { shell: 'android', devicePixelRatio: 2 } as const;
+    expect(startingEdgeSmoothing(storing('1'), tablet)).toBe('none');
+    expect(startingEdgeSmoothing(storing('0.67'), tablet)).toBe('none');
+    // A stray value is no ceiling, and takes nothing away.
+    for (const stray of ['', 'abc', '0', '-1', '1.5']) {
+      expect(startingEdgeSmoothing(storing(stray), tablet), stray).toBe('fxaa');
+    }
+  });
+
+  it('draws a realistic rung at full resolution at 0.83 with the smoothing, and nothing else of it moves', () => {
+    expect(SMOOTHED_RENDER_SCALE).toBe(0.83);
+    const full = REALISTIC_LADDER.filter((rung) => rung.renderScale === 1);
+    expect(full).toHaveLength(4);
+    for (const rung of full) {
+      const smoothed = smoothedRung(rung, 'fxaa');
+      expect(smoothed.edgeSmoothing, rung.label).toBe('fxaa');
+      expect(smoothed.renderScale, rung.label).toBe(0.83);
+      expect({ ...smoothed, edgeSmoothing: 'none', renderScale: 1 }, rung.label).toEqual(rung);
+    }
+  });
+
+  it('is switched off by the ladder: the realistic floor, and every stylised rung, are the rungs themselves', () => {
+    expect(REALISTIC_FLOOR.renderScale).toBeLessThan(1);
+    expect(smoothedRung(REALISTIC_FLOOR, 'fxaa')).toBe(REALISTIC_FLOOR);
+    for (const rung of QUALITY_LADDER) expect(smoothedRung(rung, 'fxaa'), rung.label).toBe(rung);
+    // And with nothing to start with, every rung is itself.
+    for (const rung of REALISTIC_LADDER) expect(smoothedRung(rung, 'none'), rung.label).toBe(rung);
+  });
+
+  it('sits under a render-scale ceiling: a lower one still binds, and a higher one adds no pixels', () => {
+    const top = REALISTIC_LADDER[0] as QualitySettings;
+    const smoothed = smoothedRung(top, 'fxaa');
+    expect(capRenderScale(smoothed, 0.67)).toEqual({ ...smoothed, renderScale: 0.67 });
+    expect(capRenderScale(smoothed, 1)).toBe(smoothed);
   });
 });
