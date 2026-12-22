@@ -744,9 +744,20 @@ export function WorkoutsView({
       <p>Reading this workout…</p>
     ) : shown.kind === 'found' ? (
       <div className="oyl-selected">
-        <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
-          {shown.entry.row.name}
-        </h2>
+        {/*
+          #3667: the pane's one primary, beside the name, so that it is on the
+          first screen on a phone and does not push the profile down on a
+          tablet (#3666). It starts nothing. 48 px tall, the owner's ruling for
+          a control that starts the way to a ride.
+        */}
+        <div className="oyl-workout-lead">
+          <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
+            {shown.entry.row.name}
+          </h2>
+          <ButtonLink href={hrefForRidingSaved(shown.entry.record.id)} size="ride">
+            Ride it<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+          </ButtonLink>
+        </div>
         {/*
           #3666: heading, facts, the profile with its scale, its zone key,
           the blocks table, then the two occasional actions on one row. Those
@@ -783,16 +794,6 @@ export function WorkoutsView({
             </dd>
           </div>
         </dl>
-        {/*
-          #3667: the pane's one primary, and before the profile and the table so
-          that it is on the first screen on a phone. It starts nothing. 48 px
-          tall, the owner's ruling for a control that starts the way to a ride.
-        */}
-        <p>
-          <ButtonLink href={hrefForRidingSaved(shown.entry.record.id)} size="ride">
-            Ride it<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
-          </ButtonLink>
-        </p>
         <WorkoutBlockChart blocks={shown.entry.record.workout.blocks} />
         <BlocksTable entry={shown.entry} />
 
