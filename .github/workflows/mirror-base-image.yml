@@ -48,8 +48,9 @@
 #   and DOCKERHUB_USERNAME of the GitHub environment `dhi-mirror`, which only
 #   the `main` branch can deploy to: so a branch's edited copy of this job
 #   cannot read them even through a push trigger, and no other job may name
-#   the environment (WF002). No agent sees the token. The job runs only on `main` (a push or by hand), NEVER on a pull
-#   request, so no pull request's code runs beside the token: the workflow has
+#   the environment (WF002). No agent sees the token. The job runs only on
+#   `main` (a push, the weekly schedule or by hand), NEVER on a pull request,
+#   so no pull request's code runs beside the token: the workflow has
 #   no pull_request trigger, and this job's `if:` refuses one as a second
 #   lock. No other workflow may name either, and WF002 in
 #   scripts/check-repo-rules.sh fails the build if one does, or if this
@@ -58,7 +59,11 @@
 # By hand, with `dhi_images` (`node:26.14.0-debian13-dev node:26.14.0-debian13`),
 # it resolves each tag, verifies, copies and prints the pinned
 # ghcr.io/openzigs/dhi/... reference to write into the Dockerfile (#3778).
-# On a push to main it mirrors every such reference the files already name.
+# On a push to main it mirrors every such reference the files already name,
+# and so does the weekly run (#4272, owner ruling 2026-12-22). That one is
+# for what changes with no push here: a GHCR referrer list that has lost an
+# attestation -- a VEX document, say -- still verifies, and only this workflow
+# compares it with dhi.io's and writes it again (scripts/mirror-dhi-image.sh).
 # A package GHCR creates is private until the owner makes it public once.
 # With no token set, the job logs in to nothing and fails only if there is
 # something to mirror.
@@ -75,6 +80,11 @@ on:
       - scripts/dhi/dhi-2.pub
       - apps/instance/deploy/vps/**
       - .github/workflows/mirror-base-image.yml
+  schedule:
+    # Mondays, 05:11 UTC: off the hour, clear of the nightly job's 03:17 and
+    # the roadmap's 04:41, and an hour before the daily CVE scan's 06:17,
+    # which reads the VEX documents this run restores.
+    - cron: '11 5 * * 1'
   workflow_dispatch:
     inputs:
       dhi_images:
