@@ -425,8 +425,8 @@ export interface WorkoutSessionState {
    * like the way up at a block's start). So a graph can wait for as long as
    * the ramp takes, which ticks far apart or a slow trainer make longer than
    * {@link ERG_STEP_RAMP_SECONDS}. `false` as soon as a step is refused or not
-   * answered, and after an ease, a free stretch or a lost link: then what the
-   * trainer holds is not on its way anywhere.
+   * answered, and after an ease, a free stretch, a lost link or the workout's
+   * end: then what the trainer holds is not on its way anywhere.
    */
   readonly ramping: boolean;
   /**
@@ -677,8 +677,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
   let raiseRefused = false;
   /**
    * The rider has resumed and no target has been answered since — #4580. Ended
-   * by any answer, a refusal included, and by an ease or a free stretch, after
-   * which the floor is where the trainer is meant to be.
+   * by any answer, a refusal included, by an ease or a free stretch, after
+   * which the floor is where the trainer is meant to be, and by a lost link or
+   * the workout's end, after which no target is on its way.
    * @see WorkoutSessionState.ramping
    */
   let resuming = false;
@@ -962,8 +963,12 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     // #3619: a flat road still waiting would land after the Stop.
     leaveFlat();
     raiseRefused = false;
-    // The workout is over: no block is asking for anything (#1305's review).
+    // The workout is over: no block is asking for anything (#1305's review),
+    // and nothing is on its way to a target (#4580). Nothing is offered after
+    // this, so what was offered last is only the snapshot's to read.
     raisedFrom = undefined;
+    resuming = false;
+    lastOffered = undefined;
     const held = mayBeHolding();
     const stepDownTo =
       writer.busy() || (held !== undefined && held > powerFloor) ? powerFloor : undefined;
@@ -1409,8 +1414,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
     resume(now: Seconds): void {
       // Only a paused workout is on its way back: a resume the player ignores
-      // is followed by no write, so nothing would end it.
-      resuming = player.state().status === 'paused';
+      // is followed by no write, so nothing would end it. Set and never
+      // cleared here, so a second press before the first tick keeps it.
+      if (player.state().status === 'paused') {
+        resuming = true;
+      }
       player.resume(now);
       changed();
     },
@@ -1426,6 +1434,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       raiseRefused = false;
       // What the machine holds is no longer known to be this block's raise.
       raisedFrom = undefined;
+      // #4580: nor is it on its way back up; no target can reach it.
+      resuming = false;
       // #3619: nor known to be a flat road. The rider's switch stays as it is.
       leaveFlat();
       flatRefused = false;

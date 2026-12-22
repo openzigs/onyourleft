@@ -931,6 +931,92 @@ describe('a Resume is on its way back to the target from the press — #4580', (
     expect(session.state().ramping).toBe(false);
   });
 
+  it('still says so when Resume is pressed twice before the first tick', async () => {
+    const { trainer, session } = await pausedInTheBlock();
+    session.resume(seconds(20));
+    session.resume(seconds(20));
+    expect(session.state().holding).toBe(FLOOR_WATTS);
+    expect(session.state().ramping).toBe(true);
+    await ride(session, 20, 20 + ERG_STEP_RAMP_SECONDS - 1);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('stops saying so when the link is lost before the first tick', async () => {
+    const { session } = await pausedInTheBlock();
+    session.resume(seconds(20));
+    expect(session.state().ramping).toBe(true);
+    session.linkLost(seconds(20));
+    expect(session.state().player.status).toBe('paused');
+    expect(session.state().ramping).toBe(false);
+  });
+
+  it('stops saying so when the workout is stopped, before the first tick or on the way up', async () => {
+    const pressed = await pausedInTheBlock();
+    pressed.session.resume(seconds(20));
+    expect(pressed.session.state().ramping).toBe(true);
+    pressed.session.stop();
+    expect(pressed.session.state().player.status).toBe('finished');
+    expect(pressed.session.state().ramping).toBe(false);
+
+    const climbing = await pausedInTheBlock();
+    climbing.session.resume(seconds(20));
+    await ride(climbing.session, 20, 21);
+    expect(climbing.session.state().ramping).toBe(true);
+    climbing.session.stop();
+    expect(climbing.session.state().ramping).toBe(false);
+    await flush();
+    expect(climbing.session.state().ramping).toBe(false);
+  });
+
+  it('still says so when a write from before the pause is answered after the Resume', async () => {
+    // A machine that answers each target only when told to, so the block's
+    // first write is still on the wire through the pause and the Resume.
+    const wire: { readonly target: number; readonly land: () => void }[] = [];
+    const session = createWorkoutSession({
+      timeline: expandWorkout(workout([steady(60, 1.0)])),
+      thresholdPower: THRESHOLD,
+      powerFloor: watts(FLOOR_WATTS),
+      control: {
+        ...NO_FLAT_ROAD,
+        setTargetPower: (target) =>
+          new Promise<Watts>((resolve) => {
+            wire.push({
+              target,
+              land: () => {
+                resolve(target);
+              },
+            });
+          }),
+        stop: () => Promise.reject(new Error('nothing here stops the machine')),
+        targetPower: () => ({ kind: 'none' }),
+        letGo: () => Promise.reject(new Error('nothing here lets the machine go')),
+      },
+    });
+    session.start(seconds(0));
+    session.tick(seconds(0));
+    session.pause(seconds(1));
+    session.resume(seconds(2));
+    session.tick(seconds(2));
+    await flush();
+    expect(wire).toHaveLength(1);
+    expect(session.state().ramping).toBe(true);
+
+    // The old write lands, and the Resume's own target goes out after it.
+    wire[0]?.land();
+    await flush();
+    expect(wire).toHaveLength(2);
+    expect(session.state().writing).toBe(true);
+    expect(session.state().ramping).toBe(true);
+
+    // Its own answer is the one that ends it.
+    wire[1]?.land();
+    await flush();
+    expect(wire.map(({ target }) => target)).toStrictEqual([250, 250]);
+    expect(session.state().writing).toBe(false);
+    expect(session.state().ramping).toBe(false);
+  });
+
   it('stops saying so in a stretch ridden free at the floor', async () => {
     // 160 % for 15 s is short and hard, so it is ridden free — at the floor on
     // this machine, which cannot ride a flat road.
