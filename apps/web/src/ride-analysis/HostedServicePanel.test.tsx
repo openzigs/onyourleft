@@ -27,6 +27,7 @@ import {
 } from '../testing/mount';
 import {
   HOSTED_AGREED,
+  HOSTED_KEY_CHANGED,
   HOSTED_AGREED_TEXT,
   HOSTED_CHANGE_UNKNOWN,
   HOSTED_KEY_OPERATOR_CAN_READ,
@@ -74,7 +75,8 @@ async function open(
   connected = true,
   state?: InstanceState,
 ): Promise<void> {
-  globalThis.location.hash = '#/settings/instance';
+  // #3650: once connected, the section that holds the panel; before, the one flow.
+  globalThis.location.hash = '#/settings/instance/selected/hosted-model';
   mounted = await mount(
     <AppShell
       capabilities={NO_BLUETOOTH}
@@ -339,6 +341,81 @@ describe('agreeing', () => {
     expect(text()).toContain(HOSTED_WITHDRAWN);
   });
 
+  it.each([
+    ['their own key', SCRIPTED_HOSTED_KEY, 'own'],
+    ['the instance’s own key', { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, 'shared'],
+  ] as const)('gives the consent to %s, as the page shows it (#4250)', async (_case, key, kind) => {
+    const scripted = scriptedHostedSettings({ key, consent: null });
+    await open(scripted);
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe(kind);
+    expect(agreeBox()?.checked).toBe(true);
+    expect(text()).toContain(HOSTED_AGREED);
+  });
+
+  it('says the agreement was not recorded when the shared key moved origin on another device, though its kind is unchanged (#4250)', async () => {
+    const shared = { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' } as const;
+    const scripted = scriptedHostedSettings({ key: shared, consent: null });
+    await open(scripted);
+    scripted.held = {
+      key: { ...shared, origin: 'https://other.example', host: 'other.example' },
+      consent: null,
+    };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('shared');
+    expect(scripted.held.consent).toBeNull();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
+  it('says the agreement was not recorded, and shows the key the instance holds, when it changed on another device (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Removed on another device: the instance now offers its own key.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+    // The page now shows the instance's own key's words.
+    expect(text()).toContain('Your instance offers you its own key for');
+  });
+
+  it('does not say it was recorded when the answer stands for another kind of key at the same service (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    // Changed on another device to the instance's own key at the same service,
+    // and the agreement answered as standing, as an instance older than #4250
+    // would record it: only the kind differs from what the page showed.
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    scripted.recordsAnyKey = true;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(scripted.lastAgreedKey).toBe('own');
+    expect(scripted.held.consent).toEqual({ origin: SCRIPTED_HOSTED_KEY.origin });
+    expect(text()).toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
+  it('shows the failure, not the key-changed sentence, when the withdrawal after a changed key fails (#4250)', async () => {
+    const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
+    await open(scripted);
+    scripted.held = { key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' }, consent: null };
+    // What the port answers when its withdrawal of an older instance's record fails.
+    scripted.failNext = HOSTED_CHANGE_UNKNOWN;
+    await activateWithKeyboard(agreeBox()!);
+    await settle();
+    expect(agreeBox()?.checked).toBe(false);
+    expect(text()).toContain(HOSTED_CHANGE_UNKNOWN);
+    expect(text()).not.toContain(HOSTED_KEY_CHANGED);
+    expect(text()).not.toContain(HOSTED_AGREED);
+  });
+
   it('leaves the switch off, and says why, when the instance did not record it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);
@@ -383,6 +460,130 @@ describe('agreeing', () => {
     await settle();
     expect(scripted.presses.at(-1)).toBe('withdraw');
     expect(text()).not.toContain(said);
+  });
+});
+
+describe('what is left of the allowance on the instance’s own key (#4319)', () => {
+  const SHARED = { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' } as const;
+  const ALLOWANCE = {
+    freeWriteUps: { limit: 3, used: 1 },
+    writeUps: { limit: 20, used: 5 },
+    rePlans: { limit: 10, used: 10 },
+    rideMinutes: { limit: 120, used: 130 },
+    ceilingReached: false,
+  };
+  const heading = (): string | undefined =>
+    queryAll<HTMLElement>(panel()!, 'h3').find(
+      (each) => each.textContent === 'What you have left on your instance’s key',
+    )?.textContent ?? undefined;
+  const lines = (): string[] =>
+    queryAll<HTMLElement>(panel()!, 'li').map((each) => each.textContent ?? '');
+
+  // Literal on purpose: the wording is the owner's to approve, and this is what a rider reads.
+  it('shows each counter the instance gives, as what is left of it, and never below none', async () => {
+    await open(scriptedHostedSettings({ key: SHARED, consent: null, allowance: ALLOWANCE }));
+    expect(heading()).toBeDefined();
+    expect(lines()).toStrictEqual([
+      'Free write-ups, given once: 2 of 3 left.',
+      'Write-ups this month: 15 of 20 left.',
+      'Re-plans this month: 0 of 10 left.',
+      'Minutes of the AI pacer and AI bots this month: 0 of 120 left.',
+    ]);
+    expect(text()).not.toContain('spending limit');
+  });
+
+  it('leaves out a counter the instance does not give: no monthly write-ups, a limit of none', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: { ...ALLOWANCE, writeUps: null, rideMinutes: { limit: 0, used: 0 } },
+      }),
+    );
+    expect(lines()).toStrictEqual([
+      'Free write-ups, given once: 2 of 3 left.',
+      'Re-plans this month: 0 of 10 left.',
+    ]);
+  });
+
+  it('says the month’s spending limit is reached, beside what is left', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: { ...ALLOWANCE, ceilingReached: true },
+      }),
+    );
+    expect(lines()).toHaveLength(4);
+    expect(text()).toContain(
+      'This instance’s hosted model has reached its spending limit for this month. It is offered again next month, and a key of your own still works.',
+    );
+  });
+
+  it('says the limit is reached even where no counter is given', async () => {
+    const none = { limit: 0, used: 0 };
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: {
+          freeWriteUps: none,
+          writeUps: null,
+          rePlans: none,
+          rideMinutes: none,
+          ceilingReached: true,
+        },
+      }),
+    );
+    expect(heading()).toBeDefined();
+    expect(lines()).toStrictEqual([]);
+    expect(text()).toContain('reached its spending limit for this month');
+  });
+
+  it('shows nothing where the instance gives no counter and its limit has room', async () => {
+    const none = { limit: 0, used: 0 };
+    await open(
+      scriptedHostedSettings({
+        key: SHARED,
+        consent: null,
+        allowance: {
+          freeWriteUps: none,
+          writeUps: null,
+          rePlans: none,
+          rideMinutes: none,
+          ceilingReached: false,
+        },
+      }),
+    );
+    expect(heading()).toBeUndefined();
+  });
+
+  it.each([
+    ['no key', { key: null, consent: null }],
+    [
+      'a key of the rider’s own, agreed to',
+      { key: SCRIPTED_HOSTED_KEY, consent: { origin: ENDPOINT } },
+    ],
+    ['the instance’s own key', { key: SHARED, consent: null }],
+  ] as const)(
+    'shows nothing on a self-hosted instance that meters nothing: %s',
+    async (_name, held) => {
+      await open(scriptedHostedSettings(held));
+      expect(text()).toContain(HOSTED_PANEL_LEAD);
+      expect(heading()).toBeUndefined();
+      expect(lines()).toStrictEqual([]);
+      expect(text()).not.toContain('spending limit');
+    },
+  );
+
+  it('redraws from the instance’s answer: a key of the rider’s own is never counted', async () => {
+    const scripted = scriptedHostedSettings({ key: SHARED, consent: null, allowance: ALLOWANCE });
+    await open(scripted);
+    expect(lines()).toHaveLength(4);
+    await storeKey();
+    expect(scripted.presses).toStrictEqual(['read', 'store']);
+    expect(heading()).toBeUndefined();
+    expect(lines()).toStrictEqual([]);
   });
 });
 

@@ -18,6 +18,10 @@ import {
   RollingRoute,
   SIMULATION_GRADE_DEADBAND_PERCENT,
   gradeAt,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   gradePercent,
   seconds,
   type RollingEdge,
@@ -144,10 +148,20 @@ describe('the grade on a rolling route past its first view — #2982, ADR 0087 D
     expect(ride.road.view.origin).toBeGreaterThan(3_000);
     expect(new Set(ride.roads.map((each) => each.view)).size).toBeGreaterThan(3);
     expect(ride.written.length).toBeGreaterThan(20);
-    for (const write of ride.written) {
+    // Since 2026-12-15 walked from the last write, a whole step a write, and
+    // the first from flat (the domain's `limitGradeChange`).
+    for (const [index, write] of ride.written.entries()) {
       const read = ride.roads.find((each) => each.at === write.at);
       if (read === undefined) throw new Error('a write at no frame');
-      expect(write.grade).toBeCloseTo(roadGrade(read.view, read.origin, read.distance), 6);
+      const from = ride.written[index - 1]?.grade ?? GRADE_BEFORE_ANY_WRITE_PERCENT;
+      expect(write.grade).toBeCloseTo(
+        limitGradeChange(
+          from,
+          roadGrade(read.view, read.origin, read.distance),
+          SIMULATION_SETPOINT_INTERVAL_SECONDS,
+        ),
+        6,
+      );
     }
     // And never two writes inside the driver's one second, a new view or not.
     for (let index = 1; index < ride.written.length; index += 1) {
@@ -284,10 +298,14 @@ describe('the start of a ride, walked — #2899, ADR 0087 D-6.4', () => {
     expect(new Set(ride.written.map((write) => write.grade))).toStrictEqual(new Set([0]));
   });
 
-  it('is the driver’s write, the road’s grade at once, with no grade to walk from', async () => {
+  it('is the driver’s write, walked from flat at the driver’s rate, with no grade to walk from', async () => {
+    // Until 2026-12-15 this was the road's grade at once.
     const ride = rideOn(climb(12, 3_000));
-    await ride.rideTo(50);
-    expect(ride.written[0]?.grade).toBeGreaterThan(5);
+    await ride.rideTo(100);
+    expect(ride.written[0]?.grade).toBe(MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND);
+    // The driver's 2 % a second, not the correction walk's 1 %.
+    expect(ride.written[1]?.grade).toBe(2 * MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND);
+    expect(ride.written.at(-1)?.grade).toBeGreaterThan(5);
   });
 
   it('walks again from that grade when the first write was refused and none was confirmed', async () => {

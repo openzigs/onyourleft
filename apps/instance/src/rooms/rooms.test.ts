@@ -155,6 +155,100 @@ describe('a room’s drafting — #787, the owner’s ruling of 2026-09-30', () 
   });
 });
 
+describe('a race’s draft strength — #4591, the owner’s ruling of 2026-12-20', () => {
+  it('is full unless its maker set it, tells a joiner before the start, and opens the room so', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const bea = await rider(w);
+    const full = await madeRoom(w, anna.token);
+    const half = await madeRoom(w, anna.token, { draftStrengthPercent: 50 });
+    const none = await madeRoom(w, anna.token, { draftStrengthPercent: 0 });
+    for (const [room, percent] of [
+      [full, 100],
+      [half, 50],
+      [none, 0],
+    ] as const) {
+      const joined = await w.call('POST', '/v1/rooms/join', {
+        token: bea.token,
+        body: { code: room.code },
+      });
+      expect(joined.status).toBe(200);
+      expect((joined.body as { draftStrengthPercent: unknown }).draftStrengthPercent).toBe(percent);
+      // Read back as the room is opened: the store, on a fresh connection,
+      // into the plan and the core's settings.
+      await w.freshRead(async (store) => {
+        const plan = planFor(
+          (await store.getRoom(room.roomId))!,
+          await store.getRoomCourse(room.roomId),
+          'any-seated-rider',
+        );
+        expect(plan?.draftStrengthPercent).toBe(percent);
+        expect(plan === undefined ? undefined : settingsFromPlan(plan).draftStrengthPercent).toBe(
+          percent,
+        );
+      });
+    }
+  });
+
+  it('refuses a strength that is not a whole number from 0 to 100, naming the field, and makes nothing', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    for (const bad of [-1, 101, 50.5, '50', true, null, [50]]) {
+      const answer = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ draftStrengthPercent: bad }),
+      });
+      expect(answer.status, String(bad)).toBe(400);
+      expect(
+        (answer.body as { error: { fields: { field: string }[] } }).error.fields[0]?.field,
+        String(bad),
+      ).toBe('draftStrengthPercent');
+    }
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('refuses one for a group ride, whose riders each set their own, and makes it at full without', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ kind: 'group', draftStrengthPercent: 50 }),
+    });
+    expect(answer.status).toBe(400);
+    expect((answer.body as { error: { fields: { field: string }[] } }).error.fields[0]?.field).toBe(
+      'draftStrengthPercent',
+    );
+    const ride = await madeRoom(w, anna.token, { kind: 'group' });
+    await w.freshRead(async (store) => {
+      expect((await store.getRoomCourse(ride.roomId))?.draftStrengthPercent).toBe(100);
+    });
+  });
+
+  it('shows the strength the race was ridden at in its result, to every rider', async () => {
+    const w = await open();
+    const [anna, bea] = [await rider(w), await rider(w)];
+    const half = await madeRoom(w, anna.token, { draftStrengthPercent: 50 });
+    const undrafted = await madeRoom(w, anna.token, { drafting: false });
+    for (const [room, drafting, percent] of [
+      [half, true, 50],
+      [undrafted, false, 100],
+    ] as const) {
+      await w.call('POST', '/v1/rooms/join', { token: bea.token, body: { code: room.code } });
+      await ridden(w, room.roomId, [
+        { athleteId: anna.athleteId, watts: 250 },
+        { athleteId: bea.athleteId, watts: 200 },
+      ]);
+      for (const viewer of [anna, bea]) {
+        const got = await w.call('GET', `/v1/rooms/${room.roomId}/results`, {
+          token: viewer.token,
+        });
+        expect(got.status).toBe(200);
+        expect(got.body).toMatchObject({ drafting, draftStrengthPercent: percent });
+      }
+    }
+  });
+});
+
 describe('what one athlete may hold open — #784', () => {
   it('refuses a sixth room that is not over, and makes one again once one is over', async () => {
     const w = await open();

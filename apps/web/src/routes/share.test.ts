@@ -35,6 +35,10 @@ import {
   ROUTE_SHARE_FAULT_TEXT,
   routeShare,
 } from './share';
+import { keysEitherSide, testTrimKey } from '../detail/trim-key-testing';
+
+/** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
+const KEY = await testTrimKey();
 
 const ATHLETE = athleteId('athlete-a');
 const METRES_PER_DEGREE_LATITUDE = 111_194.93;
@@ -84,9 +88,9 @@ function northRoute(
 }
 
 describe('a route that never goes near a zone', () => {
-  it('is shared whole and is usable', () => {
+  it('is shared whole and is usable', async () => {
     // Starts 2 km north of home and runs further north.
-    const share = routeShare(northRoute(1000, 2000), [zone()]);
+    const share = await routeShare(northRoute(1000, 2000), [zone()], KEY);
     expect(share.usable).toBe(true);
     expect(share.faults).toEqual([]);
     expect(share.track.trimmedPoints).toBe(0);
@@ -97,9 +101,9 @@ describe('a route that never goes near a zone', () => {
     expect(share.track.zonesApplied).toBe(1);
   });
 
-  it('is trimmed in the payload when it does, with nothing withheld left in it', () => {
+  it('is trimmed in the payload when it does, with nothing withheld left in it', async () => {
     // Starts inside the 500 m zone and runs out of it.
-    const share = routeShare(northRoute(3000, 0), [zone()]);
+    const share = await routeShare(northRoute(3000, 0), [zone()], KEY);
     expect(share.track.trimmedPoints).toBeGreaterThan(0);
     // Walk the WHOLE returned structure: no emitted point may lie inside the
     // zone, in any field, however the segments happen to be split.
@@ -113,18 +117,18 @@ describe('a route that never goes near a zone', () => {
 });
 
 describe('the asymmetry #73 names — a route is not a ride', () => {
-  it('refuses a route whose START is inside a zone, and says which end', () => {
+  it('refuses a route whose START is inside a zone, and says which end', async () => {
     // A ride whose first kilometre is withheld is still a shareable ride. A
     // route whose first sample is withheld is not the route any more: "there is
     // no 'hide the first 200 m' that leaves a usable route".
-    const share = routeShare(northRoute(3000, 0), [zone()]);
+    const share = await routeShare(northRoute(3000, 0), [zone()], KEY);
     expect(share.usable).toBe(false);
     expect(share.faults).toContain('start-withheld');
     expect(share.faults).not.toContain('end-withheld');
     expect(ROUTE_SHARE_FAULT_TEXT['start-withheld']).toContain('would not be this route');
   });
 
-  it('refuses a route whose END is inside a zone', () => {
+  it('refuses a route whose END is inside a zone', async () => {
     // Runs from 3 km north back down to home: the zone is at the finish.
     const points: RoutePoint[] = [];
     for (let along = 3000; along >= 0; along -= 20) {
@@ -145,13 +149,13 @@ describe('the asymmetry #73 names — a route is not a ride', () => {
       createdAt: unixSeconds(1),
       updatedAt: unixSeconds(1),
     };
-    const share = routeShare(homeward, [zone()]);
+    const share = await routeShare(homeward, [zone()], KEY);
     expect(share.usable).toBe(false);
     expect(share.faults).toContain('end-withheld');
     expect(share.faults).not.toContain('start-withheld');
   });
 
-  it('reports both ends when a loop begins and finishes at home', () => {
+  it('reports both ends when a loop begins and finishes at home', async () => {
     // The commonest real case, and the one a rider is most likely to try to
     // share: out from the front door and back to it.
     const points: RoutePoint[] = [];
@@ -182,14 +186,14 @@ describe('the asymmetry #73 names — a route is not a ride', () => {
       createdAt: unixSeconds(1),
       updatedAt: unixSeconds(1),
     };
-    const share = routeShare(outAndBack, [zone()]);
+    const share = await routeShare(outAndBack, [zone()], KEY);
     expect(share.usable).toBe(false);
     expect(share.faults).toEqual(['start-withheld', 'end-withheld']);
   });
 
-  it('reports nothing-remains rather than two end faults when the zone swallows it', () => {
+  it('reports nothing-remains rather than two end faults when the zone swallows it', async () => {
     // A message about the ends would be misleading here: there are no ends.
-    const share = routeShare(northRoute(200, 0), [zone({ radius: metres(5000) })]);
+    const share = await routeShare(northRoute(200, 0), [zone({ radius: metres(5000) })], KEY);
     expect(share.faults).toEqual(['nothing-remains']);
     expect(share.track.segments).toEqual([]);
     expect(ROUTE_SHARE_FAULT_TEXT['nothing-remains']).toContain('empty');
@@ -210,5 +214,16 @@ describe('the warning a rider sees before publishing', () => {
     // Since #1030 it is the note behind the section's ⓘ, not the warning.
     expect(PUBLIC_ROUTE_ZONE_NOTE).toContain('cannot be shared at all');
     expect(PUBLIC_ROUTE_WARNING).not.toContain('privacy zone');
+  });
+});
+
+describe('the trim key a route’s share is drawn under (#4449)', () => {
+  it('draws the zone’s edge under the key it is handed: a start at the true radius is out under one and in under another', async () => {
+    // The route starts exactly the zone's radius north of its centre, so
+    // whether its start is withheld turns on which side of 500 m the draw falls.
+    const route = northRoute(1000, 500);
+    const { below, above } = await keysEitherSide(zone().radius, route.id, zone().id);
+    expect((await routeShare(route, [zone()], below)).usable).toBe(true);
+    expect((await routeShare(route, [zone()], above)).usable).toBe(false);
   });
 });

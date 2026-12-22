@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BeatsPerMinute, Watts } from '@onyourleft/domain';
+import { usableThresholdPower, type BeatsPerMinute, type Watts } from '@onyourleft/domain';
 import { useEffect, useState } from 'react';
 
 import type { AnalysisPort } from './store-port';
@@ -82,11 +82,13 @@ export function useOwnThresholds(
         if (live) {
           // The rider's own, and nothing substituted: `analysis/thresholds.ts`
           // is the one place a default is, and it is not for this screen.
+          // One above the maximum is not used, so a workout is never ridden
+          // against it: it reads as not set (`usableThresholdPower`).
           setThreshold({
             analysis,
             version,
             thresholds: {
-              power: athlete?.thresholdPower,
+              power: usableThresholdPower(athlete?.thresholdPower),
               heartRate: athlete?.thresholdHeartRate,
               read: true,
               failed: false,

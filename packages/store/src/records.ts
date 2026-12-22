@@ -24,6 +24,7 @@
  *   a later schema version and nothing here forecloses them.
  */
 
+import { unixSeconds } from '@onyourleft/domain';
 import type {
   BeatsPerMinute,
   CueCorrectionKind,
@@ -46,6 +47,7 @@ import type {
   Seconds,
   SegmentSport,
   SegmentVisibility,
+  ThresholdTestKind,
   UnixSeconds,
   Watts,
   Wind,
@@ -134,6 +136,43 @@ export function parseCalorieSex(value: unknown): CalorieSex | undefined {
 }
 
 /**
+ * How the rider's threshold power was last set — #3689: typed into the
+ * Analysis form, accepted from a ramp test's or a 20-minute test's estimate,
+ * or accepted from the estimate their recent rides give (#3683).
+ */
+export type ThresholdPowerSource = 'typed' | 'ramp-test' | 'twenty-minute-test' | 'from-rides';
+
+/** Every {@link ThresholdPowerSource}, in the order the type names them. */
+export const THRESHOLD_POWER_SOURCES: readonly ThresholdPowerSource[] = [
+  'typed',
+  'ramp-test',
+  'twenty-minute-test',
+  'from-rides',
+];
+
+/** How and when the rider's threshold power was set — #3689. */
+export interface ThresholdPowerSetBy {
+  readonly how: ThresholdPowerSource;
+  /** The instant it was written, from the caller's clock: this package reads none. */
+  readonly at: UnixSeconds;
+}
+
+/**
+ * The stored {@link ThresholdPowerSetBy}, or `undefined` for anything else
+ * (#3689). An unrecognised value on disk reads as unset rather than a
+ * `StoreDecodeError`, for {@link parseCalorieSex}' reason: it decides only
+ * whether the Analysis screen says when the threshold was set, which is not
+ * worth taking a rider's library away over, and unset says nothing.
+ */
+export function parseThresholdPowerSetBy(value: unknown): ThresholdPowerSetBy | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { how, at } = value as { readonly how?: unknown; readonly at?: unknown };
+  if (!THRESHOLD_POWER_SOURCES.includes(how as ThresholdPowerSource)) return undefined;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return undefined;
+  return { how: how as ThresholdPowerSource, at: unixSeconds(at) };
+}
+
+/**
  * Whether a value can be a stored {@link AthleteRecord.birthYear}: a whole
  * number (#2432). The plausible range — not in the future, not more than 120
  * years back — needs today's date, which this package does not read, so the
@@ -179,6 +218,25 @@ export interface AthleteRecord {
    * feature that only needs a number.
    */
   readonly thresholdPower?: Watts;
+
+  /**
+   * How and when {@link thresholdPower} was set (#3689): typed, from a test,
+   * or from the rider's rides, and the instant it was written. The Analysis
+   * screen says it under the threshold, and says once it is more than eight
+   * weeks old that a fresh test keeps workout targets right.
+   *
+   * Optional, so it stays off the migration path for the reason
+   * `thresholdPower` gives above: a row written before #3689 reads back with
+   * none, which is "not known", and nothing substitutes a default. Only
+   * `setAthleteThresholds` writes it, and it never describes a power other
+   * than the one beside it: a power changed without one clears it, and a
+   * power cleared clears it.
+   *
+   * ⚠️ **On this device only**, as {@link calorieSex} is: nothing that is
+   * sent to an instance or a model reads it; the one place it leaves is the
+   * rider's own account export.
+   */
+  readonly thresholdPowerSetBy?: ThresholdPowerSetBy;
 
   /** The athlete's threshold heart rate. Optional for the reason above. */
   readonly thresholdHeartRate?: BeatsPerMinute;
@@ -600,6 +658,18 @@ export interface RideFacts {
    */
   readonly workoutBlocks?: readonly WorkoutBlockFact[];
   /**
+   * The threshold power the ride's first workout was ridden against — #3670:
+   * the one the trainer was sent each block's share of, that day. A block's
+   * target is a share and its result is watts, and this is what joins them;
+   * the rider's threshold today is not it, since #76 it can change. Absent on
+   * every ride saved before it was kept, and on a ride with no workout.
+   *
+   * ⚠️ **Optional and tolerant, so not a migration**: anything but a finite,
+   * positive whole number of watts reads as absent, and never costs the ride
+   * or its {@link workoutBlocks}. @see workoutThresholdOf
+   */
+  readonly workoutThreshold?: Watts;
+  /**
    * The races with AI bots this ride was ridden in, in the order they ended —
    * #2710, ADR 0071 D-4.4: each one's seed, bot-code version, decision log and
    * the rider's own input at every race tick, so the race replays under the
@@ -628,6 +698,20 @@ export interface RideFacts {
    * {@link workoutBlocks} is. @see DraftSpan
    */
   readonly draftSpans?: readonly DraftSpan[];
+  /**
+   * The draft strength this ride was ridden at in a room — #4591, the owner's
+   * ruling of 2026-12-20: *"a saved ride notes the draft strength ridden (the
+   * range, if it changed)"*. The lowest and the highest strength in force
+   * while the ride was recording: a race's is the room's and the two are
+   * equal, a group ride's is the rider's own and they differ once the rider
+   * moved it. Known only while riding, like {@link drafted}; absent for a
+   * ride in no room, in a room with drafting off, and for one recovered after
+   * a crash.
+   *
+   * ⚠️ **A fact that does not read is dropped, never the ride**, as
+   * {@link draftSpans} is. @see DraftStrengthFact
+   */
+  readonly draftStrength?: DraftStrengthFact;
   /**
    * The AI pacer's decision log for this ride — #2712, ADR 0072 D-5: every
    * ask, oldest first, with the seconds ridden it was asked and answered at
@@ -681,6 +765,44 @@ export interface RideFacts {
    * be a different ride.
    */
   readonly groupRide?: GroupRideFact;
+  /**
+   * The threshold test this ride was ridden as — #3834, Owner decision D2:
+   * which test, where its blocks begin in {@link workoutBlocks}, and the
+   * number it was ridden against, so the ride's page works out the same
+   * estimate the Ride screen offered, from this ride's own blocks and power.
+   * Known only while riding, like {@link drafted}; absent for every other
+   * ride, and for one brought in from a file or recovered after a crash.
+   *
+   * Optional, so it stays off the migration path: a ride saved before #3834
+   * reads back with the field absent, and its page offers no estimate.
+   *
+   * ⚠️ **A fact that does not read is dropped whole, never the ride**, as
+   * {@link groupRide} is. @see ThresholdTestFact
+   */
+  readonly thresholdTest?: ThresholdTestFact;
+}
+
+/**
+ * What a ride kept of the threshold test it was ridden as — #3834. Words from
+ * a closed list and numbers, and no text.
+ */
+export interface ThresholdTestFact {
+  /** Which test (`@onyourleft/domain` §`THRESHOLD_TESTS`). */
+  readonly test: ThresholdTestKind;
+  /**
+   * Where the test's own rows begin in {@link RideFacts.workoutBlocks}: after
+   * those of any workout ridden earlier in the same recording. A whole number,
+   * nought or more.
+   */
+  readonly firstBlock: number;
+  /**
+   * The threshold the test was ridden against, in watts — its targets are
+   * shares of it, so a ramp's steps have a size. Absent where the ride did
+   * not say.
+   */
+  readonly thresholdWatts?: number;
+  /** What {@link thresholdWatts} was: the rider's own threshold, or a starting point (#3682). */
+  readonly against?: 'own' | 'starting-point';
 }
 
 /** The most entries a group ride's log holds: {@link GroupRideFact.log}. */
@@ -714,10 +836,11 @@ export const GROUP_RIDE_PRESSES = [
   'pull-length',
   'slower',
   'faster',
+  'chosen-speed',
 ] as const;
 
-/** The presses that change the group's target (#3424), each kept with the target it set. */
-export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
+/** The presses that change the group's target (#3424, #3486), each kept with the target it set. */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster', 'chosen-speed'] as const;
 
 /** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
 export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
@@ -748,6 +871,12 @@ export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
  * solved: a replay needs both. Only a press the group took is kept: one
  * refused at the end of the group's range, or overtaken by a newer press
  * before it was solved, changed nothing.
+ *
+ * **`chosen-speed`** (#3486, rules version 27): not a press the rider made,
+ * but the end of a first-ride walkthrough ridden to its end, which hands the
+ * ride to the speed the rider chose in the setup. Kept as `slower` and
+ * `faster` are, with the target it set and when it was taken, for the same
+ * reason: the plan for it is solved off the ride's thread.
  */
 export type GroupRidePress =
   | {
@@ -956,6 +1085,17 @@ export type PacerRidingPosition = 'upright' | 'hoods' | 'drops';
 export interface DraftSpan {
   readonly from: UnixSeconds;
   readonly to: UnixSeconds;
+}
+
+/**
+ * The draft strength a ride in a room was ridden at — #4591: the lowest and
+ * the highest in force while it was recording, each a whole percent from 0
+ * (no draft) to 100 (the draft model's own), `minimumPercent` never above
+ * `maximumPercent`. Equal when the strength never changed.
+ */
+export interface DraftStrengthFact {
+  readonly minimumPercent: number;
+  readonly maximumPercent: number;
 }
 
 /**
@@ -2066,6 +2206,13 @@ export interface RideWriteUpRecord {
    */
   readonly missingSections: readonly number[];
   readonly writtenAt: UnixSeconds;
+  /**
+   * The instance's id of the job that wrote it (#1741): 32 lowercase hex, and
+   * only on a write-up an instance wrote. The ride's page asks that instance
+   * what the job sent a hosted service with it. Absent on every write-up saved
+   * before #1741 and on one the device wrote itself.
+   */
+  readonly instanceJobId?: string;
 }
 
 /**

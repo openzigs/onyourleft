@@ -424,7 +424,7 @@ describe('the header', () => {
       ),
     ).toEqual([
       'lucide-house',
-      'lucide-bike',
+      'lucide-person-cycling',
       'lucide-gamepad-2',
       'lucide-rotate-ccw-clock',
       'lucide-route',
@@ -531,6 +531,29 @@ describe('the Devices screen pairs through the ride controller (#659)', () => {
     expect(pair, 'Devices rendered no pairing control').toBeDefined();
     if (pair !== undefined) await activateWithKeyboard(pair);
     expect(stub.calls.pair).toEqual(['trainer']);
+  });
+});
+
+describe('Find your threshold reads the paired trainer through the shell (#3686)', () => {
+  // The JSX hop `FindThresholdView.test.tsx` cannot see: it hands the view a
+  // trainer directly, so dropping `trainer=` from the `find-threshold` case
+  // would leave it green while the screen fell back to "not yet" and never
+  // suggested the 20-minute test.
+  it.each([
+    [true, '20-minute test · about 65 minutes'],
+    [false, 'Ramp test · about 30 minutes'],
+  ] as const)('a flat road %s suggests %s', async (canSimulate, first) => {
+    const base = idleSnapshot();
+    const stub = stubRideController({
+      ...base,
+      trainer: { ...base.trainer, paired: true, controllable: true, canSimulate },
+    });
+    globalThis.location.hash =
+      '#/workouts/find-threshold?riding=trains-or-races&paced=well&time=hour';
+    mounted = await mount(<AppShell capabilities={CAN_PAIR} rideController={stub.controller} />);
+    await settle();
+    const shown = document.querySelector<HTMLElement>('[data-oyl-suggestion]');
+    expect(shown?.querySelector('h3')?.textContent).toBe(first);
   });
 });
 

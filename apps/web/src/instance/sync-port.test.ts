@@ -34,6 +34,7 @@ import {
   type InstanceStorage,
 } from './instance-port';
 import type { InstanceSend } from './instance-transport';
+import type { ZoneSweep } from './leaderboard-port';
 import { answeringTransport, createSyncPort, SYNC_REFUSAL_TEXT } from './sync-port';
 import { INSTANCE_ACCOUNT_STORAGE_KEY } from './sign-in';
 import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
@@ -41,6 +42,7 @@ import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
+  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
   close(): Promise<void>;
 }
 
@@ -109,7 +111,11 @@ function mapStorage(): InstanceStorage {
   };
 }
 
-async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALLY) {
+async function device(
+  send: InstanceSend,
+  loadedFrom: LoadedFrom = LOADED_LOCALLY,
+  afterSync?: () => Promise<ZoneSweep | undefined>,
+) {
   const harness = createStoreHarness();
   harnesses.push(harness);
   let open: PersistentStore | undefined;
@@ -133,6 +139,7 @@ async function device(send: InstanceSend, loadedFrom: LoadedFrom = LOADED_LOCALL
     rideSummary: (id) => rideSummaryOf(store(), LOCAL_ATHLETE)(id),
     newDocumentId: () => crypto.randomUUID(),
     raceRoute: (id) => raceRouteOf(store(), LOCAL_ATHLETE, webCryptoSha256)(id),
+    ...(afterSync === undefined ? {} : { afterSync }),
   });
   return { harness, storage, store, instance, sync };
 }
@@ -242,6 +249,238 @@ describe('every request a sync makes is sealed (#1195, ADR 0047 D-7)', () => {
   });
 });
 
+describe('what runs after a sync (#4283)', () => {
+  it('runs once a sync has run, and a failure of it is not the sync’s', async () => {
+    const w = await world();
+    const net = wire(w);
+    let swept = 0;
+    const on = await device(net.send, LOADED_LOCALLY, () => {
+      swept += 1;
+      return Promise.reject(new Error('the sweep failed'));
+    });
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const outcome = await on.sync.sync();
+    expect(outcome).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    // A sweep that failed is one that could not be asked: `undefined`, never a rejection.
+    expect(outcome.kind === 'synced' ? await outcome.swept : 'not synced').toBeUndefined();
+    expect(swept).toBe(1);
+  });
+
+  it('reports the sync before the sweep has run, and starts the next sweep only after it (#4470)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    const on = await device(
+      net.send,
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+
+    // The sweep has not finished, and the sync has reported.
+    const first = await on.sync.sync();
+    expect(first).toMatchObject({ kind: 'synced', report: { pushed: 1 } });
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    // A second sync reports too, and its sweep waits for the first one's.
+    const second = await on.sync.sync();
+    expect(second).toMatchObject({ kind: 'synced', report: { pushed: 0 } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(1);
+
+    const done = { withdrawnSegments: 1, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(first.kind === 'synced' ? await first.swept : undefined).toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+    finish[1]!({ ...done, failed: 1 });
+    expect(second.kind === 'synced' ? await second.swept : undefined).toEqual({
+      ...done,
+      failed: 1,
+    });
+  });
+
+  it('sweeps after a sync the instance answered and refused, and not after one it did not answer (#4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 2 };
+    let swept = 0;
+    let refusing = true;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(done);
+      },
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    refusing = false;
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    expect(refused.swept === undefined ? 'no sweep' : await refused.swept).toEqual(done);
+    expect(swept).toBe(1);
+
+    // Not answered at all: there is no instance to sweep against, and no sweep.
+    refusing = false;
+    net.resetCount();
+    net.drop.add(1);
+    const unanswered = await on.sync.sync();
+    expect(unanswered).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] });
+    expect(swept).toBe(1);
+  });
+
+  it('does not sweep after a sync the instance refused to slow this device down, or while failing (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    let answer = (): Response =>
+      Response.json({ error: { code: 'rate_limited' } }, { status: 429 });
+    const answered = w.answeringAs('/v1/sync/manifest', () => answer());
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const failing: readonly (() => Response)[] = [
+      () => Response.json({ error: { code: 'rate_limited' } }, { status: 429 }),
+      () => Response.json({ error: { code: 'internal' } }, { status: 500 }),
+      () => Response.json({ error: { code: 'unavailable' } }, { status: 503 }),
+      () => new Response('Bad gateway', { status: 502 }),
+    ];
+    for (const next of failing) {
+      answer = next;
+      const refused = await on.sync.sync();
+      expect(refused).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    }
+    expect(swept).toBe(0);
+  });
+
+  it('does not sweep after a sync the instance refused for the sign-in (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'unauthenticated' } }, { status: 401 }),
+    );
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    expect(await on.sync.sync()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['signed-out'],
+    });
+    expect(swept).toBe(0);
+  });
+
+  it('queues at most one sweep behind the running one, shared by the syncs while it waits (#4470)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    const on = await device(
+      net.send,
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const swept = async (outcome: Awaited<ReturnType<typeof on.sync.sync>>) =>
+      outcome.kind === 'synced' ? await outcome.swept : 'not synced';
+
+    // The first sync's sweep runs; three more syncs while it does.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const later = [await on.sync.sync(), await on.sync.sync(), await on.sync.sync()];
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(await swept(first)).toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // One sweep waited behind it, not three, and it is running now.
+    expect(finish).toHaveLength(2);
+    // Started, it read the zones before this sync: the sync queues its own.
+    const next = await on.sync.sync();
+    const after = { ...done, withdrawnSegments: 2 };
+    finish[1]!(after);
+    // The one sweep answers for all three syncs that shared it.
+    expect(await Promise.all(later.map(swept))).toEqual([after, after, after]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(3);
+    finish[2]!(done);
+    expect(await swept(next)).toEqual(done);
+  });
+
+  it('lets a sync the instance refused share the sweep already waiting (#4470, #4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const finish: ((sweep: ZoneSweep) => void)[] = [];
+    let refusing = false;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'validation_failed' } }, { status: 400 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => new Promise<ZoneSweep>((resolve) => finish.push(resolve)),
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+
+    // One sweep runs; a completed sync queues the one behind it.
+    const first = await on.sync.sync();
+    await Promise.resolve();
+    expect(finish).toHaveLength(1);
+    const completed = await on.sync.sync();
+    // A refused sync while that one waits shares it rather than queueing another.
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 0 };
+    finish[0]!(done);
+    expect(first.kind === 'synced' ? await first.swept : 'not synced').toEqual(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+    const after = { ...done, failed: 1 };
+    finish[1]!(after);
+    expect(completed.kind === 'synced' ? await completed.swept : 'not synced').toEqual(after);
+    expect(refused.kind === 'refused' ? await refused.swept : 'not refused').toEqual(after);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finish).toHaveLength(2);
+  });
+
+  it('has nothing to wait for with no sweep to run', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, ['paused-laps.fit']);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    expect(await on.sync.sync()).not.toHaveProperty('swept');
+  });
+});
+
 describe('a sync that fails part-way (#1195)', () => {
   it('reports what failed, leaves every local row as it was, and sends it again next time', async () => {
     const w = await world();
@@ -251,17 +490,20 @@ describe('a sync that fails part-way (#1195)', () => {
     await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
     const before = await rideRows(on);
     // Sealed request 1 reads the manifest, 2 pushes the first ride, 3 the second: lost.
+    // The two fixtures start at the same second, so the key breaks the tie, as a
+    // string: port-ride-10 goes before port-ride-9.
+    const second = [...ids].sort()[1];
     net.resetCount();
     net.drop.add(3);
     const first = await on.sync.sync();
     expect(first).toMatchObject({
       kind: 'synced',
-      report: { pushed: 1, failures: [{ kind: 'activity', key: ids[1], reason: 'no-answer' }] },
+      report: { pushed: 1, failures: [{ kind: 'activity', key: second, reason: 'no-answer' }] },
     });
     expect(await rideRows(on)).toBe(before);
     net.drop.clear();
-    const second = await on.sync.sync();
-    expect(second).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
+    const again = await on.sync.sync();
+    expect(again).toMatchObject({ kind: 'synced', report: { pushed: 1, failures: [] } });
     expect(await rideRows(on)).toBe(before);
   });
 
@@ -308,6 +550,103 @@ describe('admitting a key (#1195, #898)', () => {
     expect(await trusted()).toEqual([]);
     expect(await on.sync.admitKey(other)).toEqual({ kind: 'admitted' });
     expect((await trusted()).map((row) => row.publicKey)).toEqual([other]);
+    expect(net.seen).toEqual([]);
+  });
+});
+
+describe('the consent to health data, after sign-up (#3974)', () => {
+  it('reads the account’s consent, gives it sealed, and reads it back', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    net.seen.length = 0;
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+    expect(await on.sync.consentToHealthData()).toEqual({ kind: 'given' });
+    expect(await on.sync.healthDataConsent()).toBe('given');
+    // Sealed, every request: the account and the consent are D-7's.
+    expect(new Set(net.seen)).toEqual(new Set(['GET /v1/instance/keys', 'POST /v1/sealed']));
+  });
+
+  it('says it was not recorded when the instance does not answer', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    net.resetCount();
+    net.drop.add(1);
+    expect(await on.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['consent-not-given'],
+    });
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+  });
+
+  it('says it was not recorded when something else answers in the instance’s place', async () => {
+    const w = await world();
+    const net = wire(w);
+    let refuseConsent = false;
+    // A proxy's 503 for the sealed request, where the instance would have answered.
+    const send: InstanceSend = (url, init) =>
+      refuseConsent && init.method === 'POST' && new URL(url).pathname === '/v1/sealed'
+        ? Promise.resolve(new Response('Service Unavailable', { status: 503 }))
+        : net.send(url, init);
+    const on = await device(send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refuseConsent = true;
+    expect(await on.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['consent-not-given'],
+    });
+    refuseConsent = false;
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+  });
+
+  // The instance's own 200, sealed back, whose body holds no date: a 200 is not a consent.
+  for (const [named, body] of [
+    ['a null date', { healthDataConsentedAt: null }],
+    ['no date at all', {}],
+  ] as const) {
+    it(`says it was not recorded when the instance answers 200 with ${named}`, async () => {
+      const w = await world();
+      const net = wire(w);
+      let answerConsent = false;
+      const answered = w.answeringAs('/v1/auth/health-data-consent', () => Response.json(body));
+      const send: InstanceSend = (url, init) =>
+        answerConsent ? answered(new Request(url, init)) : net.send(url, init);
+      const on = await device(send);
+      await importRides(on.harness, []);
+      await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+      answerConsent = true;
+      expect(await on.sync.consentToHealthData()).toEqual({
+        kind: 'refused',
+        text: SYNC_REFUSAL_TEXT['consent-not-given'],
+      });
+      answerConsent = false;
+      expect(await on.sync.healthDataConsent()).toBe('missing');
+    });
+  }
+
+  it('sends nothing from a copy a website served', async () => {
+    const w = await world();
+    const net = wire(w);
+    const local = await device(net.send);
+    await importRides(local.harness, []);
+    await local.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const website = await device(net.send, LOADED_FROM_A_WEBSITE);
+    for (const key of [INSTANCE_ACCOUNT_STORAGE_KEY, INSTANCE_SESSION_STORAGE_KEY]) {
+      const value = local.storage.getItem(key);
+      if (value !== null) website.storage.setItem(key, value);
+    }
+    net.seen.length = 0;
+    expect(await website.sync.healthDataConsent()).toBe('unknown');
+    expect(await website.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: WEB_BUILD_TEXT,
+    });
     expect(net.seen).toEqual([]);
   });
 });

@@ -135,9 +135,10 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
     expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
       'xxe-external-entity-course.tcx isn’t a route this app can read.',
     );
-    expect(outcome.status === 'refused' ? outcome.refusal.detail : '').toContain(
-      'is not a TCX file this app can read',
-    );
+    const detail = outcome.status === 'refused' ? (outcome.refusal.detail ?? '') : '';
+    expect(detail).toContain('is not a TCX file this app can read');
+    // ADR 0004 decision D, as for the FIT case above: no coordinate in the detail.
+    expect(detail).not.toMatch(/-?0\.\d{3,}/);
   });
 
   it('refuses a TCX whose bytes are not UTF-8', () => {
@@ -149,9 +150,13 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
       fileName: 'broken.tcx',
       now: NOW,
     });
-    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
-      'broken.tcx is not a TCX file this app can read: it is not UTF-8 text.',
-    );
+    // #4126: #4017's plain sentence for the rider, and #2741's technical words
+    // — the format and why — behind the Details toggle.
+    expect(outcome.status === 'refused' ? outcome.refusal : undefined).toStrictEqual({
+      code: 'unreadable-file',
+      message: 'broken.tcx isn’t a route this app can read.',
+      detail: 'broken.tcx is not a TCX file this app can read: it is not UTF-8 text.',
+    });
   });
 
   it('applies the loop box to a TCX as to a GPX', async () => {

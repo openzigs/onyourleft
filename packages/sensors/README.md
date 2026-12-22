@@ -355,7 +355,7 @@ changes internal state is decoration.
 | `control-permission-lost` | Fitness Machine Status `0xFF`; the next setpoint answers `0x05`; the power stream does not move | `control-point.test.ts` |
 | `indoor-bike-data-fields` | speed present with flag bit 0 **clear**, total distance present, no cadence: the cadence stream goes quiet, power and speed continue | `scenarios.test.ts` |
 | `heart-rate-drift` | at constant power the decoded heart rate rises by the drift less its lag; refused on a `fixed` heart rate | `protocol/src/heart-rate-simulator.test.ts` |
-| `heart-rate-readings` | the values, verbatim and in order, through the real decoder — 0, 255, a jump, and a value over 255 in the 16-bit form | the same |
+| `heart-rate-readings` | the values, verbatim and in order, through the real decoder — 0, 255, a jump, and a value over 255 in the 16-bit form; the profile drops each above `MAX_PLAUSIBLE_HEART_RATE_BPM` (250, #4284) | the same |
 | `strap-absent` | Sensor Contact Status "not detected": the real decoder and the typed stream both report nothing for its length | the same |
 
 The heart-rate scenarios (#1238) are observed through octets rather than the typed stream:
@@ -776,7 +776,7 @@ The device is an **actuator** as well as a sensor, so its own advertised limits 
 their own:
 
 1. **This client's ceiling.** `MAX_PLAUSIBLE_TARGET_POWER_WATTS` (2 000 W) and
-   `MAX_PLAUSIBLE_GRADE_PERCENT` (±40 %). `decodeSupportedPowerRange` **refuses a device that
+   `MAX_PLAUSIBLE_GRADE_PERCENT` (±25 % since 2026-12-15, the course ceiling). `decodeSupportedPowerRange` **refuses a device that
    advertises a maximum above the first**, so a hostile trainer cannot define its own ceiling.
 2. **The device's advertised range**, read from Supported Power Range `0x2AD8` — three fields, not
    two, the third being the minimum increment. A range whose increment is zero is refused, because

@@ -18,6 +18,10 @@
  * them, and read back through the page.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { unixSeconds } from '@onyourleft/domain';
 import { activityId, athleteId, type RideWriteUpRecord } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,7 +31,19 @@ import type {
   InstanceAnalysisPort,
   InstanceAskOutcome,
 } from '../ride-analysis/instance-analysis-port';
+import { readSentRecord, type SentRecord } from '../ride-analysis/instance-job';
 import { INSTANCE_ASK_LABEL } from '../ride-analysis/InstanceWriteUpControl';
+import {
+  SENT_NOTHING_HOSTED,
+  SENT_NOTHING_LOCAL,
+  SENT_PART_LABEL,
+  SENT_RECORD_GONE,
+  SENT_RECORD_LEAD,
+  SENT_RECORD_NOT_KEPT,
+  SENT_RECORD_SHOW,
+  SENT_RECORD_UNREADABLE,
+  sentRequestHeading,
+} from '../ride-analysis/SentRecordSection';
 import { RideWriteUpSection } from './RideWriteUpSection';
 import { SIDE_CAMERA_HEADING } from './SideCameraSection';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
@@ -75,10 +91,24 @@ function writeUp(text: string, overrides: Partial<RideWriteUpRecord> = {}): Ride
 /** An instance this device is signed in to (or not), whose jobs a test ends by hand. */
 function scriptedInstance(connected = true): InstanceAnalysisPort & {
   readonly asks: ((outcome: AskOutcome) => void)[];
+  /** Every job id a record was asked for (#1741), and what the next ask answers. */
+  readonly sentAsked: string[];
+  sentAnswer: SentRecord;
 } {
   const asks: ((outcome: AskOutcome) => void)[] = [];
-  return {
+  const sentAsked: string[] = [];
+  const port: InstanceAnalysisPort & {
+    readonly asks: ((outcome: AskOutcome) => void)[];
+    readonly sentAsked: string[];
+    sentAnswer: SentRecord;
+  } = {
     asks,
+    sentAsked,
+    sentAnswer: { kind: 'gone' },
+    sentRecord: async (jobId: string) => {
+      sentAsked.push(jobId);
+      return Promise.resolve(port.sentAnswer);
+    },
     connected: () => connected,
     availableSources: () => (connected ? ['instance-local'] : []),
     hostedEndpoint: () => undefined,
@@ -90,6 +120,7 @@ function scriptedInstance(connected = true): InstanceAnalysisPort & {
     followAgain: async () => Promise.resolve({ kind: 'detached' }),
     cancel: async () => Promise.resolve(),
   };
+  return port;
 }
 
 /** A ride whose saved write-up a test can change, as a store's row changes. */
@@ -139,6 +170,13 @@ function liveRegion(): string {
   return section()?.querySelector('[role="status"]')?.textContent ?? '';
 }
 
+/** Whether `sentence` is said in one of the section's live regions, so it is announced. */
+function statusOf(sentence: string): boolean {
+  return [...(section()?.querySelectorAll('[role="status"]') ?? [])].some(
+    (region) => region.textContent === sentence,
+  );
+}
+
 function button(label: string): HTMLButtonElement {
   const found = [...document.querySelectorAll('button')].find(
     (candidate) => candidate.textContent === label,
@@ -155,6 +193,139 @@ const ASK = INSTANCE_ASK_LABEL['instance-local'];
 function before(first: Node, second: Node): boolean {
   return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
+
+describe('what a write-up’s job sent a service, beside it — #1741', () => {
+  const JOB = '0123456789abcdef0123456789abcdef';
+  const hosted = (overrides: Partial<RideWriteUpRecord> = {}): RideWriteUpRecord =>
+    writeUp('A steady ride.', { source: 'instance-hosted', instanceJobId: JOB, ...overrides });
+
+  it('asks nothing until pressed, then shows each request the instance says was sent, as text', async () => {
+    const instance = scriptedInstance();
+    instance.sentAnswer = {
+      kind: 'record',
+      source: 'instance-hosted',
+      requests: [
+        {
+          at: Date.UTC(2026, 11, 10, 9, 0, 0),
+          parts: [
+            { from: 'instructions', text: 'The rules.' },
+            { from: 'ride', text: 'The whole ride: <b>[masked]</b>' },
+            { from: 'model', tool: 'goals', text: '{}' },
+            { from: 'tool', tool: 'goals', text: 'Goal: ride [masked].' },
+          ],
+        },
+      ],
+    };
+    await open({ writeUp: hosted() }, instance);
+    expect(instance.sentAsked).toEqual([]);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    expect(instance.sentAsked).toEqual([JOB]);
+    const shown = text();
+    expect(shown).toContain(SENT_RECORD_LEAD);
+    expect(shown).toContain(sentRequestHeading(0, Date.UTC(2026, 11, 10, 9, 0, 0)));
+    expect(shown).toContain(SENT_PART_LABEL.instructions);
+    expect(shown).toContain('The rules.');
+    expect(shown).toContain('The model asked for goals');
+    expect(shown).toContain(`${SENT_PART_LABEL.tool}: goals`);
+    expect(shown).toContain('Goal: ride [masked].');
+    // The record's text is characters on the screen and nothing else.
+    expect(shown).toContain('The whole ride: <b>[masked]</b>');
+    expect(section()?.querySelector('b')).toBeNull();
+  });
+
+  it('says plainly when nothing was sent: the instance’s own model, or a hosted job that sent nothing', async () => {
+    await open({ writeUp: writeUp('A steady ride.', { instanceJobId: JOB }) }, scriptedInstance());
+    expect(text()).toContain(SENT_NOTHING_LOCAL);
+    expect(() => button(SENT_RECORD_SHOW)).toThrow();
+    mounted?.unmount();
+
+    const instance = scriptedInstance();
+    instance.sentAnswer = { kind: 'record', source: 'instance-hosted', requests: [] };
+    await open({ writeUp: hosted() }, instance);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    expect(statusOf(SENT_NOTHING_HOSTED)).toBe(true);
+    expect(text()).not.toContain(SENT_RECORD_LEAD);
+  });
+
+  it('tells a record the instance no longer keeps from one it could not read, and offers the second again', async () => {
+    const instance = scriptedInstance();
+    instance.sentAnswer = { kind: 'gone' };
+    await open({ writeUp: hosted() }, instance);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    expect(statusOf(SENT_RECORD_GONE)).toBe(true);
+    mounted?.unmount();
+
+    const again = scriptedInstance();
+    again.sentAnswer = { kind: 'unreadable' };
+    await open({ writeUp: hosted() }, again);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    expect(statusOf(SENT_RECORD_UNREADABLE)).toBe(true);
+    expect(button(SENT_RECORD_SHOW)).toBeDefined();
+  });
+
+  it('renders what the instance keeps of a model that wrote free text: names and markers, never its words (#4193)', async () => {
+    // The model's turns as the instance's own end-to-end test recorded them
+    // (`apps/instance/src/instance.test.ts`, #4193), and pins them to this file:
+    // a free-text search, an invented tool and a withheld draft, rewritten.
+    const turns = JSON.parse(
+      readFileSync(
+        resolve(
+          dirname(fileURLToPath(import.meta.url)),
+          '../../../instance/src/analysis/testing/sent-record-model-turns.json',
+        ),
+        'utf8',
+      ),
+    ) as unknown[][];
+    const body = {
+      source: 'instance-hosted',
+      requests: turns.map((messages, index) => ({
+        at: Date.UTC(2026, 11, 10, 9, 0, index),
+        system: 'The rules.',
+        messages: [{ role: 'user', text: 'The whole ride.' }, ...messages],
+        tools: ['history_search'],
+      })),
+    };
+    // Read as the page reads it: the `/sent` answer through `readSentRecord`.
+    const read = await readSentRecord(
+      {
+        kind: 'open',
+        token: 'session-token',
+        channel: {
+          call: () => Promise.resolve({ status: 200, body }),
+          stream: () => Promise.reject(new Error('not asked')),
+        },
+      },
+      JOB,
+    );
+    expect(read.kind).toBe('record');
+    const instance = scriptedInstance();
+    instance.sentAnswer = read;
+    await open({ writeUp: hosted() }, instance);
+    await activateWithKeyboard(button(SENT_RECORD_SHOW));
+    await settle();
+    const shown = text();
+    expect(shown).toContain('The model asked for history_search');
+    // The invented tool by its marker, and the withheld draft by its own.
+    expect(shown).toContain('The model asked for (not a tool offered; not kept in this record)');
+    expect(shown).toContain(
+      `${SENT_PART_LABEL.model}(sent back to the model; not kept in this record)`,
+    );
+    // A call shows its name and nothing under it: no argument, no braces.
+    expect(shown).not.toContain('{');
+  });
+
+  it('says a hosted write-up saved before the record was kept has none, and asks nothing', async () => {
+    const instance = scriptedInstance();
+    await open({ writeUp: hosted({ instanceJobId: undefined }) }, instance);
+    expect(text()).toContain(SENT_RECORD_NOT_KEPT);
+    expect(() => button(SENT_RECORD_SHOW)).toThrow();
+    expect(instance.sentAsked).toEqual([]);
+  });
+});
 
 describe('what the section says before a press, layered — #1439', () => {
   it('says what a new write-up does behind the ⓘ, and what is sent once', async () => {

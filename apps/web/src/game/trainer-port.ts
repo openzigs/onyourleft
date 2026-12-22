@@ -98,7 +98,12 @@ import type {
   Watts,
   WorkoutRescue,
 } from '@onyourleft/domain';
-import type { GroupRideFact, RoomRaceFact } from '@onyourleft/store';
+import {
+  ridableRouteId,
+  type GroupRideFact,
+  type RoomRaceFact,
+  type RouteId,
+} from '@onyourleft/store';
 import type { TrainerControl } from '@onyourleft/sensors/protocol';
 
 import type { CourseLineEvent, LapFigures } from '../recording/laps';
@@ -380,6 +385,17 @@ export interface GameTrainerPort {
    */
   gameRideEnded(outcome: GhostOutcome | undefined, drafted?: boolean): void;
   /**
+   * A game ride has been put on the stage — #4317. `GameView` §`begin` calls
+   * it once per ride, beside the simulation that makes §`teardown` call
+   * {@link gameRideEnded}, so the two always pair. About the trainer: while a
+   * game ride is open the ride controller drops a Stop an earlier ride owes
+   * rather than asking the machine for control to send it
+   * (`ride/controller.ts` §`payOwedStop`), so this ride's gradient handle never
+   * reaches a machine the rider did not ask for. Writes nothing. Optional only
+   * so a double with no controller need not say.
+   */
+  gameRideBegan?(): void;
+  /**
    * The simulation stepped a solo ride with a draft to give — #2451, ADR 0066
    * D-5.3: its in-draft state and the metres behind it, on every frame, kept
    * by the ride controller (`noteSoloDraft`) so the saved ride says whether it
@@ -495,6 +511,28 @@ export interface GameTrainerPort {
    * always supplies it.
    */
   rodeOpenWorld?(): void;
+  /**
+   * This frame was ridden on this route — #4351, ADR 0112 D-8.2: the id of a
+   * saved route, or of a built-in circuit, level or preset. Told on every
+   * frame of a started ride on one, for {@link rodeOpenWorld}'s reason, so the
+   * recording under it is linked to it (the ride controller's `noteRoute`)
+   * and the saved ride is found by `listRouteAttempts`. ⚠️ Not about the
+   * trainer: on this port for {@link gameRideEnded}'s reason. Optional, as
+   * {@link rodeOpenWorld} is; `gameTrainerPortOver` always supplies it.
+   */
+  rodeRoute?(id: string): void;
+  /**
+   * This frame was ridden in a room that drafts, at this draft strength —
+   * #4591, the owner's ruling of 2026-12-20: whole percent, the room's own in
+   * a race and the rider's in a group ride (`net/room-session.ts`
+   * §`draftStrength`). Told on every frame of a started ride in such a room,
+   * so the saved ride says the strength ridden, and its range if it changed
+   * (the ride controller's `noteRoomDraftStrength`). ⚠️ Not about the
+   * trainer, which no strength reaches: on this port for
+   * {@link gameRideEnded}'s reason. Optional, as {@link rodeRoute} is;
+   * `gameTrainerPortOver` always supplies it.
+   */
+  roomDraftStepped?(percent: number): void;
   /**
    * Whether the recording under this ride is PAUSED by the rider — #1360's
    * review (N1): the game says so while it rides in a room, and resumes
@@ -768,6 +806,8 @@ interface GameTrainerSource {
   powerZoneTime?(threshold: Watts): TimeInZones | undefined;
   /** #1042. @see GameTrainerPort.gameRideEnded */
   noteGameRideEnded(outcome: GhostOutcome | undefined, drafted?: boolean): void;
+  /** #4317. @see GameTrainerPort.gameRideBegan */
+  noteGameRideBegan?(): void;
   /** #2451. @see GameTrainerPort.soloDraftStepped. Optional for a source with no recording. */
   noteSoloDraft?(reading: SoloDraftState): void;
   /** #2712. @see GameTrainerPort.pacerDecided. Optional for a source with no recording. */
@@ -787,6 +827,10 @@ interface GameTrainerSource {
   noteOpenWorld?(): void;
   /** #3303. @see GameTrainerPort.groupRideStepped. Optional for a source with no recording. */
   noteGroupRide?(fact: GroupRideFact): void;
+  /** #4351. @see GameTrainerPort.rodeRoute. Optional for a source with no recording. */
+  noteRoute?(route: RouteId): void;
+  /** #4591. @see GameTrainerPort.roomDraftStepped. Optional for a source with no recording. */
+  noteRoomDraftStrength?(percent: number): void;
   /**
    * #2656. @see GameTrainerPort.pauseRecording, GameTrainerPort.resumeRecording.
    * Optional for {@link recordForRoom}'s reason; the ride controller has both.
@@ -945,6 +989,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
       return isDrawable(workout) ? workout : undefined;
     },
     recordingMayStop: () => controller?.getSnapshot().keepAliveFailed ?? false,
+    gameRideBegan: () => {
+      controller?.noteGameRideBegan?.();
+    },
     gameRideEnded: (outcome, drafted) => {
       controller?.noteGameRideEnded(outcome, drafted);
     },
@@ -973,6 +1020,12 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     },
     groupRideStepped: (fact) => {
       controller?.noteGroupRide?.(fact);
+    },
+    rodeRoute: (id) => {
+      controller?.noteRoute?.(ridableRouteId(id));
+    },
+    roomDraftStepped: (percent) => {
+      controller?.noteRoomDraftStrength?.(percent);
     },
     lapRaceEnded: (race) => {
       controller?.noteLapRace?.(race);

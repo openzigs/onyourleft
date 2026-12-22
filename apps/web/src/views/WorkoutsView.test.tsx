@@ -448,13 +448,13 @@ describe('building a workout', () => {
 describe('deleting a workout asks first', () => {
   it('names the workout in the confirmation', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.body.textContent).toContain('Delete “Sweet spot”?');
   });
 
   it('puts the safe answer first, filled and focused, and the delete as danger (#1002)', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
     const keep = buttonSaying(document.body, 'Keep it') as HTMLElement;
     const remove = buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement;
@@ -466,7 +466,7 @@ describe('deleting a workout asks first', () => {
   it('keeps it when the rider says so', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Keep it') as HTMLElement);
     await settle();
     expect(stub.rows()).toHaveLength(1);
@@ -475,7 +475,7 @@ describe('deleting a workout asks first', () => {
   it('deletes it on the second press, and the row goes', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     expect(stub.rows()).toEqual([]);
@@ -484,6 +484,185 @@ describe('deleting a workout asks first', () => {
     await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);
     await settle();
     expect(view.container.textContent).toContain('Deleted “Sweet spot”');
+  });
+});
+
+describe('#3671 — the builder on a grid, its profile always there', () => {
+  const frame = (root: ParentNode): HTMLElement | null =>
+    root.querySelector<HTMLElement>('[data-oyl-builder-profile]');
+  const rows = (root: ParentNode): HTMLElement[] =>
+    queryAll<HTMLElement>(root, '.oyl-builder-blocks__row');
+
+  async function addSteady(view: Mounted, minutes: string, percent: string): Promise<void> {
+    await typeInto(field(view.container, 'block-minutes'), minutes);
+    await typeInto(field(view.container, 'block-percent'), percent);
+    await activateWithKeyboard(buttonSaying(view.container, 'Add block') as HTMLElement);
+  }
+
+  it('draws the profile frame before the first block, holding the sentence; the same element then holds the drawing', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const before = frame(view.container);
+    expect(before).not.toBeNull();
+    expect(before?.textContent).toContain('No blocks yet. Add one above.');
+    expect(before?.querySelector('[data-oyl-profile-chart]')).not.toBeNull();
+
+    await addSteady(view, '10', '65');
+    const after = frame(view.container);
+    expect(after).toBe(before);
+    expect(after?.textContent).not.toContain('No blocks yet.');
+    expect(after?.querySelector('path.oyl-block-chart__band-endurance')).not.toBeNull();
+  });
+
+  it('lists each block as a row: number, kind, the domain’s words and Remove; removing the first renumbers the second', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    await addSteady(view, '10', '60');
+    await addSteady(view, '15', '50');
+    expect(rows(view.container).map((row) => row.textContent)).toEqual([
+      '1Steady10 min at 60%Remove block 1',
+      '2Steady15 min at 50%Remove block 2',
+    ]);
+    // Each row's control is a button named as it always was.
+    expect(rows(view.container).map((row) => row.querySelector('button')?.textContent)).toEqual([
+      'Remove block 1',
+      'Remove block 2',
+    ]);
+
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
+    expect(rows(view.container).map((row) => row.textContent)).toEqual([
+      '1Steady15 min at 50%Remove block 1',
+    ]);
+  });
+
+  it('says “Block N added” in one polite live region after each add, N the new block’s place — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const line = (): string | undefined =>
+      form.querySelector('[data-oyl-block-added]')?.textContent;
+    expect(line()).toBeUndefined();
+    await addSteady(view, '10', '60');
+    expect(line()).toBe('Block 1 added');
+    await addSteady(view, '15', '50');
+    expect(line()).toBe('Block 2 added');
+    expect(timesSaid(view.container, 'Block 2 added')).toBe(1);
+    expect(liveRegionsSaying(view.container, 'Block 2 added')).toBe(1);
+    // Focus is not moved off the button that was pressed.
+    expect(document.activeElement?.textContent).toBe('Add block');
+  });
+
+  it('replaces the “Block N added” line on the next add, so the same words are announced again — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    const one = said();
+    await addSteady(view, '15', '50');
+    // A new line, not the old one's words changed.
+    expect(said()).not.toBe(one);
+    const first = said();
+    expect(first?.textContent).toBe('Block 2 added');
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 2') as HTMLElement);
+    expect(said()).toBeNull();
+    await addSteady(view, '20', '55');
+    expect(said()?.textContent).toBe('Block 2 added');
+    expect(said()).not.toBe(first);
+  });
+
+  it('keeps the “Block N added” region mounted and empty from load, swapping only the line inside it — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const region = (): Element | null => form.querySelector('[data-oyl-block-added-region]');
+    const atLoad = region();
+    // There from load, a polite live region, and saying and showing nothing.
+    expect(atLoad?.getAttribute('role')).toBe('status');
+    expect(atLoad?.textContent).toBe('');
+    expect(atLoad?.childElementCount).toBe(0);
+    await addSteady(view, '10', '60');
+    // The same region, now holding the line: the change is INSIDE it.
+    expect(region()).toBe(atLoad);
+    expect(atLoad?.textContent).toBe('Block 1 added');
+    // The line is not a live region of its own, so the words are said once.
+    expect(liveRegionsSaying(view.container, 'Block 1 added')).toBe(1);
+    await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
+    expect(region()).toBe(atLoad);
+    expect(atLoad?.textContent).toBe('');
+  });
+
+  it('clears the “Block N added” line when a workout is saved — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    await typeInto(field(view.container, 'workout-name'), 'Tempo');
+    await activateWithKeyboard(buttonSaying(view.container, 'Save workout') as HTMLElement);
+    await settle();
+    expect(view.container.textContent).toContain('Saved “Tempo”.');
+    // The list is empty after a save, so no line may still name a block in it.
+    expect(said()).toBeNull();
+    expect(view.container.textContent).not.toContain('Block 1 added');
+  });
+
+  it('clears the “Block N added” line when an add is refused, so only the refusal speaks — #4542', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const form = view.container.querySelector('form[aria-label="Add a block"]') as HTMLElement;
+    const said = (): Element | null => form.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    // Minutes left empty: the add is refused.
+    await typeInto(field(view.container, 'block-percent'), '70');
+    await activateWithKeyboard(buttonSaying(view.container, 'Add block') as HTMLElement);
+    const regions = queryAll(form, '[role="status"], [aria-live], [role="alert"]').filter(
+      (region) => (region.textContent ?? '') !== '',
+    );
+    expect(regions).toHaveLength(1);
+    expect(said()).toBeNull();
+    expect(form.textContent).not.toContain('Block 1 added');
+  });
+
+  it('clears the “Block N added” line when a workout is chosen, so coming back does not say it again — #4542', async () => {
+    const stub = workoutStub(ATHLETE, [workout()]);
+    const view = await render(stub);
+    const said = (): Element | null => view.container.querySelector('[data-oyl-block-added]');
+    await addSteady(view, '10', '60');
+    expect(said()?.textContent).toBe('Block 1 added');
+    await view.rerender(
+      <WorkoutsView port={stub} now={() => 1_700_000_500} selected="workout-1" />,
+    );
+    await settle();
+    await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);
+    await settle();
+    // The block is still in the builder; the line about adding it is not.
+    expect(buttonSaying(view.container, 'Remove block 1')).toBeDefined();
+    expect(said()).toBeNull();
+  });
+
+  it('says the workout’s length and block count beside “This workout”', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const head = (): string => view.container.querySelector('.oyl-builder-head')?.textContent ?? '';
+    expect(head()).toBe('This workout');
+    await addSteady(view, '10', '60');
+    expect(head()).toBe('This workout10 min · 1 block');
+    await addSteady(view, '35', '50');
+    expect(head()).toBe('This workout45 min · 2 blocks');
+  });
+
+  it('puts every field of Add a block in one grid, each its label over its box, in DOM order', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const grid = view.container.querySelector('form[aria-label="Add a block"] .oyl-form-grid');
+    expect(grid).not.toBeNull();
+    const cells = queryAll<HTMLElement>(grid as ParentNode, ':scope > .oyl-form-grid__field');
+    expect(cells.map((cell) => cell.querySelector('label')?.textContent)).toEqual([
+      'Kind',
+      'Minutes',
+      'Target, % of threshold',
+      'Label, optional',
+    ]);
+    for (const cell of cells) {
+      const label = cell.querySelector('label');
+      const control = cell.querySelector<HTMLElement>('input, select');
+      // A label first, naming its own box, never a placeholder.
+      expect(cell.firstElementChild).toBe(label);
+      expect(label?.htmlFor).toBe(control?.id);
+      expect(control?.getAttribute('placeholder')).toBeNull();
+    }
   });
 });
 
@@ -508,7 +687,9 @@ describe('#1043 — the block chart', () => {
 
   it('follows the builder as blocks are added and removed', async () => {
     const view = await render(workoutStub(ATHLETE));
-    expect(chart(view.container)).toBeNull();
+    // #3671: the empty frame is drawn before the first block, with no band in it.
+    expect(chart(view.container)).not.toBeNull();
+    expect(bandsDrawn(view.container)).toEqual([]);
 
     await addSteady(view, '10', '65');
     expect(bandsDrawn(view.container)).toEqual(['oyl-block-chart__band-endurance']);
@@ -523,7 +704,8 @@ describe('#1043 — the block chart', () => {
     expect(bandsDrawn(view.container)).toEqual(['oyl-block-chart__band-vo2']);
 
     await activateWithKeyboard(buttonSaying(view.container, 'Remove block 1') as HTMLElement);
-    expect(chart(view.container)).toBeNull();
+    expect(chart(view.container)).not.toBeNull();
+    expect(bandsDrawn(view.container)).toEqual([]);
   });
 
   it('draws the builder’s chart below Save workout, so it pushes the primary down by nothing — #1050', async () => {
@@ -539,7 +721,7 @@ describe('#1043 — the block chart', () => {
     ).toBeTruthy();
   });
 
-  it('draws a saved workout below its own controls, hidden from assistive technology', async () => {
+  it('draws a saved workout above its blocks table and its actions, hidden from assistive technology — #3666', async () => {
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
     // The chosen workout's own chart, in the detail: since the owner's ruling
     // of 2026-11-04 on #2125 its card in the list draws the same chart too.
@@ -547,17 +729,123 @@ describe('#1043 — the block chart', () => {
     if (detail === null) throw new Error('no chosen workout in the detail');
     const drawn = chart(detail);
     expect(drawn).not.toBeNull();
-    expect(drawn?.getAttribute('aria-hidden')).toBe('true');
+    expect(drawn?.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(drawn?.textContent).toBe('');
     expect(bandsDrawn(detail)).toEqual(['oyl-block-chart__band-endurance']);
     // The words it repeats are on the page beside it.
     expect(view.container.textContent).toContain('10 min at 60%');
-    const remove = buttonSaying(view.container, 'Delete Sweet spot');
-    expect(remove).toBeDefined();
-    expect(
-      (remove as HTMLElement).compareDocumentPosition(drawn as Element) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // #3666's order: facts, profile, zone key, blocks table, then the actions.
+    const order = [
+      detail.querySelector('dl'),
+      detail.querySelector('[data-oyl-profile-chart]'),
+      detail.querySelector('[data-oyl-zone-key]'),
+      detail.querySelector('[role="region"] table'),
+      buttonSaying(detail, 'Delete'),
+    ];
+    expect(order.every((element) => element !== null && element !== undefined)).toBe(true);
+    for (let index = 0; index + 1 < order.length; index += 1) {
+      expect(
+        (order[index] as Element).compareDocumentPosition(order[index + 1] as Element) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        `element ${String(index)} comes before element ${String(index + 1)}`,
+      ).toBeTruthy();
+    }
+  });
+});
+
+describe('#3666 — a saved workout’s blocks as a table', () => {
+  const INTERVALS: WorkoutBlock = {
+    kind: 'intervals',
+    repeats: 5,
+    hardSeconds: seconds(120),
+    hardTarget: thresholdShare(1.05),
+    easySeconds: seconds(120),
+    easyTarget: thresholdShare(0.55),
+  };
+  const BLOCKS: readonly WorkoutBlock[] = [
+    { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6), label: 'Warm-up' },
+    INTERVALS,
+    { kind: 'ramp', seconds: seconds(300), from: thresholdShare(0.9), to: thresholdShare(0.5) },
+    { kind: 'free-ride', seconds: seconds(120) },
+  ];
+
+  async function table(): Promise<HTMLTableElement> {
+    const view = await render(
+      workoutStub(ATHLETE, [workout({ workout: { name: 'Sweet spot', blocks: BLOCKS } })]),
+      undefined,
+      'workout-1',
+    );
+    const found = view.container.querySelector<HTMLTableElement>('.oyl-selected table');
+    if (found === null) throw new Error('no blocks table');
+    return found;
+  }
+
+  const cells = (row: Element): string[] =>
+    [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? '');
+
+  it('has one row per block as written, in order — an intervals block is one row', async () => {
+    const rows = [...(await table()).querySelectorAll('tbody tr')].map(cells);
+    expect(rows).toEqual([
+      ['1', 'Steady: Warm-up', '10 min', '60% of threshold', '2 Endurance'],
+      [
+        '2',
+        'Intervals',
+        '20 min',
+        '5 × 2 min at 105%, 2 min at 55%',
+        '4 Threshold, then 1 Recovery',
+      ],
+      ['3', 'Ramp', '5 min', '90% to 50% of threshold', '3 Tempo to 1 Recovery'],
+      ['4', 'Free ride', '2 min', 'None: the trainer is released', 'None'],
+    ]);
+  });
+
+  it('is captioned, has column headers, and sits in a named, focusable scroll region', async () => {
+    const found = await table();
+    expect(found.caption?.textContent).toBe('Blocks, in order');
+    expect([...found.querySelectorAll('thead th')].map((th) => th.getAttribute('scope'))).toEqual([
+      'col',
+      'col',
+      'col',
+      'col',
+      'col',
+    ]);
+    const region = found.parentElement;
+    expect(region?.getAttribute('role')).toBe('region');
+    expect(region?.getAttribute('aria-labelledby')).toBe(found.caption?.id);
+    expect(region?.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('keeps the shape sentence on the route, as the summary ahead of the table', async () => {
+    const found = await table();
+    const summary = found.closest('.oyl-selected')?.querySelector('.oyl-blocks-summary');
+    expect(summary?.textContent).toBe(
+      'Shape10 min at 60%, 5 × 2 min at 105%, 2 min at 55%, 5 min ramping 90% to 50%, 2 min free riding',
+    );
+  });
+});
+
+describe('#3666 — Export and Delete, short and on one row', () => {
+  it('says one word each, and keeps the workout’s name in the accessible name after it', async () => {
+    const saved: DownloadableFile[] = [];
+    const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), saved);
+    const row = view.container.querySelector('.oyl-workout-actions');
+    const buttons = queryAll<HTMLButtonElement>(row ?? view.container, 'button');
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Export: Sweet spot',
+      'Delete: Sweet spot',
+    ]);
+    for (const [button, word] of [
+      [buttons[0], 'Export'],
+      [buttons[1], 'Delete'],
+    ] as const) {
+      const hidden = button?.querySelector('.oyl-visually-hidden');
+      expect(hidden?.textContent).toBe(': Sweet spot');
+      // The visible label starts the name (SC 2.5.3): only the hidden part follows it.
+      expect(button?.textContent?.startsWith(word)).toBe(true);
+      expect(button?.firstChild?.textContent).toBe(word);
+    }
+    // Delete last, and both in the one row after the table.
+    expect(buttons[1]?.className).toContain('oyl-workout-actions__delete');
   });
 });
 
@@ -577,7 +865,7 @@ describe('a workout can leave as a file and come back — #202, ADR 0017', () =>
   it('hands the browser a file named after the workout', async () => {
     const saved: DownloadableFile[] = [];
     const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), saved);
-    const button = buttonSaying(view.container, 'Export Sweet spot');
+    const button = buttonSaying(view.container, 'Export: Sweet spot');
     expect(button).toBeDefined();
     await activateWithKeyboard(button!);
     expect(saved).toHaveLength(1);
@@ -588,8 +876,8 @@ describe('a workout can leave as a file and come back — #202, ADR 0017', () =>
     // Offered and inert is worse than absent: a rider presses it, nothing
     // happens, and there is nothing on the screen that says why.
     const view = await render(workoutStub(ATHLETE, [workout()]), undefined, 'workout-1');
-    expect(buttonSaying(view.container, 'Export Sweet spot')).toBeUndefined();
-    expect(buttonSaying(view.container, 'Delete Sweet spot')).toBeDefined();
+    expect(buttonSaying(view.container, 'Export: Sweet spot')).toBeUndefined();
+    expect(buttonSaying(view.container, 'Delete: Sweet spot')).toBeDefined();
   });
 
   it('asks for a file rather than doing nothing when none was chosen', async () => {
@@ -781,7 +1069,13 @@ describe('#670 — a selected workout', () => {
     await settle();
     expect(view.container.textContent).not.toContain('Saved “Tempo”.');
     expect(view.container.textContent).not.toContain('Choose a workout file to import.');
-    expect(queryAll(view.container, '[role="status"], [aria-live]').length).toBe(0);
+    // #4542: the one region still mounted is the "Block N added" line's,
+    // which is there from load and says nothing until an add.
+    const regions = queryAll(view.container, '[role="status"], [aria-live]');
+    expect(regions.filter((region) => (region.textContent ?? '') !== '')).toEqual([]);
+    expect(regions.map((region) => region.hasAttribute('data-oyl-block-added-region'))).toEqual([
+      true,
+    ]);
   });
 
   it('does not carry one workout’s confirmation or export note to the next one chosen — #723', async () => {
@@ -797,8 +1091,8 @@ describe('#670 — a selected workout', () => {
       files.push(file);
     };
     const view = await renderWithSave(stub, files);
-    await activateWithKeyboard(buttonSaying(view.container, 'Export Sweet spot') as HTMLElement);
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Export: Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     expect(document.body.textContent).toContain('Delete “Sweet spot”?');
     expect(view.container.textContent).toContain('Sweet spot.oylworkout.json is ready');
 
@@ -873,7 +1167,7 @@ describe('#670 — a selected workout', () => {
     globalThis.location.hash = '#/workouts/selected/workout-1';
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     expect(globalThis.location.hash).toBe('#/workouts');
@@ -894,7 +1188,7 @@ describe('each message is said once, in one live region', () => {
   it('after a delete', async () => {
     const stub = workoutStub(ATHLETE, [workout()]);
     const view = await render(stub, undefined, 'workout-1');
-    await activateWithKeyboard(buttonSaying(view.container, 'Delete Sweet spot') as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
     await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
     await settle();
     await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);

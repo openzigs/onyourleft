@@ -366,7 +366,7 @@ declare global {
       readonly measure: () => StageMeasurement;
       /** The control. @see this file's header */
       readonly unstage: () => void;
-      /** What Capacitor's Android shell injects. @see theme.css §--oyl-safe-top */
+      /** What Capacitor's Android shell injected until #3594. @see theme.css §--oyl-safe-top */
       readonly setSafeArea: (pixels: number) => void;
       /** #439's control: the shell's old `min-height: 100vh`. @see restoreFullHeightShell */
       readonly restoreFullHeightShell: () => void;
@@ -667,9 +667,20 @@ const HUD_TOTALS = new URLSearchParams(window.location.search).get('totals') ===
 const HUD_DELIVERY_EVERYTHING =
   new URLSearchParams(window.location.search).get('deliveryview') === 'everything';
 
-/** #2079: `?hide=readings,route`, the HUD's panels turned off. */
-const HUD_HIDDEN = HUD_PANELS.filter((panel) =>
-  (new URLSearchParams(window.location.search).get('hide') ?? '').split(',').includes(panel),
+/**
+ * #2386: `?nearby=on`, the riders-near-you panel drawn. Off otherwise: this
+ * fixture rides with the pacer, so every ride here would carry the panel, and
+ * every spec that counts the panels or the tabs measures the HUD as it was
+ * before #2386. `ride-hud-panels.browser.spec.ts` §"#2386" measures it with
+ * this on, and the default ride as its control.
+ */
+const NEARBY_SHOWN = new URLSearchParams(window.location.search).get('nearby') === 'on';
+
+/** #2079: `?hide=readings,route`, the HUD's panels turned off — and #2386's, unless asked for. */
+const HUD_HIDDEN = HUD_PANELS.filter(
+  (panel) =>
+    (new URLSearchParams(window.location.search).get('hide') ?? '').split(',').includes(panel) ||
+    (panel === 'nearby' && !NEARBY_SHOWN),
 );
 const DELIVERY_TOWN = DELIVERY ? deliveryTown('harness') : undefined;
 
@@ -1085,7 +1096,17 @@ const IN_A_RACE = ROOM_QUERY === 'race' || RACE_VOICE || WITH_STANDINGS;
  * slot holds `ROOM_LOST_TEXT`, the longest sentence that slot carries.
  */
 const ROOM_NOTICE = ROOM_QUERY === 'paused' || ROOM_QUERY === 'lost' ? ROOM_QUERY : undefined;
-const RACE_ROOM = IN_A_RACE || ROOM_NOTICE !== undefined ? new ScriptedRoom() : undefined;
+/**
+ * `ride.html?room=draft` — #4591: a GROUP ride in a room that drafts, its
+ * welcome saying the room's draft strength, so the actions panel carries the
+ * rider's own *Draft strength* slider; the room sends a frame a second with
+ * one rider near, followed, so *Follow* and *Report* stand on the room's row
+ * above it — the row at its fullest on a group ride.
+ * `ride-room.browser.spec.ts` §"#4591" measures it, with sounds on too.
+ */
+const DRAFT_RIDE = ROOM_QUERY === 'draft';
+const RACE_ROOM =
+  IN_A_RACE || ROOM_NOTICE !== undefined || DRAFT_RIDE ? new ScriptedRoom() : undefined;
 const RACE_PORTS =
   RACE_ROOM === undefined
     ? {}
@@ -1501,6 +1522,13 @@ function measure(): StageMeasurement {
   // #1816: a Delivery round's throws, a row of their own under Pause.
   for (const control of document.querySelectorAll('.oyl-hud__throws button')) {
     items.push(item(`throw: ${textOf(control)}`, control));
+  }
+  // #4591: a group ride's own draft strength, its slider and the figure beside it.
+  for (const control of document.querySelectorAll('.oyl-hud__draft-strength input')) {
+    items.push(item(`draft strength: ${textOf(control.closest('label') ?? control)}`, control));
+  }
+  for (const figure of document.querySelectorAll('.oyl-hud__draft-strength-value')) {
+    items.push(item(`draft strength: figure ${textOf(figure)}`, figure));
   }
   // #400: the mute and the volume, when the rider turned sounds on.
   for (const control of document.querySelectorAll('.oyl-sound button, .oyl-sound input')) {
@@ -1970,6 +1998,7 @@ async function run(): Promise<void> {
       'on',
       LAP_RACE ? { laps: 3, items: 'on' } : undefined,
       RACE_VOICE ? 'https://discord.gg/example' : undefined,
+      DRAFT_RIDE ? 100 : undefined,
     );
     if (RACE_VOICE) {
       await until('the voice link', () =>
@@ -1989,6 +2018,36 @@ async function run(): Promise<void> {
         [...document.querySelectorAll('.oyl-hud__notices')].find((each) =>
           (each.textContent ?? '').includes(words),
         ),
+      );
+    } else if (DRAFT_RIDE) {
+      // #4591: one rider just ahead, carried on a frame a second (#3853's
+      // reason), followed, and the rider's own draft strength on the HUD.
+      const frameAt = (tick: number) => [
+        frameRider(
+          0,
+          400 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000,
+          RACE_FRAME_SPEED,
+          20,
+        ),
+        frameRider(
+          1,
+          404 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000,
+          RACE_FRAME_SPEED,
+        ),
+      ];
+      RACE_ROOM.frame(1, frameAt(1));
+      let tick = 1;
+      setInterval(() => {
+        tick += 1;
+        RACE_ROOM.frame(tick, frameAt(tick));
+      }, FRAME_INTERVAL_MS);
+      const follow = await until('Follow', () =>
+        labelled<HTMLButtonElement>('button', 'Follow the next rider near you'),
+      );
+      follow.click();
+      await until('Report', () => labelled<HTMLButtonElement>('.oyl-hud__report', 'Report'));
+      await until('the draft strength slider', () =>
+        document.querySelector('.oyl-hud__draft-strength input[type="range"]'),
       );
     } else if (WITH_STANDINGS) {
       // #1347: nine riders, this one fifth; 32 scalars is the longest name a

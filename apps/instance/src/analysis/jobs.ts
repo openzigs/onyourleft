@@ -94,7 +94,7 @@ import type { Proposal } from '@onyourleft/domain';
 
 import type { Caller, Outcome } from '../auth/identity.ts';
 import { RIDE_ID, rideStarts } from '../history/history.ts';
-import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
+import type { RateLimit, RateLimiters } from '../auth/rate-limit.ts';
 import type { FieldProblem } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
 import type {
@@ -110,6 +110,7 @@ import { pictureFaults, readRideInput } from './job-input.ts';
 import type { ReplanFailure } from './replan-agent.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
 import { REPLAN_TEMPLATE } from './replan-template.ts';
+import { parseSentRequest, type SentRequest } from './sent-log.ts';
 import { hostedOriginOf } from './hosted-key.ts';
 import type { AnalysisSource, SourceFailure } from './source.ts';
 import type { RaceHold } from './tactics-hold.ts';
@@ -294,6 +295,7 @@ export type JobStore = Pick<
   | 'interruptAnalysisJobs'
   | 'pruneAnalysisJobs'
   | 'listActivityRecords'
+  | 'listAnalysisSent'
 >;
 
 export interface AnalysisJobsOptions {
@@ -354,6 +356,11 @@ export interface AnalysisJobsOptions {
   readonly heartbeatMs?: number;
   readonly timers?: JobTimers;
   readonly starts?: RateLimit;
+  /**
+   * The set this makes its limiters in, which the caller sweeps (#4469): a
+   * limiter's athlete ids go when its window ends, not on its next use.
+   */
+  readonly limiters: RateLimiters;
   readonly retentionMs?: number;
 }
 
@@ -363,6 +370,16 @@ export interface JobView {
   readonly createdAt: number;
   readonly endedAt: number | null;
   readonly failure: string | null;
+}
+
+/**
+ * What a job sent a hosted service (#1741): its source, and each request in
+ * order, as it was recorded (`sent-log.ts`). A job on the instance's own
+ * model sent nothing, and says so with no request.
+ */
+export interface SentView {
+  readonly source: AnalysisSource;
+  readonly requests: readonly { readonly at: number; readonly request: SentRequest }[];
 }
 
 export interface AnalysisJobs {
@@ -387,6 +404,8 @@ export interface AnalysisJobs {
   ): Promise<Outcome<{ warming: boolean }>>;
   /** The caller's job, or `undefined`. */
   read(caller: Caller, jobId: string): Promise<JobView | undefined>;
+  /** What the caller's job sent a hosted service (#1741), or `undefined` when it is not theirs. */
+  sent(caller: Caller, jobId: string): Promise<SentView | undefined>;
   /** The caller's job's stream after `lastEventId`, or `undefined` when it is not theirs. */
   events(caller: Caller, jobId: string, lastEventId: string | null): Promise<Response | undefined>;
   /** Cancel the caller's job: its status afterwards, or `undefined` when it is not theirs. */
@@ -544,9 +563,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const timers = options.timers ?? PLATFORM_TIMERS;
   const retentionMs = options.retentionMs ?? DEFAULT_RETENTION_MS;
-  const starts = createRateLimiter(options.starts ?? DEFAULT_ANALYSIS_STARTS, now);
-  const replanStarts = createRateLimiter(options.replanStarts ?? DEFAULT_REPLAN_STARTS, now);
-  const replanWarms = createRateLimiter(DEFAULT_REPLAN_WARMS, now);
+  const starts = options.limiters.make(options.starts ?? DEFAULT_ANALYSIS_STARTS);
+  const replanStarts = options.limiters.make(options.replanStarts ?? DEFAULT_REPLAN_STARTS);
+  const replanWarms = options.limiters.make(DEFAULT_REPLAN_WARMS);
   /** The athletes whose warm-up is in flight, and how to stop each: one at a time an athlete. */
   const warming = new Map<string, AbortController>();
 
@@ -1021,6 +1040,18 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
             endedAt: job.endedAt,
             failure: job.failure,
           };
+    },
+
+    async sent(caller, id) {
+      const job = await store.getAnalysisJob(caller.athleteId, id);
+      // A re-plan's requests are not recorded (`sent-log.ts` §"Only a
+      // write-up"), so it has no record to show, not an empty one.
+      if (job === undefined || job.templateVersion === REPLAN_TEMPLATE.version) return undefined;
+      const requests = (await store.listAnalysisSent(caller.athleteId, id)).flatMap((row) => {
+        const request = parseSentRequest(row.body);
+        return request === undefined ? [] : [{ at: row.at, request }];
+      });
+      return { source: job.source, requests };
     },
 
     async events(caller, id, lastEventId) {

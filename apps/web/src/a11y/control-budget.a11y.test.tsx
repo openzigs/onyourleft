@@ -135,8 +135,10 @@ const BUDGET: Record<RouteId, RouteBudget> = {
       // on), Music (2), Ride sounds (2) and the Announcements switch (1); the
       // 22 interval radios are under its Advanced disclosure. 31 on #3642's
       // branch. #3663: and the workout's block-notes switch (1); the steady
-      // power tone's switch is under the same Advanced disclosure.
-      'empty/look-and-sound': 10,
+      // power tone's switch is under the same Advanced disclosure. #3664:
+      // and the countdown notes' switch (1), raised on purpose: the issue
+      // puts it directly under the block notes', always drawn as they are.
+      'empty/look-and-sound': 11,
       // #3643: Layout (2), Size of the numbers (3) and Ride controls (1); the
       // other 25 are under its Advanced disclosure. 31 on #3642's branch.
       'empty/ride-screen': 6,
@@ -147,7 +149,7 @@ const BUDGET: Record<RouteId, RouteBudget> = {
       'empty/workout-goals': 10,
       'empty/server-and-storage': 0,
       'populated/you': 10,
-      'populated/look-and-sound': 10,
+      'populated/look-and-sound': 11,
       'populated/ride-screen': 6,
       'populated/games-and-world': 13,
       'populated/maps': 1,
@@ -164,9 +166,20 @@ const BUDGET: Record<RouteId, RouteBudget> = {
         'the licences of what the app ships, a list that grows with its dependencies, not with this screen',
     },
   },
-  // #3650 (open) makes the connected Instance screen a list of sections, each
-  // held to 16 here; until it lands the route carries today's count whole.
-  instance: { empty: 2, populated: 16 },
+  // #3650: connected, the screen is a list of sections — links only — and
+  // each section is counted on its own; the 16 the one page held, split. Not
+  // connected (the empty fixture) it is still one page.
+  instance: {
+    empty: 2,
+    populated: 0,
+    parts: {
+      'populated/connection': 1,
+      'populated/name': 2,
+      'populated/devices': 3,
+      'populated/card': 3,
+      'populated/hosted-model': 7,
+    },
+  },
   'find-threshold': { empty: 9, populated: 9 },
   moderation: { empty: 0, populated: 34 },
   operate: { empty: 0, populated: 16 },
@@ -215,12 +228,18 @@ async function measure(route: RouteDefinition, fixture: Fixture): Promise<Map<st
     if (pane === null) throw new Error(`${route.id} → ${part}: no detail pane`);
     return pane;
   };
-  await visitEverySelection(route, (id) => {
-    counts.set(`${fixture}/${id}`, controlsInFront(detail(id)).length);
-  });
+  // #3650: Instance is a list of sections only once connected, as the
+  // populated fixture is.
+  await visitEverySelection(
+    route,
+    (id) => {
+      counts.set(`${fixture}/${id}`, controlsInFront(detail(id)).length);
+    },
+    fixture === 'populated',
+  );
   if (
     fixture === 'populated' &&
-    everySelection(route) === undefined &&
+    everySelection(route, true) === undefined &&
     (await selectFixtureItem(route))
   ) {
     counts.set(`${fixture}/${SELECTED}`, controlsInFront(detail(SELECTED)).length);
@@ -282,9 +301,10 @@ describe('#3651 — every route’s controls, within its budget', () => {
         expect(count, `${routeId} ${part}`).toBeLessThanOrEqual(PART_CEILING);
       }
     }
-    // Settings and Files are lists of parts; each must have one.
+    // Settings, Files and a connected Instance are lists of parts; each must have one.
     expect(Object.keys(BUDGET.settings.parts ?? {})).not.toHaveLength(0);
     expect(Object.keys(BUDGET.transfer.parts ?? {})).not.toHaveLength(0);
+    expect(Object.keys(BUDGET.instance.parts ?? {})).not.toHaveLength(0);
   });
 
   it('gives a reason for every route it does not budget on the populated fixture', () => {

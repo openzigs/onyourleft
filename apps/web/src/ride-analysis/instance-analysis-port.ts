@@ -11,7 +11,7 @@
  * it — can cancel it, picks it up again after a dropped connection or a
  * reopened page, and, when it succeeds, screens the write-up on this device,
  * saves it and tells the instance so. `instance-analysis.ts` §
- * `createInstanceAnalysis` implements it and `main.tsx` builds it.
+ * `createInstanceAnalysis` implements it and `late-ports.ts` builds it.
  *
  * ## Why a `*-port.ts`
  *
@@ -33,7 +33,7 @@
 import type { ActivityId } from '@onyourleft/store';
 import type { ScreenedWriteUp } from '@onyourleft/analysis';
 
-import type { InstanceJobSource } from './instance-job';
+import type { InstanceJobSource, SentRecord } from './instance-job';
 
 /**
  * How an ask ended (#804's shape, kept here since #1103 removed the device's
@@ -102,6 +102,12 @@ export interface InstanceAnalysisPort {
   ): Promise<InstanceAskOutcome>;
   /** Ask the instance to cancel this ride's job. A follow then ends with the cancel's sentence. */
   cancel(activityId: ActivityId): Promise<void>;
+  /**
+   * What the job that wrote a saved write-up sent a hosted service (#1741,
+   * ADR 0046 D-10), read from the instance when the rider asks to see it.
+   * Settles; never rejects. Sends nothing but the job's id.
+   */
+  sentRecord(jobId: string): Promise<SentRecord>;
   /** The recording, so the page stops following while a ride is recorded. Absent: never. */
   readonly ride?: RideInProgressWatch;
 }

@@ -56,6 +56,7 @@ import {
 import { CUES_STORAGE_KEY, DEFAULT_CUES } from './cue-preference';
 import {
   BLOCK_NOTES_LABEL,
+  COUNTDOWN_LABEL,
   SettingsView,
   SOUND_SWITCHES_NEED_MASTER,
   TONE_DESCRIPTION,
@@ -541,6 +542,14 @@ describe('a workout — #400', () => {
     };
   }
 
+  /**
+   * The ride region's clock, ten seconds on at every {@link show} — D4, #3837:
+   * a workout's start is now said ("Workout in control: …"), and that
+   * sentence holds the region's window. A block change shown at once after it
+   * would wait for the window; a ride's block changes do not come seconds
+   * after its start, so each render here is seconds apart.
+   */
+  let clock = 1000;
   const panel = (
     workout: RideWorkoutSnapshot | undefined,
     power: number | undefined,
@@ -555,6 +564,7 @@ describe('a workout — #400', () => {
       onEnd={() => undefined}
       power={power}
       sounds={sounds}
+      announcerClock={() => clock}
     />
   );
 
@@ -563,6 +573,7 @@ describe('a workout — #400', () => {
     power: number | undefined,
     sounds: CueOutput = output,
   ) {
+    clock += 10;
     if (mounted === undefined) mounted = await mount(panel(workout, power, sounds));
     else await mounted.rerender(panel(workout, power, sounds));
     await settle();
@@ -700,6 +711,8 @@ describe('a workout — #400', () => {
     await press(button('Ride Sweet spot'));
     await show(riding(), 150);
     const lost: TrainerSnapshot = { ...trainer, hasControl: false, lost: 'permission-lost' };
+    // Seconds after the start, as {@link show} renders (D4, #3837).
+    clock += 10;
     await mounted?.rerender(
       <WorkoutPanel
         trainer={lost}
@@ -710,6 +723,7 @@ describe('a workout — #400', () => {
         onEnd={() => undefined}
         power={230}
         sounds={output}
+        announcerClock={() => clock}
       />,
     );
     await settle();
@@ -943,6 +957,26 @@ describe('the workout sounds’ own switches on Settings — #3663', () => {
 
     await press(tone);
     expect(switchNamed(TONE_LABEL)?.checked).toBe(true);
+  });
+
+  it('draws the countdown notes’ switch directly under the block notes’, operable, and says when it plays — #3664', async () => {
+    await settings();
+    const notes = switchNamed(BLOCK_NOTES_LABEL);
+    const countdown = switchNamed(COUNTDOWN_LABEL);
+    expect(countdown?.type).toBe('checkbox');
+    expect(countdown !== undefined && drawn(countdown)).toBe(true);
+    expect(countdown?.disabled).toBe(false);
+    expect(countdown?.checked).toBe(true);
+    // Directly under: the next switch in the document after the block notes'.
+    const switches = queryAll<HTMLInputElement>(document.body, '.oyl-sounds input[role="switch"]');
+    expect(switches.indexOf(countdown as HTMLInputElement)).toBe(
+      switches.indexOf(notes as HTMLInputElement) + 1,
+    );
+    expect(countdown?.closest('label')?.className).toBe(notes?.closest('label')?.className);
+    expect(describedBy(countdown)).toEqual([SOUND_SWITCHES_NEED_MASTER]);
+    await press(countdown);
+    expect(switchNamed(COUNTDOWN_LABEL)?.checked).toBe(false);
+    expect(switchNamed(BLOCK_NOTES_LABEL)?.checked).toBe(true);
   });
 
   it('keeps both drawn with the master on, and drops only the sentence about the master', async () => {

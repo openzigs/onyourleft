@@ -199,6 +199,41 @@ describe('the first key an instance sees registers an athlete', () => {
   });
 });
 
+describe('a renewal registers nobody (#4514)', () => {
+  it('refuses `renew: true` from a key the instance does not hold, and creates nothing', async () => {
+    const w = await start({ registration: 'open' });
+    const answer = await w.signIn(await testDevice(), { renew: true });
+    expect(answer.status).toBe(401);
+    expect(codeOf(answer.body)).toBe('unauthenticated');
+    expect(await w.freshRead((store) => store.anyAthlete())).toBe(false);
+  });
+
+  it('refuses it once the account is erased, where a sign-in without it registers anew', async () => {
+    const w = await start({ registration: 'open' });
+    const device = await testDevice();
+    const first = await w.signIn(device);
+    await w.freshRead((store) => store.eraseAthlete(first.body.athleteId as string));
+    const renewed = await w.signIn(device, { renew: true });
+    expect(codeOf(renewed.body)).toBe('unauthenticated');
+    expect(await w.freshRead((store) => store.anyAthlete())).toBe(false);
+    // The control: the same key with no `renew` registers a new athlete.
+    const again = await w.signIn(device);
+    expect(again.body.registered).toBe(true);
+  });
+
+  it('signs in a key the instance holds as any sign-in does, with a new session', async () => {
+    const w = await start();
+    const device = await testDevice();
+    const first = await w.signIn(device);
+    const renewed = await w.signIn(device, { renew: true });
+    expect(renewed.status).toBe(200);
+    expect(renewed.body.athleteId).toBe(first.body.athleteId);
+    expect(renewed.body.registered).toBe(false);
+    expect(renewed.body.sessionToken).not.toBe(first.body.sessionToken);
+    expect(typeof renewed.body.expiresAt).toBe('number');
+  });
+});
+
 describe('the session token', () => {
   it('is never stored: only its SHA-256 is, and the raw token is in no byte of the database', async () => {
     const w = await start();
@@ -270,14 +305,16 @@ describe('what the rate limits hold, and for how long — #892 review', () => {
     expect((await w.identity.requestEmailRecovery('rider@example.org', '203.0.113.9')).ok).toBe(
       true,
     );
-    expect(w.identity.heldRateLimitKeys()).toBe(2);
+    // The internet address's minute, and two hour-long keys (#4201): the
+    // email address, and the internet address's ask of it.
+    expect(w.identity.heldRateLimitKeys()).toBe(3);
     w.clock.ms = (Math.floor(w.clock.ms / 60_000) + 1) * 60_000;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
     const hourEnd = (Math.floor(w.clock.ms / 3_600_000) + 1) * 3_600_000;
     w.clock.ms = hourEnd - 1;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
     w.clock.ms = hourEnd;
     w.identity.sweepRateLimits();
     expect(w.identity.heldRateLimitKeys()).toBe(0);

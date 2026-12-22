@@ -15,7 +15,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method of
  * {@link SyncPort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createSyncPort}.
+ * `late-ports.ts` is the only production code that names {@link createSyncPort}.
  *
  * ## Nothing for a rider with no instance
  *
@@ -56,6 +56,8 @@ import type { ActivityId, ActivityStore, AthleteId } from '@onyourleft/store';
 import { webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
 
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
+import type { ZoneSweep } from './leaderboard-port';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
 import {
@@ -73,7 +75,7 @@ import {
 export type SyncPortStore = SyncStore & Pick<ActivityStore, 'putTrustedDeviceKey'>;
 
 export interface SyncPortDependencies extends SealingDependencies {
-  /** The local store, asked for at each use: `localStore()` in `main.tsx`. */
+  /** The local store, asked for at each use: `localStore()` in `main.tsx`, handed to `late-ports.ts`. */
   readonly store: () => SyncPortStore;
   readonly athleteId: AthleteId;
   /** The zone a pulled ride is imported in when its record names none it can use. */
@@ -87,9 +89,20 @@ export interface SyncPortDependencies extends SealingDependencies {
   readonly newDocumentId: () => string;
   /**
    * The route a ride is offered to be raced on, or `null` (#331) —
-   * `detail/race-consent.ts` §`raceRouteOf`, bound in `main.tsx`.
+   * `detail/race-consent.ts` §`raceRouteOf`, bound in `late-ports.ts`.
    */
   readonly raceRoute: (activityId: ActivityId) => Promise<string | null>;
+  /**
+   * Run after every sync that ran (#4283): the leaderboard port's
+   * `sweepZones`, bound in `late-ports.ts`, so what a zone added since now
+   * covers comes off the instance on the next sync. What it came to is not
+   * the sync's: a sweep that fails is tried again on the next one. Since
+   * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
+   * one sweep at a time, with at most one waiting behind it: the syncs while
+   * one waits share it. Since #4472 it also runs after a sync the instance
+   * refused, where that is safe ({@link SyncOutcome}).
+   */
+  readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
 
 /** Whether this device may sync now, read from this device alone. */
@@ -102,11 +115,57 @@ export type SyncAvailability =
   | { readonly kind: 'offered' };
 
 export type SyncOutcome =
-  | { readonly kind: 'synced'; readonly report: SyncReport }
-  | { readonly kind: 'refused'; readonly text: string };
+  | {
+      readonly kind: 'synced';
+      readonly report: SyncReport;
+      /**
+       * #4470: the zone sweep this sync started, which runs after the sync
+       * has reported, so a sync's time does not grow with the instance's size.
+       * `undefined` when it could not ask the instance, or failed; absent with
+       * no sweep to run.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    }
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      /**
+       * #4472: the zone sweep, run after a sync the instance answered and
+       * refused, where that is safe: the session is held and signed in, and
+       * the sweep's reads and withdrawals each stand alone. Absent when the
+       * instance did not answer, no longer accepts the sign-in, asked this
+       * device to slow down or is failing ({@link NO_SWEEP_AFTER}), or the
+       * sync failed on this device.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    };
+
+/**
+ * #4472: the refusals after which no zone sweep is sent. `rate_limited` (429)
+ * asked this device for fewer requests, and `internal`, `unavailable` and
+ * `unknown` (a 5xx, or an answer with no error body) say the instance is
+ * failing: a sweep would add requests to an instance that cannot take them,
+ * and would most likely fail with nothing new to tell the rider. The next sync
+ * sweeps again.
+ */
+const NO_SWEEP_AFTER: ReadonlySet<string> = new Set([
+  'rate_limited',
+  'internal',
+  'unavailable',
+  'unknown',
+]);
 
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
+
+/**
+ * Whether the account holds the consent to health data (#3974), from
+ * `GET /v1/auth/account`: `unknown` when it could not be read.
+ */
+export type HealthDataConsentState = 'given' | 'missing' | 'unknown';
+
+export type HealthDataConsentOutcome =
+  { readonly kind: 'given' } | { readonly kind: 'refused'; readonly text: string };
 
 /** What the sync panel may ask. */
 export interface SyncPort {
@@ -119,6 +178,18 @@ export interface SyncPort {
    * the screen only after the rider confirmed it; never from what an instance said.
    */
   admitKey(publicKey: string): Promise<AdmitOutcome>;
+  /**
+   * Whether the account holds the consent to health data (#3974), sealed:
+   * asked only after the instance held a sync (`account_unconfirmed`), so the
+   * panel names the consent only when it is what is missing.
+   */
+  healthDataConsent(): Promise<HealthDataConsentState>;
+  /**
+   * Give the consent to health data after sign-up (#3974, ADR 0105 D-4.5),
+   * sealed, in the wording the panel showed: called only from the rider's
+   * own press of the panel's consent control.
+   */
+  consentToHealthData(): Promise<HealthDataConsentOutcome>;
 }
 
 /**
@@ -133,6 +204,10 @@ export const SYNC_REFUSAL_TEXT = {
     'and connect again.',
   other: 'The instance refused to sync, so nothing was synced. Nothing on this device was changed.',
   'not-a-key': 'That is not a device key this app can trust.',
+  /** #3974: the consent to health data was not recorded. Owner-approved 2026-12-12 (#4308). */
+  'consent-not-given':
+    'The instance did not record your consent, so it still keeps nothing you sync. Try again ' +
+    'when it is running and this device is online.',
 } as const;
 
 /** A key, shortened to what a rider can compare by eye — as the Instance screen shows it. */
@@ -167,11 +242,39 @@ export function answeringTransport(transport: SyncTransport): SyncTransport {
   };
 }
 
-/** The production {@link SyncPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link SyncPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
   const session = heldSealedSession(dependencies);
   const now = (): number => (dependencies.now ?? (() => Date.now()))();
   let running: Promise<SyncOutcome> | undefined;
+  /**
+   * #4470: the last sweep started, so the next waits for it: one sweep at a
+   * time, each asking the instance one request at a time.
+   */
+  let sweeping: Promise<unknown> = Promise.resolve();
+  /**
+   * The sweep waiting behind the running one, until it starts. A sync while
+   * one waits shares it rather than queueing another: a sweep reads the zones
+   * and the list when it starts, so the waiting one already answers for that
+   * sync, and syncs during a long sweep queue one full list read, not one each.
+   */
+  let waiting: Promise<ZoneSweep | undefined> | undefined;
+
+  /** Start `afterSync` once the sweep before it is done; a failure of it is not the sync's. */
+  const sweepAfter = (
+    afterSync: () => Promise<ZoneSweep | undefined>,
+  ): Promise<ZoneSweep | undefined> => {
+    if (waiting !== undefined) return waiting;
+    const swept = sweeping
+      .then(() => {
+        waiting = undefined;
+        return afterSync();
+      })
+      .catch(() => undefined);
+    waiting = swept;
+    sweeping = swept;
+    return swept;
+  };
 
   const run = async (): Promise<SyncOutcome> => {
     const held = await session();
@@ -193,13 +296,23 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         newDocumentId: dependencies.newDocumentId,
         raceRoute: dependencies.raceRoute,
       });
-      return { kind: 'synced', report };
+      const { afterSync } = dependencies;
+      return afterSync === undefined
+        ? { kind: 'synced', report }
+        : { kind: 'synced', report, swept: sweepAfter(afterSync) };
     } catch (error) {
       if (error instanceof InstanceSyncError) {
         if (error.code === 'no-answer')
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] };
         if (error.code === 'unauthenticated') {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        }
+        // #4472: the instance answered, and this device is still signed in to
+        // it, so what a zone now covers is still taken off — unless it asked
+        // for fewer requests or is failing ({@link NO_SWEEP_AFTER}).
+        const { afterSync } = dependencies;
+        if (afterSync !== undefined && !NO_SWEEP_AFTER.has(error.code)) {
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other, swept: sweepAfter(afterSync) };
         }
       }
       return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other };
@@ -221,6 +334,41 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         running = undefined;
       });
       return running;
+    },
+    healthDataConsent: async () => {
+      try {
+        const held = await session();
+        if (held.kind === 'closed') return 'unknown';
+        const answer = await held.sealed.call('GET', '/v1/auth/account', { token: held.token });
+        if (answer.status !== 200) return 'unknown';
+        const at = (answer.body as { healthDataConsentedAt?: unknown } | null)
+          ?.healthDataConsentedAt;
+        return typeof at === 'number' ? 'given' : at === null ? 'missing' : 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    },
+    consentToHealthData: async () => {
+      const refused = { kind: 'refused', text: SYNC_REFUSAL_TEXT['consent-not-given'] } as const;
+      try {
+        const held = await session();
+        if (held.kind === 'closed') return { kind: 'refused', text: held.text };
+        const answer = await held.sealed.call('POST', '/v1/auth/health-data-consent', {
+          token: held.token,
+          body: {
+            consentsToHealthData: true,
+            healthDataConsentVersion: HEALTH_DATA_CONSENT_VERSION,
+          },
+        });
+        if (answer.status === 401)
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        // Read back from the instance's answer: a 200 that holds no date is not a consent.
+        const at = (answer.body as { healthDataConsentedAt?: unknown } | null)
+          ?.healthDataConsentedAt;
+        return answer.status === 200 && typeof at === 'number' ? { kind: 'given' } : refused;
+      } catch {
+        return refused;
+      }
     },
     admitKey: async (publicKey) => {
       if (!isHexOfLength(publicKey, 32)) {

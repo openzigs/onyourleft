@@ -77,7 +77,17 @@ export function aerodynamicDragForceNewtons(input: {
   readonly airDensityKilogramsPerCubicMetre: number;
   readonly coefficients?: Partial<PhysicsCoefficients>;
 }): number {
-  const coefficients = withDefaultCoefficients(input.coefficients);
+  return aerodynamicDrag(input, withDefaultCoefficients(input.coefficients));
+}
+
+/** {@link aerodynamicDragForceNewtons} on a set already filled. */
+function aerodynamicDrag(
+  input: {
+    readonly airSpeedMetresPerSecond: number;
+    readonly airDensityKilogramsPerCubicMetre: number;
+  },
+  coefficients: PhysicsCoefficients,
+): number {
   const area = dragAreaSquareMetres(coefficients) + coefficients.spokeDragAreaSquareMetres;
   const speed = input.airSpeedMetresPerSecond;
   return 0.5 * input.airDensityKilogramsPerCubicMetre * area * speed * Math.abs(speed);
@@ -103,7 +113,14 @@ export function rollingResistanceForceNewtons(input: {
   readonly grade: GradePercent;
   readonly coefficients?: Partial<PhysicsCoefficients>;
 }): number {
-  const coefficients = withDefaultCoefficients(input.coefficients);
+  return rollingResistance(input, withDefaultCoefficients(input.coefficients));
+}
+
+/** {@link rollingResistanceForceNewtons} on a set already filled. */
+function rollingResistance(
+  input: { readonly totalMass: Kilograms; readonly grade: GradePercent },
+  coefficients: PhysicsCoefficients,
+): number {
   const slopeAngle = Math.atan(gradeRatio(input.grade));
   return (
     Math.cos(slopeAngle) *
@@ -153,7 +170,14 @@ export function bearingFrictionForceNewtons(input: {
   readonly groundSpeed: MetresPerSecond;
   readonly coefficients?: Partial<PhysicsCoefficients>;
 }): number {
-  const coefficients = withDefaultCoefficients(input.coefficients);
+  return bearingFriction(input, withDefaultCoefficients(input.coefficients));
+}
+
+/** {@link bearingFrictionForceNewtons} on a set already filled. */
+function bearingFriction(
+  input: { readonly groundSpeed: MetresPerSecond },
+  coefficients: PhysicsCoefficients,
+): number {
   return (
     coefficients.bearingFrictionConstantNewtons +
     coefficients.bearingFrictionPerMetrePerSecondNewtonSeconds * input.groundSpeed
@@ -200,26 +224,49 @@ export interface ResistiveForces {
   readonly totalNewtons: number;
 }
 
-/** Every term of the balance, evaluated at one speed on one gradient. */
-export function resistiveForces(input: {
+/** Where {@link resistiveForces} evaluates the balance: one speed on one gradient. */
+export interface ResistiveForcesInput {
   readonly groundSpeed: MetresPerSecond;
   readonly headwindMetresPerSecond?: number;
   readonly totalMass: Kilograms;
   readonly grade: GradePercent;
   readonly airDensityKilogramsPerCubicMetre: number;
   readonly coefficients?: Partial<PhysicsCoefficients>;
-}): ResistiveForces {
-  const aerodynamicNewtons = aerodynamicDragForceNewtons({
-    airSpeedMetresPerSecond: airSpeedMetresPerSecond(
-      input.groundSpeed,
-      input.headwindMetresPerSecond,
-    ),
-    airDensityKilogramsPerCubicMetre: input.airDensityKilogramsPerCubicMetre,
-    coefficients: input.coefficients,
-  });
-  const rollingResistanceNewtons = rollingResistanceForceNewtons(input);
+}
+
+/** Every term of the balance, evaluated at one speed on one gradient. */
+export function resistiveForces(input: ResistiveForcesInput): ResistiveForces {
+  return resistiveForcesFilled(input, withDefaultCoefficients(input.coefficients));
+}
+
+/**
+ * {@link resistiveForces} on `coefficients`, a set its caller has already
+ * filled, which is used in place of `input.coefficients`. Not exported from the
+ * package: `advance` and `powerRequired` fill their set once and come here.
+ *
+ * #1688: `advance` evaluates the balance twice in every sub-step, and each of
+ * the three terms that read a coefficient filled the set again, three new
+ * objects per evaluation. In the instance's report-age race model that was
+ * most of the time a race took (`report-age.test.ts`, past its 5 s under
+ * coverage on CI). The terms below are the same arithmetic on the same values.
+ */
+export function resistiveForcesFilled(
+  input: ResistiveForcesInput,
+  coefficients: PhysicsCoefficients,
+): ResistiveForces {
+  const aerodynamicNewtons = aerodynamicDrag(
+    {
+      airSpeedMetresPerSecond: airSpeedMetresPerSecond(
+        input.groundSpeed,
+        input.headwindMetresPerSecond,
+      ),
+      airDensityKilogramsPerCubicMetre: input.airDensityKilogramsPerCubicMetre,
+    },
+    coefficients,
+  );
+  const rollingResistanceNewtons = rollingResistance(input, coefficients);
   const gravityNewtons = gravityForceNewtons(input);
-  const bearingFrictionNewtons = bearingFrictionForceNewtons(input);
+  const bearingFrictionNewtons = bearingFriction(input, coefficients);
   return {
     aerodynamicNewtons,
     rollingResistanceNewtons,

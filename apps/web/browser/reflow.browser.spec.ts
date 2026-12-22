@@ -491,14 +491,13 @@ test.describe('the route planner at tablet width — #2006', () => {
  * panel's controls are laid out, so a disclosure that never opened cannot
  * pass it; then that nothing in the panel reaches past the screen.
  *
- * ⚠️ **But a `Stepper` at twice the size**: its 8 rem box between two 3 rem
- * buttons is 384 px, which a 390 px phone's panel cannot hold, so the wind's
- * two steppers and the preview's reach 448 px and the page is 448 px wide —
- * #3628's own width and its own cause (the group setup's stepper), on `main`
- * before this change as well, where the wind was in the panel and the
- * preview a tile beside it. That part is #3628's to fix: at twice the size
- * the steppers and their labels are exempt here and the page's width is
- * printed, and every other thing in the panel must be inside the screen.
+ * ⚠️ **Steppers included, at both sizes, since #3628.** Until then a
+ * `Stepper` at twice the size reached 448 px — #3628's own width — and this
+ * case exempted the steppers and their labels at that size and held the
+ * page's width at the default size only. #3642 made a stepper's box give up
+ * width, and #3628 a loadout step 48 px wide at any text size (`theme.css`
+ * §"#1992, PR #2113's ruling"), so nothing in the panel is exempt and the page
+ * is held to the screen at both.
  */
 test.describe('the game chooser with Advanced open reflows — #3647', () => {
   const game = ALL_ROUTES.find((each) => each.id === 'game');
@@ -512,16 +511,8 @@ test.describe('the game chooser with Advanced open reflows — #3647', () => {
       if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
       await page.locator('details.oyl-advanced > summary').click();
       await page.getByRole('switch', { name: 'Ride in a wind' }).click();
-      const read = await page.evaluate((exemptSteppers) => {
+      const read = await page.evaluate(() => {
         const panel = document.querySelector('details.oyl-advanced[open] .oyl-advanced__panel');
-        // #3628: a stepper, its parts, the boxes that hold one, and its own
-        // label, which wraps to the width the stepper gives their box.
-        const exempt = (each: Element): boolean =>
-          exemptSteppers &&
-          (each.closest('.oyl-stepper') !== null ||
-            each.querySelector('.oyl-stepper') !== null ||
-            (each instanceof HTMLLabelElement &&
-              (each.control?.closest('.oyl-stepper') ?? null) !== null));
         const laidOut = [...(panel?.querySelectorAll('input, button') ?? [])].filter((each) => {
           const box = each.getBoundingClientRect();
           return box.width > 0 && box.height > 0;
@@ -531,21 +522,94 @@ test.describe('the game chooser with Advanced open reflows — #3647', () => {
           laidOut: laidOut.length,
           widest: Math.max(
             0,
-            ...[...(panel?.querySelectorAll('*') ?? [])]
-              .filter((each) => !exempt(each))
-              .map((each) => each.getBoundingClientRect().right),
+            ...[...(panel?.querySelectorAll('*') ?? [])].map(
+              (each) => each.getBoundingClientRect().right,
+            ),
           ),
           pageWidth: document.documentElement.scrollWidth,
           viewport: document.documentElement.clientWidth,
         };
-      }, scale === 2);
+      });
       console.log(
-        `#3647 Advanced open at 390×844, ${String(scale)}× text: ${String(read.laidOut)} controls laid out, the panel's rightmost edge${scale === 2 ? ' but the steppers (#3628)' : ''} at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}`,
+        `#3647 Advanced open at 390×844, ${String(scale)}× text: ${String(read.laidOut)} controls laid out, the panel's rightmost edge at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}`,
       );
       expect(read.open, 'Advanced did not open').toBe(true);
       // The position's three, the wind's switch and its two steppers' boxes and
       // buttons, and the preview's stepper, box, four speed-ups and button.
       expect(read.laidOut).toBeGreaterThanOrEqual(10);
+      expect(read.widest).toBeLessThanOrEqual(read.viewport + 0.5);
+      expect(read.pageWidth).toBeLessThanOrEqual(read.viewport);
+    });
+  }
+});
+
+/**
+ * #3689: Analysis' thresholds section with its longest line under the power
+ * field — how the threshold was set and, ten weeks on, that a fresh test keeps
+ * targets right (`?threshold=230&setby=stale`) — on a phone upright at the
+ * default text size and at twice it, as #3647's case above doubles it. The
+ * case first holds that the line is laid out, so a fixture that drew no line
+ * cannot pass it; then that nothing in the section reaches past the screen,
+ * and that no line of the form is clipped.
+ *
+ * ⚠️ **The page's own width is held at the default size only**, as the walks
+ * above hold every route. At twice the size the Analysis page was 410 px wide
+ * in 390 on CI's runner (20 px past it) with this section well inside it
+ * (326 px), so something else on the page overflows there: #4545, for which
+ * this case logs every element that reaches past the screen. The section's
+ * own heading measured wider than its box at that size too, which is #4545's
+ * as well.
+ */
+test.describe('Analysis’ thresholds section with how they were set reflows — #3689', () => {
+  const analysis = ALL_ROUTES.find((each) => each.id === 'analysis');
+  if (analysis === undefined) {
+    throw new Error('the route table has no analysis route');
+  }
+  for (const scale of [1, 2] as const) {
+    test(`at 390×844, ${scale === 1 ? 'the default' : 'twice the'} text size`, async ({ page }) => {
+      await open(page, 390, 844, 'data=populated&threshold=230&setby=stale');
+      await visit(page, hrefFor(analysis));
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      const line = page.locator('[data-oyl-threshold-set-by]');
+      await expect(line).toContainText('weeks ago');
+      const read = await page.evaluate(() => {
+        const viewport = document.documentElement.clientWidth;
+        const section = document.querySelector('[data-oyl-threshold-set-by]')?.closest('section');
+        const parts = [...(section?.querySelectorAll('*') ?? [])];
+        const box = document.querySelector('[data-oyl-threshold-set-by]')?.getBoundingClientRect();
+        // The leaves past the screen, anywhere on the page: for the follow-up.
+        const past = [...document.body.querySelectorAll('*')].filter(
+          (each) =>
+            each.getBoundingClientRect().right > viewport + 0.5 &&
+            ![...each.children].some(
+              (child) => child.getBoundingClientRect().right > viewport + 0.5,
+            ),
+        );
+        return {
+          laidOut: box !== undefined && box.width > 0 && box.height > 0,
+          widest: Math.max(0, ...parts.map((each) => each.getBoundingClientRect().right)),
+          // The form's own lines: the section's heading, with its ⓘ, is
+          // #4545's to look at with the rest of the page at this size.
+          clipped: [
+            ...(document
+              .querySelector('[data-oyl-threshold-set-by]')
+              ?.parentElement?.querySelectorAll('p, label, a, button') ?? []),
+          ]
+            .filter((each) => each.scrollWidth > each.clientWidth + 1)
+            .map((each) => each.textContent?.slice(0, 40) ?? each.tagName),
+          past: past.map(
+            (each) =>
+              `${each.tagName.toLowerCase()}.${[...each.classList].join('.')} “${(each.textContent ?? '').trim().slice(0, 30)}” → ${each.getBoundingClientRect().right.toFixed(0)} px`,
+          ),
+          pageWidth: document.documentElement.scrollWidth,
+          viewport,
+        };
+      });
+      console.log(
+        `#3689 Analysis thresholds at 390×844, ${String(scale)}× text: the section's rightmost edge at ${read.widest.toFixed(1)} px, the page ${String(read.pageWidth)} px wide in ${String(read.viewport)}; past the screen: ${read.past.length === 0 ? 'nothing' : read.past.join('; ')}`,
+      );
+      expect(read.laidOut, 'the set-by line was not laid out').toBe(true);
+      expect(read.clipped).toEqual([]);
       expect(read.widest).toBeLessThanOrEqual(read.viewport + 0.5);
       if (scale === 1) expect(read.pageWidth).toBeLessThanOrEqual(read.viewport);
     });

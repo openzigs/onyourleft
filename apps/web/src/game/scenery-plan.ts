@@ -72,8 +72,9 @@ import { mixInto, uniformFrom } from './seeded';
  *   on PR #3578, a mapped town road's verge too, where it has no pavement
  *   (`town-trees.ts`);
  * - `garden` — the open ground round a mapped house on residential land,
- *   where `town-trees.ts` plants a few trees: built-up too, so never read off
- *   the mask either.
+ *   where `town-trees.ts` plants a few trees, and since #4385 shrubs, and
+ *   round a mapped town's procedural lot (`lot-gardens.ts`): built-up too, so
+ *   never read off the mask either.
  */
 export type ScenerySetting =
   'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park' | 'street' | 'garden';
@@ -269,7 +270,8 @@ export const SCENERY_PLAN: Readonly<
   // The owner's ruling of 2026-12-02 on PR #3578: a house's garden — a maple,
   // a lime, a hornbeam and now and then an oak, every one a shape a park or
   // the open countryside already draws. Only broadleaves are planted there
-  // (`town-trees.ts`); the other two kinds are the park's, for the type.
+  // (`town-trees.ts`), and since #4385 a laurel or a thorn as its shrubs
+  // (`town-trees.ts`, `lot-gardens.ts`); the conifers are the park's, for the type.
   garden: {
     'tree-broadleaf': [MAPLE, LIME, HORNBEAM_A, MAPLE, OAK_A, LIME],
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],

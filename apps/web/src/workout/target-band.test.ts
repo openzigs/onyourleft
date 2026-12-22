@@ -7,8 +7,12 @@ import { COLLAPSE_RPM, seconds, STALLING_CADENCE, thresholdShare } from '@onyour
 import {
   BAND_MINIMUM_WATTS,
   CADENCE_CUE_RPM,
+  sameBand,
+  SCALE_HALF_WIDTHS,
   smoothedPower,
+  TARGET_BAND_NARROW_KEEPS,
   targetBand,
+  targetBandLabels,
   targetBandWords,
   type TargetBandInput,
 } from './target-band';
@@ -87,28 +91,114 @@ describe('the band — #1434', () => {
     expect(targetBandWords(band()).left).toBe('8:20 left in this block');
   });
 
-  it('draws a low target on a scale at least 50 W either side of it', () => {
-    // 40 W: half of it would be 20 W, and the band would fill the gauge.
+  it('draws a low target on a bar three minimum band half-widths either side of it — #3659', () => {
+    // 40 W: the band is the 5 W minimum either side, so the bar is 25–55 W.
     const low = band({
       holdingWatts: 40,
       trace: [],
       live: undefined,
       blockAverageWatts: undefined,
     });
-    expect(low.at.low).toBeCloseTo((35 / 90) * 100, 5);
-    expect(low.at.high).toBeCloseTo((45 / 90) * 100, 5);
+    expect([low.bottom, low.low, low.target, low.high, low.top]).toEqual([25, 35, 40, 45, 55]);
+    expect(low.at.low).toBeCloseTo(100 / 3, 5);
+    expect(low.at.high).toBeCloseTo(200 / 3, 5);
   });
 
   it('places each mark along its scale, with the band in the middle', () => {
     const { at } = band();
-    // The scale is 100–300 W around a 200 W target.
-    expect(at.low).toBeCloseTo(45);
-    expect(at.high).toBeCloseTo(55);
+    // #3659: the scale is 170–230 W around a 200 W target.
+    expect(at.target).toBe(50);
+    expect(at.low).toBeCloseTo(100 / 3);
+    expect(at.high).toBeCloseTo(200 / 3);
     expect(at.smoothed).toBeCloseTo(50);
-    expect(at.average).toBeCloseTo(49);
+    expect(at.average).toBeCloseTo((28 / 60) * 100);
     expect(
       band({ live: { power: 900, heartRate: undefined }, trace: [sample(100, 900)] }).at.smoothed,
     ).toBe(100);
+  });
+});
+
+describe('the bar’s scale — #3659', () => {
+  const at = (power: number, holdingWatts = 200) =>
+    band({
+      holdingWatts,
+      trace: [sample(98, power), sample(99, power), sample(100, power)],
+      live: { power, heartRate: undefined },
+    });
+
+  it('spans three band half-widths either side of the target, so the band is a third of it', () => {
+    for (const target of [60, 150, 200, 263, 400, 1000]) {
+      const found = at(target, target);
+      const half = found.high - found.target;
+      expect(found.top - found.target, `${String(target)} W`).toBe(SCALE_HALF_WIDTHS * half);
+      expect(found.target - found.bottom, `${String(target)} W`).toBe(SCALE_HALF_WIDTHS * half);
+      expect(found.at.target, `${String(target)} W`).toBe(50);
+      expect(found.at.high - found.at.low, `${String(target)} W`).toBeCloseTo(100 / 3, 5);
+    }
+    // The issue's example: 263 W rides 250–276 W on a 224–302 W bar.
+    expect(at(263, 263)).toMatchObject({ bottom: 224, low: 250, high: 276, top: 302 });
+  });
+
+  it('pins a power past either end to that end, and says which', () => {
+    const over = at(200 * 1.4);
+    expect(over.at.smoothed).toBe(100);
+    expect(over.beyond).toBe('over');
+    const under = at(200 * 0.6);
+    expect(under.at.smoothed).toBe(0);
+    expect(under.beyond).toBe('under');
+  });
+
+  it('pins nothing on the bar, at its very ends, or with no reading', () => {
+    expect(at(200).beyond).toBeUndefined();
+    expect(at(230).beyond).toBeUndefined();
+    expect(at(170).beyond).toBeUndefined();
+    expect(band({ live: { power: undefined, heartRate: undefined } }).beyond).toBeUndefined();
+  });
+
+  it('numbers the two ends, the band’s two edges and the target, left to right', () => {
+    expect(targetBandLabels(at(200)).map(({ kind, watts }) => `${kind} ${String(watts)}`)).toEqual([
+      'end 170',
+      'edge 190',
+      'target 200',
+      'edge 210',
+      'end 230',
+    ]);
+    const places = targetBandLabels(at(200)).map((label) => label.at);
+    expect(places[0]).toBe(0);
+    expect(places[1]).toBeCloseTo(100 / 3);
+    expect(places[2]).toBe(50);
+    expect(places[3]).toBeCloseTo(200 / 3);
+    expect(places[4]).toBe(100);
+  });
+
+  it('keeps the ends and the target, and drops the band’s edges, where the gauge is narrow', () => {
+    const kept = targetBandLabels(at(200))
+      .filter((label) => TARGET_BAND_NARROW_KEEPS.has(label.kind))
+      .map((label) => label.watts);
+    expect(kept).toEqual([170, 200, 230]);
+  });
+
+  it('is the same band when every number is, and a different one when any is', () => {
+    const one = at(205);
+    expect(sameBand(one, { ...one, at: { ...one.at } })).toBe(true);
+    for (const [field, value] of [
+      ['target', 201],
+      ['low', 191],
+      ['high', 211],
+      ['smoothed', 206],
+      ['average', 199],
+      ['standing', 'over'],
+      ['left', '8:19'],
+      ['lowCadence', 60],
+      ['bottom', 171],
+      ['top', 231],
+      ['beyond', 'over'],
+    ] as const) {
+      expect(sameBand(one, { ...one, [field]: value }), field).toBe(false);
+    }
+    for (const field of ['target', 'low', 'high', 'smoothed', 'average'] as const) {
+      expect(sameBand(one, { ...one, at: { ...one.at, [field]: 1 } }), `at.${field}`).toBe(false);
+    }
   });
 });
 
@@ -160,7 +250,8 @@ describe('in, under or over, in words — #1434, SC 1.4.1', () => {
     expect(words.band).toBe('Ride 190–210 W');
     expect(words.readings).toBe('3 s power 200 W · Block average 198 W');
     expect(words.name).toBe(
-      'Target band 190–210 W, around the 200 W the trainer confirmed. In the band. ' +
+      'Target band 190–210 W, around the 200 W the trainer confirmed. Scale 170–230 W. ' +
+        'In the band. ' +
         '3 s power 200 W. Block average 198 W. 8:20 left in this block.',
     );
   });

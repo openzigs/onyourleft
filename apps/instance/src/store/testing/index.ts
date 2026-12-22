@@ -24,7 +24,8 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
+import { supersedesHealthDataConsent } from '../../auth/health-data-consent.ts';
 import { migrateToLatest } from '../migrate.ts';
 import { MIGRATIONS, type InstanceMigration } from '../migrations/index.ts';
 import { openKysely, openSqlStore } from '../open-sql-store.ts';
@@ -32,6 +33,7 @@ import type {
   ActivityRecord,
   Athlete,
   DeviceKeyWrite,
+  HostedConsent,
   Registration,
   Result,
   Room,
@@ -42,9 +44,53 @@ import type {
   ModerationLogEntry,
   PublishedSegment,
 } from '../sql-store.ts';
+import { createSqlStore } from '../sql-store.ts';
+
+/**
+ * Write `consent` on the database at `path` exactly as given, `shared` and all
+ * (#4250): a row a raced write or an earlier build left behind, which
+ * `SqlStore.putHostedConsent` never writes on request, because it decides
+ * `shared` itself. For tests of what the instance does with such a row.
+ */
+export async function writeHostedConsentRow(path: string, consent: HostedConsent): Promise<void> {
+  const db = openKysely(path);
+  try {
+    const row = {
+      origin: consent.origin,
+      recorded_at: consent.recordedAt,
+      shared: consent.shared === true ? 1 : 0,
+    };
+    await db
+      .insertInto('athlete_hosted_consent')
+      .values({ athlete_id: consent.athleteId, ...row })
+      .onConflict((conflict) => conflict.column('athlete_id').doUpdateSet(row))
+      .execute();
+  } finally {
+    await db.destroy();
+  }
+}
 
 /** Opens a store over a database file. The real one is {@link openSqlStore}. */
 export type StoreFactory = (path: string) => Promise<SqlStore>;
+
+/**
+ * {@link openSqlStore}, on a connection whose commits are not synced to the
+ * disk (`synchronous = off`, #4485): every commit and every read the same, so
+ * only a power cut could tell the two apart. For a test of hundreds of
+ * writes, each its own transaction, where a loaded runner spent seconds on the
+ * syncs alone — never for a test of what survives a crash.
+ */
+export const openUnsyncedSqlStore: StoreFactory = async (path) => {
+  const db = openKysely(path);
+  try {
+    await sql`pragma synchronous = off`.execute(db);
+    await migrateToLatest(db as Kysely<unknown>);
+  } catch (error) {
+    await db.destroy();
+    throw error;
+  }
+  return createSqlStore(db);
+};
 
 export interface StoreHarness {
   /** The database file. */
@@ -356,6 +402,13 @@ export async function seedAnalysisJob(store: SqlStore, athleteId: string): Promi
   const claimed = await store.claimAnalysisJob();
   if (claimed?.id !== id) throw new Error('another job was queued before this fixture’s');
   await store.appendAnalysisEvent(athleteId, id, 'progress', '{"step":1}', 1_790_000_801_000);
+  // #1741: and one request it sent, as a hosted job's would be recorded.
+  await store.appendAnalysisSent(
+    athleteId,
+    id,
+    `{"system":"","messages":[{"role":"user","text":"Ride of ${athleteId}"}],"tools":[]}`,
+    1_790_000_801_500,
+  );
   await store.endAnalysisJob(athleteId, id, {
     status: 'succeeded',
     failure: null,
@@ -369,7 +422,12 @@ export async function seedAnalysisJob(store: SqlStore, athleteId: string): Promi
 export async function seedWorld(store: SqlStore): Promise<void> {
   await store.putRoom(SHARED_ROOM);
   for (const athlete of ATHLETES) {
-    await store.registerAthlete(registrationFixture(athlete));
+    // Signed up before migration 0059 kept the consent's version (#3982), so
+    // agreeing to the first wording below really supersedes it.
+    await store.registerAthlete({
+      ...registrationFixture(athlete),
+      healthDataConsentVersion: undefined,
+    });
     // Bound only by following the mailed link (#865).
     await store.confirmRecoveryEmail(
       athlete,
@@ -379,6 +437,11 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       2,
     );
     await store.putSession(sessionFixture(athlete));
+    // Migration 0066's (#3982): the unversioned sign-up consent, superseded by
+    // agreeing to the first wording, as the identity's own rule decides.
+    await store.agreeToHealthData(athlete, '2026-12-08', 1_790_000_055, (stored) =>
+      supersedesHealthDataConsent('2026-12-08', stored),
+    );
     await store.putActivityRecord(activityRecordFixture(athlete));
     await store.putActivityRecord(activityRecordFixture(athlete, 'second-ride'));
     // Migration 0009's manifest (#37, #776): an ingested ride, and every other kind.
@@ -484,11 +547,14 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       ciphertext: new TextEncoder().encode(`sealed-of-${athlete}`),
       setAt: 1_790_000_550,
     });
-    await store.putHostedConsent({
-      athleteId: athlete,
-      origin: `https://models-of-${athlete}.example`,
-      recordedAt: 1_790_000_560,
-    });
+    await store.putHostedConsent(
+      {
+        athleteId: athlete,
+        origin: `https://models-of-${athlete}.example`,
+        recordedAt: 1_790_000_560,
+      },
+      false,
+    );
     // Migration 0046's (#2709): a consent to model-chosen bot tactics each.
     await store.putTacticsConsent({
       athleteId: athlete,

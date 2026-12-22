@@ -93,14 +93,42 @@ export interface ViewGroup<M> {
   loaded(): M | undefined;
 }
 
+/** What every group's load also waits for — {@link viewsAlsoWaitFor}. */
+const alsoAwaited = new Set<() => Promise<unknown>>();
+
+/**
+ * Make every group's load wait for `load` as well as for its own module — #4147.
+ *
+ * `main.tsx` builds the ports only a lazily loaded view reads in a chunk of
+ * their own (`late-ports.ts`), after the first paint, and hands `AppShell`
+ * stand-ins for them (`shell/late-slot.ts`) that throw if read before they are
+ * filled. Holding every group until that chunk has arrived is what makes "no
+ * view reads one early" true rather than likely: a view is not rendered until
+ * its group has loaded, and a group has not loaded until this has resolved.
+ *
+ * `load` is asked again by each load that starts, so it should answer the load
+ * already under way and ask again after a failure, as {@link ViewGroup.load}
+ * does; a failure fails the group's load, which a view then says it could not
+ * load. A group that had already arrived is not held again.
+ *
+ * Answers the way to stop waiting, for a test.
+ */
+export function viewsAlsoWaitFor(load: () => Promise<unknown>): () => void {
+  alsoAwaited.add(load);
+  return () => {
+    alsoAwaited.delete(load);
+  };
+}
+
 export function viewGroup<M>(importer: () => Promise<M>): ViewGroup<M> {
   let pending: Promise<M> | undefined;
   let module: M | undefined;
   return {
     load() {
       if (pending === undefined) {
-        const loading = importer().then(
-          (arrived) => {
+        const awaited = [...alsoAwaited].map(async (each) => each());
+        const loading = Promise.all([importer(), ...awaited]).then(
+          ([arrived]) => {
             module = arrived;
             return arrived;
           },

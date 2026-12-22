@@ -70,9 +70,12 @@ import {
   buildGhostTrack,
   degreesLatitude,
   degreesLongitude,
+  expandWorkout,
   geographicPosition,
   kilograms,
   routeProfile,
+  seconds,
+  thresholdShare,
   watts,
   type GhostTrack,
   type Kilograms,
@@ -317,6 +320,8 @@ async function startRiding(options: {
   readonly today?: () => CalendarDay;
   /** Which rider is drawn — #2839. @see GameViewProps.riderBody */
   readonly riderBody?: RiderBody;
+  /** The trainer's port — #2386's workout case. @see GameViewProps.trainer */
+  readonly trainer?: GameTrainerPort;
 }): Promise<SceneFrame[]> {
   const route = options.ghost === true ? { ...testRoute(), attempts: 1 } : testRoute();
   const frames: SceneFrame[] = [];
@@ -332,6 +337,7 @@ async function startRiding(options: {
       camera={options.camera}
       today={options.today}
       riderBody={options.riderBody}
+      {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
     />,
   );
   await settle();
@@ -477,6 +483,91 @@ describe('riding against a pacer', () => {
     // rider under a label naming the bot.
     expect(hudField('Pacer')).toContain('behind you');
     expect(hudField('Pacer')).not.toContain('ahead');
+  });
+});
+
+describe('the riders near you on a free ride, with no instance — #2386', () => {
+  afterEach(() => {
+    localStorage.removeItem(HUD_LAYOUT_STORAGE_KEY);
+  });
+
+  /** The panel's lines as a rider reads them: who, the gap, the distance and the W/kg. */
+  function nearbyLines(): string[][] {
+    const panel = (mounted?.container ?? document).querySelector(
+      'section[aria-label="Riders near you"]',
+    );
+    return queryAll(panel ?? document.createElement('div'), 'li').map((line) =>
+      queryAll(line, 'span').map((part) => part.textContent ?? ''),
+    );
+  }
+
+  it('lists the pacer with its gap, its distance and its W/kg, and the rider’s own line', async () => {
+    // The pacer at 0.5 W/kg against a rider on 220 W: the rider goes ahead.
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(60);
+
+    const lines = nearbyLines();
+    expect(lines.map((line) => line[0])).toEqual(['You', 'Pacer']);
+    const [who, gap, distance, figure] = lines[1] ?? [];
+    expect(who).toBe('Pacer');
+    // Behind, so a plus, and not nought: a gap measured against the rider
+    // themselves would read "0 s".
+    expect(gap).toMatch(/^\+\d+ s$/);
+    expect(gap).not.toBe('+0 s');
+    expect(distance).toMatch(/^\d+ m$/);
+    expect(distance).not.toBe('0 m');
+    // The bot's power at the bot's own mass.
+    const wattsPerKilogram = Number(/^(\d+\.\d) W\/kg$/.exec(figure ?? '')?.[1]);
+    expect(wattsPerKilogram).toBeGreaterThan(0.2);
+    expect(wattsPerKilogram).toBeLessThan(0.9);
+  });
+
+  it('draws no panel on a workout, which has its strip, even with the pacer on the road', async () => {
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideEnded: () => undefined,
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+      runningWorkout: () => ({
+        elapsedSeconds: 10,
+        timeline: expandWorkout({
+          name: 'Steady',
+          blocks: [{ kind: 'steady', seconds: seconds(1800), target: thresholdShare(0.5) }],
+        }),
+        holdingWatts: 125,
+        thresholdWatts: 250,
+        trace: [],
+      }),
+    };
+    await startRiding({ pacer: true, intensity: '0.5', trainer });
+    await pump(60);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer is on the road all the same: its gap is on the HUD.
+    expect(hudField('Pacer')).not.toBe('');
+  });
+
+  it('draws no panel on a ride with nobody else on the road', async () => {
+    await startRiding({ pacer: false });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+  });
+
+  it('is hidden like the other panels, when the rider turned it off in Settings', async () => {
+    writeHudLayout(localStorage, { hidden: ['nearby'], textSize: 'normal' });
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(20);
+    expect(
+      (mounted?.container ?? document).querySelector('section[aria-label="Riders near you"]'),
+    ).toBeNull();
+    // The pacer's own gap is still on the HUD: only the panel went.
+    expect(hudField('Pacer')).not.toBe('');
   });
 });
 
@@ -702,11 +793,15 @@ describe('which rides get scenery cyclists — #2722', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    // The pacer is on the frames that asked: the ask is beside it.
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {
@@ -733,11 +828,14 @@ describe('which rides get moving cars — #3283', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {
@@ -745,6 +843,29 @@ describe('which rides get moving cars — #3283', () => {
     await startRiding({ pacer: false, ghost: true });
     expect(asked().length).toBeGreaterThan(0);
     expect(new Set(asked())).toEqual(new Set([false]));
+  });
+
+  it('hands every frame of a ride one memory of its cars, and the next ride a new one — #4363', async () => {
+    // `scene.ts` §`SceneInput.movingCarMemory`: without it a car hidden from
+    // the pacer's way comes back into view; shared between rides, one ride's
+    // hidden cars stay hidden on the next.
+    const memories = (): ReadonlySet<unknown> =>
+      new Set(vi.mocked(sceneFrame).mock.calls.map(([input]) => input.movingCarMemory));
+    vi.mocked(sceneFrame).mockClear();
+    await startRiding({ pacer: true, intensity: '0.5' });
+    await pump(10);
+    const first = memories();
+    expect(first.size).toBe(1);
+    expect(first.has(undefined)).toBe(false);
+    await endTheRide();
+    pending = [];
+    vi.mocked(sceneFrame).mockClear();
+    await clickThrough(rideButton());
+    await pump(10);
+    const second = memories();
+    expect(second.size).toBe(1);
+    expect(second.has(undefined)).toBe(false);
+    expect([...second][0]).not.toBe([...first][0]);
   });
 });
 
@@ -2397,6 +2518,55 @@ describe('the touch lock on the HUD — #1482', () => {
 
     await clickThrough(rideButton());
     expect(hudButton(TOUCH_LOCK_NAME)?.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+/**
+ * #4317 — the ride controller is told a game ride is open, so that a Stop an
+ * earlier ride owes is dropped rather than paid under this ride's gradient
+ * handle. Every beginning must be paired with an end, or the controller would
+ * drop every later debt too.
+ */
+describe('a game ride says when it begins as well as when it ends — #4317', () => {
+  function journal(events: string[]): GameTrainerPort {
+    return {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideBegan: () => {
+        events.push('began');
+      },
+      gameRideEnded: () => {
+        events.push('ended');
+      },
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+    };
+  }
+
+  it('begins each ride once, and ends it once, by End ride or by leaving', async () => {
+    const events: string[] = [];
+    mounted = await mount(
+      <GameView port={pedallingPort(testRoute())} trainer={journal(events)} now={() => nowMs} />,
+    );
+    await settle();
+    // Entering the game screen opens no ride.
+    expect(events).toEqual([]);
+
+    await clickThrough(rideButton());
+    await pump(4);
+    expect(events).toEqual(['began']);
+    await endTheRide();
+    pending = [];
+    expect(events).toEqual(['began', 'ended']);
+
+    // A second ride, left by leaving the screen rather than by End ride.
+    await clickThrough(rideButton());
+    await pump(4);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(events).toEqual(['began', 'ended', 'began', 'ended']);
   });
 });
 

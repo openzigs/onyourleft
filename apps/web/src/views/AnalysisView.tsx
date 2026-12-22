@@ -3,7 +3,12 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type JSX } from 'react';
 
 import { LOAD_AT_THRESHOLD_FOR_ONE_HOUR, type RideLoad } from '@onyourleft/domain';
-import { activityId, type ActivityId, type ActivitySummary } from '@onyourleft/store';
+import {
+  activityId,
+  type ActivityId,
+  type ActivitySummary,
+  type ThresholdPowerSetBy,
+} from '@onyourleft/store';
 
 import {
   loadLibraryBests,
@@ -21,7 +26,9 @@ import {
 } from '../analysis/history';
 import { sampledPoints, trendReadings, trendSentence } from '../analysis/trend';
 import { ChartSlot } from '../design/ChartSlot';
+import { nowOf } from '../analysis/set-threshold-power';
 import type { AnalysisPort } from '../analysis/store-port';
+import { thresholdSetByText } from '../analysis/threshold-set-by';
 import { thresholdsToSave } from '../analysis/thresholds';
 import { Button, ButtonLink } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
@@ -31,7 +38,8 @@ import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { pluralCount, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
 import { rideChoiceLabels } from '../library/ride-title';
-import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { ScrollTable } from '../design/ScrollTable';
 
 /**
@@ -130,6 +138,8 @@ export const ANALYSIS_KEPT_VISIBLE: readonly string[] = [THRESHOLDS_WHERE_THEY_G
 
 /** The thresholds' hint, which both boxes are described by — #1023. */
 const THRESHOLD_HINT_ID = 'oyl-thresholds-hint';
+/** #3689: how and when the power was set, under its field and its description. */
+const THRESHOLD_SET_BY_ID = 'oyl-threshold-set-by';
 
 export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
@@ -144,6 +154,28 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
   const [history, setHistory] = useState<FitnessHistory | undefined>(undefined);
   const [backfilling, setBackfilling] = useState(false);
   const [backfillNote, setBackfillNote] = useState<string | undefined>(undefined);
+  /**
+   * The stored power and how it was set (#3689), read from the athlete row on
+   * its own: the zones above need a ride, and the line does not.
+   */
+  const [storedPower, setStoredPower] = useState<
+    | { readonly power: number | undefined; readonly setBy: ThresholdPowerSetBy | undefined }
+    | undefined
+  >(undefined);
+
+  useEffect(() => {
+    if (port === undefined) return;
+    let live = true;
+    void (async () => {
+      const athlete = await port.store.getAthlete(port.athleteId).catch(() => undefined);
+      if (live) {
+        setStoredPower({ power: athlete?.thresholdPower, setBy: athlete?.thresholdPowerSetBy });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [port, thresholdVersion]);
 
   const load = useCallback(async (): Promise<void> => {
     if (port === undefined) {
@@ -201,8 +233,15 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
     if (zones === undefined) {
       return;
     }
+    // A stored threshold above the maximum is shown as it is, unused, so a
+    // save of the other box does not clear it unseen; saving it is refused.
+    const { ignoredPower } = zones.thresholds;
     setPowerField(
-      zones.thresholds.assumed.power ? '' : String(Math.round(zones.thresholds.thresholdPower)),
+      ignoredPower !== undefined
+        ? String(Math.round(ignoredPower))
+        : zones.thresholds.assumed.power
+          ? ''
+          : String(Math.round(zones.thresholds.thresholdPower)),
     );
     setHeartRateField(
       zones.thresholds.assumed.heartRate
@@ -243,13 +282,18 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
       setSaved(decision.reason);
       return;
     }
+    // #3689: a power typed here is stored as typed, today. One left as it
+    // was (a save of the heart rate alone) passes none, and keeps its own.
+    const typed =
+      decision.thresholdPower !== undefined && decision.thresholdPower !== storedPower?.power;
     await port.store.setAthleteThresholds(port.athleteId, {
       thresholdPower: decision.thresholdPower,
       thresholdHeartRate: decision.thresholdHeartRate,
+      ...(typed ? { setBy: { how: 'typed', at: nowOf(port) } } : {}),
     });
     setSaved('Saved. Every zone and every load on this page now uses these numbers.');
     setThresholdVersion((version) => version + 1);
-  }, [port, powerField, heartRateField]);
+  }, [port, powerField, heartRateField, storedPower]);
 
   if (port === undefined) {
     return (
@@ -275,6 +319,9 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
       </>
     );
   }
+
+  const setByText =
+    storedPower === undefined ? undefined : thresholdSetByText(storedPower.setBy, nowOf(port));
 
   return (
     <>
@@ -442,7 +489,11 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
                 className="oyl-input"
                 id="oyl-threshold-power"
                 inputMode="numeric"
-                aria-describedby={THRESHOLD_HINT_ID}
+                aria-describedby={
+                  setByText === undefined
+                    ? THRESHOLD_HINT_ID
+                    : `${THRESHOLD_SET_BY_ID} ${THRESHOLD_HINT_ID}`
+                }
                 value={powerField}
                 placeholder="not set"
                 onChange={(event) => {
@@ -450,6 +501,26 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
                   setSaved(undefined);
                 }}
               />
+            </p>
+            {/* #3689: how and when the stored power was set, and past eight
+              weeks that a fresh test keeps targets right — read here, where
+              the threshold is, never announced. The link after it is #3688's. */}
+            {setByText === undefined ? undefined : (
+              <p
+                id={THRESHOLD_SET_BY_ID}
+                className="oyl-muted oyl-field-hint"
+                data-oyl-threshold-set-by=""
+              >
+                {setByText.set}
+                {setByText.retest === undefined ? undefined : ` ${setByText.retest}`}
+              </p>
+            )}
+            {/* #3688: a link, never a button, so it cannot save the form; its
+              words are the title of the screen it opens. A row of its own, so
+              it reads under the power field and before the heart-rate one. */}
+            <p className="oyl-field-hint" data-oyl-find-threshold-link="">
+              {FIND_YOURS_BEFORE}{' '}
+              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_THRESHOLD_ROUTE.title}</a>
             </p>
             <p className="oyl-threshold-field">
               <label htmlFor="oyl-threshold-heart-rate">Threshold heart rate (bpm)</label>

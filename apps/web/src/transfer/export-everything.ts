@@ -576,6 +576,8 @@ export function accountManifest(input: {
         readonly displayName: string;
         readonly createdAt: number;
         readonly thresholdPower?: number | undefined;
+        /** #3689: how and when the threshold power was set. The rider's own data. */
+        readonly thresholdPowerSetBy?: { readonly how: string; readonly at: number } | undefined;
         readonly thresholdHeartRate?: number | undefined;
         readonly mass?: number | undefined;
         /** #2432: the sex a heart-rate calorie estimate uses. The rider's own data. */
@@ -628,6 +630,15 @@ export function accountManifest(input: {
       displayName: input.athlete?.displayName ?? '',
       createdAt: input.athlete?.createdAt ?? 0,
       thresholdPower: input.athlete?.thresholdPower,
+      // #3689. The rider's own data, carried as `calorieSex` is: this file is
+      // the one place it leaves the device. Named fields, for the reason above.
+      thresholdPowerSetBy:
+        input.athlete?.thresholdPowerSetBy === undefined
+          ? undefined
+          : {
+              how: input.athlete.thresholdPowerSetBy.how,
+              at: input.athlete.thresholdPowerSetBy.at,
+            },
       thresholdHeartRate: input.athlete?.thresholdHeartRate,
       mass: input.athlete?.mass,
       // #2432. The rider's own data, carried as `mass` is: this file is the one

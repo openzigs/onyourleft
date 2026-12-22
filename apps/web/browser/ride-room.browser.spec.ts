@@ -1767,14 +1767,14 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
       browser,
     }) => {
       const page = await sharedRide(browser, viewport, '?room=lap-race-report&sounds=on');
-      // ⚠️ Not the ride's invariants: on `main` this state already runs the
-      // actions panel off both windows (115 px at 1366×657), with or without
-      // any standings, and that is a defect of its own (#3295).
+      // #3295: the ride so far gives way here (and at 1366×657 the pacer,
+      // the ghost and the wind), so the actions panel fits the stage (115 px
+      // off it at 1366×657 before);
+      // `ride-conditions.browser.spec.ts` §"#2034" holds the ride's invariants.
       for (const [how, seen] of await bothWays(page)) {
-        // The ride so far is drawn again: nothing gives way for a panel not drawn.
-        for (const name of ['reading: Distance', 'reading: Calories']) {
-          const reading = named(seen.items, name);
-          expect(reading.box.width * reading.box.height, `${how}: ${name}`).toBeGreaterThan(1);
+        expect(laptopFaults(seen, viewport), how).toEqual([]);
+        for (const name of RIDE_SO_FAR_NAMES) {
+          expect(seen.givenWay, `${how}: ${name}`).toContain(name);
         }
       }
       expect((await compactStandings(page)).panel.width).toBeLessThanOrEqual(1);
@@ -1797,4 +1797,125 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
     const standings = await compactStandings(page);
     expect(standings.places).toEqual(['2', '3', '4', '5', '6', '7', '8']);
   });
+});
+
+/**
+ * #4591 — a rider's own draft strength on a group ride in a room,
+ * `ride-harness.tsx` §`DRAFT_RIDE`: the room's row (*Follow* and *Report*)
+ * and, under it, the *Draft strength* slider and its figure.
+ *
+ * ## What is held
+ *
+ * On a tablet and in a laptop's window, with anchor positioning and without,
+ * with sounds off and on: the slider and its figure are on the stage, whole
+ * and uncovered; the slider is a 44 px target at least (SC 2.5.5, as #400's
+ * volume is); nothing scrolls; and every panel is whole, over no other panel
+ * and clear of the leaning rider — `roomWithSoundsFailures`, §"#1398"'s own
+ * measurement.
+ *
+ * On a phone's overlay, either way up, the slider is NOT DISPLAYED
+ * (`theme.css` §"#4591: NOT DRAWN ON A PHONE'S OVERLAY" records the
+ * measurements), and the same ride is held to the same measurement without
+ * it.
+ *
+ * ## The controls
+ *
+ * The same page with the slider's floor stripped measures under 44 px, so
+ * the target size is a measurement that can fail here. And with the phone's
+ * rule undone, the slider's row puts the actions panel over the rider at
+ * 360×752 and off the stage at 736×360 — on the fonts this was measured on —
+ * so "not displayed on a phone" is a measurement and not a preference.
+ */
+const DRAFT_RIDE = '?room=draft';
+const DRAFT_SLIDER = 'draft strength: Draft strength';
+const DRAFT_FIGURE = 'draft strength: figure 100 %';
+/** SC 2.5.5's target, which `theme.css` gives the slider as 2.75 rem. */
+const SLIDER_TARGET_PIXELS = 44;
+
+/** Where the slider is drawn: every overlay layout but a phone's two. */
+function draftSliderDrawn(viewport: Viewport): boolean {
+  return TABLET_VIEWPORTS.includes(viewport) || LAPTOP_VIEWPORTS.includes(viewport);
+}
+
+test.describe('a rider’s own draft strength on a group ride in a room — #4591', () => {
+  for (const query of [DRAFT_RIDE, `${DRAFT_RIDE}&sounds=on`]) {
+    for (const viewport of [...OVERLAY_VIEWPORTS, ...LAPTOP_VIEWPORTS]) {
+      const drawn = draftSliderDrawn(viewport);
+      test(`the slider ${drawn ? 'and its figure on the stage' : 'not displayed'}, every panel whole and clear of the rider — ${query} — ${viewport.name}`, async ({
+        browser,
+      }) => {
+        const page = await sharedRide(browser, viewport, query);
+        for (const [how, seen] of await bothWays(page)) {
+          const names = seen.items.map((each) => each.name);
+          // The state this is about: the room's row, and the slider under it.
+          expect(names, how).toContain('room: Follow the next rider near you');
+          expect(names, how).toContain(DRAFT_SLIDER);
+          if (query.includes('sounds')) expect(names, how).toContain('sound: Sound volume');
+          const slider = named(seen.items, DRAFT_SLIDER);
+          const figure = named(seen.items, DRAFT_FIGURE);
+          expect(seen.scrollY, how).toBe(0);
+          expect(seen.stageScrollTop, how).toBe(0);
+          expect(seen.pageOverflow, how).toBeLessThanOrEqual(0);
+          const failures = roomWithSoundsFailures(seen, viewport).filter(
+            // A laptop's window gives the room's readings way (#3295); §"#1356" holds which.
+            (each) => !LAPTOP_VIEWPORTS.includes(viewport) || !each.startsWith('reading: '),
+          );
+          if (!drawn) {
+            // Not displayed: laid out at no size, and nothing else moved for it.
+            for (const each of [slider, figure]) {
+              expect(each.box.width * each.box.height, `${how}: ${describeItem(each)}`).toBe(0);
+            }
+            expect(
+              failures.filter((each) => !each.startsWith('draft strength: ')),
+              how,
+            ).toEqual([]);
+            continue;
+          }
+          for (const each of [slider, figure]) {
+            expect(inside(each.box, viewport), `${how}: ${describeItem(each)}`).toBe(true);
+            expect(each.onTop, `${how}: ${describeItem(each)}`).toBe(true);
+          }
+          expect(slider.box.height, how).toBeGreaterThanOrEqual(
+            SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+          );
+          expect(slider.box.width, how).toBeGreaterThanOrEqual(
+            SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+          );
+          // The figure is beside the slider, never over it.
+          expect(overlap(slider.box, figure.box), how).toBe(false);
+          expect(failures, how).toEqual([]);
+        }
+      });
+    }
+  }
+
+  test('the control — with the slider’s floor stripped, it is under 44 px tall — 1280×800', async ({
+    page,
+  }) => {
+    const viewport = TABLET_VIEWPORTS.find(
+      (each) => each.width === 1280 && each.height === 800,
+    ) as Viewport;
+    await openRide(page, viewport, DRAFT_RIDE);
+    await page.addStyleTag({
+      content: '.oyl-hud__draft-strength input[type="range"] { min-height: 0 !important; }',
+    });
+    const slider = named((await measure(page)).items, DRAFT_SLIDER);
+    expect(slider.box.height).toBeLessThan(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+  });
+
+  for (const viewport of OVERLAY_VIEWPORTS.filter((each) =>
+    ['736×360', '360×752'].includes(`${String(each.width)}×${String(each.height)}`),
+  )) {
+    test(`the control — with the phone’s rule undone, the slider’s row does not fit — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, DRAFT_RIDE);
+      await page.addStyleTag({
+        content: '.oyl-game--riding .oyl-hud__draft-strength { display: flex !important; }',
+      });
+      const seen = await measure(page);
+      expect(named(seen.items, DRAFT_SLIDER).box.height).toBeGreaterThan(1);
+      expect(roomWithSoundsFailures(seen, viewport)).not.toEqual([]);
+    });
+  }
 });

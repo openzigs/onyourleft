@@ -138,16 +138,43 @@
  * §`FURNITURE_CAPACITY` (#1536's cap, held by `city-streetscape.test.ts` on
  * #1540's dense town).
  *
+ * ## ⚠️ Not past the far end of the road a frame draws — #4357
+ *
+ * A pavement stands on its own road's height, and a street is drawn whole
+ * once any of it overlaps the stretch in view, so a piece can reach past the
+ * far end of the road the frame draws. On a route with no close pass nothing
+ * is drawn there and nothing shows. Where the route passes close by again —
+ * the legs of a tight hairpin, stacked — the ground drawn there is another
+ * pass's, and a piece stood up to 27 m over it in front of the ride camera on
+ * `switchbacks()`. {@link onTheDrawnRoad} takes off every street any point
+ * of whose walk past {@link PAVEMENT_END_MARGIN_METRES} short of that end
+ * stands more than {@link PAVEMENT_OFF_GROUND_METRES} off the ground drawn
+ * under it: a whole street, so the pavements' one mesh is built again only
+ * when the set of streets changes, as it is when one comes into view
+ * (`three-renderer.ts` §`PavementBelt`), never a frame at a time — and once
+ * off it stays off until the far end has passed it, because read afresh each
+ * frame a piece came and went on alternate frames. At the near end, behind
+ * the rider, a piece is kept: taking it off would take the pavement beside
+ * the rider with it. ⚠️ On a climb it is under the other pass's ground, which
+ * hides it; DESCENDING stacked hairpins it is 5.5 to 14.2 m over it, in view
+ * (`close-passes-ground.test.ts` pins that). Not fixed: its tail wants
+ * cutting, without building the pavements' mesh again every frame.
+ *
  * Pure, and names no rendering library.
  */
 
 import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
 
 import { frontDoorOf, isBuiltKind } from './buildings';
-import { SIDE_ROAD_WIDTHS, VILLAGE_MOUTH_HALF_METRES, type Junction } from './cross-streets';
+import {
+  BEND_ARM_LEAST_DEGREES,
+  SIDE_ROAD_WIDTHS,
+  VILLAGE_MOUTH_HALF_METRES,
+  type Junction,
+} from './cross-streets';
 import { villageAnchors, type DecorationAnchor, type DoorOfPlot } from './decorations';
 import { NO_PAVEMENT_DATA, type PavementSide, type PavementSides } from './footways';
-import { terrainHeightAt } from './landform';
+import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import {
@@ -696,6 +723,106 @@ function cityStreetsAt(
   }
 }
 
+/**
+ * How far short of the far end of the road a frame draws a street's walk is
+ * read against the ground, in metres: **10** — #4357. The ground's last rows
+ * fan out round a bend, so a point a few metres short of the end may already
+ * stand over another pass's ground. @see onTheDrawnRoad
+ */
+export const PAVEMENT_END_MARGIN_METRES = 10;
+
+/**
+ * How far off the drawn ground a street's walk may stand there, in metres:
+ * **1** — #4357. A walk is on the pavement's top, 0.1 to 0.4 m over the ground
+ * beside its own road; another pass's ground was 4 to 27 m off it. @see onTheDrawnRoad
+ */
+export const PAVEMENT_OFF_GROUND_METRES = 1;
+
+/** The streets {@link onTheDrawnRoad} has taken off and not yet let back. */
+const takenOff = new WeakSet<VillageStreet>();
+
+/**
+ * `streets` without any that reaches past the far end of the road a frame
+ * draws, `toMetres` on the odometer, onto ground drawn for another pass —
+ * #4357: any point of any of its walks within
+ * {@link PAVEMENT_END_MARGIN_METRES} of that end or past it standing more than
+ * {@link PAVEMENT_OFF_GROUND_METRES} off `ground`, the frame's ground mesh.
+ * Where no ground is drawn under a point, nothing is read. `streets` itself
+ * where none is taken off, so a frame whose streets are the last frame's
+ * hands the same list.
+ *
+ * ⚠️ **Once off, off until the far end has passed it** — #4357's review. The
+ * ground's last rows move as the far end advances, and read afresh each frame
+ * a piece was shown and taken off on alternate frames: one piece 11 times in
+ * 20 m of riding on `switchbacks()`, 37 m from the camera, the pavements' one
+ * mesh built again at every turn. So a street taken off is not read again
+ * until `toMetres` is {@link PAVEMENT_END_MARGIN_METRES} past its end: taken
+ * off at most once a pass. @see the header
+ */
+export function onTheDrawnRoad(
+  streets: readonly VillageStreet[],
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  toMetres: number,
+  ground: TerrainMesh,
+): readonly VillageStreet[] {
+  const total: number = profile.totalDistance;
+  const near = toMetres - PAVEMENT_END_MARGIN_METRES;
+  let kept: VillageStreet[] | undefined;
+  streets.forEach((street, index) => {
+    // The copy of it this frame holds: the last lap's that starts before the end.
+    const lap =
+      profile.loop && total > 0 ? Math.floor((toMetres - street.from) / total) * total : 0;
+    let off = false;
+    if (street.to + lap < near) takenOff.delete(street);
+    else {
+      off = takenOff.has(street) || reachesOffTheGround(street, profile, origin, lap, near, ground);
+      if (off) takenOff.add(street);
+    }
+    if (off) kept ??= streets.slice(0, index);
+    else kept?.push(street);
+  });
+  return kept ?? streets;
+}
+
+/**
+ * Whether a point of `street`'s walks past `near`, with its lap, or the
+ * pavement's outer edge beside it, stands off `ground`. The outer edge too:
+ * round a bend the ground's last rows fan apart, and on `switchbacks()` the
+ * edge 1 m short of the end stood 16.7 m over another pass's ground while the
+ * walk beside it stood on its own.
+ */
+function reachesOffTheGround(
+  street: VillageStreet,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  lap: number,
+  near: number,
+  ground: TerrainMesh,
+): boolean {
+  const under = groundHeightReader(ground);
+  const off = (x: number, y: number, z: number): boolean =>
+    Math.abs(y - under(x, z)) > PAVEMENT_OFF_GROUND_METRES;
+  return street.walks.some((walk, index) => {
+    const alongs = street.walkAlongs[index] as Float64Array;
+    const out = (street.walkWidths[index] as number) - WALK_FROM_KERB_METRES;
+    for (let point = 0; point < alongs.length; point += 1) {
+      const along = alongs[point] as number;
+      if (along + lap < near) continue;
+      const x = walk[point * 3] as number;
+      const y = walk[point * 3 + 1] as number;
+      const z = walk[point * 3 + 2] as number;
+      if (off(x, y, z)) return true;
+      // Out from the road, on the walk's own side of it.
+      const frame = drawnRoadFrame(profile, origin, distanceOnRoute(profile, along));
+      if (frame === undefined) continue;
+      const side = Math.sign((x - frame.x) * frame.normalX + (z - frame.z) * frame.normalZ);
+      if (off(x + frame.normalX * side * out, y, z + frame.normalZ * side * out)) return true;
+    }
+    return false;
+  });
+}
+
 /** Whether a city's pavement stands on `side` where the map says `here` — #1637. @see the header */
 function citySide(here: PavementSide, side: 1 | -1): boolean {
   return here === 'unknown' || here === 'none' || onSide(here, side);
@@ -731,8 +858,13 @@ function mouthHalfOf(junction: Junction, side: 1 | -1): number {
   let half = 0;
   for (const arm of junction.arms) {
     if (arm.side !== side) continue;
-    // An arm meeting the road at a slant crosses more of the pavement.
-    const slant = Math.max(0.5, Math.sin((arm.angleDegrees * Math.PI) / 180));
+    // An arm meeting the road at a slant crosses more of the pavement. #4592:
+    // down to a bend's arm's 15°, its least; a hand-built arm along the road
+    // (0° or 180°) is floored there rather than divided by nought.
+    const slant = Math.max(
+      Math.sin((BEND_ARM_LEAST_DEGREES * Math.PI) / 180),
+      Math.sin((arm.angleDegrees * Math.PI) / 180),
+    );
     half = Math.max(half, SIDE_ROAD_WIDTHS[arm.widthClass] / 2 / slant);
   }
   return half === 0 ? 0 : half + CITY_MOUTH_MARGIN_METRES;

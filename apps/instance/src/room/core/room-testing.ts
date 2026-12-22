@@ -79,6 +79,11 @@ export function laneText(sequence: number, atMs: number, lane: number): string {
   return encodeMessage({ type: 'lane', sequence, atMs, lane });
 }
 
+/** A group ride's rider's own draft strength (#4591). */
+export function strengthText(sequence: number, atMs: number, percent: number): string {
+  return encodeMessage({ type: 'draft-strength', sequence, atMs, percent });
+}
+
 /** Every message sent to one connection, in order. */
 export function sentTo(out: readonly Outbound[], connection: ConnectionId): RoomMessage[] {
   return out.flatMap((o) => (o.kind === 'send' && o.connection === connection ? [o.message] : []));

@@ -242,6 +242,11 @@ export interface MapWaypoint {
    * {@link label} is its accessible name. Unset, a numbered disc.
    */
   readonly kind?: 'pin';
+  /**
+   * The waypoint the planner has selected (#3183): drawn with a ring, so a
+   * tap on a marker shows which one the planner's *Delete* acts on.
+   */
+  readonly selected?: boolean;
 }
 
 /**
@@ -264,6 +269,11 @@ export interface MapPointerHandlers {
    * (#2889): the owner moves the waypoint by its own stated step.
    */
   readonly nudgeWaypoint?: (id: string, direction: MapPanDirection) => void;
+  /**
+   * A tap or click on a numbered waypoint that did not drag it (#3183): the
+   * planner selects it. Never fired for a pin.
+   */
+  readonly selectWaypoint?: (id: string) => void;
 }
 
 export interface MapRenderer {

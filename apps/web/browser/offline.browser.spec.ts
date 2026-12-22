@@ -1027,6 +1027,107 @@ test.describe('a precache entry the browser dropped — #2254', () => {
 });
 
 /**
+ * What a profile's Cache Storage holds on disk — #4150.
+ *
+ * Chromium keeps each Cache Storage entry as a `*_0` file and its side data (V8's
+ * code cache, the write #2254's loss rides on) as a `*_1` file beside it. A page
+ * cannot see side data, so this is read from the profile directory. It throws
+ * rather than returning zero when it finds no entries: a Chromium that moved
+ * these files must turn this case red, not let it read "no side data".
+ */
+function onDisk(profileDirectory: string): { readonly entries: number; readonly sideData: number } {
+  const root = join(profileDirectory, 'Default', 'Service Worker', 'CacheStorage');
+  const files: string[] = [];
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory)) {
+      const full = join(directory, entry);
+      if (statSync(full).isDirectory()) walk(full);
+      else files.push(entry);
+    }
+  };
+  walk(root);
+  const entries = files.filter((file) => file.endsWith('_0')).length;
+  if (entries < EXPECTED_PRECACHE.length) {
+    throw new Error(
+      `found ${String(entries)} Cache Storage entries under ${root}, not the precache`,
+    );
+  }
+  return { entries, sideData: files.filter((file) => file.endsWith('_1')).length };
+}
+
+test.describe('a script the worker served — #4150', () => {
+  test('leaves its precache entry unwritten, so offline starts in a row lose nothing', async () => {
+    // #2254's cause, stopped rather than repaired: the worker answers with a
+    // copy of the cached response, and Chromium writes V8's code cache only
+    // into the entry of a response read straight from Cache Storage. With no
+    // write, a browser closed mid-run has nothing to cut short. Measured
+    // against the direct answer: one offline session took the side-data files
+    // from 5 to 57. Its own profile, so the shared one stays as it was.
+    const own = mkdtempSync(join(tmpdir(), 'oyl-offline-copy-'));
+    try {
+      const first = await session(own);
+      try {
+        await first.page.goto(`${PRODUCT_ORIGIN}/`);
+        await waitForPrecache(first.page, EXPECTED_PRECACHE.length);
+      } finally {
+        await first.close();
+      }
+      // What install wrote, which is the same `put` as the entry itself.
+      const installed = onDisk(own);
+
+      // Offline starts that run every group's scripts, each closed as soon as
+      // the last view has drawn: the moment a code-cache write was in flight.
+      for (let start = 1; start <= 2; start += 1) {
+        const offline = await session(own);
+        await offline.context.setOffline(true);
+        try {
+          await offline.page.goto(`${PRODUCT_ORIGIN}/`);
+          await expect(offline.page.locator('h1')).toHaveText('Home');
+          for (const [path, title] of [
+            ['/ride', 'Ride'],
+            ['/activities', 'Activities'],
+            ['/routes', 'Routes'],
+            ['/settings', 'Settings'],
+          ] as const) {
+            await offline.page.evaluate((hash: string) => {
+              window.location.hash = hash;
+            }, `#${path}`);
+            await expect(offline.page.locator('h1')).toHaveText(title);
+            await expect(offline.page.locator('main [data-oyl-view-loading]')).toHaveCount(0);
+          }
+        } finally {
+          await offline.close();
+        }
+        expect(onDisk(own), `offline start ${String(start)} wrote into the precache`).toEqual(
+          installed,
+        );
+      }
+
+      // And a start after them reads every precached file back offline.
+      const last = await session(own);
+      await last.context.setOffline(true);
+      try {
+        await last.page.goto(`${PRODUCT_ORIGIN}/${SCRIPTLESS_PAGE}`);
+        expect(await notServedOffline(last, EXPECTED_PRECACHE)).toEqual([]);
+        const control = await last.page.evaluate(async (path: string) => {
+          try {
+            await fetch(path);
+            return 'succeeded';
+          } catch {
+            return 'failed';
+          }
+        }, CONTROL_PATH);
+        expect(control, 'a resource outside the precache SUCCEEDED offline').toBe('failed');
+      } finally {
+        await last.close();
+      }
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
  * Write a second version of the worker into `dist`, and say where.
  *
  * ⚠️ A second worker script is written into `dist` for a test and removed

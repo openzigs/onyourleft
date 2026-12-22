@@ -5,11 +5,11 @@
  * #3358: **a render-scale ceiling this device stored reaches the realistic
  * world the moment it arrives.** The issue's ride is a realistic lap race on a
  * high-pixel-ratio iPad at about 29 fps, and the measurement it asks for is the
- * same ride at 0.83 and 0.67. A realistic ride starts on the stylised world and
- * swaps when the set arrives (#475), and that swap hands the view its rung on a
- * path of its own (`GameView.tsx`, the arrival's `setQuality`), so a ceiling
- * that reached the first rung and not this one would measure the stylised
- * world at 0.83 and the realistic one at 1.
+ * same ride at 0.83 and 0.67. A realistic ride hands the view the realistic
+ * world's rung on a path of its own once the set has arrived (`GameView.tsx`,
+ * the handover's `setQuality`) — since #4362 just after the view is built,
+ * before its first frame — so a ceiling that reached the view's first rung
+ * and not this one would draw the realistic world at 1.
  *
  * The real `GameView`, the real lap race and the real ladder. The doubles are
  * the store behind `GamePort`, the clock and the renderer, whose view writes
@@ -164,9 +164,13 @@ describe('a render-scale ceiling reaches the realistic world when it arrives —
     const rungs: QualitySettings[] = [];
     const { renderer, arrive } = recordingRenderer(rungs);
     await rideARace(renderer);
-    await pump(3);
-    const before = rungs.length;
+    // #4362: the ride waits for the set on its loading screen and builds the
+    // view only once it is here, so the first rung is the view's creation's
+    // and the handover is the one after it.
+    expect(rungs).toEqual([]);
     await arrive();
+    await pump(3);
+    const before = 1;
 
     const realistic = handedOnArrival(rungs, before);
     expect(realistic.renderScale).toBe(0.83);
@@ -179,9 +183,13 @@ describe('a render-scale ceiling reaches the realistic world when it arrives —
     const rungs: QualitySettings[] = [];
     const { renderer, arrive } = recordingRenderer(rungs);
     await rideARace(renderer);
-    await pump(3);
-    const before = rungs.length;
+    // #4362: the ride waits for the set on its loading screen and builds the
+    // view only once it is here, so the first rung is the view's creation's
+    // and the handover is the one after it.
+    expect(rungs).toEqual([]);
     await arrive();
+    await pump(3);
+    const before = 1;
 
     expect(handedOnArrival(rungs, before)).toEqual(REALISTIC_LADDER[0]);
   });
@@ -194,9 +202,13 @@ describe('an iPad’s realistic lap race is drawn at 0.67 from start to arrival 
     const rungs: QualitySettings[] = [];
     const { renderer, arrive } = recordingRenderer(rungs);
     await rideARace(renderer);
-    await pump(3);
-    const before = rungs.length;
+    // #4362: the ride waits for the set on its loading screen and builds the
+    // view only once it is here, so the first rung is the view's creation's
+    // and the handover is the one after it.
+    expect(rungs).toEqual([]);
     await arrive();
+    await pump(3);
+    const before = 1;
 
     expect(rungs[0]?.renderScale).toBe(0.67);
     const realistic = handedOnArrival(rungs, before);

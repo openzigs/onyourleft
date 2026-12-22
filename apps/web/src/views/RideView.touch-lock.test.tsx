@@ -276,7 +276,7 @@ describe('what the touch lock never stops — #1432', () => {
     expect(stub.calls.clearTarget).toBe(1);
   });
 
-  it('leaves End workout working', async () => {
+  it('lets a tap on End workout and save release the trainer but not save the ride; a key press saves — #1432, #3833', async () => {
     const blocks = [
       { kind: 'steady' as const, seconds: seconds(600), target: thresholdShare(0.6) },
     ];
@@ -298,7 +298,11 @@ describe('what the touch lock never stops — #1432', () => {
     mounted = await mount(<RideView controller={stub.controller} />);
     await settle();
 
-    tap(buttonNamed('End workout'));
+    tap(buttonNamed('End workout and save'));
     expect(stub.calls.endWorkout).toBe(1);
+    expect(stub.calls.finishAndSave).toBe(0);
+
+    await activateWithKeyboard(buttonNamed('End workout and save'));
+    expect(stub.calls.finishAndSave).toBe(1);
   });
 });

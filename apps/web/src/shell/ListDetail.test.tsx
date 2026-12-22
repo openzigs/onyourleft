@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { act, type JSX } from 'react';
+import { act, createRef, type JSX } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
@@ -474,6 +474,60 @@ describe('#3784 — an action on the list heading’s line', () => {
       expect(pane('list').querySelector(':scope > h2')?.textContent).toBe('Your rides');
     }
   });
+});
+
+/**
+ * #3650's `listHeadingRef`, which the Instance screen hands focus through when
+ * nothing is chosen at one pane — and #4267: it holds the heading whether or
+ * not the heading has an ⓘ beside it, rather than being dropped with one.
+ */
+describe('#4267 — a ref to the list heading', () => {
+  function withRef(
+    ref: ReturnType<typeof createRef<HTMLHeadingElement>> | undefined,
+    help: JSX.Element | undefined,
+  ): JSX.Element {
+    return (
+      <main>
+        <ListDetail
+          route={routeById('activities')}
+          selection={undefined}
+          listLabel="Your rides"
+          listHelp={help}
+          listHeadingRef={ref}
+          detailLabel="Ride summary"
+          backLabel="All rides"
+          detailWithoutSelection={false}
+          list={<p>No rides.</p>}
+          detail={<p>Choose a ride.</p>}
+        />
+      </main>
+    );
+  }
+
+  /** The heading that names the list pane. */
+  const named = (): HTMLElement | null =>
+    document.getElementById(pane('list').getAttribute('aria-labelledby') ?? '');
+
+  for (const help of [undefined, <p key="help">Rides you have recorded.</p>]) {
+    const where = help === undefined ? 'with no ⓘ' : 'beside an ⓘ';
+
+    it(`${where}: holds the heading that names the list, which can take focus`, async () => {
+      const ref = createRef<HTMLHeadingElement>();
+      mounted = await mount(withRef(ref, help));
+      expect(ref.current).not.toBeNull();
+      expect(ref.current).toBe(named());
+      expect(ref.current?.textContent).toBe('Your rides');
+      expect(ref.current?.getAttribute('tabindex')).toBe('-1');
+      act(() => ref.current?.focus());
+      expect(document.activeElement).toBe(named());
+    });
+
+    it(`${where}: absent, the heading is drawn as before and takes no focus`, async () => {
+      mounted = await mount(withRef(undefined, help));
+      expect(named()?.textContent).toBe('Your rides');
+      expect(named()?.hasAttribute('tabindex')).toBe(false);
+    });
+  }
 });
 
 /**

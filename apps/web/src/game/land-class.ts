@@ -774,6 +774,145 @@ export function fieldGround(land: LandClassMask, x: number, z: number): boolean 
 }
 
 /**
+ * The most cells {@link ringMeetsWater} reads for one ring: **4 096**, a box
+ * 320 m square — the square of `footprint-buildings.ts` §`FOOTPRINT_MAX_AREA`
+ * and a little over, as {@link PARK_GRID_MAX_CELLS} bounds a park's grid.
+ */
+export const RING_WATER_MAX_CELLS = 4_096;
+
+/**
+ * Whether the polygon `ring` — `x, z` pairs in local metres, its first
+ * `length` floats, closed implicitly — meets the mask's `water` at any point,
+ * not only at its vertices — #3595. A footprint whose corners stood on each
+ * bank of a mapped river 12 m wide, and none in it, was built across it.
+ *
+ * Exact against the mask: every {@link LAND_CLASS_CELL_METRES} cell the
+ * ring's box reaches is read once, at its middle, and a `water` cell meets the
+ * ring where one of the ring's edges crosses it or, crossed by none, where its
+ * middle is inside the ring (a cell no edge crosses is wholly inside the ring
+ * or wholly out of it). Allocates nothing, so a lot can ask it
+ * (`settlements.ts` §`lotStands`).
+ *
+ * ⚠️ **At most {@link RING_WATER_MAX_CELLS} cells.** A ring is a tile's,
+ * which is untrusted, and its box is not bounded by its vertices: a ring
+ * whose box holds more, or whose box has a non-finite or a huge side, is not
+ * read, and `false` is the answer — its caller
+ * has read its vertices, which is what every ring was held to before #3595.
+ */
+export function ringMeetsWater(
+  land: LandClassMask,
+  ring: ArrayLike<number>,
+  length: number = ring.length,
+): boolean {
+  if (length < 6) return false;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let at = 0; at + 1 < length; at += 2) {
+    const x = ring[at] as number;
+    const z = ring[at + 1] as number;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  // `NaN` anywhere fails every comparison above, and reads no cell.
+  if (!(minX <= maxX && minZ <= maxZ)) return false;
+  const cell = LAND_CLASS_CELL_METRES;
+  const firstColumn = Math.floor(minX / cell);
+  const firstRow = Math.floor(minZ / cell);
+  const lastColumn = Math.floor(maxX / cell);
+  const lastRow = Math.floor(maxZ / cell);
+  // An infinite or a huge coordinate makes no column or row a count can step
+  // through (`Infinity - Infinity` is `NaN`, and `1e300 + 1` is `1e300`): its
+  // ring takes the bounded answer, as one whose box is too big does. Written
+  // so that a `NaN` count fails it too.
+  if (
+    !Number.isSafeInteger(firstColumn) ||
+    !Number.isSafeInteger(lastColumn) ||
+    !Number.isSafeInteger(firstRow) ||
+    !Number.isSafeInteger(lastRow) ||
+    !((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) <= RING_WATER_MAX_CELLS)
+  ) {
+    return false;
+  }
+  for (let row = firstRow; row <= lastRow; row += 1) {
+    for (let column = firstColumn; column <= lastColumn; column += 1) {
+      const x0 = column * cell;
+      const z0 = row * cell;
+      if (land.classAt(x0 + cell / 2, z0 + cell / 2) !== 'water') continue;
+      if (ringMeetsCell(ring, length, x0, z0, x0 + cell, z0 + cell)) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the ring of {@link ringMeetsWater} meets the box `[x0, x1] × [z0, z1]`. */
+function ringMeetsCell(
+  ring: ArrayLike<number>,
+  length: number,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+): boolean {
+  let inside = false;
+  const middleX = (x0 + x1) / 2;
+  const middleZ = (z0 + z1) / 2;
+  for (let at = 0, before = length - 2; at + 1 < length; before = at, at += 2) {
+    const ax = ring[before] as number;
+    const az = ring[before + 1] as number;
+    const bx = ring[at] as number;
+    const bz = ring[at + 1] as number;
+    if (segmentMeetsBox(ax, az, bx, bz, x0, z0, x1, z1)) return true;
+    // The box's middle against the ring, by crossings, in the same pass.
+    if (bz > middleZ !== az > middleZ && middleX < ((ax - bx) * (middleZ - bz)) / (az - bz) + bx) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Whether the segment from `(ax, az)` to `(bx, bz)` has any point in the box
+ * `[x0, x1] × [z0, z1]` — Liang–Barsky's four clips, written out so that
+ * nothing is allocated.
+ */
+function segmentMeetsBox(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  let enter = 0;
+  let leave = 1;
+  // Each clip is `p · t <= q`: the segment's side of one of the box's four lines.
+  for (let side = 0; side < 4; side += 1) {
+    const p = side === 0 ? -dx : side === 1 ? dx : side === 2 ? -dz : dz;
+    const q = side === 0 ? ax - x0 : side === 1 ? x1 - ax : side === 2 ? az - z0 : z1 - az;
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) {
+      if (t > enter) enter = t;
+    } else if (t < leave) {
+      leave = t;
+    }
+    if (enter > leave) return false;
+  }
+  return true;
+}
+
+/**
  * What the countryside makes of the mask — #1542, one lever a change:
  *
  * - `planting`: the species mix and clustering by class (`scatter.ts`

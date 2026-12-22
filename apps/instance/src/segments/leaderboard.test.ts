@@ -629,7 +629,7 @@ describe('publishing a segment', () => {
     });
     const one = first.body as { segmentId: string; published: boolean; createdAt: number };
     const two = again.body as { segmentId: string; published: boolean; createdAt: number };
-    expect(one.published).toBe(true);
+    expect(one).toMatchObject({ published: true, visible: true });
     expect(two).toEqual({ ...one, published: false });
     const read = (await world.call('GET', `/v1/segments/${one.segmentId}`, { token: bea.token }))
       .body as { distanceMetres: number; yours: boolean; definition: unknown };
@@ -637,6 +637,42 @@ describe('publishing a segment', () => {
     expect(read.definition).toEqual(JSON.parse(JSON.stringify(definition)));
     expect(read.distanceMetres).toBeGreaterThan(550);
     expect(read.distanceMetres).toBeLessThan(560);
+  });
+
+  it('says so when the same definition is already here from a rider the publisher may not see (#4448)', async () => {
+    const ann = await rider('Ann');
+    const bea = await rider('Bea');
+    const definition = definitionFixture('Published by a rider Bea blocked');
+    expect(
+      (await world.call('POST', `/v1/blocks/${ann.athleteId}`, { token: bea.token })).status,
+    ).toBe(204);
+    const first = await world.call('POST', '/v1/segments', {
+      token: ann.token,
+      body: { segment: definition },
+    });
+    const again = await world.call('POST', '/v1/segments', {
+      token: bea.token,
+      body: { segment: definition },
+    });
+    const one = first.body as { segmentId: string };
+    // Not published by Bea, and not hers to see: the answer says both, and
+    // names nobody and no time but her own call's.
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({
+      segmentId: one.segmentId,
+      published: false,
+      visible: false,
+    });
+    expect(JSON.stringify(again.body)).not.toContain(ann.athleteId);
+    // What the answer says is what her read finds.
+    const read = await world.call('GET', `/v1/segments/${one.segmentId}`, { token: bea.token });
+    expect(read.status).toBe(404);
+    // Published again by Ann, who may see her own: visible.
+    const own = await world.call('POST', '/v1/segments', {
+      token: ann.token,
+      body: { segment: definition },
+    });
+    expect(own.body).toMatchObject({ published: false, visible: true });
   });
 
   it('refuses a definition it cannot rank against, naming the field and never a coordinate', async () => {

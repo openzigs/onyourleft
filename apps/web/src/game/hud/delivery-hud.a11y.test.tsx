@@ -9,7 +9,7 @@
  */
 
 import type { JSX } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it as vitestIt, vi } from 'vitest';
 
 import {
   altitudeMetres,
@@ -49,10 +49,81 @@ import { HudPanel } from './HudPanel';
 
 let mounted: Mounted | undefined;
 
-afterEach(() => {
+/**
+ * #4487: **a case that times out does not take the next case with it.** On CI
+ * (run 49937413410) "is absent from an ordinary ride" timed out inside its
+ * second `mount`, and that mount went on to finish after the teardown: its HUD
+ * stayed in the document, so the next case read two HUDs' labels and the one
+ * after it the wrong live region.
+ *
+ * As `model-pacer-wiring.test.tsx` (#4257) and `group-ride-wiring.test.tsx`
+ * (#4432) have it:
+ *
+ * - **the case's own body is kept** ({@link it}), and the teardown waits for
+ *   it ({@link leaveCase}), so the next case starts only once it has stopped;
+ * - **it stops at its next step**: once its teardown has begun
+ *   ({@link caseOver}), {@link show} and {@link showAgain} throw rather than
+ *   render again.
+ */
+let caseOver = false;
+/** The body of the case that is running, or of the last one that ran. */
+let caseBody: Promise<unknown> = Promise.resolve();
+
+/** Throws in a case whose teardown has begun: before each render, and after it. */
+function stillShowing(): void {
+  if (caseOver) throw new Error('the case that took this step has ended');
+}
+
+/** Vitest's `it`, keeping the case's body so that its teardown can wait for it (#4487). */
+function it(name: string, body: () => Promise<void>): void {
+  vitestIt(name, () => {
+    const running = body();
+    caseBody = running.catch(() => undefined);
+    return running;
+  });
+}
+
+/** Mount the HUD for a case, as {@link mount} does, unless the case has ended. */
+async function show(element: JSX.Element): Promise<Mounted> {
+  stillShowing();
+  const shown = await mount(element);
+  stillShowing();
+  return shown;
+}
+
+/** Render the case's HUD again, as {@link Mounted.rerender} does, unless the case has ended. */
+async function showAgain(element: JSX.Element): Promise<void> {
+  stillShowing();
+  if (mounted === undefined) throw new Error('the case has no HUD to render again');
+  await mounted.rerender(element);
+  stillShowing();
+}
+
+/** Leave a case's HUD: unmounted, nothing left in the document, the clock real. */
+function leaveScreen(): void {
+  caseOver = true;
   mounted?.unmount();
   mounted = undefined;
+  // A mount the case had not finished is not in `mounted` yet: its container goes too.
+  document.body.replaceChildren();
+  vi.useRealTimers();
+}
+
+/**
+ * Leave the case: at once, so the teardown is never left undone, then wait
+ * for a body a timeout left running, and leave again whatever it did on its
+ * way to its next step (#4487).
+ */
+async function leaveCase(): Promise<void> {
+  leaveScreen();
+  await caseBody;
+  leaveScreen();
+}
+
+beforeEach(() => {
+  caseOver = false;
 });
+afterEach(leaveCase);
 
 function route(): ReturnType<typeof routeProfile> {
   const points: RoutePoint[] = [];
@@ -153,7 +224,7 @@ function heard(
 describe('a Delivery round on the HUD — #1812', () => {
   it('shows the houses left with the delivered and missed counts, and the score with the day, and audits clean', async () => {
     const round = recordMiss(recordDelivery(startRound(6), 0), 1);
-    mounted = await mount(panel({ round, week: WEEK }));
+    mounted = await show(panel({ round, week: WEEK }));
     expect(field('Houses')).toBe('Houses 4 left 1 delivered, 1 missed');
     expect(field('Score')).toBe('Score 1 Day 2 of 7');
     // In the secondary readings, where a screen reader meets them after the ride's own.
@@ -164,21 +235,21 @@ describe('a Delivery round on the HUD — #1812', () => {
 
   it('says how far the next house is and which side it stands, follows it, and dashes it once none is left — #2453', async () => {
     const round = startRound(6);
-    mounted = await mount(panel({ round, week: WEEK }));
+    mounted = await show(panel({ round, week: WEEK }));
     expect(field('Next house')).toBe('Next house 85 m on the right');
     expect(formatViolations(auditAccessibility(document))).toBe('');
-    await mounted.rerender(panel({ round, week: WEEK, next: { side: 'left', metres: 12.4 } }));
+    await showAgain(panel({ round, week: WEEK, next: { side: 'left', metres: 12.4 } }));
     expect(field('Next house')).toBe('Next house 12 m on the left');
-    await mounted.rerender(panel({ round, week: WEEK, next: undefined }));
+    await showAgain(panel({ round, week: WEEK, next: undefined }));
     expect(field('Next house')).toBe('Next house — m');
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 
   it('says “Throw now, on the right” inside the house’s window, as a screen reader reads it, and audits clean — #2513', async () => {
     const round = startRound(6);
-    mounted = await mount(panel({ round, week: WEEK, next: { side: 'right', metres: 3 } }));
+    mounted = await show(panel({ round, week: WEEK, next: { side: 'right', metres: 3 } }));
     expect(field('Next house')).toBe('Next house 3 m on the right');
-    await mounted.rerender(panel({ round, week: WEEK, next: { side: 'right', metres: 0 } }));
+    await showAgain(panel({ round, week: WEEK, next: { side: 'right', metres: 0 } }));
     expect(field('Next house')).toBe('Next house Throw now, on the right');
     // Set as a word (#259), so it fits its track as the outcome words do.
     const value = [...document.querySelectorAll('.oyl-hud__field')]
@@ -186,7 +257,7 @@ describe('a Delivery round on the HUD — #1812', () => {
       ?.querySelector('.oyl-hud__value');
     expect(value?.classList.contains('oyl-hud__value--word')).toBe(true);
     expect(formatViolations(auditAccessibility(document))).toBe('');
-    await mounted.rerender(panel({ round, week: WEEK, next: { side: 'left', metres: 0 } }));
+    await showAgain(panel({ round, week: WEEK, next: { side: 'left', metres: 0 } }));
     expect(field('Next house')).toBe('Next house Throw now, on the left');
     // The one live region says nothing of it: the field is read where it stands.
     expect(text(region())).toBe('');
@@ -195,32 +266,47 @@ describe('a Delivery round on the HUD — #1812', () => {
 
   it('changes the rendered counts when a parcel lands — the text, not only the state', async () => {
     const round = startRound(6);
-    mounted = await mount(panel({ round, week: WEEK }));
+    mounted = await show(panel({ round, week: WEEK }));
     expect(field('Houses')).toBe('Houses 6 left 0 delivered, 0 missed');
     expect(field('Score')).toBe('Score 0 Day 2 of 7');
-    await mounted.rerender(panel({ round: recordDelivery(round, 0), week: WEEK }));
+    await showAgain(panel({ round: recordDelivery(round, 0), week: WEEK }));
     expect(field('Houses')).toBe('Houses 5 left 1 delivered, 0 missed');
     expect(field('Score')).toBe('Score 1 Day 2 of 7');
   });
 
   it('on a level, says no day of the week under the score, and “Crashed” as any round does, and audits clean — #2970', async () => {
     const round = startRound(7);
-    mounted = await mount(panel({ round, week: { ...WEEK, day: 1 }, onLevel: true }));
+    mounted = await show(panel({ round, week: { ...WEEK, day: 1 }, onLevel: true }));
     expect(field('Houses')).toBe('Houses 7 left 0 delivered, 0 missed');
     expect(field('Score')).toBe('Score 0');
     expect(formatViolations(auditAccessibility(document))).toBe('');
     // Down, "Crashed" under the score as on any round.
-    await mounted.rerender(panel({ round, week: WEEK, onLevel: true, crashed: true }));
+    await showAgain(panel({ round, week: WEEK, onLevel: true, crashed: true }));
     expect(field('Score')).toBe('Score 0 Crashed');
     // The week's own round still has its day.
-    await mounted.rerender(panel({ round, week: WEEK, onLevel: false }));
+    await showAgain(panel({ round, week: WEEK, onLevel: false }));
     expect(field('Score')).toBe('Score 0 Day 2 of 7');
   });
 
   it('is absent from an ordinary ride, whose HUD is unchanged', async () => {
+    // #4303: the text compared below includes the HUD's *Clock*, which reads
+    // the device's time (`design/time-of-day.ts`). Frozen here, so the two
+    // mounts cannot differ by the time of day. Only `Date`: the timers React
+    // and the hook schedule stay real.
+    //
+    // #4487: frozen half a minute from the minute's turn, and never at its
+    // last millisecond. The hook re-reads the clock when the minute turns,
+    // which a frozen clock never does: at 59.999 s it re-read, and re-rendered
+    // the HUD, every millisecond. `act` returns only once a pass leaves no
+    // render queued, so on a loaded runner, where a render takes longer than
+    // that millisecond, the second mount never returned (run 49937413410:
+    // 5,009 ms, timed out). Half a minute away, the hook's timer cannot fire
+    // within the case.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 12, 18, 46, 30, 0));
     const labels = (): string[] =>
       [...document.querySelectorAll('.oyl-hud__field dt')].map((each) => text(each));
-    mounted = await mount(panel(undefined));
+    mounted = await show(panel(undefined));
     const ordinary = { labels: labels(), text: text(document.querySelector('.oyl-hud')) };
     expect(field('Houses')).toBeUndefined();
     expect(field('Score')).toBeUndefined();
@@ -228,7 +314,7 @@ describe('a Delivery round on the HUD — #1812', () => {
     mounted.unmount();
     // The same HUD with a round, drawn as everything (#2514): the round's
     // fields, last, and nothing else changed.
-    mounted = await mount(panel({ round: startRound(6), week: WEEK }, '', EVERYTHING));
+    mounted = await show(panel({ round: startRound(6), week: WEEK }, '', EVERYTHING));
     expect(labels()).toEqual([...ordinary.labels, 'Houses', 'Next house', 'Score']);
     for (const each of document.querySelectorAll('.oyl-hud__field--delivery')) {
       each.remove();
@@ -239,7 +325,7 @@ describe('a Delivery round on the HUD — #1812', () => {
   it('draws the game strip by default: power, speed and the round’s own, and no route panel — #2514', async () => {
     const labels = (): string[] =>
       [...document.querySelectorAll('.oyl-hud__field dt')].map((each) => text(each));
-    mounted = await mount(panel({ round: startRound(6), week: WEEK }));
+    mounted = await show(panel({ round: startRound(6), week: WEEK }));
     expect(labels()).toEqual(['Power', 'Speed', 'Houses', 'Next house', 'Score']);
     expect(document.querySelector('.oyl-hud')?.classList.contains('oyl-hud--delivery-game')).toBe(
       true,
@@ -250,7 +336,7 @@ describe('a Delivery round on the HUD — #1812', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
     mounted.unmount();
     // Everything, once the rider chose it: the route panel and every reading come back.
-    mounted = await mount(panel({ round: startRound(6), week: WEEK }, '', EVERYTHING));
+    mounted = await show(panel({ round: startRound(6), week: WEEK }, '', EVERYTHING));
     expect(labels()).toEqual(expect.arrayContaining(['Cadence', 'Heart rate', 'Distance']));
     expect(document.querySelector('.oyl-hud__route')).not.toBeNull();
     expect(document.querySelector('.oyl-hud')?.classList.contains('oyl-hud--delivery-game')).toBe(
@@ -263,7 +349,7 @@ describe('a Delivery round on the HUD — #1812', () => {
     let owed = NOTHING_OWED;
     let state = INITIAL_ANNOUNCER;
     const said: string[] = [];
-    mounted = await mount(panel({ round, week: WEEK }));
+    mounted = await show(panel({ round, week: WEEK }));
 
     const delivered = recordDelivery(round, 0);
     owed = oweCrash(oweRoundChange(owed, round, delivered));
@@ -274,7 +360,7 @@ describe('a Delivery round on the HUD — #1812', () => {
       state = next.state;
       if (next.sentence !== '') {
         said.push(next.sentence);
-        await mounted.rerender(panel({ round, week: WEEK }, next.sentence));
+        await showAgain(panel({ round, week: WEEK }, next.sentence));
         expect(text(region())).toBe(next.sentence);
         expect(region()?.getAttribute('role')).toBe('status');
         expect(formatViolations(auditAccessibility(document))).toBe('');
@@ -288,7 +374,7 @@ describe('a Delivery round on the HUD — #1812', () => {
       state = next.state;
       if (next.sentence !== '') {
         said.push(next.sentence);
-        await mounted.rerender(panel({ round: ended, week: WEEK }, next.sentence));
+        await showAgain(panel({ round: ended, week: WEEK }, next.sentence));
         expect(text(region())).toBe(next.sentence);
       }
     }

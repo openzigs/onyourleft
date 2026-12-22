@@ -587,7 +587,12 @@ for (const viewport of EASED_VIEWPORTS) {
 
       const names = seen.controls.map((each) => each.name);
       expect(names).toEqual(
-        expect.arrayContaining(['Pause', 'Stop', 'End workout', 'How the target comes back']),
+        expect.arrayContaining([
+          'Pause',
+          'Stop',
+          'End workout and save',
+          'How the target comes back',
+        ]),
       );
       expect(names).not.toContain(STARTS_A_WORKOUT);
       // The ERG form is not offered while the workout owns the target.
@@ -606,14 +611,14 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(sentence).toBe(
         'Eased: Pedalling has stopped, so the target has been dropped to the trainer’s lowest.',
       );
-      expect(seen.eased?.text).toContain('Press End workout to leave it.');
+      expect(seen.eased?.text).toContain('Press End workout and save to leave it.');
     });
 
     test('with no rescue there is no Eased notice — the apparatus’s control', async ({ page }) => {
       await open(page, viewport, '?workout=running');
       const seen = await measure(page);
 
-      expect(seen.controls.map((each) => each.name)).toContain('End workout');
+      expect(seen.controls.map((each) => each.name)).toContain('End workout and save');
       expect(seen.eased).toBeUndefined();
     });
 
@@ -628,7 +633,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
 
       const lowest = during.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
-      const end = during.find((each) => each.name === 'End workout');
+      const end = during.find((each) => each.name === 'End workout and save');
       const controlMargin = foldMargin(lowest.box.bottom, viewport);
       const endMargin = foldMargin(end?.box.bottom ?? Infinity, viewport);
       const noticeMargin = foldMargin(seen.eased?.box.bottom ?? Infinity, viewport);
@@ -663,7 +668,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(opened.eased?.box.height ?? 0).toBeGreaterThan((closed.eased?.box.height ?? 0) + 20);
       const at = (seen: typeof closed, name: string): number | undefined =>
         seen.controls.find((each) => each.name === name)?.box.top;
-      for (const name of ['Pause', 'Stop', 'End workout', 'How the target comes back']) {
+      for (const name of ['Pause', 'Stop', 'End workout and save', 'How the target comes back']) {
         expect(at(opened, name), name).toBe(at(closed, name));
       }
       // #605's review: and the page did not jump, and no ride control went
@@ -706,9 +711,9 @@ for (const viewport of EASED_VIEWPORTS) {
         });
         const seen = await measure(page);
 
-        expect(seen.eased?.text).toContain('Press End workout to leave it.');
+        expect(seen.eased?.text).toContain('Press End workout and save to leave it.');
         expect(seen.eased?.open).toBe(false);
-        const end = seen.controls.find((each) => each.name === 'End workout');
+        const end = seen.controls.find((each) => each.name === 'End workout and save');
         expect(end?.box.height ?? 0).toBeGreaterThan(0);
         const margin = foldMargin(end?.box.bottom ?? -Infinity, viewport);
         testInfo.annotations.push({
@@ -1008,8 +1013,15 @@ const EVERY_NOTICE = {
   ).flatMap((each) => each.labels),
 };
 
-/** Live-group notices that are not standing IN the column. @see the #692 case */
-const NOT_IN_THE_COLUMN: readonly string[] = ['Keep the screen on:', 'Side camera:'];
+/**
+ * Live-group notices that are not standing IN the column. @see the #692 case
+ * D4, #3837: the workout's safety notice is beside the heading, as #647's is.
+ */
+const NOT_IN_THE_COLUMN: readonly string[] = [
+  'Keep the screen on:',
+  'Side camera:',
+  'Workout in control:',
+];
 
 function lowestOf(among: readonly RideViewControl[]): RideViewControl {
   return among.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
@@ -1091,9 +1103,10 @@ for (const viewport of EASED_VIEWPORTS) {
         }
 
         // The rule itself, in the Live column: no standing notice starts above
-        // a ride control's end. Two are not standing in that column: #647's is
-        // BESIDE the heading, above everything by the owner's ruling, and the
-        // side camera's own line is the label of the control under it. ⚠️ This
+        // a ride control's end. Three are not standing in that column: #647's
+        // is BESIDE the heading, above everything by the owner's ruling; so
+        // is the workout's safety notice (D4, #3837), where it costs the
+        // running workout's graph no height; and the side camera's own line is the label of the control under it. ⚠️ This
         // is what the CI runner's first run of #692 found — *No notification*
         // still inside `RideControls`, over *Stop side camera* (66.3 px).
         const liveControls = during.filter((each) => each.group === 'live');
@@ -1388,7 +1401,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(seen.scrollY).toBe(0);
       const trainer = seen.controls.filter((each) => each.group === 'trainer');
       const off = trainer.find((each) => each.name === SWITCH_REPLANS_OFF);
-      const end = trainer.find((each) => each.name === 'End workout');
+      const end = trainer.find((each) => each.name === 'End workout and save');
       if (off === undefined || end === undefined) {
         throw new Error('no Switch re-plans off or End workout on the page');
       }
@@ -1421,7 +1434,7 @@ for (const viewport of EASED_VIEWPORTS) {
       await open(page, viewport, '?workout=replan-off');
       const seen = await measure(page);
       const names = seen.controls.map((each) => each.name);
-      expect(names).toContain('End workout');
+      expect(names).toContain('End workout and save');
       expect(names).not.toContain(SWITCH_REPLANS_OFF);
       expect(names).not.toContain('Keep the plan');
       expect(names).not.toContain(REPLAN_SWITCH);
@@ -2482,6 +2495,21 @@ interface GraphLane {
   readonly caption: GraphBox;
   readonly captionText: readonly string[];
   readonly captionFontSize: number;
+  /** The caption's first part, the lane's title: its own line in the third lane (#3661). */
+  readonly title: GraphBox;
+  /**
+   * #3661: the third lane's two live numbers, on a line under its title at
+   * the `lead` size; `undefined` on a lane whose caption is one reading.
+   */
+  readonly readings:
+    | {
+        readonly box: GraphBox;
+        readonly fontSize: number;
+        readonly parts: readonly GraphBox[];
+        /** Says more than the two numbers, and keeps the caption's size (#3661). */
+        readonly qualified: boolean;
+      }
+    | undefined;
   readonly svg: GraphBox;
   readonly well: GraphBox;
   readonly marks: readonly {
@@ -2516,7 +2544,7 @@ async function graphOnTheRideScreen(page: Page) {
     const trainer = document.querySelector('.oyl-ride__group--trainer');
     const clock = document.querySelector('.oyl-ride__clock');
     const end = [...document.querySelectorAll('button')].find(
-      (button) => button.textContent === 'End workout',
+      (button) => button.textContent === 'End workout and save',
     );
     if (!group || !frame || !live || !trainer || !clock || !end) return undefined;
     const key = group.querySelector('.oyl-workout-graph__key');
@@ -2532,8 +2560,24 @@ async function graphOnTheRideScreen(page: Page) {
         name: lane.getAttribute('data-oyl-lane') ?? '',
         box: boxOf(lane),
         caption: boxOf(caption),
-        captionText: [...caption.querySelectorAll('span')].map((each) => each.textContent ?? ''),
+        captionText: [...caption.querySelectorAll(':scope > span')].map(
+          (each) => each.textContent ?? '',
+        ),
         captionFontSize: Number.parseFloat(getComputedStyle(caption).fontSize),
+        title: boxOf(caption.querySelector(':scope > span') ?? caption),
+        readings: (() => {
+          const readings = caption.querySelector('.oyl-workout-graph__readings');
+          const parts = [...caption.querySelectorAll('.oyl-workout-graph__reading')];
+          const first = parts[0];
+          return readings === null || first === undefined
+            ? undefined
+            : {
+                box: boxOf(readings),
+                fontSize: Number.parseFloat(getComputedStyle(first).fontSize),
+                parts: parts.map(boxOf),
+                qualified: readings.hasAttribute('data-oyl-qualified'),
+              };
+        })(),
         svg: boxOf(svg),
         well: boxOf(well),
         marks: [...svg.querySelectorAll('path')].map((path) => {
@@ -2544,15 +2588,18 @@ async function graphOnTheRideScreen(page: Page) {
             paint: style.stroke === 'none' ? style.fill : style.stroke,
           };
         }),
-        chips: [...well.querySelectorAll('.oyl-workout-graph__scale')].map((chip) => {
-          const style = getComputedStyle(chip);
-          return {
-            text: chip.textContent ?? '',
-            box: boxOf(chip),
-            fontSize: Number.parseFloat(style.fontSize),
-            colour: style.color,
-          };
-        }),
+        // Only the numbers drawn: #3661 hides the last lane's two ends in a hold.
+        chips: [...well.querySelectorAll('.oyl-workout-graph__scale')]
+          .filter((chip) => chip.getClientRects().length > 0)
+          .map((chip) => {
+            const style = getComputedStyle(chip);
+            return {
+              text: chip.textContent ?? '',
+              box: boxOf(chip),
+              fontSize: Number.parseFloat(style.fontSize),
+              colour: style.color,
+            };
+          }),
       };
     });
     const groupBox = boxOf(group);
@@ -2608,7 +2655,7 @@ async function graphOnTheRideScreen(page: Page) {
       overText,
       keyLines,
       position: getComputedStyle(group).position,
-      // Document order: live, trainer, the graph, sensors.
+      // Document order: live, trainer, the graph (and no sensors while a workout runs, D4).
       order: [...document.querySelectorAll('.oyl-ride > .oyl-ride__group')].map((each) =>
         [...each.classList].find((name) => name.startsWith('oyl-ride__group--')),
       ),
@@ -2624,6 +2671,22 @@ async function graphOnTheRideScreen(page: Page) {
 }
 
 type GraphSeen = NonNullable<Awaited<ReturnType<typeof graphOnTheRideScreen>>>;
+
+/**
+ * Whether a lane's caption is as many lines as it may be. A caption of one
+ * reading: `lines` lines of its own size. The third lane's (#3661): its title
+ * on one line, and the whole caption — its title and its two live numbers,
+ * beside it or under it — `lines` lines of the larger of the two sizes.
+ */
+function captionFits(lane: GraphLane, lines = 1): boolean {
+  if (lane.readings === undefined) {
+    return lane.caption.height <= lines * 1.7 * lane.captionFontSize;
+  }
+  return (
+    lane.title.height <= 1.7 * lane.captionFontSize &&
+    lane.caption.height <= lines * 1.7 * Math.max(lane.captionFontSize, lane.readings.fontSize)
+  );
+}
 
 /** How tall `theme.css` makes each lane's drawing where the lanes are STACKED, in rem. */
 const LANE_REM: Readonly<Record<string, number>> = { plan: 4.5, 'heart-rate': 4, trace: 5.5 };
@@ -2642,12 +2705,12 @@ const lanesSideBySide = (viewport: Viewport): boolean => viewport.width >= 960;
 /** What holds of the graph in EVERY state: where it is, and that each lane is legible. */
 function expectGraphLaidOut(seen: GraphSeen, viewport: Viewport): void {
   expect(seen.name).toContain('Workout graph.');
-  // After the trainer group in the document, wherever it is drawn.
+  // After the trainer group in the document, wherever it is drawn. D4,
+  // #3837: the Sensors group is put away while a workout runs.
   expect(seen.order).toEqual([
     'oyl-ride__group--live',
     'oyl-ride__group--trainer',
     'oyl-ride__group--graph',
-    'oyl-ride__group--sensors',
   ]);
   // No wider than the screen, and nothing in it wider than it.
   expect(seen.frame.width).toBeGreaterThan(200);
@@ -2807,7 +2870,7 @@ for (const viewport of EASED_VIEWPORTS) {
     const band = plan.marks.find((mark) => mark.name.startsWith('oyl-block-chart__band-'));
     expect(band?.box.height ?? 0).toBeGreaterThan(2);
     expect(markOf(plan, 'oyl-workout-graph__now').height).toBeGreaterThan(2);
-    expect(markOf(trace, 'oyl-workout-graph__target').height).toBeGreaterThan(2);
+    expect(markOf(trace, 'oyl-workout-graph__band').height).toBeGreaterThan(2);
     expect(markOf(trace, 'oyl-workout-graph__power').height).toBeGreaterThan(2);
     // #3660: the one block, 90 % of threshold, from the start of the lane —
     // ridden and to come alike — on a scale whose top is 125 %: 72 % of the lane.
@@ -2818,9 +2881,18 @@ for (const viewport of EASED_VIEWPORTS) {
     expect(plan.chips.map((chip) => chip.text)).toEqual(['50%', '100% · 250\u00a0W']);
     expect(namesOf(plan)).not.toContain('oyl-block-chart__rule');
     expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
-    // The scale's two ends are written beside the last lane, top above bottom.
-    expect(trace.chips.map((chip) => chip.text)).toEqual(['280 W', '170 W']);
-    expect(trace.chips[0]?.box.bottom ?? 0).toBeLessThan(trace.chips[1]?.box.top ?? 0);
+    // The scale's two ends are written beside the last lane, top above bottom,
+    // and #3661 the target held now between them, beside its line.
+    const ends = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
+    expect(ends[1]).toBe(225);
+    expect(ends[0] ?? 0).toBeGreaterThan(225);
+    expect(ends[2] ?? Infinity).toBeLessThan(225);
+    for (const [upper, lower] of [
+      [trace.chips[0], trace.chips[1]],
+      [trace.chips[1], trace.chips[2]],
+    ] as const) {
+      expect(upper?.box.bottom ?? 0).toBeLessThan(lower?.box.top ?? 0);
+    }
     console.log(
       `#1307 the workout graph — ${viewport.name}: ${seen.frame.width.toFixed(1)} × ${seen.frame.height.toFixed(1)} px at y = ${seen.frame.top.toFixed(1)}`,
     );
@@ -2876,10 +2948,19 @@ for (const state of LANDSCAPE_STATES) {
         // #3660: but for the last lane's beside the zone key, which may take
         // two — its column is the plan lane's height whatever it wraps to.
         const lines = lane.name === 'trace' && seen.lanes.length === 2 ? 2 : 1;
-        expect(lane.caption.height, `${lane.name} caption`).toBeLessThanOrEqual(
-          lines * 1.7 * lane.captionFontSize,
-        );
+        expect(captionFits(lane, lines), `${lane.name} caption`).toBe(true);
       }
+    }
+    // #3661: the last lane's two live numbers at the `lead` step at least,
+    // and its drawing at least 64 px tall — but in a hold, where it shares
+    // the column with the heart-rate lane at #3660's 2.5rem each.
+    const trace = laneOf(seen, 'trace');
+    const hold = seen.lanes.some((lane) => lane.name === 'heart-rate');
+    if (trace.readings?.qualified === false && !hold) {
+      expect(trace.readings.fontSize).toBeGreaterThanOrEqual(1.25 * seen.rem - 0.01);
+    }
+    if (!hold) {
+      expect(trace.svg.height).toBeGreaterThanOrEqual(64 - SUBPIXEL_TOLERANCE);
     }
     // Larger than it was in the trainer's 360 px column.
     expect(seen.group.width).toBeGreaterThan(700);
@@ -2934,7 +3015,7 @@ test(`a paused hold’s three captions stay on one line each on wider fonts — 
     const seen = await graphOnTheRideScreen(page);
     if (seen === undefined) throw new Error('no workout graph');
     expect(seen.lanes).toHaveLength(3);
-    if (seen.lanes.some((lane) => lane.caption.height > 1.7 * lane.captionFontSize)) {
+    if (seen.lanes.some((lane) => !captionFits(lane))) {
       break;
     }
     fitted.push(spacing);
@@ -2952,6 +3033,59 @@ test(`a paused hold’s three captions stay on one line each on wider fonts — 
     `#1307 a paused hold’s captions — ${viewport.name}: one line each up to ${String(fitted.at(-1))}em of letter-spacing; narrowest drawing ${narrowest.toFixed(1)} px`,
   );
 });
+
+/**
+ * #3661 — a qualified caption on wider fonts. Beside the key's sentence the
+ * last lane's caption says more than its two numbers in the eased, raised
+ * and refused states ("No target sent (plan asks 75 W) · You 147 W", the
+ * longest). On a Mac it fitted its column with 3 px to spare and was green;
+ * on the CI runner's wider fonts it took a third line, and the right-hand
+ * column ended 16.5 px under the plan's. The same search as above: the
+ * caption's letters spaced further apart, and at each width the column still
+ * ends where the plan's does.
+ *
+ * Measured on a Mac: it holds up to 0.08em and breaks at 0.14em; it broke at
+ * 0.08em before `theme.css` §"a qualified caption".
+ */
+for (const state of ['eased', 'raised', 'refused'] as const) {
+  test(`a qualified caption keeps the last lane’s column beside the plan’s on wider fonts — #3661 — ?workout=${state} — ${TABLET_IN_THE_SHELL.name}`, async ({
+    page,
+  }) => {
+    const viewport = TABLET_IN_THE_SHELL;
+    await open(page, viewport, `?workout=${state}`);
+    for (const spacing of [0, 0.04, 0.08]) {
+      await page.evaluate((em) => {
+        const id = 'oyl-test-wider-captions';
+        const style = document.getElementById(id) ?? document.createElement('style');
+        style.id = id;
+        style.textContent = `.oyl-workout-graph__caption { letter-spacing: ${String(em)}em; }`;
+        document.head.append(style);
+      }, spacing);
+      const seen = await graphOnTheRideScreen(page);
+      if (seen === undefined) throw new Error('no workout graph');
+      const plan = laneOf(seen, 'plan');
+      const trace = laneOf(seen, 'trace');
+      expect(trace.readings?.qualified, `${state} at ${String(spacing)}em`).toBe(true);
+      expect(trace.box.bottom, `${state} at ${String(spacing)}em`).toBeLessThanOrEqual(
+        plan.box.bottom + 1,
+      );
+      expect(trace.svg.height).toBeGreaterThanOrEqual(64 - SUBPIXEL_TOLERANCE);
+      // Broken between its units only: never "75" on one line and "W)" on the next.
+      const broken = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-oyl-lane="trace"] .oyl-workout-graph__unit')]
+          .filter((unit) => {
+            const range = document.createRange();
+            range.selectNodeContents(unit);
+            return (
+              new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1
+            );
+          })
+          .map((unit) => unit.textContent),
+      );
+      expect(broken, `${state} at ${String(spacing)}em`).toEqual([]);
+    }
+  });
+}
 
 /**
  * The same states at the 4:3 shell size this suite assumes (1024×720, fold
@@ -3043,11 +3177,11 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       // At 0 W there is no step to shade.
       expect(namesOf(plan).filter((name) => name.includes('held'))).toEqual([]);
       // The 0 W target is a step with a height, its edge clear of the lane's bottom line.
-      const edge = markOf(trace, 'oyl-workout-graph__target-edge');
+      const edge = markOf(trace, 'oyl-workout-graph__band-centre');
       expect(trace.well.bottom - edge.bottom).toBeGreaterThanOrEqual(4);
-      expect(markOf(trace, 'oyl-workout-graph__target').height).toBeGreaterThanOrEqual(4);
+      expect(markOf(trace, 'oyl-workout-graph__band').height).toBeGreaterThanOrEqual(4);
       expect(trace.captionText[1]).toMatch(/^Target 0 W \(plan asks 225 W\) · You \d+ W$/);
-      expect(trace.chips.at(-1)?.text).toBe('0 W');
+      expect(trace.chips.at(-1)?.text).toBe('0');
       // The one sentence under the graph, and nothing else.
       expect(seen.keyText).toBe(
         'At the line, the dashed outline is what the plan asks for now, 225\u00a0W. The trainer confirmed 0\u00a0W instead, so nothing is shaded.',
@@ -3096,18 +3230,23 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       const seen = await openGraph(page, viewport, 'stepped');
       expectGraphLaidOut(seen, viewport);
       const trace = laneOf(seen, 'trace');
-      // 138 W and 263 W inside the window: the target's edge spans most of the lane.
-      const edge = markOf(trace, 'oyl-workout-graph__target-edge');
-      expect(edge.height / trace.svg.height).toBeGreaterThan(0.5);
+      // 138 W and 263 W inside the window: the target's line spans much of the
+      // lane, which #3661 stretches below so that 263 W is in its middle third.
+      const edge = markOf(trace, 'oyl-workout-graph__band-centre');
+      expect(edge.height / trace.svg.height).toBeGreaterThan(0.3);
       expect(edge.width).toBeGreaterThan(trace.svg.width * 0.95);
       expect(markOf(trace, 'oyl-workout-graph__power').height / trace.svg.height).toBeGreaterThan(
-        0.5,
+        0.3,
       );
       expect(trace.captionText[1]).toMatch(/^Target 263 W · You \d+ W$/);
-      const [top, bottom] = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
-      expect(top ?? 0).toBeGreaterThanOrEqual(263);
-      expect(bottom ?? Infinity).toBeLessThanOrEqual(138);
-      expect(bottom ?? 0).toBeGreaterThan(90);
+      const [top, target, bottom] = trace.chips.map((chip) => Number.parseInt(chip.text, 10));
+      expect(top ?? 0).toBeGreaterThanOrEqual(276);
+      expect(target).toBe(263);
+      expect(bottom ?? Infinity).toBeLessThanOrEqual(131);
+      // #3661: 263 W held now stands in the lane's middle third.
+      const share = (263 - (bottom ?? 0)) / ((top ?? 0) - (bottom ?? 0));
+      expect(share).toBeGreaterThanOrEqual(1 / 3);
+      expect(share).toBeLessThanOrEqual(2 / 3);
       // An ordinary block: nothing is marked as held instead, and nothing is said.
       const plan = laneOf(seen, 'plan');
       expect(namesOf(plan).filter((name) => /asked|held/.test(name))).toEqual([]);
@@ -3145,7 +3284,7 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(seen.name).toMatch(/Heart rate: 1[34]\d bpm, with a chosen range of 130–140 bpm\./);
       // The target the hold set, easing in the lane underneath.
       expect(
-        markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__target-edge').height,
+        markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__band-centre').height,
       ).toBeGreaterThan(4);
       // ⚠️ The owner's ruling. The hold holds 119 W where the block started at
       // 125 W: that is the workout doing what it was asked. No dashed outline,
@@ -3167,7 +3306,7 @@ for (const viewport of GRAPH_STATE_VIEWPORTS) {
       expect(laneOf(seen, 'trace').captionText[1]).toBe('Paused · Target 50 W · You 0 W');
       // ⚠️ Not the newest sample's 225 W, which is what is still DRAWN.
       expect(seen.groupText).not.toContain('225');
-      expect(markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__target').height).toBeGreaterThan(2);
+      expect(markOf(laneOf(seen, 'trace'), 'oyl-workout-graph__band').height).toBeGreaterThan(2);
       expect(seen.name).toContain('Workout graph. Paused.');
       expect(seen.name).toContain('Target the trainer last confirmed: 50 W.');
       expect(seen.name).not.toContain('asks for');
@@ -3251,7 +3390,11 @@ test('the running workout’s graph in the dark theme: the frame, the numbers an
   );
   expect(paints.get('oyl-workout-graph__now')).toBe(INK);
   expect(paints.get('oyl-workout-graph__heart-rate')).toBe(INK);
-  expect(paints.get('oyl-workout-graph__target-edge')).toBe(INK);
+  expect(paints.get('oyl-workout-graph__band-centre')).toBe(INK);
+  expect(paints.get('oyl-workout-graph__band-edge')).toBe(INK);
+  // #3661: the newest reading, cased in the frame's own surface.
+  expect(paints.get('oyl-workout-graph__newest')).toBe('rgb(175, 241, 60)');
+  expect(paints.get('oyl-workout-graph__newest-casing')).toBe(SURFACE);
   expect(paints.get('oyl-workout-graph__range-edge')).toBe(INK_MUTED);
   // #3660: the cased marks — ink over the frame's own surface — and the rail.
   expect(paints.get('oyl-workout-graph__now-casing')).toBe(SURFACE);
@@ -3769,7 +3912,7 @@ for (const viewport of CADENCE_VIEWPORTS) {
 
 /*
  * #2307, the owner's ruling of 2026-11-07 (f): after a ramp test the offer's
- * two answers, *Set my threshold to 269 W* and *Keep my threshold as it is*,
+ * two answers, *Set my threshold to 269 W* and *Keep 250 W* (D2, #3834),
  * wrapped unevenly on a phone, one long and one short. They are the same
  * width now: stacked, each the offer's full width, where two do not fit.
  */
@@ -3789,7 +3932,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
       row: width(buttons[0]?.parentElement ?? null),
     };
   });
-  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep my threshold as it is']);
+  // D2, #3834: *Keep* names the threshold the rider has now (the harness's 250 W).
+  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep 250 W']);
   const [set = 0, keep = 0] = seen.widths;
   expect(Math.abs(set - keep)).toBeLessThanOrEqual(1);
   // Stacked on a phone, each the row's full width.
@@ -3801,7 +3945,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
  * #3687 — the threshold result made complete: a reading, three facts, the
  * two answers and when to test again; an "at least"; and "No estimate this
  * time" with its way on. At each size the issue names, in each state: one
- * primary (*Done*, or with no estimate the way on, D3 #3835), *Done* in view, the two
+ * primary (*Set my threshold to N W*, Owner decision D2 #3834, or with no
+ * estimate the way on, D3 #3835), *Done* in view, the two
  * answers are the same width (stacked on a phone), no sentence of the offer
  * is clipped, and every button and link in it is at least 48 × 48 CSS px.
  */
@@ -3864,7 +4009,26 @@ for (const state of ['ramp', 'at-least', 'refused'] as const) {
           'Done did not step down',
         ).toBe(true);
       } else {
-        expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+        // Owner decision D2 (#3834), superseding #3687's *Done* as the primary:
+        // *Set my threshold to N W* is the one primary, and *Done* steps down.
+        expect(seen.primaries.map((each) => each.name)).toEqual([
+          `Set my threshold to ${state === 'ramp' ? '269' : '375'} W`,
+        ]);
+        expect(
+          await page
+            .getByRole('button', { name: 'Done', exact: true })
+            .evaluate((button) => button.classList.contains('oyl-button--secondary')),
+          'Done did not step down',
+        ).toBe(true);
+        // D2's tablet check, "one tap sets it": on the owner's tablet *Set* is
+        // on the first screen, the answers drawn before the facts that explain them.
+        if (viewport === TABLET && text === 1) {
+          const set = seen.primaries[0];
+          expect(set?.bottom ?? Infinity, 'Set is below the fold').toBeLessThanOrEqual(
+            seen.viewportHeight,
+          );
+          expect(set?.top ?? -1, 'Set is above the viewport').toBeGreaterThanOrEqual(0);
+        }
       }
       // The offer is drawn after Done, so however tall it is it cannot push Done down.
       const doneButton = page.getByRole('button', { name: 'Done', exact: true });
@@ -3982,6 +4146,8 @@ const NOW_WORKOUT_STATES = [
   'refused',
   'lost',
   'stepped',
+  // #3664: the countdown's line, in the card's last ten seconds of a block.
+  'countdown',
   'widest',
   'replan',
   'replan-applied',
@@ -4006,7 +4172,7 @@ for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
     for (const state of NOW_WORKOUT_STATES) {
       await open(page, viewport, `?workout=${state}`);
       const seen = await measure(page);
-      const end = seen.controls.find((each) => each.name === 'End workout');
+      const end = seen.controls.find((each) => each.name === 'End workout and save');
       expect(end, `?workout=${state}`).toBeDefined();
       expect(seen.workoutNow, `?workout=${state} drew no Now card`).toBeDefined();
       // The card is under the control, never beside or over it.
@@ -4017,7 +4183,7 @@ for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
         window.__oylRideView?.nowCardAsBefore();
       });
       const before = await measure(page);
-      const was = before.controls.find((each) => each.name === 'End workout');
+      const was = before.controls.find((each) => each.name === 'End workout and save');
       expect(before.workoutNow, 'the control left a Now card').toBeUndefined();
       const margin = foldMargin(end?.box.bottom ?? Infinity, viewport);
       const mainMargin = foldMargin(was?.box.bottom ?? Infinity, viewport);
@@ -4158,6 +4324,61 @@ test(`#3658 — the control — with the readings side by side at any width, one
   );
   expect(past.length + Math.max(0, now.spill)).toBeGreaterThan(0);
 });
+
+/**
+ * #3664 — the countdown's line does not move anything. `?workout=countdown`
+ * is `?workout=stepped` 7 s before its block ends: the same card, the same
+ * next step, and its Next line reading "Next in 0:07" with the seconds at the
+ * `lead` size. Loaded one after the other, the card is the same height within
+ * a pixel and *End workout* has not moved — at the owner's tablet in the
+ * shell, at a phone, and at a phone with twice the text size.
+ */
+for (const [viewport, scale] of [
+  [TABLET_IN_THE_SHELL, 1],
+  [PHONE_390, 1],
+  [PHONE_390, 2],
+] as const) {
+  test(`#3664 — the countdown keeps the Now card’s height, and End workout where it was — ${String(scale * 100)} % text — ${viewport.name}`, async ({
+    page,
+  }) => {
+    const seen = async (state: 'stepped' | 'countdown') => {
+      await open(page, viewport, `?workout=${state}`);
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      const measured = await measure(page);
+      const line = await page.evaluate(() => {
+        const next = document.querySelector('[data-oyl-workout-now] .oyl-workout-now__next');
+        if (next === null) return undefined;
+        const box = next.getBoundingClientRect();
+        return {
+          text: (next.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          height: box.height,
+          countdown: next.hasAttribute('data-oyl-countdown'),
+        };
+      });
+      return {
+        card: measured.workoutNow?.box,
+        end: measured.controls.find((each) => each.name === 'End workout and save')?.box,
+        line,
+      };
+    };
+    const before = await seen('stepped');
+    const during = await seen('countdown');
+    console.log(
+      `#3664 — ${viewport.name} at ${String(scale * 100)} %: card ${before.card?.height.toFixed(1) ?? '?'} px, counting down ${during.card?.height.toFixed(1) ?? '?'} px; Next line ${before.line?.height.toFixed(1) ?? '?'} and ${during.line?.height.toFixed(1) ?? '?'} px: “${during.line?.text ?? ''}”`,
+    );
+    expect(before.line?.countdown).toBe(false);
+    expect(during.line?.countdown).toBe(true);
+    expect(during.line?.text).toBe('Next in 0:07: 2 min at 55% · 138 W');
+    expect(before.card).toBeDefined();
+    expect(
+      Math.abs((during.card?.height ?? 0) - (before.card?.height ?? Infinity)),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((during.line?.height ?? 0) - (before.line?.height ?? Infinity)),
+    ).toBeLessThanOrEqual(1);
+    expect(during.end?.bottom).toBeCloseTo(before.end?.bottom ?? -1, 1);
+  });
+}
 
 /**
  * #3681 — a threshold test's protocol sentence, above *"Now: …"* in the
@@ -4393,4 +4614,292 @@ test.describe('a threshold test’s cue line — #3685', () => {
       expect(cue.clipped).toBe(false);
     });
   }
+});
+
+/**
+ * #3661 — the last lane, the live power against the band to ride in.
+ *
+ * The fold, the captions and the lane's height are held in §"the whole graph
+ * is on screen" above, in every state. Here: no band is drawn where no target
+ * was confirmed (control lost, a target not sent); the newest reading's dot
+ * is cased in the well's own `surface`, read by pixel in both palettes; and
+ * at 390×844 at twice the text size nothing spills and no two numbers on the
+ * lane — its scale and its time axis — overlap.
+ */
+async function traceLaneOf(page: Page) {
+  return page.evaluate(() => {
+    const lane = document.querySelector('[data-oyl-workout-graph="panel"] [data-oyl-lane="trace"]');
+    const svg = lane?.querySelector('svg');
+    if (!lane || !svg) throw new Error('no trace lane');
+    const box = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    };
+    const band = lane.querySelector('.oyl-workout-graph__band');
+    const newest = lane.querySelector('.oyl-workout-graph__newest');
+    const frame = document.querySelector('[data-oyl-workout-graph="panel"] [role="img"]');
+    return {
+      svg: box(svg),
+      band: band === null ? undefined : box(band),
+      newest: newest === null ? undefined : box(newest),
+      numbers: [...lane.querySelectorAll('.oyl-workout-graph__scale, .oyl-workout-graph__tick')]
+        .filter((each) => each.getClientRects().length > 0)
+        .map((each) => ({ text: each.textContent ?? '', box: box(each) })),
+      frameOverflow: frame === null ? 0 : frame.scrollWidth - frame.clientWidth,
+    };
+  });
+}
+
+for (const state of ['lost', 'refused'] as const) {
+  test(`#3661 — no band is drawn where no target was confirmed — ?workout=${state} — ${TABLET_IN_THE_SHELL.name}`, async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL, `?workout=${state}`);
+    const seen = await traceLaneOf(page);
+    // Lost: the band ends where control went, well before now. Refused: the
+    // block's target was never sent, and nothing in the window was confirmed.
+    if (state === 'lost') {
+      expect(seen.band).toBeDefined();
+      expect(seen.band?.right ?? Infinity).toBeLessThan(seen.svg.right - 10);
+    } else {
+      expect(seen.band?.right ?? -Infinity).toBeLessThan(seen.svg.right - 10);
+    }
+  });
+}
+
+for (const theme of THEMES) {
+  test(`#3661 — the newest reading is a dot cased in the well's surface, by pixel — ${theme} — ${TABLET.name}`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page, TABLET, '?workout=stepped');
+    const seen = await traceLaneOf(page);
+    if (seen.newest === undefined) throw new Error('no newest reading drawn');
+    const x = (seen.newest.left + seen.newest.right) / 2;
+    const y = Math.round((seen.newest.top + seen.newest.bottom) / 2);
+    const left = Math.floor(x) - 10;
+    const file = testInfo.outputPath(`newest-${theme}.png`);
+    await page.screenshot({ path: file, clip: { x: left, y, width: 20, height: 1 } });
+    const png = decodePng(file);
+    // Device pixels per CSS pixel, from the screenshot itself.
+    const scale = png.width / 20;
+    const at = (css: number): string => {
+      const offset = Math.floor((css - left) * scale) * 4;
+      return `#${[0, 1, 2]
+        .map((channel) => (png.data[offset + channel] ?? 0).toString(16).padStart(2, '0'))
+        .join('')}`;
+    };
+    const colours = paletteColours(theme);
+    const near = (found: string, expected: string): boolean =>
+      contrastRatio(found, expected) < 1.05;
+    // The dot (6 px across) on BOTH sides of its centre — the right half
+    // too, past the drawing's edge, which a clipping drawing cut off — and
+    // its casing (10 px across) between it and the band and the line under it.
+    for (const dot of [at(x - 2), at(x), at(x + 2)]) {
+      expect(near(dot, colours.accentText), `the dot is ${dot}`).toBe(true);
+    }
+    for (const casing of [at(x - 4), at(x + 4)]) {
+      expect(near(casing, colours.surface), `the casing is ${casing}`).toBe(true);
+    }
+    expect(contrastRatio(colours.accentText, colours.surface)).toBeGreaterThanOrEqual(3);
+  });
+}
+
+for (const theme of THEMES) {
+  test(`#3661 — at twice the text size nothing spills and the last lane's numbers overlap nothing — ${theme} — ${PHONE_UPRIGHT.name}`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page, PHONE_UPRIGHT, '?workout=stepped');
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await traceLaneOf(page);
+    const note = seen.numbers
+      .map((each) => `${each.text} ${each.box.left.toFixed(0)}–${each.box.right.toFixed(0)}`)
+      .join(', ');
+    testInfo.annotations.push({
+      type: `#3661 the last lane at 200 % — ${theme}`,
+      description: note,
+    });
+    expect(seen.frameOverflow, note).toBeLessThanOrEqual(0);
+    // The time axis thinned to its two ends; the target's number kept.
+    expect(seen.numbers.map((each) => each.text)).toEqual(
+      expect.arrayContaining(['-5 min', 'now', '263']),
+    );
+    expect(seen.numbers.map((each) => each.text)).not.toContain('-3');
+    seen.numbers.forEach((one, index) => {
+      for (const other of seen.numbers.slice(index + 1)) {
+        const apart =
+          one.box.right <= other.box.left + 0.5 ||
+          other.box.right <= one.box.left + 0.5 ||
+          one.box.bottom <= other.box.top + 0.5 ||
+          other.box.bottom <= one.box.top + 0.5;
+        expect(apart, `${one.text} overlaps ${other.text} — ${note}`).toBe(true);
+      }
+    });
+  });
+}
+
+/**
+ * #3659 — the target gauge (`workout/TargetBand.tsx`), redrawn to read at a
+ * glance: a bar at least 48 px tall whose band is a third of it, five
+ * numbers under it (the ends, the band's edges, the target) that never
+ * overlap, and a power past an end pinned to it with an arrowhead.
+ *
+ * Measured at the three sizes the issue's audit used — the owner's tablet in
+ * the shell, an upright phone, and the phone at twice the text size — and at
+ * the tablet at twice the text size, where the band's edge numbers are the
+ * first to go (the container query in `theme.css`). The fold is
+ * §"#3658"'s case: the gauge is after *End workout*, so it cannot move it.
+ */
+interface GaugeSeen {
+  readonly bar: Box;
+  readonly band: Box;
+  readonly card: { readonly spill: number };
+  readonly labels: readonly { readonly kind: string; readonly text: string; readonly box: Box }[];
+  readonly power: { readonly box: Box; readonly beyond: string | null } | undefined;
+  readonly way: string | null;
+  readonly endBottom: number;
+}
+
+async function gaugeOf(page: Page): Promise<GaugeSeen> {
+  return page.evaluate(() => {
+    const box = (element: Element): Box => {
+      const rect = element.getBoundingClientRect();
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+    const card = document.querySelector('[data-oyl-target-band]');
+    const bar = card?.querySelector('.oyl-target-band__gauge');
+    const band = card?.querySelector('.oyl-target-band__band');
+    if (!card || !bar || !band) throw new Error('no target gauge on the Ride screen');
+    const power = card.querySelector('[data-oyl-mark="power"]');
+    const end = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent?.includes('End workout') === true,
+    );
+    return {
+      bar: box(bar),
+      band: box(band),
+      card: { spill: card.scrollWidth - card.clientWidth },
+      labels: [...card.querySelectorAll('.oyl-target-band__label')]
+        .filter((each) => getComputedStyle(each).display !== 'none')
+        .map((each) => ({
+          kind: each.getAttribute('data-oyl-label') ?? '',
+          text: each.textContent ?? '',
+          box: box(each),
+        })),
+      power:
+        power === null
+          ? undefined
+          : { box: box(power), beyond: power.getAttribute('data-oyl-beyond') },
+      way: card.querySelector('.oyl-target-band__way')?.getAttribute('data-oyl-way') ?? null,
+      endBottom: end === undefined ? Number.NaN : end.getBoundingClientRect().bottom,
+    };
+  });
+}
+
+/** Every pair of labels whose boxes overlap, as sentences. Empty is a pass. */
+function overlappingLabels(labels: GaugeSeen['labels']): string[] {
+  const found: string[] = [];
+  labels.forEach((one, index) => {
+    for (const other of labels.slice(index + 1)) {
+      const apart =
+        one.box.right <= other.box.left + SUBPIXEL_TOLERANCE / 2 ||
+        other.box.right <= one.box.left + SUBPIXEL_TOLERANCE / 2;
+      if (!apart) found.push(`"${one.text}" overlaps "${other.text}"`);
+    }
+  });
+  return found;
+}
+
+test(`#3659 — the gauge's band is at least a quarter of a bar at least 48 px tall, under End workout — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}, testInfo) => {
+  await open(page, TABLET_IN_THE_SHELL, '?workout=stepped');
+  const seen = await gaugeOf(page);
+  const share = seen.band.width / seen.bar.width;
+  const note =
+    `bar ${seen.bar.width.toFixed(1)} × ${seen.bar.height.toFixed(1)} px, band ` +
+    `${seen.band.width.toFixed(1)} px (${(share * 100).toFixed(1)} %); labels ` +
+    seen.labels.map((each) => `${each.kind} ${each.text}`).join(', ');
+  testInfo.annotations.push({ type: '#3659 gauge', description: note });
+  console.log(`#3659 — ${TABLET_IN_THE_SHELL.name} — ${note}`);
+  expect(share, note).toBeGreaterThanOrEqual(0.25);
+  expect(seen.bar.height, note).toBeGreaterThanOrEqual(48 - SUBPIXEL_TOLERANCE);
+  // All five numbers fit at the tablet's ordinary text size.
+  expect(seen.labels.map((each) => each.kind)).toEqual(['end', 'edge', 'target', 'edge', 'end']);
+  expect(seen.labels.map((each) => each.text)).toEqual(['224', '250', '263', '276', '302']);
+  expect(overlappingLabels(seen.labels)).toEqual([]);
+  // The gauge is after End workout, so it cannot push it under the fold.
+  expect(seen.bar.top).toBeGreaterThan(seen.endBottom);
+});
+
+for (const [viewport, scale] of [
+  [TABLET_IN_THE_SHELL, 1],
+  [TABLET_IN_THE_SHELL, 2],
+  [PHONE_390, 1],
+  [PHONE_390, 2],
+] as const) {
+  test(`#3659 — the gauge's numbers never overlap and nothing spills, at ${String(scale * 100)} % text — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, '?workout=stepped');
+    if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await gaugeOf(page);
+    const note =
+      `bar ${seen.bar.width.toFixed(1)} × ${seen.bar.height.toFixed(1)} px; labels ` +
+      seen.labels
+        .map((each) => `${each.text} ${each.box.left.toFixed(0)}–${each.box.right.toFixed(0)}`)
+        .join(', ') +
+      `; card spill ${String(seen.card.spill)} px`;
+    testInfo.annotations.push({
+      type: `#3659 gauge at ${String(scale * 100)} %`,
+      description: note,
+    });
+    console.log(`#3659 — ${viewport.name} at ${String(scale * 100)} % — ${note}`);
+    expect(overlappingLabels(seen.labels), note).toEqual([]);
+    // The ends and the target are always there; the band's edges may go.
+    expect(
+      seen.labels.filter((each) => each.kind !== 'edge').map((each) => each.text),
+      note,
+    ).toEqual(['224', '263', '302']);
+    for (const each of seen.labels) {
+      expect(each.box.left, note).toBeGreaterThanOrEqual(seen.bar.left - SUBPIXEL_TOLERANCE);
+      expect(each.box.right, note).toBeLessThanOrEqual(seen.bar.right + SUBPIXEL_TOLERANCE);
+    }
+    expect(seen.card.spill, note).toBeLessThanOrEqual(0);
+    // The bar grows with the text (min-block-size in rem), never fixed in px.
+    expect(seen.bar.height, note).toBeGreaterThanOrEqual(48 * scale - SUBPIXEL_TOLERANCE);
+  });
+}
+
+test(`#3659 — a power past either end of the bar is pinned to it, and under, in and over each draw their own shape — ${TABLET_IN_THE_SHELL.name}`, async ({
+  page,
+}) => {
+  const at = async (power: number): Promise<GaugeSeen> => {
+    await open(page, TABLET_IN_THE_SHELL, `?workout=stepped&power=${String(power)}`);
+    return gaugeOf(page);
+  };
+  const over = await at(Math.round(263 * 1.4));
+  expect(over.power?.beyond).toBe('over');
+  expect(
+    Math.abs((over.power?.box.left ?? 0) + (over.power?.box.width ?? 0) / 2 - over.bar.right),
+  ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+  expect(over.way).toBe('down');
+  const under = await at(100);
+  expect(under.power?.beyond).toBe('under');
+  expect(
+    Math.abs((under.power?.box.left ?? 0) + (under.power?.box.width ?? 0) / 2 - under.bar.left),
+  ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+  expect(under.way).toBe('up');
+  const inside = await at(263);
+  expect(inside.power?.beyond).toBeNull();
+  expect(inside.way).toBe('hold');
+  // The power bar is 10 px wide.
+  expect(inside.power?.box.width).toBeCloseTo(10, 0);
 });

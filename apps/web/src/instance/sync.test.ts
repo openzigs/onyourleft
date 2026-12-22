@@ -30,6 +30,7 @@ import {
   kilograms,
   toHex,
   unixSeconds,
+  watts,
   type ActivityClaims,
   type SigningKey,
   type WorkoutGoals,
@@ -96,12 +97,18 @@ interface IdentityInstance {
 
 interface InstanceTesting {
   readonly TEST_ORIGIN: string;
-  startIdentityInstance(options?: { bodyLimitBytes?: number }): Promise<IdentityInstance>;
+  startIdentityInstance(options?: {
+    bodyLimitBytes?: number;
+    /** #4318: the operator's limits on one rider, as `config.ts` reads them. */
+    config?: { riderLimits?: { storageBytes?: number } };
+  }): Promise<IdentityInstance>;
   testDevice(): Promise<TestDevice>;
 }
 
 interface SyncTesting {
   corpusFile(name: string): Uint8Array;
+  /** A GPX of `seconds` one-second points: a ride of a known, large size. */
+  longGpx(seconds: number): Uint8Array;
 }
 
 /** The part of the instance's store #793's test reads: what it would serve as raceable. */
@@ -1048,6 +1055,62 @@ describe('two-way sync through the real instance (#776)', () => {
     ).toBe(true);
     expect(await raceableOnInstance(world.path)).toHaveLength(1);
   }, 60_000);
+});
+
+describe('a rider over the instance’s storage limit loses nothing (#4318, ADR 0105 D-3.4)', () => {
+  it('keeps every ride synced before on the instance and every ride on the device after a refusal, and another device still reads them', async () => {
+    // Room for two short rides and what goes with them, and not for an hour's ride.
+    world = await instanceTesting.startIdentityInstance({
+      bodyLimitBytes: 2 * 1024 * 1024,
+      config: { riderLimits: { storageBytes: 32_000 } },
+    });
+    const origin = instanceTesting.TEST_ORIGIN;
+    const a = await signedInDevice(world.url, origin, RIDES.slice(0, 2));
+    expect(await a.sync()).toMatchObject({ pushed: 2, failures: [] });
+
+    // An hour's ride, recorded on this device after the first sync.
+    await a.on.harness.write((store) =>
+      importActivityFiles({
+        sources: [
+          { fileName: 'hour.gpx', bytes: () => Promise.resolve(syncTesting.longGpx(3600)) },
+        ],
+        store,
+        athleteId: LOCAL_ATHLETE,
+        newActivityId: () => toActivityId('ride-hour'),
+        now: () => NOW,
+        digest: async (bytes) => toHex(await webCryptoSha256(bytes)),
+        timeZone: 'Europe/London',
+      }),
+    );
+    const refused = await a.sync();
+    expect(refused.pushed).toBe(0);
+    expect(refused.failures).toContainEqual({
+      kind: 'activity',
+      key: 'ride-hour',
+      reason: 'storage_limit_reached',
+    });
+
+    // The instance still holds both rides it had, read through its manifest
+    // and its activity list as a device reads them, and nothing of the third.
+    const live = (await manifestOf(a.on)).filter(
+      (entry) => entry.kind === 'activity' && !entry.deleted,
+    );
+    expect(live.map((entry) => entry.activityId).sort()).toEqual([...a.ids].sort());
+    const listed = await a.on.transport.sync.json('GET', '/v1/activities');
+    expect((listed.body as { items: unknown[] }).items).toHaveLength(2);
+
+    // This device still holds all three, in its library, and a second sync
+    // that is refused again changes nothing here.
+    expect(await libraryRows(a.on.harness)).toHaveLength(3);
+    const again = await a.sync();
+    expect(again.failures.map((failure) => failure.reason)).toContain('storage_limit_reached');
+    expect(await libraryRows(a.on.harness)).toHaveLength(3);
+
+    // And another device of the same rider reads back the two it holds.
+    const b = await linkedDevice(world.url, origin, a.on);
+    expect(await b.sync()).toMatchObject({ pulled: 2 });
+    expect(await libraryRows(b.on.harness)).toHaveLength(2);
+  });
 });
 
 describe('a ride’s race offer (#331)', () => {
@@ -2779,6 +2842,11 @@ describe('the calorie inputs never leave the device through a sync (#2432)', () 
     await on.harness.write(async (store) => {
       await store.setAthleteRider(LOCAL_ATHLETE, 'female');
       await store.setAthleteBirthYear(LOCAL_ATHLETE, 1985);
+      // #3689: how the threshold was set is on this device only, as these are.
+      await store.setAthleteThresholds(LOCAL_ATHLETE, {
+        thresholdPower: watts(247),
+        setBy: { how: 'twenty-minute-test', at: unixSeconds(1_796_299_200) },
+      });
     });
 
     // Every body this device sends the instance, on every transport it has.
@@ -2821,5 +2889,7 @@ describe('the calorie inputs never leave the device through a sync (#2432)', () 
     // The rider drawn is the same word as the sex since 2026-11-20, so it stays too.
     expect(everything).not.toContain('riderBody');
     expect(everything).not.toContain('"female"');
+    expect(everything).not.toContain('thresholdPowerSetBy');
+    expect(everything).not.toContain('twenty-minute-test');
   }, 60_000);
 });

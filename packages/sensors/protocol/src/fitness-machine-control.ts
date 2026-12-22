@@ -214,14 +214,17 @@ const WIND_RESISTANCE_UNITS_PER_KILOGRAM_PER_METRE = 100;
 export const MAX_ENCODABLE_RESISTANCE_LEVEL = 255 / RESISTANCE_UNITS_PER_LEVEL;
 
 /**
- * The steepest gradient this client will simulate, in either direction.
+ * The steepest gradient this client will simulate, in either direction: **25 %**.
  *
- * The parameter is a `sint16` at 0.01 %, so the wire allows ±327.67 %. The
- * steepest paved road in the world is about 35 %. A grade beyond this is a
- * course-file fault or a hostile input, and it reaches a brake that a rider is
- * pushing against.
+ * The parameter is a `sint16` at 0.01 %, so the wire allows ±327.67 %. A grade
+ * beyond this is a course-file fault or a hostile input, and it reaches a brake
+ * that a rider is pushing against. It was 40 % — "steeper than the steepest
+ * paved road", about 35 % — until 2026-12-15, when the course ceiling
+ * (`@onyourleft/domain` §`MAX_SIMULATED_GRADE_PERCENT`) fell to 25 % for the
+ * reasons given there, and this falls with it so that no caller of this client,
+ * walked or not, can ask for more than a course can.
  */
-export const MAX_PLAUSIBLE_GRADE_PERCENT = 40;
+export const MAX_PLAUSIBLE_GRADE_PERCENT = 25;
 
 /** Rolling resistance is a `uint8` at 0.0001. */
 const MAX_ROLLING_RESISTANCE_COEFFICIENT = 255 / ROLLING_RESISTANCE_UNITS_PER_UNIT;
@@ -230,12 +233,16 @@ const MAX_ROLLING_RESISTANCE_COEFFICIENT = 255 / ROLLING_RESISTANCE_UNITS_PER_UN
 const MAX_WIND_RESISTANCE_COEFFICIENT = 255 / WIND_RESISTANCE_UNITS_PER_KILOGRAM_PER_METRE;
 
 /**
- * Wind speed is a `sint16` at 0.001 m/s, so the field carries ±32.767 m/s.
+ * The strongest headwind this client will simulate (#4281).
  *
- * ⚠️ A **field-width limit, not a plausibility bound** — unlike every
- * `MAX_PLAUSIBLE_*` in this program, which is a product judgement about what a
- * reading can credibly be. 32.767 m/s is 118 km/h of headwind, so nothing this
- * client would ever simulate reaches it.
+ * Wind speed is a `sint16` at 0.001 m/s, so the field carries ±32.767 m/s —
+ * 118 km/h, and until #4281 that field width was the only bound. This is a
+ * **plausibility bound**, like every `MAX_PLAUSIBLE_*` in this program: 20 m/s
+ * is 72 km/h, the top of Beaufort force 8, a gale, and nobody rides into more.
+ * A wind beyond it is a course-file fault or a hostile input, and on the wire
+ * it is a brake the rider is pushing against. It is bounded on its magnitude,
+ * as the gradient is, so a negative value that got past the `MetresPerSecond`
+ * type is bounded too. The encoder keeps the field-width check.
  *
  * The *usable* range is narrower still and in one direction only: `sint16`
  * admits a tailwind, `MetresPerSecond` is non-negative, so a tailwind cannot be
@@ -243,8 +250,7 @@ const MAX_WIND_RESISTANCE_COEFFICIENT = 255 / WIND_RESISTANCE_UNITS_PER_KILOGRAM
  * it drives conditions from a course, and it is a domain-type question rather
  * than a wire one.
  */
-const MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND =
-  SINT16_MAX / WIND_SPEED_UNITS_PER_METRE_PER_SECOND;
+const MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND = 20;
 
 /**
  * The simulated course conditions a trainer is asked to reproduce.
@@ -314,6 +320,12 @@ function scaled(
   max: number,
   what: string,
 ): number {
+  // ⚠️ #4281: NaN fails both comparisons below, so without this a NaN passed
+  // the range test and `bytesOf` wrote it as 0 — a Cw of 0 takes the air out
+  // of the simulation. Infinity is refused here too, before the rounding.
+  if (!Number.isFinite(value)) {
+    throw outOfRange(`${what} of ${String(value)} is not a finite number`);
+  }
   const raw = Math.round(value * unitsPerValue);
   if (raw < min || raw > max) {
     throw outOfRange(
@@ -661,6 +673,17 @@ export type ScheduleTimeout = (afterSeconds: Seconds, run: () => void) => () => 
  */
 export const CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS = 5 as Seconds;
 
+/** Per-write options for a setpoint — @see TrainerControl.setTargetPower. */
+export interface ProcedureOptions {
+  /**
+   * How long to wait for the machine's answer, at most
+   * {@link CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS}. Only shortens the wait,
+   * and only where a `scheduleTimeout` was given; anything but a finite
+   * positive number is ignored.
+   */
+  readonly answerWithinSeconds?: Seconds;
+}
+
 /**
  * What a rider is told when the machine answers `0x05` Control Not Permitted.
  *
@@ -743,8 +766,14 @@ export interface TrainerControl {
    * `capability-unsupported`, `control-rejected`, `control-timed-out` or
    * `not-connected`. It never resolves for a setpoint the machine did not
    * confirm.
+   *
+   * `options.answerWithinSeconds` shortens how long this one write waits for
+   * the machine's answer (never longer than
+   * {@link CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS}). The ride controller's
+   * release passes it so a Stop queued behind its ease is not held for the
+   * whole procedure timeout by a machine that does not answer.
    */
-  setTargetPower(target: Watts): Promise<Watts>;
+  setTargetPower(target: Watts, options?: ProcedureOptions): Promise<Watts>;
   /**
    * Set the brake level. @returns the quantised level actually written.
    *
@@ -759,8 +788,35 @@ export interface TrainerControl {
    * exactly the shape #362 had.
    */
   setTargetResistance(level: ResistanceLevel): Promise<ResistanceLevel>;
-  /** Set the simulated course conditions. */
-  setSimulationParameters(parameters: SimulationParameters): Promise<void>;
+  /**
+   * Set the simulated course conditions.
+   *
+   * Bounds each value (the grade to {@link MAX_PLAUSIBLE_GRADE_PERCENT}) and
+   * refuses what is past it. ⚠️ **It does not bound how fast the grade
+   * changes, and that is deliberate** (2026-12-15), for two reasons. This
+   * client cannot know what grade the machine holds — not before it
+   * connected, not after a Reset, not after an ERG target — so a step limit
+   * here would be measured from a guess. And refusing a step would strand a
+   * caller with no walk of its own: `rideFlat` (a workout's free stretch)
+   * writes one flat road straight from ERG. The rate is bound
+   * one level up, where the clock and the grade on the wire are: every grade
+   * a ride writes leaves `apps/web/src/game/gradient.ts` §`send`, walked by
+   * `@onyourleft/domain` §`limitGradeChange`, with two exceptions. One is
+   * `rideFlat`. The other is the release at a ride's end
+   * (`apps/web/src/ride/controller.ts` §`beginRelease`, #4424): one flat road
+   * from whatever the trainer was last asked to hold, a grade or an ERG
+   * target, then the Stop queued straight
+   * behind it, because walking down from 25 % at 2 % a second would hold the
+   * Stop back about twelve seconds. A flat road is also what the next ride's
+   * first walked write starts from. `check:wiring` holds the seam so that no
+   * other production module reaches this method unseen.
+   *
+   * `options` as for {@link setTargetPower}.
+   */
+  setSimulationParameters(
+    parameters: SimulationParameters,
+    options?: ProcedureOptions,
+  ): Promise<void>;
   /**
    * Stop the training session — `0x08` with control information `0x01`.
    *
@@ -895,6 +951,11 @@ export function createTrainerControl(
   let closed = false;
   let target: TargetPower = { kind: 'none' };
   let pending: Pending | undefined;
+  /**
+   * Ends the wait of a procedure whose answer has come but whose GATT write is
+   * still open; `linkLost()` and `close()` call it. @see runProcedure
+   */
+  let endOpenWrite: (() => void) | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
   const lossListeners: Array<Listener<ControlLossReason>> = [];
@@ -975,7 +1036,17 @@ export function createTrainerControl(
 
   // --- One procedure, awaited and correlated --------------------------------
 
-  const runProcedure = async (request: ControlRequest): Promise<ControlResponse> => {
+  const runProcedure = async (
+    request: ControlRequest,
+    answerWithinSeconds: Seconds = CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+  ): Promise<ControlResponse> => {
+    // Only a finite, positive number shortens the wait: NaN, 0 or a negative
+    // would time the write out before the machine could answer it.
+    const deadline = (
+      Number.isFinite(answerWithinSeconds) && answerWithinSeconds > 0
+        ? Math.min(answerWithinSeconds, CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS)
+        : CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS
+    ) as Seconds;
     if (request.opCode !== 'stop') {
       // This client is using control again, so a `0xFF` from here on is a loss
       // to report. @see released
@@ -1011,7 +1082,7 @@ export function createTrainerControl(
       const cancelTimeout =
         scheduleTimeout === undefined
           ? () => undefined
-          : scheduleTimeout(CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS, () => {
+          : scheduleTimeout(deadline, () => {
               if (pending?.resolve === resolve) {
                 pending = undefined;
               }
@@ -1020,15 +1091,55 @@ export function createTrainerControl(
                   'control-timed-out',
                   `the machine did not answer op code 0x${expectedOpCode.toString(
                     16,
-                  )} within ${String(CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS)} s`,
+                  )} within ${String(deadline)} s`,
                 ),
               );
             });
       pending = { expectedOpCode, resolve, reject, cancelTimeout };
     });
 
+    // ⚠️ The write is raced against the answer's FAILURE, not awaited alone.
+    // The procedure timeout above is armed before the write, so it bounds the
+    // write as well as the indication: a GATT write that never settles would
+    // otherwise hold this procedure — and every later call queued behind it —
+    // for the rest of the ride, with no fault for anyone to show. The same
+    // holds for a link that drops, or a client closed, while the write is
+    // open: both reject the answer and cancel the timer, so the answer's
+    // rejection, not the timer, has to end the wait. Whatever rejected it,
+    // the `await answered` below reports it, and a write left settling after
+    // that has nobody awaiting it.
+    //
+    // Any rejection of the answer ends the wait — a wrong op code included,
+    // and then the next procedure's write may overlap the one still open.
+    //
+    // An answer that SUCCEEDS first still waits for its write: an indication
+    // that beats the write's own promise must not let the next procedure's
+    // GATT write overlap the open one on a stack that allows one GATT
+    // operation at a time. The answer cancelled the timer, so a write that
+    // then never settles would leave this procedure pending for good; the
+    // link dropping or the client closing ends that wait too (`gone`, below),
+    // reported as `not-connected`. A machine that answers a write the stack
+    // never completes is not one we know of.
+    //
+    // The call is inside the `try`, so a channel that throws rather than
+    // rejecting is still an ATT refusal, with the timer cancelled below.
+    let wentAway = false;
+    const gone = new Promise<void>((resolve) => {
+      endOpenWrite = () => {
+        wentAway = true;
+        resolve();
+      };
+    });
     try {
-      await channel.writeControlPoint(bytes);
+      const written = channel.writeControlPoint(bytes);
+      written.catch(() => undefined);
+      await Promise.race([
+        written,
+        answered.then(
+          async () => Promise.race([written, gone]),
+          () => undefined,
+        ),
+      ]);
     } catch (cause) {
       // An ATT error — `CCCD Improperly Configured`, `Procedure Already In
       // Progress`, or a link that went while the write was in flight. FTMS
@@ -1050,9 +1161,15 @@ export function createTrainerControl(
       // Settled above, and nothing is awaiting it on this path.
       answered.catch(() => undefined);
       throw refused;
+    } finally {
+      endOpenWrite = undefined;
     }
 
     const response = await answered;
+    if (wentAway) {
+      // Answered, but the connection ended with the write still open.
+      throw fail('not-connected', 'the connection ended while the control point write was open');
+    }
     if (response.result === 'control-not-permitted') {
       // The routine case on a phone that reconnected. No status notification
       // arrives; the machine simply says no. A client that kept believing it
@@ -1146,7 +1263,7 @@ export function createTrainerControl(
     targetPower: () => target,
     requestControl,
 
-    setTargetPower(requested: Watts): Promise<Watts> {
+    setTargetPower(requested: Watts, options?: ProcedureOptions): Promise<Watts> {
       return enqueue(async () => {
         requireControl();
         requireFeature(features?.targetSetting.powerTarget, 'power target setting');
@@ -1168,7 +1285,10 @@ export function createTrainerControl(
           quantise(requested, powerRange.minimum, powerRange.maximum, powerRange.increment),
         );
         try {
-          await runProcedure({ opCode: 'set-target-power', target: quantised });
+          await runProcedure(
+            { opCode: 'set-target-power', target: quantised },
+            options?.answerWithinSeconds,
+          );
         } catch (error) {
           if (error instanceof SensorError && error.code === 'control-timed-out') {
             // The machine may or may not have applied it. Saying "confirmed"
@@ -1228,14 +1348,23 @@ export function createTrainerControl(
       });
     },
 
-    setSimulationParameters(parameters: SimulationParameters): Promise<void> {
+    setSimulationParameters(
+      parameters: SimulationParameters,
+      options?: ProcedureOptions,
+    ): Promise<void> {
       return enqueue(async () => {
         requireControl();
         requireFeature(
           features?.targetSetting.indoorBikeSimulationParameters,
           'indoor bike simulation parameters',
         );
-        if (Math.abs(parameters.grade) > MAX_PLAUSIBLE_GRADE_PERCENT) {
+        // ⚠️ #4281: every bound below is written so that NaN FAILS it. A plain
+        // `x > max` is false for NaN, so a NaN grade, wind, Crr or Cw used to
+        // pass here and reach the encoder, which wrote it as 0.
+        if (
+          !Number.isFinite(parameters.grade) ||
+          Math.abs(parameters.grade) > MAX_PLAUSIBLE_GRADE_PERCENT
+        ) {
           throw outOfRange(
             `a gradient of ${String(parameters.grade)} % is beyond the ±${String(
               MAX_PLAUSIBLE_GRADE_PERCENT,
@@ -1243,7 +1372,10 @@ export function createTrainerControl(
           );
         }
         const crr = parameters.rollingResistanceCoefficient;
-        if (crr !== undefined && (crr < 0 || crr > MAX_ROLLING_RESISTANCE_COEFFICIENT)) {
+        if (
+          crr !== undefined &&
+          (!Number.isFinite(crr) || crr < 0 || crr > MAX_ROLLING_RESISTANCE_COEFFICIENT)
+        ) {
           throw outOfRange(
             `a rolling resistance coefficient of ${String(crr)} is outside 0..${String(
               MAX_ROLLING_RESISTANCE_COEFFICIENT,
@@ -1251,21 +1383,25 @@ export function createTrainerControl(
           );
         }
         const cw = parameters.windResistanceCoefficient;
-        if (cw !== undefined && (cw < 0 || cw > MAX_WIND_RESISTANCE_COEFFICIENT)) {
+        if (
+          cw !== undefined &&
+          (!Number.isFinite(cw) || cw < 0 || cw > MAX_WIND_RESISTANCE_COEFFICIENT)
+        ) {
           throw outOfRange(
             `a wind resistance coefficient of ${String(cw)} is outside 0..${String(
               MAX_WIND_RESISTANCE_COEFFICIENT,
             )}`,
           );
         }
+        const wind = parameters.windSpeed;
         if (
-          parameters.windSpeed !== undefined &&
-          parameters.windSpeed > MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND
+          wind !== undefined &&
+          (!Number.isFinite(wind) || Math.abs(wind) > MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND)
         ) {
           throw outOfRange(
-            `a wind speed of ${String(parameters.windSpeed)} m/s is above ${String(
-              MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND,
-            )} m/s`,
+            `a wind speed of ${String(wind)} m/s is beyond the ±${String(
+              MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND,
+            )} m/s this client will simulate`,
           );
         }
         // ⚠️ #722's review: a gradient takes the machine out of ERG, so an ERG
@@ -1282,13 +1418,16 @@ export function createTrainerControl(
         if (target.kind === 'confirmed') {
           target = { kind: 'unknown', attempted: target.target };
         }
-        await runProcedure({
-          opCode: 'set-simulation-parameters',
-          parameters: {
-            ...parameters,
-            windSpeed: parameters.windSpeed ?? metresPerSecond(0),
+        await runProcedure(
+          {
+            opCode: 'set-simulation-parameters',
+            parameters: {
+              ...parameters,
+              windSpeed: parameters.windSpeed ?? metresPerSecond(0),
+            },
           },
-        });
+          options?.answerWithinSeconds,
+        );
       });
     },
 
@@ -1356,6 +1495,7 @@ export function createTrainerControl(
     linkLost(): void {
       linkUp = false;
       indicationsEnabled = false;
+      endOpenWrite?.();
       const waiting = pending;
       pending = undefined;
       if (waiting !== undefined) {
@@ -1380,6 +1520,7 @@ export function createTrainerControl(
 
     close(): void {
       closed = true;
+      endOpenWrite?.();
       stopIndications();
       stopStatus();
       // The indication is unsubscribed above, so the answer this procedure is

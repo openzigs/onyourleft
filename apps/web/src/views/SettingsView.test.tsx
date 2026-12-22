@@ -65,6 +65,7 @@ import {
   THRESHOLDS_ARE_ON_ANALYSIS,
   THRESHOLDS_LINK_TEXT,
   BLOCK_NOTES_LABEL,
+  COUNTDOWN_LABEL,
   SOUND_SWITCHES_NEED_MASTER,
   TONE_HELP,
   TONE_LABEL,
@@ -1300,6 +1301,42 @@ describe('the workout sounds’ own switches — #3663', () => {
     second.unmount();
   });
 
+  it('switches only the countdown notes, and a fresh view over the same storage keeps it — #3664', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const view = () =>
+      mount(
+        <SettingsView
+          selection="look-and-sound"
+          units="metric"
+          onUnitsChange={() => undefined}
+          onRiderMassChange={() => undefined}
+          announcements={store}
+        />,
+      );
+    const named = (root: HTMLElement, name: string) =>
+      [...root.querySelectorAll<HTMLInputElement>('.oyl-sounds input[role="switch"]')].find(
+        (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+      );
+    const first = await view();
+    expect(named(first.container, COUNTDOWN_LABEL)?.checked).toBe(true);
+    await act(async () => {
+      named(first.container, COUNTDOWN_LABEL)?.click();
+      await Promise.resolve();
+    });
+    first.unmount();
+    const second = await view();
+    expect(named(second.container, COUNTDOWN_LABEL)?.checked).toBe(false);
+    expect(named(second.container, BLOCK_NOTES_LABEL)?.checked).toBe(true);
+    expect(readCuePreference(store)).toEqual({ ...DEFAULT_CUES, countdown: false });
+    second.unmount();
+  });
+
   it('puts the tone’s switch first under Advanced and the block notes’ in front, and counts the tone when on', async () => {
     const values = new Map<string, string>();
     const store: PreferenceStorage = {
@@ -1691,9 +1728,13 @@ describe('the You and Games and world groups tidied — #3645', () => {
     expect(section?.nextElementSibling ?? null).toBeNull();
     expect(section?.querySelector('p.oyl-muted')?.textContent).toBe(THRESHOLDS_ARE_ON_ANALYSIS);
     const links = [...(section?.querySelectorAll('a') ?? [])];
-    expect(links.map((each) => each.textContent)).toEqual([THRESHOLDS_LINK_TEXT]);
+    // #3688 adds a second, to Find your threshold (`find-threshold-links.test.tsx`).
+    expect(links.map((each) => each.textContent)).toEqual([
+      THRESHOLDS_LINK_TEXT,
+      'Find your threshold',
+    ]);
     expect(links[0]?.getAttribute('href')).toBe(hrefFor(routeById('analysis')));
-    // A link and nothing else: no control, no button.
+    // Links and nothing else: no control, no button.
     expect(section?.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
     mounted.unmount();
   });

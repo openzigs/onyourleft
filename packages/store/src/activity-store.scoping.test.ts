@@ -113,6 +113,7 @@ import type {
   PrivacyZoneRecord,
   SegmentEffortRecord,
 } from './records';
+import type { TrimKeyRecord } from './identity';
 import type { AthleteId } from './ids';
 import { circuitRouteId, levelRouteId, privacyZoneId, segmentEffortId } from './ids';
 import {
@@ -128,6 +129,7 @@ import {
   rideWriteUpFor,
   syncBaseFor,
   riderTextFor,
+  trimKeyFor,
   trustedDeviceKeyFor,
   workoutGoalsFor,
   unpackWorldCorridorFeatures,
@@ -156,6 +158,7 @@ import {
   geographicPosition,
   metres,
   seconds,
+  toHex,
   unixSeconds,
   watts,
 } from '@onyourleft/domain';
@@ -187,6 +190,8 @@ interface World {
   /** #1063. A side-camera snapshot of this athlete's own ride. */
   readonly snapshot: CameraFrameRecord;
   readonly reference: FramingReferenceRecord;
+  /** #4449. This athlete's trim key on this device. */
+  readonly trimKey: TrimKeyRecord;
   readonly report: SideCameraReportRecord;
   readonly writeUp: RideWriteUpRecord;
   readonly syncBase: SyncBaseRecord;
@@ -285,6 +290,9 @@ async function seedWorld(harness: StoreHarness, owner: AthleteId): Promise<World
   // #528. Different numbers per athlete, so a probe that handed back the
   // wrong athlete's reference cannot pass on shape alone.
   const reference = framingReferenceFor(owner);
+  // #4449. A key of its own per athlete, so two reads can be told apart by
+  // what they sign.
+  const trimKey = await trimKeyFor(owner);
   // #388. Different sentences per athlete, on this athlete's own ride.
   const report = sideCameraReportFor(owner, ride.id);
   // #800. Different text per athlete, on this athlete's own ride.
@@ -334,6 +342,7 @@ async function seedWorld(harness: StoreHarness, owner: AthleteId): Promise<World
       await store.appendRecordingChunk(chunk);
     }
     await store.putDeviceKey(deviceKey);
+    await store.putTrimKey(trimKey);
     await store.putActivityRecord(signed);
     await store.putMatchCheckpoint(checkpoint);
     await store.putCameraFrame(frame);
@@ -379,6 +388,7 @@ async function seedWorld(harness: StoreHarness, owner: AthleteId): Promise<World
     frame,
     snapshot,
     reference,
+    trimKey,
     report,
     writeUp,
     syncBase,
@@ -827,6 +837,29 @@ const PROBES: readonly ScopingProbe[] = [
       expect(key?.athleteId).toBe(mine.owner);
       const theirKey = await store.getDeviceKey(theirs.owner);
       expect(key?.publicKey).not.toBe(theirKey?.publicKey);
+    },
+  },
+  {
+    member: 'getTrimKey',
+    leaks:
+      'another athlete’s trim key, with which the edges of their privacy zones on every copy they share can be worked out',
+    async run(store, mine, theirs) {
+      // A key cannot be read out, so each is told apart by what it signs.
+      const signs = async (key: CryptoKey | undefined): Promise<string> =>
+        key === undefined
+          ? 'none'
+          : toHex(
+              new Uint8Array(
+                await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('ride\u001fzone')),
+              ),
+            );
+      const read = await store.getTrimKey(mine.owner);
+      expect(read?.athleteId).toBe(mine.owner);
+      expect(await signs(read?.key)).toBe(await signs(mine.trimKey.key));
+      expect(await signs(read?.key)).not.toBe(await signs(theirs.trimKey.key));
+      // And read as THEM, so a read that returned the table's first row could not pass.
+      const theirsRead = await store.getTrimKey(theirs.owner);
+      expect(await signs(theirsRead?.key)).toBe(await signs(theirs.trimKey.key));
     },
   },
   {

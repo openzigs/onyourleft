@@ -388,16 +388,26 @@ export const REALISTIC_TRIANGLES: Readonly<
    */
   'chain-link': 180,
   /**
-   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
-   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
-   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
-   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
-   * most). Held by `field-life-belt.test.ts`, which reads every committed
-   * shape off `field_life.glb` and counts.
+   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1: 600
+   * until #4387, the pack's cow cut to 556. **1 200** since #4387: the owner
+   * judged the pack's animals unrealistic on 2026-12-14, and the cow and the
+   * sheep the pipeline now models (`field-life-shapes.ts`
+   * §`FIELD_LIFE_SHAPE_TRIANGLES`) are 1 082 and 726 — a body, neck and head
+   * smooth enough to read round, four legs with a knee, a hock and a hoof, and
+   * ears, a tail and an udder. Raised to the first round figure over the cow,
+   * and no further: six of them are 6 492 triangles on a frame, about 2 % of
+   * {@link REALISTIC_FRAME_TRIANGLES}. Held by `field-life-belt.test.ts`,
+   * which reads every committed shape off `field_life.glb` and counts.
    */
-  animal: 600,
-  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
-  'animal-far': 60,
+  animal: 1200,
+  /**
+   * The same animal at its far level — #3286: 60 until #4387, the pack's
+   * animal cut to 54, which drew a far sheep as a lump with barely a leg.
+   * **150** since #4387: the modelled animals' far level is 140, a six-sided
+   * body, a neck and a head, and four three-sided legs, so a cow 60 m away
+   * still stands on four legs.
+   */
+  'animal-far': 150,
   /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
   bale: 60,
 };
@@ -435,10 +445,11 @@ export const REALISTIC_BICYCLE_TRIANGLES = 12_000;
  * (ADR 0099 D-4 item 4). A bush is a quarter of {@link REALISTIC_TRIANGLES}'
  * `shrub`, which the scanned shrubs fill.
  *
- * What a grown species costs beyond its triangles: no file, no texture and
- * no byte of {@link REALISTIC_BUILD_BYTES} — it wears a committed tree's
- * maps — and no far draw call, because its far band is its host's impostor
- * in the host's own mesh. It costs the time to grow it when the world loads,
+ * What a grown species costs beyond its triangles: no model file, and no far
+ * draw call, because its far band is its host's impostor in the host's own
+ * mesh. Since #3322 the six wear maps of their own, which are
+ * {@link REALISTIC_GROWN_MAPS}' to count; until then they wore a committed
+ * tree's. It costs the time to grow it when the world loads,
  * about 40 ms for all six on a laptop, which nothing here bounds, and its
  * geometry's bytes on the GPU.
  *
@@ -450,6 +461,35 @@ export const REALISTIC_GROWN_TRIANGLES = {
   'tree-broadleaf': { full: 6_700, middle: 2_300 },
   'tree-conifer': { full: 4_800, middle: 900 },
   shrub: { full: 1_650 },
+} as const;
+
+/**
+ * What the grown species' own maps may add — #3322's own ceiling, inside
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} and {@link REALISTIC_BUILD_BYTES}:
+ * **1.5 MiB** of texture memory as the tablet is handed it, and **768 KiB**
+ * of build, for all six species together.
+ *
+ * Ten files (`realistic-assets.ts` §`REALISTIC_GROWN_LEAVES`,
+ * §`REALISTIC_GROWN_BARK`): one leaf atlas of six sprigs, 1024 × 512 ETC1S
+ * with its alpha (a byte a texel, 0.67 MiB with its mipmaps) and its normal
+ * map, 512 × 256 UASTC (0.17 MiB); and for each of the four grown trees a
+ * 256 px bark, ETC1S (0.04 MiB) and its normal map, UASTC (0.08 MiB).
+ * 1.33 MiB estimated and 541 019 bytes of files when they were added.
+ *
+ * They add no draw call: a grown shape is still two materials, its wood's
+ * and its leaves', merged into one a level (`three-renderer.ts`
+ * §`grownShapeOf`, §`mergeShapeMaterials`). The sizes are the ones a
+ * committed generated tree's own leaf card and bark have, so the lowest
+ * quality rung samples nothing larger than it did.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which reads the ten
+ * committed files back off disk against it and counts them in the frame's
+ * sum against {@link REALISTIC_TEXTURE_MEMORY_BYTES}; the renderer spends it
+ * only on the realistic path
+ */
+export const REALISTIC_GROWN_MAPS = {
+  textureBytes: 1.5 * MEBIBYTE,
+  buildBytes: 768 * 1024,
 } as const;
 
 /**
@@ -579,6 +619,13 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
  * wooded view makes **32** calls with it and 29 without; at most four are
  * added (two shapes, two levels). This ceiling was not raised.
  *
+ * ⚠️ **#2389 spends the last one where a station of course dressing is in
+ * view**: its arch, banners and flags are the decoration belt's one call
+ * ({@link COURSE_DRESSING_TRIANGLES}), which a wooded frame with no holiday
+ * did not draw before. The owner's page at `at=2550` has one in view and makes
+ * **35** calls, AT this ceiling (34 with `levers=-dressing`, measured
+ * 2026-12-17 in the pinned Chromium). This ceiling was not raised.
+ *
  * ⚠️ **A browser-gate figure, not a device measurement.** The call count does
  * not depend on the GPU, so SwiftShader counts what the tablet would; what the
  * calls COST there is validation 0002 Part AH's row, which is the owner's.
@@ -699,8 +746,13 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
  * 201 356 triangles (the level frame, `town=level`, 181 615). Round 5's three
  * whole cars made it 261 436, within 2 % of the frame #1523 measured on the
  * tablet with its GPU at the ceiling (266 739); #1815 recorded 171 874 before
- * any car. The 2 % margin is for nothing but run-to-run noise: a change past it
- * goes to the owner and the tablet list (#733). #2576: a level frame's corridor
+ * any car. ⚠️ **The 2 % between that measurement and this ceiling is not
+ * noise** (#2395): the frozen frame draws the same triangles on every run. It
+ * is headroom for scenery growth, and only the nightly browser run checks it
+ * (`browser/nightly.ts` lists `realistic-delivery.browser.spec.ts`), so a
+ * scenery change that adds triangles to this frame re-measures it and says
+ * the new count here. A change past the ceiling goes to the owner and the
+ * tablet list (#733). #2576: a level frame's corridor
  * holds at most five obstacles at any density a level may ask for, a quarter of
  * that frame's twenty (`delivery/levels/level-frame-obstacles.test.ts`).
  *
@@ -1471,24 +1523,27 @@ export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
 
 /**
  * The most triangles a frame's field life may add — #3286 (`field-life.ts`):
- * **6 120**, every slot priced at its class's CEILING and not at what is
- * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
- * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
- * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
- * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
- * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
- * shapes), inside this figure.
+ * **11 880** since #4387 (6 120 before it), every slot priced at its class's
+ * CEILING and not at what is built — `field-life.ts`
+ * §`FIELD_ANIMALS_NEAR_MAX` (6) animals at {@link REALISTIC_TRIANGLES}'
+ * `animal` (1 200), the rest of §`FIELD_ANIMALS_MAX` (30), 24, at
+ * `animal-far` (150), and §`FIELD_BALES_MAX` (18) bales at `bale` (60). As
+ * built, since #4387's modelled animals, the worst is 6 × 1 082 + 24 × 140 +
+ * 18 × 52 = 10 788 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the
+ * committed shapes), inside this figure. The 5 760 it rose by came out of the
+ * fullest frame's headroom: with every term in it, that frame was 290 900 of
+ * 300 000 and is 296 660.
  *
  * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
  * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
  * fullest frame the caps allow, a street of parked cars included, and holds
  * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
- * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
- * with no texture.
+ * one GLB, `field_life.glb` (about 237 KB of {@link REALISTIC_BUILD_BYTES}
+ * since #4387, 373 KB before it), with no texture.
  *
  * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
  */
-export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
+export const REALISTIC_FIELD_LIFE_TRIANGLES = 11_880;
 
 /**
  * The draw calls a frame's field life may add — #3286: **1**, one merged mesh
@@ -1496,11 +1551,13 @@ export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
  * none on a frame that carries no piece.
  *
  * ⚠️ **Accounted against {@link REALISTIC_WOODED_DRAW_CALLS} (35), which is
- * not raised.** A piece stands only on a MAPPED meadow, grassland or farmland,
- * so neither of the views that ceiling is held at — the gate's wooded valley
- * and the owner's page at `at=2550`, both procedural, no corridor — builds
- * the belt, and each makes the calls it made; nor does the frozen village
- * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
+ * not raised.** A piece stands only where a corridor was read — on a MAPPED
+ * meadow, grassland or farmland, or since #4366 on the open ground the
+ * corridor's land mask reads — so neither of the views that ceiling is held
+ * at — the gate's wooded valley and the owner's page at `at=2550`, both
+ * procedural, no corridor — builds the belt, and each makes the calls it
+ * made; nor does the frozen village frame
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
  * is one more than the same frame with the realistic page's `-field-life`
  * lever, and a field has none of a town's parked cars or a park's pieces.
  * ⚠️ **It may have moving cars, though** (#3283): a free ride or a workout on
@@ -1567,6 +1624,57 @@ export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
  * does not read this number
  */
 export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
+
+/**
+ * The most triangles a frame's traffic lights may submit — #4365: **3 328**,
+ * the belt's room (`traffic-lights.ts` §`TRAFFIC_LIGHTS_PER_FRAME`, 16) at one
+ * light's triangles as `three-renderer.ts` §`signalPostGeometry` builds it,
+ * 208: an eight-sided pole on its base, two brackets, a backplate, a housing,
+ * three round lenses and a visor over each.
+ *
+ * It was 448, at 28 a light, until the owner rode it on 2026-12-14 and asked
+ * for a light that looks like one: a square post with three flat squares on
+ * it did not. The 180 more a light are the round pole and base (46), the
+ * brackets (16), the backplate (18), the round lenses (30) and the visors
+ * (72), less the housing's hidden back (2).
+ *
+ * A light is in the roadside class — a lamp post, a barrier, a sign — and is
+ * held to its {@link REALISTIC_TRIANGLES} `roadside` figure of 240 a model,
+ * which at 208 it is inside. It carries no file and no texture: its paint
+ * is in its vertex colours. Still one instanced draw call
+ * ({@link REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS}), so the 2 880 more a full
+ * belt submits cost a frame vertices and no state change.
+ *
+ * ⚠️ **Not a raise of any ceiling.** The frame's
+ * {@link REALISTIC_FRAME_TRIANGLES} is unchanged, and
+ * `realistic-budget.test.ts` adds this term to the fullest frame the caps
+ * allow, every other term with it. An optional belt (`quality.ts`
+ * §`SCENERY_STOPS_AT`): rung 2 sheds it with the parked cars.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which prices the belt's
+ * room at the geometry the renderer builds; the product builds the belt and
+ * does not read this number
+ */
+export const REALISTIC_TRAFFIC_LIGHT_TRIANGLES = 3_328;
+
+/**
+ * The draw calls a frame's traffic lights may add — #4365: **1**, one
+ * instanced mesh however many lights (`three-renderer.ts`
+ * §`SignalPostBelt`), and none on a frame that carries no light.
+ *
+ * ⚠️ **Not a call on any frozen frame.** A light stands only where the map
+ * has a signal (`traffic-lights.ts`), so the procedural village, the wooded
+ * frame and the Delivery and lap-race villages, which read no map, never
+ * build the belt, and {@link REALISTIC_VILLAGE_DRAW_CALLS} and
+ * {@link REALISTIC_WOODED_DRAW_CALLS} do not move. The call is spent on
+ * mapped land, which no frozen ceiling holds, as the parked cars' is
+ * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}).
+ *
+ * @test-facing held by `traffic-lights-belt.test.ts`, which counts the meshes
+ * the belt adds to a scene; nothing in the product applies a draw-call
+ * ceiling at run time
+ */
+export const REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS = 1;
 
 /**
  * The most triangles a frame's village streets may add — #1535's pavements,
@@ -1658,6 +1766,26 @@ export const REALISTIC_STREET_TRIANGLES = 34_304;
  * owner's page against it.
  */
 export const REALISTIC_DECORATION_TRIANGLES = 12_000;
+
+/**
+ * The course dressing's share of {@link REALISTIC_DECORATION_TRIANGLES} —
+ * #2389 (`course-dressing.ts`): **3 000**. It is drawn inside the decoration
+ * belt's ONE call (`three-renderer.ts` §`decorationGeometry`), so it adds no
+ * draw call to any frame that already counts that belt — the village frames'
+ * ceilings ({@link REALISTIC_VILLAGE_DRAW_CALLS},
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS}) are measured on Halloween with it
+ * drawn — and no triangle to the frame's sum: the belt spends
+ * {@link REALISTIC_DECORATION_TRIANGLES} whole, holiday and dressing together.
+ *
+ * A frame carries at most `course-dressing.ts` §`DRESSING_PER_FRAME` (48)
+ * pieces and the heaviest, an arch, is 60 triangles: 2 880, rounded up. ⚠️
+ * **A hard bound, not an estimate**: the belt places no piece that would take
+ * it past this. Out of {@link REALISTIC_WINTER_LIGHTS_TRIANGLES}' 4 000 of
+ * headroom, which #1627's village-square trees take 544 of, so the heaviest
+ * holiday and the heaviest dressing fit the belt together and neither crowds
+ * the other out (`decoration-belt.test.ts` §"#2389").
+ */
+export const COURSE_DRESSING_TRIANGLES = 3_000;
 
 /**
  * The winter lights' share of {@link REALISTIC_DECORATION_TRIANGLES} — #1626:

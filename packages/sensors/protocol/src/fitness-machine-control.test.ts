@@ -10,7 +10,14 @@
  * `fitness-machine-simulator.test.ts`; neither needs hardware.
  */
 
-import { gradePercent, metresPerSecond, resistanceLevel, watts } from '@onyourleft/domain';
+import type {
+  GradePercent,
+  MetresPerSecond,
+  ResistanceLevel,
+  Seconds,
+  Watts,
+} from '@onyourleft/domain';
+import { gradePercent, metresPerSecond, resistanceLevel, seconds, watts } from '@onyourleft/domain';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSensorError, SensorError } from '../../src/errors';
@@ -27,7 +34,9 @@ import {
   MAX_ENCODABLE_RESISTANCE_LEVEL,
   MAX_PLAUSIBLE_GRADE_PERCENT,
   type ControlLossReason,
+  type ControlRequest,
   type FitnessMachineChannel,
+  type SimulationParameters,
   type TrainerControlOptions,
 } from './fitness-machine-control';
 import {
@@ -67,6 +76,12 @@ interface ScriptedMachine {
   holdIndicationEnable(): () => void;
   /** Reject the ATT write itself, as an ATT error does. */
   refuseWrites(error: Error): void;
+  /**
+   * Leave the ATT write itself unsettled — neither resolved nor rejected —
+   * and answer nothing, until the returned release. A stack whose GATT write
+   * never comes back.
+   */
+  hangWrites(): () => void;
   /** Push a Fitness Machine Status notification. */
   status(bytes: Uint8Array): void;
   /** Deliver a control point indication out of band. */
@@ -80,6 +95,7 @@ function scriptedMachine(): ScriptedMachine {
   const answers = new Map<number, number>();
   let silent = false;
   let writeError: Error | undefined;
+  let hanging = false;
   let enableGate: Promise<void> | undefined;
   let releaseEnable: (() => void) | undefined;
 
@@ -124,6 +140,9 @@ function scriptedMachine(): ScriptedMachine {
           return Promise.reject(new Error('CCCD Improperly Configured'));
         }
         writes.push(value.slice());
+        if (hanging) {
+          return new Promise<void>(() => undefined);
+        }
         if (!silent) {
           const requestOpCode = value[0] ?? 0;
           emitIndication(
@@ -154,6 +173,12 @@ function scriptedMachine(): ScriptedMachine {
     },
     refuseWrites(error) {
       writeError = error;
+    },
+    hangWrites() {
+      hanging = true;
+      return () => {
+        hanging = false;
+      };
     },
     status(bytes) {
       for (const listener of [...statusListeners]) {
@@ -603,6 +628,106 @@ describe('a procedure that is never answered', () => {
     });
   });
 
+  it('times out a write the stack never settles, and the next setpoint goes through', async () => {
+    // 2026-12-15: the timeout is armed before the write, so it bounds a GATT
+    // write that never comes back as well as an answer that never comes.
+    const fire: Array<() => void> = [];
+    const trainer = control({
+      scheduleTimeout: (_after, run) => {
+        fire.push(run);
+        return () => {
+          fire.splice(fire.indexOf(run), 1);
+        };
+      },
+    });
+    await trainer.requestControl();
+    const release = machine.hangWrites();
+
+    const hung = trainer.setSimulationParameters({ grade: gradePercent(5) });
+    await inFlight();
+    expect(machine.writes).toHaveLength(2);
+    expect(fire).toHaveLength(1);
+    fire.splice(0).forEach((run) => {
+      run();
+    });
+
+    await expect(hung).rejects.toSatisfy((error: unknown) =>
+      isSensorError(error, 'control-timed-out'),
+    );
+    release();
+    await trainer.setSimulationParameters({ grade: gradePercent(3) });
+    expect(machine.writes).toHaveLength(3);
+  });
+
+  it('reports a channel that throws rather than rejecting as a refusal, and cancels the timer', async () => {
+    const fire: Array<() => void> = [];
+    let throwing = false;
+    const trainer = createTrainerControl(
+      {
+        ...machine.channel,
+        writeControlPoint: (value) => {
+          if (throwing) throw new Error('the stack threw');
+          return machine.channel.writeControlPoint(value);
+        },
+      },
+      {
+        powerRange: POWER_RANGE,
+        scheduleTimeout: (_after, run) => {
+          fire.push(run);
+          return () => {
+            fire.splice(fire.indexOf(run), 1);
+          };
+        },
+      },
+    );
+    await trainer.requestControl();
+    throwing = true;
+
+    await expect(trainer.setSimulationParameters({ grade: gradePercent(5) })).rejects.toSatisfy(
+      (error: unknown) => isSensorError(error, 'control-rejected'),
+    );
+    // No timer is left to fire a rejection nobody awaits.
+    expect(fire).toHaveLength(0);
+  });
+
+  it('starts no write while the last one is open, even when its answer came first', async () => {
+    // A stack may deliver the indication before the write's own promise
+    // settles; the next procedure's GATT write must still wait for it.
+    const releases: Array<() => void> = [];
+    let holding = false;
+    const trainer = createTrainerControl(
+      {
+        ...machine.channel,
+        writeControlPoint: async (value) => {
+          await machine.channel.writeControlPoint(value);
+          if (holding) {
+            await new Promise<void>((resolve) => {
+              releases.push(resolve);
+            });
+          }
+        },
+      },
+      { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+    );
+    await trainer.requestControl();
+    holding = true;
+
+    const first = trainer.setSimulationParameters({ grade: gradePercent(2) });
+    const second = trainer.setSimulationParameters({ grade: gradePercent(4) });
+    await inFlight();
+    // The first is answered, its write still open: the second has not begun.
+    expect(machine.writes).toHaveLength(2);
+    expect(releases).toHaveLength(1);
+
+    holding = false;
+    releases.splice(0).forEach((release) => {
+      release();
+    });
+    await first;
+    await second;
+    expect(machine.writes).toHaveLength(3);
+  });
+
   it('leaves the target UNKNOWN, because the machine may or may not have applied it', async () => {
     const fire: Array<() => void> = [];
     const trainer = control({
@@ -638,6 +763,38 @@ describe('a procedure that is never answered', () => {
     await trainer.requestControl();
 
     expect(armed).toStrictEqual([CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS]);
+  });
+
+  it('arms a shorter deadline for one write when asked, and never a longer one', async () => {
+    const armed: number[] = [];
+    const trainer = control({
+      scheduleTimeout: (after) => {
+        armed.push(after);
+        return () => undefined;
+      },
+    });
+    await trainer.requestControl();
+
+    await trainer.setTargetPower(watts(100), { answerWithinSeconds: seconds(1) });
+    await trainer.setSimulationParameters(
+      { grade: gradePercent(0) },
+      { answerWithinSeconds: seconds(1) },
+    );
+    await trainer.setTargetPower(watts(110), { answerWithinSeconds: seconds(60) });
+    // Nothing that is not a finite positive number shortens it.
+    for (const bad of [Number.NaN, 0, -1]) {
+      await trainer.setTargetPower(watts(120), { answerWithinSeconds: bad as Seconds });
+    }
+
+    expect(armed).toStrictEqual([
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      1,
+      1,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+    ]);
   });
 
   it('cancels the timeout when the answer does arrive', async () => {
@@ -826,6 +983,149 @@ describe('the link dropping mid-ERG', () => {
     await expect(pending).rejects.toThrow(SensorError);
     await pending.catch((error: unknown) => {
       expect(isSensorError(error, 'not-connected')).toBe(true);
+    });
+  });
+
+  // 2026-12-15: a link that drops, or a client closed, while the GATT write
+  // itself is still open. The drop cancels the procedure timeout, so it is the
+  // answer's rejection that has to end the wait on the write.
+  describe('while the GATT write itself is still open', () => {
+    /** A channel whose next write is held open until `settle` is called. */
+    function openWriteMachine() {
+      let hold: { settle?: (outcome: 'resolve' | 'reject') => void } | undefined;
+      const trainer = createTrainerControl(
+        {
+          ...machine.channel,
+          writeControlPoint: (value) => {
+            if (hold === undefined) return machine.channel.writeControlPoint(value);
+            const holding = hold;
+            return new Promise<void>((resolve, reject) => {
+              holding.settle = (outcome) => {
+                if (outcome === 'resolve') resolve();
+                else reject(new Error('the link went while the write was open'));
+              };
+            });
+          },
+        },
+        { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+      );
+      return {
+        trainer,
+        holdNextWrite: () => {
+          hold = {};
+          return {
+            settle: (outcome: 'resolve' | 'reject') => {
+              hold?.settle?.(outcome);
+            },
+            release: () => {
+              hold = undefined;
+            },
+          };
+        },
+      };
+    }
+
+    it.each([
+      ['the write rejects after the drop', 'reject'],
+      ['the write never settles after the drop', 'never'],
+    ] as const)('%s: the procedure ends and the next call goes through', async (_name, then) => {
+      const open = openWriteMachine();
+      await open.trainer.requestControl();
+      const held = open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.linkLost();
+      // A stack reports the failed write after the drop, not with it.
+      await inFlight();
+      if (then === 'reject') held.settle('reject');
+      held.release();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      open.trainer.linkRestored();
+      await open.trainer.requestControl();
+      await open.trainer.setSimulationParameters({ grade: gradePercent(2) });
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
+    /** A channel whose next write is answered at once, then held open for good. */
+    function answeredButOpenMachine() {
+      let holding = false;
+      const trainer = createTrainerControl(
+        {
+          ...machine.channel,
+          writeControlPoint: async (value) => {
+            await machine.channel.writeControlPoint(value);
+            if (holding) {
+              holding = false;
+              await new Promise<void>(() => undefined);
+            }
+          },
+        },
+        { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+      );
+      return {
+        trainer,
+        holdNextWrite: () => {
+          holding = true;
+        },
+      };
+    }
+
+    it('answered, then the write never settles and the link drops: the procedure ends and the next call goes through', async () => {
+      const open = answeredButOpenMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+      expect(machine.writes).toHaveLength(2);
+
+      open.trainer.linkLost();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      open.trainer.linkRestored();
+      await open.trainer.requestControl();
+      await open.trainer.setSimulationParameters({ grade: gradePercent(2) });
+      expect(machine.writes).toHaveLength(4);
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
+    it('answered, then the write never settles and the client closes: the procedure ends', async () => {
+      const open = answeredButOpenMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.close();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
+    it('the write never settles after close: the procedure ends', async () => {
+      const open = openWriteMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.close();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
     });
   });
 
@@ -1191,6 +1491,11 @@ describe('the simulation gradient', () => {
     await expect(
       trainer.setSimulationParameters({ grade: gradePercent(-MAX_PLAUSIBLE_GRADE_PERCENT - 1) }),
     ).rejects.toThrow(SensorError);
+    // 2026-12-15: 25 %, the course ceiling, so 30 % — under the old 40 % — is refused too.
+    expect(MAX_PLAUSIBLE_GRADE_PERCENT).toBe(25);
+    await expect(trainer.setSimulationParameters({ grade: gradePercent(30) })).rejects.toThrow(
+      SensorError,
+    );
     expect(machine.writes).toHaveLength(writes);
   });
 
@@ -1364,7 +1669,7 @@ describe('a listener can stop listening', () => {
 });
 
 describe('the simulation parameters this client refuses to write', () => {
-  it('refuses a wind speed the sint16 field cannot carry', async () => {
+  it('refuses a wind speed far beyond any the sint16 field can carry', async () => {
     const trainer = control();
     await trainer.requestControl();
     const writes = machine.writes.length;
@@ -1391,6 +1696,107 @@ describe('the simulation parameters this client refuses to write', () => {
     await expect(
       trainer.setSimulationParameters({ grade: gradePercent(0), windResistanceCoefficient: -1 }),
     ).rejects.toThrow(SensorError);
+  });
+
+  // #4281: `x > max` is false for NaN, so each bound used to let NaN through to
+  // the encoder, which wrote it as 0 — a Cw of 0 is no air resistance at all.
+  // The domain constructors refuse NaN, so the casts stand for a caller that
+  // reached here without one. A confirmed ERG target is the witness that the
+  // CLIENT refused it: the encoder's own refusal comes after the target was
+  // already given up, so without the client's check the target reads `unknown`.
+  const notFinite: readonly (readonly [string, (value: number) => SimulationParameters])[] = [
+    ['grade', (value) => ({ grade: value as GradePercent })],
+    ['windSpeed', (value) => ({ grade: gradePercent(0), windSpeed: value as MetresPerSecond })],
+    [
+      'rollingResistanceCoefficient',
+      (value) => ({ grade: gradePercent(0), rollingResistanceCoefficient: value }),
+    ],
+    [
+      'windResistanceCoefficient',
+      (value) => ({ grade: gradePercent(0), windResistanceCoefficient: value }),
+    ],
+  ];
+
+  it.each(notFinite)('refuses a non-finite %s before it gives up the ERG target', async (_, of) => {
+    const trainer = control();
+    await trainer.requestControl();
+    await trainer.setTargetPower(watts(250));
+    const writes = machine.writes.length;
+
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const refusal = await trainer.setSimulationParameters(of(value)).catch((e: unknown) => e);
+      expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    }
+    expect(machine.writes).toHaveLength(writes);
+    expect(trainer.targetPower()).toStrictEqual({ kind: 'confirmed', target: 250 });
+  });
+
+  it('simulates a gale and refuses a wind beyond it, in either direction', async () => {
+    const trainer = control();
+    await trainer.requestControl();
+
+    await trainer.setSimulationParameters({
+      grade: gradePercent(0),
+      windSpeed: metresPerSecond(20),
+    });
+    const written = machine.writes.at(-1) ?? new Uint8Array();
+    expect(new DataView(written.buffer, written.byteOffset).getInt16(1, true)).toBe(20_000);
+
+    const writes = machine.writes.length;
+    // #4297: just past the bound, so a bound raised to 20.4 m/s goes red.
+    for (const wind of [20.001, -20.001]) {
+      const refusal = await trainer
+        .setSimulationParameters({ grade: gradePercent(0), windSpeed: wind as MetresPerSecond })
+        .catch((e: unknown) => e);
+      expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    }
+    expect(machine.writes).toHaveLength(writes);
+  });
+});
+
+describe('the encoder refuses a value that is not a number, rather than writing 0 (#4281)', () => {
+  const requests: readonly (readonly [string, ControlRequest])[] = [
+    ['a target power', { opCode: 'set-target-power', target: Number.NaN as Watts }],
+    [
+      'a target resistance level',
+      { opCode: 'set-target-resistance', level: Number.NaN as ResistanceLevel },
+    ],
+    [
+      'a gradient',
+      { opCode: 'set-simulation-parameters', parameters: { grade: Number.NaN as GradePercent } },
+    ],
+    [
+      'a wind speed',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), windSpeed: Number.NaN as MetresPerSecond },
+      },
+    ],
+    [
+      'a rolling resistance coefficient',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), rollingResistanceCoefficient: Number.NaN },
+      },
+    ],
+    [
+      'a wind resistance coefficient',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), windResistanceCoefficient: Number.POSITIVE_INFINITY },
+      },
+    ],
+  ];
+
+  it.each(requests)('refuses %s', (what, request) => {
+    let refusal: unknown;
+    try {
+      encodeControlRequest(request);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    expect(refusal).toHaveProperty('message', expect.stringContaining(`${what} of`));
   });
 });
 

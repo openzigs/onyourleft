@@ -143,6 +143,7 @@ import { routeOf, sceneryAnchor, sceneryGrid, type SceneryAnchor } from './scene
 import { slotHash, uniformFrom } from './seeded';
 import {
   DRY,
+  LAKE_BELOW_ROAD_METRES,
   TURNED_ROW,
   waterNearRoute,
   waterShaping,
@@ -156,11 +157,11 @@ import {
   RETRACE_OVERLAP_METRES,
   RETRACE_RATIO,
   ROAD_WIDTH_METRES,
+  corridorNormals,
   corridorOrigin,
   drawnRoadFrame,
   localGroundPosition,
   reframedGround,
-  ribbonNormals,
   type CorridorOrigin,
   type CorridorPoint,
   type RoadCorridor,
@@ -470,6 +471,21 @@ export interface HorizonRelief {
   readonly middle: number;
   /** Far below everything: where the ring's skirt ends. */
   readonly base: number;
+  /**
+   * #4065: how much of each segment's direction past the ground is the map's
+   * open water, from 0 to 1, one per segment ({@link horizonSea}). All zero
+   * on a ride with no mask. {@link horizonTop} lowers a segment toward
+   * {@link seaLevel} by it, and the renderer hazes its ridge toward the foot
+   * by it, so the map's sea runs on to the horizon rather than to a hill.
+   */
+  readonly sea: Float32Array;
+  /**
+   * #4065: where a segment that is all sea stands, in local metres: the
+   * route's lowest point less `waterways.ts` §`LAKE_BELOW_ROAD_METRES`, the
+   * level of the lowest water drawn beside it. The realistic world's crest
+   * floor holds it up to the photograph's skyline (#544).
+   */
+  readonly seaLevel: number;
 }
 
 /** How many tops the ring has. Enough to read as hills rather than as teeth. */
@@ -492,6 +508,37 @@ export const HORIZON_RISE_METRES = [30, 150] as const;
 
 /** The most elevation samples the ring reads to find a route's range. */
 const HORIZON_SAMPLE_LIMIT = 256;
+
+/**
+ * #4065: the step {@link horizonSea} takes along each segment's line from the
+ * camera, in metres: **20**, four mask cells (`land-class.ts`
+ * §`LAND_CLASS_CELL_METRES`). 55 steps to the ring, so 2 640 points each
+ * time the lines are walked, which is once a place the camera is in
+ * ({@link HORIZON_SEA_PLACE_METRES}), not once a frame.
+ */
+export const HORIZON_SEA_STEP_METRES = 20;
+
+/**
+ * #4065: how long a stretch of open water a line must have held, up to the
+ * last point the map read, for that water to run on whole past the end of the
+ * tiles, in metres: **160**, eight steps; a shorter stretch runs on in
+ * proportion ({@link horizonSea}).
+ *
+ * *This repository's choice*, between two pulls. On a coast road where the sea
+ * begins 60 to 180 m from the road and the tiles end 300 to 600 m out, the
+ * shortest stretch is about 120 m, and a longer length leaves a low swell over
+ * the sea there. A river at the tiles' edge is rarely 60 m across, and a
+ * shorter length sinks more of the hill behind it, in bigger steps.
+ */
+export const HORIZON_SEA_RUN_ON_METRES = 160;
+
+/**
+ * #4065: the grid the camera's place is rounded to before {@link horizonSea}
+ * walks its lines, in metres: **5**, one mask cell (`land-class.ts`
+ * §`LAND_CLASS_CELL_METRES`). At most 3.6 m from the camera, which at the
+ * ring is under a fifth of a degree.
+ */
+export const HORIZON_SEA_PLACE_METRES = 5;
 
 /**
  * The ground's height at a point, in local metres — what a thing standing
@@ -633,7 +680,7 @@ function onMappedWater(land: LandClassMask, mapped: boolean, x: number, z: numbe
 /**
  * The ground either side of this frame's road.
  *
- * Built from the corridor itself — its centreline and {@link ribbonNormals} —
+ * Built from the corridor itself — its centreline and {@link corridorNormals} —
  * so its innermost column coincides with the road's outermost to the bit.
  */
 export function terrainCorridor(
@@ -659,7 +706,8 @@ export function terrainCorridor(
   const shift = anchor?.origin ?? 0;
   const centre = corridor.centre;
   const rows = centre.length;
-  const normals2d = ribbonNormals(centre);
+  // #4594: the road's own, the route's where the drawn points were moved.
+  const normals2d = corridorNormals(corridor);
   const lent = terrainScratchFor(rows);
   // #1996: which points of another pass of this road drawn elsewhere have
   // no ground of their own (@see retracedRoles). Nothing here reads those as
@@ -684,6 +732,7 @@ export function terrainCorridor(
       ),
     ),
     retraced,
+    stepsOffTheRoad(corridor),
   );
   // #2101: where another leg of this road takes over each side, from the
   // reach every side ends up with — the other leg's ground has to be there.
@@ -1814,6 +1863,134 @@ export function standingOnGround<
 }
 
 /**
+ * The height of this frame's ground under each point of `points` — two
+ * numbers a point, `x` then `z` — written into `into`, one a point, and
+ * `into` handed back: the highest triangle drawn over it, as
+ * {@link standingOnGround} stands an item, or `NaN` where none is — #4333.
+ *
+ * For a surface laid ON the ground — `footway-surfaces.ts`' ribbons — whose
+ * every vertex wants the drawn ground's height and not
+ * {@link terrainHeightAt}'s beside the nearest stretch of the route: that
+ * stretch may be another pass of the route the frame does not draw, at
+ * another height altogether, and a footway between the two passes rose 100 m
+ * off the ground to it. The same reading as {@link standingOnGround}'s, with
+ * no item allocated a point.
+ *
+ * Lent storage is read, as {@link standingOnGround} reads it: valid for the
+ * mesh asked about, in the frame it was built in.
+ */
+export function groundHeightsUnder(
+  mesh: TerrainMesh,
+  points: ArrayLike<number>,
+  into: Float64Array,
+): Float64Array {
+  const across = rowCrossings(mesh);
+  const fanned = fannedPairs(mesh);
+  const bounds = blockBounds(mesh);
+  const count = Math.min(into.length, Math.floor(points.length / 2));
+  for (let point = 0; point < count; point += 1) {
+    into[point] = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      points[point * 2] as number,
+      points[point * 2 + 1] as number,
+    );
+  }
+  return into;
+}
+
+/** Each ground mesh's {@link groundHeightReader}: `terrainCorridor` hands a new mesh object each frame. */
+const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
+
+/**
+ * {@link groundHeightsUnder} a point at a time — #4349: the height of `mesh`'s
+ * highest triangle over `(x, z)`, `NaN` where none is. For what stands on a
+ * side street and asks one point at a time (`parked-cars.ts`, a crossing car,
+ * a street name), so it stands on the street as `nearby-streets.ts`
+ * §`layOnDrawnGround` lays it. The row crossings and block boxes are copied
+ * out of the lent storage once, so the reader stays valid through the frame
+ * whatever else reads the ground in between; the mesh itself is lent, so not
+ * past the frame it was built in.
+ *
+ * One reader a mesh (#4355's review): the parked cars, the crossing cars and
+ * the street names of one frame share it, and the copies and the pass over
+ * the ground's vertices are made once a frame, not once a reader.
+ */
+export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
+  const known = readers.get(mesh);
+  if (known !== undefined) return known;
+  const across = Float64Array.from(rowCrossings(mesh));
+  const fanned = Uint8Array.from(fannedPairs(mesh));
+  const bounds = Float64Array.from(blockBounds(mesh));
+  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
+  readers.set(mesh, reader);
+  return reader;
+}
+
+/**
+ * The height of the vertex of `mesh`'s edges nearest `(x, z)` — its first and
+ * last rows, its outermost column each side and its innermost, along the
+ * road's edge — or `NaN` for a mesh with no rows. #4355's review: for what is
+ * laid on the ground (`nearby-streets.ts` §`layOnDrawnGround`,
+ * §`drawnStreetGround`) where {@link groundHeightsUnder} finds nothing under
+ * it — past the ground's ends, beyond its last column, over the carriageway:
+ * the drawn ground's own height where it stops, and not a height read beside
+ * another pass of the route.
+ */
+export function groundEdgeHeightNear(mesh: TerrainMesh, x: number, z: number): number {
+  const { vertices, rows } = mesh;
+  let best = Number.POSITIVE_INFINITY;
+  let height = Number.NaN;
+  const consider = (vertex: number): void => {
+    const dx = (vertices[vertex * 3] as number) - x;
+    const dz = (vertices[vertex * 3 + 2] as number) - z;
+    const gap = dx * dx + dz * dz;
+    if (gap < best) {
+      best = gap;
+      height = vertices[vertex * 3 + 1] as number;
+    }
+  };
+  // #4357: a `SUNK` row (#1996) is collapsed to one point
+  // {@link RETRACE_SINK_METRES} under its road and draws nothing, so it is no
+  // edge: the drawn ground ends at the first and last rows that are not.
+  let firstDrawn = 0;
+  while (firstDrawn < rows && collapsedRow(vertices, firstDrawn)) firstDrawn += 1;
+  let lastDrawn = rows - 1;
+  while (lastDrawn > firstDrawn && collapsedRow(vertices, lastDrawn)) lastDrawn -= 1;
+  if (firstDrawn >= rows) return height;
+  for (const row of lastDrawn === firstDrawn ? [firstDrawn] : [firstDrawn, lastDrawn]) {
+    for (let vertex = row * 2 * COLUMNS; vertex < (row + 1) * 2 * COLUMNS; vertex += 1) {
+      consider(vertex);
+    }
+  }
+  for (let row = firstDrawn + 1; row < lastDrawn; row += 1) {
+    if (collapsedRow(vertices, row)) continue;
+    for (let side = 0; side < 2; side += 1) {
+      const first = (row * 2 + side) * COLUMNS;
+      consider(first);
+      consider(first + COLUMNS - 1);
+    }
+  }
+  return height;
+}
+
+/**
+ * Whether `row` of a mesh's `vertices` is collapsed to one point — #4357: a
+ * `SUNK` row, which {@link retracedGround} writes as every vertex at its
+ * road's point, so its first vertex and its last are the same place. A drawn
+ * row reaches the ground's whole width.
+ */
+function collapsedRow(vertices: Float32Array, row: number): boolean {
+  const first = row * 2 * COLUMNS;
+  const last = first + 2 * COLUMNS - 1;
+  return (
+    vertices[first * 3] === vertices[last * 3] && vertices[first * 3 + 2] === vertices[last * 3 + 2]
+  );
+}
+
+/**
  * A building's outline in its own frame — #2761, as `settlements.ts`
  * §`STRUCTURE_FOOTPRINTS` writes one: `x` its half-width across, `back` and
  * `front` how far behind and ahead of its point its ends are along the way it
@@ -2140,6 +2317,8 @@ export function horizonRelief(
   drawn: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
+  land: LandClassMask,
+  camera: { readonly x: number; readonly z: number },
 ): HorizonRelief {
   // #3336: a route drawn past its end stands its horizon on the route's range.
   const profile = routeOf(drawn);
@@ -2171,7 +2350,143 @@ export function horizonRelief(
     const fine = uniformFrom(slotHash(seed, segment, RELIEF_KEY + 9), 0);
     tops[segment] = middle + rise + (most - rise) * (0.8 * coarse + 0.2 * fine);
   }
-  return { tops, foot: low - 20, middle, base: low - 1_000 };
+  return {
+    tops,
+    foot: low - 20,
+    middle,
+    base: low - 1_000,
+    sea: horizonSea(land, camera.x, camera.z),
+    seaLevel: low - LAKE_BELOW_ROAD_METRES,
+  };
+}
+
+/**
+ * #4065: how much of each segment's direction past the ground is the map's
+ * open water — the share of the points from the ground's last column (420 m)
+ * out to the ring ({@link HORIZON_RADIUS_METRES}), every
+ * {@link HORIZON_SEA_STEP_METRES} along the segment's line from the camera,
+ * where the mask says `water` and not wetland. The 420 m is measured from the
+ * camera, where the ground's is from the road: along the road the ground
+ * reaches further, and hides the ring there whatever this answers.
+ *
+ * ⚠️ **Until #4065 every segment was a hill**, 30 to 150 m over the middle of
+ * the route, and the map's sea ended at the ground's last column against a
+ * hazed hillside. Measured on 2026-12-10 from the owner's coastal route's
+ * kept corridor (the place is not named): 9 km in, the map's open water runs
+ * out to the edge of what was read in about 20 of the 48 directions, where
+ * the minimap draws open sea; the world drew a ridge there.
+ *
+ * ## Past the end of what the map read
+ *
+ * A route's tiles end, often 300 to 600 m out, and past them the mask holds
+ * nothing. A point there takes what the line held just before it: land is
+ * land, and open water runs on **by how long a stretch of it the line held**,
+ * whole at {@link HORIZON_SEA_RUN_ON_METRES} and in proportion under it. A
+ * line with nothing held on it is land, so a ride with no mask has the hills
+ * it always had.
+ *
+ * ⚠️ **Until PR #4206's review the whole tail took the ONE point before it.**
+ * A river or a pond that was the last thing the tiles held on a line sank its
+ * hill whole, and stood it up whole again as one 20 m point slid off the
+ * bank: the pop the share is there to prevent.
+ *
+ * ⚠️ **`unknown` is not always "nothing read"**: an open-world ride's mask
+ * (`open-world/water-mask.ts`) answers `unknown` for all LAND, and `covered`
+ * only within its buffer of the water. So a point is held, and land, where
+ * the class is known and not open water **or** the mask says `covered`. Read
+ * as "nothing read", the far bank of every river and pond an open-world ride
+ * passed ran that water on to the ring, and the hills over the land beyond it
+ * went. That buffer reaches 200 m past the tiles too, so an open-world ride's
+ * sea is the water its tiles hold and does not run on past them.
+ *
+ * ## Read once a cell
+ *
+ * The lines are walked from the camera's place rounded to
+ * {@link HORIZON_SEA_PLACE_METRES}, and the answer is kept against the mask
+ * for as long as the camera stays there: 2 640 points and up to three reads
+ * of the mask each, about once in thirty frames at 30 km/h rather than on
+ * every one. A fresh array each time it is worked out, never written again,
+ * so a frame that holds one keeps what it was handed.
+ *
+ * A share, not a yes or no, so a hill sinks by steps of 1/35 as the camera
+ * moves rather than standing up whole between two frames; the run-on adds
+ * steps of {@link HORIZON_SEA_STEP_METRES} in {@link HORIZON_SEA_RUN_ON_METRES}.
+ */
+export function horizonSea(land: LandClassMask, x: number, z: number): Float32Array {
+  if (land.bytes === 0) return NO_HORIZON_SEA;
+  const placeX = Math.round(x / HORIZON_SEA_PLACE_METRES) * HORIZON_SEA_PLACE_METRES;
+  const placeZ = Math.round(z / HORIZON_SEA_PLACE_METRES) * HORIZON_SEA_PLACE_METRES;
+  const kept = horizonSeas.get(land);
+  if (kept?.x === placeX && kept.z === placeZ) return kept.sea;
+  const sea = new Float32Array(HORIZON_SEGMENTS);
+  const edge = TERRAIN_COLUMN_OFFSETS[COLUMNS - 1] as number;
+  for (let segment = 0; segment < HORIZON_SEGMENTS; segment += 1) {
+    // The renderer's own bearing for this segment (`three-renderer.ts` §`HorizonRing`).
+    const angle = (segment / HORIZON_SEGMENTS) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    let open = 0;
+    let counted = 0;
+    /** The unbroken open water the line held up to its last held point, in metres. */
+    let run = 0;
+    for (
+      let reach = HORIZON_SEA_STEP_METRES;
+      reach <= HORIZON_RADIUS_METRES;
+      reach += HORIZON_SEA_STEP_METRES
+    ) {
+      const px = placeX + dx * reach;
+      const pz = placeZ + dz * reach;
+      const kind = land.classAt(px, pz);
+      let share: number;
+      if (kind === 'water' && !land.wetlandAt(px, pz)) {
+        run += HORIZON_SEA_STEP_METRES;
+        share = 1;
+      } else if (kind !== 'unknown' || land.covered(px, pz)) {
+        run = 0;
+        share = 0;
+      } else {
+        share = Math.min(1, run / HORIZON_SEA_RUN_ON_METRES);
+      }
+      if (reach < edge) continue;
+      counted += 1;
+      open += share;
+    }
+    sea[segment] = counted === 0 ? 0 : open / counted;
+  }
+  horizonSeas.set(land, { x: placeX, z: placeZ, sea });
+  return sea;
+}
+
+/** {@link horizonSea} with no mask: every segment land. Never written. */
+const NO_HORIZON_SEA = new Float32Array(HORIZON_SEGMENTS);
+
+/** {@link horizonSea}'s last answer for each mask, and the place it was worked out at. */
+const horizonSeas = new WeakMap<
+  LandClassMask,
+  { readonly x: number; readonly z: number; readonly sea: Float32Array }
+>();
+
+/**
+ * #4065: the height a segment's crest is drawn at, in local metres — its hill
+ * ({@link HorizonRelief.tops}) lifted by `lift` (`realistic-light.ts`
+ * §`ridgeLift`), lowered toward {@link HorizonRelief.seaLevel} by its
+ * {@link HorizonRelief.sea} share, and never under `floor`, the realistic
+ * world's crest floor (`realistic-light.ts` §`skylineCrestFloor`), so the
+ * photograph's own field is never drawn over the sea. `three-renderer.ts`
+ * §`HorizonRing.update` draws with it and the browser gate's probe aims with
+ * it, so the two cannot disagree about where a crest is.
+ */
+export function horizonTop(
+  relief: HorizonRelief,
+  segment: number,
+  lift: number,
+  floor: number,
+): number {
+  const index = segment % HORIZON_SEGMENTS;
+  const hill = (relief.tops[index] as number) + lift;
+  const sea = relief.sea[index] as number;
+  if (!(sea > 0)) return hill;
+  return hill + (Math.max(relief.seaLevel, floor) - hill) * sea;
 }
 
 /** Relief fields that contribute nothing — for the clear band, where there is none. */
@@ -3326,6 +3641,41 @@ const CLEAR_REACH_STEPS = 8;
 const clearCells = new Map<number, number[]>();
 const clearListPool: number[][] = [];
 
+/** {@link stepsOffTheRoad}' answer, kept from one frame to the next — #4594's review. NON-REENTRANT, as {@link clearCells}. */
+let lentSteps = new Uint8Array(0);
+
+/**
+ * The stretches of a corridor that are no road, by their first row, for
+ * {@link clearReach} to pass over — #4594: where the frame moved any point
+ * (`terrain.ts` §`towardTheRidersPass`), each stretch with an end whose road
+ * is not drawn ({@link RoadCorridor.retraced} 1). `undefined` in any other
+ * frame, so nothing else changes.
+ *
+ * ⚠️ **Why only where a point was moved.** A pass whose road is not drawn but
+ * which only lies alongside the drawn one keeps its own ground (@see
+ * retracedRoles: `KEPT`), and its stretches lie within a road's width of the
+ * drawn road, so stopping short of them stopped no column the drawn road did
+ * not. Coming up to a turn the drawn points beside them are moved and they
+ * are not, so the stretch between the last of them and the first moved point
+ * runs across the drawn road, up to 7 m sideways in 2 m on a return 8 m over,
+ * and every cross-section of the moved points crossed it and stopped 4 m
+ * out: a wedge with no ground in it from 140 m before the turn to the pass
+ * change, where the frames before the move drew it all.
+ */
+function stepsOffTheRoad(
+  corridor: Pick<RoadCorridor, 'centre' | 'unmoved' | 'retraced'>,
+): Uint8Array | undefined {
+  const { centre, unmoved, retraced } = corridor;
+  if (unmoved === undefined) return undefined;
+  if (lentSteps.length < centre.length) lentSteps = new Uint8Array(centre.length);
+  const steps = lentSteps.subarray(0, centre.length);
+  steps.fill(0);
+  for (let row = 0; row + 1 < centre.length; row += 1) {
+    if (retraced[row] === 1 || retraced[row + 1] === 1) steps[row] = 1;
+  }
+  return steps;
+}
+
 /**
  * {@link foldReach}'s answer, tightened IN PLACE so that no column of the
  * ground stands within {@link ROAD_CLEARANCE_METRES} of any other stretch of
@@ -3355,6 +3705,8 @@ export function clearReach(
   reach: Float64Array,
   /** #1996: a row whose role is not `KEPT` is another pass, whose road is not drawn: nothing stops short of it. */
   retraced: Uint8Array,
+  /** #4594: stretches, by their first row, that are no road: nothing stops short of them either. @see stepsOffTheRoad */
+  roadless?: Uint8Array,
 ): Float64Array {
   // ⚠️ **A grid of the segments, so a point is only ever measured against the
   // few whose boxes — grown by the clearance — reach its cell.** Nearly every
@@ -3384,6 +3736,7 @@ export function clearReach(
   const key = (column: number, row: number): number => column * 100_003 + row;
   for (let segment = 0; segment + 1 < centre.length; segment += 1) {
     if (retraced[segment] !== KEPT || retraced[segment + 1] !== KEPT) continue;
+    if (roadless?.[segment] === 1) continue;
     const from = centre[segment] as CorridorPoint;
     const to = centre[segment + 1] as CorridorPoint;
     const lowX = cellOf(Math.min(from.x, to.x) - ROAD_CLEARANCE_METRES);

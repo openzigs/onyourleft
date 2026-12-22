@@ -13,6 +13,7 @@ import {
 import { NO_CARD_DEVICE } from '../instance/testing';
 import { routeDigest } from '../rooms/share';
 import { createRoomsPort } from './rooms-port';
+import { testTrimKey } from '../detail/trim-key-testing';
 
 function port(
   instance: ScriptedInstance,
@@ -23,6 +24,8 @@ function port(
     ...NO_CARD_DEVICE,
     storage,
     zones: () => Promise.resolve(zones),
+    trimKey: testTrimKey,
+    builtInCourse: () => Promise.resolve(undefined),
     send: instance.send,
   });
 }
@@ -117,12 +120,30 @@ describe('making a room — #784', () => {
     expect(instance.seen).toHaveLength(1);
   });
 
+  it('takes the operator’s rooms a day as its own refusal, not a 4xx in general — #4318', async () => {
+    const instance = new ScriptedInstance();
+    instance.created = {
+      status: 409,
+      body: { error: { code: 'room_limit_reached', message: 'No room was made.' } },
+    };
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(answer).toEqual({ kind: 'refused', reason: 'room-limit' });
+    expect(instance.seen).toHaveLength(1);
+  });
+
   it('sends nothing for a device signed in nowhere', async () => {
     const instance = new ScriptedInstance();
     const empty = createRoomsPort({
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(
@@ -279,6 +300,8 @@ describe('blocking a rider from a race’s result — #1516', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(await empty.blockRider('room-xyz', 1)).toEqual({
@@ -302,6 +325,8 @@ describe('the notice page the references link to — #1381', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
+      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: new ScriptedInstance().send,
     });
     expect(empty.noticePage()).toBeUndefined();
@@ -495,6 +520,146 @@ describe('a private lap race — #1912', () => {
         kind: 'refused',
         reason: 'instance-refused',
       });
+    }
+  });
+});
+
+describe('a room’s draft strength over the rooms routes — #4591', () => {
+  const ROW = {
+    place: 1,
+    displayName: 'Ann',
+    you: false,
+    finishMs: 60_000,
+    wattsPerKilogram: 4.2,
+    flags: [],
+  } as const;
+
+  it('names a race’s strength in the create only when it is not full, and keeps it with the room entered', async () => {
+    for (const [asked, sent] of [
+      [50, 50],
+      [0, 0],
+      [100, undefined],
+      [undefined, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      const answer = await port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        ...(asked === undefined ? {} : { draftStrengthPercent: asked }),
+      });
+      const body = instance.seen[0]?.body as Record<string, unknown>;
+      // An instance before #4591 refuses a body naming the field, so full strength names none.
+      expect('draftStrengthPercent' in body, String(asked)).toBe(sent !== undefined);
+      expect(body.draftStrengthPercent, String(asked)).toBe(sent);
+      expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+        sent ?? 100,
+      );
+    }
+  });
+
+  // The review of #4601: the form offers the slider whatever the instance is.
+  it('says an instance from before draft strengths is too old for a race below 100 %, not that it refused', async () => {
+    const instance = new ScriptedInstance();
+    const race = (draftStrengthPercent: number) =>
+      port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        draftStrengthPercent,
+      });
+    const refusing = (fields: unknown, status = 400) => ({
+      status,
+      body: { error: { code: 'validation_failed', message: 'Invalid.', fields } },
+    });
+    // As an instance that reads no such field answers: it names the field.
+    const unread = { field: 'draftStrengthPercent', problem: 'is not part of a room' };
+    for (const fields of [[unread], [{ field: 'grades', problem: 'x' }, unread]]) {
+      instance.created = refusing(fields);
+      expect(await race(50)).toStrictEqual({
+        kind: 'refused',
+        reason: 'instance-without-draft-strength',
+      });
+    }
+    // Any other field it names is an ordinary refusal, as is another status.
+    instance.created = refusing([{ field: 'grades', problem: 'x' }]);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    instance.created = refusing([unread], 409);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    // And a body that named no strength was not refused for one.
+    instance.created = refusing([unread]);
+    expect(await race(100)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+  });
+
+  it('never names a strength for a group ride, where each rider has their own', async () => {
+    const instance = new ScriptedInstance();
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      draftStrengthPercent: 50,
+      route: ROUTE,
+    });
+    expect(answer.kind).toBe('created');
+    expect(instance.seen[0]?.body).not.toHaveProperty('draftStrengthPercent');
+    expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+      undefined,
+    );
+  });
+
+  it('reads a joined room’s strength, and takes one that is not a whole percent from 0 to 100 as not said', async () => {
+    const { gpx, sha256 } = await roomRoute();
+    for (const [said, read] of [
+      [35, 35],
+      [0, 0],
+      [100, 100],
+      [undefined, undefined],
+      [101, undefined],
+      [-1, undefined],
+      [12.5, undefined],
+      ['50', undefined],
+      [null, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      instance.offer('room-xyz', 'race', gpx, sha256);
+      instance.joined = {
+        status: 200,
+        body: {
+          ...(instance.joined.body as object),
+          ...(said === undefined ? {} : { draftStrengthPercent: said }),
+        },
+      };
+      const answer = await port(instance).join('ABCDE-FGHJK-MNPQR');
+      expect(answer.kind, String(said)).toBe('joined');
+      expect(answer.kind === 'joined' ? answer.room.draftStrengthPercent : 'not joined').toBe(read);
+    }
+  });
+
+  it('reads how a race drafted off its result, and says nothing where the instance says nothing', async () => {
+    const instance = new ScriptedInstance();
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: true, draftStrengthPercent: 50 },
+    };
+    expect(await port(instance).results('room-xyz')).toEqual({
+      kind: 'result',
+      rows: [ROW],
+      draft: { drafting: true, strengthPercent: 50 },
+    });
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: false, draftStrengthPercent: 100 },
+    };
+    expect(await port(instance).results('room-xyz')).toMatchObject({
+      draft: { drafting: false, strengthPercent: 100 },
+    });
+    // A build before #4591, and a strength that does not read: the rows, and no draft.
+    for (const extra of [{}, { drafting: true }, { drafting: true, draftStrengthPercent: 250 }]) {
+      instance.results = { status: 200, body: { rows: [ROW], ...extra } };
+      const answer = await port(instance).results('room-xyz');
+      expect(answer).toEqual({ kind: 'result', rows: [ROW] });
     }
   });
 });

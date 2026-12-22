@@ -157,6 +157,14 @@ export function agentSectionFigures(input: RideAnalysisInput, index?: number): s
   return JSON.stringify(sections);
 }
 
+/**
+ * How the first message's line of side-camera figures begins: the one line
+ * that carries the pose summary's numbers. Named so the instance's record of
+ * what a hosted analysis sent can leave those numbers out and say that they
+ * were sent (#1741, ADR 0046 Q2).
+ */
+export const SIDE_CAMERA_FIGURES_LEAD = 'The side-camera figures: ';
+
 /** The first user message: the ride, its sections, and the side-camera figures when sent. */
 function firstMessage(input: RideAnalysisInput): string {
   const pose = input.pose;
@@ -167,7 +175,7 @@ function firstMessage(input: RideAnalysisInput): string {
       ? []
       : [
           POSE,
-          `The side-camera figures: ${JSON.stringify({
+          `${SIDE_CAMERA_FIGURES_LEAD}${JSON.stringify({
             differences: {
               torso: pose.differences.torso,
               knee: pose.differences.knee,

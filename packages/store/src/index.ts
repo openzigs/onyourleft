@@ -33,8 +33,10 @@ export type {
   ActivitySummary,
   RideFacts,
   DraftSpan,
+  DraftStrengthFact,
   GroupRideCorrection,
   GroupRideFact,
+  ThresholdTestFact,
   GroupRideLogEntry,
   GroupRidePress,
   PacerModelFact,
@@ -81,6 +83,8 @@ export type {
   WorkoutRecord,
   WorldCorridorRecord,
   RiddenBlockRecord,
+  ThresholdPowerSetBy,
+  ThresholdPowerSource,
   WorldCorridorTileState,
 } from './records';
 export {
@@ -94,12 +98,14 @@ export {
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
+  parseThresholdPowerSetBy,
   RIDE_WRITE_UP_SOURCES,
   RIDER_TEXT_KINDS,
   RIDERLESS_SYNC_BASE_KINDS,
   SYNC_BASE_KINDS,
   SIDE_SESSION_KINDS,
   SIDE_SESSION_SOURCES,
+  THRESHOLD_POWER_SOURCES,
   WORLD_CORRIDOR_FEATURES_LIMIT_BYTES,
   RIDDEN_BLOCK_FEATURES_LIMIT_BYTES,
   RIDDEN_BLOCKS_LIMIT,
@@ -131,8 +137,12 @@ export {
   lapId,
   LEVEL_ROUTE_PREFIX,
   levelRouteId,
+  isPresetRouteId,
+  PRESET_ROUTE_PREFIX,
+  presetRouteId,
   privacyZoneId,
   recordingSessionId,
+  ridableRouteId,
   routeId,
   segmentEffortId,
   segmentId,
@@ -310,19 +320,22 @@ export {
 // persistence and the WebCrypto primitive — see `web-crypto.ts` for the seam,
 // and `docs/architecture.md` for the record format a stranger's verifier reads.
 
-export type { DeviceKeyRecord, StoredActivityRecord } from './identity';
-export type { PersistedActivityRecord, PersistedDeviceKey } from './identity';
+export type { DeviceKeyRecord, StoredActivityRecord, TrimKeyRecord } from './identity';
+export type { PersistedActivityRecord, PersistedDeviceKey, PersistedTrimKey } from './identity';
 export {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
+  fromPersistedTrimKey,
   toPersistedActivityRecord,
   toPersistedDeviceKey,
+  toPersistedTrimKey,
 } from './identity';
 
-export type { DeviceKeyStorage, WebCryptoKeystoreOptions } from './web-crypto';
+export type { DeviceKeyStorage, TrimKeyStorage, WebCryptoKeystoreOptions } from './web-crypto';
 export {
   createWebCryptoKeystore,
   ensureDeviceSigningKey,
+  ensureTrimKey,
   generateDeviceKey,
   signingKeyFor,
   webCryptoHpkePrimitives,

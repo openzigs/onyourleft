@@ -24,11 +24,16 @@ import {
   stripCellFaults,
   stripPlaceFaults,
 } from './ride-hud-faults';
+import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, resolvedInsets } from './insets';
+import type { StageMeasurement } from './ride-harness';
 import {
   OVERLAY_VIEWPORTS,
+  SUBPIXEL_TOLERANCE,
   TABLET_VIEWPORTS,
   bothWays,
+  describeItem,
   measure,
+  named,
   openRide,
   sharedRide,
   type Viewport,
@@ -577,12 +582,10 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       expect(said.lineLeft).toBeGreaterThanOrEqual(-0.5);
       expect(said.lineRight).toBeLessThanOrEqual(viewport.width + 0.5);
       expect(said.lineCut).toBeLessThanOrEqual(0);
-      // The words widen nothing: the page is as wide with them as without, and at the default
-      // size that is the screen. ⚠️ At twice the size on the phone upright the group's own setup
-      // (its stepper and its labels, #3303's) is 448 px wide once the switch is on, with or
-      // without these words; the line itself is inside the screen there, which is held above.
+      // The words widen nothing: the page is as wide with them as without, and that is the
+      // screen, at either size (#3628 made the group's setup fit a phone at twice the size).
       expect(said.pageWidth).toBe(landed.pageWidth);
-      if (scale === 1) expect(said.pageWidth).toBeLessThanOrEqual(viewport.width);
+      expect(said.pageWidth).toBeLessThanOrEqual(viewport.width);
       // Ride is where it was, and as wide: not pushed down, aside or off the screen.
       expect(said.rideTop).toBeCloseTo(before.rideTop, 0);
       expect(said.rideBottom).toBeCloseTo(before.rideBottom, 0);
@@ -592,6 +595,138 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       expect(landed.lineBottom - landed.lineTop).toBeGreaterThanOrEqual(said.oneLine - 0.5);
       if (lines === 1) expect(said.headingTop).toBeCloseTo(landed.headingTop, 0);
       else expect(said.headingTop - landed.headingTop).toBeLessThanOrEqual(said.oneLine + 0.5);
+    });
+  }
+}
+
+/**
+ * #3628 — THE GROUP RIDE'S SETUP REFLOWS ON A PHONE, both ways up, at the
+ * default text size and at twice it (`html { font-size: 200% }`, as #3614
+ * doubles it above). With the group switched on, its whole setup laid out:
+ *
+ * - **nothing scrolls sideways**: the page's `scrollWidth` is its
+ *   `clientWidth`. When #3628 was filed it was 448 px in 390 at twice the
+ *   size, the speed's stepper the cause;
+ * - **every control is on the screen, whole**: the switch, the speed's box and
+ *   its two steps, the four selects and every button inside the screen's
+ *   width, read in the page's own coordinates (its box plus the page's
+ *   sideways scroll), so a control that is reached only by scrolling the
+ *   page sideways is outside it;
+ * - **and reachable**: scrolled to, the topmost thing at its centre is the
+ *   control itself, or the label that holds it, so nothing covers it;
+ * - **a 48 px target each way**: a switch's row, a step, the speed's box, a
+ *   select, a button;
+ * - **the speed's number shows whole**: its text, in the box's own font, no
+ *   wider than the box's content. ⚠️ This is what was still wrong once #3642
+ *   had made a stepper's box give up width (`theme.css` §`.oyl-stepper >
+ *   input`): the page stopped scrolling, but at twice the size the box was 70
+ *   px between two 88 px steps and cut its own number by 8.5 px.
+ *
+ * Each control's box is printed, so a near miss is visible rather than green.
+ */
+const GROUP_SETUP_PHONES = PLANNING_LINE_VIEWPORTS.filter((each) => each.width < 1280);
+
+for (const viewport of GROUP_SETUP_PHONES) {
+  for (const scale of [1, 2] as const) {
+    test(`#3628 the group’s setup scrolls nothing sideways and every control in it is on the screen and reachable — ${scale === 1 ? 'default' : 'twice the'} text — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, CHOOSER_SHORT_PLAN);
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(page.getByLabel(/^Group average speed/)).toBeVisible();
+      // The walkthrough's two buttons come once the plan under them is solved: wait for them,
+      // so the buttons the group's setup holds are measured (#3628's review).
+      await expect(page.getByRole('button', { name: /^Show me how it works/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Skip' })).toBeVisible();
+      const controls = page.locator(
+        '.oyl-game__group-ride :is(input, select, button):not([type="hidden"])',
+      );
+      const count = await controls.count();
+      const seen: string[] = [];
+      const faults: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const control = controls.nth(index);
+        await control.scrollIntoViewIfNeeded();
+        const read = await control.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          const name =
+            element.getAttribute('aria-label') ??
+            (element as HTMLInputElement).labels?.[0]?.textContent ??
+            element.textContent ??
+            element.tagName;
+          // A switch's target is its whole row: the label that holds it.
+          const row = element.closest('label');
+          const target =
+            element instanceof HTMLInputElement && element.type === 'checkbox' && row !== null
+              ? row.getBoundingClientRect()
+              : box;
+          // A box's number shows whole: its text no wider than the box's content box.
+          let valueCut: number | undefined;
+          if (element instanceof HTMLInputElement && element.type === 'number') {
+            const style = getComputedStyle(element);
+            const context = document.createElement('canvas').getContext('2d');
+            if (context !== null) {
+              context.font = style.font;
+              const content =
+                element.clientWidth -
+                Number.parseFloat(style.paddingLeft) -
+                Number.parseFloat(style.paddingRight);
+              valueCut = context.measureText(element.value).width - content;
+            }
+          }
+          return {
+            name: name.trim(),
+            valueCut,
+            targetWidth: target.width,
+            targetHeight: target.height,
+            left: box.left + window.scrollX,
+            right: box.right + window.scrollX,
+            width: box.width,
+            height: box.height,
+            hit:
+              hit !== null &&
+              (hit === element ||
+                element.contains(hit) ||
+                (hit instanceof HTMLLabelElement && hit.contains(element))),
+            viewport: document.documentElement.clientWidth,
+          };
+        });
+        const cut =
+          read.valueCut === undefined ? '' : `, its number cut ${read.valueCut.toFixed(1)}`;
+        seen.push(
+          `${read.name} ${read.width.toFixed(1)}×${read.height.toFixed(1)} at x ${read.left.toFixed(1)}–${read.right.toFixed(1)}, its target ${read.targetWidth.toFixed(1)}×${read.targetHeight.toFixed(1)}${cut}`,
+        );
+        if (read.width <= 0 || read.height <= 0) faults.push(`${read.name}: not laid out`);
+        if (read.left < -0.5 || read.right > read.viewport + 0.5) {
+          faults.push(
+            `${read.name}: x ${read.left.toFixed(1)}–${read.right.toFixed(1)} outside 0–${String(read.viewport)}`,
+          );
+        }
+        if (!read.hit) faults.push(`${read.name}: something covers its centre`);
+        if (read.targetWidth < 47.5 || read.targetHeight < 47.5) {
+          faults.push(
+            `${read.name}: a ${read.targetWidth.toFixed(1)}×${read.targetHeight.toFixed(1)} target`,
+          );
+        }
+        if (read.valueCut !== undefined && read.valueCut > 0) {
+          faults.push(`${read.name}: its number cut by ${read.valueCut.toFixed(1)} px`);
+        }
+      }
+      const widths = await page.evaluate(() => ({
+        width: document.documentElement.scrollWidth,
+        viewport: document.documentElement.clientWidth,
+      }));
+      console.log(
+        `#3628 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: the page ${String(widths.width)} px wide in ${String(widths.viewport)}; ${seen.join('; ')}`,
+      );
+      // The switch, the speed's box and its two steps, the four selects, the walkthrough's two
+      // buttons and the fade's switch: eleven (the suggested speed's button needs a solo pace
+      // the harness's port does not hold, so it is not here).
+      expect(count).toBeGreaterThanOrEqual(11);
+      expect(faults).toEqual([]);
+      expect(widths.width, 'the page scrolls sideways').toBeLessThanOrEqual(widths.viewport);
     });
   }
 }
@@ -672,6 +807,137 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       await expect(pull).toHaveValue('60');
     } finally {
       await context.close();
+    }
+  });
+}
+
+/**
+ * #3594 — ANDROID'S SYSTEM BARS SHOWN MID-RIDE. On the owner's tablet during
+ * a group ride, the bottom of the HUD — the totals strip, the route panel's
+ * map and recent graph, the actions panel's sound row — ran off the screen
+ * while Android's status and navigation bars were shown, and fitted again
+ * once they were hidden. The bars take their room from the HUD in one of two
+ * ways, and this case rides through both, on ONE page, after the ride has
+ * started full screen:
+ *
+ * 1. **drawn over the WebView**, reported as the safe-area insets the owner's
+ *    tablet reads (`insets.ts` §`PIXEL_TABLET_LANDSCAPE_INSETS`): every panel
+ *    whole between the two;
+ * 2. **taken off the WebView**, the viewport shrunk by the same 68 px to
+ *    1280×732: every panel whole inside it;
+ * 3. and hidden again: the full screen's layout back.
+ *
+ * With the set-up the owner rode — the totals strip and the sounds — in the
+ * full arrangement and in focus, both ways (#1120). Every control stays
+ * drawn throughout: *Pull off left*, *Sit in*, the pull length, *Slower* and
+ * *Faster*, the sounds and the strip. Where the room is short of the owner's
+ * full screen *Sit in* stands beside *Pull off left* (`theme.css` §"#3594");
+ * full screen it is under it, as the owner saw it in #3371. Without that
+ * rule, step 2 ran the actions panel and the route panel 28 px below the
+ * stage in the full arrangement, measured in the pinned Chromium.
+ */
+const OWNER_TABLET = OVERLAY_VIEWPORTS.find((each) => each.width === 1280 && each.height === 800);
+
+/** What a group ride with the strip and the sounds draws, and must keep drawing as the room shrinks. */
+const BARS_SHOWN_DRAWN = [
+  ...ALWAYS_DRAWN,
+  ...GROUP_READINGS_DRAWN,
+  ...GROUP_CONTROLS_DRAWN,
+  ...PULL_LENGTH_DRAWN,
+  ...GROUP_TARGET_DRAWN,
+  'sound: Mute sounds',
+  ...STRIP_LABELS.map((label) => `totals: ${label}`),
+];
+
+/** Whether *Sit in* is on *Pull off left*'s row, to its right, or under it. */
+function sitInPlace(seen: StageMeasurement): 'beside' | 'under' | 'elsewhere' {
+  const pullOff = named(seen.items, 'control: Pull off left').box;
+  const sitIn = named(seen.items, 'control: Sit in').box;
+  if (Math.abs(sitIn.top - pullOff.top) <= SUBPIXEL_TOLERANCE && sitIn.left >= pullOff.right) {
+    return 'beside';
+  }
+  return sitIn.top >= pullOff.bottom ? 'under' : 'elsewhere';
+}
+
+/** The ride's faults at this viewport, and every control it must draw, drawn whole. */
+function barsShownFaults(seen: StageMeasurement, viewport: Viewport): string[] {
+  const { clipped } = sizeFaults(seen, viewport);
+  const names = seen.items.map((each) => each.name);
+  return [
+    ...groupFaults(seen, viewport),
+    ...BARS_SHOWN_DRAWN.filter((name) => !names.includes(name) || clipped.includes(name)).map(
+      (name) => `not drawn whole: ${name}`,
+    ),
+  ];
+}
+
+for (const [arrangement, query] of [
+  ['the full arrangement', '?group=ride&totals=strip&sounds=on'],
+  ['focus', '?group=ride&arrangement=focus&totals=strip&sounds=on'],
+] as const) {
+  test(`#3594 a group ride keeps every panel on the screen as Android's bars are shown mid-ride — ${arrangement}`, async ({
+    page,
+  }, testInfo) => {
+    if (OWNER_TABLET === undefined) throw new Error('no 1280×800 viewport');
+    const shrunk: Viewport = {
+      ...OWNER_TABLET,
+      name: 'the owner’s tablet with the bars taken off the WebView — 1280×732',
+      height:
+        OWNER_TABLET.height -
+        PIXEL_TABLET_LANDSCAPE_INSETS.top -
+        PIXEL_TABLET_LANDSCAPE_INSETS.bottom,
+    };
+    await openRide(page, OWNER_TABLET, query);
+
+    // Full screen, as the ride started: whole, and the pair stacked as the owner saw it.
+    for (const [how, seen] of await bothWays(page)) {
+      expect(barsShownFaults(seen, OWNER_TABLET), `full screen, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `full screen, ${how}`).toBe('under');
+    }
+
+    // 1. The bars drawn over the WebView: the insets arrive mid-ride.
+    await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+    expect(await resolvedInsets(page)).toEqual(PIXEL_TABLET_LANDSCAPE_INSETS);
+    const clear = {
+      top: PIXEL_TABLET_LANDSCAPE_INSETS.top,
+      bottom: OWNER_TABLET.height - PIXEL_TABLET_LANDSCAPE_INSETS.bottom,
+    };
+    for (const [how, seen] of await bothWays(page)) {
+      const faults = barsShownFaults(seen, OWNER_TABLET);
+      console.log(`#3594 ${arrangement}, insets, ${how}: faults ${faults.join('; ')}`);
+      expect(faults, `insets, ${how}`).toEqual([]);
+      const underABar = seen.panels.filter(
+        (panel) =>
+          panel.box.width * panel.box.height > 1 &&
+          (panel.box.top < clear.top - SUBPIXEL_TOLERANCE ||
+            panel.box.bottom > clear.bottom + SUBPIXEL_TOLERANCE),
+      );
+      expect(underABar.map(describeItem), `insets, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `insets, ${how}`).toBe('beside');
+      expect(seen.totals, `insets, ${how}`).toEqual(STRIP_LABELS);
+    }
+
+    // 2. The bars taken off the WebView: the insets gone, the viewport shrunk by them.
+    await applyInsets(page, NO_INSETS);
+    expect(await resolvedInsets(page)).toEqual(NO_INSETS);
+    await page.setViewportSize({ width: shrunk.width, height: shrunk.height });
+    for (const [how, seen] of await bothWays(page)) {
+      const faults = barsShownFaults(seen, shrunk);
+      console.log(`#3594 ${arrangement}, ${shrunk.name}, ${how}: faults ${faults.join('; ')}`);
+      expect(faults, `${shrunk.name}, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `${shrunk.name}, ${how}`).toBe('beside');
+      expect(seen.totals, `${shrunk.name}, ${how}`).toEqual(STRIP_LABELS);
+    }
+    // Written to the test's output too, so a local run leaves the file for the owner.
+    const path = testInfo.outputPath(`3594-1280x732-${arrangement.replaceAll(' ', '-')}.png`);
+    await page.screenshot({ path });
+    await testInfo.attach(`3594-1280x732-${arrangement}`, { path, contentType: 'image/png' });
+
+    // 3. The bars hidden again: the full screen's layout back.
+    await page.setViewportSize({ width: OWNER_TABLET.width, height: OWNER_TABLET.height });
+    for (const [how, seen] of await bothWays(page)) {
+      expect(barsShownFaults(seen, OWNER_TABLET), `full screen again, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `full screen again, ${how}`).toBe('under');
     }
   });
 }

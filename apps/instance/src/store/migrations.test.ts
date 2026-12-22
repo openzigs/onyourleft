@@ -114,6 +114,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).
   analysis_job: `INSERT INTO analysis_job (id, athlete_id, status, source, template_version, input_json, candidate, failure, created_at, ended_at) VALUES ('job-a', 'a', 'succeeded', 'instance-local', '1', '{}', 'A ride.', NULL, 23, 24)`,
   analysis_event: `INSERT INTO analysis_event VALUES ('job-a', 'a', 1, 'result', '{}', 24)`,
+  // Migration 0064 (#1741): one request the job sent.
+  analysis_sent: `INSERT INTO analysis_sent VALUES ('job-a', 'a', 1, '{}', 23)`,
   // The columns named, so migration 0023's `reasoning_tokens` is NULL (#1268).
   athlete_hosted_key: `INSERT INTO athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) VALUES ('a', 'https://models.example/v1', 'm', x'000102030405060708090a0b', x'ffee', 25)`,
   // The columns named, so migration 0061's `shared` takes its default (#3991).
@@ -162,11 +164,17 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
   hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
-  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
+  // The columns named, so migration 0065's `free_write_up_raised` is NULL (#3987).
+  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
   hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month (athlete_id, month, write_ups, re_plans) VALUES ('a', '2026-12', 2, 0)`,
   hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
+  // #3987: the HMAC key free write-ups' addresses are hashed with, and one address's count.
+  hosted_ai_free_write_up_key: `INSERT INTO hosted_ai_free_write_up_key VALUES (1, x'${'ab'.repeat(32)}')`,
+  hosted_ai_free_write_up_address: `INSERT INTO hosted_ai_free_write_up_address VALUES ('${'e'.repeat(64)}', 3)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
+  // #3982: a sign-up consent a later wording superseded.
+  earlier_health_data_consent: `INSERT INTO earlier_health_data_consent VALUES (1, 'a', '2026-12-08', 50, 54)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
   // The columns named, so migration 0057's `address` is NULL (#3918).
   billing_session: `INSERT INTO billing_session (token_sha256, athlete_id, expires_at) VALUES ('${'c'.repeat(64)}', 'a', 52)`,
@@ -451,6 +459,36 @@ describe('the migrations (#769)', () => {
       ]) {
         expect(set(laps, items, seed), JSON.stringify([laps, items, seed])).toThrow(/CHECK/);
       }
+    } finally {
+      database.close();
+    }
+  });
+
+  it('holds 0069’s draft strength to a whole percent’s range, full for a room that says none, as a CHECK (#4591)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      const read = () =>
+        database
+          .prepare(`SELECT draft_strength_percent FROM room_course WHERE room_id = 'room'`)
+          .all();
+      // The fixture's room names none, as every room made before 0069.
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
+      const set = (percent: unknown) => () =>
+        database
+          .prepare(`UPDATE room_course SET draft_strength_percent = ? WHERE room_id = 'room'`)
+          .run(percent as number);
+      for (const percent of [0, 35, 100]) {
+        expect(set(percent), String(percent)).not.toThrow();
+        expect(read()).toEqual([{ draft_strength_percent: percent }]);
+      }
+      for (const percent of [-1, 101, 1000]) {
+        expect(set(percent), String(percent)).toThrow(/CHECK constraint failed/);
+      }
+      expect(set(null)).toThrow(/NOT NULL constraint failed/);
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
     } finally {
       database.close();
     }
@@ -1054,14 +1092,14 @@ describe('the migrations (#769)', () => {
     try {
       // An open call of the AI bots, $0.003 reserved, beside the fixture's open write-up's $0.004.
       database.exec(
-        `INSERT INTO hosted_ai_reservation VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
+        `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
       );
       database.exec(
         `UPDATE hosted_ai_month SET reserved = reserved + 3000 WHERE month = '2026-12'`,
       );
       expect(() =>
         database.exec(
-          `INSERT INTO hosted_ai_reservation VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
+          `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
         ),
       ).toThrow(/CHECK/);
     } finally {
@@ -1089,6 +1127,51 @@ describe('the migrations (#769)', () => {
       ).toThrow(/CHECK/);
     } finally {
       undone.close();
+    }
+  });
+
+  it('ends every open room that names a built-in course when 0068 is undone, so a rolled-back instance reads no route by a digest that was its creator’s word (#4590)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    await withKysely(path, async (db) => {
+      while ((await appliedMigrations(db)).at(-1) !== '0068-room-built-in-course') {
+        await migrateDownOne(db);
+      }
+    });
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      for (const [id, code, closedAt, course] of [
+        ['named', 'd', 'NULL', `'circuit:fixture'`],
+        ['named-over', 'e', '40', `'preset:fixture'`],
+        ['route', 'f', 'NULL', 'NULL'],
+      ] as const) {
+        database.exec(
+          `INSERT INTO room (id, kind, visibility, route_sha256, physics_version) VALUES ('${id}', 'race', 'private', '${'b'.repeat(64)}', 1)`,
+        );
+        database.exec(
+          `INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at, built_in_course) VALUES ('${id}', '${code.repeat(64)}', 0, 30, ${closedAt}, ${course})`,
+        );
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const read = openDatabase(path);
+    try {
+      expect(
+        read
+          .prepare(
+            `SELECT room_id, closed_at FROM private_room WHERE room_id != 'room' ORDER BY room_id`,
+          )
+          .all(),
+      ).toEqual([
+        { room_id: 'named', closed_at: 30 },
+        { room_id: 'named-over', closed_at: 40 },
+        { room_id: 'route', closed_at: null },
+      ]);
+    } finally {
+      read.close();
     }
   });
 

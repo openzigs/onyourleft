@@ -96,6 +96,9 @@ describe.each([
   ['paused', workout({ status: 'paused' })],
   ['with control lost', workout({ hasControl: false })],
   ['in the last block', workout({ elapsedSeconds: 900, nowRiding: '10 min at 80%' })],
+  // #3664: the countdown's line is ordinary text, not a live region.
+  ['counting down to the next block', workout({ elapsedSeconds: 593 })],
+  ['counting down to the end', workout({ elapsedSeconds: 1193, nowRiding: '10 min at 80%' })],
 ] as const)('the Now card on the Ride screen, %s — #3658', (_, snapshot) => {
   it('is there, and the page audits clean', async () => {
     await page(snapshot);
@@ -116,6 +119,16 @@ describe.each([
     for (const hidden of card.querySelectorAll('[aria-hidden="true"]')) {
       expect(hidden.querySelector('a, button, input, select, textarea, [tabindex]')).toBeNull();
     }
+  });
+});
+
+describe('what a screen reader hears of the countdown — #3664', () => {
+  it('the line as it is seen, once, and nothing else said', async () => {
+    const card = await page(workout({ elapsedSeconds: 593 }));
+    const line = card.querySelector('[data-oyl-countdown]');
+    if (line === null) throw new Error('no countdown line at 7 s left');
+    expect(heard(line)).toBe('Next in 0:07: 10 min at 80% · 200 W');
+    expect(line.closest('[aria-live]')).toBeNull();
   });
 });
 

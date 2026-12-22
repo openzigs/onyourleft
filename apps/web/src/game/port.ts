@@ -36,6 +36,7 @@
  */
 
 import type { Billboard } from './billboards';
+import type { DressingPiece } from './course-dressing';
 import type { PlacedStand } from './gantry';
 import type { KitColour, RiderBody } from '@onyourleft/store';
 
@@ -56,6 +57,7 @@ import type { ScatterItem } from './scatter';
 import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
+import type { SignalPost } from './traffic-lights';
 import type { VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
 import type { GuardRailPart } from './roadside-safety';
@@ -149,10 +151,8 @@ export interface RidingInputs {
 /** A crash being drawn on a rider — #2493. @see RiderMarker.crash */
 export interface RiderCrashLook {
   /**
-   * Where in the crash clip the body is, in the clip's own seconds
-   * (`delivery/crash-look.ts` §`crashClipSeconds`): the time since the crash
-   * until the rider starts back up, and the clip's rise played across the
-   * drawn one from there.
+   * Where in the crash clip the body is: the seconds since the crash, which
+   * the clip is made on and played on as drawn (#3022; `delivery/crash-look.ts`).
    */
   readonly seconds: number;
   /** Which way they fall: the rider's right (`1`) or left (`-1`). */
@@ -501,6 +501,15 @@ export interface SceneFrame {
    */
   readonly billboards: readonly Billboard[];
   /**
+   * The course dressing in view — #2389 (`course-dressing.ts`): arches over
+   * the road, and banners and flags on its verges, at the boundaries between
+   * settlement sites. None on a rung that draws no structures. Drawn in both
+   * worlds inside the decoration belt's ONE call (`three-renderer.ts`
+   * §`DecorationBelt`), on a rung that draws the holiday's decorations.
+   * Absent, or empty, where none is in view.
+   */
+  readonly dressing?: readonly DressingPiece[] | undefined;
+  /**
    * The road signs in reach — #3279 (`road-signs.ts`): a climb's, a
    * descent's, a bend's chevrons and a summit's board, placed from the route
    * and kept off the road, the side roads, the driveways and the pavements.
@@ -508,6 +517,16 @@ export interface SceneFrame {
    * Absent, or empty, where none is in reach.
    */
   readonly signs?: readonly RoadSign[] | undefined;
+  /**
+   * The traffic lights in reach — #4365 (`traffic-lights.ts`): one at the
+   * roadside before each mapped signal the route passes, on the rider's right,
+   * kept off the road, the side roads and the driveways. **Scenery only**: a
+   * place and a heading, never something a rider stops for, and their lamps
+   * never change. Drawn by the realistic world alone, on a rung that draws
+   * the optional scenery (`three-renderer.ts` §`SignalPostBelt`). Absent,
+   * or empty, where none is in reach.
+   */
+  readonly signalPosts?: readonly SignalPost[] | undefined;
   /**
    * The village streets in view — #1535 (`streets.ts`): each village's kerbed
    * pavements, the same objects every frame while the same villages are in
@@ -673,8 +692,10 @@ export interface SceneFrame {
    */
   readonly markerPosts?: readonly ScatterItem[] | undefined;
   /**
-   * The cows and sheep grazing on the mapped meadows and grassland in reach,
-   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * The cows and sheep grazing on the mapped meadows, grassland and farmland
+   * in reach, and since #4366 on the open rural ground its land mask reads
+   * where no land use is mapped, and the round bales on its mapped farmland —
+   * #3286 (`field-life.ts`),
    * each a place, a heading, a pose and a level of detail, drawn in ONE call
    * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
    * the late summer and autumn the view was told of ({@link GameView.setSeason}).
@@ -948,6 +969,11 @@ export interface GameRenderer {
    * reasoning: an optional member nobody supplies is green in every gate here,
    * and a renderer that could not load the world would then offer a rider a
    * choice that silently did nothing.
+   *
+   * @param signal #4375: aborted when this ride stops waiting — the rider left
+   *   the loading screen. Once no ride waits, the load's requests still in
+   *   flight are aborted and nothing of it is kept. A caller with no signal
+   *   waits for the load to end.
    */
-  loadRealisticWorld(): Promise<RealisticWorldOutcome>;
+  loadRealisticWorld(signal?: AbortSignal): Promise<RealisticWorldOutcome>;
 }

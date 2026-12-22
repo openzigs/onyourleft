@@ -67,6 +67,20 @@ export interface AthleteTable {
 }
 
 /**
+ * A consent to health data that a later one superseded (#3982), moved here
+ * from the athlete's columns in the transaction that recorded the later one:
+ * the evidence of what the rider agreed to until then. Added by migration 0066.
+ */
+export interface EarlierHealthDataConsentTable {
+  readonly id: Generated<number>;
+  readonly athlete_id: string;
+  /** The wording's version, or `null` for a consent given before migration 0059 kept one. */
+  readonly version: string | null;
+  readonly consented_at: number;
+  readonly superseded_at: number;
+}
+
+/**
  * An athlete's username (#3509, ADR 0105 D-2.2), case-folded and unique on
  * the instance. Its own table, so no read of an athlete carries it to another
  * rider. Added by migration 0055.
@@ -159,6 +173,12 @@ export interface ActivityRecordTable {
    * reaches a shared leaderboard.
    */
   readonly visibility: Generated<ActivityVisibility>;
+  /**
+   * The byte length of the original file (#4318, migration 0067), counted
+   * against the rider's storage limit; `null` on a row from before it, until
+   * an instance with a limit measures the file.
+   */
+  readonly file_bytes: Generated<number | null>;
 }
 
 /** ADR 0004 decision A's three values (#68). */
@@ -262,6 +282,8 @@ export interface RoomCourseTable {
   readonly race_finished_at: Generated<number | null>;
   /** `1` when the room drafts its riders, `0` when its maker turned drafting off (#787, 0024). */
   readonly drafting: Generated<number>;
+  /** The room's draft strength, 0 to 100 whole percent; 100 unless its maker said otherwise (#4591, 0069). */
+  readonly draft_strength_percent: Generated<number>;
   /** A lap race's laps, 1–100; `null` for any other room. Set with the next two or not at all (#1910, 0037). */
   readonly lap_laps: Generated<number | null>;
   /** A lap race's items: `1` on, `0` off; `null` for any other room (#1910, 0037). */
@@ -296,6 +318,11 @@ export interface PrivateRoomTable {
   readonly closed_at: number | null;
   /** Unix seconds: when its creator said a PUBLIC room starts (#788, migration 0033); `NULL` for one shared by its code. */
   readonly starts_at: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115, migration
+   * 0068): `NULL` for a room on its creator's own route. Never geometry.
+   */
+  readonly built_in_course: string | null;
 }
 
 /** Who may be ticketed into a private room (#784, migration 0013). */
@@ -996,6 +1023,12 @@ export interface HostedAiReservationTable {
   readonly reserved: number;
   /** Unix milliseconds. */
   readonly created_at: number;
+  /**
+   * On a free write-up's reservation, what its admission raised and by how
+   * much, as JSON (#3987, migration 0065): see `FreeWriteUpRaise` in
+   * `sql-store.ts`. `null` on every other reservation.
+   */
+  readonly free_write_up_raised: string | null;
 }
 
 /**
@@ -1017,6 +1050,22 @@ export interface HostedAiRiderMonthTable {
 /** How many of a new account's free write-ups a rider has used (#3513, migration 0060). */
 export interface HostedAiFreeWriteUpsTable {
   readonly athlete_id: string;
+  readonly used: number;
+}
+
+/** The one key every address is hashed with for the free write-ups (#3987, migration 0065). */
+export interface HostedAiFreeWriteUpKeyTable {
+  readonly id: number;
+  readonly key: Uint8Array;
+}
+
+/**
+ * How many free write-ups an address has used (#3987, migration 0065), by its
+ * HMAC under {@link HostedAiFreeWriteUpKeyTable}'s key. No athlete: it
+ * outlives the account, so erasing one does not give them back.
+ */
+export interface HostedAiFreeWriteUpAddressTable {
+  readonly address_hmac: string;
   readonly used: number;
 }
 
@@ -1155,6 +1204,22 @@ export interface AnalysisEventTable {
   readonly at: number;
 }
 
+/**
+ * One request a hosted analysis sent (#1741, migration 0064), numbered per
+ * job from 1: the request after masking, as the service was handed it, with
+ * the side camera's figures left out (ADR 0046 Q2). Kept and deleted with its
+ * job row: with the write-up when there is one, otherwise after 7 days.
+ */
+export interface AnalysisSentTable {
+  readonly job_id: string;
+  readonly athlete_id: string;
+  readonly seq: number;
+  /** `analysis/sent-log.ts` §`SentRequest`, as JSON. */
+  readonly body: string;
+  /** Unix milliseconds: when it was handed to the service. */
+  readonly at: number;
+}
+
 /** Every table, by name. */
 export interface InstanceDatabase {
   readonly athlete: AthleteTable;
@@ -1201,6 +1266,7 @@ export interface InstanceDatabase {
   readonly account_change_mark: AccountChangeMarkTable;
   readonly analysis_job: AnalysisJobTable;
   readonly analysis_event: AnalysisEventTable;
+  readonly analysis_sent: AnalysisSentTable;
   readonly athlete_hosted_key: AthleteHostedKeyTable;
   readonly athlete_hosted_consent: AthleteHostedConsentTable;
   readonly athlete_tactics_consent: AthleteTacticsConsentTable;
@@ -1215,8 +1281,11 @@ export interface InstanceDatabase {
   readonly hosted_ai_reservation: HostedAiReservationTable;
   readonly hosted_ai_rider_month: HostedAiRiderMonthTable;
   readonly hosted_ai_free_write_ups: HostedAiFreeWriteUpsTable;
+  readonly hosted_ai_free_write_up_key: HostedAiFreeWriteUpKeyTable;
+  readonly hosted_ai_free_write_up_address: HostedAiFreeWriteUpAddressTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly athlete_username: AthleteUsernameTable;
+  readonly earlier_health_data_consent: EarlierHealthDataConsentTable;
   readonly billing_token: BillingTokenTable;
   readonly billing_session: BillingSessionTable;
   readonly notice: NoticeTable;

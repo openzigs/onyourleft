@@ -60,7 +60,13 @@ import {
 import { NIGHTLY } from './nightly';
 import { LAYERS } from './realistic/config';
 import { realisticRoute, routeDigest } from '../src/demo/synthetic-road';
-import { HELD, REALISTIC_LOAD_BUDGET_MS, ride, SIXTEENTH_PAGE } from './realistic-ride';
+import {
+  frameReading,
+  HELD,
+  REALISTIC_LOAD_BUDGET_MS,
+  ride,
+  SIXTEENTH_PAGE,
+} from './realistic-ride';
 import { holdsEveryRung } from './realistic-rungs';
 
 /** How far the draw-call count and three's may differ on one frame (#616). */
@@ -157,6 +163,22 @@ test.describe('the realistic page’s instruments — #616', { tag: NIGHTLY }, (
       expect(census?.objects[layer], `the ${layer} layer holds nothing`).toBeGreaterThan(0);
     }
 
+    // #4417, on the same load: the field life's belt is built on every
+    // realistic frame, one with no field life too — this road has no mapped
+    // field — so its stats are there, all noughts (`three-renderer.ts`
+    // §`fieldLifeBeltFor`). Built only on a frame that carries field life,
+    // as it was before PR #4406's review, there would be none to read. Its
+    // one rebuild is the first frame's, to an empty mesh: the frames after
+    // it hand the belt the same nothing, and rebuild nothing.
+    expect(all.page.fieldLife).toEqual({
+      animals: 0,
+      near: 0,
+      bales: 0,
+      triangles: 0,
+      rebuilds: 1,
+      rigged: 0,
+    });
+
     // #3282, on the same load: the held frame at every realistic rung. A wood
     // has no village, so nothing rungs 1 and 2 shed — litter, park dressing,
     // decorations, people, parked cars — stands in it, and they draw what the
@@ -202,9 +224,31 @@ test.describe('the route’s own season, in the realistic world — #1623', { ta
 
   test('lays a winter’s snow on a nordic town’s ground and roofs, at no cost', async ({ page }) => {
     test.setTimeout(3 * REALISTIC_LOAD_BUDGET_MS);
+    // #4378: a mapped town on `SIXTEENTH_PAGE`, as every other nightly case
+    // that loads one is since #1937. At 1280 × 720 a frame of this town under
+    // SwiftShader came near the second a frame may take before it counts as a
+    // stall, so the page waited on chance to publish: loads near 110 s of the
+    // 150 s wait on the CI runner, and this case 1.2 to 4.2 min. What it
+    // compares is calls, triangles, files and bytes, which the canvas's shape
+    // decides and its size does not, and whether the two frames differ.
+    await page.setViewportSize(SIXTEENTH_PAGE);
     const town = '?town=mixed&place=nordic&ladder=0&panel=0&seconds=1&at=1100';
+    // Each load timed, for its CI readings; `ridden(page` written out for
+    // each, which is how `nightly-split.test.ts` counts the loads.
+    let started = Date.now();
     const july = await ridden(page, town, '2026-07-15');
+    const loads = [Date.now() - started];
+    started = Date.now();
     const january = await ridden(page, town, '2026-01-15');
+    loads.push(Date.now() - started);
+    console.log(
+      `#4378 nordic town at=1100: loads ${loads.map((ms) => `${String(ms)} ms`).join(' and ')}; ` +
+        `frames ${frameReading(july.result)} in July · ${frameReading(january.result)} in January`,
+    );
+    // Not vacuous: both drawn at the small page, so their frames are the cheap ones.
+    for (const load of [july, january]) {
+      expect(load.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
+    }
     costsNothing(january, july);
     // The ground and the roofs are drawn under the route's own winter.
     expect(january.shot.equals(july.shot)).toBe(false);

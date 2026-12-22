@@ -44,6 +44,7 @@ import {
 } from '@onyourleft/fit';
 import { deviceId, WEB_BLUETOOTH, type SensorMeasurement } from '@onyourleft/sensors';
 import {
+  activityId,
   athleteId,
   recordingSessionId,
   type RecordedCourseLap,
@@ -61,6 +62,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { RideReading, RiderPresence } from './channels';
+import { rideToSave, saveFinishedRide } from './finish';
 import {
   createRecorder,
   listRecoverableRecordings,
@@ -128,11 +130,10 @@ function speedReading(offset: number, value: number): RideReading {
 /**
  * The speed `ride` feeds every second.
  *
- * It is fed at all because **power is deliberately not a movement signal**: an
- * ERG-mode trainer reports a power target to a rider who is off the bike, so a
- * ride with power alone auto-pauses after ten seconds. That is the intended
- * behaviour and it has its own test below; every other case here supplies a
- * movement signal so that auto-pause is not silently the subject.
+ * It is fed so that every case here has a movement signal that does not depend
+ * on the power it records: since #4101 power above nought is movement too, and
+ * a case that feeds 0 W or nothing must not make auto-pause silently the
+ * subject. Auto-pause has its own cases below.
  */
 const RIDING_SPEED = metresPerSecond(9);
 
@@ -1140,14 +1141,50 @@ describe('#390 — the camera is advisory to the one auto-pause', () => {
   });
 });
 
-describe('auto-pause, and why power is not a movement signal', () => {
-  it('pauses a ride that reports power and nothing else, and checkpoints the pause', async () => {
-    // The ERG case: a trainer holds a power target while the rider is off the
-    // bike getting a drink, so power alone must not keep a ride "moving".
+describe('auto-pause, and power as a movement signal — #4101', () => {
+  const RIDE = activityId('ride-power-only');
+
+  /** Stop `recorder` at `t`, save it as the controller does, and read it back off a fresh handle. */
+  async function saveAndReadBack(recorder: Recorder, t: number) {
+    await recorder.stop(at(t));
+    const finished = rideToSave({
+      id: RIDE,
+      athleteId: ATHLETE_A,
+      series: recorder.session.series(),
+      elapsedTime: recorder.session.elapsedTime,
+      movingTime: recorder.session.movingTime,
+      timeZone: 'Europe/London',
+      now: at(t + 1),
+    });
+    const outcome = await harness.write(async (store) => saveFinishedRide(store, finished));
+    expect(outcome).toStrictEqual({ status: 'saved', id: RIDE });
+    await harness.discard();
+    return harness.read(async (store) => store.getActivity(ATHLETE_A, RIDE));
+  }
+
+  it('keeps a power-only rider at 200 W recording, and the saved ride counts every second moving', async () => {
+    // No speed and no cadence channel at all: a power meter is the only sensor.
+    // The game rides this rider on (#4084), so the recording must not stop.
     const recorder = newRecorder();
     await recorder.start(at(0));
     for (let t = 0; t < 40; t += 1) {
       recorder.observeReading(powerReading(t, 200));
+      await recorder.tick(at(t));
+    }
+    expect(recorder.session.state).toBe('recording');
+
+    const saved = await saveAndReadBack(recorder, 39);
+    expect(saved?.elapsedTime).toBe(39);
+    expect(saved?.movingTime).toBe(39);
+    expect(saved?.averagePower).toBe(200);
+  });
+
+  it('pauses a ride that reports 0 W and nothing else, and checkpoints the pause', async () => {
+    // A power meter on a bike nobody pedals: 0 W is not movement.
+    const recorder = newRecorder();
+    await recorder.start(at(0));
+    for (let t = 0; t < 40; t += 1) {
+      recorder.observeReading(powerReading(t, 0));
       await recorder.tick(at(t));
     }
 
@@ -1165,6 +1202,24 @@ describe('auto-pause, and why power is not a movement signal', () => {
     const listed = await harness.read(async (store) => store.listRecordingSessions(ATHLETE_A));
     expect(listed[0]?.state).toBe('paused');
     expect(listed[0]?.pauses).toEqual([{ from: at(10), reason: 'automatic' }]);
+  });
+
+  it('pauses a power-only ride whose meter goes quiet, ten seconds after its last reading', async () => {
+    // The recorder's half of the game's "not live": a stale sensor sends
+    // nothing, so its last 200 W stops counting as soon as it stops arriving.
+    const recorder = newRecorder();
+    await recorder.start(at(0));
+    for (let t = 0; t < 40; t += 1) {
+      if (t < 10) recorder.observeReading(powerReading(t, 200));
+      await recorder.tick(at(t));
+    }
+    expect(recorder.session.state).toBe('paused');
+    expect(recorder.session.pauseReason).toBe('automatic');
+
+    const saved = await saveAndReadBack(recorder, 39);
+    // Last movement at t=9, paused from t=19: nineteen seconds moving of 39.
+    expect(saved?.elapsedTime).toBe(39);
+    expect(saved?.movingTime).toBe(19);
   });
 
   it('keeps recording while cadence says the rider is pedalling, with no speed at all', async () => {
@@ -1267,6 +1322,77 @@ describe('the recorder as a sensor consumer', () => {
       store.recoverRecording(ATHLETE_A, recorder.sessionId),
     );
     expect(recovered?.channels.power?.[0]).toBe(240);
+  });
+
+  it('places each measurement on its sensor clock, so late and bunched delivery leaves no second empty (#4129)', async () => {
+    // A trainer sending power and cadence in one notification and a strap
+    // sending heart rate, each about once a second, each delivered after a
+    // delay of up to most of a second. Stamped on arrival, that empties about
+    // one second in four of every channel. Synthetic throughout: no real ride.
+    const trainer = { id: deviceId('trainer-1'), transport: WEB_BLUETOOTH };
+    const strap = { id: deviceId('strap-1'), transport: WEB_BLUETOOTH };
+    const deliveries: { readonly at: number; readonly measurements: SensorMeasurement[] }[] = [];
+    let seed = 4129;
+    const random = (): number => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const duration = 400;
+    for (const [device, phase] of [
+      [trainer, 0.5],
+      [strap, 0.3],
+    ] as const) {
+      let previous = 0;
+      for (let second = 0; second < duration; second += 1) {
+        const arrived = Math.max(previous, second + phase + random() * 0.95);
+        previous = arrived;
+        const stamp = at(arrived);
+        deliveries.push({
+          at: arrived,
+          measurements:
+            device === trainer
+              ? [
+                  { capability: 'power', device, at: stamp, power: watts(offeredWatt(second)) },
+                  { capability: 'cadence', device, at: stamp, cadence: revolutionsPerMinute(90) },
+                  { capability: 'speed', device, at: stamp, speed: RIDING_SPEED },
+                ]
+              : [{ capability: 'heart-rate', device, at: stamp, heartRate: beatsPerMinute(140) }],
+        });
+      }
+    }
+    deliveries.sort((a, b) => a.at - b.at);
+
+    const recorder = newRecorder();
+    await recorder.start(at(0));
+    let tick = 1;
+    for (const delivery of deliveries) {
+      while (tick <= delivery.at) {
+        await recorder.tick(at(tick));
+        tick += 1;
+      }
+      for (const measurement of delivery.measurements) {
+        expect(recorder.observe(measurement)).toBe('recorded');
+      }
+    }
+    await recorder.stop(at(duration));
+
+    await harness.discard();
+    const recovered = await harness.read(async (store) =>
+      store.recoverRecording(ATHLETE_A, recorder.sessionId),
+    );
+    // From the second minute on, once each sensor's clock has a window of
+    // arrivals: every second of every channel holds a reading, and each power
+    // reading is the one its second was sent with.
+    for (let second = 70; second < duration - 1; second += 1) {
+      expect(recovered?.channels.power?.[second], `power at ${String(second)} s`).toBe(
+        offeredWatt(second),
+      );
+      expect(recovered?.channels.cadence?.[second], `cadence at ${String(second)} s`).toBe(90);
+      expect(recovered?.channels.speed?.[second], `speed at ${String(second)} s`).toBe(9);
+      expect(recovered?.channels.heartRate?.[second], `heart rate at ${String(second)} s`).toBe(
+        140,
+      );
+    }
   });
 
   it('refuses to record for an athlete that does not exist, without ending the ride', async () => {

@@ -49,6 +49,7 @@ import {
   mount,
   queryAll,
   settle,
+  settledWhen,
   submitForm,
   typeInto,
   type Mounted,
@@ -291,8 +292,14 @@ describe('editing', () => {
     const select = view.container.querySelector<HTMLSelectElement>('#visibility-route-1');
     (select as HTMLSelectElement).value = 'public';
     await activateWithKeyboard(buttonSaying(view.container, 'Save changes') as HTMLElement);
-    await settle();
+    // #4572: the check draws the zone's edge under a trim key made on first
+    // use, so the refusal arrives when that does, not after a count of turns.
+    await settledWhen(
+      () => view.container.textContent.includes('would not be this route'),
+      'the refusal to publish',
+    );
     expect(view.container.textContent).toContain('would not be this route');
+    expect(view.container.textContent).not.toContain('Saved “');
     expect(stub.rows()[0]?.visibility).toBe('private');
   });
 });

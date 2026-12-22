@@ -56,7 +56,7 @@ import {
 } from '../workout/replan-text';
 
 import type { RideWorkoutSnapshot, TrainerSnapshot } from './controller';
-import { ASKING_FOR_CONTROL, WORKOUT_TRAINER_PROMISE, WorkoutPanel } from './WorkoutPanel';
+import { ASKING_FOR_CONTROL, START, WORKOUT_TRAINER_PROMISE, WorkoutPanel } from './WorkoutPanel';
 
 const ATHLETE = toAthleteId('athlete-a');
 
@@ -398,6 +398,155 @@ describe('the workout’s sounds, as Settings left them — #3663', () => {
   });
 });
 
+/**
+ * #3664 — the countdown's three notes, driven through the real panel with a
+ * fake audio port: snapshots at 4 Hz, as the controller hands them over.
+ */
+describe('the countdown’s notes before a block changes — #3664', () => {
+  const twoBlocks: readonly WorkoutBlock[] = [
+    { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+    { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.95) },
+  ];
+  const timeline = expandWorkout({ name: 'Sweet spot', blocks: twoBlocks });
+
+  async function riding(choice = { ...DEFAULT_CUES, enabled: true }) {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    writeCuePreference(store, choice);
+    const output = recordingOutput();
+    const view = await render({ sounds: output, announcements: store, power: 150 });
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    const at = async (
+      elapsedSeconds: number,
+      overrides: Partial<RideWorkoutSnapshot> = {},
+      control = true,
+    ): Promise<void> => {
+      await view.rerender(
+        <WorkoutPanel
+          trainer={trainer({ hasControl: control })}
+          workout={running({
+            elapsedSeconds,
+            timeline,
+            nowRiding: elapsedSeconds >= 600 ? '5 min at 95%' : '10 min at 60%',
+            ...overrides,
+          })}
+          port={workoutStub(ATHLETE, [record()])}
+          thresholdPower={watts(250)}
+          onStart={() => undefined}
+          onEnd={() => undefined}
+          power={150}
+          sounds={output}
+          announcements={store}
+        />,
+      );
+    };
+    const played = (): readonly string[] =>
+      output.calls.flatMap((call) => (call.kind === 'playCue' ? [call.cue] : []));
+    return { at, played, view, output, store };
+  }
+
+  /** Every quarter second from `from` to `to`, elapsed. */
+  const quarters = (from: number, to: number): number[] =>
+    Array.from({ length: Math.round((to - from) * 4) + 1 }, (_, index) => from + index / 4);
+
+  it('plays exactly three notes and then the block notes, at 4 Hz through the change', async () => {
+    const { at, played } = await riding();
+    for (const elapsed of quarters(594, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played()).toEqual(['countdown', 'countdown', 'countdown', 'interval']);
+  });
+
+  it('plays nothing more once paused at 2 s left, and "1" once on resuming', async () => {
+    const { at, played } = await riding();
+    for (const elapsed of quarters(596.5, 598)) {
+      await at(elapsed);
+    }
+    expect(played()).toEqual(['countdown', 'countdown']);
+    // Paused at 598 (2 s left) for a while: its clock stands still.
+    for (let frame = 0; frame < 8; frame += 1) {
+      await at(598, { status: 'paused' });
+    }
+    expect(played()).toEqual(['countdown', 'countdown']);
+    // Resumed: "2" again is not played twice; "1" is, once.
+    for (const elapsed of quarters(598, 599.75)) {
+      await at(elapsed);
+    }
+    expect(played()).toEqual(['countdown', 'countdown', 'countdown']);
+  });
+
+  it('plays nothing more once the workout ends or the trainer is lost inside the last three seconds', async () => {
+    const ended = await riding();
+    await ended.at(597.5);
+    await ended.at(598.25, { status: 'finished' });
+    await ended.at(599.25, { status: 'finished' });
+    expect(ended.played()).toEqual(['countdown']);
+    mounted?.unmount();
+    mounted = undefined;
+
+    const lost = await riding();
+    await lost.at(597.5);
+    await lost.at(598.25, {}, false);
+    await lost.at(599.25, {}, false);
+    expect(lost.played()).toEqual(['countdown']);
+  });
+
+  it('plays one note, not three, over a gap from 3.2 s left to 0.8 s left', async () => {
+    const { at, played } = await riding();
+    await at(596.8);
+    await at(599.2);
+    expect(played()).toEqual(['countdown']);
+  });
+
+  it('plays three notes again when a later workout reaches the same boundary in one mount', async () => {
+    const { at, played, view, output, store } = await riding();
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    // The rider ends the workout after the change, then rides the plan again.
+    await view.rerender(
+      <WorkoutPanel
+        trainer={trainer({ hasControl: true })}
+        workout={undefined}
+        port={workoutStub(ATHLETE, [record()])}
+        thresholdPower={watts(250)}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+        power={150}
+        sounds={output}
+        announcements={store}
+      />,
+    );
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played().filter((cue) => cue === 'countdown')).toHaveLength(6);
+  });
+
+  it('plays no countdown with its switch off, and the block notes still', async () => {
+    const { at, played } = await riding({ ...DEFAULT_CUES, enabled: true, countdown: false });
+    for (const elapsed of quarters(596, 601)) {
+      await at(elapsed);
+    }
+    await settle();
+    expect(played()).toEqual(['interval']);
+  });
+});
+
 describe('while one is running', () => {
   it('reports the block, the clock and what the trainer confirmed', async () => {
     const view = await render({ workout: running() });
@@ -588,9 +737,9 @@ describe('why the target is eased — #585', () => {
     // The floor's way back is two steps, and the way out is the panel's button
     // — both behind the disclosure since #605, so NOT shown until it is opened.
     expect(text).not.toContain('steps up to a lighter target first');
-    expect(text).not.toContain('Press End workout to leave it.');
+    expect(text).not.toContain('Press End workout and save to leave it.');
     expect(disclosed(view.container)).toContain('steps up to a lighter target first');
-    expect(disclosed(view.container)).toContain('Press End workout to leave it.');
+    expect(disclosed(view.container)).toContain('Press End workout and save to leave it.');
     expect(easedNotice(view.container)).toBeDefined();
 
     await view.rerender(
@@ -635,7 +784,7 @@ describe('what a stalled rider sees first — #605', () => {
     const details = view.container.querySelector('section .oyl-status details');
     expect(details).not.toBeNull();
     expect((details as HTMLDetailsElement).open).toBe(false);
-    expect(details?.textContent).toContain('Press End workout to leave it.');
+    expect(details?.textContent).toContain('Press End workout and save to leave it.');
   });
 
   it('puts End workout before the notice, and the reading after both', async () => {
@@ -1222,6 +1371,34 @@ describe('re-plans during the ride — #1244', () => {
  * screen when their place is under the fold (`FoldDock.tsx`). Where they are
  * drawn is `ride-chooser.browser.spec.ts` §"#3739"'s.
  */
+describe('the ready-to-ride card’s Start while re-plans are on — #1329, #3836', () => {
+  const replanning = {
+    idle: true,
+    replansAvailable: true,
+    offered: { status: 'offered', record: record('Tempo from Workouts') } as const,
+  };
+  const buttonNames = (root: ParentNode): string[] =>
+    queryAll<HTMLButtonElement>(root, 'button').map((each) => each.textContent ?? '');
+
+  it('reads "Ride, with re-plans" while the switch is on, and starts with re-plans', async () => {
+    const started: boolean[] = [];
+    const view = await render({
+      ...replanning,
+      onStart: (_chosen, choices) => {
+        started.push(choices.replans === true);
+      },
+    });
+    expect(buttonNames(view.container)).toContain(START);
+    const input = queryAll<HTMLInputElement>(view.container, 'input[role="switch"]')[0];
+    await activateWithKeyboard(input as HTMLElement);
+    const names = buttonNames(view.container);
+    expect(names).toContain(RIDE_WITH_REPLANS);
+    expect(names).not.toContain(START);
+    await activateWithKeyboard(buttonSaying(view.container, RIDE_WITH_REPLANS) as HTMLElement);
+    expect(started).toEqual([true]);
+  });
+});
+
 describe('the screen’s one press, kept on the screen — #3739', () => {
   const docked = (button: HTMLElement | undefined): boolean =>
     button?.closest('[data-oyl-dock-place]') !== null && button !== undefined;

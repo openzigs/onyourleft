@@ -337,3 +337,86 @@ describe('where the rider started the workout, kept on the block they started it
     }
   });
 });
+
+describe('the threshold a ride’s workout was ridden against — #3670', () => {
+  const BAD_THRESHOLDS: readonly unknown[] = [-5, 0, Number.NaN, Infinity, 250.5, '250', null, {}];
+
+  it('is written by putActivity and read back on a new store handle, by the activity page’s path, by its rider only', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, {
+      rideFacts: { workoutBlocks: [RIDDEN, CUT_SHORT, SKIPPED], workoutThreshold: watts(250) },
+    });
+    const read = await open.roundTrip(
+      async (store) => store.putActivity(ride),
+      async (store) => ({
+        mine: await store.getActivity(ATHLETE_A, ride.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.mine?.rideFacts?.workoutThreshold).toBe(250);
+    expect(read.mine?.rideFacts?.workoutBlocks).toEqual([RIDDEN, CUT_SHORT, SKIPPED]);
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('reads a stored value that is not a positive whole number of watts as absent, and keeps the ride and its blocks', async () => {
+    const open = await opened();
+    for (const planted of BAD_THRESHOLDS) {
+      const ride = rideFor(ATHLETE_A, {
+        rideFacts: { workoutBlocks: [RIDDEN, SKIPPED], workoutThreshold: watts(250) },
+      });
+      await open.write(async (store) => store.putActivity(ride));
+      await open.discard();
+      await behindTheStore(open.databaseName, async (raw) => {
+        const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+        const row = await table.get(ride.id);
+        const facts = row?.['rideFacts'] as Record<string, unknown>;
+        await table.put({ ...row, rideFacts: { ...facts, workoutThreshold: planted } });
+      });
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      const said = JSON.stringify(planted);
+      expect(read?.id, said).toBe(ride.id);
+      expect(read?.rideFacts?.workoutThreshold, said).toBeUndefined();
+      expect(read?.rideFacts?.workoutBlocks, said).toEqual([RIDDEN, SKIPPED]);
+    }
+  });
+
+  it('leaves a value that does not read out on the way IN, and keeps the ride and its blocks', async () => {
+    const open = await opened();
+    for (const bad of BAD_THRESHOLDS) {
+      const ride = rideFor(ATHLETE_A, {
+        rideFacts: { workoutBlocks: [RIDDEN], workoutThreshold: bad as never },
+      });
+      await open.write(async (store) => store.putActivity(ride));
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      expect(read?.rideFacts, JSON.stringify(bad)).toEqual({ workoutBlocks: [RIDDEN] });
+    }
+  });
+
+  it('comes back on a recording’s header and on the recovered recording; a bad one reads as absent', async () => {
+    const open = await opened();
+    const record = recordingFor(ATHLETE_A, {
+      startedAt: unixSeconds(1_700_000_000),
+      updatedAt: unixSeconds(1_700_000_100),
+      workoutThreshold: watts(250),
+    });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putRecordingSession(record);
+      },
+      async (store) => ({
+        header: await store.getRecordingSession(ATHLETE_A, record.id),
+        recovered: await store.recoverRecording(ATHLETE_A, record.id),
+      }),
+    );
+    expect(read.header?.workoutThreshold).toBe(250);
+    expect(read.recovered?.workoutThreshold).toBe(250);
+
+    await open.discard();
+    await behindTheStore(open.databaseName, async (raw) => {
+      await raw.table(TABLE.recordingSessions).update(record.id, { workoutThreshold: '250' });
+    });
+    const after = await open.read((store) => store.recoverRecording(ATHLETE_A, record.id));
+    expect(after?.id).toBe(record.id);
+    expect(after?.workoutThreshold).toBeUndefined();
+  });
+});

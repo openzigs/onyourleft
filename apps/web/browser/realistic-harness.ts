@@ -441,6 +441,8 @@ declare global {
         readonly rebuilds: number;
         /** #1627: the village-square trees the belt draws. */
         readonly trees: number;
+        /** #2389: the pieces of course dressing the belt draws, in the same call. */
+        readonly dressing: number;
         /**
          * #1627: one tree's triangles, from the product's own count, so the
          * spec can hold the lights to their share beside the trees.
@@ -463,7 +465,8 @@ declare global {
       /**
        * #3286: the cows, sheep and bales the view's belt drew on the last
        * frame before the result was published (`three-renderer.ts`
-       * §`fieldLifeStatsOf`). Absent until a realistic frame carried a piece.
+       * §`fieldLifeStatsOf`). Absent until a realistic frame; all noughts
+       * until one carries a piece on a rung that draws field life.
        */
       readonly fieldLife?: FieldLifeStats;
       /**
@@ -905,7 +908,8 @@ async function run(): Promise<void> {
       profile,
       origin,
       distance,
-      elapsed: config.at === undefined ? elapsed : 0,
+      // #4388: a held frame's clock is nought, or the moment `clock` names.
+      elapsed: config.at === undefined ? elapsed : (config.clock ?? 0),
       // #1972: a stylised race is held to the SCENERY-FREE frame's ceiling, so
       // it carries none; #1971: a realistic one is held on the village's frame.
       rung:
@@ -922,6 +926,8 @@ async function run(): Promise<void> {
       parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
       // #3286's pair: no cow, sheep or bale in the mapped fields.
       fieldLifeOff: config.leversOff.includes('field-life'),
+      // #2389's pair: no course dressing along the road.
+      dressingOff: config.leversOff.includes('dressing'),
       // #3283's pair: no pacer, and the free ride's moving cars in its place.
       pacerOff: config.leversOff.includes('pacer'),
       // #2973's pair: the mapped streets off the route undrawn.
@@ -994,6 +1000,7 @@ async function run(): Promise<void> {
               triangles: belt.triangles,
               rebuilds: belt.rebuilds,
               trees: belt.itemsDrawn(VILLAGE_TREE),
+              dressing: belt.dressingDrawn,
               treeTriangles: VILLAGE_TREE_TRIANGLES,
             };
       const villageHouses = villageHouseStatsOf(view);

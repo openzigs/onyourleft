@@ -16,6 +16,9 @@ import {
   botPacerPlan,
   buildGhostTrack,
   gradeAt,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
+  limitGradeChange,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   ghostDistanceAt,
   kilograms,
   metres,
@@ -353,7 +356,16 @@ describe('the trainer never feels the draft — ADR 0066 D-7', () => {
       expect(Object.keys(parameters)).toEqual(['grade']);
       const odometer = drafted.at[index] as number;
       if (odometer <= end) {
-        expect(parameters.grade).toBe(gradeAt(profile, metres(odometer)));
+        // Since 2026-12-15 walked from the last write, a whole step a write,
+        // and the first from flat (the domain's `limitGradeChange`).
+        const from = drafted.written[index - 1]?.grade ?? GRADE_BEFORE_ANY_WRITE_PERCENT;
+        expect(parameters.grade).toBe(
+          limitGradeChange(
+            from,
+            gradeAt(profile, metres(odometer)),
+            SIMULATION_SETPOINT_INTERVAL_SECONDS,
+          ),
+        );
       } else {
         // #3345: past the end the grade is eased from the end's to 0 %
         // (`gradient.test.ts` §"#3345"), still on the rider's own odometer.

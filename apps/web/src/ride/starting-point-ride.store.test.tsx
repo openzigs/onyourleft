@@ -39,6 +39,7 @@ import {
 import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { matchHash } from '../shell/routes';
 import { useRoute } from '../shell/useRoute';
 import { FindThresholdView } from '../views/FindThresholdView';
@@ -53,10 +54,12 @@ import {
   STARTING_POINT_THRESHOLD_UNREADABLE,
 } from '../workouts/built-in-ride';
 import {
+  CAUTION,
   GO_TO_RIDE,
   NEXT_BEFORE_YOU_START,
   PACED_CHOICES,
   RIDING_CHOICES,
+  STOP_LINE,
   TIME_CHOICES,
 } from '../workouts/find-threshold/text';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
@@ -65,7 +68,7 @@ import { scriptedReplanPort, scriptedReplans } from '../workout/replan-testing';
 import { REPLAN_SWITCH_LABEL } from '../workout/replan-disclosure';
 import { createRideController, type RideController } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
-import { START_AGAIN_LOWER } from './WorkoutPanel';
+import { START, START_AGAIN_LOWER } from './WorkoutPanel';
 
 const SET_TARGET_POWER = 0x05;
 /** The machine's own minimum: under the warm-up's first target, so the target is the workout's. */
@@ -233,9 +236,13 @@ function buttonSaying(text: string): HTMLButtonElement | undefined {
   return queryAll<HTMLButtonElement>(document, 'button').find((each) => each.textContent === text);
 }
 
+/**
+ * Every control that starts a workout: a row's *Ride*, and (D4, #3836) the
+ * ready-to-ride card's *Start*, which is the test's press on the idle screen.
+ */
 const rides = (): HTMLButtonElement[] =>
-  queryAll<HTMLButtonElement>(document, 'button').filter((each) =>
-    (each.textContent ?? '').startsWith('Ride '),
+  queryAll<HTMLButtonElement>(document, 'button').filter(
+    (each) => (each.textContent ?? '').startsWith('Ride ') || each.textContent === START,
   );
 
 async function until(done: () => boolean, what: string): Promise<void> {
@@ -247,7 +254,7 @@ async function until(done: () => boolean, what: string): Promise<void> {
 
 /** Press the test's *Ride* and wait for the workout to run. */
 async function pressRide(screen: Screen): Promise<void> {
-  const ride = buttonSaying('Ride Ramp test');
+  const ride = buttonSaying(START);
   if (ride === undefined) throw new Error('no Ride for the ramp test');
   await activateWithKeyboard(ride);
   await until(
@@ -282,7 +289,7 @@ const setThreshold = async (power: Watts | undefined, heartRate?: number): Promi
 describe('no threshold, a starting point of 150 W, the ramp test — #3682', () => {
   it('is offered alone, says the number above its Ride, and rides shares of it and nothing over 297 W', async () => {
     const screen = await onTheScreen(queryFor('ramp-test', 150));
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     const line = document.querySelector('[data-oyl-starting-point]');
     expect(line?.textContent).toBe(
       'This test will be ridden from a starting point of 150 W, which you chose. ' +
@@ -328,7 +335,7 @@ describe('no threshold, a starting point of 150 W, the ramp test — #3682', () 
   it('is the state of the address: opened again before Ride, the same test at the same point', async () => {
     const screen = await onTheScreen(queryFor('ramp-test', 150));
     await screen.open(queryFor('ramp-test', 150));
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('150 W');
     expect(screen.targets()).toEqual([]);
     screen.controller.dispose();
@@ -415,10 +422,7 @@ describe('a link’s starting point over the ceiling is refused — the owner’
           if (!(node instanceof Element)) continue;
           const found = [node, ...node.querySelectorAll('button, [data-oyl-starting-point]')];
           for (const each of found) {
-            if (
-              each.matches('[data-oyl-starting-point]') ||
-              each.textContent === 'Ride Ramp test'
-            ) {
+            if (each.matches('[data-oyl-starting-point]') || each.textContent === START) {
               offeredAtSomePoint.push(each.textContent ?? '');
             }
           }
@@ -444,7 +448,7 @@ describe('a link’s starting point over the ceiling is refused — the owner’
 
   it('is offered once there is nothing to wait for: no store', async () => {
     const screen = await onTheScreen(queryFor('ramp-test', 150), 'no store');
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     screen.controller.dispose();
   });
 
@@ -463,7 +467,7 @@ describe('a link’s starting point over the ceiling is refused — the owner’
     // ceiling. Then the rider's threshold becomes 150 W elsewhere, and the
     // screen is handed a new port, whose read the test holds.
     const screen = await onTheScreen(queryFor('ramp-test', 200));
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     await setThreshold(watts(150));
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
@@ -545,7 +549,7 @@ describe('a starting point the app worked out is not held back as a link’s —
     const query = here();
     expect(query).toBe(queryFor('ramp-test', 300));
     const app = await onTheScreen(query);
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     await pressRide(app);
     await app.ride(2);
     expect(app.targets()[0]).toBe(Math.round(0.45 * 300));
@@ -576,7 +580,7 @@ describe('a starting point the app worked out is not held back as a link’s —
     await setThreshold(watts(120));
     rideFromAppStartingPoint(template('ramp-test'), EMPTY_TAILOR_DRAFT, watts(150));
     const screen = await onTheScreen(here(), 'unreadable');
-    expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
+    expect(rides().map((each) => each.textContent)).toEqual([START]);
     expect(document.body.textContent).not.toContain(STARTING_POINT_THRESHOLD_UNREADABLE);
     screen.controller.dispose();
   });
@@ -632,6 +636,8 @@ describe('Too hard already? Start again lower — #3682', () => {
     expect(globalThis.location.hash).toContain('from=115');
     expect(lowerStartingPoint(watts(150))).toBe(115);
     await screen.open(matchHash(globalThis.location.hash).query ?? '');
+    // Ended mid-ride, the recording goes on, so the test is a row's *Ride* again
+    // and not the idle screen's card (D4, #3836).
     expect(rides().map((each) => each.textContent)).toEqual(['Ride Ramp test']);
     expect(document.querySelector('[data-oyl-starting-point]')?.textContent).toContain('115 W');
     expect(screen.controller.getSnapshot().workout).toBeUndefined();
@@ -778,7 +784,18 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     await activateWithKeyboard(go);
     await until(() => matchHash(globalThis.location.hash).route.id === 'ride', 'the Ride screen');
     for (let turn = 0; turn < 20; turn += 1) await settle();
-    const ride = buttonSaying('Ride Ramp test');
+    const ride = buttonSaying(START);
+    // D4, #3836: where the link landed, before anything is pressed — the
+    // control holding focus, and the test's caution and stop line.
+    const arrival = {
+      focused: document.activeElement?.textContent ?? '',
+      primaries: queryAll<HTMLElement>(document, PRIMARY_BUTTON_SELECTOR).map(
+        (each) => each.textContent,
+      ),
+      caution: document.querySelector('[data-oyl-ready-caution]')?.textContent,
+      stopLine: document.querySelector('[data-oyl-ready-stop-line]')?.textContent,
+      describes: ride?.getAttribute('aria-describedby') ?? '',
+    };
     if (ride !== undefined) {
       await activateWithKeyboard(ride);
       await until(() => controller.getSnapshot().workout !== undefined, 'the workout');
@@ -792,7 +809,7 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     const targets = written
       .filter((octets) => octets[0] === SET_TARGET_POWER)
       .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
-    return { controller, drawn, targets, offered: ride !== undefined };
+    return { controller, drawn, targets, offered: ride !== undefined, arrival };
   }
 
   const ANSWERED_IN_A_LINK =
@@ -829,6 +846,22 @@ describe('a starting point from Find your threshold — #3771’s review', () =>
     expect(controller.getSnapshot().workout?.thresholdWatts).toBe(200);
     expect(targets.length).toBeGreaterThan(0);
     expect(Math.max(...targets)).toBeLessThanOrEqual(200);
+    controller.dispose();
+  });
+
+  it('Before you start’s link lands on the ready-to-ride card with Start focused and the caution kept — D4, #3836', async () => {
+    const { controller, arrival, offered } = await follow('#/workouts/find-threshold', 'here');
+    expect(offered).toBe(true);
+    // The one primary, and the press the link was for, already focused.
+    expect(arrival.primaries).toEqual([START]);
+    expect(arrival.focused).toBe(START);
+    // The owner's caution and stop line, word for word, and describing Start.
+    expect(arrival.caution).toBe(CAUTION);
+    expect(arrival.stopLine).toBe(STOP_LINE);
+    expect(arrival.describes).toContain('oyl-ready-to-ride-caution');
+    expect(arrival.describes).toContain('oyl-ready-to-ride-stop-line');
+    // And Start rode the test.
+    expect(controller.getSnapshot().workout?.test?.kind).toBe('ramp');
     controller.dispose();
   });
 

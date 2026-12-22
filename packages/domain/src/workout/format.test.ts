@@ -284,6 +284,82 @@ describe('the shape checks the decoder makes before the meaning checks', () => {
   });
 });
 
+describe('a hostile file gets a bounded refusal, never a crash — #4284', () => {
+  /** A list nested `depth` deep: `[[[…]]]`, which `JSON.parse` reads and a recursion does not. */
+  const nested = (depth: number): string => `${'['.repeat(depth)}${']'.repeat(depth)}`;
+  const DEEP = 400_000;
+  const huge = 'x'.repeat(500_000);
+
+  /** The document's text with one JSON value put in place of the string "HOLE". */
+  const withHole = (document: Record<string, unknown>, value: string): string =>
+    reserialised(document).replace('"HOLE"', value);
+
+  /** A document whose first block is `block`. */
+  const withBlock = (block: Record<string, unknown>): Record<string, unknown> => ({
+    ...documentOf(),
+    blocks: [block],
+  });
+
+  it('refuses a kind that is not text with a fixed phrase, even a deeply nested list', () => {
+    for (const value of [nested(DEEP), '7', 'null', '{"steady":true}']) {
+      const error = refusal(() => decodeWorkoutFile(withHole(withBlock({ kind: 'HOLE' }), value)));
+      expect(error.code).toBe('unknown-block');
+      expect(error.message).toMatch(/^block 1 has a "kind" that is not text, so it names no block/);
+    }
+  });
+
+  it('refuses a value that should be text or a number, even a deeply nested list', () => {
+    const name = refusal(() =>
+      decodeWorkoutFile(withHole({ ...documentOf(), name: 'HOLE' }, nested(DEEP))),
+    );
+    expect(name.code).toBe('not-a-workout-file');
+    expect(name.message).toBe("the workout's name must be some text; this file has a list");
+
+    const length = refusal(() =>
+      decodeWorkoutFile(withHole(withBlock({ kind: 'free-ride', seconds: 'HOLE' }), '{"a":1}')),
+    );
+    expect(length.message).toBe("block 1's length must be a number; this file has an object");
+  });
+
+  it('repeats at most 80 characters of what the file holds', () => {
+    const cut = `"${'x'.repeat(79)}…`;
+    const refusals = [
+      // The version, an unknown key, an unknown kind, a number that is text.
+      refusal(() => decodeWorkoutFile(reserialised({ ...documentOf(), onYourLeftWorkout: huge }))),
+      refusal(() => decodeWorkoutFile(reserialised({ ...documentOf(), [huge]: 1 }))),
+      refusal(() => decodeWorkoutFile(reserialised(withBlock({ kind: huge })))),
+      refusal(() =>
+        decodeWorkoutFile(reserialised(withBlock({ kind: 'free-ride', seconds: huge }))),
+      ),
+    ];
+    for (const error of refusals) {
+      expect(error.message).not.toContain('x'.repeat(81));
+      expect(error.message.length).toBeLessThan(400);
+    }
+    // A value is echoed as JSON, so its quote is one of the 80; a key or a
+    // kind sits inside the sentence's own quotes.
+    expect(refusals[0]?.message).toContain(`gives its version as ${cut} and`);
+    expect(refusals[1]?.message).toContain(`carries "${'x'.repeat(80)}…", which`);
+    expect(refusals[2]?.message).toContain(`is a "${'x'.repeat(80)}…" block`);
+    expect(refusals[3]?.message).toContain(`this file has ${cut}`);
+  });
+
+  it('does not cut a surrogate pair in half, leaving a lone high surrogate', () => {
+    // 79 characters, then an astral one whose two halves are the 80th and 81st.
+    const key = `${'x'.repeat(79)}\u{1F6B4}tail`;
+    const error = refusal(() => decodeWorkoutFile(reserialised({ ...documentOf(), [key]: 1 })));
+    expect(error.message.isWellFormed()).toBe(true);
+    expect(error.message).toContain(`carries "${'x'.repeat(79)}…", which`);
+  });
+
+  it('repeats a short value whole', () => {
+    const error = refusal(() =>
+      decodeWorkoutFile(reserialised(withBlock({ kind: 'free-ride', seconds: '60' }))),
+    );
+    expect(error.message).toBe(`block 1's length must be a number; this file has "60"`);
+  });
+});
+
 describe('the meaning checks are validateWorkout, not a second copy of it', () => {
   it('refuses a target that is a percentage, and names the block', () => {
     const document = documentOf();

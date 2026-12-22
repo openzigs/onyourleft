@@ -25,6 +25,19 @@
  * agreeing, not of one of them, which is why it is asserted here against a
  * simulated trainer rather than in either package alone.
  *
+ * ## A large rise is ramped, not stepped — #4425
+ *
+ * The owner's ruling of 2026-12-15: an ERG target more than
+ * {@link LARGEST_ERG_STEP_WATTS} above the one the trainer CONFIRMED is
+ * written as a ramp over {@link ERG_STEP_RAMP_SECONDS}, one write a tick,
+ * ending at the block's target (§`ergStepCap`) — a block change, a Resume from
+ * the floor, a relief lifted. A fall, a smaller rise and a first target with
+ * none confirmed are written at once, and a ramp block's own climb is never
+ * split. ⚠️ **Only what is written is ramped**: the player's plan, its clock,
+ * the target it reports and what the ride records are the block's, and the
+ * workout graph waits out the ramp before it calls the trainer's target a
+ * different one (`workout-graph.ts` §`BLOCK_START_GRACE_SECONDS`).
+ *
  * ## Easing the trainer, and letting it go — two different commands (#372, #441)
  *
  * ⚠️ **This section has been rewritten twice, and a reviewer who remembers
@@ -50,8 +63,12 @@
  * - **The end of the workout** — it finished, or the rider ended it, or the
  *   ride stopped — is {@link TrainerControl.letGo}, the ride controller's one
  *   release, which sends a Stop and keeps control. The owner accepted that the
- *   machine may keep its last target after a workout (#372, 2026-09-21).
- * - ⚠️ **So since #2348 the end of a workout steps the trainer down first.**
+ *   machine may keep its last target after a workout (#372, 2026-09-21), and
+ *   reversed that on 2026-12-15 for every release, not only a workout's.
+ * - ⚠️ **So since #2348 the end of a workout steps the trainer down first** —
+ *   and since 2026-12-15 every release does, written by the ride controller
+ *   by what was last written (a flat road after a free stretch, the floor
+ *   after a target), so a `stepDownTo` of `undefined` still eases.
  *   A Stop leaves the last target applied, and the last target of a ramp test
  *   is the highest of the ride, under a rider who is spent: the measured
  *   trainer would have gone on holding 373 W with nothing judging cadence.
@@ -109,12 +126,16 @@
 import {
   createThresholdTestPlayer,
   createWorkoutPlayer,
+  ergCeiling,
   seconds,
+  THRESHOLD_POWER_MAXIMUM,
+  usableThresholdPower,
   watts,
   type CadenceReading,
   type HeartRateHoldContext,
   type HeartRateSample,
   type PlayerPlan,
+  type PowerReading,
   type PlayerState,
   type Seconds,
   type ThresholdTest,
@@ -123,6 +144,7 @@ import {
   type Watts,
   type WorkoutPlayer,
   type WorkoutRescue,
+  type WorkoutSegment,
   type WorkoutTimeline,
   gradePercent,
 } from '@onyourleft/domain';
@@ -133,7 +155,9 @@ import {
   type TrainerControl,
   type TrainerRelease,
 } from '@onyourleft/sensors/protocol';
+import { isSensorError } from '@onyourleft/sensors';
 import { TargetHeldBack } from '../ride/held-back';
+import { METRIC_STALE_AFTER_SECONDS } from '../ride/metrics';
 import { reliefAtFloorReason } from './rescue-text';
 import { ridesAsShortHard } from './short-hard-block';
 
@@ -175,6 +199,32 @@ export const LARGEST_RAISE_WATTS = 50;
 export const CARRY_ON_RAMP_SECONDS = 10;
 
 /**
+ * The largest rise in ERG target a workout writes in one step, in watts —
+ * #4425, the owner's ruling of 2026-12-15: "ramp large ERG jumps over a few
+ * seconds". A block whose target is more than this above the target the
+ * trainer CONFIRMED is reached by a ramp of {@link ERG_STEP_RAMP_SECONDS};
+ * a smaller rise, and every fall, is written at once.
+ *
+ * ⚠️ **A pick, not a measurement**, and the same number as
+ * {@link LARGEST_RAISE_WATTS} on purpose: the most this file already lets a
+ * trainer's load go up by in one write it did not ask the rider about.
+ */
+export const LARGEST_ERG_STEP_WATTS = 50;
+
+/**
+ * How long a large rise in ERG target takes, in seconds — #4425. From the
+ * target the trainer confirmed to the block's, in a straight line, one write
+ * a tick: the first step on the block's first tick, the block's own target on
+ * the last (@see LARGEST_ERG_STEP_WATTS).
+ *
+ * ⚠️ **A pick, not a measurement.** "A few seconds" was the ruling. Half of
+ * {@link CARRY_ON_RAMP_SECONDS}, because this rider is already pedalling
+ * against the last block's target, where that one has only just found the
+ * pedals; and short enough that a minute's interval is still a minute's.
+ */
+export const ERG_STEP_RAMP_SECONDS = 5;
+
+/**
  * The one simulation a workout ever writes — #3619: a flat road, grade 0,
  * still air and the client's default rolling and wind resistance, so the
  * resistance rises with the rider's speed as it would outdoors on the flat.
@@ -184,6 +234,33 @@ export const CARRY_ON_RAMP_SECONDS = 10;
  * workout file says can put a hill under a rider in an interval.
  */
 export const FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
+ * The flat road a release writes before its Stop (`ride/controller.ts`
+ * §`beginRelease`) — the same road as {@link FLAT_ROAD}, as a different
+ * object. ⚠️ **The identity is the point**: `ride/foreground-trainer.ts` lets
+ * THIS one through from the background on iOS, because a release is never
+ * held, and holds {@link FLAT_ROAD} like every other setpoint, because a
+ * workout's free stretch is not a release (D-15, #1764; owner, 2026-12-15).
+ */
+export const RELEASE_FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
+ * The highest reported floor this app will write as an ease — the release's
+ * step-down (#2348) and a workout's pause or stalled-rider ease (#441).
+ *
+ * ⚠️ **The floor is the machine's own Supported Power Range minimum, and the
+ * protocol bounds it only by `minimum <= maximum <= 2000 W`.** An ERG target
+ * holds power, so its torque rises as cadence falls: a "floor" of 150 W under
+ * a rider who has stopped pushing is a load, not an ease. Above this the ease
+ * is a flat road where the machine takes one; a release that cannot write one
+ * sends its Stop alone and says the machine may still be holding resistance.
+ *
+ * 100 W is a default for the owner to adjust: the smart trainers this project
+ * has seen report a minimum of 0 W, and none it knows of reports one near
+ * 100 W. Not checked against a list of real machines.
+ */
+export const FLOOR_EASE_CEILING: Watts = watts(100);
 
 /**
  * What the session needs from a trainer.
@@ -279,6 +356,14 @@ export interface WorkoutSessionOptions {
    * silence — never a zero (ADR 0048 H7).
    */
   readonly heartRateStrap?: (() => boolean) | undefined;
+  /**
+   * How long with no power reading, once power has been heard, before the
+   * trainer counts as gone quiet and an ERG target is eased to the floor —
+   * #3620. The ride's own stale limit, so the target is eased when the
+   * metric grid stops showing power. Defaults to
+   * {@link METRIC_STALE_AFTER_SECONDS}.
+   */
+  readonly staleAfterSeconds?: number | undefined;
   /** Told what happened, so a screen can re-render. */
   readonly onChange?: ((state: WorkoutSessionState) => void) | undefined;
   /**
@@ -397,6 +482,13 @@ export interface WorkoutSession {
   /** One cadence reading, for the ERG spiral rule. */
   observeCadence(reading: CadenceReading): void;
   /**
+   * One power reading, for the ERG spiral rule's fallback when no cadence is
+   * heard (#3620). As with heart rate, a reading that did not arrive is not
+   * passed: once power has been heard, a history that goes stale is a
+   * trainer gone quiet, which eases the target to the floor.
+   */
+  observePower(reading: PowerReading): void;
+  /**
    * One heart-rate reading, for the hold (#1240). A dropped reading is NOT
    * passed — there is no reading to pass — so a strap that goes quiet leaves
    * a history that goes stale, which the hold reads as silence.
@@ -469,8 +561,18 @@ export interface WorkoutSession {
   settled(): Promise<void>;
 }
 
+/**
+ * @throws {RangeError} with {@link THRESHOLD_NOT_RIDDEN} when `thresholdPower`
+ * is not a usable threshold (`usableThresholdPower`: finite, above zero, and
+ * at most `THRESHOLD_POWER_MAXIMUM`). Thrown before anything is built, so no
+ * target of such a workout reaches the trainer. The ride controller checks
+ * first and refuses with the same words, so a rider never meets the throw.
+ */
 export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSession {
   const { thresholdPower, control, powerFloor, onChange } = options;
+  if (usableThresholdPower(thresholdPower) === undefined) {
+    throw new RangeError(THRESHOLD_NOT_RIDDEN);
+  }
 
   const trainerRange =
     options.powerCeiling === undefined
@@ -490,10 +592,20 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
           trainerRange,
         })
       : asWorkoutPlayer(test);
-  const writer: ErgWriter = createErgWriter(control);
+  // Every target of this ride, an ease and a hold's included, is bounded by
+  // a multiple of the threshold before it reaches the wire, not only by the
+  // device's 2000 W cap (`erg-writer.ts` §"A per-ride ceiling"). The ceiling
+  // follows the threshold, so it does not make an implausible threshold
+  // safe; that is refused above, before anything is built.
+  const ceiling = ergCeiling(thresholdPower, powerFloor);
+  const writer: ErgWriter = createErgWriter(control, { ceiling });
 
   let cadence: CadenceReading[] = [];
   let heartRate: HeartRateSample[] = [];
+  /** #3620: kept as cadence is, and handed over only once any has arrived. */
+  let power: PowerReading[] = [];
+  let powerHeard = false;
+  const silentAfter = seconds(options.staleAfterSeconds ?? METRIC_STALE_AFTER_SECONDS);
   let lastFault: string | undefined;
   /**
    * A target of this workout was held back while the iOS app was in the
@@ -689,6 +801,14 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    * be overwritten by it on the machine.
    */
   const ease = (): void => {
+    // ⚠️ A floor above {@link FLOOR_EASE_CEILING} is not trusted as an ease:
+    // where the machine rides a flat road, that is the ease instead. Where it
+    // does not, or refused one, the floor is still written — it is at or
+    // below the target it relieves, and leaving that target is #441's spiral.
+    if (powerFloor > FLOOR_EASE_CEILING && !flatRefused && control.canRideFlat()) {
+      rideFree();
+      return;
+    }
     // ⚠️ Before the guard: an ease that is skipped because the trainer was
     // already eased still ends the block a refusal was about, and the
     // sentence (and "raised from") must not outlive it (#1305).
@@ -871,6 +991,93 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     }
   };
 
+  /**
+   * A large rise in ERG target being ramped — #4425, `undefined` with none in
+   * force. `segment` is the start of the block it ramps into, `start` what the
+   * trainer had confirmed when it began, `from` the tick of its first step and
+   * `step` the last step offered.
+   */
+  let ergStep:
+    | {
+        readonly segment: Seconds | undefined;
+        readonly start: Watts;
+        readonly from: Seconds;
+        step: Watts | undefined;
+      }
+    | undefined;
+  /**
+   * The start of the block the last of the plan's own targets was offered for
+   * — #4425. A ramp block's target moves every second, and a trainer slow to
+   * answer is a long way behind it by the next ask; that is the plan's own
+   * ramp, and is never split into another.
+   */
+  let planSegment: Seconds | undefined;
+
+  /**
+   * What a large rise lets the trainer be sent at `now` for a target of
+   * `target` in `segment` — #4425 — or `undefined` to write the target at
+   * once: a fall, a rise of no more than {@link LARGEST_ERG_STEP_WATTS}, no
+   * target the trainer has confirmed, a ramp block's own climb, or a ramp
+   * that has run its length.
+   *
+   * ⚠️ **From the target the trainer CONFIRMED, never from what was offered.**
+   * A ramp goes on only while the trainer still confirms the step this session
+   * last offered (`lastOffered`, landed), and only in the block it began in.
+   * Anything else written in between — an ease, a flat road, a step refused —
+   * or another block, and it is planned afresh from what the trainer confirms
+   * then, so it never climbs from a number the machine is not holding. Inside
+   * its block it follows the target to the end of its time, so a ramp block
+   * it rises into is met where it has got to. It ends at the ride's ceiling
+   * when the target is over it: the writer writes nothing higher.
+   *
+   * Only what is WRITTEN is ramped. The player is answered with each step and
+   * told it has not had its target (`answer`), so its plan, its clock and the
+   * target it reports are the block's throughout.
+   */
+  const ergStepCap = (
+    now: Seconds,
+    target: Watts,
+    segment: WorkoutSegment | undefined,
+  ): Watts | undefined => {
+    const holding = control.targetPower();
+    const confirmed = holding.kind === 'confirmed' ? holding.target : undefined;
+    const end = Math.min(target, ceiling);
+    // Nothing else has been written since this session's last target landed.
+    const holdsOurs = confirmed !== undefined && lastOffered?.landed === confirmed;
+    const onCourse =
+      ergStep !== undefined &&
+      ergStep.segment === segment?.startsAt &&
+      holdsOurs &&
+      lastOffered?.target === ergStep.step;
+    if (!onCourse) {
+      const rampBlocksOwnClimb =
+        segment !== undefined &&
+        segment.from !== segment.to &&
+        planSegment === segment.startsAt &&
+        holdsOurs;
+      ergStep =
+        confirmed !== undefined && !rampBlocksOwnClimb && end - confirmed > LARGEST_ERG_STEP_WATTS
+          ? { segment: segment?.startsAt, start: confirmed, from: now, step: undefined }
+          : undefined;
+    }
+    if (ergStep !== undefined && confirmed !== undefined && end <= confirmed) {
+      // A fall arrived mid-ramp: decreases are written at once, never stepped
+      // down from the climb's own height.
+      ergStep = undefined;
+    }
+    if (ergStep === undefined) {
+      return undefined;
+    }
+    const progress = (now - ergStep.from + 1) / ERG_STEP_RAMP_SECONDS;
+    if (progress >= 1) {
+      ergStep = undefined;
+      return undefined;
+    }
+    const step = watts(Math.round(ergStep.start + (end - ergStep.start) * progress));
+    ergStep.step = step;
+    return step;
+  };
+
   const offer = (target: Watts, ramped = false): void => {
     released = false;
     // #3619: a target ends a free stretch. A flat road still waiting for the
@@ -901,7 +1108,12 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         case 'written':
           // #1764: the first target to land after the iOS app was in the
           // background says what the rider missed, in place of nothing.
-          lastFault = missedInBackground ? MISSED_IN_BACKGROUND : undefined;
+          // A target over the ceiling was written AT it: said, not silent.
+          lastFault = missedInBackground
+            ? MISSED_IN_BACKGROUND
+            : offered.target > ceiling
+              ? targetCappedText(ceiling)
+              : undefined;
           missedInBackground = false;
           offered.landed = outcome.quantised;
           // ⚠️ #579. An older write answered late is not an answer to the
@@ -950,6 +1162,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     // is 3 600 readings scanned every tick to look at eight of them.
     const floor = now - CADENCE_HISTORY_SECONDS;
     cadence = cadence.filter((reading) => reading.at >= floor);
+    power = power.filter((reading) => reading.at >= floor);
     heartRate = heartRate.filter((reading) => reading.at >= now - HEART_RATE_HISTORY_SECONDS);
 
     // #3677: an effort the rider's press just ended is acted on as it
@@ -959,6 +1172,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         ? player.state()
         : player.tick(now, {
             cadence,
+            // #3620: no power heard is NO history; a quiet trainer is a stale one.
+            power: powerHeard ? { readings: power, silentAfter } : undefined,
             // #1240: no strap is NO history; a quiet strap is a stale one.
             heartRate: options.heartRateStrap?.() === true ? heartRate : undefined,
           });
@@ -1036,8 +1251,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         // any relief (`player.ts` §`write-target`).
         blockAtFloor = Math.round(thresholdPower * state.intent.share) <= powerFloor;
         // #2669: a workout carried on after a reconnect eases back up.
+        // #4425: and a large rise in target is ramped, from what the trainer
+        // confirmed, when the carry-on holds nothing back.
         const target = raised ? powerFloor : asked;
-        const capped = rampCap(now, target);
+        const capped = rampCap(now, target) ?? ergStepCap(now, target, segment);
+        planSegment = segment?.startsAt;
         offer(capped ?? target, capped !== undefined);
         break;
       }
@@ -1092,6 +1310,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
     observeCadence(reading: CadenceReading): void {
       cadence.push(reading);
+    },
+
+    observePower(reading: PowerReading): void {
+      power.push(reading);
+      powerHeard = true;
     },
 
     observeHeartRate(reading: HeartRateSample): void {
@@ -1231,6 +1454,21 @@ export const STEP_DOWN_UNCONFIRMED =
  * older target, one from another app or from the machine's own buttons is
  * not known here, and the trainer keeps it.
  */
+/**
+ * What a rider is told when a target was over the ride's ERG ceiling
+ * (`ergCeiling`) and the trainer was given the ceiling instead. A parsed
+ * workout cannot ask for this; a target made another way can.
+ */
+export function targetCappedText(ceiling: Watts): string {
+  return `This step asks for more than ${String(ceiling)} W, three times the threshold it is ridden against, so the trainer was given ${String(ceiling)} W.`;
+}
+
+/**
+ * Why a workout was not started: the threshold it would be ridden against is
+ * not one this app rides against (`usableThresholdPower`). Nothing was sent.
+ */
+export const THRESHOLD_NOT_RIDDEN = `Nothing was sent to the trainer: a workout is ridden only against a threshold power above 0 and at most ${String(THRESHOLD_POWER_MAXIMUM)} W. Check yours on the Analysis screen.`;
+
 export function raiseRefusedText(minimum: Watts): string {
   return `This trainer's lowest target is ${String(minimum)} W, more than ${String(LARGEST_RAISE_WATTS)} W above what this block asks for, so no target was sent for it.`;
 }
@@ -1255,6 +1493,13 @@ const HELD_AFTER_LETTING_GO =
 /** A target held back once the trainer was detached (#732). Says nothing about resistance. */
 const HELD_AFTER_DISCONNECT =
   'No more targets are being sent: this trainer is not connected to this app any more.';
+
+/**
+ * A write held back because a workout owns the control point — #4282. Only the
+ * game's gradient handle throws it, so a session does not receive one; worded
+ * for the case it ever does. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_FOR_A_WORKOUT = 'That target was held back: a workout is driving the trainer.';
 
 /**
  * A target held back while the iOS app was in the background — #1764, the
@@ -1309,13 +1554,22 @@ function faultText(error: unknown): string {
         return HELD_AFTER_DISCONNECT;
       case 'in-background':
         return HELD_IN_BACKGROUND;
+      case 'workout-running':
+        return HELD_FOR_A_WORKOUT;
     }
   }
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes('control-not-permitted') || message.includes('Control Not Permitted')) {
     return 'The trainer stopped accepting targets. Take control again to carry on.';
   }
-  if (message.includes('timed out') || message.includes('timeout')) {
+  // 2026-12-15: the protocol client's own procedure timeout says "did not
+  // answer … within 5 s", which neither word below matches, so it is told by
+  // its code: until then it was told as a refusal.
+  if (
+    isSensorError(error, 'control-timed-out') ||
+    message.includes('timed out') ||
+    message.includes('timeout')
+  ) {
     return 'The trainer did not answer. The next target will be sent again.';
   }
   return 'The trainer refused that target. The next one will be sent again.';

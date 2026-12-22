@@ -40,7 +40,14 @@ import {
   startObstacles,
   type Obstacle,
 } from './obstacles';
-import { LANE_CHANGE_SECONDS, LANE_OFFSETS_METRES, steerToward } from './steer';
+import {
+  LANE_CHANGE_SECONDS,
+  LANE_OFFSETS_METRES,
+  startSteer,
+  steerToLane,
+  steerToward,
+  stepSteer,
+} from './steer';
 import { CRASH_SECONDS } from './crash-look';
 import {
   CRASH_OFFSET_BOUND_METRES,
@@ -468,7 +475,10 @@ describe('a round ridden, step by step — #1816', () => {
     expect(crashed.ride.score).toBe(1 + CRASH_SCORE_DELTA);
     // #3021: on past the stop and its payout, so the drawn rider rides at the
     // ride's speed again and the second bin's timing holds.
-    const once = rideTo(crashed.ride, crashed.ride.rideAlong + SPEED * 10);
+    const once = rideTo(
+      crashed.ride,
+      crashed.ride.rideAlong + SPEED * (CRASH_STOP_SECONDS * (1 + 1 / CRASH_PAYOUT_SHARE) + 1),
+    );
     expect(once.ride.crashOffset).toBe(0);
     // A second crash at nought costs nothing.
     const again: DeliveryRide = {
@@ -755,10 +765,12 @@ describe('a crash into a parked car is drawn as one — #2362, the owner’s rul
     // re-entered the car's own width, so its clearance had to be under that
     // step. #2396 holds by the car's width plus the clearance, so a gap wider
     // than one step holds steady rather than drifting out and snapping back.
-    const step =
-      (((LANE_OFFSETS_METRES[1] as number) - (LANE_OFFSETS_METRES[0] as number)) /
-        LANE_CHANGE_SECONDS) *
-      DELIVERY_TICK_SECONDS;
+    // #2395: a tick's step measured off `stepSteer` itself, from one lane toward the next.
+    const from = LANE_OFFSETS_METRES[1] as number;
+    const step = Math.abs(
+      stepSteer(steerToLane(startSteer(from), 0), DELIVERY_TICK_SECONDS).offset - from,
+    );
+    expect(step).toBeGreaterThan(0);
     expect(PARKED_CAR_CLEARANCE_METRES).toBeGreaterThan(step);
     const moved =
       parkedCarStands('right') -
@@ -1441,11 +1453,12 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
   const STOP_TICKS = Math.round(CRASH_STOP_SECONDS / DELIVERY_TICK_SECONDS);
   const road = (): DeliveryRide => withoutObstacles(started());
 
-  it('stops for the crash’s own 1.8 s, with B by D-2.5’s rule and P = 25 %', () => {
+  it('stops for the crash’s own 3 s, getting back on included, with B by D-2.5’s rule and P = 25 % — #3022', () => {
     expect(CRASH_STOP_SECONDS).toBe(CRASH_SECONDS);
-    expect(CRASH_STOP_SECONDS).toBeCloseTo(1.8, 9);
-    expect(STOP_TICKS).toBe(36);
-    expect(CRASH_OFFSET_BOUND_METRES).toBe(25);
+    expect(CRASH_STOP_SECONDS).toBeCloseTo(3, 9);
+    expect(STOP_TICKS).toBe(60);
+    // D-2.5: 12 m/s × 3 s = 36 m, rounded up to the next 5 m.
+    expect(CRASH_OFFSET_BOUND_METRES).toBe(40);
     expect(CRASH_PAYOUT_SHARE).toBe(0.25);
     expect(payoutSpeed(8)).toBe(10);
     expect(payoutSpeed(11)).toBe(AVOIDABLE_FASTEST_METRES_PER_SECOND);
@@ -1484,7 +1497,7 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
   });
 
   it('ends the stop at the bound, the drawn rider moving with the ride, and waits there above 12 m/s (D-3.2, D-4.3)', () => {
-    const fast = 16;
+    const fast = 15;
     let now = toCrash(binAhead(road(), 40), fast);
     let ticks = 0;
     while (now.stopSeconds > 0) {
@@ -1492,7 +1505,7 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
       ticks += 1;
       expect(now.crashOffset).toBeGreaterThanOrEqual(-CRASH_OFFSET_BOUND_METRES);
     }
-    // 25 m at 0.8 m a tick: the stop ended at the bound, short of its 36 ticks.
+    // 40 m at 0.75 m a tick: the stop ended at the bound, short of its 60 ticks.
     expect(ticks).toBe(Math.ceil(CRASH_OFFSET_BOUND_METRES / (fast * DELIVERY_TICK_SECONDS)));
     expect(ticks).toBeLessThan(STOP_TICKS);
     expect(now.crashOffset).toBe(-CRASH_OFFSET_BOUND_METRES);
@@ -1504,7 +1517,7 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
     expect(tick(on, SPEED).ride.crashOffset).toBeGreaterThan(-CRASH_OFFSET_BOUND_METRES);
   });
 
-  it('pays the banked distance out a quarter faster than the ride, in 7.2 s at a steady speed (D-4.1, D-4.2)', () => {
+  it('pays the banked distance out a quarter faster than the ride, in 12 s at a steady speed (D-4.1, D-4.2)', () => {
     let now = ticksOn(toCrash(binAhead(road(), 20)), STOP_TICKS);
     expect(now.crashOffset).toBeCloseTo(-SPEED * CRASH_STOP_SECONDS, 9);
     let ticks = 0;
@@ -1668,7 +1681,7 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
       return { ride, clockMs };
     }
 
-    it('spends a step’s 50 ms of clock as a step, so a ride with no pause stops for the same 36 steps', () => {
+    it('spends a step’s 50 ms of clock as a step, so a ride with no pause stops for the same 60 steps', () => {
       let { ride, clockMs } = halfASecondDown();
       expect(ride.stopSeconds).toBeCloseTo(CRASH_STOP_SECONDS - 0.5, 9);
       let steps = 10;
@@ -1684,15 +1697,15 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
       const { ride: down, clockMs } = halfASecondDown();
       const held = down.along;
       // The resume frame: 20 steps the pause owed (1 s, 8 m), on one 50 ms frame
-      // of the clock; with the rest of the stop, 22.4 m behind, inside the bound.
+      // of the clock; with the rest of the stop, 32 m behind, inside the bound.
       const resumed = frame(down, 20, clockMs + 50);
       expect(resumed.rideAlong).toBeCloseTo(down.rideAlong + 8, 9);
       expect(resumed.along).toBeCloseTo(held, 9);
       expect(resumed.stopSeconds).toBeCloseTo(CRASH_STOP_SECONDS - 0.55, 9);
       // The control: the same burst counted in steps, as before #3076, spends the stop on it.
       const counted = stepDeliveryRide(down, {
-        ticks: 40,
-        along: down.rideAlong + 16,
+        ticks: 55,
+        along: down.rideAlong + 22,
         speed: SPEED,
       }).ride;
       expect(counted.stopSeconds).toBe(0);
@@ -1720,10 +1733,10 @@ describe('a crash stops the drawn rider, on a second distance the trainer never 
 
     it('ends the stop at the bound when the burst carries the offset past it (D-3.2)', () => {
       const { ride: down, clockMs } = halfASecondDown();
-      // 4 m behind, and 53 steps at 0.4 m is 21.2 m more: past the 25 m bound
+      // 4 m behind, and 91 steps at 0.4 m is 36.4 m more: past the 40 m bound
       // on the last of them, whatever the clock says.
       expect(down.crashOffset).toBeCloseTo(-4, 9);
-      const resumed = frame(down, 53, clockMs + 50);
+      const resumed = frame(down, 91, clockMs + 50);
       expect(resumed.crashOffset).toBe(-CRASH_OFFSET_BOUND_METRES);
       expect(resumed.stopSeconds).toBe(0);
     });
@@ -1745,8 +1758,28 @@ describe('a recorded round replays to the same score, crashes and deliveries —
     id: 'replay-3288',
   } as const;
 
-  /** What it came to on main's head before #3288 (2026-11-27), drawn or not. */
-  const RECORDED = { score: 5, crashes: 2, delivered: 6 } as const;
+  /**
+   * What the round comes to, drawn or not. It was 6 delivered and a score of
+   * 5 on main's head before #3288 (2026-11-27), with the 1.8 s stop, and the
+   * script missed houses 1 and 6: each is the first after a crash. #3022's
+   * 3 s stop (a 40 m bound and a 12 s payout) loses this script two more, for
+   * two different reasons, both measured in the review of PR #4566:
+   *
+   * - **House 2** is the script's own doing. It throws when the RIDE reaches
+   *   the throw point, and after the first crash the drawn rider is still
+   *   behind the ride there, where with the 1.8 s stop it had caught up. A
+   *   script throwing when the drawn rider reaches the point delivers it.
+   * - **House 7** is not. It is missed thrown from where the rider is drawn
+   *   too: the second crash's stop and payout now last 15 s, 120 m of road at
+   *   this speed where 9 s was 72 m, so the payout reaches this house, and a
+   *   parcel thrown during a payout carries the payout's speed
+   *   (`CRASH_PAYOUT_SHARE`, a quarter faster), which a throw point worked
+   *   out for the ride's speed does not allow for.
+   *
+   * A person throws by eye, so neither is a house a rider must lose; but for
+   * 12 s after a crash the throw is timed as at a quarter more speed.
+   */
+  const RECORDED = { score: 3, crashes: 2, delivered: 4 } as const;
 
   /**
    * The recorded round ridden at {@link SPEED} in its middle lane, a parcel

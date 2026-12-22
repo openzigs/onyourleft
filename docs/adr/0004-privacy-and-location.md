@@ -567,3 +567,39 @@ Stated plainly, because an implied guarantee is worse than a named gap.
   `1803997218 × 180 / 2^31 = 151.2093°` exactly. The coordinates used as examples anywhere in this
   ADR are public city-centre and open-ocean references — the same London pair `position.ts` already
   documents — and none came from a ride file, which is decision G applied to this file.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-16** — **Two statements of decision C are not what the code does**, found by the
+  privacy audit of 2026-12-11 ([#4283](https://github.com/openzigs/onyourleft/issues/4283)):
+  1. **Boundary 1, *"Sync to an instance — on the device, before transmission"*.** A sync sends the
+     ride's true file, every position included, **sealed for that instance alone** (ADR 0047), and
+     trims nothing: the instance holds the rider's own copy, as their device does. That is what the
+     privacy policy says (*"its positions and heart rate included, not trimmed by your privacy
+     zones"*). The rule is applied where the instance lets anything of a ride reach another rider —
+     a published segment's path and a shared effort (boundary 5) — and those are decided on the
+     device against the zones as they are when they are sent.
+  2. **The corollary, *"creating or enlarging a zone re-emits every affected activity already
+     synced"*.** No ride is re-emitted, because none was trimmed. What a zone added later covers is
+     taken off the instance instead: since #4283, after every sync the device withdraws each segment
+     the instance lists as the rider's whose path enters one of their zones, and takes their efforts
+     off any other rider's segment whose path does and that ranks one of them
+     (`apps/web/src/instance/leaderboard-port.ts` §`sweepZones`). Which segments are the rider's is
+     asked of the instance, so the sweep also reaches a segment another of the rider's devices
+     published. It runs against the zones the sweeping device holds, and a device's zones are never
+     restored from the instance, so a device the zone was not made on, or one erased since, sweeps
+     nothing for it. The app has no screen that creates or enlarges a zone yet, so the sweep runs on
+     the next sync rather than at the moment a zone changes.
+- **2026-12-16** — **The sweep finds the rider's efforts from their own list, not from one board**
+  ([#4471](https://github.com/openzigs/onyourleft/issues/4471)). The amendment above had the sweep
+  take the rider's efforts off another rider's segment *"that ranks one of them"*, read from that
+  segment's all-time board as the rider sees it. That missed an effort shown only on a 30- or 90-day
+  board, or below a board's first page. The sweep now reads the rider's own shared efforts from the
+  instance (`GET /v1/segment-efforts`, #4473), and takes off every ride with an effort ranked on a
+  segment whose path enters a zone. A ride whose efforts there are all kept for the rider's own board
+  stays; a ride with any other effort there is taken off whole, with those kept efforts too. A segment
+  list cut off at its bound counts as not checked, never as clear. When the instance serves no path
+  for a segment, the sweep uses the device's own copy of it, if that copy's definition is the one the
+  segment's id names; with no such copy the segment counts as not checked.

@@ -342,9 +342,11 @@ async function paneHeadingTops(
   page: Page,
 ): Promise<{ readonly list: number | null; readonly detail: number | null }> {
   return page.evaluate(() => {
+    // The first heading DRAWN: Instance keeps every section mounted and
+    // `hidden` but the chosen one (#3650), and a hidden heading has no box.
     const top = (pane: string): number | null =>
-      document
-        .querySelector(`[data-oyl-pane="${pane}"]:not([hidden]) :is(h2, h3)`)
+      [...document.querySelectorAll(`[data-oyl-pane="${pane}"]:not([hidden]) :is(h2, h3)`)]
+        .find((heading) => heading.closest('[hidden]') === null)
         ?.getBoundingClientRect().top ?? null;
     return { list: top('list'), detail: top('detail') };
   });
@@ -1173,6 +1175,11 @@ test.describe('#723 — two panes scroll on their own', () => {
           bounds.faults.some((fault) => fault.includes('does not scroll on its own')),
           `${route.id}: the pre-#723 panes passed the bounds assertion — ${bounds.lines.join('; ')}`,
         ).toBe(true);
+        // #3650: Instance's list is eight rows at most, which never scroll on
+        // their own — the layout's own walk above skips it for that — and
+        // under this control the page's range is its detail's, so a wheel to
+        // the list's end scrolls the whole list off the screen.
+        if (route.id === 'instance') continue;
         const found = await independentScrollFaults(page, route, lines);
         if (found === undefined) continue;
         measured += 1;
@@ -1819,6 +1826,7 @@ test.describe('#1072 — a card carried into its detail', { tag: NIGHTLY }, () =
       await open(page, viewport);
       expect(LIST_DETAIL.map((route) => route.id).sort()).toEqual([
         'activities',
+        'instance',
         'routes',
         'settings',
         'transfer',
@@ -2721,6 +2729,136 @@ test.describe('#3648 — Files’ jobs', () => {
 });
 
 /**
+ * The connected Instance screen as a list of sections beside the chosen one —
+ * #3650, as Settings (#3642) and Files (#3648) are.
+ *
+ * - **Two panes on the tablet, one on the phone**: on the tablet, with the
+ *   fixture's account changes unread, Your devices is beside the list; on the
+ *   phone the list is the page, with what the server receives under it.
+ * - **The rows are thumb targets**: every row at least 48 px tall, measured.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size, on
+ *   the list and in every section.
+ * - **Each section's height is published** at 1280×800 (its pane's scroll
+ *   height), 390×844 and 390×844 with the text twice its size (the page's),
+ *   beside the one page's before-figures measured in this harness on `main`
+ *   at `6d82eec0c` over the same fixture: 4,919 px at 1280×800 (6.1 screens),
+ *   9,108 px at 390×844 (10.8) and 35,651 px at twice the text size (42.2),
+ *   where that page was 423 px wide in 390.
+ */
+const INSTANCE_SECTIONS_3650 = ['connection', 'name', 'devices', 'card', 'hosted-model'] as const;
+
+/** The smallest row #3650 allows in the Instance screen's list of sections. */
+const INSTANCE_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3650 — the connected Instance screen’s sections', () => {
+  for (const [viewport, panes] of [
+    [TABLET_IN_THE_SHELL, '2'],
+    [PHONE, '1'],
+  ] as const) {
+    test(`${panes === '2' ? 'two panes' : 'one pane'} at ${viewport.name}`, async ({ page }) => {
+      await open(page, viewport);
+      const instance = routeById('instance');
+      await visit(page, instance, hrefFor(instance));
+      const read = await page.evaluate(() => {
+        const receives = [...document.querySelectorAll('main h2')].find(
+          (heading) => heading.textContent === 'What the server receives from this app',
+        );
+        return {
+          panes: document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes'),
+          rows: document.querySelectorAll('main .oyl-instance-sections > li').length,
+          heading: document.querySelector('main #oyl-selected-heading')?.textContent ?? null,
+          receives:
+            receives !== undefined &&
+            receives.closest('[hidden]') === null &&
+            receives.getBoundingClientRect().height > 0,
+        };
+      });
+      expect(read.panes).toBe(panes);
+      expect(read.rows).toBe(INSTANCE_SECTIONS_3650.length);
+      expect(read.receives, 'what the server receives is not drawn').toBe(true);
+      expect(read.heading).toBe(panes === '2' ? 'Your devices on this instance' : null);
+    });
+  }
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(INSTANCE_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('instance'), hrefFor(routeById('instance')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-instance-sections > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3650] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(INSTANCE_SECTIONS_3650.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(INSTANCE_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each section’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const instance = routeById('instance');
+      for (const hash of [
+        hrefFor(instance),
+        ...INSTANCE_SECTIONS_3650.map((section) => hrefForSelection(instance, section)),
+      ]) {
+        await visit(page, instance, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+            screen: window.innerHeight,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(
+          `${name} ${hash}: ${String(Math.round(height))} px, ` +
+            `${(height / read.screen).toFixed(1)} screens`,
+        );
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+      }
+    }
+    console.log(
+      '[#3650] Instance, before (one page, connected): 4,919 px (6.1 screens) at 1280×800, ' +
+        '9,108 px (10.8) at 390×844, 35,651 px (42.2) at twice the text size. After, each ' +
+        `section:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'instance-heights', description: heights.join('; ') });
+    expect(sideways, 'Instance scrolls sideways at 390 px').toEqual([]);
+  });
+});
+
+/**
  * #3665 — the Workouts lists' compact cards, measured.
  *
  * - **The first built-in clears the tablet's first screen**: at 1280×800 its
@@ -2998,6 +3136,294 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
           expect(read.artHeight).toBeCloseTo(4 * read.rootFont, 0);
         }
       }
+    });
+  }
+});
+
+/**
+ * #3666 — a saved workout's detail, measured: the profile first and large,
+ * and *Export* and *Delete* short, on one row.
+ *
+ * - **At 1280×800 the profile is at least 160 px tall** (96 before) and its
+ *   top is in the top half of the screen, above y = 400.
+ * - **Both actions on one row, each under 200 px wide** (about 555 px each
+ *   before, when their labels repeated the workout's long name).
+ * - **At 390×844 and at twice the text size** nothing scrolls sideways, the
+ *   profile keeps at least 120 px, and no two of its labels overlap.
+ */
+async function workoutDetail(page: Page) {
+  return page.evaluate(() => {
+    const detail = document.querySelector('main .oyl-selected');
+    const plot = detail?.querySelector<HTMLElement>('.oyl-profile-chart__plot');
+    const buttons = [
+      ...(detail?.querySelectorAll<HTMLElement>('.oyl-workout-actions button') ?? []),
+    ].map((button) => {
+      const box = button.getBoundingClientRect();
+      return { text: button.textContent ?? '', top: box.top, width: box.width, height: box.height };
+    });
+    const boxes = (selector: string) =>
+      [...(detail?.querySelectorAll<HTMLElement>(selector) ?? [])].map((label) => {
+        const box = label.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      });
+    const overlapping = (list: ReturnType<typeof boxes>): number =>
+      list.filter((a, index) =>
+        list
+          .slice(index + 1)
+          .some(
+            (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+          ),
+      ).length;
+    const box = plot?.getBoundingClientRect();
+    return {
+      plotTop: box?.top ?? Number.NaN,
+      plotHeight: box?.height ?? Number.NaN,
+      buttons,
+      overlaps:
+        overlapping(boxes('.oyl-profile-chart__scale > .oyl-profile-chart__label')) +
+        overlapping(boxes('.oyl-profile-chart__axis > .oyl-profile-chart__label')),
+      labels: detail?.querySelectorAll('.oyl-profile-chart__label').length ?? 0,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+test.describe('#3666 — a saved workout’s detail', () => {
+  const workouts = routeById('workouts');
+
+  test('at 1280×800 the profile is at least 160 px tall in the top half, and the actions are short, on one row', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+    const read = await workoutDetail(page);
+    console.log(
+      `[#3666] 1280×800: profile ${read.plotHeight.toFixed(0)} px tall (96 before) at y ` +
+        `${read.plotTop.toFixed(0)}; actions ${read.buttons
+          .map(({ width }) => `${width.toFixed(0)} px`)
+          .join(' and ')} wide (about 555 px each before)`,
+    );
+    expect(read.plotHeight).toBeGreaterThanOrEqual(160);
+    expect(read.plotTop).toBeLessThan(400);
+    expect(read.buttons.map(({ text }) => text.split(':')[0])).toEqual(['Export', 'Delete']);
+    expect(
+      Math.abs((read.buttons[0]?.top ?? 0) - (read.buttons[1]?.top ?? Number.NaN)),
+    ).toBeLessThanOrEqual(1);
+    for (const { width, height } of read.buttons) {
+      expect(width).toBeLessThan(200);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  for (const [name, large] of [
+    ['390×844', false],
+    ['390×844, text 200 %', true],
+  ] as const) {
+    test(`at ${name} nothing scrolls sideways and no profile label overlaps another`, async ({
+      page,
+    }) => {
+      await open(page, PHONE);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+      const read = await workoutDetail(page);
+      expect(read.labels).toBeGreaterThan(3);
+      expect(read.overflow).toBeLessThanOrEqual(0);
+      expect(read.overlaps).toBe(0);
+      expect(read.plotHeight).toBeGreaterThanOrEqual(120);
+    });
+  }
+});
+
+/**
+ * #3671 — the workout builder on a grid, measured: in "Add a block" every
+ * label's left edge is its control's, the controls of one grid row share a
+ * top, every box is the steppers' 44 px, and the profile's frame is there
+ * before the first block, so adding it does not move *Add block*. On a phone,
+ * and at twice the text size, the grid is one column and nothing scrolls
+ * sideways.
+ */
+async function builderForm(page: Page) {
+  return page.evaluate(() => {
+    const form = document.querySelector('form[aria-label="Add a block"]');
+    const cells = [...(form?.querySelectorAll<HTMLElement>('.oyl-form-grid__field') ?? [])].map(
+      (cell) => {
+        const label = cell.querySelector('label')?.getBoundingClientRect();
+        const control = cell.querySelector('.oyl-stepper, select, input')?.getBoundingClientRect();
+        const box = cell.getBoundingClientRect();
+        return {
+          text: cell.querySelector('label')?.textContent ?? '',
+          cellLeft: box.left,
+          cellTop: box.top,
+          labelLeft: label?.left ?? Number.NaN,
+          labelBottom: label?.bottom ?? Number.NaN,
+          controlLeft: control?.left ?? Number.NaN,
+          controlTop: control?.top ?? Number.NaN,
+        };
+      },
+    );
+    const boxes = [
+      ...document.querySelectorAll<HTMLElement>(
+        'form[aria-label="Save this workout"] input, form[aria-label="Add a block"] input, form[aria-label="Add a block"] select',
+      ),
+    ].map((each) => ({ id: each.id, height: each.getBoundingClientRect().height }));
+    const add = [...(form?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Add block',
+    );
+    return {
+      cells,
+      boxes,
+      // From the builder's own heading: the builder scrolls in a pane of its
+      // own (#2125), and pressing *Add block* may scroll it.
+      addBlockY:
+        (add?.getBoundingClientRect().top ?? Number.NaN) -
+        (document.querySelector('#oyl-create-heading')?.getBoundingClientRect().top ?? Number.NaN),
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
+
+test.describe('#3671 — the workout builder on a grid', () => {
+  const workouts = routeById('workouts');
+
+  test('at 1280×800 every label is over its control, a row shares a top, every box is 44 px, and the first block moves nothing', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    await visit(page, workouts, hrefFor(workouts));
+    const before = await builderForm(page);
+    console.log(`[#3671] 1280×800: ${JSON.stringify(before)}`);
+    expect(before.cells.map(({ text }) => text)).toEqual([
+      'Kind',
+      'Minutes',
+      'Target, % of threshold',
+      'Label, optional',
+    ]);
+    for (const cell of before.cells) {
+      expect(Math.abs(cell.labelLeft - cell.controlLeft), cell.text).toBeLessThanOrEqual(1);
+      // Over it, not beside it.
+      expect(cell.controlTop, cell.text).toBeGreaterThanOrEqual(cell.labelBottom - 1);
+    }
+    // More than one cell on a row, or this measured a column.
+    const rows = new Map<number, number[]>();
+    for (const cell of before.cells) {
+      const row = rows.get(Math.round(cell.cellTop)) ?? [];
+      row.push(cell.controlTop);
+      rows.set(Math.round(cell.cellTop), row);
+    }
+    expect(Math.max(...[...rows.values()].map((row) => row.length))).toBeGreaterThan(1);
+    for (const row of rows.values()) {
+      expect(Math.max(...row) - Math.min(...row)).toBeLessThanOrEqual(1);
+    }
+    for (const { id, height } of before.boxes) {
+      expect(height, id).toBeGreaterThanOrEqual(44);
+    }
+
+    const form = page.locator('form[aria-label="Add a block"]');
+    await form.locator('#block-minutes').fill('10');
+    await form.locator('#block-percent').fill('60');
+    await form.getByRole('button', { name: 'Add block', exact: true }).click();
+    await page.locator('.oyl-builder-blocks__row').first().waitFor();
+    const after = await builderForm(page);
+    console.log(
+      `[#3671] 1280×800: Add block at y ${before.addBlockY.toFixed(1)} before the first block, ` +
+        `${after.addBlockY.toFixed(1)} after`,
+    );
+    expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+  });
+
+  // #4542: above the form, a block's words that wrapped, a summary that
+  // wrapped under "This workout" or a zone key taller than the empty sentence
+  // moved *Add block* by up to 252 px, and cutting the words to make a row fit
+  // hid them. The list is under the form now: nothing moves, nothing is cut.
+  // `long`: "10 × 1 h 30 min at 110%, 1 h 30 min at 50%", which takes at least
+  // three lines at 200 % on a phone, so a two-line clamp would cut it.
+  for (const [name, viewport, large, kind, long] of [
+    ['1280×800, an intervals block', TABLET_IN_THE_SHELL, false, 'intervals', false],
+    ['1280×800, a ramp block', TABLET_IN_THE_SHELL, false, 'ramp', false],
+    ['390×844, a steady block', PHONE, false, 'steady', false],
+    ['390×844, an intervals block', PHONE, false, 'intervals', false],
+    ['390×844 at text 200 %, an intervals block', PHONE, true, 'intervals', false],
+    ['390×844 at text 200 %, a ramp block', PHONE, true, 'ramp', false],
+    ['390×844 at text 200 %, a long intervals block', PHONE, true, 'intervals', true],
+  ] as const) {
+    test(`at ${name}, the first block moves nothing and every word of it shows`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const form = page.locator('form[aria-label="Add a block"]');
+      await form.locator('#block-kind').selectOption(kind);
+      await form.locator('#block-minutes').fill(long ? '90' : kind === 'intervals' ? '3' : '10');
+      await form.locator('#block-percent').fill(kind === 'intervals' ? '110' : '60');
+      if (kind === 'ramp') await form.locator('#block-to-percent').fill('90');
+      if (kind === 'intervals') {
+        await form.locator('#block-repeats').fill(long ? '10' : '5');
+        await form.locator('#block-easy-minutes').fill(long ? '90' : '2');
+        await form.locator('#block-easy-percent').fill('50');
+      }
+      const before = await builderForm(page);
+      await form.getByRole('button', { name: 'Add block', exact: true }).click();
+      await page.locator('.oyl-builder-blocks__row').first().waitFor();
+      const after = await builderForm(page);
+      const row = await page
+        .locator('.oyl-builder-blocks__row')
+        .first()
+        .evaluate((element) => {
+          const size = (selector: string) => {
+            const each = element.querySelector<HTMLElement>(selector);
+            return {
+              text: each?.textContent ?? '',
+              width: each?.clientWidth ?? 0,
+              height: each?.clientHeight ?? 0,
+              scrollWidth: each?.scrollWidth ?? Number.NaN,
+              scrollHeight: each?.scrollHeight ?? Number.NaN,
+            };
+          };
+          return {
+            list: element.getBoundingClientRect().width,
+            kind: size('.oyl-builder-blocks__kind'),
+            words: size('.oyl-builder-blocks__text'),
+            line: parseFloat(
+              getComputedStyle(element.querySelector('.oyl-builder-blocks__text') ?? element)
+                .lineHeight,
+            ),
+          };
+        });
+      console.log(
+        `[#4542] ${name}: Add block at y ${before.addBlockY.toFixed(1)} before, ` +
+          `${after.addBlockY.toFixed(1)} after; words ${String(row.words.width)}×` +
+          `${String(row.words.height)} of a ${row.list.toFixed(0)} px row, kind ${String(row.kind.width)} px`,
+      );
+      expect(Math.abs(after.addBlockY - before.addBlockY)).toBeLessThanOrEqual(1);
+      for (const part of [row.words, row.kind]) {
+        expect(part.text.length, part.text).toBeGreaterThan(0);
+        expect(part.width, part.text).toBeGreaterThan(0);
+        // Nothing cut: the whole text is inside the box it shows in.
+        expect(part.scrollHeight, part.text).toBeLessThanOrEqual(part.height);
+        expect(part.scrollWidth, part.text).toBeLessThanOrEqual(part.width);
+      }
+      // The case a two-line clamp would cut really needs three lines.
+      if (long) expect(row.words.scrollHeight).toBeGreaterThan(row.line * 2.5);
+      // The words keep most of the row, whatever the text size.
+      expect(row.words.width).toBeGreaterThanOrEqual(row.list * 0.75);
+      expect(after.overflow).toBeLessThanOrEqual(0);
+    });
+  }
+
+  for (const [name, large] of [
+    ['390×844', false],
+    ['390×844, text 200 %', true],
+  ] as const) {
+    test(`at ${name} the grid is one column and nothing scrolls sideways`, async ({ page }) => {
+      await open(page, PHONE);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await visit(page, workouts, hrefFor(workouts));
+      const read = await builderForm(page);
+      expect(read.cells.length).toBeGreaterThan(3);
+      const lefts = new Set(read.cells.map(({ cellLeft }) => Math.round(cellLeft)));
+      expect(lefts.size).toBe(1);
+      expect(read.overflow).toBeLessThanOrEqual(0);
     });
   }
 });

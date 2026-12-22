@@ -100,6 +100,8 @@ export const PHASE_ONE_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   only('POST', '/v1/auth/recover/email', 'Asking for a mailed token'),
   // #3509 (ADR 0105 D-2.2): born sealed.
   only('POST', '/v1/auth/username', 'Choosing a username'),
+  // #3982: born sealed.
+  only('POST', '/v1/auth/health-data-consent', 'Agreeing to the health-data consent'),
   // Registering a new athlete (`POST /v1/auth/session` for a new key) was
   // phase 1's; phase 2 seals every sign-in, so the route is on its list.
   only('POST', '/v1/auth/recovery-email', 'Giving a recovery address'),
@@ -172,6 +174,8 @@ export const PHASE_ONE_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   only('GET', '/v1/analysis/jobs/{jobId}/events', JOB_ROW),
   only('POST', '/v1/analysis/jobs/{jobId}/cancel', JOB_ROW),
   only('POST', '/v1/analysis/jobs/{jobId}/ack', JOB_ROW),
+  // #1741: what a job sent a hosted service — its masked input — travels as the job's input does.
+  only('GET', '/v1/analysis/jobs/{jobId}/sent', JOB_ROW),
   // A rider's own hosted key and consent (#1199, ADR 0047 D-13): born sealed.
   only('GET', '/v1/analysis/hosted', `${KEY_ROW}; ${CONSENT_ROW}`),
   only('POST', '/v1/analysis/hosted/key', KEY_ROW),

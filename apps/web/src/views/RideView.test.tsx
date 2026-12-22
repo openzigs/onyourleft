@@ -1476,7 +1476,7 @@ describe('a running workout owns the target — #605', () => {
 
     expect(document.querySelector('#oyl-erg-target')).toBeNull();
     expect(document.body.textContent).toContain(MANUAL_ERG_DURING_WORKOUT);
-    expect(buttonNamed('End workout')).toBeDefined();
+    expect(buttonNamed('End workout and save')).toBeDefined();
     expect(queryAll(document, 'button').map((each) => each.textContent?.trim())).not.toContain(
       'End ERG',
     );
@@ -1611,6 +1611,33 @@ describe('#1240 — the Ride screen builds the heart-rate hold context from the 
         choices: {},
       },
     ]);
+  });
+
+  it('a stored threshold power above the maximum: no workout can be started against it', async () => {
+    // A row saved before the maximum existed. The Ride screen reads it as
+    // not set, so it offers no *Ride* and says to set a threshold first.
+    const stub = stubRideController(ridingSnapshot());
+    mounted = await mount(
+      <RideView
+        controller={stub.controller}
+        workouts={workoutStub(OWNER, [record])}
+        analysis={stubAnalysis(OWNER, [], {
+          id: OWNER,
+          displayName: 'A',
+          createdAt: unixSeconds(1),
+          thresholdPower: watts(2000),
+        })}
+      />,
+    );
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+
+    expect(
+      queryAll(mounted.container, 'button').some((each) => each.textContent === 'Ride Hold'),
+    ).toBe(false);
+    expect(mounted.container.textContent).toContain(
+      'Set your threshold power on the Analysis screen first',
+    );
+    expect(stub.calls.startWorkoutWith).toStrictEqual([]);
   });
 
   it('own power without a heart rate: no context, so every hold block rides steady and says why', async () => {
@@ -1803,7 +1830,7 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     expect(queryAll(document, '[data-oyl-workout-graph]')).toHaveLength(1);
   });
 
-  it('puts it after the trainer group and before Sensors: every control and sentence first', async () => {
+  it('puts it after the trainer group, with Sensors put away (D4): every control and sentence first', async () => {
     await show(riding(workout()));
     const group = document.querySelector('.oyl-ride__group--graph');
     const trainer = document.querySelector('.oyl-ride__group--trainer');
@@ -1812,9 +1839,10 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     expect(trainer?.contains(group ?? null)).toBe(false);
     expect(after(document.querySelector('.oyl-ride__group--live'), group)).toBe(true);
     expect(after(trainer, group)).toBe(true);
-    expect(after(group, document.querySelector('.oyl-ride__group--sensors'))).toBe(true);
+    // D4, #3837: Sensors is put away while the workout runs, so nothing follows it.
+    expect(document.querySelector('.oyl-ride__group--sensors')).toBeNull();
     // The workout's own control and sentences are before it, where they were.
-    expect(after(buttonNamed('End workout'), group)).toBe(true);
+    expect(after(buttonNamed('End workout and save'), group)).toBe(true);
     const sentences = queryAll(document, '.oyl-ride__group--trainer p').map(
       (each) => each.textContent ?? '',
     );

@@ -67,10 +67,12 @@ import {
   type ReplanRecord,
   type Seconds,
   type UnixSeconds,
+  type Watts,
 } from '@onyourleft/domain';
 import type {
   ActivityId,
   AthleteId,
+  DraftStrengthFact,
   LapId,
   NewActivity,
   NewFinishedRide,
@@ -81,6 +83,7 @@ import type {
   RecordingSessionId,
   RideFacts,
   RoomRaceFact,
+  RouteId,
   StreamChannelValue,
 } from '@onyourleft/store';
 
@@ -156,6 +159,12 @@ export interface RideToSaveInput {
    */
   readonly workoutBlocks?: readonly RecordedWorkoutBlock[] | undefined;
   /**
+   * The threshold the ride's workout was ridden against — #3670, the
+   * recording's own (`Recorder.workoutThreshold`), kept with the ride beside
+   * its blocks (`packages/store` §`RideFacts.workoutThreshold`).
+   */
+  readonly workoutThreshold?: Watts | undefined;
+  /**
    * The checkpoint this ride was recorded into — #1326. The store sets its
    * `savedAs` in the same transaction as the ride, so a crash after the save
    * cannot leave the ride offered for saving a second time.
@@ -188,12 +197,27 @@ export interface RideToSaveInput {
    */
   readonly groupRide?: GroupRideFact | undefined;
   /**
+   * The draft strength this ride was ridden at in a room, lowest and highest
+   * — #4591: known only while riding, like {@link draft}
+   * (`ride/room-draft-record.ts`). Absent for a ride in no room that drafts,
+   * and for one recovered after a crash.
+   */
+  readonly draftStrength?: DraftStrengthFact | undefined;
+  /**
    * Whether some of this ride was ridden in the trainer game's open world —
    * #3088, as the recorder kept it (`recorder.ts` §`openWorld`), so a ride
    * recovered after a crash says so too. Saved as `RideFacts.openWorld`,
    * which keeps the ride off every segment.
    */
   readonly openWorld?: boolean | undefined;
+  /**
+   * The route this ride was ridden on in the game — #4351, ADR 0112 D-8.2: a
+   * saved route's id, or a built-in circuit's, level's or preset's
+   * (`@onyourleft/store` §`ridableRouteId`). Saved as `ActivityRecord.routeId`,
+   * where `listRouteAttempts` finds it. Absent for a ride on no route, and for
+   * one recovered after a crash.
+   */
+  readonly routeId?: RouteId | undefined;
 }
 
 /**
@@ -240,6 +264,8 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
     movingTime: input.movingTime,
     distance: rideDistance(series),
     hasPosition: series.channels.latitude !== undefined,
+    // #4351: the route the game rode, where the rider's attempts are found.
+    ...(input.routeId === undefined ? {} : { routeId: input.routeId }),
     ...(average === undefined ? {} : { averagePower: average }),
     // #2433: worked out once, here, while the samples are in hand — and frozen,
     // so a later change of weight or age in Settings does not rewrite it. No
@@ -278,6 +304,12 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
         : {
             workoutBlocks: workoutBlocksToSave(input.workoutBlocks, series, input.movingTime),
           }),
+      // #3670: only beside the blocks it is the threshold of.
+      ...(input.workoutThreshold === undefined ||
+      input.workoutBlocks === undefined ||
+      input.workoutBlocks.length === 0
+        ? {}
+        : { workoutThreshold: input.workoutThreshold }),
       // #2451: known only to the ride that rode it, like the blocks above.
       ...(input.draft?.drafted === true ? { drafted: true } : {}),
       ...(input.draft?.draftSpans === undefined || input.draft.draftSpans.length === 0
@@ -287,6 +319,8 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
       ...(input.pacerModel === undefined ? {} : { pacerModel: input.pacerModel }),
       // #3303: and its group ride, known only to the ride that rode it.
       ...(input.groupRide === undefined ? {} : { groupRide: input.groupRide }),
+      // #4591: and the draft strength it was ridden at in a room.
+      ...(input.draftStrength === undefined ? {} : { draftStrength: input.draftStrength }),
       // #3088: and of the open world, which keeps the ride off every segment.
       ...(input.openWorld === true ? { openWorld: true } : {}),
     },

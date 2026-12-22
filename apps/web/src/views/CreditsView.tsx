@@ -156,6 +156,12 @@ export interface CreditsViewProps {
    */
   readonly levelsNotice?: () => Promise<string>;
   /**
+   * Reads the built-in preset routes' ODbL notice (#4335, ADR 0112 D-5.2),
+   * the copy in `public/licences/`. Defaults to {@link loadPresetsNotice}; a
+   * prop so a test can hand in one that fails to load.
+   */
+  readonly presetsNotice?: () => Promise<string>;
+  /**
    * Works the build copies in rather than commits — #618. Defaults to
    * `credits.ts` §`COPIED_WORKS`; a prop so a fixture manifest can be rendered
    * with nothing beside it.
@@ -457,6 +463,11 @@ export async function loadLevelsNotice(): Promise<string> {
   return (await import('../../public/licences/levels-ODbL.txt?raw')).default;
 }
 
+/** The built-in preset routes' notice, read into the page — #4335, as {@link loadCircuitsNotice}. */
+export async function loadPresetsNotice(): Promise<string> {
+  return (await import('../../public/licences/presets-ODbL.txt?raw')).default;
+}
+
 export function CreditsView({
   manifest,
   notices,
@@ -465,6 +476,7 @@ export function CreditsView({
   licenceText = loadShippedLicence,
   circuitsNotice = loadCircuitsNotice,
   levelsNotice = loadLevelsNotice,
+  presetsNotice = loadPresetsNotice,
   copied = COPIED_WORKS,
 }: CreditsViewProps): JSX.Element {
   const credits = useMemo(
@@ -641,6 +653,29 @@ export function CreditsView({
             failedLabel="Could not open the notice"
             failed="The Delivery levels’ licence notice could not be read just now. It is also in this project’s public repository, beside the level files."
             marker={{ 'data-levels-notice': '' }}
+          />
+          {/*
+          #4335, ADR 0112 D-5.2: and the files of the built-in preset routes on
+          famous US roads, a third database derived from OpenStreetMap: each
+          route's line. USGS 3DEP is credited as a courtesy.
+        */}
+          <p data-credit="presets">
+            It also ships the files of its built-in preset routes on famous roads in the United
+            States. Each one follows streets drawn from OpenStreetMap, so each file is made
+            available under the{' '}
+            <a href={ODBL_LICENCE_URL} target="_blank" rel="noreferrer">
+              Open Database License 1.0
+            </a>{' '}
+            too. Their heights come from the USGS 3D Elevation Program, which is in the public
+            domain.
+          </p>
+          <ReadInPlace
+            load={presetsNotice}
+            summary="Read the preset routes’ licence notice"
+            reading="Reading the notice this app carries."
+            failedLabel="Could not open the notice"
+            failed="The preset routes’ licence notice could not be read just now. It is also in this project’s public repository, beside the preset route files."
+            marker={{ 'data-presets-notice': '' }}
           />
           {/*
           #1975: the map archive also carries a land-cover layer derived from

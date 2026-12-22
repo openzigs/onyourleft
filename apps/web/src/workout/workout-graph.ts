@@ -110,6 +110,17 @@
  * the rider is making now. Nothing is marked as held instead: the plan asks
  * for nothing while its clock is stopped.
  *
+ * ## After a threshold test's effort ends early — #3845
+ *
+ * A stall or *Stop the test* sends the rider straight to the cool-down, on
+ * the same clock. The plan lane then reads the cool-down's place on the
+ * written timeline ({@link planElapsed}): the caption's block, the block
+ * outlined and the now line are the cool-down's, and the rail is filled up
+ * to where the effort ended and again from the cool-down's start, never over
+ * the steps between ({@link skippedByTest}). The sentence under the graph
+ * says why the line has jumped. The clock written beside the line, and the
+ * last two lanes, stay on the ride's clock: they are what was ridden.
+ *
  * ## Room for a re-plan — #1244
  *
  * {@link WorkoutGraphInput.replaced} is what the plan was before a re-plan
@@ -136,7 +147,9 @@ import {
 import { formatDuration } from '../format';
 import { durationText } from '../workouts/library';
 
-import { nowNext } from './now-next';
+import { bandLimits } from './band-limits';
+import { nowNext, plannedElapsed } from './now-next';
+import { ERG_STEP_RAMP_SECONDS } from './session';
 
 /** How far back the third lane reaches: five minutes. */
 export const TRACE_WINDOW_SECONDS = 300;
@@ -221,6 +234,19 @@ export const TRACE_LANE_INSET = 10;
 export const HELD_GRACE_SECONDS = 3;
 
 /**
+ * How long after a block starts the graph waits before it calls a confirmed
+ * target that is not the block's a different target — #4425:
+ * {@link HELD_GRACE_SECONDS} after the last step of the ramp a large rise is
+ * written as (`session.ts` §`ERG_STEP_RAMP_SECONDS`), which is written on the
+ * ramp's last tick. Until then the trainer truthfully holds a step of the
+ * ramp: a write on its way, as in the second after any block change, and not
+ * a clamp, a refusal or an ease. ⚠️ Only for the start of a block: a hold
+ * stuck on a target ({@link holdMismatchHasLasted}) is still told after
+ * {@link HELD_GRACE_SECONDS}, because a hold's own changes are not ramped.
+ */
+export const BLOCK_START_GRACE_SECONDS = HELD_GRACE_SECONDS + ERG_STEP_RAMP_SECONDS - 1;
+
+/**
  * How far the confirmed target may be from the plan's before the block is
  * drawn at the confirmed height. A trainer confirms whole watts and the plan
  * is a share of threshold, so the two differ by a rounding at the best of
@@ -234,6 +260,20 @@ export const HELD_TOLERANCE_WATTS = 2;
  */
 const TRACE_MINIMUM_SPAN_SHARE = 0.4;
 const TRACE_MINIMUM_SPAN_WATTS = 40;
+
+/**
+ * #3661: the third lane spans at least this many of the current band's
+ * widths, so a rider inside the band is seen to be inside it rather than
+ * magnified into a wobble. The two floors above still hold beside it.
+ */
+export const TRACE_MINIMUM_BAND_WIDTHS = 4;
+
+/**
+ * #3661: how far past the current target the lane reaches on its short side,
+ * as a share of its long side — over a half, so the target stands in the
+ * lane's middle third after the breathing room and the rounding.
+ */
+const TRACE_CENTRE_SHARE = 0.6;
 
 /** The room left beyond the highest and lowest value, as a share of the span. */
 const TRACE_BREATHING_SHARE = 0.05;
@@ -454,16 +494,56 @@ export interface HeartRateLanePaths {
   readonly lowAt: number;
 }
 
-/** The lane of the last few minutes. */
+/**
+ * The lane of the last few minutes — #3661: the confirmed target as the band
+ * the rider is asked to ride in, the rider's power as a line over it, and
+ * the newest reading marked.
+ */
 export interface TraceLanePaths {
-  /** The confirmed target as closed steps down to the ground, and their top edge. */
-  readonly targetArea: string;
+  /**
+   * The band to ride in (`band-limits.ts`, the gauge's own), as closed shapes
+   * between its low and high, one per run of seconds with a confirmed target:
+   * a gap wherever none was confirmed. Vertices only where the target changes.
+   */
+  readonly bandArea: string;
+  /** The band's two edges, as open lines. */
+  readonly bandEdges: string;
+  /**
+   * The confirmed target itself, the band's centre line: a step at each
+   * change. The HUD strip draws it dashed (`workoutStripPaths`).
+   */
   readonly targetEdge: string;
   readonly power: string;
-  /** The watts the bottom and the top of the lane stand for. @see traceScale */
+  /**
+   * The newest reading: a zero-length path at the power line's right-hand
+   * end, drawn as a round dot over a wider `surface` casing. Empty when the
+   * newest second has no reading.
+   */
+  readonly newest: string;
+  /** The watts the bottom and the top of the lane stand for. @see bandTraceScale */
   readonly bottomWatts: number;
   readonly topWatts: number;
+  /**
+   * The target the trainer holds now and where its number stands on the
+   * scale, 0 at the top of the lane to 1 at its bottom; `undefined` with none
+   * held ({@link heldNow}).
+   */
+  readonly target: { readonly watts: number; readonly at: number } | undefined;
+  /** The time axis under the lane: "-5 min" to "now". @see TRACE_AXIS_LABELS */
+  readonly axis: readonly TraceAxisLabel[];
 }
+
+/** A number on the five-minute lanes' time axis — #3661. */
+export interface TraceAxisLabel {
+  readonly text: string;
+  /** Along the lane, 0 at its left edge to 1 at its right. */
+  readonly at: number;
+  /** Kept where the axis is thinned (a narrow lane, twice the text size): the two ends. */
+  readonly keep: boolean;
+}
+
+/** The time axis's words, a minute apart, from the window's start to now — #3661. */
+export const TRACE_AXIS_LABELS = ['-5 min', '-4', '-3', '-2', '-1', 'now'] as const;
 
 export interface WorkoutGraphPaths {
   readonly plan: PlanLanePaths;
@@ -488,6 +568,65 @@ function segmentNow(
   elapsed: number,
 ): BlockChartSegment | undefined {
   return segments.find((segment) => segment.startsAt <= elapsed && elapsed < segment.endsAt);
+}
+
+/**
+ * Where the plan lane's marks stand on the WRITTEN timeline — #3845: the
+ * ride's clock, except in a threshold test's cool-down after an effort that
+ * ended early, where it is the cool-down's own place (`now-next.ts`
+ * §`plannedElapsed`, the one rule). The block number, the block outlined,
+ * the now line and the ridden rail read it, so after a stall on a ramp step
+ * they are in the cool-down and not on the step the clock has reached.
+ *
+ * ⚠️ The plan lane only. The last two lanes are drawn on the ride's clock,
+ * which is what their samples carry: they show what was ridden, second by
+ * second, and a test's early end does not move them.
+ */
+function planElapsed(input: WorkoutGraphInput): number {
+  return plannedElapsed(input.elapsedSeconds, input.test);
+}
+
+/**
+ * The stretch of the written timeline a threshold test left unridden — #3845:
+ * from where its effort ended early to the written cool-down. `undefined`
+ * outside a test's cool-down, and for a test that ran its course (its effort
+ * ended where it is written, so nothing was skipped).
+ */
+export function skippedByTest(
+  input: WorkoutGraphInput,
+): { readonly from: number; readonly to: number } | undefined {
+  const from = input.test?.effort?.endsAt;
+  if (from === undefined || !Number.isFinite(from)) {
+    return undefined;
+  }
+  // The effort's end on the written timeline: the cool-down's start once it
+  // is over, the clock itself otherwise.
+  const to = plannedElapsed(from, input.test);
+  return to > from ? { from, to } : undefined;
+}
+
+/**
+ * The part of a bar already ridden, as closed bars from the start to `at`
+ * across `span` seconds — #3845: two of them when a test skipped a stretch,
+ * so the steps it never rode are not filled as ridden. Empty at the start.
+ */
+function riddenBars(
+  at: number,
+  skipped: { readonly from: number; readonly to: number } | undefined,
+  span: number,
+  height: number,
+): string {
+  if (!(span > 0) || !(at > 0) || !Number.isFinite(at / span)) {
+    return '';
+  }
+  const x = (seconds: number): string =>
+    coordinate((Math.min(Math.max(0, seconds), span) / span) * CHART_WIDTH);
+  const bar = (from: number, to: number): string =>
+    `M${x(from)} 0H${x(to)}V${coordinate(height)}H${x(from)}Z`;
+  if (skipped === undefined || at <= skipped.from) {
+    return bar(0, at);
+  }
+  return bar(0, skipped.from) + (at > skipped.to ? bar(skipped.to, at) : '');
 }
 
 /** What the plan asks for at a moment inside a segment, as a share of threshold. */
@@ -603,9 +742,10 @@ function holdMismatchHasLasted(input: WorkoutGraphInput, holdingWatts: number): 
  *    it, so a ramp is judged against its whole span rather than this
  *    instant: only a target OUTSIDE what the ramp ever asks is a different
  *    target. (A clamp INSIDE the span is rule 3's.)
- *    ⚠️ And not in the first {@link HELD_GRACE_SECONDS} seconds of a block,
- *    when the trainer still holds the block before because the new write has
- *    not been acknowledged yet.
+ *    ⚠️ And not in the first {@link BLOCK_START_GRACE_SECONDS} seconds of a
+ *    block, when the trainer still holds the block before because the new
+ *    write has not been acknowledged yet, or a step of the ramp a large rise
+ *    is written as (#4425).
  *
  * ## ⚠️ A heart-rate hold's own target is not "held instead"
  *
@@ -645,12 +785,14 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
   ) {
     return undefined;
   }
-  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
+  // #3845: the block on the written timeline, as the plan lane draws it.
+  const at = planElapsed(input);
+  const segment = segmentNow(input.timeline.segments, at);
   if (segment === undefined || !targeted(segment)) {
     return undefined;
   }
   const held = heldNow(input);
-  const asksNow = Math.round(shareAt(segment, input.elapsedSeconds) * thresholdWatts);
+  const asksNow = Math.round(shareAt(segment, at) * thresholdWatts);
   if (input.refused === true) {
     return { heldWatts: held, plannedWatts: asksNow, by: 'plan', why: 'not-sent' };
   }
@@ -663,7 +805,7 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
     }
     const asked = input.hold.target;
     if (
-      input.elapsedSeconds - segment.startsAt < HELD_GRACE_SECONDS ||
+      at - segment.startsAt < BLOCK_START_GRACE_SECONDS ||
       !Number.isFinite(asked) ||
       Math.abs(held - asked) <= HELD_TOLERANCE_WATTS ||
       !holdMismatchHasLasted(input, held)
@@ -680,8 +822,9 @@ export function heldInstead(input: WorkoutGraphInput): HeldInstead | undefined {
       why: 'different',
     };
   }
-  if (input.elapsedSeconds - segment.startsAt < HELD_GRACE_SECONDS) {
-    // The write for this block may still be on its way. @see HELD_GRACE_SECONDS
+  if (at - segment.startsAt < BLOCK_START_GRACE_SECONDS) {
+    // The write for this block may still be on its way, or on its ramp.
+    // @see BLOCK_START_GRACE_SECONDS
     return undefined;
   }
   const low = Math.min(segment.from, segment.to) * thresholdWatts;
@@ -723,7 +866,10 @@ function outlineOf(paths: BlockChartPaths): string {
 
 function planLane(input: WorkoutGraphInput): PlanLanePaths {
   const total = input.timeline.totalSeconds;
-  const elapsed = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
+  // #3845: where the marks stand is the written timeline's place; the clock
+  // written beside the line is the ride's own.
+  const elapsed = Math.min(Math.max(0, planElapsed(input)), Math.max(0, total));
+  const clock = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
   const held = heldInstead(input);
   // ⚠️ No step for a target that was NOT SENT: whatever the trainer holds
   // then is from before this block, and a step here would draw it as this
@@ -827,8 +973,8 @@ function planLane(input: WorkoutGraphInput): PlanLanePaths {
     )} ${coordinate(CAP_HEIGHT)}Z`,
     nowFraction: fraction,
     railTrack: `M0 0H${coordinate(CHART_WIDTH)}V${coordinate(RAIL_HEIGHT)}H0Z`,
-    railFill: fraction > 0 ? `M0 0H${coordinate(x)}V${coordinate(RAIL_HEIGHT)}H0Z` : '',
-    ...timeAxis(span, fraction, elapsed),
+    railFill: fraction > 0 ? riddenBars(elapsed, skippedByTest(input), span, RAIL_HEIGHT) : '',
+    ...timeAxis(span, fraction, clock),
   };
 }
 
@@ -965,7 +1111,7 @@ function currentOutline(
   span: number,
   y: (share: number) => number,
 ): string {
-  const segment = segmentNow(input.timeline.segments, input.elapsedSeconds);
+  const segment = segmentNow(input.timeline.segments, planElapsed(input));
   if (segment === undefined || !(span > 0)) {
     return '';
   }
@@ -1120,7 +1266,9 @@ function steps(
 }
 
 /**
- * The watts the bottom and the top of the third lane stand for.
+ * The watts the bottom and the top of the HUD strip's power lane stand for —
+ * #1307's scale, which was the Ride screen's last lane's too until #3661
+ * gave that lane {@link bandTraceScale}.
  *
  * ⚠️ **Not from zero**, deliberately. What a rider reads here is power AGAINST
  * the target, and at 225 W a rider eight watts off is three per cent of a
@@ -1132,7 +1280,7 @@ function steps(
  * The two ends are written on the lane, in watts, so the fitted scale can be
  * read; they are drawn {@link TRACE_LANE_INSET} in from its edges.
  */
-function traceScale(samples: readonly WorkoutTraceSample[]): {
+function stripTraceScale(samples: readonly WorkoutTraceSample[]): {
   readonly bottomWatts: number;
   readonly topWatts: number;
 } {
@@ -1164,8 +1312,19 @@ function traceScale(samples: readonly WorkoutTraceSample[]): {
   };
 }
 
-function traceLane(samples: readonly WorkoutTraceSample[], end: number): TraceLanePaths {
-  const { bottomWatts, topWatts } = traceScale(samples);
+/**
+ * The HUD strip's power lane — #1307's drawing, kept as it was for the strip
+ * by #3661, which redrew only the Ride screen's lane ({@link bandTraceLane}).
+ * The strip has its own issue (#3662).
+ */
+interface StripTraceLane {
+  /** The confirmed target's stepped edge. */
+  readonly targetEdge: string;
+  readonly power: string;
+}
+
+function stripTraceLane(samples: readonly WorkoutTraceSample[], end: number): StripTraceLane {
+  const { bottomWatts, topWatts } = stripTraceScale(samples);
   const x = (at: number): number =>
     ((at - (end - TRACE_WINDOW_SECONDS)) / TRACE_WINDOW_SECONDS) * CHART_WIDTH;
   const y = (watts: number): number =>
@@ -1180,11 +1339,147 @@ function traceLane(samples: readonly WorkoutTraceSample[], end: number): TraceLa
     x,
   );
   return {
-    targetArea: target.area,
     targetEdge: target.edge,
     power: brokenLine(samples, (sample) => sample.power, x, y),
+  };
+}
+
+/**
+ * The watts the bottom and the top of the third lane stand for.
+ *
+ * ⚠️ **Not from zero**, deliberately. What a rider reads here is power AGAINST
+ * the target, and at 225 W a rider eight watts off is three per cent of a
+ * zero-based lane: a flat line on a flat step. So the lane is fitted to what
+ * is in the window — the rider's power and, since #3661, the BAND to ride in
+ * at each second — with room either side: at least
+ * {@link TRACE_MINIMUM_SPAN_SHARE} of the highest value and
+ * {@link TRACE_MINIMUM_SPAN_WATTS}, and it reaches zero only when something
+ * in the window does (an eased target, a rider who stopped). The two ends are
+ * written on the lane, in watts, so the fitted scale can be read; they are
+ * drawn {@link TRACE_LANE_INSET} in from its edges.
+ *
+ * #3661 adds two rules for the target the trainer holds now:
+ *
+ * - the lane spans at least {@link TRACE_MINIMUM_BAND_WIDTHS} of that
+ *   target's band, so a rider riding in the band is drawn inside it;
+ * - that target stands in the lane's middle third: the short side is
+ *   reached out to {@link TRACE_CENTRE_SHARE} of the long one, and after
+ *   the rounding a step of 10 W is added on whichever side still needs it.
+ *   (Not below 0 W: a lane never reaches under zero.)
+ */
+function bandTraceScale(
+  samples: readonly WorkoutTraceSample[],
+  current: number | undefined,
+): { readonly bottomWatts: number; readonly topWatts: number } {
+  let lowest = Infinity;
+  let highest = 0;
+  const include = (value: number | undefined): void => {
+    if (finite(value)) {
+      lowest = Math.min(lowest, Math.max(0, value));
+      highest = Math.max(highest, value);
+    }
+  };
+  for (const sample of samples) {
+    include(sample.power);
+    if (finite(sample.target)) {
+      const band = bandLimits(sample.target);
+      include(band.low);
+      include(band.high);
+    }
+  }
+  const band = current === undefined ? undefined : bandLimits(current);
+  include(band?.low);
+  include(band?.high);
+  if (lowest === Infinity) {
+    return { bottomWatts: 0, topWatts: TRACE_MINIMUM_SPAN_WATTS };
+  }
+  if (current !== undefined) {
+    const below = current - lowest;
+    const above = highest - current;
+    if (above < below * TRACE_CENTRE_SHARE) highest = current + below * TRACE_CENTRE_SHARE;
+    if (below < above * TRACE_CENTRE_SHARE) {
+      lowest = Math.max(0, current - above * TRACE_CENTRE_SHARE);
+    }
+  }
+  const span = Math.max(
+    highest - lowest,
+    highest * TRACE_MINIMUM_SPAN_SHARE,
+    TRACE_MINIMUM_SPAN_WATTS,
+    band === undefined ? 0 : (band.high - band.low) * TRACE_MINIMUM_BAND_WIDTHS,
+  );
+  const room = (span - (highest - lowest)) / 2 + span * TRACE_BREATHING_SHARE;
+  let bottomWatts = Math.max(0, Math.floor((lowest - room) / 10) * 10);
+  let topWatts = Math.ceil((highest + room) / 10) * 10;
+  if (current !== undefined) {
+    // The rounding moved an end by up to 10 W: step the other out until the
+    // target is in the middle third again.
+    while ((current - bottomWatts) / (topWatts - bottomWatts) > 2 / 3) topWatts += 10;
+    while (bottomWatts > 0 && (current - bottomWatts) / (topWatts - bottomWatts) < 1 / 3) {
+      bottomWatts = Math.max(0, bottomWatts - 10);
+    }
+  }
+  return { bottomWatts, topWatts };
+}
+
+/**
+ * The Ride screen's third lane — #3661. The band at each second is
+ * `band-limits.ts`'s around the target the trainer confirmed at that second,
+ * built from runs of equal target by {@link steps} (vertices only where the
+ * target changes), with the target as its centre line; a second with no
+ * confirmed target is a gap in both.
+ */
+function bandTraceLane(
+  samples: readonly WorkoutTraceSample[],
+  input: WorkoutGraphInput,
+): TraceLanePaths {
+  const end = input.elapsedSeconds;
+  const current = heldNow(input);
+  const { bottomWatts, topWatts } = bandTraceScale(samples, current);
+  const x = (at: number): number =>
+    ((at - (end - TRACE_WINDOW_SECONDS)) / TRACE_WINDOW_SECONDS) * CHART_WIDTH;
+  const y = (watts: number): number =>
+    TRACE_LANE_HEIGHT -
+    TRACE_LANE_INSET -
+    ((Math.max(bottomWatts, watts) - bottomWatts) / (topWatts - bottomWatts)) *
+      (TRACE_LANE_HEIGHT - 2 * TRACE_LANE_INSET);
+  const band = steps(
+    samples,
+    (sample) => (finite(sample.target) ? y(bandLimits(sample.target).high) : undefined),
+    (sample) => y(bandLimits(sample.target ?? 0).low),
+    x,
+  );
+  const centre = steps(
+    samples,
+    (sample) => (finite(sample.target) ? y(sample.target) : undefined),
+    () => TRACE_LANE_HEIGHT,
+    x,
+  );
+  const last = samples.at(-1);
+  const newest =
+    last !== undefined && finite(last.power)
+      ? `M${coordinate(x(last.at))} ${coordinate(y(last.power))}h0`
+      : '';
+  return {
+    bandArea: band.area,
+    bandEdges: band.edge + band.floorEdge,
+    targetEdge: centre.edge,
+    power: brokenLine(samples, (sample) => sample.power, x, y),
+    newest,
     bottomWatts,
     topWatts,
+    target:
+      current === undefined ? undefined : { watts: current, at: y(current) / TRACE_LANE_HEIGHT },
+    axis: TRACE_AXIS_LABELS.map((text, index) => {
+      const at =
+        end -
+        TRACE_WINDOW_SECONDS +
+        (index * TRACE_WINDOW_SECONDS) / (TRACE_AXIS_LABELS.length - 1);
+      return {
+        text,
+        at: x(at) / CHART_WIDTH,
+        keep: index === 0 || index === TRACE_AXIS_LABELS.length - 1,
+      };
+    }),
   };
 }
 
@@ -1250,7 +1545,7 @@ export function workoutGraphPaths(input: WorkoutGraphInput): WorkoutGraphPaths {
   return {
     plan: planLane(input),
     heartRate: heartRateLane(samples, input.elapsedSeconds),
-    trace: traceLane(samples, input.elapsedSeconds),
+    trace: bandTraceLane(samples, input),
   };
 }
 
@@ -1296,12 +1591,14 @@ export interface WorkoutStripPaths {
 export function workoutStripPaths(input: WorkoutGraphInput): WorkoutStripPaths {
   const samples = windowed(input);
   const total = input.timeline.totalSeconds;
-  const elapsed = Math.min(Math.max(0, input.elapsedSeconds), Math.max(0, total));
+  // #3845: the bar is the plan's, so it stands where the plan lane's line does.
+  const elapsed = Math.min(Math.max(0, planElapsed(input)), Math.max(0, total));
   const fraction = total > 0 && Number.isFinite(elapsed / total) ? elapsed / total : 0;
   const x = coordinate(fraction * CHART_WIDTH);
   const heartRate =
     samples.at(-1)?.range === undefined ? undefined : heartRateLane(samples, input.elapsedSeconds);
-  const trace = heartRate === undefined ? traceLane(samples, input.elapsedSeconds) : undefined;
+  // #3661 redrew the Ride screen's lane only: the strip keeps #1307's.
+  const trace = heartRate === undefined ? stripTraceLane(samples, input.elapsedSeconds) : undefined;
   // ⚠️ Paused, no DASHED path (#1313, the owner's ruling of 2026-11-05): the
   // strip's text and bar say the pause, and the pre-pause target running to
   // the right edge says an ask the trainer is not holding. The line already
@@ -1323,7 +1620,8 @@ export function workoutStripPaths(input: WorkoutGraphInput): WorkoutStripPaths {
           },
     laneHeight: heartRate !== undefined ? HEART_RATE_LANE_HEIGHT : TRACE_LANE_HEIGHT,
     progress: {
-      done: fraction > 0 ? `M0 0H${x}V${coordinate(STRIP_PROGRESS_HEIGHT)}H0Z` : '',
+      done:
+        fraction > 0 ? riddenBars(elapsed, skippedByTest(input), total, STRIP_PROGRESS_HEIGHT) : '',
       now: `M${x} ${coordinate(-STRIP_NOW_OVERHANG)}V${coordinate(
         STRIP_PROGRESS_HEIGHT + STRIP_NOW_OVERHANG,
       )}`,
@@ -1373,10 +1671,22 @@ export function graphKeyHeld(held: HeldInstead): string {
     : `${asked} The trainer confirmed ${watts(held.heldWatts)} instead, so nothing is shaded.`;
 }
 
+/**
+ * Why the line has jumped past steps that were written — #3845: a threshold
+ * test whose effort ended early goes straight to its cool-down, so the line
+ * stands there and the rail is not filled over the steps in between. DRAFT
+ * wording for the owner.
+ */
+export function graphKeySkipped(skipped: { readonly from: number }): string {
+  return `The effort ended at ${formatDuration(skipped.from)}. The steps written after it are not ridden, so the line has moved on to the cool-down.`;
+}
+
 /** Everything said under the graph, or an empty string when there is nothing to explain. */
 export function workoutGraphKey(input: WorkoutGraphInput): string {
   const held = heldInstead(input);
+  const skipped = skippedByTest(input);
   return [
+    ...(skipped === undefined ? [] : [graphKeySkipped(skipped)]),
     ...(held === undefined ? [] : [graphKeyHeld(held)]),
     ...((input.replaced ?? []).length > 0 ? [GRAPH_KEY_REPLACED] : []),
   ].join(' ');
@@ -1457,6 +1767,20 @@ export function leftInBlock(input: WorkoutGraphInput): string | undefined {
 export interface LaneLabel {
   readonly title: string;
   readonly reading: string;
+  /**
+   * #3661: {@link reading} in its parts, where the caption sets them apart
+   * at the `lead` size — the third lane's target and power. Their join with
+   * " · " is {@link reading}.
+   */
+  readonly parts?: readonly string[] | undefined;
+  /**
+   * #3661: the parts say more than the two numbers — "Paused", what the plan
+   * asks beside what the trainer holds, no target, no power reading — and are written
+   * at the caption's own size, as before: at the `lead` size they are wider
+   * than the lane beside the plan, and the lines they wrap to push the graph
+   * under the fold on the owner's tablet (measured).
+   */
+  readonly qualified?: boolean | undefined;
 }
 
 export const GRAPH_TITLE_PLAN = 'Workout';
@@ -1471,7 +1795,9 @@ export function blockNumber(
   input: WorkoutGraphInput,
 ): { readonly number: number; readonly of: number } | undefined {
   const segments = input.timeline.segments;
-  const segment = segmentNow(segments, input.elapsedSeconds);
+  // #3845: in a test's cool-down, the cool-down's block and not the ramp
+  // step the clock has reached.
+  const segment = segmentNow(segments, planElapsed(input));
   return segment === undefined
     ? undefined
     : { number: segments.indexOf(segment) + 1, of: segments.length };
@@ -1566,7 +1892,12 @@ export function workoutGraphLabels(input: WorkoutGraphInput): {
             ? `${String(Math.round(now.heartRate))} bpm`
             : 'No reading',
         },
-    trace: { title: GRAPH_TITLE_TRACE, reading: `${targetWords(input, true)} · ${power}` },
+    trace: {
+      title: GRAPH_TITLE_TRACE,
+      reading: `${targetWords(input, true)} · ${power}`,
+      parts: [targetWords(input, true), power],
+      qualified: !/^Target \d+ W$/.test(targetWords(input, true)) || !finite(now.power),
+    },
   };
 }
 
@@ -1615,7 +1946,11 @@ export function workoutStripLines(input: WorkoutGraphInput): readonly [string, .
  */
 export function workoutGraphText(
   input: WorkoutGraphInput,
-  options: { readonly range?: boolean; readonly scale?: boolean } = {},
+  options: {
+    readonly range?: boolean;
+    readonly scale?: boolean;
+    readonly band?: boolean;
+  } = {},
 ): string {
   // `range: false` is the HUD strip in a pause (#1313): it draws no dashed
   // range, so its name does not give one. It still draws the heart rate.
@@ -1625,6 +1960,10 @@ export function workoutGraphText(
       Math.max(0, input.elapsedSeconds),
     )} of ${durationText(input.timeline.totalSeconds)} ridden.`,
   ];
+  const skipped = skippedByTest(input);
+  if (skipped !== undefined) {
+    parts.push(graphKeySkipped(skipped));
+  }
   const block = blockNumber(input);
   if (block !== undefined) {
     parts.push(`Riding block ${String(block.number)} of ${String(block.of)}.`);
@@ -1652,6 +1991,13 @@ export function workoutGraphText(
           ? `${confirmed}. The heart-rate hold is eased.`
           : `${confirmed}, where ${ASKER[mark.by]} asks for ${String(mark.plannedWatts)} W.`,
     );
+  }
+  // #3661: the band the third lane draws around what the trainer holds now.
+  // `band: false` is the HUD strip, which draws none; paused, none is drawn.
+  const held = heldNow(input);
+  if (options.band !== false && held !== undefined && !isPaused(input)) {
+    const { low, high } = bandLimits(held);
+    parts.push(`Ride ${String(low)}–${String(high)} W.`);
   }
   const now = readingsNow(input);
   if (finite(now.power)) {
@@ -1689,6 +2035,6 @@ export function workoutStripName(input: WorkoutGraphInput): string {
   // No scale: the strip draws no plan (#3660).
   return workoutGraphText(
     { ...input, replaced: undefined },
-    { range: !isPaused(input), scale: false },
+    { range: !isPaused(input), scale: false, band: false },
   );
 }

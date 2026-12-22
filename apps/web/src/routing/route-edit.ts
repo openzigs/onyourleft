@@ -543,15 +543,17 @@ export function routeFromEdit(
  * @param opened the route as the editor **first** opened it, when `stored` has
  * since been saved over by this editor: the line's ramped samples are counted
  * against its elevation note, not against one that already counts them.
+ * @param trimKey this device's trim key (#4449), needed only when there is a zone.
  */
-export function replaceRouteLine(
+export async function replaceRouteLine(
   stored: RouteRecord,
   line: EditedLine,
   readAt: UnixSeconds,
   now: UnixSeconds,
   zones: readonly PrivacyZoneRecord[] = [],
   opened: RouteRecord = stored,
-): SaveOutcome {
+  trimKey?: CryptoKey,
+): Promise<SaveOutcome> {
   if (stored.updatedAt !== readAt) {
     return {
       status: 'refused',
@@ -573,7 +575,7 @@ export function replaceRouteLine(
     updatedAt: now === stored.updatedAt ? unixSeconds(now + 1) : now,
   };
   if (stored.visibility !== 'private') {
-    const fault = routeShare(record, zones).faults[0];
+    const fault = (await routeShare(record, zones, trimKey)).faults[0];
     if (fault !== undefined) {
       return {
         status: 'refused',

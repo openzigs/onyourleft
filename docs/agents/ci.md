@@ -1964,7 +1964,7 @@ game run 85 s, the wrapper 825 s and its 14 minutes, each job its 25 minutes and
 install its ten. Nothing left the gate, moved to nightly, or is retried. `test:browser` is
 unchanged, the whole gate in one command, locally.
 
-**A file filter is a pattern over the path**, which is how Playwright 1.63 reads a positional
+**A file filter is a pattern over the path**, which is how Playwright 1.66 reads a positional
 argument (`forceRegExp`, case-insensitive, against the absolute path). Each is written
 `/<name>.browser.spec.ts`, with the slash, because `room.browser.spec.ts` alone also selects
 `ride-room.browser.spec.ts`.
@@ -2367,14 +2367,15 @@ the store's connection rebuilding the WAL index (SQLITE_BUSY_RECOVERY, 261): not
 retry, which every store connection's busy timeout covers. The file says so beside `HOLDER`.
 
 ⚠️ **The browser is pinned by the lockfile, not by the install command.** `@playwright/test`
-**1.63.0** ships Chromium revision **1243**, and `playwright install chromium` fetches whatever the
+**1.66.0** ships Chromium revision **1259**, and `playwright install chromium` fetches whatever the
 installed Playwright names. Bumping Playwright therefore changes the browser under the gate, which
 is a thing to do deliberately and to re-run the gate after — the same posture as the fixture-corpus
 generator in `packages/fit`. ⚠️ **These two numbers move together and are the reason this bump is
 not a routine one.** #206 took 1.56.0 → 1.63.0, which took Chromium **1194 (141.0.7390.37) → 1243
 (153.0.8010.12)** — twelve major browser versions in one version bump, read from each release's own
 `browsers.json` rather than from the changelog. The gate was re-run on the new browser before that
-merge and stayed green. A future bump updates this paragraph in the same pull request; a Dependabot
+merge and stayed green. The 1.63.0 → 1.66.0 bump took Chromium **1243 (153.0.8010.12) → 1259
+(160.0.8195.19)**, read the same way. A future bump updates this paragraph in the same pull request; a Dependabot
 bump that leaves it saying 1.56.0 is the drift §4c forbids.
 
 It runs on `ubuntu-latest`, holds `permissions: contents: read`, and pins `actions/checkout` and
@@ -3405,13 +3406,17 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   `run-concurrently.sh` passes a `::warning::` line through, labelled, and no other workflow
   command), and caches nothing until the pin is updated. When it is OLDER (`dpkg
   --compare-versions`; only the `noble` release pocket readable, say), the cached package verified
-  against the pin is used first, as with the archive down (#3879).
-- **An accepted risk** (#3879, from #3888's security review): `actions/cache` unpacks the cache
-  archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it. Nothing it
-  unpacks runs unverified, and writing a cache scope that `main`'s runs restore needs code running
-  on `main`, which a pull request or a fork does not have; the `ios` shard's Swift package cache
-  carries the same risk. Restoring into a scratch path first would add a step and protect against
-  nothing a pull request can do.
+  against the pin is used first, as with the archive down (#3879); with none, the older git is
+  used, said as a `::warning::` annotation, and not cached (#4188).
+- **An accepted risk** (#3879, from #3888's security review; reworded by #4188): `actions/cache`
+  unpacks the cache archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it,
+  and it restores with `tar -P`, so a crafted archive could write outside that directory, over the
+  checked-out wrapper and pin. The risk rests on who can write the archive: only runs on `main`
+  write the cache scope that other runs restore (a pull request or a fork saves into its own), and
+  no workflow in this repository is triggered by an issue, a comment or `workflow_run`, so nothing
+  untrusted reaches code running on `main`. The `ios` shard's Swift package cache carries the same
+  risk. Restoring into a scratch path first would add a step and protect against nothing a pull
+  request can do.
 - `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing

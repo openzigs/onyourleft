@@ -81,6 +81,7 @@ describe('a rider’s room — #784', () => {
         startsAt: null,
         createdAt: 1_790_001_000,
         closedAt: null,
+        builtInCourse: null,
       });
       expect((await store.findPrivateRoomByCode('a'.repeat(64)))?.roomId).toBe('mine');
       expect(await store.isRoomMember('mine', ATHLETE_B)).toBe(true);
@@ -154,6 +155,21 @@ describe('a rider’s room — #784', () => {
     await opened.read(async (store) => {
       expect((await store.getPrivateRoom('two'))?.closedAt).toBe(1_790_002_000);
       expect(await store.countOpenPrivateRoomsWithRoute(ROUTE, 'one')).toBe(0);
+    });
+  });
+
+  it('keeps the built-in course a room names, and does not count that room among those a route’s file is kept for — #4590', async () => {
+    const opened = await world();
+    await opened.write(async (store) => {
+      await store.createPrivateRoom(newRoom('own', 'f'));
+      await store.createPrivateRoom({ ...newRoom('named', 'g'), builtInCourse: 'preset:fixture' });
+    });
+    await opened.read(async (store) => {
+      expect((await store.getPrivateRoom('named'))?.builtInCourse).toBe('preset:fixture');
+      expect((await store.getPrivateRoom('own'))?.builtInCourse).toBeNull();
+      // Both carry the same digest: only the room with a route is one a file is kept for.
+      expect(await store.countOpenPrivateRoomsWithRoute(ROUTE, 'own')).toBe(0);
+      expect(await store.countOpenPrivateRoomsWithRoute(ROUTE, 'named')).toBe(1);
     });
   });
 

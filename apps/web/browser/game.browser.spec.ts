@@ -67,6 +67,7 @@ import {
   REALISTIC_SURFACES,
   REALISTIC_VEGETATION,
   REALISTIC_VEGETATION_KINDS,
+  grownMapFiles,
 } from '../src/game/realistic-assets';
 import { modelFacts } from '../src/game/realistic-bytes-testing';
 import { readGlb } from '../src/game/model-bytes-testing';
@@ -1401,6 +1402,8 @@ function realisticImageCount(): number {
     REALISTIC_RIDER_MAP_NAMES.length +
     // #966: the wordmark; #3279: the road signs' atlas.
     2 +
+    // #3322: the grown species' leaf atlas and barks, once an image.
+    grownMapFiles().length +
     models.reduce(
       (sum, model) =>
         sum +
@@ -3296,8 +3299,20 @@ const RIDER_GREEN_OVER_RED = { floor: 30, ceiling: 100 } as const;
  * jersey under the orange had green leading red (the white mark and the skin
  * in the square are tinted too, which is why the gap is narrow); the ghost's
  * blue over its green 53.5, and 7.3 on that head.
+ *
+ * ⚠️ **Re-measured for #4356, since #4203 (#968) put the owner's mark on the
+ * jersey.** The red came mostly from the mark: two white chevrons, which the
+ * orange tint turned orange. The mark is now the owner's shield in its own
+ * colours, and the jersey under it is `PACER_KIT`'s blue times the orange,
+ * which is near black. So the bot's back reads 6.30 red over green in this
+ * Chromium on a Mac and 6.73 on the CI runner, identical on a re-run. The
+ * failure the floor is there for is #742's, the bot wearing the rider's teal
+ * kit under its orange (`three-renderer.ts` §`RIDER_KITS` with `bot:
+ * HOUSE_KIT`). On the new kit that reads 1.86. The floor is **4**, between the
+ * two. The bot untinted reads −31.0. The ceiling is unchanged. The ghost's
+ * blue over its green reads 38.1 on the new kit, inside its bounds.
  */
-const BACK_BOT_RED_OVER_GREEN = { floor: 21, ceiling: 45 } as const;
+const BACK_BOT_RED_OVER_GREEN = { floor: 4, ceiling: 45 } as const;
 const BACK_GHOST_BLUE_OVER_GREEN = { floor: 30, ceiling: 90 } as const;
 
 /**
@@ -4164,7 +4179,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(people.bodyFragmentsFlat).toBe(0);
   });
 
-  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, beside the pacer or with the people off, in no call of their own beside people', async ({
+  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, a round or with the people off, in no call of their own beside people', async ({
     harnessRun,
   }, testInfo) => {
     const { sceneryCyclists: cyclists } = await realistic(harnessRun);
@@ -4189,7 +4204,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(cyclists.leastLevelGapInLane).toBeLessThan(CLEAR_METRES - 0.1);
     // One body on each bicycle, where it is drawn.
     expect(cyclists.bodyOffBicycle).toBeLessThan(0.001);
-    // None in a race, beside the pacer, or with the people switched off.
+    // None in a race, a Delivery round, or with the people switched off.
     expect(cyclists.drawnInRaceModes).toBe(0);
     expect(cyclists.drawnPeopleOff).toBe(0);
     // Instances of meshes already drawn: beside people, no call of their own;

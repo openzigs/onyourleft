@@ -24,6 +24,7 @@
  * |---|---|---|---|---|
  * | 1 | the trainer is not doing what the ride says | event | safety | **yes** — #394 |
  * | 2 | a workout fault | event | safety | **yes** — #394 |
+ * | 2′ | a workout has the trainer: the Ride screen's safety notice, once as a workout starts | event (#3837) | Owner decision D4 | **yes** — #3837 |
  * | 3 | the workout block, as it changes | event (#394) | safety | **yes** — #394 |
  * | 4 | the next workout block, ahead of it | event (#398) | safety | no |
  * | 5 | a climb or a descent ahead | event (#399) | attested | no |
@@ -43,6 +44,7 @@
  * | 5g | a standing obstacle ahead on a level (#2362), a Delivery round's end, a crash, a miss and a delivery, in that order | event (#1812) | ADR 0059, DL2; ADR 0065 D-10.9 | the obstacle ahead **yes** (#2362, the owner's ruling of 2026-11-08); the other four no (2026-10-28) |
  * | 5h | a lap race's finish, a hit, a lap, an item and a place, in that order | event (#1904) | ADR 0060 | no |
  * | 5i | the AI pacer's line of feedback, screened, as it arrives | event (#2712) | ADR 0072 D-4 | no |
+ * | 5j | a light ride notice — a riding streak — while it is on the HUD | event (#2388) | #2388's criterion | no — its notice is then a polite status message of its own |
  * | 6 | power off an acknowledged target | ≥ 10 % for ≥ 5 s | attested | no |
  * | 7 | distance to go | a distance tick | attested | no |
  * | 8 | power | a time cadence | attested | no |
@@ -80,6 +82,7 @@
  * | `group-ride-cue` | `GameView`, on a ride with a group (#3303) | `hud/group-ride-hud.ts` §`groupRideCueEvent`, from `group-ride/ride-group.ts`'s cue (#3305) |
  * | `lap-race-*` | nothing yet: #1906 runs a race inside a game ride | `hud/lap-race-announce.ts` §`lapRaceEvents` (#1904) |
  * | `pacer-say` | `GameView` | `game/model-pacer.ts` §`ModelPacer.frame`'s `arrived`: the AI pacer's screened line (#2712) |
+ * | `ride-notice` | `GameView` | `hud/ride-notice.ts` §`streakNotice`, over `GamePort.rideStreak` (#2388) |
  * | readings | `GameView` | `fields.ts` §`hudReadings` |
  *
  * ⚠️ **Rank 1 is broader than its name**, and the name was kept rather than
@@ -266,12 +269,20 @@
  * "owed" rule of #647 — `hud/delivery-announce.ts` holds it, one sentence per
  * kind at most, so what is owed never grows into a queue. ⚠️ **Not in
  * {@link ALWAYS_SPOKEN}**, none of the four: they follow the rider's
- * announcement setting, said only when announcements are on. ⚠️ **The
- * obstacle ahead IS in it** (#2362): the owner's ruling of 2026-11-08 on PR
- * #2378 says a hazard is always said, whatever the setting, because ADR 0065
- * D-10.9 allows no warning carried by sight alone. That is the
+ * announcement setting, said only when announcements are on. That is the
  * owner's ruling of 2026-10-28 on #1812 ("Only when announcements on"), which
  * reversed this PR's first cut. It decides nothing about #1316's `lap-ended`.
+ * ⚠️ **The obstacle ahead IS in it** (#2362): the owner's ruling of 2026-11-08
+ * on PR #2378 says a hazard is always said, whatever the setting, because ADR
+ * 0065 D-10.9 allows no warning carried by sight alone. ⚠️ **So with
+ * announcements off, a hazard sentence can hold the one window ahead of
+ * "Control lost"** (#2395): a safety sentence higher in {@link PRIORITY} still
+ * takes the slot from a hazard sentence that is waiting for it, because a
+ * waiting event gives way to any higher one, but a hazard sentence already
+ * said is not taken back, so "Control lost" can be up to
+ * {@link ANNOUNCE_WINDOW_SECONDS} late behind it. The same holds for the house
+ * to skip (#2365). Taking the window from a sentence already said would be
+ * two sentences at once, which is what #396 exists to prevent.
  *
  * ⚠️ **Rank 5h is #1904's**: a solo lap race (ADR 0060) — its finish, a hit
  * taken, a lap done, an item gained and a change of place, ranked in that
@@ -291,7 +302,7 @@
  * follow the rider's announcement setting. A ruling for this mode is the
  * owner's, and reversing it is the membership of one array.
  *
- * ## ⚠️ Seven kinds are spoken with announcements OFF — {@link ALWAYS_SPOKEN}
+ * ## ⚠️ Some kinds are spoken with announcements OFF — {@link ALWAYS_SPOKEN}
  *
  * #395's table says the safety rows are *"on when announcements are on"*, and
  * this module departs from that cell on purpose. Those three sentences were
@@ -309,6 +320,11 @@
  * rider with a screen reader whatever they chose, as SC 4.1.3 asks. The same
  * fact on the ride going through a switch that is off by default would have
  * made it silent for exactly the rider who cannot see the line.
+ *
+ * #3837's `workout-control`, for #394's reason: the Ride screen's notice that
+ * a workout is setting the trainer's resistance is a safety sentence on the
+ * screen, so its one announcement does not wait for a setting that is off by
+ * default.
  *
  * **Not announceable in this cut**, each for #395's reason: cadence and heart
  * rate (inferred only — nothing attested asks for them), the pacer and ghost
@@ -345,6 +361,7 @@ export const OFF_TARGET_SECONDS = 5;
 export type AnnouncementEvent =
   | { readonly kind: 'trainer-lost'; readonly text: string }
   | { readonly kind: 'workout-fault'; readonly text: string }
+  | { readonly kind: 'workout-control'; readonly text: string }
   | { readonly kind: 'interval-now'; readonly text: string }
   | { readonly kind: 'interval-ahead'; readonly text: string }
   | { readonly kind: 'climb-ahead'; readonly text: string }
@@ -374,7 +391,8 @@ export type AnnouncementEvent =
   | { readonly kind: 'lap-race-lap'; readonly text: string }
   | { readonly kind: 'lap-race-item'; readonly text: string }
   | { readonly kind: 'lap-race-place'; readonly text: string }
-  | { readonly kind: 'pacer-say'; readonly text: string };
+  | { readonly kind: 'pacer-say'; readonly text: string }
+  | { readonly kind: 'ride-notice'; readonly text: string };
 
 /** Every kind of sentence, events and readings together. */
 export type AnnouncementKind =
@@ -387,6 +405,10 @@ export type AnnouncementKind =
 export const PRIORITY: readonly AnnouncementKind[] = [
   'trainer-lost',
   'workout-fault',
+  // #3837, Owner decision D4: a workout has the trainer, said once as it
+  // starts. Rank 2′: below what the trainer and the workout are doing wrong,
+  // above the block, which is never said on a workout's first render anyway.
+  'workout-control',
   'interval-now',
   'interval-ahead',
   'climb-ahead',
@@ -454,6 +476,10 @@ export const PRIORITY: readonly AnnouncementKind[] = [
   // it is encouragement, and every other event says something about the
   // ride. Rank 5i. With announcements on only, as the issue asks.
   'pacer-say',
+  // #2388: a light ride notice — a riding streak. Below the pacer's line:
+  // nothing about the ride depends on it. Rank 5j. Announcements on only; with
+  // them off its notice is a polite status message (`hud/ride-notice.ts`).
+  'ride-notice',
   'power-off-target',
   'distance-tick',
   'power',
@@ -461,11 +487,15 @@ export const PRIORITY: readonly AnnouncementKind[] = [
 
 /**
  * The kinds said whether or not the rider turned announcements on — #445.
- * @see the module note §"Three kinds are spoken with announcements OFF"
+ * @see the module note §"Some kinds are spoken with announcements OFF". The heading
+ * carries no count since #2395's review: it said three, then seven, with ten here.
  */
 export const ALWAYS_SPOKEN: readonly AnnouncementKind[] = [
   'trainer-lost',
   'workout-fault',
+  // #3837: who sets the resistance under the rider is a safety sentence, so a
+  // setting that is off by default must not silence it. Rank 2′.
+  'workout-control',
   'interval-now',
   'side-camera-lost',
   // #782: the room gone is a status, for the side camera's reason. @see the module note, rank 5a′

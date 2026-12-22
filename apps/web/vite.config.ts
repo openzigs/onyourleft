@@ -23,6 +23,7 @@ import { build, defineConfig, type Plugin } from 'vite';
 import { POSE_DIRECTORY, POSE_WORKER_CHUNK } from './src/camera/pose-files';
 import { appVersionDefine } from './tools/app-version/app-version';
 import { lazyViewsStayLazy } from './tools/bundle/entry-graph';
+import { entryChunkCeiling } from './tools/bundle/entry-size';
 import { captureOutDir, captureStaysOut } from './tools/capture/capture-stays-out';
 import { demoStaysOut } from './tools/demo/demo-stays-out';
 import { levelSizes } from './tools/delivery-levels/level-sizes';
@@ -221,6 +222,8 @@ export default defineConfig({
     copiedIntoBuild(ROOT),
     // #674: no view AppShell loads on demand may be in the entry chunk's graph.
     lazyViewsStayLazy(ROOT),
+    // #4147: and the entry chunk itself stays under its ceiling, 140 kB gzip.
+    entryChunkCeiling(),
     // #673, ADR 0034 D-2: the Lucide icons that ship are the ones the source names.
     onlyImportedIcons(),
     // #1645: nothing of the demo (`vite.demo.config.ts`) is in what riders download.

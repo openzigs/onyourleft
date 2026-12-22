@@ -205,7 +205,8 @@ describe('a sealed call — #1191', () => {
     const played = await playInstance();
     const { http } = await client(played);
     const answer = await http.call('POST', '/v1/auth/session', { token: 'tok', body: { a: 1 } });
-    expect(answer).toEqual({ status: 200, body: { path: '/v1/auth/session' } });
+    // #4473: and says it came sealed from the instance.
+    expect(answer).toEqual({ status: 200, body: { path: '/v1/auth/session' }, sealed: true });
     const [url, init] = played.send.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`${ORIGIN}/v1/sealed`);
     expect(init.method).toBe('POST');
@@ -566,6 +567,7 @@ describe('a key the instance no longer holds (#2776)', () => {
     expect(await http.call('GET', '/v1/auth/session', { token: 't' })).toEqual({
       status: 200,
       body: { path: '/v1/auth/session' },
+      sealed: true,
     });
     expect(refreshed).toEqual([retired.keyId]);
     // The plaintext refusal was no readable sealed reply, so the device is in
@@ -585,9 +587,11 @@ describe('a key the instance no longer holds (#2776)', () => {
       const { http, sealedTo, refreshed, retired } = await rekeying(played, async (retiredKey) =>
         Promise.resolve(back === 'same' ? retiredKey : undefined),
       );
+      // #4473: a plaintext refusal says it did not come sealed.
       expect(await http.call('POST', '/v1/x', { token: 't', body: {} }), back).toEqual({
         status: 400,
         body: KEY_UNKNOWN,
+        sealed: false,
       });
       expect(sealedTo, back).toEqual([retired.keyId]);
       expect(refreshed, back).toEqual([retired.keyId]);

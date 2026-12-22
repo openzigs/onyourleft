@@ -398,3 +398,52 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   lap race stay riders only. **Unchanged, by name**: D-1 to D-3, D-4's rule for riders, D-5's other
   bullets, D-6, and D-7, which stays a record of what was accepted on 2026-09-28. This entry only
   points there. (#3432)
+- **2026-12-20** — **A draft has a strength, from 0 % to 100 %: each rider's own in a group ride,
+  the room's in a race.** The owner's ruling of 2026-12-20
+  ([#4591](https://github.com/openzigs/onyourleft/issues/4591)):
+  - **Group ride (no race).** Each rider has their own draft strength, which they may move at any
+    time during the ride. It scales only their own draft benefit. The room's on/off setting (#787)
+    stays the top-level switch: with drafting off, no strength is offered.
+  - **Race.** The room's maker sets the strength before the start. It is fixed for the race, every
+    rider is told it before the start, and the result shows it.
+  - **The record.** A saved ride notes the draft strength ridden, and the range if it changed.
+  - **How the strength scales D-1's multiplier.** With strength `s` in `[0, 1]` and D-3's `k`, the
+    rider's multiplier is `1 − s·(1 − k)`: `1` at 0 %, and D-3's `k` at 100 %
+    (`packages/physics/src/draft.ts` §`draftAtStrength`, D-2's four operators and no other). At
+    100 % it returns `k` itself, so no number D-3 produces moves, no agreement vector moves, and
+    `PHYSICS_VERSION` is not changed by this entry. D-3's model is computed from the whole field
+    first and the strength applied after, so one rider's strength never changes what another rider
+    is given.
+  - **D-4, unchanged in who is believed.** The room computes it, from the strength each rider last
+    stated (a race: the room's own). The client predicts with the same figure and is corrected. A
+    rider's strength is a message to the room (`draft-strength`, protocol version 7) and is
+    untrusted input: a whole percent from 0 to 100 and nothing else, about the sender's own seat
+    only, limited in rate, and refused in a race in every phase. The frame's `draftPercent` (D-5)
+    is the share of aerodynamic drag after the strength. A seat keeps its strength while it is
+    held for a rejoin, and the welcome says the strength of the seat it welcomes, so a session
+    that never held it (the app started again, a second device) starts from what the room rides.
+  - **This relaxes the 2026-09-30 entry's *"fixed for the room"* for group rides only**, and only
+    for the strength: whether a room drafts at all is still its maker's choice at creation and is
+    fixed. A race's strength is fixed as that entry has drafting fixed.
+  - **Trainer control is unchanged.** Drafting changes the speed a rider is moved at in the room,
+    as it did before this entry. The strength reaches no trainer write: what the trainer is sent
+    does not read it, in either kind of room.
+  - **What the owner settled on the pull request, 2026-12-20**
+    ([#4601](https://github.com/openzigs/onyourleft/pull/4601)), taking each recommendation:
+    a race's strength is set when the room is made and is not changed in the lobby; every group
+    ride starts each rider at 100 %, and a rider's strength is not remembered between rides; a
+    bot in a ride room's line (ADR 0104) keeps the full draft; and a rider on a phone, whose
+    ride screen has no room for the control, sets their strength in the room panel before the
+    ride, which is [#4602](https://github.com/openzigs/onyourleft/issues/4602)'s to build. The
+    owner approved the wording this change added as written. One sentence was added after that,
+    for a race below 100 % asked of an instance older than this entry; the owner approved it as
+    written on 2026-12-21.
+  - **Apps installed before protocol version 7** (versions 5 and 6), settled by the owner on
+    2026-12-21 on the same pull request: they may ride a race below 100 % until the next store
+    release, and such races are not held back for them. The room rides them at the room's
+    strength, so places and times are computed as for everyone; they are not told the strength,
+    and their own prediction assumes the full draft and is corrected by the room's frames.
+  - **Unchanged, by name**: D-1 (the multiplier is still supplied by the caller), D-2, D-3 and
+    every number in it, D-5's percentage of aerodynamic drag and never watts, D-6, and D-7, which
+    stays a record of what was accepted on 2026-09-28. Solo rides (ADR 0066, ADR 0067) have no
+    strength and are unchanged.

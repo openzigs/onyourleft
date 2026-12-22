@@ -36,6 +36,7 @@ const DIGESTS: Readonly<Record<string, string>> = {
   pitches: '56edbaaa35b43882a6c6fd88d798cdb99aaab011fb70fe810564a7bd97e9a892',
   roadFields: '961e7637fd6dec3135f045c86f430c6ebe7b91dd891f1097610306726317c43c',
   pois: '2f45d4fe7f7673c7375d0c27a328ea8a4c50271827ab6a83553c86fe521689ce',
+  signals: 'e484b4366047ce0e3801064f3edbd7ee4d3759be6ef3891bd1ffcdf98383d84d',
 };
 
 describe('the synthetic fixtures', () => {

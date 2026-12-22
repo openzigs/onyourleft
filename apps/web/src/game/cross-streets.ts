@@ -17,7 +17,11 @@
  *   it runs at least {@link SIDE_ROAD_MIN_METRES} off the route and its heading
  *   is at least {@link JUNCTION_MIN_ANGLE_DEGREES} from the road's, either way:
  *   a street that runs ALONG the route — the route's own street, mapped — is
- *   never a side road. Arms within {@link JUNCTION_MERGE_METRES} of each other
+ *   never a side road. ⚠️ **Or since #4592 where the road bends away from
+ *   it** ({@link bendsAwayFrom}): the route's own street carried straight on
+ *   past where the route turns off it leaves at under that angle against the
+ *   road's heading where it leaves, and stood short of the road, unjoined.
+ *   Arms within {@link JUNCTION_MERGE_METRES} of each other
  *   along the route are one junction, and two arms of it on the same side
  *   within {@link ARM_SAME_DEGREES} of each other (a street split at the
  *   junction's node) are one arm.
@@ -61,7 +65,12 @@
  * over {@link SIDE_ROAD_RAMP_METRES} rather than dropping the verge's 0.25 m at
  * once, with a skirt down to the ground along that stretch; past it, it
  * follows the ground wherever the ground goes — never held level over ground
- * falling away (#1993). ⚠️ **It fades by narrowing and going under the
+ * falling away (#1993). ⚠️ **Since #4357 every frame lays it on the ground
+ * it DRAWS** (`nearby-streets.ts` §`layOnDrawnGround`), each vertex its share
+ * of that ground ({@link SideRoadLaying.shares}), not on the ground beside the
+ * nearest stretch of the whole route, which on a tight hairpin's stacked legs
+ * is another pass's; and the frame draws only the junctions on the road it
+ * draws ({@link sideRoadsAt}, {@link armsOnTheDrawnRoad}). ⚠️ **It fades by narrowing and going under the
  * ground**: over its last {@link SIDE_ROAD_FADE_METRES} it narrows to
  * {@link SIDE_ROAD_END_WIDTH_SHARE} of its width and sinks to
  * {@link SIDE_ROAD_SINK_METRES} below it, and the ground covers it —
@@ -116,9 +125,10 @@ import type { StreetFeature } from '@onyourleft/map-features';
 
 import { footprintGridOf } from './footprint-grid';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
-import { terrainHeightAt } from './landform';
+import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import {
   nearestOnDrawnRoad,
+  passesOnDrawnRoad,
   roadNeighbourhood,
   type NearestOnRoad,
   type RoadNeighbourhood,
@@ -141,7 +151,7 @@ import {
   ROAD_WIDTH_METRES,
   type CorridorOrigin,
 } from './terrain';
-import { inWater, waterways } from './waterways';
+import { inWater, waterways, type Waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** Half the main carriageway, in metres: **3.5**. */
@@ -276,10 +286,45 @@ export interface Junction {
  * it reads the main road's.
  */
 export interface SideRoadMesh {
+  /**
+   * ⚠️ `readonly` holds the array, not what is in it: a side street laid on
+   * the ground (`SideRoad.laid`) has its heights rewritten IN PLACE every
+   * frame the ground under it moves (`nearby-streets.ts` §`layOnDrawnGround`,
+   * #4349), and {@link SideRoadMesh.revision} says when. Read a laid
+   * street's heights in the frame they were laid for, and copy them to keep.
+   */
   readonly positions: Float32Array;
   readonly colours: Float32Array;
   readonly across: Float32Array;
   readonly indices: Uint32Array;
+  /**
+   * #4349: how many times `positions` was rewritten in place to follow the
+   * frame's ground (`nearby-streets.ts` §`layOnDrawnGround`); absent on a
+   * mesh that never is. The same mesh with a new revision keeps its colours,
+   * `across` and indices, so `three-renderer.ts` §`SideRoadBelt` rewrites its
+   * positions alone and merges nothing again. Not `readonly`: it is raised
+   * in place.
+   */
+  revision?: number;
+}
+
+/**
+ * #4349: a side street laid on the ground the frame draws — each vertex of its
+ * mesh its own `lifts` over the drawn ground under it, read again every frame
+ * (`nearby-streets.ts` §`layOnDrawnGround`). `ground` is the drawn ground each
+ * vertex was last laid on, `NaN` until one is drawn under it.
+ *
+ * #4357: a junction's arm meets the main road at the ROAD's height and comes
+ * down to the ground's over its ramp ({@link standingBesideRoad}), so it takes
+ * only a share of the drawn ground's height: each vertex stands at
+ * `lifts + shares × ground` — `shares` 0 on the carriageway, 1 past the ramp
+ * and through the fade, between across the ramp — and `lifts` holds the rest,
+ * the road's part included. Absent, every share is 1: a street on the ground.
+ */
+export interface SideRoadLaying {
+  readonly lifts: Float32Array;
+  readonly shares?: Float32Array;
+  readonly ground: Float64Array;
 }
 
 /** A junction in view and its mesh: what a frame carries (`SceneFrame.sideRoads`). */
@@ -296,6 +341,15 @@ export interface SideRoad {
    * `mapped-spans.ts` §`sideDeckParts` stands a parapet along each edge.
    */
   readonly deck?: true;
+  /**
+   * #4349: a side street on the ground — a nearby street, a way out of an
+   * open-world junction — whose heights are read off the frame's ground and
+   * not beside the nearest stretch of the route, which may be a pass the
+   * frame does not draw. Since #4357 a junction's arms too, each vertex its
+   * share of that ground ({@link SideRoadLaying.shares}). Absent on a deck
+   * and the track, which keep the heights they were built at.
+   */
+  readonly laid?: SideRoadLaying;
 }
 
 // --- Mapped junctions ----------------------------------------------------
@@ -410,14 +464,127 @@ function roadAt(
   };
 }
 
+/** Degrees from the road's heading `forwardX, forwardZ` to the heading `dx, dz`, 0 to 180. */
+function degreesFrom(dx: number, dz: number, forwardX: number, forwardZ: number): number {
+  const cosine = dx * forwardX + dz * forwardZ;
+  return (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+}
+
+/** Whether an arm is taken at `angleDegrees`: {@link JUNCTION_MIN_ANGLE_DEGREES} off the road. */
+function atJunctionAngle(angleDegrees: number): boolean {
+  return (
+    angleDegrees >= JUNCTION_MIN_ANGLE_DEGREES && angleDegrees <= 180 - JUNCTION_MIN_ANGLE_DEGREES
+  );
+}
+
+/**
+ * How far along a street from where it leaves the route its stub is still at
+ * its full width, in metres: **40**, {@link SIDE_ROAD_METRES} less
+ * {@link SIDE_ROAD_FADE_METRES}.
+ */
+const FULL_WIDTH_METRES = SIDE_ROAD_METRES - SIDE_ROAD_FADE_METRES;
+
+/**
+ * How far off the drawn road a street must be {@link FULL_WIDTH_METRES} along
+ * it to be an arm only because the road bends away from it, in metres:
+ * **23.5** — #4592. `nearby-streets.ts` §`NEARBY_STREET_HANDOVER_METRES`, the
+ * same constant since #4592's review: there the street's nearby piece takes
+ * over from its stub, so the stub reaches it at its full width and no gap is
+ * left between the two.
+ */
+export const BEND_ARM_REACH_METRES =
+  ROAD_HALF_WIDTH_METRES +
+  FULL_WIDTH_METRES * Math.sin((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+
+/**
+ * How far along the route, the way a street points, {@link bendsAwayFrom}
+ * reads the road's heading, in metres: **45**, three steps of
+ * {@link HEADING_METRES}. Past it a bend is so wide that a street carried
+ * straight on is not {@link BEND_ARM_REACH_METRES} off the road
+ * {@link FULL_WIDTH_METRES} along it anyway.
+ */
+const BEND_LOOK_METRES = 3 * HEADING_METRES;
+
+/**
+ * The least angle, from the road's heading where it leaves, of an arm taken
+ * by {@link bendsAwayFrom}, in degrees: **15** — #4592's review. An arm's
+ * junction is found by producing its heading back to the centreline,
+ * `lateral / sin(angle)` metres, which a 30° arm keeps to 16 m; at 2° it was
+ * 284 m, the stub spent on a line along the road before the bend. And the
+ * shallower an arm, the further its inner edge runs along the carriageway:
+ * measured on a 90° bend of 10, 15 and 30 m with the street mapped 6.5 to 7 m
+ * outside it, an arm at 12.4° to 12.9° was drawn 2.7 m onto the carriageway,
+ * one at 13.4° and over never was. Such a street — the route's own, mapped a
+ * few metres outside a tight bend — stays a fork, drawn from the verge.
+ */
+export const BEND_ARM_LEAST_DEGREES = 15;
+
+/**
+ * #4592: whether a street leaving the route along the unit heading `dx, dz`
+ * at `along` is an arm because the ROAD bends away from it — the route's own
+ * street carried straight on past where the route turns off it, on the
+ * outside of the bend. Where such a street leaves the route (its last point
+ * within {@link JUNCTION_TOLERANCE_METRES}) the road has turned only part of
+ * its way, so against the road's heading THERE it leaves at under
+ * {@link JUNCTION_MIN_ANGLE_DEGREES}, a fork; it was drawn as a street that
+ * never touches the route, kept off the verge, and stood short of the road
+ * with grass between them.
+ *
+ * It is one when all of these hold:
+ *
+ * - it leaves at least {@link BEND_ARM_LEAST_DEGREES} from the road's heading;
+ * - the road's heading {@link HEADING_METRES}, twice or three times that
+ *   along the route **the way the street points** — ahead for a street
+ *   leaning forward, behind for one leaning back — is at a junction's angle
+ *   from the street's. The road it points along bends away from it; a fork
+ *   on a straight, even just past a bend, has the same road the way it
+ *   points and is still none. ⚠️ A fork just BEFORE a bend that turns away
+ *   from it is one: the road it points along does bend away;
+ * - the street, `far` ({@link FULL_WIDTH_METRES} along its own points,
+ *   whatever stands on them; `undefined` where it ends sooner, and then it is
+ *   none, as how far it reaches cannot be read), is at least
+ *   {@link BEND_ARM_REACH_METRES} off the drawn road. The route's own
+ *   street, which a bend's drawn road may leave by more than the tolerance
+ *   for a while, comes back to it rather than reaching that far.
+ */
+function bendsAwayFrom(
+  dx: number,
+  dz: number,
+  along: number,
+  far: { readonly x: number; readonly z: number } | undefined,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): boolean {
+  if (far === undefined) return false;
+  const here = roadAt(profile, origin, along);
+  const across = Math.abs(dx * here.normalX + dz * here.normalZ);
+  if (across < Math.sin((BEND_ARM_LEAST_DEGREES * Math.PI) / 180)) return false;
+  const near = nearestOnDrawnRoad(profile, origin, far.x, far.z, BEND_ARM_REACH_METRES);
+  if (near !== undefined && near.distance < BEND_ARM_REACH_METRES) return false;
+  const way = dx * here.forwardX + dz * here.forwardZ >= 0 ? 1 : -1;
+  for (let by = HEADING_METRES; by <= BEND_LOOK_METRES; by += HEADING_METRES) {
+    const frame = drawnRoadFrame(profile, origin, along + way * by);
+    if (frame === undefined) continue;
+    if (atJunctionAngle(degreesFrom(dx, dz, frame.normalZ, -frame.normalX))) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the street through `points` (`x, z` pairs), leaving the route at
  * `points[start]` in direction `step` (`+2` or `−2` floats), leaves it at an
  * angle an arm is taken at: {@link armFrom}'s own heading — from the point on
  * the route to the first point {@link HEADING_METRES} along the street — at
- * least {@link JUNCTION_MIN_ANGLE_DEGREES} from the road's, either way. #3106:
- * `nearby-streets.ts` asks it, so a street that only forks off the route,
- * which has no stub, is not drawn as though it had one.
+ * least {@link JUNCTION_MIN_ANGLE_DEGREES} from the road's, either way, or,
+ * since #4592, where the road bends away from it ({@link bendsAwayFrom}).
+ * #3106: `nearby-streets.ts` asks it, so a street that only forks off the
+ * route, which has no stub, is not drawn as though it had one.
+ *
+ * #4592's re-review: with `street`, a street taken only because the road bends
+ * away from it is one only where {@link armFrom}'s walk, but for water, which
+ * it cannot read here, runs {@link SIDE_ROAD_MIN_METRES} — so that where a
+ * house or the land's edge leaves it no stub, its nearby piece is drawn from
+ * the verge, as before #4592, and not from the hand-over alone.
  */
 export function leavesAtJunctionAngle(
   points: readonly number[],
@@ -425,30 +592,104 @@ export function leavesAtJunctionAngle(
   step: number,
   profile: RouteProfile,
   origin: CorridorOrigin,
+  street?: { readonly widthClass: WidthClass; readonly corridor: WorldCorridor },
 ): boolean {
+  const leaving = leavingOf(points, start, step, profile, origin);
+  if (leaving === undefined) return false;
+  const { dx, dz, along, far } = leaving;
+  const there = roadAt(profile, origin, along);
+  if (atJunctionAngle(degreesFrom(dx, dz, there.forwardX, there.forwardZ))) return true;
+  if (!bendsAwayFrom(dx, dz, along, far, profile, origin)) return false;
+  return (
+    street === undefined ||
+    armWalk(
+      points,
+      start,
+      step,
+      street.widthClass,
+      street.corridor,
+      profile,
+      origin,
+      along,
+      undefined,
+    ).metres >= SIDE_ROAD_MIN_METRES
+  );
+}
+
+/**
+ * #4592: how the street through `points`, leaving the route at
+ * `points[start]` in direction `step`, leaves it, where it is an arm because
+ * the road bends away from it ({@link bendsAwayFrom}), read on the street's
+ * own points; `undefined` where it is not.
+ */
+function bendLeaving(
+  points: readonly number[],
+  start: number,
+  step: number,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): Leaving | undefined {
+  const leaving = leavingOf(points, start, step, profile, origin);
+  return leaving !== undefined &&
+    bendsAwayFrom(leaving.dx, leaving.dz, leaving.along, leaving.far, profile, origin)
+    ? leaving
+    : undefined;
+}
+
+/** How a street leaves the route. @see leavingOf */
+interface Leaving {
+  readonly dx: number;
+  readonly dz: number;
+  readonly along: number;
+  readonly far: { readonly x: number; readonly z: number } | undefined;
+}
+
+/**
+ * How the street through `points` leaves the route at `points[start]` in
+ * direction `step`: its unit heading over {@link HEADING_METRES}, where along
+ * the road it leaves, and its point {@link FULL_WIDTH_METRES} along it, if it
+ * runs that far. `undefined` where the point is not on the route or the
+ * street has no heading.
+ */
+function leavingOf(
+  points: readonly number[],
+  start: number,
+  step: number,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): Leaving | undefined {
   const x0 = points[start] as number;
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
-  if (leaves === undefined) return false;
+  if (leaves === undefined) return undefined;
   let metres = 0;
   let px = x0;
   let pz = z0;
+  let headingX = 0;
+  let headingZ = 0;
+  let far: { x: number; z: number } | undefined;
   for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
     const x = points[at] as number;
     const z = points[at + 1] as number;
     metres += Math.hypot(x - px, z - pz);
     px = x;
     pz = z;
-    if (metres >= HEADING_METRES) break;
+    if (headingX === 0 && headingZ === 0 && metres >= HEADING_METRES) {
+      headingX = x - x0;
+      headingZ = z - z0;
+    }
+    if (metres >= FULL_WIDTH_METRES) {
+      far = { x, z };
+      break;
+    }
   }
-  const length = Math.hypot(px - x0, pz - z0);
-  if (!(length > 0)) return false;
-  const there = roadAt(profile, origin, leaves.along);
-  const cosine = ((px - x0) * there.forwardX + (pz - z0) * there.forwardZ) / length;
-  const angleDegrees = (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
-  return (
-    angleDegrees >= JUNCTION_MIN_ANGLE_DEGREES && angleDegrees <= 180 - JUNCTION_MIN_ANGLE_DEGREES
-  );
+  if (headingX === 0 && headingZ === 0) {
+    headingX = px - x0;
+    headingZ = pz - z0;
+  }
+  const length = Math.hypot(headingX, headingZ);
+  if (!(length > 0)) return undefined;
+  return { dx: headingX / length, dz: headingZ / length, along: leaves.along, far };
 }
 
 /** Whether a point is on another stretch of the route than the one at `along`. */
@@ -461,6 +702,83 @@ function onOtherStretch(
   const gap = Math.abs(near.along - along);
   const wrapped = profile.loop ? Math.min(gap, profile.totalDistance - gap) : gap;
   return wrapped > SIDE_ROAD_METRES;
+}
+
+/** Where {@link armWalk} stopped, and what it walked. */
+interface ArmWalk {
+  readonly outward: readonly number[];
+  readonly metres: number;
+  readonly endX: number;
+  readonly endZ: number;
+  /** The heading to the first point {@link HEADING_METRES} out, `0, 0` where it stopped sooner. */
+  readonly headingX: number;
+  readonly headingZ: number;
+}
+
+/**
+ * An arm's walk out along the street from `points[start]` in direction
+ * `step`: until it is back onto the route, onto another stretch of it, off the
+ * land that was read, into water (`ways`, where given), at a service road's
+ * house, or {@link SIDE_ROAD_METRES} and a step out. #4592's review: shared by
+ * {@link armFrom} and {@link leavesAtJunctionAngle}, so that the street
+ * `nearby-streets.ts` hands over from a stub is one an arm was built for.
+ */
+function armWalk(
+  points: readonly number[],
+  start: number,
+  step: number,
+  widthClass: WidthClass,
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  leavesAlong: number,
+  ways: Waterways | undefined,
+): ArmWalk {
+  const x0 = points[start] as number;
+  const z0 = points[start + 1] as number;
+  // #3089: a service road stops short of a mapped house, as its nearby piece
+  // does (`nearby-streets.ts`): a driveway ends at the house it serves, and
+  // `footprint-buildings.ts` rule 3b, which reads no stub, keeps that house.
+  const houses =
+    widthClass === 'service' && corridor.buildings.length > 0
+      ? footprintGridOf(corridor.buildings)
+      : undefined;
+  const clearOfHouses = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES;
+  const outward: number[] = [];
+  let metres = 0;
+  let px = x0;
+  let pz = z0;
+  let headingX = 0;
+  let headingZ = 0;
+  for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
+    const x = points[at] as number;
+    const z = points[at + 1] as number;
+    if (!corridor.covered(x, z)) break;
+    const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 20);
+    // Back onto the route, onto another stretch of it, or into water: the arm ends.
+    if (near !== undefined && near.distance <= JUNCTION_TOLERANCE_METRES) break;
+    if (near !== undefined && near.distance < 15 && onOtherStretch(near, leavesAlong, profile)) {
+      break;
+    }
+    if (
+      near !== undefined &&
+      ways !== undefined &&
+      inWater(ways, profile, near.along, near.lateral)
+    ) {
+      break;
+    }
+    if (houses?.near(x, z, clearOfHouses) === true) break;
+    metres += Math.hypot(x - px, z - pz);
+    outward.push(x, z);
+    px = x;
+    pz = z;
+    if (headingX === 0 && headingZ === 0 && metres >= HEADING_METRES) {
+      headingX = x - x0;
+      headingZ = z - z0;
+    }
+    if (metres >= SIDE_ROAD_METRES + SIDE_ROAD_STEP_METRES) break;
+  }
+  return { outward, metres, endX: px, endZ: pz, headingX, headingZ };
 }
 
 /**
@@ -487,60 +805,48 @@ function armFrom(
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
   if (leaves === undefined) return undefined;
-  const ways = waterways(profile, seed, land);
-  // #3089: a service road stops short of a mapped house, as its nearby piece
-  // does (`nearby-streets.ts`): a driveway ends at the house it serves, and
-  // `footprint-buildings.ts` rule 3b, which reads no stub, keeps that house.
-  const houses =
-    widthClass === 'service' && corridor.buildings.length > 0
-      ? footprintGridOf(corridor.buildings)
-      : undefined;
-  const clearOfHouses = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES;
-  const outward: number[] = [];
-  let metres = 0;
-  let px = x0;
-  let pz = z0;
-  let headingX = 0;
-  let headingZ = 0;
-  for (let at = start + step; at >= 0 && at + 1 < points.length; at += step) {
-    const x = points[at] as number;
-    const z = points[at + 1] as number;
-    if (!corridor.covered(x, z)) break;
-    const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 20);
-    // Back onto the route, onto another stretch of it, or into water: the arm ends.
-    if (near !== undefined && near.distance <= JUNCTION_TOLERANCE_METRES) break;
-    if (near !== undefined && near.distance < 15 && onOtherStretch(near, leaves.along, profile)) {
-      break;
-    }
-    if (near !== undefined && inWater(ways, profile, near.along, near.lateral)) break;
-    if (houses?.near(x, z, clearOfHouses) === true) break;
-    metres += Math.hypot(x - px, z - pz);
-    outward.push(x, z);
-    px = x;
-    pz = z;
-    if (headingX === 0 && headingZ === 0 && metres >= HEADING_METRES) {
-      headingX = x - x0;
-      headingZ = z - z0;
-    }
-    if (metres >= SIDE_ROAD_METRES + SIDE_ROAD_STEP_METRES) break;
-  }
+  const walk = armWalk(
+    points,
+    start,
+    step,
+    widthClass,
+    corridor,
+    profile,
+    origin,
+    leaves.along,
+    waterways(profile, seed, land),
+  );
+  const { outward, metres } = walk;
+  let { headingX, headingZ } = walk;
   if (metres < SIDE_ROAD_MIN_METRES) return undefined;
   if (headingX === 0 && headingZ === 0) {
-    headingX = px - x0;
-    headingZ = pz - z0;
+    headingX = walk.endX - x0;
+    headingZ = walk.endZ - z0;
   }
   const length = Math.hypot(headingX, headingZ);
   if (!(length > 0)) return undefined;
-  const dx = headingX / length;
-  const dz = headingZ / length;
+  let dx = headingX / length;
+  let dz = headingZ / length;
   const there = roadAt(profile, origin, leaves.along);
-  const cosine = dx * there.forwardX + dz * there.forwardZ;
-  const angleDegrees = (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
-  if (
-    angleDegrees < JUNCTION_MIN_ANGLE_DEGREES ||
-    angleDegrees > 180 - JUNCTION_MIN_ANGLE_DEGREES
-  ) {
-    return undefined;
+  let angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
+  if (!atJunctionAngle(angleDegrees)) {
+    // #4592: an arm only because the road bends away from it is taken on the
+    // street's own points (`leavesAtJunctionAngle`'s reading), not on where
+    // this walk stopped at a house, water or the land read; and it is BUILT
+    // on the heading that rule passed, so its 15° floor bounds the junction
+    // produced back below (#4592's re-review: a kinked driveway's walk,
+    // stopped 10 to 14 m out, gave 6.7° and a junction 69 m before the bend).
+    //
+    // Never a railway's (#4592's third review): a line 5 to 6.5 m beside the
+    // road that never crosses it was made a level crossing, signs and all,
+    // where the road bent away. A track or a bridleway is a way that joins
+    // the road, and is taken as a street is.
+    if (widthClass === 'rail') return undefined;
+    const bend = bendLeaving(points, start, step, profile, origin);
+    if (bend === undefined) return undefined;
+    dx = bend.dx;
+    dz = bend.dz;
+    angleDegrees = degreesFrom(dx, dz, there.forwardX, there.forwardZ);
   }
   // Back along the heading to the centreline: `lateral` falls by `rate` a metre.
   const rate = dx * there.normalX + dz * there.normalZ;
@@ -914,7 +1220,9 @@ const crossingsFound = new WeakMap<
  * crosses the route **at grade**, found exactly as a mapped junction is (the
  * same tolerance, angle filter, merge and stops), each arm a stretch of track
  * of width class `rail` and the junction's `source` `rail`. A railway on a
- * bridge or in a tunnel crosses over or under the route and is none. Kept
+ * bridge or in a tunnel crosses over or under the route and is none, and so
+ * since #4593 is one at grade that crosses where the route is on its own
+ * mapped bridge ({@link routeBridges}): it passes under the road. Kept
  * apart from {@link mappedJunctions}, so a crossing never merges into a
  * street's junction beside it and a street's consumers — a pavement's mouth,
  * the footways' breaks — never read a track as a street.
@@ -989,9 +1297,194 @@ export function levelCrossings(
       end: reached && goesOffGround(ex, ez),
     });
   }
-  const junctions = grouped(candidates, 'rail');
+  // #4593: a line at grade under the route's own mapped bridge passes under the road.
+  const bridges = routeBridges(corridor, profile, origin);
+  const junctions = grouped(candidates, 'rail').filter(
+    (junction) => !onRouteBridge(bridges, junction.along),
+  );
   crossingsFound.set(corridor, { profile, land, junctions });
   return junctions;
+}
+
+/** One corridor's stretches of route on a mapped bridge, kept with the profile they were found against. */
+const routeBridgesFound = new WeakMap<
+  WorldCorridor,
+  { profile: RouteProfile; spans: readonly (readonly [number, number])[] }
+>();
+
+/**
+ * How far along the route a nearer street at grade must run beside a step of
+ * a bridge for that step not to carry the route, in metres: **0.25** — more
+ * than where the street at grade and the bridge meet end to end. So a bridge
+ * step shorter than this along the route is never dropped; it can only add
+ * that much to a stretch, at a bridge's end or a loop's start line.
+ */
+export const ROUTE_BRIDGE_OVERLAP_METRES = 0.25;
+
+/**
+ * Every step of `street` that runs WITH the route — within
+ * {@link JUNCTION_TOLERANCE_METRES} of the drawn road on some pass of it and
+ * within {@link JUNCTION_MIN_ANGLE_DEGREES} of its heading there, either way —
+ * handed to `visit` as that pass at the step's far point, every pass of its
+ * near point, and the step's length.
+ */
+function stepsWithTheRoute(
+  street: StreetFeature,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  budget: { metres: number },
+  near: RoadNeighbourhood,
+  visit: (pass: NearestOnRoad, before: readonly NearestOnRoad[], length: number) => void,
+): void {
+  const along = Math.cos((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+  const points = resampled(street.line, budget, near);
+  let last: readonly NearestOnRoad[] = [];
+  for (let index = 0; index * 2 + 1 < points.length; index += 1) {
+    const x = points[index * 2] as number;
+    const z = points[index * 2 + 1] as number;
+    const passes = passesOnDrawnRoad(profile, origin, x, z, JUNCTION_TOLERANCE_METRES);
+    if (passes.length > 0 && last.length > 0) {
+      const dx = x - (points[index * 2 - 2] as number);
+      const dz = z - (points[index * 2 - 1] as number);
+      const length = Math.hypot(dx, dz);
+      for (const pass of passes) {
+        const road = roadAt(profile, origin, pass.along);
+        if (length > 0 && Math.abs(dx * road.forwardX + dz * road.forwardZ) / length >= along) {
+          visit(pass, last, length);
+        }
+      }
+    }
+    last = passes;
+  }
+}
+
+/**
+ * Where the route itself is on a mapped bridge — #4593: the stretches, as
+ * `[from, to]` route distances on the first lap in route order, along which a
+ * street mapped on a bridge (`StreetFeature.grade`, the tile's `is_bridge`)
+ * carries the route: it runs with the route ({@link stepsWithTheRoute}, read
+ * at {@link JUNCTION_TOLERANCE_METRES} as a junction's street is, so a bridge
+ * mapped a lane off the drawn road, or a one-way bridge each side of it, is
+ * found), and no street at grade running with the route alongside it — over
+ * more than {@link ROUTE_BRIDGE_OVERLAP_METRES} of the same stretch — is
+ * nearer the drawn road than it is. A bridge that crosses the route is an overpass
+ * (`overpasses.ts`) and is none; and a viaduct carried along beside the
+ * route's own street at grade is not the route's, the street at grade being
+ * nearer. A railway at grade that crosses the route along one passes under
+ * the road: {@link levelCrossings} reads no crossing there, and
+ * `rail-track.ts` lays nothing of the track on the road.
+ *
+ * ⚠️ **Every pass, and only its own stretch**: each point is read on every
+ * pass of the road within reach (`road-grid.ts` §`passesOnDrawnRoad`), so an
+ * out-and-back's bridge is a bridge both ways; and two neighbouring points
+ * are one stretch only where their route distances are no farther apart than
+ * the step between them and the tolerance — so a point read on the way out
+ * and the next on the way back never mark everything ridden between. On a
+ * loop a pair astride the start line is two stretches, to the line's end and
+ * from its start. The route's own heights are never read or changed. Built
+ * once per corridor, the same array after.
+ */
+export function routeBridges(
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): readonly (readonly [number, number])[] {
+  const cached = routeBridgesFound.get(corridor);
+  if (cached?.profile === profile) return cached.spans;
+  const found: [number, number][] = [];
+  const reach = JUNCTION_TOLERANCE_METRES;
+  const total: number = profile.totalDistance;
+  if (corridor.streets.some((street) => street.grade === 'bridge')) {
+    const near = roadNeighbourhood(profile, origin, reach + SIDE_ROAD_STEP_METRES);
+    // Each step of a street at grade running with the route: its stretch of the route and how far
+    // off the drawn road it is, filed by the cells of the route it covers.
+    const cell = (along: number): number => Math.floor(along / SIDE_ROAD_STEP_METRES);
+    // A step's stretch of the route: one, or on a loop two where it is astride the start line, or
+    // none where its two points are on different passes.
+    const stretchesOf = (
+      pass: NearestOnRoad,
+      before: NearestOnRoad,
+      length: number,
+    ): readonly (readonly [number, number])[] => {
+      const lo = Math.min(pass.along, before.along);
+      const hi = Math.max(pass.along, before.along);
+      if (hi - lo <= length + reach) return [[lo, hi]];
+      if (profile.loop && total - (hi - lo) <= length + reach) {
+        return [
+          [hi, total],
+          [0, lo],
+        ];
+      }
+      return [];
+    };
+    const atGrade = new Map<number, (readonly [number, number, number])[]>();
+    const groundBudget = { metres: STREET_MAX_METRES };
+    for (const street of corridor.streets) {
+      if (street.grade !== 'ground') continue;
+      stepsWithTheRoute(street, profile, origin, groundBudget, near, (pass, last, length) => {
+        for (const before of last) {
+          for (const [lo, hi] of stretchesOf(pass, before, length)) {
+            const step = [lo, hi, (pass.distance + before.distance) / 2] as const;
+            for (let key = cell(lo); key <= cell(hi); key += 1) {
+              const filed = atGrade.get(key);
+              if (filed === undefined) atGrade.set(key, [step]);
+              else filed.push(step);
+            }
+          }
+        }
+      });
+    }
+    // A step of a street at grade nearer the drawn road along more than ROUTE_BRIDGE_OVERLAP_METRES
+    // of this stretch. A street that only meets the bridge end to end overlaps it by nothing.
+    const nearerAtGrade = (lo: number, hi: number, distance: number): boolean => {
+      for (let key = cell(lo); key <= cell(hi); key += 1) {
+        for (const [from, to, off] of atGrade.get(key) ?? []) {
+          if (
+            off < distance &&
+            Math.min(hi, to) - Math.max(lo, from) > ROUTE_BRIDGE_OVERLAP_METRES
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    const budget = { metres: STREET_MAX_METRES };
+    for (const street of corridor.streets) {
+      if (street.grade !== 'bridge') continue;
+      stepsWithTheRoute(street, profile, origin, budget, near, (pass, last, length) => {
+        for (const before of last) {
+          // A step split at a loop's start line is one step: where a street at grade is nearer
+          // along either half, both go, so no sliver of it is left on the other side of the line.
+          const stretches = stretchesOf(pass, before, length);
+          const distance = (pass.distance + before.distance) / 2;
+          if (!stretches.some(([lo, hi]) => nearerAtGrade(lo, hi, distance))) {
+            for (const [lo, hi] of stretches) found.push([lo, hi]);
+          }
+        }
+      });
+    }
+  }
+  found.sort((p, q) => p[0] - q[0]);
+  const spans: [number, number][] = [];
+  for (const span of found) {
+    const previous = spans[spans.length - 1];
+    if (previous !== undefined && span[0] <= previous[1]) {
+      previous[1] = Math.max(previous[1], span[1]);
+    } else {
+      spans.push([span[0], span[1]]);
+    }
+  }
+  routeBridgesFound.set(corridor, { profile, spans });
+  return spans;
+}
+
+/** Whether `along` is on one of {@link routeBridges}' stretches. */
+export function onRouteBridge(
+  spans: readonly (readonly [number, number])[],
+  along: number,
+): boolean {
+  return spans.some(([from, to]) => along >= from && along <= to);
 }
 
 /** One corridor's unpaved ways' junctions, kept with the profile they were found against. */
@@ -1207,17 +1700,39 @@ export const SIDE_ROADS_PER_FRAME = 24;
  */
 export const SIDE_ROAD_FRAME_TRIANGLES = SIDE_ROADS_PER_FRAME * SIDE_ROAD_TRIANGLES_PER_ARM;
 
+/**
+ * How a vertex stands on the frame's ground — #4357: at `lift + share ×` the
+ * drawn ground under it. @see SideRoadLaying
+ */
+interface Standing {
+  readonly lift: number;
+  readonly share: number;
+}
+
 /** Triangles, growing. */
 class MeshBuilder {
   readonly positions: number[] = [];
   readonly colours: number[] = [];
   readonly across: number[] = [];
   readonly indices: number[] = [];
+  /** #4357: each vertex's {@link Standing}, as {@link SideRoadLaying} keeps it. */
+  readonly lifts: number[] = [];
+  readonly shares: number[] = [];
 
-  vertex(x: number, y: number, z: number, colour: readonly number[], across: number): number {
+  /** A vertex at `y`, laid each frame as `standing` says; one with none keeps `y`. */
+  vertex(
+    x: number,
+    y: number,
+    z: number,
+    colour: readonly number[],
+    across: number,
+    standing: Standing = { lift: y, share: 0 },
+  ): number {
     this.positions.push(x, y, z);
     this.colours.push(colour[0] as number, colour[1] as number, colour[2] as number);
     this.across.push(across);
+    this.lifts.push(standing.lift);
+    this.shares.push(standing.share);
     return this.positions.length / 3 - 1;
   }
 
@@ -1232,6 +1747,15 @@ class MeshBuilder {
       colours: Float32Array.from(this.colours),
       across: Float32Array.from(this.across),
       indices: Uint32Array.from(this.indices),
+    };
+  }
+
+  /** #4357: how each vertex is laid on the frame's ground, none laid yet. */
+  laying(): SideRoadLaying {
+    return {
+      lifts: Float32Array.from(this.lifts),
+      shares: Float32Array.from(this.shares),
+      ground: new Float64Array(this.lifts.length).fill(Number.NaN),
     };
   }
 }
@@ -1339,6 +1863,13 @@ export function standingBesideRoad(
  * anywhere along an arm. The ground is read with the ride's `land` mask, so
  * under mapped built-up land the side road stands on #1547's levelled ground,
  * as the mesh beneath it does.
+ *
+ * #4357: and `on`, the same height as a share of the ground's and the rest —
+ * `y` is `on.lift + on.share × ground` — so that each frame lays the arm on
+ * the ground it DRAWS (`nearby-streets.ts` §`layOnDrawnGround`) and not on
+ * `ground`, read beside the nearest stretch of the whole route, which may be
+ * another pass of it the frame does not draw: tens of metres off on a tight
+ * hairpin's stacked legs. The road's part stays: the mouth meets the road.
  */
 function heightAt(
   profile: RouteProfile,
@@ -1348,14 +1879,40 @@ function heightAt(
   z: number,
   out: number,
   land: LandClassMask,
-): { readonly y: number; readonly ground: number } {
+): { readonly y: number; readonly ground: number; readonly on: Standing } {
   const near = nearestOnDrawnRoad(profile, origin, x, z, SIDE_ROAD_METRES + 40);
-  if (near === undefined) return { y: SIDE_ROAD_LIFT_METRES, ground: 0 };
-  const { standing: blended, ground } = standingBesideRoad(profile, origin, seed, near, land);
+  if (near === undefined) {
+    return {
+      y: SIDE_ROAD_LIFT_METRES,
+      ground: 0,
+      on: { lift: SIDE_ROAD_LIFT_METRES, share: 0 },
+    };
+  }
+  const {
+    standing: blended,
+    ground,
+    share,
+  } = standingBesideRoad(profile, origin, seed, near, land);
   const standing = blended + SIDE_ROAD_LIFT_METRES;
   const sunk = ground - SIDE_ROAD_SINK_METRES;
-  const y = standing + (sunk - standing) * smooth(fadingAt(out));
-  return { y, ground };
+  const fade = smooth(fadingAt(out));
+  const y = standing + (sunk - standing) * fade;
+  // `blended` is `road × (1 − share) + ground × share`, and the fade blends
+  // the lifted blend to `ground` less the sink: the road's part, and the rest.
+  const roadPart = blended - ground * share;
+  return {
+    y,
+    ground,
+    on: {
+      lift: (roadPart + SIDE_ROAD_LIFT_METRES) * (1 - fade) - SIDE_ROAD_SINK_METRES * fade,
+      share: share * (1 - fade) + fade,
+    },
+  };
+}
+
+/** `on` raised by `by` metres. */
+function raised(on: Standing, by: number): Standing {
+  return { lift: on.lift + by, share: on.share };
 }
 
 /**
@@ -1454,10 +2011,10 @@ function armMesh(
     return [-RAIL_HALF_GAUGE_METRES, RAIL_HALF_GAUGE_METRES].flatMap((offset) => {
       const x = station.x + ax * offset;
       const z = station.z + az * offset;
-      const y = heightAt(profile, origin, seed, x, z, out, land).y;
+      const { y, on } = heightAt(profile, origin, seed, x, z, out, land);
       return [
-        mesh.vertex(x, y + RAIL_FOOT_METRES, z, RAIL_STEEL, 0),
-        mesh.vertex(x, y + head, z, RAIL_STEEL, 0),
+        mesh.vertex(x, y + RAIL_FOOT_METRES, z, RAIL_STEEL, 0, raised(on, RAIL_FOOT_METRES)),
+        mesh.vertex(x, y + head, z, RAIL_STEEL, 0, raised(on, head)),
       ];
     });
   };
@@ -1478,8 +2035,8 @@ function armMesh(
     const lh = heightAt(profile, origin, seed, lx, lz, out, land);
     const rh = heightAt(profile, origin, seed, rx, rz, out, land);
     return {
-      l: mesh.vertex(lx, lh.y, lz, surface, acrossAt(-halfHere)),
-      r: mesh.vertex(rx, rh.y, rz, surface, acrossAt(halfHere)),
+      l: mesh.vertex(lx, lh.y, lz, surface, acrossAt(-halfHere), lh.on),
+      r: mesh.vertex(rx, rh.y, rz, surface, acrossAt(halfHere), rh.on),
       out,
       station,
       rails: railsAt(station, out),
@@ -1498,15 +2055,16 @@ function armMesh(
     const centre = stationAt(arm.line, 0);
     const [ax, az] = acrossOf(first);
     const mouthRails = (rows[0] as Row).rails;
-    const road = heightAt(profile, origin, seed, centre.x, centre.z, 0, land).y;
+    const { y: road, on } = heightAt(profile, origin, seed, centre.x, centre.z, 0, land);
     const onRoad = [-RAIL_HALF_GAUGE_METRES, RAIL_HALF_GAUGE_METRES].flatMap((offset) => [
-      mesh.vertex(centre.x + ax * offset, road, centre.z + az * offset, RAIL_STEEL, 0),
+      mesh.vertex(centre.x + ax * offset, road, centre.z + az * offset, RAIL_STEEL, 0, on),
       mesh.vertex(
         centre.x + ax * offset,
         road + RAIL_ON_ROAD_METRES,
         centre.z + az * offset,
         RAIL_STEEL,
         0,
+        raised(on, RAIL_ON_ROAD_METRES),
       ),
     ]);
     for (const at of [0, 2]) {
@@ -1545,12 +2103,15 @@ function armMesh(
         const footB =
           heightAt(profile, origin, seed, p[tb * 3] as number, p[tb * 3 + 2] as number, b.out, land)
             .ground - SKIRT_FOOT_METRES;
+        // #4357: a skirt's foot is on the drawn ground, all of its height.
+        const foot: Standing = { lift: -SKIRT_FOOT_METRES, share: 1 };
         const fa = mesh.vertex(
           p[ta * 3] as number,
           footA,
           p[ta * 3 + 2] as number,
           surface,
           acrossAt(sign * half),
+          foot,
         );
         const fb = mesh.vertex(
           p[tb * 3] as number,
@@ -1558,6 +2119,7 @@ function armMesh(
           p[tb * 3 + 2] as number,
           surface,
           acrossAt(sign * half),
+          foot,
         );
         mesh.quad(ta, tb, fb, fa);
       }
@@ -1581,16 +2143,17 @@ function armMesh(
         [far.x + ax * to, far.z + az * to],
         [near.x + ax * to, near.z + az * to],
       ] as const;
-      const ids = corners.map(([x, z], index) =>
-        mesh.vertex(
+      const ids = corners.map(([x, z], index) => {
+        const { y, on } = heightAt(profile, origin, seed, x, z, regular + offset - mouth, land);
+        return mesh.vertex(
           x,
-          heightAt(profile, origin, seed, x, z, regular + offset - mouth, land).y +
-            PAINT_LIFT_METRES,
+          y + PAINT_LIFT_METRES,
           z,
           PAINT,
           index < 2 ? from : to,
-        ),
-      );
+          raised(on, PAINT_LIFT_METRES),
+        );
+      });
       mesh.quad(ids[0] as number, ids[1] as number, ids[2] as number, ids[3] as number);
     }
   }
@@ -1628,6 +2191,8 @@ function sideRoadOf(
     mesh: mesh.done(),
     segments: Float32Array.from(segments),
     halfWidths: Float32Array.from(halfWidths),
+    // #4357: laid on each frame's ground, its mouth on the road.
+    laid: mesh.laying(),
   };
   byJunction.set(junction, road);
   return road;
@@ -1655,12 +2220,24 @@ const villages = new WeakMap<RouteProfile, Map<number, Junction>>();
 
 /**
  * Every side road whose junction lies within the odometer span
- * `[fromMetres, toMetres)`, widened by {@link SIDE_ROAD_METRES} — the mapped
+ * `[fromMetres, toMetres)`, widened by {@link SIDE_ROAD_METRES} behind and by
+ * `ahead` ({@link SIDE_ROAD_METRES} unless told) in front — the mapped
  * ones from `mapped`, and a crossroads at every procedural village not on
  * mapped land (`settlements.ts` §`siteOnMappedLand`, the rule its houses
  * obey). Each once however many laps the span covers, the nearest
  * {@link SIDE_ROADS_PER_FRAME} arms' junctions to `riderMetres` and no more,
  * and the same objects every call.
+ *
+ * ⚠️ #4357: `scene.ts` widens the ridden road's span by nothing in front. A
+ * junction past the far end of the road a frame draws has no road of its own
+ * drawn under its mouth, and where the route passes close by again the
+ * ground drawn there is another pass's: its arm, laid on it, stood 34 m over
+ * it 55 m from the camera on `switchbacks()`, its mouth at its own road's
+ * height. Behind, the span is still widened: the arms of a junction the
+ * rider has just turned through stay drawn (#3133). ⚠️ Not every one behind
+ * is on the frame's ground: {@link armsOnTheDrawnRoad} takes off those whose
+ * road, not drawn there, holds them off it — 9.95 m over it descending
+ * `switchbacks()`, where the first measurement, on climbs, found them under.
  */
 export function sideRoadsAt(
   profile: RouteProfile,
@@ -1671,9 +2248,10 @@ export function sideRoadsAt(
   riderMetres: number,
   mapped: readonly Junction[] = [],
   land: LandClassMask = NO_LAND_CLASS,
+  ahead = SIDE_ROAD_METRES,
 ): readonly SideRoad[] {
   const from = fromMetres - SIDE_ROAD_METRES;
-  const to = toMetres + SIDE_ROAD_METRES;
+  const to = toMetres + ahead;
   const total: number = profile.totalDistance;
   const found: { junction: Junction; gap: number }[] = [];
   const consider = (junction: Junction): void => {
@@ -1722,6 +2300,108 @@ export function sideRoadsAt(
   // In route order, so a frame's list is stable while the same junctions are in view.
   roads.sort((a, b) => a.junction.along - b.junction.along);
   return roads;
+}
+
+/**
+ * How near either end of the road a frame draws a junction's mouth is read
+ * against the ground, in metres: **10** — #4357's review. A mouth is as wide
+ * as its street, so one this near an end can be half past it.
+ * @see armsOnTheDrawnRoad
+ */
+export const ARM_END_MARGIN_METRES = 10;
+
+/**
+ * How far off the drawn ground a junction's mouth may be held by its road
+ * where the frame does not draw that road, in metres: **1** — #4357's review.
+ * Beside its own road the ground is within the verge's 0.25 m of it; another
+ * pass's was 2.8 to 10 m off. @see armsOnTheDrawnRoad
+ */
+export const ARM_OFF_GROUND_METRES = 1;
+
+/** The junctions {@link armsOnTheDrawnRoad} has taken off and not yet let back. */
+const armsTakenOff = new WeakSet<SideRoad>();
+
+/**
+ * `roads` without any junction whose arms stand off the ground a frame draws
+ * because its own road is not drawn under its mouth — #4357's review. `roads`
+ * are {@link sideRoadsAt}'s for the stretch `[fromMetres, toMetres)` the
+ * frame draws, which it widens {@link SIDE_ROAD_METRES} behind; `ground` is
+ * the frame's ground mesh.
+ *
+ * An arm takes only a share of the drawn ground's height
+ * ({@link SideRoadLaying.shares}): its mouth stands at its ROAD's. Where the
+ * frame draws that road, that is where it belongs. Behind the near end it
+ * does not, and where the route passes close by again the ground drawn there
+ * is another pass's: coming out of a descending hairpin the leg just ridden
+ * is ahead and above, and a junction on it stood with its mouth 9.95 m in the
+ * air over this leg's ground, 59 m from the camera, its arm ramping down from
+ * it. (Climbing, the same mouth is under the ground, which hides it: all of
+ * #4357's first fixtures climb.) So a junction behind the near end, or
+ * within {@link ARM_END_MARGIN_METRES} of either end, is taken off when any
+ * vertex is held more than {@link ARM_OFF_GROUND_METRES} from standing on the
+ * ground drawn under it. A vertex with no ground drawn under it reads
+ * nothing, so on a route with no close pass every junction is kept, and the
+ * arms of one just turned through stay drawn (#3133).
+ *
+ * ⚠️ **Once off, off until its mouth is back on the drawn road**: the ground's
+ * end rows move from frame to frame, and a junction shown and taken off on
+ * alternate frames would merge the side roads' mesh again each time
+ * (`three-renderer.ts` §`SideRoadBelt`). `roads` itself where none is taken
+ * off.
+ */
+export function armsOnTheDrawnRoad(
+  roads: readonly SideRoad[],
+  profile: RouteProfile,
+  fromMetres: number,
+  toMetres: number,
+  ground: TerrainMesh,
+): readonly SideRoad[] {
+  const total: number = profile.totalDistance;
+  const first = fromMetres + ARM_END_MARGIN_METRES;
+  const last = toMetres - ARM_END_MARGIN_METRES;
+  let kept: SideRoad[] | undefined;
+  roads.forEach((road, index) => {
+    let off = false;
+    if (road.laid?.shares !== undefined) {
+      const along = road.junction.along;
+      // On a loop, the lap's copy of it first at or past the near margin.
+      const at =
+        profile.loop && total > 0 ? along + Math.ceil((first - along) / total) * total : along;
+      if (at >= first && at < last) armsTakenOff.delete(road);
+      else {
+        off = armsTakenOff.has(road) || heldOffTheGround(road.mesh.positions, road.laid, ground);
+        if (off) armsTakenOff.add(road);
+      }
+    }
+    if (off) kept ??= roads.slice(0, index);
+    else kept?.push(road);
+  });
+  return kept ?? roads;
+}
+
+/**
+ * Whether any vertex of an arm is held off `ground` by its road's part: how
+ * far `lifts + shares × ground` is from the lift over that ground.
+ * @see armsOnTheDrawnRoad
+ */
+function heldOffTheGround(
+  positions: Float32Array,
+  laid: SideRoadLaying,
+  ground: TerrainMesh,
+): boolean {
+  const shares = laid.shares;
+  if (shares === undefined) return false;
+  const under = groundHeightReader(ground);
+  for (let vertex = 0; vertex < shares.length; vertex += 1) {
+    const share = shares[vertex] as number;
+    // All of the ground's height: on it whatever it is.
+    if (share >= 1) continue;
+    const drawn = under(positions[vertex * 3] as number, positions[vertex * 3 + 2] as number);
+    if (Number.isNaN(drawn)) continue;
+    const held = (laid.lifts[vertex] as number) - SIDE_ROAD_LIFT_METRES - (1 - share) * drawn;
+    if (Math.abs(held) > ARM_OFF_GROUND_METRES) return true;
+  }
+  return false;
 }
 
 // --- Clearance -----------------------------------------------------------

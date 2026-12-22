@@ -323,6 +323,32 @@ describe('the ticket route’s per-athlete limit (#3815)', () => {
     w.clock.ms += 60_000;
     expect((await mint(anna.token)).status).toBe(200);
   });
+
+  it('holds the athlete it counted as one key, and forgets it once the window ends with no further request (#4288)', async () => {
+    // Half a minute, so its window ends where every minute-long one does not.
+    const window = 30_000;
+    const w = await withRoom({
+      limits: { ...DEFAULT_LIMITS, ticketsPerAthlete: { limit: 30, windowMs: window } },
+    });
+    w.clock.ms = Math.floor(w.clock.ms / 60_000) * 60_000 + 60_000;
+    const anna = await rider(w, 'Anna');
+    const mint = () =>
+      w.call('POST', `/v1/rooms/${ROOM}/ticket`, {
+        token: anna.token,
+        body: { declaredMassKilograms: 70 },
+      });
+    expect((await mint()).status).toBe(200);
+    expect((await mint()).status).toBe(200);
+    const minted = w.identity.heldRateLimitKeys();
+    // Half a minute on, the athlete's key alone has gone: every other key the
+    // sign-in and the mints counted is a minute's or longer.
+    w.clock.ms += window;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(minted - 1);
+    // And a mint in the new window counts the athlete again, and only that.
+    expect((await mint()).status).toBe(200);
+    expect(w.identity.heldRateLimitKeys()).toBe(minted);
+  });
 });
 
 describe('what another rider sees (#774)', () => {
