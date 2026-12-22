@@ -580,9 +580,6 @@ test.describe('a workout loaded on the idle Ride screen: one Start — D4, #3836
  * (`?sent=saved`). Where the start is docked to the bottom of the screen
  * (`ride/FoldDock.tsx`) the sentence is in the dock above it; on the tablet
  * both are in the page. Once on the page either way.
- *
- * ⚠️ `OYL_STILLS` names a directory to write a still of each into; unset,
- * none is written.
  */
 const CHANGED_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] = [
   {
@@ -680,12 +677,6 @@ test.describe('a saved workout a sync changed: its sentence is on the screen wit
         expect(pressed.height, note).toBeGreaterThanOrEqual(48);
         // Sentence and start together leave most of the screen to the page.
         expect(pressed.y + pressed.height - said.y, note).toBeLessThanOrEqual(viewport.height / 2);
-
-        const stills = process.env['OYL_STILLS'];
-        if (stills !== undefined && stills !== '') {
-          const file = `${where}-${size}`.replace(/[^a-z0-9]+/giu, '-').toLowerCase();
-          await page.screenshot({ path: `${stills}/${file}.png` });
-        }
       });
     }
   }
