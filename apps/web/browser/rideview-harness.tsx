@@ -733,6 +733,13 @@ const WIDEST_READINGS = QUERY.get('readings') === 'widest';
 const ZOOMED = QUERY.get('zoom') === 'on';
 
 /**
+ * `rideview.html?vendor=also` — #4589: a trainer that also carries its
+ * manufacturer's own control point, as many do, so the sentence about it
+ * (`TrainerPanel.tsx` §`VENDOR_ALSO_PRESENT`) is wherever the screen puts it.
+ */
+const VENDOR_ALSO = QUERY.get('vendor') === 'also';
+
+/**
  * `rideview.html?ride=saved` — #1042: a ride stopped and SAVED, with its
  * result card at its fullest — a heart rate as well as power, hours of
  * elapsed time, and the longest of the game's outcome sentences — so "the
@@ -848,8 +855,20 @@ const SAVED_TEST =
         : {};
 
 function snapshot(): RideSnapshot {
+  const base = ridingSnapshot();
   const riding = {
-    ...ridingSnapshot(),
+    ...base,
+    trainer: VENDOR_ALSO
+      ? {
+          ...base.trainer,
+          controlChoice: {
+            kind: 'fitness-machine' as const,
+            service: '00001826-0000-1000-8000-00805f9b34fb',
+            controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
+            vendorAlsoPresent: true,
+          },
+        }
+      : base.trainer,
     keepAliveFailed: KEEP_ALIVE_FAILED,
     notificationNotice: NOTIFICATION_REFUSED ? RIDE_NOTIFICATION_REFUSED : undefined,
     storage: STORAGE_FULL ? ('quota-exceeded' as const) : ('ok' as const),

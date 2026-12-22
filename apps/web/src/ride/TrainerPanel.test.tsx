@@ -148,6 +148,27 @@ describe('the precedence rule, made observable — #370', () => {
     expect(text).toContain('also carries its manufacturer’s own control point');
   });
 
+  it('leaves the vendor sentence to the workout’s More while a workout owns the target — #4589', async () => {
+    // `WorkoutPanel.test.tsx` §"#4589" holds that it is said there.
+    const text = await render(
+      snapshot({
+        controllable: true,
+        canSetPower: true,
+        hasControl: true,
+        controlChoice: {
+          kind: 'fitness-machine',
+          service: '00001826-0000-1000-8000-00805f9b34fb',
+          controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
+          vendorAlsoPresent: true,
+        },
+      }),
+      true,
+    );
+
+    expect(text).not.toContain('manufacturer');
+    expect(text).toContain('This app has control of the trainer.');
+  });
+
   it('says nothing about a manufacturer when there is no vendor control point', async () => {
     const text = await render(
       snapshot({
