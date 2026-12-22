@@ -32,6 +32,8 @@ import {
   sharedCopyButton,
   sharedCopyPending,
   sharedCopyReady,
+  sharedCopyRetryButton,
+  sharedCopyRetryOffered,
   showSharedCopy,
 } from '../detail/shared-copy-testing';
 import { stubActivity, stubDetail, stubTwoRides, type StubDetail } from '../detail/testing';
@@ -41,7 +43,7 @@ import { AppShell } from '../shell/AppShell';
 import { hrefForActivity } from '../shell/routes';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
 
-import { ActivityDetailView } from './ActivityDetailView';
+import { ActivityDetailView, SHARED_FAILED_TEXT } from './ActivityDetailView';
 
 const ATHLETE = athleteId('athlete-a');
 const HOME = geographicPosition(degreesLatitude(51.5074), degreesLongitude(-0.1278));
@@ -124,6 +126,42 @@ function firstCopyHeld(): { readonly port: StubDetail; readonly release: () => v
   };
 }
 
+/**
+ * Both rides, with the first shared copies asked for answered as `answers`
+ * says, in order: refused at once, or held until `settleHeld` says how it
+ * ends. Any past the list is worked out as usual.
+ */
+function copiesAnswered(answers: readonly ('refused' | 'held')[]): {
+  readonly port: StubDetail;
+  readonly settleHeld: (how: 'works' | 'fails') => void;
+} {
+  const base = bothRides();
+  let end: ((how: 'works' | 'fails') => void) | undefined;
+  const held = new Promise<'works' | 'fails'>((resolve) => {
+    end = resolve;
+  });
+  let asked = 0;
+  return {
+    port: {
+      ...base,
+      store: {
+        ...base.store,
+        listPrivacyZones: async (owner) => {
+          const answer = answers[asked];
+          asked += 1;
+          if (answer === 'refused' || (answer === 'held' && (await held) === 'fails')) {
+            throw new Error('refused');
+          }
+          return base.store.listPrivacyZones(owner);
+        },
+      },
+    },
+    settleHeld: (how) => {
+      end?.(how);
+    },
+  };
+}
+
 let mounted: Mounted | undefined;
 
 afterEach(() => {
@@ -160,6 +198,8 @@ function expectOwnViewOf(map: StubMapPort, ride: Ride): void {
   expect(text).not.toContain('Positions withheld');
   expect(text).not.toContain('Shared distance');
   expect(sharedCopyPending()).toBe(false);
+  expect(text).not.toContain(SHARED_FAILED_TEXT);
+  expect(sharedCopyRetryOffered()).toBeUndefined();
   expect(sharedCopyButton()).toBeDefined();
   expect(drawnFor(map, ride)).toBe(ride.points);
 }
@@ -275,5 +315,83 @@ describe('#4575 — the shared copy belongs to one ride', () => {
     globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
     await arrive();
     expectOwnViewOf(map, B);
+  });
+});
+
+describe('#4574 — a shared copy that failed belongs to one ride', () => {
+  /** Ride A's page over `port`, with its shared copy asked for. */
+  async function askOnA(port: StubDetail, map: StubMapPort): Promise<(ride: Ride) => JSX.Element> {
+    const page = pageOver(port, map);
+    await import('../detail/TraceChart');
+    mounted = await mount(page(A));
+    await arrive();
+    await activateWithKeyboard(sharedCopyButton());
+    return page;
+  }
+
+  async function moveToB(page: (ride: Ride) => JSX.Element): Promise<void> {
+    await mounted?.rerender(page(B));
+    await arrive();
+  }
+
+  /** Off the event loop: a held copy still makes its trim key once let go. */
+  async function lateAnswersLand(): Promise<void> {
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+  }
+
+  it('says nothing on the next ride of a copy that fails after the switch', async () => {
+    const map = stubMapPort();
+    const { port, settleHeld } = copiesAnswered(['held']);
+    const page = await askOnA(port, map);
+    expect(sharedCopyPending()).toBe(true);
+    await moveToB(page);
+    settleHeld('fails');
+    await lateAnswersLand();
+    expectOwnViewOf(map, B);
+  });
+
+  it('leaves a failure already shown behind, and the next ride works out its own copy', async () => {
+    const map = stubMapPort();
+    const { port } = copiesAnswered(['refused']);
+    const page = await askOnA(port, map);
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain(SHARED_FAILED_TEXT);
+    await moveToB(page);
+    expectOwnViewOf(map, B);
+
+    await showSharedCopy();
+    expect(drawnFor(map, B)).toBeLessThan(B.points);
+    expect(sharedSummary()).toContain('2.0 km');
+  });
+
+  it('draws nothing on the next ride of another try that succeeds after the switch', async () => {
+    const map = stubMapPort();
+    const { port, settleHeld } = copiesAnswered(['refused', 'held']);
+    const page = await askOnA(port, map);
+    await sharedCopyReady();
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    await moveToB(page);
+    settleHeld('works');
+    await lateAnswersLand();
+    expectOwnViewOf(map, B);
+  });
+
+  it('leaves the next ride’s copy shown when another try fails after it', async () => {
+    const map = stubMapPort();
+    const { port, settleHeld } = copiesAnswered(['refused', 'held']);
+    const page = await askOnA(port, map);
+    await sharedCopyReady();
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    await moveToB(page);
+    await showSharedCopy();
+    const trimmed = drawnFor(map, B);
+    expect(trimmed).toBeLessThan(B.points);
+    settleHeld('fails');
+    await lateAnswersLand();
+    expect(drawnFor(map, B)).toBe(trimmed);
+    expect(sharedSummary()).toContain('2.0 km');
+    expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
   });
 });
