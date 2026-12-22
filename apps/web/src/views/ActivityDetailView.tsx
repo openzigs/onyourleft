@@ -383,7 +383,22 @@ export const ACTIVITY_DETAIL_KEPT_VISIBLE: readonly string[] = [
   'A copy published anywhere else would have your privacy zones applied to it first.',
 ];
 
-export function ActivityDetailView({
+/**
+ * The page, one instance per ride — #4575.
+ *
+ * What the page holds is one ride's: its shared copy, its traces by channel,
+ * its own line, and every read in flight. The shell keys its view on the ROUTE
+ * (`shell/AppShell.tsx` §`ViewBoundary`), so an address edited from one ride's
+ * to another's re-renders this component rather than mounting it afresh, and
+ * the next ride then showed the last one's shared copy and charts. Keyed here,
+ * so no caller has to remember to: the last ride's page goes, and with it what
+ * its reads still in flight would have set.
+ */
+export function ActivityDetailView(props: ActivityDetailViewProps): JSX.Element {
+  return <OneRide key={props.activityId} {...props} />;
+}
+
+function OneRide({
   port,
   activityId,
   map,
@@ -1281,10 +1296,9 @@ export function ActivityDetailView({
         #1063. The side camera's snapshots of this ride — counted in words and
         CLOSED until the rider opens them; no picture is read or mounted before
         that (ADR 0044 D-6). A ride with none renders nothing. Keyed by the
-        ride (#1063's review): the shell keys this view by ROUTE, so moving
-        between two rides' pages keeps it mounted, and an opened section must
-        not stay open for the next ride. The page's own loading state
-        unmounts it between rides today; the key does not rest on that.
+        ride (#1063's review): an opened section must not stay open for the
+        next ride. The whole page is one instance per ride since #4575; this
+        key does not rest on that.
       */}
           <RideSnapshotsSection key={activity.id} port={snapshots} activityId={activity.id} />
 

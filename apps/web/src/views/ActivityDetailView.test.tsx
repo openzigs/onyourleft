@@ -57,6 +57,7 @@ import {
   stubActivity,
   stubDetail,
   stubLap,
+  stubTwoRides,
   type FakeIntersectionObservers,
   type StubDetail,
 } from '../detail/testing';
@@ -1304,32 +1305,9 @@ describe('a trace is not left converted into the units the rider has left (#238)
 });
 
 describe('a ride’s snapshots do not carry over to the next ride — #1063’s review', () => {
-  /** Two rides behind one port, each answering for its own id. */
-  function twoRides(first: StubDetail, second: StubDetail, secondId: string): StubDetail {
-    const pick = (id: string) => (id === secondId ? second : first).store;
-    return {
-      ...first,
-      store: {
-        getActivity: (owner, id) => pick(id).getActivity(owner, id),
-        setActivityMayBeRaced: (owner, id, wanted) =>
-          pick(id).setActivityMayBeRaced(owner, id, wanted),
-        getRoute: (owner, id) => first.store.getRoute(owner, id),
-        putRoute: (record) => first.store.putRoute(record),
-        getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
-        getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
-        listLaps: (owner, id) => pick(id).listLaps(owner, id),
-        listPrivacyZones: (owner) => first.store.listPrivacyZones(owner),
-        getTrimKey: (owner) => first.store.getTrimKey(owner),
-        putTrimKey: (record) => first.store.putTrimKey(record),
-        getSideCameraReport: (owner, id) => pick(id).getSideCameraReport(owner, id),
-        getRideWriteUp: (owner, id) => pick(id).getRideWriteUp(owner, id),
-      },
-    };
-  }
-
   it('moving from one ride’s page to another’s leaves the second ride’s section closed, and reads none of its pictures', async () => {
     const rideB = activityId('ride-2');
-    const port = twoRides(
+    const port = stubTwoRides(
       stubDetail(ATHLETE, {
         activity: stubActivity({ hasPosition: false }),
         channels: {},
