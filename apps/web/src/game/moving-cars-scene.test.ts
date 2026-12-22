@@ -403,24 +403,6 @@ describe('moving cars on an ordinary ride — #3283', () => {
       ],
       ['a Delivery round that hands none of its own', () => ({ steeredLateral: 0 })],
       ['a room', () => ({ remoteRiders: [] })],
-      // #4554: and none of them because a round's cars are handed in.
-      ...(
-        [
-          ['unasked', { movingCars: false }],
-          ['a room', { remoteRiders: [] }],
-          ['a lap race', { raceBots: [] }],
-          [
-            'a ghost',
-            { ghost: buildGhostTrack({ elapsedSeconds: [0, 10], distanceMetres: [0, 50] }) },
-          ],
-          ['below the people’s rung', { people: 0 }],
-          ['with no map', { worldCorridor: undefined }],
-        ] as const
-      ).map(([name, more]): [string, (at: number) => Partial<SceneInput>] => [
-        `${name}, a round’s cars handed in`,
-        (at) => ({ ...roundAt(at), ...more }),
-      ]),
-      ['an open-world ride, a round’s cars handed in', (at) => roundAt(at), ride(true)],
       [
         'a ghost',
         () => ({ ghost: buildGhostTrack({ elapsedSeconds: [0, 10], distanceMetres: [0, 50] }) }),
@@ -448,22 +430,56 @@ function roundAt(at: number, steered = LANE_OFFSETS_METRES[0] as number) {
 }
 
 describe('a Delivery round’s moving cars — #4554, ADR 0114', () => {
-  const PLACES = Array.from({ length: 650 }, (_, index) => 50 + index * 6);
+  // Every 18 m, so a case keeps inside a test's time under the nightly's coverage.
+  const PLACES = Array.from({ length: 217 }, (_, index) => 50 + index * 18);
+  /** Where each of the round's cars meets the rider, by its key. */
+  const MET = new Map(
+    PLACES.flatMap((each) =>
+      ROUND_TRAFFIC.oncomingAt(each).map(({ car }) => [car.key, car.meeting] as const),
+    ),
+  );
+  /** Every 3 m past each of them, which a frame every 18 m would step over. */
+  const MEETINGS = [...MET.values()].flatMap((at) =>
+    Array.from({ length: 7 }, (_, index) => at - 12 + index * 3),
+  );
 
   it('stand in the other half, coming the other way, clear of a rider steered into their lane, and no car crosses', () => {
-    const frames = PLACES.map((at) => placedAt(freeRide(ROAD, at, roundAt(at))));
+    const frames = [...PLACES, ...MEETINGS].map((at) => placedAt(freeRide(ROAD, at, roundAt(at))));
     const cars = frames.flatMap((frame) => frame.cars);
-    expect(cars.length).toBeGreaterThan(50);
+    expect(cars.length).toBeGreaterThan(30);
     expect(new Set(cars.map((car) => car.kind))).toEqual(new Set(['oncoming']));
     expect(violations(frames, 0).slice(0, 5)).toEqual([]);
     expect(Math.max(...frames.map((frame) => frame.cars.length))).toBeLessThanOrEqual(
       MOVING_CARS_MAX,
     );
     // The control: the same rider drawn in the lane they steered to is met.
-    const uneased = PLACES.map((at) =>
+    const uneased = MEETINGS.map((at) =>
       placedAt(freeRide(ROAD, at, { ...roundAt(at), steeredLateral: -1.75 })),
     );
     expect(violations(uneased, 0).length).toBeGreaterThan(0);
+  });
+
+  it('are none unasked, in a room, a lap race or an open-world ride, beside a ghost, with no map or below the people’s rung', () => {
+    const open = ride(true);
+    // Frames a round draws a car in, so each nought below is the rule's.
+    const places = PLACES.filter((at) => ROUND_TRAFFIC.oncomingAt(at).length > 0).slice(0, 5);
+    const drawnOn = (on: Ride, more: Partial<SceneInput>): number =>
+      places.reduce(
+        (sum, at) => sum + placedAt(freeRide(on, at, { ...roundAt(at), ...more })).cars.length,
+        0,
+      );
+    expect(drawnOn(ROAD, {})).toBeGreaterThan(2);
+    const ghost = buildGhostTrack({ elapsedSeconds: [0, 10], distanceMetres: [0, 50] });
+    const off: readonly [string, Partial<SceneInput>, Ride?][] = [
+      ['unasked', { movingCars: false }],
+      ['a room', { remoteRiders: [] }],
+      ['a lap race', { raceBots: [] }],
+      ['an open-world ride', {}, open],
+      ['a ghost', { ghost }],
+      ['with no map', { worldCorridor: undefined }],
+      ['below the people’s rung', { people: 0 }],
+    ];
+    for (const [name, more, on] of off) expect(drawnOn(on ?? ROAD, more), name).toBe(0);
   });
 
   it('are the frame’s, as they are handed to the renderer, and only ones the ordinary ride plans', () => {
@@ -475,13 +491,8 @@ describe('a Delivery round’s moving cars — #4554, ADR 0114', () => {
     // Read off what the ordinary ride along the same road draws just before each
     // meets the rider, where it is the nearest, and not off a plan. With no
     // scenery cyclist, one of whom hides an ordinary ride's car in their way.
-    const inRound = new Map(
-      PLACES.flatMap((each) =>
-        ROUND_TRAFFIC.oncomingAt(each).map(({ car }) => [car.key, car.meeting] as const),
-      ),
-    );
-    expect(inRound.size).toBeGreaterThan(5);
-    for (const [key, meeting] of inRound) {
+    expect(MET.size).toBeGreaterThan(5);
+    for (const [key, meeting] of MET) {
       const alone = freeRide(ROAD, meeting - 5, { sceneryCyclists: false });
       const looks = placedAt(alone).cars.map((car) => car.look);
       expect(looks, `the car met at ${meeting.toFixed(0)} m`).toContain(key);
