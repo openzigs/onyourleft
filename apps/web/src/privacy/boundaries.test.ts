@@ -96,7 +96,7 @@ import { countingSource, type CountingSource } from '../world-data/archive-testi
 import { tileBounds } from '@onyourleft/map-features';
 import { flatHeightTile } from '@onyourleft/map-features/testing';
 
-import { coordinatesIn, insideZone } from './boundaries';
+import { coordinatesIn, insideZone, roadEntersWidestZone, withinWidestZone } from './boundaries';
 import { testTrimKey } from '../detail/trim-key-testing';
 
 /** The trim key every draw here is made under (#4449): fixed, so the radii are too. */
@@ -576,20 +576,25 @@ describe('a corridor read asks for no tile touching a zone — #1539', () => {
 });
 
 describe('a room’s route leaves only when none of it is in a zone — #784', () => {
-  it('refuses a route that crosses a zone, and what does depart has no point in any', async () => {
+  it('refuses a route that crosses a zone, and what does depart has no point in any', () => {
     const route = routeFor(ATHLETE_A, { loop: false, spacingMetres: 10, sideMetres: 400 });
     const zone = zoneOver(route.profile.positions);
-    expect((await sharedRoomRoute(route, [zone], KEY)).kind).toBe('refused');
+    expect(sharedRoomRoute(route, [zone]).kind).toBe('refused');
     // The same route with the zone elsewhere departs — the fixture is one
     // where something really leaves, so "nothing inside" is not vacuous.
     const far = { ...zone, centre: geographicPosition(degreesLatitude(0), degreesLongitude(0)) };
-    const shared = await sharedRoomRoute(route, [far], KEY);
+    const shared = sharedRoomRoute(route, [far]);
     if (shared.kind !== 'shared') throw new Error(`refused: ${shared.reason}`);
-    const found = coordinatesIn(decodeGpxRoute(shared.gpx).profile.positions);
+    const road = decodeGpxRoute(shared.gpx).profile.positions;
+    const found = coordinatesIn(road);
     expect(found.length).toBeGreaterThan(0);
-    expect(await insideZone(found, far, route.id, KEY)).toStrictEqual([]);
+    // A room's route is refused, not trimmed, so the bound is the widest edge
+    // the zone can have — on a point of the road and between two.
+    expect(withinWidestZone(found, far)).toStrictEqual([]);
+    expect(roadEntersWidestZone(road, far)).toBe(false);
     // And the zone the route crosses WOULD have been found in it.
-    expect((await insideZone(found, zone, route.id, KEY)).length).toBeGreaterThan(0);
+    expect(withinWidestZone(found, zone).length).toBeGreaterThan(0);
+    expect(roadEntersWidestZone(road, zone)).toBe(true);
   });
 });
 

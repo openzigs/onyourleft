@@ -37,6 +37,7 @@
 
 import type { PrivacyZoneRecord, RouteRecord } from '@onyourleft/store';
 import { sharedTrack, type SharedTrack } from '../detail/privacy';
+import { withinWidestTrim } from '../detail/race-consent';
 
 /** Why a trimmed route can no longer be shared as the route it is. */
 export type RouteShareFault =
@@ -97,8 +98,9 @@ export const PUBLIC_ROUTE_ZONE_NOTE =
 /**
  * What a shared copy of this route would contain, and whether it is still one.
  *
- * @param trimKey this device's trim key (#4449), which each zone's edge is
- *   drawn under; needed only when there is a zone.
+ * @param trimKey this device's trim key (#4449), which the trimmed geometry's
+ *   edge is drawn under; needed only when there is a zone. Whether the route
+ *   is still usable does not turn on it.
  */
 export async function routeShare(
   route: RouteRecord,
@@ -119,16 +121,22 @@ export async function routeShare(
   });
 
   const faults: RouteShareFault[] = [];
-  const first = track.segments[0]?.points[0];
-  const last = track.segments.at(-1)?.points.at(-1);
-  if (first === undefined || last === undefined) {
+  const start = positions[0];
+  const end = positions.at(-1);
+  if (track.segments.length === 0 || start === undefined || end === undefined) {
     faults.push('nothing-remains');
   } else {
-    // Index 0 and the last index, not "near" them. A route that lost its first
-    // sample lost its start; there is no tolerance that makes that acceptable,
-    // because the whole value of the endpoint is that it is the endpoint.
-    if (first.index !== 0) faults.push('start-withheld');
-    if (last.index !== positions.length - 1) faults.push('end-withheld');
+    // The route's own first and last points, not "near" them: there is no
+    // tolerance that makes a lost endpoint acceptable, because the whole
+    // value of the endpoint is that it is the endpoint.
+    //
+    // And decided at the WIDEST radius each zone can be drawn at
+    // (`detail/race-consent.ts` §`widestTrimRadius`), not at the radius the
+    // trim above drew for this route: the answer is then the same for every
+    // route and under every trim key, and never given at less than the zone
+    // the rider set.
+    if (withinWidestTrim(start, zones)) faults.push('start-withheld');
+    if (withinWidestTrim(end, zones)) faults.push('end-withheld');
   }
 
   return { name: route.name, track, usable: faults.length === 0, faults };
