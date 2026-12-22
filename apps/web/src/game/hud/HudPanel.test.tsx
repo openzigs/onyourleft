@@ -499,9 +499,14 @@ describe('the running workout’s graph on the HUD — #1307', () => {
     expect(strip?.querySelector('.oyl-workout-strip__now')?.getAttribute('data-fraction')).toBe(
       '0.2500',
     );
-    // One lane — power against the target, outside a hold — and one line of text.
+    // One lane — power against the band, outside a hold — two readings, and
+    // one line naming the next block, "Last block" in a one-block plan (#3662).
     expect(strip?.getAttribute('data-oyl-lane')).toBe('power');
-    expect(strip?.querySelector('p')?.textContent).toBe('Target 150 W · 7:30 left in block');
+    expect([...(strip?.querySelectorAll('dd') ?? [])].map((each) => each.textContent)).toEqual([
+      '150 W',
+      '7:30',
+    ]);
+    expect(strip?.querySelector('p')?.textContent).toBe('Last block');
     // In its place, not beside it: one thing that size in the panel.
     expect(queryAll(mounted.container, '[data-testid="oyl-hud-plan-here"]')).toHaveLength(0);
     expect(queryAll(mounted.container, '.oyl-hud__plan-svg')).toHaveLength(1);

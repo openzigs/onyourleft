@@ -42,6 +42,7 @@ describe('MainActivity registers every in-tree plugin before the bridge is built
         'SecureWindowPlugin',
         'OtherPlayerPlugin',
         'AutoplayPlugin',
+        'SensitiveClipboardPlugin',
       ]),
     );
     expect(bridgeBuilt).toBeGreaterThan(0);

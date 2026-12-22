@@ -62,6 +62,7 @@ import { exportActivity } from '../transfer/export-activity';
 import type { ActivityFileFormat } from '../transfer/file-format';
 import { readActivityFile, type ImportedRide } from '../transfer/read-activity-file';
 import { RideView } from '../views/RideView';
+import { ERG_STEP_RAMP_SECONDS } from '../workout/session';
 
 import { GameView, type RidableRoute } from './GameView';
 import { DEFAULT_HUD_LAYOUT, writeHudLayout } from './hud/hud-layout-preference';
@@ -453,6 +454,12 @@ describe('a pause on the HUD pauses the ride — #2656', () => {
 const FLOOR = 40;
 const THRESHOLD = watts(250);
 const INTERVAL_WATTS = 300;
+/**
+ * The first write on Resume — #4425: the floor to the interval's target is a
+ * large rise, so it is the first step of the ramp from the floor the trainer
+ * confirmed, not the target itself.
+ */
+const FIRST_STEP_ON_RESUME = Math.round(FLOOR + (INTERVAL_WATTS - FLOOR) / ERG_STEP_RAMP_SECONDS);
 /** FTMS *Set Target Power*: op code 0x05, then the watts as a little-endian sint16. */
 function setTargetPower(target: number): readonly number[] {
   return [0x05, target & 0xff, (target >> 8) & 0xff];
@@ -668,9 +675,9 @@ describe('a pause on the HUD under a workout is the Ride screen’s pause — ow
     expect(whilePaused).toStrictEqual([setTargetPower(FLOOR)]);
   });
 
-  it('writes the interval’s target again on Resume, and nothing else', async () => {
+  it('ramps back to the interval’s target on Resume, and writes nothing else — #4425', async () => {
     const { onResume } = await workoutRidden('hud');
-    expect(onResume).toStrictEqual([setTargetPower(INTERVAL_WATTS)]);
+    expect(onResume).toStrictEqual([setTargetPower(FIRST_STEP_ON_RESUME)]);
   });
 
   it('sends the trainer exactly what the Ride screen’s Pause and Resume send it', async () => {
@@ -679,7 +686,7 @@ describe('a pause on the HUD under a workout is the Ride screen’s pause — ow
     // Non-vacuity: the Ride screen's pause eased and re-targeted too.
     expect(rideScreen.atPause).toStrictEqual([setTargetPower(FLOOR)]);
     expect(rideScreen.whilePaused).toStrictEqual([setTargetPower(FLOOR)]);
-    expect(rideScreen.onResume).toStrictEqual([setTargetPower(INTERVAL_WATTS)]);
+    expect(rideScreen.onResume).toStrictEqual([setTargetPower(FIRST_STEP_ON_RESUME)]);
     expect(hud.atPause).toStrictEqual(rideScreen.atPause);
     expect(hud.whilePaused).toStrictEqual(rideScreen.whilePaused);
     expect(hud.onResume).toStrictEqual(rideScreen.onResume);
@@ -710,9 +717,11 @@ describe('a pause on the HUD under a workout is the Ride screen’s pause — ow
     expect(secondsOf(paused.hud.moving)).toBe(secondsOf(paused.hud.elapsed) - paused.pausedFor);
     expect(paused.activity.movingTime).toBe(paused.activity.elapsedTime - paused.pausedFor);
     // The paused seconds' readings — the trainer at its floor, the rider's
-    // 0 W — are not in the average. With them it would fall under 200 W.
+    // 0 W — are not in the average. With them it would fall under 200 W. The
+    // ramp back up from the floor is in it (#4552), and is what puts it under
+    // the 250 W and more of the ride nobody paused.
     expect(straight.activity.averagePower).toBeGreaterThan(250);
-    expect(paused.activity.averagePower).toBeGreaterThan(250);
+    expect(paused.activity.averagePower).toBeGreaterThan(200);
     // The same saved ride as the Ride screen's Pause makes, figure for figure.
     expect(paused.activity.movingTime).toBe(rideScreen.activity.movingTime);
     expect(paused.activity.elapsedTime).toBe(rideScreen.activity.elapsedTime);

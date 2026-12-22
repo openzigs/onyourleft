@@ -222,6 +222,29 @@ export function stubDetail(
 }
 
 /**
+ * Two rides behind one port, each answering for its own id — a page moved from
+ * one ride to the next. What belongs to the athlete rather than to a ride (the
+ * routes, the privacy zones, the trim key) is `first`'s.
+ */
+export function stubTwoRides(first: StubDetail, second: StubDetail, secondId: string): StubDetail {
+  const pick = (id: string) => (id === secondId ? second : first).store;
+  return {
+    ...first,
+    store: {
+      ...first.store,
+      getActivity: (owner, id) => pick(id).getActivity(owner, id),
+      setActivityMayBeRaced: (owner, id, wanted) =>
+        pick(id).setActivityMayBeRaced(owner, id, wanted),
+      getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
+      getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
+      listLaps: (owner, id) => pick(id).listLaps(owner, id),
+      getSideCameraReport: (owner, id) => pick(id).getSideCameraReport(owner, id),
+      getRideWriteUp: (owner, id) => pick(id).getRideWriteUp(owner, id),
+    },
+  };
+}
+
+/**
  * A stand-in for `IntersectionObserver`, which jsdom does not have — #2068.
  *
  * The ride page decodes a chart's channel only once its slot is in view

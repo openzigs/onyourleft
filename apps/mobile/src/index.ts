@@ -73,6 +73,11 @@ export {
 } from './secure-window/secure-window';
 export type { SecureWindowPlugin } from './secure-window/secure-window';
 export {
+  capacitorSensitiveClipboardPlugin,
+  copySensitive,
+} from './sensitive-clipboard/sensitive-clipboard';
+export type { SensitiveClipboardPlugin } from './sensitive-clipboard/sensitive-clipboard';
+export {
   capacitorOtherPlayer,
   capacitorOtherPlayerPlugin,
   OTHER_PLAYER_CALL_DEADLINE_MILLISECONDS,
@@ -103,6 +108,12 @@ export {
   rideKeepAlive,
 } from './recording/ride-keep-alive';
 export type { RideKeepAlivePlugin } from './recording/ride-keep-alive';
+export {
+  ACCESSORY_ACTIVATE_DEADLINE_MILLISECONDS,
+  capacitorAccessorySetupPlugin,
+  createAccessorySheet,
+} from './ble/accessory-setup';
+export type { AccessorySetupPlugin, AccessorySheet, ForegroundPage } from './ble/accessory-setup';
 export { capacitorRideRestorationPlugin, rideRestoration } from './ble/restoration';
 export type { RideRestoration, RideRestorationPlugin } from './ble/restoration';
 export type { PermissionAction, PermissionNotice } from './permission/notice';
