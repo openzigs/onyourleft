@@ -54,9 +54,13 @@ import {
 } from '../a11y/audit';
 import { stubAnalysis, type StubAnalysis } from '../analysis/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { ActivityDetailView } from '../views/ActivityDetailView';
+import {
+  ActivityDetailView,
+  SHARED_FAILED_TEXT,
+  SHARED_RETRY_LABEL,
+} from '../views/ActivityDetailView';
 
-import { showSharedCopy } from './shared-copy-testing';
+import { sharedCopyRetryButton, showSharedCopy } from './shared-copy-testing';
 import { stubActivity, stubDetail, stubLap, type StubDetail } from './testing';
 
 const ATHLETE = athleteId('athlete-a');
@@ -206,6 +210,25 @@ describe('the ride detail view passes the audit in every state it renders', () =
     await showSharedCopy();
     expect(document.body.textContent).toContain('Positions withheld');
     expectClean('the detail view with the shared view open');
+  });
+
+  it('with a shared copy that could not be worked out — #4574', async () => {
+    const port = busyRide();
+    await openDetail({
+      ...port,
+      store: {
+        ...port.store,
+        listPrivacyZones: () => Promise.reject(new Error('refused')),
+      },
+    });
+    await showSharedCopy();
+    // Said as a live region, because it answers the rider's own press.
+    const said = [...document.querySelectorAll('[role="status"], [role="alert"]')].filter((each) =>
+      each.textContent.includes(SHARED_FAILED_TEXT),
+    );
+    expect(said).toHaveLength(1);
+    expect(accessibleName(sharedCopyRetryButton())).toBe(SHARED_RETRY_LABEL);
+    expectClean('the detail view with a shared copy that failed');
   });
 
   it('with every recorded channel charted — #2068', async () => {

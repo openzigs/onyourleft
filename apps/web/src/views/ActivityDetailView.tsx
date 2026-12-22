@@ -442,6 +442,8 @@ export function ActivityDetailView({
   const [axisKind, setAxisKind] = useState<AxisKind>('time');
   const [shared, setShared] = useState<SharedTrack | undefined>(undefined);
   const [showShared, setShowShared] = useState(false);
+  // #4574: the last try at the shared copy failed, and no other is in flight.
+  const [sharedFailed, setSharedFailed] = useState(false);
   const [mapPort, setMapPort] = useState<MapPort | undefined>(undefined);
   const [ownTrack, setOwnTrack] = useState<TrackGeometry | undefined>(undefined);
   const units = useUnits();
@@ -828,10 +830,18 @@ export function ActivityDetailView({
       return;
     }
     setShowShared(true);
+    setSharedFailed(false);
     if (shared === undefined) {
-      const track = await loadSharedTrack(port, id);
+      let track: SharedTrack | undefined;
+      try {
+        track = await loadSharedTrack(port, id);
+      } catch {
+        // #4574: said on the page by `SharedFailed`, which quotes nothing of it.
+      }
       if (!gone.current) {
         setShared(track);
+        // No track is a failure too: this ride said it has positions.
+        setSharedFailed(track === undefined);
       }
     }
   }, [port, id, shared]);
@@ -1362,7 +1372,13 @@ export function ActivityDetailView({
                   anywhere else would have your privacy zones applied to it first.
                 </p>
               )}
-              {showShared ? (
+              {showShared && sharedFailed ? (
+                <SharedFailed
+                  onRetry={() => {
+                    void revealShared();
+                  }}
+                />
+              ) : showShared ? (
                 <SharedSummary track={shared} own={activity.distance} />
               ) : (
                 <Button
@@ -1736,6 +1752,27 @@ function TraceSlot({
 
 /** What the shared-view panel says until its track has been computed (#4572). */
 export const SHARED_WORKING_TEXT = 'Working out what a shared copy would contain…';
+
+/**
+ * What the panel says when the copy could not be worked out, and the button
+ * that tries again (#4574). Nothing of the error is said: the read that failed
+ * is of the ride's positions, and its message may name one.
+ */
+export const SHARED_FAILED_TEXT = 'The shared copy could not be worked out. Nothing was shared.';
+export const SHARED_RETRY_LABEL = 'Try again';
+
+function SharedFailed({ onRetry }: { readonly onRetry: () => void }): JSX.Element {
+  return (
+    <>
+      <StatusMessage tone="danger" live>
+        {SHARED_FAILED_TEXT}
+      </StatusMessage>
+      <Button variant="secondary" onClick={onRetry}>
+        {SHARED_RETRY_LABEL}
+      </Button>
+    </>
+  );
+}
 
 /** The shared-view panel, once its track has been computed. */
 function SharedSummary({

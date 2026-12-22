@@ -66,6 +66,7 @@ import {
   sharedCopyButton,
   sharedCopyPending,
   sharedCopyReady,
+  sharedCopyRetryButton,
   showSharedCopy,
 } from '../detail/shared-copy-testing';
 import {
@@ -99,6 +100,7 @@ import {
   HOVER_SETTLE_MS,
   NO_WORKOUT_THRESHOLD,
   READING_RIDE_TEXT,
+  SHARED_FAILED_TEXT,
 } from './ActivityDetailView';
 import { AnalysisView } from './AnalysisView';
 
@@ -880,6 +882,127 @@ describe('#63 — the map on the detail screen', () => {
     expect(coordinatesNowOn(map.created[0] as never).length).toBeLessThan(300);
     expect(document.body.textContent).toContain('Positions withheld');
     expect(document.body.textContent).not.toContain('Your own view shows your own track, whole');
+  });
+
+  type FailingStep = 'positions' | 'zones' | 'trim key' | 'no positions';
+
+  /**
+   * An outdoor ride whose shared copy fails at one step of `loadSharedTrack`
+   * while `refuse(true)` holds. Off until then: the rider's own line is read
+   * through the same position channels, and first.
+   */
+  function failingAt(step: FailingStep): {
+    readonly port: StubDetail;
+    readonly refuse: (now: boolean) => void;
+  } {
+    const base = outdoorRide([homeZone()]);
+    let refusing = false;
+    const refuseAt = (at: FailingStep): void => {
+      if (refusing && at === step) throw new Error(`refused at ${String(HOME.latitude)}`);
+    };
+    return {
+      port: {
+        ...base,
+        store: {
+          ...base.store,
+          getStreamChannel: async (owner, id, channel) => {
+            if (channel === 'latitude' || channel === 'longitude') {
+              refuseAt('positions');
+              if (refusing && step === 'no positions') return undefined;
+            }
+            return base.store.getStreamChannel(owner, id, channel);
+          },
+          listPrivacyZones: async (owner) => {
+            refuseAt('zones');
+            return base.store.listPrivacyZones(owner);
+          },
+          getTrimKey: async (owner) => {
+            refuseAt('trim key');
+            return base.store.getTrimKey(owner);
+          },
+        },
+      },
+      refuse: (now) => {
+        refusing = now;
+      },
+    };
+  }
+
+  /** The page after a failed shared copy: said, retryable, and nothing drawn as shared. */
+  function expectSharedCopyFailed(map: StubMapPort): void {
+    const text = document.body.textContent;
+    expect(sharedCopyPending()).toBe(false);
+    expect(text).toContain(SHARED_FAILED_TEXT);
+    // The whole own track is what the map holds, so the page says whose it is.
+    // One map throughout: a track taken away would destroy it and hide the line.
+    expect(map.created).toHaveLength(1);
+    expect(map.created[0]?.destroyed).toBe(false);
+    expect(coordinatesNowOn(map.created[0] as never)).toHaveLength(300);
+    expect(text).toContain('Your own view shows your own track, whole');
+    expect(text).not.toContain('Positions withheld');
+    expect(text).not.toContain('Shared distance');
+    // What refused is not quoted: its message may carry a position.
+    expect(text).not.toContain('refused at');
+  }
+
+  it.each(['positions', 'zones', 'trim key', 'no positions'] as const)(
+    'says a shared copy could not be worked out, and works it out on another try: %s — #4574',
+    async (step) => {
+      const map = stubMapPort();
+      const { port, refuse } = failingAt(step);
+      mounted = await open(port, RIDE, { map, basemap: BASEMAP });
+
+      refuse(true);
+      await showSharedCopy();
+      expectSharedCopyFailed(map);
+
+      // Still failing, the second try says so again rather than waiting.
+      await activateWithKeyboard(sharedCopyRetryButton());
+      await sharedCopyReady();
+      expectSharedCopyFailed(map);
+
+      refuse(false);
+      await activateWithKeyboard(sharedCopyRetryButton());
+      await sharedCopyReady();
+      expect(document.body.textContent).toContain('Positions withheld');
+      expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
+      expect(document.body.textContent).not.toContain('Your own view shows your own track, whole');
+      const drawn = coordinatesNowOn(map.created.at(-1) as never).length;
+      expect(drawn).toBeGreaterThan(0);
+      expect(drawn).toBeLessThan(300);
+    },
+  );
+
+  it('says it is working again while another try is in flight, not that it failed — #4574', async () => {
+    const base = outdoorRide([homeZone()]);
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    const port: StubDetail = {
+      ...base,
+      store: {
+        ...base.store,
+        listPrivacyZones: async (owner) => {
+          asked += 1;
+          if (asked === 1) throw new Error('refused');
+          await held;
+          return base.store.listPrivacyZones(owner);
+        },
+      },
+    };
+    mounted = await open(port);
+    await showSharedCopy();
+    expect(document.body.textContent).toContain(SHARED_FAILED_TEXT);
+
+    await activateWithKeyboard(sharedCopyRetryButton());
+    expect(sharedCopyPending()).toBe(true);
+    expect(document.body.textContent).not.toContain(SHARED_FAILED_TEXT);
+
+    release?.();
+    await sharedCopyReady();
+    expect(document.body.textContent).toContain('Positions withheld');
   });
 
   it('says no basemap is configured rather than drawing an empty grid', async () => {
