@@ -224,11 +224,16 @@ describe('whether a route is still usable is decided on the widest edge a zone c
     // under the other; the answer about the start is the same under both.
     const route = northRoute(1000, 500);
     const { below, above } = await keysEitherSide(zone().radius, route.id, zone().id);
+    const trimmed: number[] = [];
     for (const key of [below, above]) {
       const share = await routeShare(route, [zone()], key);
       expect(share.usable).toBe(false);
       expect(share.faults).toEqual(['start-withheld']);
+      trimmed.push(share.track.trimmedPoints);
     }
+    // The geometry is drawn under the key it is handed, so it does differ.
+    expect(trimmed[0]).toBe(0);
+    expect(trimmed[1]).toBeGreaterThan(0);
   });
 
   it('withholds a start or an end between the radius and the widest edge, and neither just past it', async () => {
