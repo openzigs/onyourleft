@@ -57,12 +57,7 @@ import {
   type Season,
 } from '../../src/game/season';
 import type { NearTreeFade } from '../../src/game/near-tree-fade';
-import {
-  capRenderScale,
-  EDGE_SMOOTHINGS,
-  type EdgeSmoothing,
-  type QualitySettings,
-} from '../../src/game/quality';
+import type { EdgeSmoothing } from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 import type { DepthPrepassMode, RealisticSurfaces } from '../../src/game/three-renderer';
 
@@ -887,17 +882,30 @@ export function rungWithLevers<R extends { readonly textureLodBias: number }>(
 }
 
 /**
- * A rung with this run's pixels — #4638: `?scale=`'s ceiling on its render
- * scale, as the product caps one (`quality.ts` §`capRenderScale`), and
- * `?smooth=`'s edge smoothing in place of its own. The rung itself, the same
- * object, when the URL names neither, so every other run hands the view
- * exactly what it did.
+ * The edge smoothings `?smooth=` takes — #4638: `quality.ts`
+ * §`EDGE_SMOOTHINGS`, written out, and `config.test.ts` holds the two equal.
+ *
+ * ⚠️ **Written out because this module may import nothing but types from
+ * `quality.ts`.** The realistic specs import this module into Playwright's
+ * Node, and `quality.ts` reaches the scenery's model files, which Node cannot
+ * load: with a value imported from it every one of those specs fails to load
+ * and its shard reports "No tests found" (#4638's first push did exactly
+ * that). {@link rungWithLevers} is generic for the same reason.
  */
-export function rungWithPixels(
-  rung: QualitySettings,
-  { smooth, scale }: Pick<RealisticPageConfig, 'smooth' | 'scale'>,
-): QualitySettings {
-  const capped = capRenderScale(rung, scale);
+export const SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const satisfies readonly EdgeSmoothing[];
+
+/**
+ * A rung with this run's pixels — #4638: `?scale=`'s ceiling on its render
+ * scale, as the product caps one (`quality.ts` §`capRenderScale`, which
+ * `config.test.ts` holds this equal to on every rung), and `?smooth=`'s edge
+ * smoothing in place of its own. The rung itself, the same object, when the
+ * URL names neither, so every other run hands the view exactly what it did.
+ */
+export function rungWithPixels<
+  R extends { readonly renderScale: number; readonly edgeSmoothing: EdgeSmoothing },
+>(rung: R, { smooth, scale }: Pick<RealisticPageConfig, 'smooth' | 'scale'>): R {
+  const capped =
+    scale === undefined || rung.renderScale <= scale ? rung : { ...rung, renderScale: scale };
   return smooth === undefined || capped.edgeSmoothing === smooth
     ? capped
     : { ...capped, edgeSmoothing: smooth };
@@ -1347,7 +1355,7 @@ export function parseConfig(search: string): RealisticPageConfig {
       ? oneOf('look', ['overcast', 'rain', 'dusk', 'rain-dusk'] as const, 'dusk')
       : undefined,
     cityFar: params.has('cityfar') ? cityFarFrom(params) : undefined,
-    smooth: params.has('smooth') ? oneOf('smooth', EDGE_SMOOTHINGS, 'none') : undefined,
+    smooth: params.has('smooth') ? oneOf('smooth', SMOOTHINGS, 'none') : undefined,
     scale: params.has('scale') ? scaleFrom(params.get('scale') ?? '') : undefined,
   };
 }

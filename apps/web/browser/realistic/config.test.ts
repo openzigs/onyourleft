@@ -36,6 +36,7 @@ import {
   percentiles,
   rungWithLevers,
   rungWithPixels,
+  SMOOTHINGS,
   seasonWithLevers,
   decorationsWithConfig,
   PROBE_DECORATIONS,
@@ -58,7 +59,13 @@ import {
 import { ANCHOR_KINDS, HOLIDAY_DECORATIONS } from '../../src/game/decorations';
 import { PLACES } from '../../src/demo/synthetic-road';
 import { REALISTIC_TREE_SETS, REALISTIC_TREES_DEFAULT } from '../../src/game/realistic-assets';
-import { QUALITY_LADDER, REALISTIC_LADDER, type QualitySettings } from '../../src/game/quality';
+import {
+  capRenderScale,
+  EDGE_SMOOTHINGS,
+  QUALITY_LADDER,
+  REALISTIC_LADDER,
+  type QualitySettings,
+} from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 
 describe('the realistic page’s configuration — ADR 0026 D-12', () => {
@@ -1177,6 +1184,27 @@ describe('the page’s pixels: an edge smoothing and a render-scale ceiling — 
       renderScale: 0.67,
       edgeSmoothing: 'fxaa',
     });
+  });
+
+  it('caps exactly as the product’s own ceiling does, on every rung of both ladders', () => {
+    for (const rung of [...REALISTIC_LADDER, ...QUALITY_LADDER]) {
+      for (const scale of [undefined, 1, 0.83, 0.67, 0.5, 0.25]) {
+        expect(rungWithPixels(rung, { smooth: undefined, scale }), rung.label).toEqual(
+          capRenderScale(rung, scale),
+        );
+      }
+    }
+  });
+
+  it('takes the smoothings the ladder names, from a module that imports only types from it', () => {
+    expect(SMOOTHINGS).toEqual(EDGE_SMOOTHINGS);
+    // The realistic specs load this module in Node, which cannot load the
+    // model files `quality.ts` reaches: a value import there is every one of
+    // those specs failing to load.
+    const source = readFileSync(fileURLToPath(new URL('./config.ts', import.meta.url)), 'utf8');
+    const fromQuality = source.match(/import [^;]*from '\.\.\/\.\.\/src\/game\/quality';/g) ?? [];
+    expect(fromQuality).toHaveLength(1);
+    expect(fromQuality[0]).toMatch(/^import type /);
   });
 
   it('is what the page hands its view, on every rung the ladder moves to', () => {
