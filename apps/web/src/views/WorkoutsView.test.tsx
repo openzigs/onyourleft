@@ -25,6 +25,8 @@ import {
 } from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
+import { RIDE_SIZE_CLASS } from '../design/Button';
 import {
   activateWithKeyboard,
   chooseOption,
@@ -37,6 +39,7 @@ import {
 } from '../testing/mount';
 import { liveRegionsSaying, timesSaid } from '../testing/said-once';
 import type { DownloadableFile } from '../transfer/store-port';
+import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
 import { WorkoutsView } from './WorkoutsView';
@@ -846,6 +849,19 @@ describe('#3666 — Export and Delete, short and on one row', () => {
     }
     // Delete last, and both in the one row after the table.
     expect(buttons[1]?.className).toContain('oyl-workout-actions__delete');
+  });
+
+  it('leaves Ride it the detail’s one primary, first and 48 px tall — #3667', async () => {
+    const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), []);
+    const actions = queryAll<HTMLElement>(view.container, '.oyl-selected .oyl-button');
+    expect(actions.map((each) => each.textContent)).toEqual([
+      'Ride it: Sweet spot',
+      'Export: Sweet spot',
+      'Delete: Sweet spot',
+    ]);
+    expect(actions.filter((each) => each.matches(PRIMARY_BUTTON_SELECTOR))).toEqual([actions[0]]);
+    expect(actions[0]?.className).toContain(RIDE_SIZE_CLASS);
+    expect(actions[0]?.getAttribute('href')).toBe(hrefForRidingSaved(workout().id));
   });
 });
 

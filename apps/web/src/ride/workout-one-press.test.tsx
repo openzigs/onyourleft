@@ -444,6 +444,53 @@ describe('the ready-to-ride card’s Start — D4, #3836', () => {
   });
 });
 
+describe('a saved workout sent from Workouts — #3667', () => {
+  const ADDRESS = 'workout=saved-w-steps';
+
+  it('arriving writes nothing to the trainer and starts nothing; one Start press rides it', async () => {
+    const screen = await onTheScreen({ query: ADDRESS });
+    // Offered, and time passes on the screen without a press.
+    await until(() => document.querySelector('[data-oyl-ready-to-ride]') !== null, 'the card');
+    await screen.ride(5);
+    expect(screen.written).toEqual([]);
+    expect(screen.controller.getSnapshot().phase).toBe('idle');
+    expect(screen.controller.getSnapshot().workout).toBeUndefined();
+    expect(screen.controller.getSnapshot().trainer.hasControl).toBe(false);
+
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(2);
+    expect(screen.controller.getSnapshot().workout?.name).toBe('Steps');
+    const opcodes = screen.written.map((octets) => octets[0]);
+    expect(opcodes.filter((opcode) => opcode === REQUEST_CONTROL)).toHaveLength(1);
+    expect(opcodes[0]).toBe(REQUEST_CONTROL);
+    // The warm-up's 0.4 of 250 W.
+    expect(screen.targets().at(-1)).toBe(100);
+  });
+
+  it('puts the last ride’s card away on opening, and keeps the card of the workout ridden there', async () => {
+    const screen = await onTheScreen({ savedRideFirst: 5, query: ADDRESS });
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'the last ride put away');
+    expect(document.body.textContent).not.toContain(RESULT_CARD);
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    // *Open this ride*, and Back to the same address.
+    await screen.open(ADDRESS);
+    await settle();
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+});
+
 describe('the screen while a workout runs, on the real controller — D4, #3837', () => {
   /** Whether each thing D4 puts away is on the screen, by role and name. */
   const shown = (): Record<'ergForm' | 'lap' | 'sensors', boolean> => {
