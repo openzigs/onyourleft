@@ -1320,7 +1320,17 @@ export interface SmoothedFrame {
   readonly meanLevel: readonly [number, number];
   /** The largest difference in one channel of one pixel in the frame's top tenth, which is sky. */
   readonly skyDifference: number;
+  /**
+   * The largest difference between the two frames' mean levels in any one of
+   * {@link SMOOTHED_BANDS} bands across the frame. A smoothing moves a level
+   * along an edge and hands it to the pixel beside it, so a band keeps its
+   * own; a frame toned or fogged another way does not.
+   */
+  readonly bandDifference: number;
 }
+
+/** How many bands {@link SmoothedFrame.bandDifference} cuts a frame into, sky to near road. */
+const SMOOTHED_BANDS = 12;
 
 /**
  * **A frame drawn through a smoothing's target is the canvas's own picture,
@@ -1359,9 +1369,29 @@ function smoothedFrames(width: number, height: number): readonly SmoothedFrame[]
     view.destroy();
     return [];
   }
+  const measured = smoothingsAgainstPlain(view, gl, frame, NO_RIDER_SHADOWS, width, height);
+  view.destroy();
+  return measured;
+}
+
+/**
+ * `frame` drawn on `rung` straight to the canvas and through each smoothing,
+ * and what moved. The view is left on `rung` with no smoothing. The realistic
+ * load calls it with its own view, because only that world is toned (AgX) and
+ * fogged from #703's table, and only that world is smoothed on a rider's
+ * device (`quality.ts` §`smoothedRung`).
+ */
+function smoothingsAgainstPlain(
+  view: ReturnType<typeof threeGameRenderer.create>,
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+  frame: SceneFrame,
+  rung: QualitySettings,
+  width: number,
+  height: number,
+): readonly SmoothedFrame[] {
   // Twice each, and only the second read. @see riderExtent
   const drawn = (mode: EdgeSmoothing): Uint8Array => {
-    view.setQuality({ ...NO_RIDER_SHADOWS, edgeSmoothing: mode });
+    view.setQuality({ ...rung, edgeSmoothing: mode });
     view.render(frame);
     view.render(frame);
     return readRegion(gl, 0, 0, width, height);
@@ -1374,6 +1404,16 @@ function smoothedFrames(width: number, height: number): readonly SmoothedFrame[]
     }
     return sum / ((pixels.length / 4) * 3);
   };
+  const bands = (pixels: Uint8Array): number[] =>
+    Array.from({ length: SMOOTHED_BANDS }, (_, band) =>
+      level(
+        pixels.subarray(
+          Math.floor((height * band) / SMOOTHED_BANDS) * width * 4,
+          Math.floor((height * (band + 1)) / SMOOTHED_BANDS) * width * 4,
+        ),
+      ),
+    );
+  const plainBands = bands(plain);
   // `readPixels` rows run from the BOTTOM, so the top tenth is the last rows.
   const skyFrom = Math.floor(height * 0.9) * width * 4;
   const measured = (['fxaa', 'msaa'] as const).map((mode): SmoothedFrame => {
@@ -1397,9 +1437,12 @@ function smoothedFrames(width: number, height: number): readonly SmoothedFrame[]
       changed,
       meanLevel: [level(plain), level(smoothed)],
       skyDifference,
+      bandDifference: Math.max(
+        ...bands(smoothed).map((each, band) => Math.abs(each - (plainBands[band] as number))),
+      ),
     };
   });
-  view.destroy();
+  view.setQuality(rung);
   return measured;
 }
 
@@ -9597,6 +9640,8 @@ export interface RealisticMeasurement {
   readonly logos: LogoMeasurement;
   /** #629: a lake's near and grazing water, reflecting and held. @see waterReflectionProbe */
   readonly waterReflection: WaterReflectionMeasurement;
+  /** #4638: each edge smoothing's realistic frame against the unsmoothed one. @see smoothingsAgainstPlain */
+  readonly edgeSmoothing: readonly SmoothedFrame[];
   /**
    * #622: visible meshes that three fogs, in the realistic frame and in the
    * same frame drawn stylised — how many breathe the realistic air, and how
@@ -11892,6 +11937,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   gantry: NO_GANTRY,
   logos: NO_LOGO,
   waterReflection: NO_WATER_REFLECTION,
+  edgeSmoothing: [],
   atmosphere: {
     realisticTaught: 0,
     realisticUntaught: 0,
@@ -13240,6 +13286,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const waterReflection = waterReflectionProbe(view, gl, canvas, riding);
   phaseEnds('realistic: water reflection — #629');
 
+  // #4638: the wooded frame through each smoothing — toned, and fogged from #703's table.
+  const edgeSmoothing = smoothingsAgainstPlain(view, gl, wooded, top, WIDTH, HEIGHT);
+  phaseEnds('realistic: edge smoothing — #4638');
+
   const climbLuminance = roadLuminance(riding(climb, 400));
   const descentLuminance = roadLuminance(riding(descent, 400));
   // #628: the same two with the wear off — what the wear spent of the margin.
@@ -13812,6 +13862,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     gantry,
     logos,
     waterReflection,
+    edgeSmoothing,
     waterReflectsAfterStepDown,
     textures,
     worldArrival,

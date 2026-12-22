@@ -32693,7 +32693,9 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
  * the picture with a smoothing on, and no jsdom test can see it. The browser
  * gate does: `game.browser.spec.ts` §"#4638" draws one frame straight to the
  * canvas and through each smoothing, and fails if more than the edges moved
- * (with the mark taken off, every pixel does).
+ * (with the mark taken off, every pixel does). That frame is the stylised
+ * world's, which is neither toned nor fogged from #703's table; the nightly
+ * realistic case beside it holds those two.
  */
 
 /**

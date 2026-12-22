@@ -1240,7 +1240,8 @@ export function startingRenderScaleCap(
 /**
  * The render scale a smoothed frame is drawn at — #4638: **0.83**, the
  * ladder's own first step in pixels ({@link REDUCED_AT_DISPLAY_RATE}), which
- * is what pays for the pass. @see smoothedRung
+ * is what pays for the pass. At 1 the ride is choppier on the tablet:
+ * {@link smoothedRung} §"Why not at full resolution".
  */
 export const SMOOTHED_RENDER_SCALE = 0.83;
 
@@ -1289,7 +1290,7 @@ export function startingEdgeSmoothing(
  * |---|---|---|---|
  * | `main` | 49.6, 49.1 | 20.0 %, 21.2 % | 709, 702 MHz |
  * | unsmoothed, with #4638's saving | 54.0, 53.7 | 10.3 %, 10.6 % | 734, 728 MHz |
- * | `fxaa` at full resolution | 50.8 | 12.9 % | 792 MHz |
+ * | `fxaa` at full resolution | 50.8, 50.6 | 12.9 %, 13.8 % | 792, 787 MHz |
  * | `msaa`, two samples | 29.1 | 38.7 % | 846 MHz |
  * | 0.83 of the pixels, unsmoothed | 54.3 | 9.5 % | 596 MHz |
  * | **0.83 with `fxaa`** | 53.7, 53.3 | 10.4 %, 11.4 % | 697, 688 MHz |
@@ -1299,8 +1300,27 @@ export function startingEdgeSmoothing(
  * GPU's clock is below `main`'s, and the frame rate is four above `main`'s
  * and 0.4 below the unsmoothed frame's, which is inside the 0.5 that `main`'s
  * own two runs differ by. On the page's `town=streets` road, where #4638 had
- * nothing to save, one run each read 57.3 on `main`, 57.4 unsmoothed and 56.9
- * smoothed: the same 0.4, there below `main`.
+ * nothing to save, it is about 0.5 below `main`: the table in the next section.
+ *
+ * ## Why not at full resolution, which is sharper
+ *
+ * The owner's direction on #4638 (2026-12-22) is to prefer full resolution
+ * unless a street route shows a reason not to. It shows one, and it is
+ * **choppiness**, not the average: the frame is at the GPU's ceiling (848 MHz)
+ * there, and it misses by several refreshes at a time. `town=streets`, two
+ * runs a row, the same instrument, 240 s:
+ *
+ * | Frame | Presents a second | Intervals over 34 ms | Over 67 ms, count | GPU clock, mean |
+ * |---|---|---|---|---|
+ * | `main` | 57.3, 57.4 | 0.5 %, 0.3 % | 7, 8 | 779, 786 MHz |
+ * | `fxaa` at full resolution | 55.5, 52.3 | 2.0 %, 3.7 % | 28, 112 | 801, 816 MHz |
+ * | **0.83 with `fxaa`** | 56.9, 56.8 | 1.1 %, 1.1 % | 19, 14 | 741, 737 MHz |
+ *
+ * On Central Park it is the same: 64 and 58 intervals over 67 ms at full
+ * resolution, 8 and 14 at 0.83, 9 and 6 on `main`. The owner puts looks before
+ * frames but does not want the ride choppy, and the epic (#4637) asks for no
+ * frame over 67 ms. No row here meets that, `main`'s included; full resolution
+ * is much the furthest from it.
  *
  * ⚠️ **It is a softer picture as well as a smoother one.** Every edge loses
  * its steps; a leaf and the grain of the road lose some of their detail to
@@ -1314,7 +1334,7 @@ export function startingEdgeSmoothing(
  * pass before it leaves the world. The stylised world is never smoothed:
  * nothing here measured it.
  *
- * ⚠️ Provenance: one tablet and one road, one or two runs a row.
+ * ⚠️ Provenance: one tablet and two roads, one or two runs a row.
  */
 export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing): QualitySettings {
   return smoothing === 'none' || settings.world !== 'realistic' || settings.renderScale < 1

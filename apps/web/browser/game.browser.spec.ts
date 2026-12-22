@@ -910,6 +910,14 @@ async function harness(
  * load took 169 s on the 7763 after it (41158480746), 61 % of this budget.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
+
+/**
+ * How far any band of a smoothed realistic frame may sit from the unsmoothed
+ * one's level — #4638: **1** of 255. Measured in the pinned Chromium on a Mac:
+ * 0.18 under `fxaa`, 0.07 under `msaa`.
+ */
+const SMOOTHED_BAND_LEVELS = 1;
+
 /**
  * `?realistic&trees` — 79 s to 80 s alone on the last three of #651's runs, so
  * 120 s was 1.5 times. ⚠️ **160 s since #682**: on 36405580515 it took 105 s,
@@ -4003,6 +4011,29 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
         `realistic frame (${String(room.without)} without); every one drawn would add ` +
         `${String(room.withoutTheRule - room.without)}, against ${String(REALISTIC_REMOTE_TRIANGLES)}`,
     );
+  });
+
+  /**
+   * **A smoothed REALISTIC frame keeps its tone and its haze — #4638.** The
+   * required case above draws the stylised world, which three neither tones
+   * nor fogs from #703's table, and which no device smooths. This is the
+   * picture a rider is shown: the wooded frame at the top rung, straight to
+   * the canvas and through each smoothing. Every leaf is an edge, so how many
+   * pixels moved says little here; what must hold is the level of every band
+   * of the frame, from the sky through the haze to the near road.
+   */
+  test('keeps the realistic world’s tone and haze through each edge smoothing — #4638', async ({
+    harnessRun,
+  }) => {
+    const { edgeSmoothing } = await realistic(harnessRun);
+    console.log(`#4638 realistic, smoothed against plain: ${JSON.stringify(edgeSmoothing)}`);
+    expect(edgeSmoothing.map((frame) => frame.mode)).toEqual(['fxaa', 'msaa']);
+    for (const frame of edgeSmoothing) {
+      expect(frame.pixels, frame.mode).toBe(640 * 360);
+      // Non-vacuity: a pass that never ran changes nothing.
+      expect(frame.changed, frame.mode).toBeGreaterThan(0);
+      expect(frame.bandDifference, frame.mode).toBeLessThan(SMOOTHED_BAND_LEVELS);
+    }
   });
 
   test('draws none of a lap race’s five bots near the rider unlit — #3176', async ({

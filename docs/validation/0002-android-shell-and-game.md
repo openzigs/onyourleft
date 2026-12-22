@@ -4201,6 +4201,7 @@ read on a build of each side merged with that page. The `town=streets` rows are 
 | AH-4638-2 | **Cool again (AH3)**, the build with #4638: the same. `RUN=A1`, `A2` |
 | AH-4638-3 | **Cool again**, the same build, one run for each of `&smooth=fxaa`, `&smooth=msaa`, `&scale=0.83`, `&scale=0.83&smooth=fxaa` and `&layers=-vegetation` |
 | AH-4638-4 | By eye, the panel off and the frame held (`&panel=0&at=700`): the same view with nothing added, and with `&scale=0.83&smooth=fxaa` |
+| AH-4638-5 | **Cool again**, the same build, on `&town=streets`: `&smooth=fxaa` and `&scale=0.83&smooth=fxaa`, two runs each, a second run of each side with nothing added, and then **with the ladder free** (`ladder=0` left out) what ships, `&scale=0.83&smooth=fxaa`, on both roads |
 
 | run | build | road | added to the URL | presents / s | present p50 / p90 / p95 / p99 ms | > 20 ms % | GPU mean MHz | script ms / frame | skin start / end °C | CPU app / WebView % | Graphics MiB | triangles / draw calls |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -4217,6 +4218,32 @@ read on a build of each side merged with that page. The `town=streets` rows are 
 | Bstreets | `main` | `town=streets` | — | 57.29 | 16.63 / 16.66 / 16.74 / 33.28 | 3.81 | 779.3 | 11.82 | 26.2 / 35.2 | 55.6 / 86.5 | 368.9 | 101 419 / 37 |
 | Astreets | #4638 | `town=streets` | — | 57.42 | 16.63 / 16.66 / 16.74 / 33.28 | 3.83 | 785.8 | 11.32 | 26.4 / 34.9 | 68.5 / 92.7 | 368.1 | 101 417 / 37 |
 | Astreets83fxaa | #4638 | `town=streets` | `scale=0.83&smooth=fxaa` | 56.91 | 16.63 / 16.66 / 16.70 / 49.89 | 3.73 | 740.7 | 11.32 | 26.4 / 33.9 | 61.0 / 93.1 | 348.0 | 101 421 / 38 |
+| Afxaa2 | #4638 | Central Park | `smooth=fxaa` | 50.60 | 16.64 / 33.26 / 33.28 / 66.53 | 13.77 | 786.8 | 15.86 | 26.3 / 36.5 | 70.1 / 103.9 | 386.2 | 106 072 / 41 |
+| Bstreets2 | `main` | `town=streets` | — | 57.38 | 16.63 / 16.66 / 16.75 / 33.28 | 3.86 | 786.1 | 11.89 | 26.4 / 35.3 | 56.5 / 98.3 | 364.5 | 101 414 / 37 |
+| Astreets2 | #4638 | `town=streets` | — | 57.45 | 16.63 / 16.66 / 16.74 / 33.28 | 3.76 | 786.3 | 11.22 | 26.4 / 33.0 | 60.8 / 103.7 | 365.8 | 101 418 / 37 |
+| Astreetsfxaa | #4638 | `town=streets` | `smooth=fxaa` | 55.53 | 16.63 / 16.65 / 16.73 / 49.92 | 4.36 | 800.9 | 11.12 | 21.2 / 31.4 | 63.1 / 82.3 | 398.4 | 101 427 / 38 |
+| Astreetsfxaa2 | #4638 | `town=streets` | `smooth=fxaa` | 52.28 | 16.64 / 16.68 / 33.27 / 66.55 | 7.63 | 815.9 | 11.87 | 26.0 / 34.5 | 54.9 / 80.6 | 402.5 | 101 427 / 38 |
+| Astreets83fxaa2 | #4638 | `town=streets` | `scale=0.83&smooth=fxaa` | 56.83 | 16.63 / 16.66 / 16.69 / 49.87 | 3.59 | 737.0 | 11.27 | 26.4 / 34.3 | 67.6 / 87.3 | 347.7 | 101 418 / 38 |
+| Free83streets (600 s) | #4638 | `town=streets` | `scale=0.83&smooth=fxaa`, ladder free | 56.87 | 16.63 / 16.66 / 16.70 / 49.88 | 3.57 | 743.1 | 11.31 | 26.5 / 35.3 | 68.2 / 88.6 | 349.8 | 101 929 / 38 |
+| Free83cp | #4638 | Central Park | `scale=0.83&smooth=fxaa`, ladder free | 53.80 | 16.64 / 33.25 / 33.27 / 33.33 | 10.70 | 691.2 | 15.35 | 26.3 / 35.2 | 65.5 / 104.7 | 347.5 | 106 271 / 41 |
+
+⚠️ `Astreetsfxaa` began on a tablet that had been idle for hours (21.2 °C), outside AH3's band; it
+is the better of its two runs. The second round was read after the first on the same day.
+
+**The long intervals**, counted from the same presents (every run's first second is in them):
+
+| Frame | road | over 34 ms % | over 51 ms | over 67 ms |
+|---|---|---|---|---|
+| `main` | `town=streets` | 0.46, 0.34 | 14, 12 | 7, 8 |
+| unsmoothed | `town=streets` | 0.38, 0.42 | 15, 11 | 9, 9 |
+| `smooth=fxaa` | `town=streets` | 1.95, 3.74 | 116, 297 | 28, 112 |
+| `scale=0.83&smooth=fxaa` | `town=streets` | 1.13, 1.06 | 57, 52 | 19, 14 |
+| the same, ladder free, 600 s | `town=streets` | 1.09 | 136 | 36 |
+| `main` | Central Park | 1.19, 1.02 | 15, 11 | 9, 6 |
+| unsmoothed | Central Park | 0.77, 0.85 | 14, 14 | 7, 6 |
+| `smooth=fxaa` | Central Park | 3.21, 2.84 | 201, 168 | 64, 58 |
+| `scale=0.83&smooth=fxaa` | Central Park | 0.92, 1.06 | 31, 40 | 8, 14 |
+| the same, ladder free | Central Park | 0.77 | 23 | 11 |
 
 What the rows say:
 
@@ -4230,8 +4257,17 @@ What the rows say:
 - **`msaa` is not affordable** (29 a second, and 162 MiB more graphics memory), and `fxaa` at
   full resolution costs three a second. **At 0.83 of the pixels `fxaa` costs the GPU less than
   the pixels given up** (688–697 MHz, under `main`'s), and the frame rate is 0.4 under the
-  unsmoothed frame's on both roads. That is four above `main`'s on Central Park and 0.4 below
-  it on `town=streets`; two runs of one configuration differed by 0.3 to 0.5.
+  unsmoothed frame's on Central Park and 0.6 on `town=streets`. That is four above `main`'s on
+  Central Park and 0.5 below it on `town=streets`; two runs of one configuration differed by 0.1
+  to 0.5.
+- **Why it does not ship at full resolution, which is sharper**: the owner's direction of
+  2026-12-22 is to prefer it unless a street route shows a reason not to, and the reason is
+  choppiness. On `town=streets` the GPU is at its ceiling with it (801 and 816 of 848 MHz) and
+  the frame misses by several refreshes at a time: 28 and 112 intervals over 67 ms in 240 s,
+  where 0.83 has 19 and 14 and `main` 7 and 8. Central Park says the same. No row here, `main`'s
+  among them, meets epic #4637's "none over 67 ms".
+- **With the ladder free, what ships stays at the top rung** for all of both rides, at the rates
+  it holds with the ladder held.
 - Every run ended at thermal status 0.
 
 ## Part AI — the side camera's picture rate, on the owner's phone ([#1112](https://github.com/openzigs/onyourleft/issues/1112))
