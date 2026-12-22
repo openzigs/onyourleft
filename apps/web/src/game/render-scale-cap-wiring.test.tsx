@@ -29,7 +29,12 @@ import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { LapRaceChoice } from './lap-race/choice';
 import type { GameRenderer } from './port';
-import { REALISTIC_LADDER, RENDER_SCALE_STORAGE_KEY, type QualitySettings } from './quality';
+import {
+  REALISTIC_LADDER,
+  RENDER_SCALE_STORAGE_KEY,
+  smoothedRung,
+  type QualitySettings,
+} from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
 import { circuitRoute } from './route-fixtures-testing';
 import { writeRealisticWorldChoice } from './world-preference';
@@ -214,5 +219,56 @@ describe('an iPad’s realistic lap race is drawn at 0.67 from start to arrival 
     const realistic = handedOnArrival(rungs, before);
     expect(realistic.renderScale).toBe(0.67);
     expect({ ...realistic, renderScale: 1 }).toEqual(REALISTIC_LADDER[0]);
+  });
+});
+
+describe('the Android app’s realistic lap race is drawn smoothed from start to arrival — #4638', () => {
+  /** The Android app on a screen of two pixels a CSS pixel: the project's test tablet. */
+  function onTheTablet(): void {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+    vi.stubGlobal('devicePixelRatio', 2);
+  }
+
+  it('builds the view and hands the arriving realistic world fxaa at 0.83, with nothing stored', async () => {
+    onTheTablet();
+    const rungs: QualitySettings[] = [];
+    const { renderer, arrive } = recordingRenderer(rungs);
+    await rideARace(renderer);
+    expect(rungs).toEqual([]);
+    await arrive();
+    await pump(3);
+    const before = 1;
+
+    // The view is built for the world it waited for, smoothed from its first frame …
+    expect(rungs[0]?.edgeSmoothing).toBe('fxaa');
+    expect(rungs[0]?.renderScale).toBe(0.83);
+    // … and the handover is the same rung, every other figure the ladder's.
+    const realistic = handedOnArrival(rungs, before);
+    expect(realistic.edgeSmoothing).toBe('fxaa');
+    expect(realistic.renderScale).toBe(0.83);
+    expect(realistic).toEqual(smoothedRung(REALISTIC_LADDER[0] as QualitySettings, 'fxaa'));
+  });
+
+  it('hands it the ladder’s own rung once the device has stored a ceiling of 1', async () => {
+    onTheTablet();
+    localStorage.setItem(RENDER_SCALE_STORAGE_KEY, '1');
+    const rungs: QualitySettings[] = [];
+    const { renderer, arrive } = recordingRenderer(rungs);
+    await rideARace(renderer);
+    await arrive();
+    await pump(3);
+
+    expect(handedOnArrival(rungs, 1)).toEqual(REALISTIC_LADDER[0]);
+  });
+
+  it('hands a browser on the same screen the ladder’s own rung', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    const rungs: QualitySettings[] = [];
+    const { renderer, arrive } = recordingRenderer(rungs);
+    await rideARace(renderer);
+    await arrive();
+    await pump(3);
+
+    expect(handedOnArrival(rungs, 1)).toEqual(REALISTIC_LADDER[0]);
   });
 });

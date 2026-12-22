@@ -128,6 +128,7 @@ import {
   qualitySettings,
   REALISTIC_LADDER,
   RIDER_SHADOW_MAP_RUNG,
+  type EdgeSmoothing,
   type QualitySettings,
 } from '../src/game/quality';
 import {
@@ -683,6 +684,8 @@ declare global {
        * buffer — #424's first criterion. @see riderExtent
        */
       readonly riderFrame: { readonly landscape: RiderExtent; readonly portrait: RiderExtent };
+      /** #4638: each edge smoothing's frame against the unsmoothed one. @see smoothedFrames */
+      readonly edgeSmoothing: readonly SmoothedFrame[];
       /**
        * #783: a remote rider's name, and where the renderer drew that rider,
        * at the same two shapes. @see nameTagProbe
@@ -1304,6 +1307,143 @@ function riderExtent(width: number, height: number): RiderExtent {
     right: (highColumn + 1) / width,
     pixels,
   };
+}
+
+/** One edge smoothing's frame against the same frame drawn straight to the canvas — #4638. */
+export interface SmoothedFrame {
+  readonly mode: EdgeSmoothing;
+  /** The pixels read: the whole frame. */
+  readonly pixels: number;
+  /** How many differ from the unsmoothed frame's in red, green or blue. */
+  readonly changed: number;
+  /** The mean of red, green and blue over the frame: the unsmoothed frame's, then this one's. */
+  readonly meanLevel: readonly [number, number];
+  /** The largest difference in one channel of one pixel in the frame's top tenth, which is sky. */
+  readonly skyDifference: number;
+  /**
+   * The largest difference between the two frames' mean levels in any one of
+   * {@link SMOOTHED_BANDS} bands across the frame. A smoothing moves a level
+   * along an edge and hands it to the pixel beside it, so a band keeps its
+   * own; a frame toned or fogged another way does not.
+   */
+  readonly bandDifference: number;
+}
+
+/** How many bands {@link SmoothedFrame.bandDifference} cuts a frame into, sky to near road. */
+const SMOOTHED_BANDS = 12;
+
+/**
+ * **A frame drawn through a smoothing's target is the canvas's own picture,
+ * with its edges smoothed** — #4638, in a real context.
+ *
+ * `three-renderer.ts` §`EdgeSmoother` draws the world into a render target
+ * and then one pass to the canvas, and three treats a target differently from
+ * the canvas three ways (no tone mapping, a linear colour space, fog and every
+ * other unlit colour converted). Its target is marked the way three marks a
+ * WebXR layer's so that none of the three applies, and that mark is three's
+ * INTERNAL contract: a three upgrade that stops honouring it leaves every
+ * jsdom test green over a frame of another brightness. So the same frame is
+ * drawn straight to the canvas and through each smoothing, and what moved is
+ * counted: a smoothing changes the pixels along an edge and no others.
+ *
+ * With the rider and nothing else that moves, as {@link riderExtent}: the
+ * rider, the road's edges and the horizon are the edges, and the sky over
+ * them is the flat field no smoothing has a reason to touch.
+ */
+function smoothedFrames(width: number, height: number): readonly SmoothedFrame[] {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const view = threeGameRenderer.create(canvas, NO_RIDER_SHADOWS);
+  view.resize(width, height);
+  const profile = levelRoute();
+  const start = atStartLine(profile);
+  const whole = sceneFrame({
+    profile,
+    origin: corridorOrigin(profile),
+    state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+  });
+  const frame: SceneFrame = { ...whole, scatter: [] };
+  const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+  if (gl === null) {
+    view.destroy();
+    return [];
+  }
+  const measured = smoothingsAgainstPlain(view, gl, frame, NO_RIDER_SHADOWS, width, height);
+  view.destroy();
+  return measured;
+}
+
+/**
+ * `frame` drawn on `rung` straight to the canvas and through each smoothing,
+ * and what moved. The view is left on `rung` with no smoothing. The realistic
+ * load calls it with its own view, because only that world is toned (AgX) and
+ * fogged from #703's table, and only that world is smoothed on a rider's
+ * device (`quality.ts` §`smoothedRung`).
+ */
+function smoothingsAgainstPlain(
+  view: ReturnType<typeof threeGameRenderer.create>,
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+  frame: SceneFrame,
+  rung: QualitySettings,
+  width: number,
+  height: number,
+): readonly SmoothedFrame[] {
+  // Twice each, and only the second read. @see riderExtent
+  const drawn = (mode: EdgeSmoothing): Uint8Array => {
+    view.setQuality({ ...rung, edgeSmoothing: mode });
+    view.render(frame);
+    view.render(frame);
+    return readRegion(gl, 0, 0, width, height);
+  };
+  const plain = drawn('none');
+  const level = (pixels: Uint8Array): number => {
+    let sum = 0;
+    for (let at = 0; at < pixels.length; at += 4) {
+      sum += (pixels[at] as number) + (pixels[at + 1] as number) + (pixels[at + 2] as number);
+    }
+    return sum / ((pixels.length / 4) * 3);
+  };
+  const bands = (pixels: Uint8Array): number[] =>
+    Array.from({ length: SMOOTHED_BANDS }, (_, band) =>
+      level(
+        pixels.subarray(
+          Math.floor((height * band) / SMOOTHED_BANDS) * width * 4,
+          Math.floor((height * (band + 1)) / SMOOTHED_BANDS) * width * 4,
+        ),
+      ),
+    );
+  const plainBands = bands(plain);
+  // `readPixels` rows run from the BOTTOM, so the top tenth is the last rows.
+  const skyFrom = Math.floor(height * 0.9) * width * 4;
+  const measured = (['fxaa', 'msaa'] as const).map((mode): SmoothedFrame => {
+    const smoothed = drawn(mode);
+    let changed = 0;
+    let skyDifference = 0;
+    for (let at = 0; at < smoothed.length; at += 4) {
+      let most = 0;
+      for (let channel = 0; channel < 3; channel += 1) {
+        most = Math.max(
+          most,
+          Math.abs((smoothed[at + channel] as number) - (plain[at + channel] as number)),
+        );
+      }
+      if (most > 0) changed += 1;
+      if (at >= skyFrom) skyDifference = Math.max(skyDifference, most);
+    }
+    return {
+      mode,
+      pixels: width * height,
+      changed,
+      meanLevel: [level(plain), level(smoothed)],
+      skyDifference,
+      bandDifference: Math.max(
+        ...bands(smoothed).map((each, band) => Math.abs(each - (plainBands[band] as number))),
+      ),
+    };
+  });
+  view.setQuality(rung);
+  return measured;
 }
 
 /**
@@ -9500,6 +9640,8 @@ export interface RealisticMeasurement {
   readonly logos: LogoMeasurement;
   /** #629: a lake's near and grazing water, reflecting and held. @see waterReflectionProbe */
   readonly waterReflection: WaterReflectionMeasurement;
+  /** #4638: each edge smoothing's realistic frame against the unsmoothed one. @see smoothingsAgainstPlain */
+  readonly edgeSmoothing: readonly SmoothedFrame[];
   /**
    * #622: visible meshes that three fogs, in the realistic frame and in the
    * same frame drawn stylised — how many breathe the realistic air, and how
@@ -11795,6 +11937,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   gantry: NO_GANTRY,
   logos: NO_LOGO,
   waterReflection: NO_WATER_REFLECTION,
+  edgeSmoothing: [],
   atmosphere: {
     realisticTaught: 0,
     realisticUntaught: 0,
@@ -13143,6 +13286,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const waterReflection = waterReflectionProbe(view, gl, canvas, riding);
   phaseEnds('realistic: water reflection — #629');
 
+  // #4638: the wooded frame through each smoothing — toned, and fogged from #703's table.
+  const edgeSmoothing = smoothingsAgainstPlain(view, gl, wooded, top, WIDTH, HEIGHT);
+  phaseEnds('realistic: edge smoothing — #4638');
+
   const climbLuminance = roadLuminance(riding(climb, 400));
   const descentLuminance = roadLuminance(riding(descent, 400));
   // #628: the same two with the wear off — what the wear spent of the margin.
@@ -13715,6 +13862,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     gantry,
     logos,
     waterReflection,
+    edgeSmoothing,
     waterReflectsAfterStepDown,
     textures,
     worldArrival,
@@ -14261,6 +14409,7 @@ function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameH
     roadFarPixel: NOWHERE,
     roadProbeRows: [0, 0],
     riderFrame: { landscape: NO_RIDER, portrait: NO_RIDER },
+    edgeSmoothing: [],
     nameTag: { landscape: NO_NAME_TAG, portrait: NO_NAME_TAG },
     line: {
       on: NO_LINE,
@@ -14719,6 +14868,7 @@ async function run(): Promise<void> {
   let roadFarPixel: Pixel = NOWHERE;
   let roadProbeRows: readonly [number, number] = [0, 0];
   let riderFrame = { landscape: NO_RIDER, portrait: NO_RIDER };
+  let edgeSmoothing: readonly SmoothedFrame[] = [];
   let nameTag = { landscape: NO_NAME_TAG, portrait: NO_NAME_TAG };
   let line = {
     on: NO_LINE,
@@ -15394,6 +15544,9 @@ async function run(): Promise<void> {
       // criterion's own frame; 10 : 16 is a tablet held upright.
       riderFrame = { landscape: riderExtent(640, 360), portrait: riderExtent(400, 640) };
       phaseEnds('default: rider extent');
+      // #4638, on a canvas of its own. @see smoothedFrames
+      edgeSmoothing = smoothedFrames(640, 360);
+      phaseEnds('default: edge smoothing');
       // #783, on canvases of their own, at the same two shapes. @see nameTagProbe
       nameTag = { landscape: nameTagProbe(640, 360), portrait: nameTagProbe(400, 640) };
       phaseEnds('default: a name over a remote rider');
@@ -15452,6 +15605,7 @@ async function run(): Promise<void> {
     roadFarPixel,
     roadProbeRows,
     riderFrame,
+    edgeSmoothing,
     nameTag,
     line,
     bend,

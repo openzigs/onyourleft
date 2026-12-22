@@ -93,10 +93,14 @@ import {
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
+  smoothedRung,
+  startingEdgeSmoothing,
   startingRenderScaleCap,
   worldRung,
+  type EdgeSmoothing,
   type QualityLevel,
   type QualitySettings,
+  type RenderScaleDevice,
   type WorldQualityState,
 } from './quality';
 import {
@@ -1594,14 +1598,21 @@ function drawsMovingCars(rung: QualitySettings): boolean {
  * #3358: and with the device's render-scale ceiling applied on every one of
  * them, so a measurement at 0.83 is 0.83 from the first frame to the last.
  * `quality.ts` §`RENDER_SCALE_STORAGE_KEY`.
+ *
+ * #4638: and with the device's starting edge smoothing, under that ceiling.
+ * `quality.ts` §`smoothedRung`.
  */
 function rungOf(
   world: WorldQualityState,
   shadowMap: boolean,
   renderScaleCap: number | undefined,
+  edgeSmoothing: EdgeSmoothing,
 ): QualitySettings {
   return capRenderScale(
-    world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+    smoothedRung(
+      world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+      edgeSmoothing,
+    ),
     renderScaleCap,
   );
 }
@@ -2766,6 +2777,13 @@ function GameScreen({
    * @see quality.ts startingRenderScaleCap
    */
   const renderScaleCapRef = useRef<number | undefined>(undefined);
+  /**
+   * The edge smoothing this ride draws with, read at the start of each ride
+   * beside {@link renderScaleCapRef} — #4638: `fxaa` in the Android app on a
+   * screen of two pixels a CSS pixel or more, `none` everywhere else.
+   * @see quality.ts startingEdgeSmoothing
+   */
+  const edgeSmoothingRef = useRef<EdgeSmoothing>('none');
   const gradientFaultRef = useRef<string | undefined>(undefined);
   /**
    * The running workout's eased sentence last seen, so one is said once — #585.
@@ -4371,10 +4389,13 @@ function GameScreen({
       // fallback always landed — the stylised top, with no map.
       shadowMapRef.current = !realisticAsked && readShadowMapChoice(deviceStorage());
       // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
-      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
+      const device: RenderScaleDevice = {
         shell: shellKind(platformCapacitor()),
         devicePixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
-      });
+      };
+      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), device);
+      // #4638: and the Android app, on a screen of that many pixels, smoothed.
+      edgeSmoothingRef.current = startingEdgeSmoothing(deviceStorage(), device);
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
       // ⚠️ **Read at the start of the ride and held for its length**, which is
@@ -5245,7 +5266,12 @@ function GameScreen({
           if (viewRef.current === undefined) {
             const view = renderer.create(
               canvas,
-              rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+              rungOf(
+                qualityRef.current,
+                shadowMapRef.current,
+                renderScaleCapRef.current,
+                edgeSmoothingRef.current,
+              ),
             );
             viewRef.current = view;
             // #623: dressed before its first frame. @see kitColourRef
@@ -5265,7 +5291,12 @@ function GameScreen({
               // #2289: the ride's first frames upload the world; they are not counted.
               qualityRef.current = realisticWorldArrived(qualityRef.current);
               view.setQuality(
-                rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+                rungOf(
+                  qualityRef.current,
+                  shadowMapRef.current,
+                  renderScaleCapRef.current,
+                  edgeSmoothingRef.current,
+                ),
               );
               // #2663's guarantee, kept: a view is prepared with the world it
               // holds before it draws it, and a warm-up of the world it held
@@ -7176,6 +7207,7 @@ function GameScreen({
       { realistic: realisticRung, quality: { level: qualityLevel, pressure: 0 } },
       shadowMapRef.current,
       renderScaleCapRef.current,
+      edgeSmoothingRef.current,
     );
     // ⚠️ Both halves of the rung, from one place. The renderer stops submitting
     // the instances and `sceneFrame` stops placing them — #245, and

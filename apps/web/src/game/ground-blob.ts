@@ -494,13 +494,114 @@ function sheetUnder(mesh: TerrainMesh, here: number, foot: number, into: GroundP
   } else if (!nearestQuad(mesh, hereFrom, hereTo)) {
     nearestQuad(mesh, footFrom, footTo);
   }
-  if (sheetGap[0] > SAME_SHEET_SLACK_METRES) nearestQuad(mesh, 0, rows - 1);
+  if (sheetGap[0] > SAME_SHEET_SLACK_METRES) nearestQuadAnywhere(mesh);
   if (sheetGap[0] === Number.POSITIVE_INFINITY) return false;
   into.y = sheetBest.y;
   into.nx = sheetBest.nx;
   into.ny = sheetBest.ny;
   into.nz = sheetBest.nz;
   return true;
+}
+
+/**
+ * Row pairs one box of {@link rowBoxes} holds: **8**, `landform.ts`
+ * §`BLOCK_PAIRS`' figure for the same search of the same mesh (#1688). Any
+ * number gives the same answer.
+ */
+const BOX_PAIRS = 8;
+
+/**
+ * How far outside a box of {@link rowBoxes} a point may lie and its rows
+ * still be searched, in metres: **1**. {@link onTriangle} takes a point up to
+ * a billionth of a triangle's own size outside it, so a metre is a triangle
+ * a million kilometres across.
+ */
+const BOX_SLACK_METRES = 1;
+
+/** {@link rowBoxes}' numbers, and the mesh they were measured from. */
+let boxes = new Float64Array(0);
+let boxedMesh: TerrainMesh | undefined;
+
+/**
+ * Each run of {@link BOX_PAIRS} row pairs' box in plan, four numbers a box:
+ * the least and most `x`, then the least and most `z`, of every vertex of
+ * their rows, widened by {@link BOX_SLACK_METRES} — #4638.
+ *
+ * ## Why
+ *
+ * {@link sheetUnder} searches every quad of the frame's ground when the quads
+ * near a point hold nothing at the height sought, which is the right answer
+ * on a hairpin and was the whole cost of a blob whose caster stands on no
+ * ground at all: a mapped building or a park tree beyond the landform's last
+ * column, or past its last row. On the Central Park loop that was 54 whole
+ * searches a frame, each finding nothing, and 5 ms of a 17 ms frame on the
+ * project's test tablet (the pull request of #4638 has the profile). A point
+ * outside a box is in none of its rows' triangles, so those rows are skipped
+ * and the answer is the one the whole search gave.
+ *
+ * ⚠️ **Measured once a mesh, by the object**: `terrainCorridor` hands a new
+ * mesh each frame (`landform.ts` §`readers` rests on the same), so a mesh
+ * whose vertices are rewritten in place must be a new object to be measured
+ * again. The numbers are kept in one array, grown only when a mesh has more
+ * rows, so a frame allocates nothing (#1674).
+ *
+ * Exported for `ground-blob-boxes.test.ts`, which holds that one array serves
+ * one mesh after another; the search itself asks from
+ * {@link nearestQuadAnywhere}.
+ */
+export function rowBoxes(mesh: TerrainMesh): Float64Array {
+  if (boxedMesh === mesh) return boxes;
+  const { vertices, rows } = mesh;
+  const count = Math.ceil(Math.max(0, rows - 1) / BOX_PAIRS);
+  if (boxes.length < count * 4) boxes = new Float64Array(count * 4);
+  const perRow = COLUMNS * 2 * 3;
+  for (let box = 0; box < count; box += 1) {
+    let leastX = Number.POSITIVE_INFINITY;
+    let mostX = Number.NEGATIVE_INFINITY;
+    let leastZ = Number.POSITIVE_INFINITY;
+    let mostZ = Number.NEGATIVE_INFINITY;
+    // Rows `box · 8` to `box · 8 + 8`: the last pair's second row too.
+    const end = (Math.min(rows - 1, (box + 1) * BOX_PAIRS) + 1) * perRow;
+    for (let at = box * BOX_PAIRS * perRow; at < end; at += 3) {
+      const x = vertices[at] as number;
+      const z = vertices[at + 2] as number;
+      if (x < leastX) leastX = x;
+      if (x > mostX) mostX = x;
+      if (z < leastZ) leastZ = z;
+      if (z > mostZ) mostZ = z;
+    }
+    boxes[box * 4] = leastX - BOX_SLACK_METRES;
+    boxes[box * 4 + 1] = mostX + BOX_SLACK_METRES;
+    boxes[box * 4 + 2] = leastZ - BOX_SLACK_METRES;
+    boxes[box * 4 + 3] = mostZ + BOX_SLACK_METRES;
+  }
+  boxedMesh = mesh;
+  return boxes;
+}
+
+/**
+ * {@link nearestQuad} over every row of the mesh, in the same order, less the
+ * runs of rows whose box ({@link rowBoxes}) {@link search}'s `(x, z)` is
+ * outside — #4638.
+ */
+function nearestQuadAnywhere(mesh: TerrainMesh): boolean {
+  const bounds = rowBoxes(mesh);
+  const x = search.x;
+  const z = search.z;
+  const pairs = mesh.rows - 1;
+  for (let first = 0; first < pairs; first += BOX_PAIRS) {
+    const box = (first / BOX_PAIRS) * 4;
+    if (
+      x < (bounds[box] as number) ||
+      x > (bounds[box + 1] as number) ||
+      z < (bounds[box + 2] as number) ||
+      z > (bounds[box + 3] as number)
+    ) {
+      continue;
+    }
+    if (nearestQuad(mesh, first, Math.min(pairs, first + BOX_PAIRS))) return true;
+  }
+  return false;
 }
 
 /**

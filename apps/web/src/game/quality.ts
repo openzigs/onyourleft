@@ -50,6 +50,12 @@ import { MAXIMUM_SCENERY_VARIANTS } from './scenery-models';
 /** How hard the renderer is working. Lower is cooler. */
 export type QualityLevel = 0 | 1 | 2 | 3 | 4;
 
+/** The edge smoothings a rung may ask for — #4638. @see QualitySettings.edgeSmoothing */
+export const EDGE_SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const;
+
+/** One of {@link EDGE_SMOOTHINGS}. */
+export type EdgeSmoothing = (typeof EDGE_SMOOTHINGS)[number];
+
 /** What one quality level means to the renderer. */
 export interface QualitySettings {
   /**
@@ -546,6 +552,22 @@ export interface QualitySettings {
    * (`delivery/targets.ts`), well inside either reach.
    */
   readonly mappedBuildingReach: number;
+  /**
+   * How the frame's edges are smoothed — #4638: `none`, the world drawn
+   * straight to the canvas with no antialiasing, as it was before; `fxaa`, one
+   * pass over the finished frame; `msaa`, two samples a pixel
+   * (`three-renderer.ts` §`EdgeSmoother` has what each draws).
+   *
+   * ⚠️ **`none` on every rung of both ladders, and the ladder is not where a
+   * ride gets its smoothing.** What a smoothed frame costs is paid in pixels,
+   * and what a pixel is worth depends on the screen, so it is the device's
+   * starting choice, applied on top of the rung as its render-scale ceiling
+   * is: {@link startingEdgeSmoothing} and {@link smoothedRung}, which has the
+   * measurement. `msaa` is drawn by nothing a rider reaches; it stays
+   * drawable so that the measurement can be repeated on another device:
+   * `apps/web/browser/realistic.html?smooth=msaa`.
+   */
+  readonly edgeSmoothing: EdgeSmoothing;
   /** A human-readable name, for the diagnostic line #91 asks to be recorded. */
   readonly label: string;
 }
@@ -666,6 +688,7 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
   scenery: ALL_SCENERY,
   nearestTrees: 'full',
   mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+  edgeSmoothing: 'none',
   label: 'reduced resolution and scenery',
 };
 
@@ -766,6 +789,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'full',
   },
   // ⚠️ The scenery goes here, WITH the first resolution step rather than as a
@@ -799,6 +823,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'reduced resolution, scenery and frame rate',
   },
   // ⚠️ The only rung that is flat. Resolution and frame rate are given up
@@ -830,6 +855,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'minimum',
   },
 ];
@@ -1209,6 +1235,111 @@ export function startingRenderScaleCap(
       ? HIGH_DPR_WEBKIT_RENDER_SCALE
       : undefined)
   );
+}
+
+/**
+ * The render scale a smoothed frame is drawn at — #4638: **0.83**, the
+ * ladder's own first step in pixels ({@link REDUCED_AT_DISPLAY_RATE}), which
+ * is what pays for the pass. At 1 the ride is choppier on the tablet:
+ * {@link smoothedRung} §"Why not at full resolution".
+ */
+export const SMOOTHED_RENDER_SCALE = 0.83;
+
+/**
+ * The edge smoothing a ride starts with, read once at its start — #4638:
+ * `fxaa` in the Android app at a pixel ratio of {@link HIGH_DEVICE_PIXEL_RATIO}
+ * or more, and `none` everywhere else, which is the iOS app, every browser and
+ * every screen of fewer pixels, drawn exactly as before.
+ *
+ * ⚠️ **Only where it was measured.** {@link smoothedRung} draws the smoothed
+ * frame at 0.83 of the screen's pixels. On a screen of one pixel a CSS pixel
+ * that is a visibly softer picture, and in the iOS app a ride already starts
+ * at 0.67 ({@link HIGH_DPR_WEBKIT_RENDER_SCALE}), where the pass would be a
+ * cost with nothing given up for it and no reading of what it does to that
+ * frame. Neither is asked to pay for something nobody timed there.
+ *
+ * ⚠️ **A device that stored a render-scale ceiling starts with none**, on the
+ * ground #3401 gives for its own starting ceiling: the stored value exists to
+ * be measured, and `"1"` under {@link RENDER_SCALE_STORAGE_KEY} is how the
+ * shipped app draws the ladder's own rungs again, the frame this one is
+ * compared against.
+ */
+export function startingEdgeSmoothing(
+  storage: { getItem(key: string): string | null } | undefined,
+  device: RenderScaleDevice,
+): EdgeSmoothing {
+  if (readRenderScaleCap(storage) !== undefined) return 'none';
+  return device.shell === 'android' && device.devicePixelRatio >= HIGH_DEVICE_PIXEL_RATIO
+    ? 'fxaa'
+    : 'none';
+}
+
+/**
+ * A rung drawn with the device's starting smoothing — #4638. A realistic rung
+ * at full resolution is drawn at {@link SMOOTHED_RENDER_SCALE} with the
+ * smoothing over it; every other rung is the rung itself, the same object.
+ *
+ * ## The measurement it rests on
+ *
+ * The project's test tablet (a 2560×1600 screen at a pixel ratio of 2), the
+ * Central Park loop at the realistic top rung with the ladder held, 240 s a
+ * run from a skin temperature of 26.1 to 26.5 °C, validation 0002 Part AH's
+ * instrument (the rows are there, under #4638). Two figures are two runs:
+ *
+ * | Frame | Presents a second | Intervals over 20 ms | GPU clock, mean |
+ * |---|---|---|---|
+ * | `main` | 49.6, 49.1 | 20.0 %, 21.2 % | 709, 702 MHz |
+ * | unsmoothed, with #4638's saving | 54.0, 53.7 | 10.3 %, 10.6 % | 734, 728 MHz |
+ * | `fxaa` at full resolution | 50.8, 50.6 | 12.9 %, 13.8 % | 792, 787 MHz |
+ * | `msaa`, two samples | 29.1 | 38.7 % | 846 MHz |
+ * | 0.83 of the pixels, unsmoothed | 54.3 | 9.5 % | 596 MHz |
+ * | **0.83 with `fxaa`** | 53.7, 53.3 | 10.4 %, 11.4 % | 697, 688 MHz |
+ *
+ * The pass alone costs three frames a second and the two samples twenty-five.
+ * At 0.83 the pass costs the GPU less than the pixels given up for it: the
+ * GPU's clock is below `main`'s, and the frame rate is four above `main`'s
+ * and 0.4 below the unsmoothed frame's, which is inside the 0.5 that `main`'s
+ * own two runs differ by. On the page's `town=streets` road, where #4638 had
+ * nothing to save, it is about 0.5 below `main`: the table in the next section.
+ *
+ * ## Why not at full resolution, which is sharper
+ *
+ * The owner's direction on #4638 (2026-12-22) is to prefer full resolution
+ * unless a street route shows a reason not to. It shows one, and it is
+ * **choppiness**, not the average: the frame is at the GPU's ceiling (848 MHz)
+ * there, and it misses by several refreshes at a time. `town=streets`, two
+ * runs a row, the same instrument, 240 s:
+ *
+ * | Frame | Presents a second | Intervals over 34 ms | Over 67 ms, count | GPU clock, mean |
+ * |---|---|---|---|---|
+ * | `main` | 57.3, 57.4 | 0.5 %, 0.3 % | 7, 8 | 779, 786 MHz |
+ * | `fxaa` at full resolution | 55.5, 52.3 | 2.0 %, 3.7 % | 28, 112 | 801, 816 MHz |
+ * | **0.83 with `fxaa`** | 56.9, 56.8 | 1.1 %, 1.1 % | 19, 14 | 741, 737 MHz |
+ *
+ * On Central Park it is the same: 64 and 58 intervals over 67 ms at full
+ * resolution, 8 and 14 at 0.83, 9 and 6 on `main`. The owner puts looks before
+ * frames but does not want the ride choppy, and the epic (#4637) asks for no
+ * frame over 67 ms. No row here meets that, `main`'s included; full resolution
+ * is much the furthest from it.
+ *
+ * ⚠️ **It is a softer picture as well as a smoother one.** Every edge loses
+ * its steps; a leaf and the grain of the road lose some of their detail to
+ * the same pass and to the screen stretching 0.83 back to 1. Whether that is
+ * the better picture on the tablet is the owner's eye, and
+ * {@link startingEdgeSmoothing} is the one line that turns it off.
+ *
+ * ⚠️ **The ladder switches it off by itself.** A rung that has already given
+ * pixels up — the realistic floor, at 0.83 — is left as it is, so a ride that
+ * is too hot for the realistic world's first four rungs stops paying for the
+ * pass before it leaves the world. The stylised world is never smoothed:
+ * nothing here measured it.
+ *
+ * ⚠️ Provenance: one tablet and two roads, one or two runs a row.
+ */
+export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing): QualitySettings {
+  return smoothing === 'none' || settings.world !== 'realistic' || settings.renderScale < 1
+    ? settings
+    : { ...settings, edgeSmoothing: smoothing, renderScale: SMOOTHED_RENDER_SCALE };
 }
 
 /**
