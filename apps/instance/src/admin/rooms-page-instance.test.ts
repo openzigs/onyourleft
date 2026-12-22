@@ -44,12 +44,28 @@ const WAIT_MS = 3_000;
 const POWER_WATTS = 317;
 
 /**
- * Whether `html` says the power anywhere a reader could see it: with every
- * run of hex — a room id, a token, the CSRF value — taken out first, any of
- * which may hold `317` by chance (as `rooms-instance.test.ts` found, once).
+ * The ids the instance gives the two rooms, the race's and then the ride's.
+ * An id is random hex, so a room's short code — six digits of it, drawn on
+ * the page — spells `317` by chance about once in a thousand rooms, which
+ * failed this file on CI (#4604). Both of these do, on every run.
+ */
+const RACE_ID = 'a317c0'.padEnd(32, '0');
+const RIDE_ID = 'e0b317'.padEnd(32, '0');
+
+/**
+ * Whether `html` says the power anywhere a reader could see it, looking past
+ * the hex the page draws on purpose: every long run — a room id, a token, the
+ * CSRF value — and the short code of each room this file made. Each leaves a
+ * space, so that what stood on its two sides is not read as one number.
  */
 const saysPower = (html: string): boolean =>
-  html.replace(/[0-9a-fA-F]{12,}/g, '').includes(String(POWER_WATTS));
+  [RACE_ID, RIDE_ID]
+    .map(roomShortCode)
+    .reduce(
+      (text, shortCode) => text.replaceAll(shortCode, ' '),
+      html.replace(/[0-9a-fA-F]{12,}/g, ' '),
+    )
+    .includes(String(POWER_WATTS));
 
 interface Session {
   readonly device: TestDevice;
@@ -146,6 +162,7 @@ beforeAll(async () => {
   );
   if (!server.ok) throw new Error(server.problems.join(' '));
   const ownerDevice = await testDevice();
+  const roomIds = [RACE_ID, RIDE_ID];
   running = await startInstance({
     config: testConfig({
       bodyLimitBytes: 16_384,
@@ -163,6 +180,11 @@ beforeAll(async () => {
     notices: '',
     log: () => undefined,
     defaultCountdownMs: 0,
+    roomId: () => {
+      const next = roomIds.shift();
+      if (next === undefined) throw new Error('no room id left for this file');
+      return next;
+    },
   });
   await running.opened;
   await running.keysMaintained;
@@ -173,6 +195,7 @@ beforeAll(async () => {
   race = await made(ann, { kind: 'race' });
   // Two workers hold the rooms wherever their ids hash: which worker is #2612's test's concern.
   ride = await made(cal, { kind: 'group' });
+  expect([race.roomId, ride.roomId]).toEqual([RACE_ID, RIDE_ID]);
   expect((await sealed(bea, 'POST', '/v1/rooms/join', { code: race.code })).status).toBe(200);
   annSocket = await socketInto(ann, race.roomId);
   beaSocket = await socketInto(bea, race.roomId);
@@ -206,6 +229,28 @@ async function endThrough(fields: Readonly<Record<string, string>>): Promise<Res
 }
 
 describe('the Rooms page on the running instance (#2649)', () => {
+  it('is searched for a power past its short codes that spell one, and a power it did draw is found (#4604)', async () => {
+    const html = await (await browser.send('GET', '/admin/rooms', { cookie: admin.token })).text();
+    // The page draws both codes, and each holds the watt figure.
+    for (const shortCode of [RACE_ID, RIDE_ID].map(roomShortCode)) {
+      expect(shortCode).toContain(String(POWER_WATTS));
+      expect(html).toContain(`<code>${shortCode}</code>`);
+    }
+    expect(saysPower(html)).toBe(false);
+
+    // The control: the same page, had it drawn Cal's power in his room's row,
+    // after his name or against the code.
+    const rideCode = `<code>${roomShortCode(RIDE_ID)}</code>`;
+    for (const [drawn, withPower] of [
+      ['1 rider: Cal.', `1 rider: Cal, ${String(POWER_WATTS)} W.`],
+      [rideCode, `${rideCode}${String(POWER_WATTS)}`],
+      [rideCode, `<code>${roomShortCode(RIDE_ID)}${String(POWER_WATTS)}</code>`],
+    ] as const) {
+      expect(html).toContain(drawn);
+      expect(saysPower(html.replace(drawn, withPower)), withPower).toBe(true);
+    }
+  });
+
   it('lists both rooms by name, and a wrong code ends neither — every socket still open, nothing logged', async () => {
     const listed = await browser.send('GET', '/admin/rooms', { cookie: admin.token });
     const html = await listed.text();
