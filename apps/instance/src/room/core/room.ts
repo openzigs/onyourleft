@@ -61,7 +61,17 @@
  * then ridden at `ridingConditions(mass, position, k)`, and the frame carries
  * `(1 − k) × 100` as their `draftPercent`. A room made with drafting off
  * (the owner's ruling of 2026-09-30) is the same code with every `k` set to
- * 1. Nothing else on the road has a drag area: a room holds riders only
+ * 1.
+ *
+ * Since #4591 (the owner's ruling of 2026-12-20, ADR 0038's amendment of that
+ * date) that `k` is then taken at a **draft strength** `s`
+ * (`@onyourleft/physics` §`draftAtStrength`: `1 − s·(1 − k)`), and the frame's
+ * `draftPercent` is the share after it. In a **race** `s` is the room's own,
+ * from its settings, the same for every rider and never changed. In a **group
+ * ride** each seat holds its rider's, which starts at the room's and which
+ * that rider alone may change with a `draft-strength` message
+ * ({@link draftStrength}): the seat is found from the connection the message
+ * arrived on, the message names no rider, and a race takes none. Nothing else on the road has a drag area: a room holds riders only
  * (ruling Q18), so no bot pacer or ghost gives or takes a draft (#327).
  *
  * ## Moderation in a room — #789
@@ -127,6 +137,7 @@ import {
 import {
   advanceRider,
   declaredMassAdmissible,
+  draftAtStrength,
   fieldDraftFactors,
   judgeReport,
   PHYSICS_VERSION,
@@ -138,6 +149,7 @@ import {
 } from '@onyourleft/physics';
 import {
   decodeClientMessage,
+  DRAFT_STRENGTH_PROTOCOL_VERSION,
   FLAG_COASTING,
   FLAG_FINISHED,
   FLAG_PLAUSIBILITY,
@@ -146,6 +158,7 @@ import {
   MAXIMUM_ITEM_EVENTS,
   MAXIMUM_RACE_OFFSET_CENTIMETRES,
   MAXIMUM_WATTS_PER_KILOGRAM_TENTHS,
+  type DraftStrength,
   type FrameRider,
   type ItemEvent,
   type ItemUse,
@@ -159,7 +172,11 @@ import {
 
 import { CeilingWatch } from './ceilings.ts';
 import { afterAdmitting, reportWindow, UNSET_CLIENT_CLOCK, type ClientClock } from './clock.ts';
-import type { RoomSettings } from './settings.ts';
+import {
+  DRAFT_STRENGTH_CHANGES_PER_WINDOW,
+  DRAFT_STRENGTH_WINDOW_MS,
+  type RoomSettings,
+} from './settings.ts';
 
 /** An adapter's name for one socket. The room never sees the socket. */
 export type ConnectionId = number;
@@ -311,6 +328,19 @@ interface Seat {
   readonly mass: Kilograms;
   /** The draft multiplier `k` this rider was ridden at on the last tick (#787). 1 alone. */
   draftFactor: number;
+  /**
+   * The draft strength this rider is ridden at in a group ride, in whole
+   * percent (#4591): the room's until the rider states their own. In a race
+   * it stays the room's: `draftStrength` takes no change there. A welcome
+   * says THIS figure, so a new session on a seat that kept one starts at it.
+   */
+  draftStrengthPercent: number;
+  /** The last `draft-strength` sequence admitted on this connection. */
+  lastStrengthSequence: number | undefined;
+  /** When the window the rider's strength changes are counted in began, on the room's clock. */
+  strengthWindowStartMs: number | undefined;
+  /** How many strength changes were admitted in that window. */
+  strengthChangesInWindow: number;
   readonly ceilings: CeilingWatch;
   state: SeatState;
   ride: RideState;
@@ -406,7 +436,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     }
   }
 
-  function welcome(connection: ConnectionId, seat: Seat): Outbound[] {
+  function welcome(connection: ConnectionId, seat: Seat, protocol: number): Outbound[] {
     return [
       {
         kind: 'send',
@@ -421,6 +451,14 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
             reportIntervalMs: settings.reportIntervalMs,
             frameIntervalMs: settings.frameIntervalMs,
             drafting: settings.drafting ? 'on' : 'off',
+            // #4591: a build before version 7 would refuse the key as unknown.
+            // The SEAT's, not the settings': a rejoin keeps the seat's strength
+            // (`attach`), and a session that never held it — a relaunch, a
+            // second device — must be told what it is being ridden at. In a
+            // race the two are the same figure.
+            ...(protocol < DRAFT_STRENGTH_PROTOCOL_VERSION
+              ? {}
+              : { draftStrengthPercent: seat.draftStrengthPercent }),
             ...(lap === undefined
               ? {}
               : { lapRace: { laps: lap.laps, items: lap.items ? 'on' : 'off' } }),
@@ -431,7 +469,12 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     ];
   }
 
-  function attach(seat: Seat, connection: ConnectionId, nowMs: number): Outbound[] {
+  function attach(
+    seat: Seat,
+    connection: ConnectionId,
+    protocol: number,
+    nowMs: number,
+  ): Outbound[] {
     const out: Outbound[] = [];
     if (seat.connection !== undefined && seat.connection !== connection) {
       // The same athlete on a second socket: the newer one is the rider.
@@ -448,12 +491,14 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     seat.lastAdmittedSequence = undefined;
     seat.latest = undefined;
     seat.lastInputSequence = undefined;
+    // The strength itself stays: it is the rider's, not the connection's.
+    seat.lastStrengthSequence = undefined;
     seat.pendingLane = undefined;
     seat.pendingUse = false;
     byConnection.set(connection, seat);
     return [
       ...out,
-      ...welcome(connection, seat),
+      ...welcome(connection, seat, protocol),
       // #1347: the whole field's names, on a join and on every rejoin.
       ...seated().flatMap((each) => nameTo(connection, seat, each)),
       ...countdownTo(connection, nowMs),
@@ -500,7 +545,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       if (existing.state === 'dnf') {
         return refuseAndClose(connection, 'room-closed');
       }
-      return attach(existing, connection, nowMs);
+      return attach(existing, connection, protocol, nowMs);
     }
     if (settings.kind === 'race' && phase === 'running') {
       return refuseAndClose(connection, 'room-closed');
@@ -526,6 +571,10 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       conditions: ridingConditions(mass, settings.ridingPosition),
       mass,
       draftFactor: 1,
+      draftStrengthPercent: settings.draftStrengthPercent,
+      lastStrengthSequence: undefined,
+      strengthWindowStartMs: undefined,
+      strengthChangesInWindow: 0,
       ceilings: new CeilingWatch(mass, settings.limits),
       state: 'connected',
       ride: START_OF_RIDE,
@@ -552,7 +601,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       phase = 'countdown';
       startsAtMs = nowMs + settings.countdownMs;
     }
-    return [...told, ...attach(seat, connection, nowMs)];
+    return [...told, ...attach(seat, connection, protocol, nowMs)];
   }
 
   /**
@@ -607,6 +656,37 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       seat.pendingLane = message.lane;
     }
     seat.lastInputSequence = message.sequence;
+  }
+
+  /**
+   * A rider's own draft strength (#4591): taken only in a group ride, past the last sequence admitted on this connection, and at most
+   * {@link DRAFT_STRENGTH_CHANGES_PER_WINDOW} times in
+   * {@link DRAFT_STRENGTH_WINDOW_MS} of the room's clock. Anything else
+   * changes nothing and closes nobody.
+   *
+   * ⚠️ **A race takes none, in any phase**: its strength is the room's, set
+   * when the room was made, so there is nothing a racer could change before
+   * the start and then be held to after it. `seat` is the seat of the
+   * connection the message arrived on; the message names no rider, so no
+   * rider changes another's. The value is a whole percent from 0 to 100 by
+   * the decoder (`@onyourleft/protocol` §`MESSAGE_FIELDS`), before this.
+   */
+  function draftStrength(seat: Seat, message: DraftStrength, nowMs: number): void {
+    if (settings.kind !== 'ride') return;
+    if (seat.lastStrengthSequence !== undefined && message.sequence <= seat.lastStrengthSequence) {
+      return;
+    }
+    if (
+      seat.strengthWindowStartMs === undefined ||
+      nowMs - seat.strengthWindowStartMs >= DRAFT_STRENGTH_WINDOW_MS
+    ) {
+      seat.strengthWindowStartMs = nowMs;
+      seat.strengthChangesInWindow = 0;
+    }
+    if (seat.strengthChangesInWindow >= DRAFT_STRENGTH_CHANGES_PER_WINDOW) return;
+    seat.strengthChangesInWindow += 1;
+    seat.lastStrengthSequence = message.sequence;
+    seat.draftStrengthPercent = message.percent;
   }
 
   function racerId(seat: Seat): string {
@@ -806,6 +886,11 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
    * Every rider's `k` for this tick, from where the room holds them now and
    * before any is moved (#787). Only riders on the road shelter or are
    * sheltered: a finisher has left it. With drafting off, every `k` is 1.
+   *
+   * #4591: then each at their seat's draft strength — which starts at the
+   * room's, and in a race never leaves it ({@link draftStrength} takes no
+   * change there). The model's `k` is computed from the whole field first, so
+   * one rider's strength never changes what another is given.
    */
   function draft(): void {
     const riding = seated().filter(onTheRoad);
@@ -814,7 +899,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       : riding.map(() => 1);
     for (const seat of seated()) seat.draftFactor = 1;
     riding.forEach((seat, index) => {
-      seat.draftFactor = factors[index] as number;
+      seat.draftFactor = draftAtStrength(factors[index] as number, seat.draftStrengthPercent / 100);
     });
   }
 
@@ -985,6 +1070,10 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
         // A lap race's inputs (#1909). In any other room they change nothing,
         // and close nobody: a client on this build may send them.
         if (seat.state === 'connected') lapInput(seat, message);
+        return [];
+      }
+      if (message.type === 'draft-strength') {
+        if (seat.state === 'connected') draftStrength(seat, message, nowMs);
         return [];
       }
       if (message.type !== 'report') {

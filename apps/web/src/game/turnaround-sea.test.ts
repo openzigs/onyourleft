@@ -48,7 +48,7 @@ import { landClassMask, type LandClassMask } from './land-class';
 import { FIXTURE_LATITUDE } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
-import { corridorOrigin, drawnRoadFrame } from './terrain';
+import { corridorOrigin, drawnRoadFrame, type CorridorPoint } from './terrain';
 import { TERRAIN_COLUMN_OFFSETS } from './landform';
 import { MAPPED_LAKE_NEAR_METRES, TURNED_ROW } from './waterways';
 
@@ -345,6 +345,70 @@ describe('#4065 the sea past the end of a road ridden out and back', () => {
     for (const swung of drawn.angles.slice(1, 4)) {
       expect(Math.abs(edge(swung) - beside), `swung ${swung.toFixed(2)}`).toBeLessThan(0.5);
     }
+  });
+
+  it('lays the sea on the ground’s own cross-sections where the road is moved for the pass change — #4594', () => {
+    // From the pass change to the turn the way back's points are moved onto
+    // the way out (`terrain.ts` §`towardTheRidersPass`), and the road and the
+    // ground are laid across the route's normals there, not the moved
+    // points' (§`corridorNormals`). The water beside them must be too: laid
+    // across the moved points' own, its far shore swung off the ground it
+    // lies on at the rows the move bends.
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    let moved = 0;
+    let judged = 0;
+    const swung: string[] = [];
+    for (let at = LEG_METRES - 24; at <= LEG_METRES - 2; at += 2) {
+      const start = atStartLine(SPIT);
+      const frame = sceneFrame({
+        profile: SPIT,
+        origin: ORIGIN,
+        state: { ...start, ride: { ...start.ride, distance: metres(at) } },
+        landClass: sea(),
+      });
+      const { centre, unmoved } = frame.corridor;
+      if (unmoved === undefined) continue;
+      moved += 1;
+      const ground = frame.terrain.mesh.vertices;
+      const water = frame.water.surface.vertices;
+      for (let row = 0; row < centre.length; row += 1) {
+        const point = centre[row] as CorridorPoint;
+        const own = unmoved[row] as CorridorPoint;
+        if (frame.corridor.retraced[row] === 1) continue;
+        if (!(Math.hypot(point.x - own.x, point.z - own.z) > 0.05)) continue;
+        // A row the move took off its own place, and the line through its two
+        // road-edge vertices (`landform.ts` §`TerrainMesh`), which are the
+        // road's: the line its ground is laid along.
+        const right = row * 2 * columns * 3;
+        const left = (row * 2 + 1) * columns * 3;
+        const dx = (ground[right] as number) - (ground[left] as number);
+        const dz = (ground[right + 2] as number) - (ground[left + 2] as number);
+        const length = Math.hypot(dx, dz);
+        // A row turned round the turning point has no road edges apart.
+        if (!(length > 1)) continue;
+        // Its water's far shore, well clear of the road: on its line, or
+        // swung off it by the angle between two rows' normals.
+        let onLine = 0;
+        let beside = 0;
+        for (let vertex = 0; vertex + 2 < water.length; vertex += 3) {
+          const x = (water[vertex] as number) - point.x;
+          const z = (water[vertex + 2] as number) - point.z;
+          const out = Math.abs(x * dx + z * dz) / length;
+          const off = Math.abs(x * dz - z * dx) / length;
+          if (out < 60 || out > 1_000 || off > 20) continue;
+          beside += 1;
+          if (off < 0.05) onLine += 1;
+        }
+        if (beside === 0) continue;
+        judged += 1;
+        if (onLine === 0) swung.push(`${String(at)} m, row ${String(row)}`);
+      }
+    }
+    // Non-vacuity: frames with the far pass moved, and moved rows with the
+    // sea beside them.
+    expect(moved).toBeGreaterThan(5);
+    expect(judged).toBeGreaterThan(100);
+    expect(swung).toEqual([]);
   });
 
   it('lets the chase camera see the sea past the end over the ground before it', () => {

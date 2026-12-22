@@ -89,6 +89,7 @@ import type {
   ActivityCaloriesBasis,
   ActivityRecord,
   DraftSpan,
+  DraftStrengthFact,
   GroupRideCorrection,
   GroupRideFact,
   ThresholdTestFact,
@@ -224,6 +225,8 @@ export interface PersistedRideFacts {
   drafted?: boolean;
   /** @see RideFacts.draftSpans — #2451. Re-read whole on the way in and out: @see draftSpansOf */
   draftSpans?: unknown[];
+  /** @see RideFacts.draftStrength — #4591. Re-read whole on the way in and out: @see draftStrengthOf */
+  draftStrength?: { minimumPercent: number; maximumPercent: number };
   /** @see RideFacts.openWorld — #3088. */
   openWorld?: boolean;
   /**
@@ -793,6 +796,9 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   if (facts.drafted !== undefined) row.drafted = facts.drafted;
   const spans = draftSpansOf(facts.draftSpans);
   if (spans !== undefined) row.draftSpans = spans.map(({ from, to }) => ({ from, to }));
+  // #4591: and the draft strength ridden in a room, through its reader.
+  const strength = draftStrengthOf(facts.draftStrength);
+  if (strength !== undefined) row.draftStrength = { ...strength };
   // #3088: the open world, which keeps the ride off every segment.
   if (facts.openWorld !== undefined) row.openWorld = facts.openWorld;
   // #2710: a race with AI bots, each record through its reader on the way in
@@ -1238,6 +1244,21 @@ export function draftSpansOf(value: unknown): readonly DraftSpan[] | undefined {
 }
 
 /**
+ * A ride's draft strength (#4591), or `undefined` when there is none or it
+ * does not read — dropped, never the ride: two whole percents from 0 to 100,
+ * the lowest not above the highest, and nothing else.
+ */
+export function draftStrengthOf(value: unknown): DraftStrengthFact | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { minimumPercent, maximumPercent } = value as Record<string, unknown>;
+  const percent = (each: unknown): each is number =>
+    typeof each === 'number' && Number.isInteger(each) && each >= 0 && each <= 100;
+  if (!percent(minimumPercent) || !percent(maximumPercent)) return undefined;
+  if (minimumPercent > maximumPercent) return undefined;
+  return { minimumPercent, maximumPercent };
+}
+
+/**
  * A room's id as the client takes one (`apps/web` §`instance-transport.ts`
  * `isRoomId`): an instance's own are 32 hex characters, an operator's may be
  * any short name of letters, digits, `_` and `-`.
@@ -1401,6 +1422,8 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
   const workoutThreshold = workoutThresholdOf(facts.workoutThreshold);
   // #2451: never a throw either. @see draftSpansOf
   const draftSpans = draftSpansOf(facts.draftSpans);
+  // #4591: nor here. @see draftStrengthOf
+  const draftStrength = draftStrengthOf(facts.draftStrength);
   // #2710: never a throw either. @see lapRacesOf
   const lapRaces = lapRacesOf(facts.lapRaces);
   // #2712: never a throw either. @see pacerModelOf
@@ -1460,6 +1483,7 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
       ? {}
       : { drafted: decodedBoolean('activity.rideFacts.drafted', facts.drafted) }),
     ...(draftSpans === undefined ? {} : { draftSpans }),
+    ...(draftStrength === undefined ? {} : { draftStrength }),
     ...(lapRaces === undefined ? {} : { lapRaces }),
     ...(pacerModel === undefined ? {} : { pacerModel }),
     ...(groupRide === undefined ? {} : { groupRide }),

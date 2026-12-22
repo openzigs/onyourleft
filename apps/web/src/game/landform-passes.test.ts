@@ -58,7 +58,7 @@ const flaggedIn = (flags: Uint8Array): number[] =>
   [...flags].flatMap((flag, row) => (flag === 1 ? [row] : []));
 
 describe('fannedPairs flags a fan, and nothing at a turning point — #2205', () => {
-  it.each([0, 2])(
+  it.each([0, 1, 2])(
     'flags no pair on an out-and-back turning back %d m over, where no bend is sharp enough to fan',
     (lane) => {
       const route = outAndBackRoute({ offset: lane });
@@ -80,36 +80,27 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
     },
   );
 
-  it('flags a fan turning back 1 m over only where it holds one, and holds it still — #3254', () => {
-    // The way back 1 m over closes a fan at its tip (@see closeFan) while
-    // the frame lays it onto the way out (`terrain.ts`
-    // §`towardTheRidersPass`), from the change of pass to about 10 m before
-    // the turn. Until #3254 it did on 9 of the 141 half-metre frames from
-    // 40 m before the turn to 30 m after, one at a time, so the flags changed
-    // 18 times, and -12 m, read here before, was between two of them. Placed
-    // from the tip, 36 frames in a row hold it, 27 m to 9.5 m before the
-    // turn, and the flags change twice: on, and off.
-    const route = outAndBackRoute({ offset: 1 });
-    const turn = route.totalDistance / 2;
-    for (const offset of [-200, -60, -4, 4, 12, 30]) {
-      expect(flaggedIn(fannedPairs(frameAt(route, turn + offset))), `${String(offset)} m`).toEqual(
-        [],
+  it.each([3, 4])(
+    'flags the fan turning back %d m over on every frame near the turn, and holds it still — #4594',
+    (lane) => {
+      // ⚠️ #4594: this read the way back 1 m over, which closed a fan at its
+      // tip on 36 frames in a row, 27 m to 9.5 m before the turn, while the
+      // frame laid it onto the way out (`terrain.ts` §`towardTheRidersPass`).
+      // That fan was the moved points' hook read across their own normals;
+      // laid across the route's (§`corridorNormals`) it is not there, and the
+      // 1 m return is with the 0 and 2 m above. The returns 3 and 4 m over do
+      // fan at the turn, and before #4594 the 4 m one let go of it on a few of
+      // these frames. This case guards #4594; #3254's guard
+      // (`terrain.ts` §`steadiedAtTurns`) is "flags no pair" above, which
+      // goes red without it on the 1 and 2 m returns.
+      const route = outAndBackRoute({ offset: lane });
+      const turn = route.totalDistance / 2;
+      const unflagged = NEAR_THE_TURN.filter(
+        (offset) => flaggedIn(fannedPairs(frameAt(route, turn + offset))).length === 0,
       );
-    }
-    let changes = 0;
-    let flagged = 0;
-    let previous: string | undefined;
-    for (const offset of NEAR_THE_TURN) {
-      const flags = flaggedIn(fannedPairs(frameAt(route, turn + offset)));
-      if (flags.length > 0) flagged += 1;
-      const now = String(flags.length > 0);
-      if (previous !== undefined && now !== previous) changes += 1;
-      previous = now;
-    }
-    expect(changes).toBeLessThanOrEqual(2);
-    // Non-vacuity: the fan is there, so a reading that never flagged would not pass.
-    expect(flagged).toBeGreaterThan(0);
-  });
+      expect(unflagged).toEqual([]);
+    },
+  );
 
   it('still flags a fan: the apex of a 145° bend sampled every 10 m (#2149)', () => {
     // The control: a test that only ever saw no fans would pass with every
@@ -139,8 +130,80 @@ describe('the passes’ order — #2205', () => {
     const from = body.indexOf('const reach = clearReach(');
     const call = body.slice(from, body.indexOf(');', body.indexOf('lent.folds', from)) + 2);
     // Its last argument, after the reach it tightens.
-    expect(call.replace(/\s+/g, ' ')).toMatch(/\), retraced, \);$/);
+    // #4594: and, after them, the stretches that are no road in a frame whose
+    // far pass was moved (§`stepsOffTheRoad`).
+    expect(call.replace(/\s+/g, ' ')).toMatch(/\), retraced, stepsOffTheRoad\(corridor\), \);$/);
     expect(body).toMatch(/const retraced = lent\.roles;/);
+  });
+});
+
+describe('the ground beside a pass whose road is not drawn — #4594', () => {
+  it('leaves it to that pass’s own ground in a frame with nothing moved', () => {
+    // ⚠️ `landform.ts` §`stepsOffTheRoad` has `clearReach` pass over the
+    // stretches of a pass whose road is not drawn ONLY where the frame moved
+    // a point. A return 5 m over lies alongside the way out, its road not
+    // drawn but its ground kept (§`retracedRoles`), and 300 m to 200 m before
+    // the turn nothing is moved. Passed over there too, the way out's side
+    // facing it ran 38 m to 342 m out over that pass's own ground, two sheets
+    // of ground one on the other; stopped short of it, as on `main`, it ends
+    // at its verge.
+    const route = outAndBackRoute({ offset: 5 });
+    const turn = route.totalDistance / 2;
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    let alongside = 0;
+    for (const offset of [-290, -270, -250, -230, -210]) {
+      const corridor = roadCorridor(route, corridorOrigin(route), turn + offset);
+      // Non-vacuity: a frame with nothing moved.
+      expect(corridor.unmoved, `${String(offset)} m`).toBeUndefined();
+      const ground = terrainCorridor(
+        route,
+        corridorOrigin(route),
+        corridor,
+        scatterSeed(route),
+        NO_LAND_CLASS,
+      );
+      const { vertices, indices } = ground;
+      const rowOf = (vertex: number): number => Math.floor(vertex / (2 * columns));
+      // The drawn rows' triangles, in plan.
+      const drawn: number[][] = [];
+      for (let at = 0; at + 2 < indices.length; at += 3) {
+        const corners = [indices[at], indices[at + 1], indices[at + 2]] as number[];
+        if (corners.some((vertex) => corridor.retraced[rowOf(vertex)] === 1)) continue;
+        drawn.push(
+          corners.flatMap((vertex) => [
+            vertices[vertex * 3] as number,
+            vertices[vertex * 3 + 2] as number,
+          ]),
+        );
+      }
+      corridor.centre.forEach((point, row) => {
+        // A row whose road is not drawn and whose ground is its own, at its
+        // road's height rather than sunk (§`retracedGround`).
+        if (corridor.retraced[row] !== 1) return;
+        const edge = row * 2 * columns * 3;
+        if (!(Math.abs((vertices[edge + 1] as number) - point.y) < 5)) return;
+        alongside += 1;
+        for (const [ax, az, bx, bz, cx, cz] of drawn as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ][]) {
+          const area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+          if (area === 0) continue;
+          const u = ((bx - point.x) * (cz - point.z) - (cx - point.x) * (bz - point.z)) / area;
+          const v = ((cx - point.x) * (az - point.z) - (ax - point.x) * (cz - point.z)) / area;
+          expect(
+            u > 1e-6 && v > 1e-6 && 1 - u - v > 1e-6,
+            `${String(offset)} m: row ${String(row)} under the drawn pass's ground`,
+          ).toBe(false);
+        }
+      });
+    }
+    // Non-vacuity: the pass alongside is there, its ground kept.
+    expect(alongside).toBeGreaterThan(20);
   });
 });
 

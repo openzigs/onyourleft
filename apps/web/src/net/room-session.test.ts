@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { FLAG_COASTING, FLAG_FINISHED, PROTOCOL_VERSION } from '@onyourleft/protocol';
-import { PHYSICS_VERSION } from '@onyourleft/physics';
+import { draftAtStrength, fieldDraftFactors, PHYSICS_VERSION } from '@onyourleft/physics';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -354,13 +354,13 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.tickets).toHaveLength(asked);
   });
 
-  it('says hello again as version 5, once, to an instance that refuses version 6 — #3749, owner ruling 2026-12-05', async () => {
+  it('says hello again as version 5, once, to an instance that refuses this build’s version — #3749, owner ruling 2026-12-05', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
     const s = session(room, clock);
     await flush();
     room.accept();
-    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: 6 }]);
+    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: PROTOCOL_VERSION }]);
     room.send({ type: 'refuse', reason: 'protocol-mismatch' });
     room.closeFromServer(4001, 'protocol-mismatch');
     await flush();
@@ -875,8 +875,8 @@ describe('a race’s standings, as the room sends them — #1347', () => {
     session(room, clock);
     await flush();
     room.accept();
-    expect(PROTOCOL_VERSION).toBe(6);
-    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 6 });
+    expect(PROTOCOL_VERSION).toBe(7);
+    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 7 });
   });
 });
 
@@ -973,5 +973,142 @@ describe('a lap race, from this client’s side — #1911', () => {
     expect(s.lapRace()?.newest).toBeUndefined();
     room.frame(9, [lapFrameRider(3, 80, { lane: 0, held: 'tailwind' })]);
     expect(s.lapRace()?.newest?.riders.get(3)).toMatchObject({ lane: 0, held: 'tailwind' });
+  });
+});
+
+describe('a draft strength, from this client’s side — #4591', () => {
+  /** A session welcomed into a room that says `strength`; rider 3 a metre behind rider 4. */
+  async function inRoom(
+    kind: 'ride' | 'race',
+    strength: number | undefined,
+    drafting: 'on' | 'off' = 'on',
+  ) {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    room.welcome(3, kind, drafting, undefined, undefined, strength);
+    room.frame(1, [frameRider(3, 100), frameRider(4, 101)]);
+    return { room, clock, s };
+  }
+  /** The draft model's own `k` for the rider behind, from the frame above. */
+  const K = fieldDraftFactors([100, 101])[0] as number;
+  const strengths = (room: ScriptedRoom) =>
+    room.socket.sent.filter((message) => message.type === 'draft-strength');
+
+  it('predicts the race’s k at the room’s strength: none at 0, half the benefit at 50, the model’s own at 100', async () => {
+    expect(K).toBeLessThan(0.7);
+    expect((await inRoom('race', 0)).s.draftFactor()).toBe(1);
+    expect((await inRoom('race', 50)).s.draftFactor()).toBe(draftAtStrength(K, 0.5));
+    expect((await inRoom('race', 100)).s.draftFactor()).toBe(K);
+    // A room that says none — an instance before version 7 — is full strength.
+    expect((await inRoom('race', undefined)).s.draftFactor()).toBe(K);
+  });
+
+  it('says what the rider rides at, and that only a group ride’s rider may move it', async () => {
+    expect((await inRoom('race', 50)).s.draftStrength()).toEqual({
+      percent: 50,
+      adjustable: false,
+    });
+    expect((await inRoom('ride', 100)).s.draftStrength()).toEqual({
+      percent: 100,
+      adjustable: true,
+    });
+    // Nothing to move with drafting off, or in a room that says no strength.
+    expect((await inRoom('ride', 100, 'off')).s.draftStrength()).toBeUndefined();
+    expect((await inRoom('ride', undefined)).s.draftStrength()).toBeUndefined();
+  });
+
+  it('rides the rider’s own strength at once in a group ride, and tells the room with the next report', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(30);
+    expect(s.draftStrength()).toEqual({ percent: 30, adjustable: true });
+    expect(s.draftFactor()).toBe(draftAtStrength(K, 0.3));
+    expect(strengths(room)).toEqual([]);
+    await clock.advance(500);
+    const sent = room.socket.sent.filter((message) => message.type !== 'hello');
+    // Before the report, on the one sequence the reports count on.
+    expect(sent.map((message) => message.type)).toEqual(['draft-strength', 'report']);
+    expect(sent[0]).toMatchObject({ type: 'draft-strength', sequence: 1, percent: 30 });
+    expect(sent[1]).toMatchObject({ type: 'report', sequence: 2 });
+    // And it names no rider: the room knows whose connection it is.
+    expect(Object.keys(JSON.parse(room.socket.texts[1] as string) as object).sort()).toEqual([
+      'atMs',
+      'percent',
+      'sequence',
+      'type',
+    ]);
+  });
+
+  it('sends one a report however fast the control moves, with where it came to rest, and none while it stands', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    for (let percent = 99; percent >= 40; percent -= 1) s.setDraftStrength(percent);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 40 }]);
+    // Two more reports, inside the frame-silence bound.
+    await clock.advance(1_000);
+    expect(strengths(room)).toHaveLength(1);
+    s.setDraftStrength(75);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 40 }, { percent: 75 }]);
+  });
+
+  it('says it again after a rejoin, with the new link’s first report', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    room.closeFromServer(1006);
+    await clock.advance(BACKOFF_BASE_MS);
+    room.accept();
+    room.welcome(3, 'ride', 'on', undefined, undefined, 100);
+    expect(s.draftStrength()).toEqual({ percent: 20, adjustable: true });
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+  });
+
+  // The review of #4601: an app started again, or a second device, on a seat
+  // that kept a strength. The welcome is all this session has to go on.
+  it('starts a session that never held a strength at the one its seat is welcomed at, and says nothing', async () => {
+    const { room, clock, s } = await inRoom('ride', 0);
+    expect(s.draftStrength()).toEqual({ percent: 0, adjustable: true });
+    // The prediction is the room's: no draft at all, a metre behind a wheel.
+    expect(s.draftFactor()).toBe(1);
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+    // And the rider may still move it from there.
+    s.setDraftStrength(60);
+    expect(s.draftFactor()).toBe(draftAtStrength(K, 0.6));
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 60 }]);
+    expect((await inRoom('ride', 35)).s.draftFactor()).toBe(draftAtStrength(K, 0.35));
+  });
+
+  it('sends nothing in a race, with drafting off, or to a room that says no strength', async () => {
+    for (const [kind, strength, drafting] of [
+      ['race', 50, 'on'],
+      ['ride', 100, 'off'],
+      ['ride', undefined, 'on'],
+    ] as const) {
+      const { room, clock, s } = await inRoom(kind, strength, drafting);
+      const before = s.draftFactor();
+      s.setDraftStrength(0);
+      expect(s.draftFactor()).toBe(before);
+      await clock.advance(2_000);
+      expect(strengths(room), `${kind} ${String(strength)} ${drafting}`).toEqual([]);
+    }
+  });
+
+  it('keeps no strength that is not a whole percent from 0 to 100', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    for (const bad of [-1, 101, 50.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      s.setDraftStrength(bad);
+      expect(s.draftStrength()?.percent, String(bad)).toBe(100);
+    }
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+    s.setDraftStrength(0);
+    s.setDraftStrength(100);
+    expect(s.draftStrength()?.percent).toBe(100);
   });
 });

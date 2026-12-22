@@ -28,6 +28,7 @@ import {
   graphKeyHeld,
   graphKeySkipped,
   HEART_RATE_LANE_HEIGHT,
+  BLOCK_START_GRACE_SECONDS,
   HELD_GRACE_SECONDS,
   heldInstead,
   heldNow,
@@ -404,8 +405,9 @@ describe('a block the trainer holds at something else — #1297, #1301, #1305', 
 
   it('waits out the start of a block: a write on its way is not a different target', () => {
     // The 100 % block (250 W) starts at 600 s. The trainer still holds 150 W
-    // until the new write is acknowledged, about a second later.
-    for (let into = 0; into < HELD_GRACE_SECONDS; into += 1) {
+    // until the new write is acknowledged, about a second later — or, for a
+    // rise this large, until the ramp's last step is (#4425).
+    for (let into = 0; into < BLOCK_START_GRACE_SECONDS; into += 1) {
       expect(
         heldInstead(input({ elapsedSeconds: 600 + into, holdingWatts: 150 })),
         `${String(into)} s in`,
@@ -413,7 +415,7 @@ describe('a block the trainer holds at something else — #1297, #1301, #1305', 
     }
     // Still 150 W once the grace has run: that is a refusal.
     expect(
-      heldInstead(input({ elapsedSeconds: 600 + HELD_GRACE_SECONDS, holdingWatts: 150 })),
+      heldInstead(input({ elapsedSeconds: 600 + BLOCK_START_GRACE_SECONDS, holdingWatts: 150 })),
     ).toEqual({ heldWatts: 150, plannedWatts: 250, by: 'plan', why: 'different' });
     // And nothing is drawn or said for it inside the grace.
     const inside = input({ elapsedSeconds: 601, holdingWatts: 150 });
@@ -1384,6 +1386,28 @@ describe('a heart-rate hold’s own target is not held instead — #1307, the ow
       trace: [...seconds_(590, 597, 100, 100), ...seconds_(598, 600, 100, 90)],
     });
     expect(heldInstead(notYet)).toBeUndefined();
+  });
+
+  it('waits out a hold block’s start while the trainer is on the ramp to it — #4425', () => {
+    // The hold block began at 0 s asking 125 W; the trainer is on a step of
+    // the ramp a large rise is written as, and has been since the start.
+    const onTheRamp = (into: number) =>
+      inHold({
+        elapsedSeconds: into,
+        holdingWatts: 70,
+        hold: { reason: 'raised', target: 125 },
+        trace: seconds_(0, into, 70, 125),
+      });
+    // Past the hold's own grace, inside the block's: not marked.
+    expect(heldInstead(onTheRamp(HELD_GRACE_SECONDS))).toBeUndefined();
+    expect(heldInstead(onTheRamp(BLOCK_START_GRACE_SECONDS - 1))).toBeUndefined();
+    // Still there once the block's grace has run: that is a refusal.
+    expect(heldInstead(onTheRamp(BLOCK_START_GRACE_SECONDS))).toEqual({
+      heldWatts: 70,
+      plannedWatts: 125,
+      by: 'hold',
+      why: 'different',
+    });
   });
 
   it('needs the trace to say the difference lasted: with no `asked` in it, nothing is marked', () => {

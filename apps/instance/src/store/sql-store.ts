@@ -320,6 +320,13 @@ export interface RoomCourse {
    */
   readonly drafting?: boolean;
   /**
+   * The room's draft strength, 0 to 100 whole percent (#4591, migration 0069,
+   * the owner's ruling of 2026-12-20): chosen by whoever made the room and
+   * fixed for it. Absent on a write is 100, the strength every room was
+   * ridden at before it; always present on a read.
+   */
+  readonly draftStrengthPercent?: number;
+  /**
    * A lap race's laps, items and the room's own seed (#1910, migration 0037):
    * chosen when the room is made and fixed for it. Absent for every room that
    * is not a lap race, on a write and on a read.
@@ -378,6 +385,12 @@ export interface PrivateRoom {
   readonly closedAt: number | null;
   /** Unix seconds: when a PUBLIC room's creator said it starts (#788), or `null` for one shared by its code. */
   readonly startsAt: number | null;
+  /**
+   * The id of the built-in course the room names (#4590, ADR 0115 D-3), or
+   * `null` for a room on its creator's own route, whose file is in the blob
+   * store. A room that names one has no file there.
+   */
+  readonly builtInCourse: string | null;
 }
 
 /** Everything one rider's new room is, written together (#784). */
@@ -391,6 +404,11 @@ export interface NewPrivateRoom {
   readonly createdAt: number;
   /** Unix seconds: a PUBLIC room's start (#788). Absent, or `null`, for a room shared by its code. */
   readonly startsAt?: number | null;
+  /**
+   * #4590: the id of the built-in course the room names (ADR 0115 D-3).
+   * Absent, or `null`, for a room on its creator's own route.
+   */
+  readonly builtInCourse?: string | null;
   /**
    * #788: at most `limit` PUBLIC rooms made by the creator since
    * `sinceSeconds`, this one included — counted in the transaction that
@@ -427,6 +445,8 @@ export interface OpenPublicRoom {
   readonly grades: readonly (readonly [number, number])[];
   readonly ridingPosition: 'upright' | 'hoods' | 'drops';
   readonly drafting: boolean;
+  /** @see RoomCourse.draftStrengthPercent */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   /** A race that left its lobby. */
   readonly raceStarted: boolean;
@@ -2832,7 +2852,10 @@ export interface SqlStore {
   listOpenPrivateRooms(): Promise<readonly OpenPrivateRoom[]>;
   /**
    * How many private rooms other than `exceptRoomId` that are not over ride a
-   * route by this digest — its blob is shared by all of them (#784).
+   * route by this digest — its blob is shared by all of them (#784). A room
+   * that names a built-in course is not counted, whatever digest it carries
+   * (#4590): it has no file, and its digest is its creator's word, so it must
+   * not keep another room's route on the instance.
    */
   countOpenPrivateRoomsWithRoute(routeSha256: string, exceptRoomId: string): Promise<number>;
   /**
@@ -4987,6 +5010,9 @@ const roomCourseFrom = (row: Selectable<RoomCourseTable>): RoomCourse => ({
   countdownMs: row.countdown_ms,
   rejoinWindowMs: row.rejoin_window_ms,
   drafting: row.drafting === 1,
+  // Read by type, so a database rolled back past 0069 reads as full strength.
+  draftStrengthPercent:
+    typeof row.draft_strength_percent === 'number' ? row.draft_strength_percent : 100,
   // All three or none (0037's CHECK). Read by type, so a database rolled back
   // past 0037 — no such columns — reads as the room it was.
   ...(typeof row.lap_laps === 'number' &&
@@ -5024,6 +5050,7 @@ const privateRoomFrom = (row: Selectable<PrivateRoomTable>): PrivateRoom => ({
   createdAt: row.created_at,
   closedAt: row.closed_at,
   startsAt: row.starts_at,
+  builtInCourse: row.built_in_course,
 });
 
 /**
@@ -7208,6 +7235,7 @@ function storeOver(
           countdown_ms: course.countdownMs,
           rejoin_window_ms: course.rejoinWindowMs,
           drafting: course.drafting === false ? 0 : 1,
+          draft_strength_percent: course.draftStrengthPercent ?? 100,
           ...lapRaceColumns(course.lapRace),
         };
         await db
@@ -7304,6 +7332,7 @@ function storeOver(
               countdown_ms: course.countdownMs,
               rejoin_window_ms: course.rejoinWindowMs,
               drafting: course.drafting === false ? 0 : 1,
+              draft_strength_percent: course.draftStrengthPercent ?? 100,
               ...lapRaceColumns(course.lapRace),
               race_started_at: null,
             })
@@ -7317,6 +7346,7 @@ function storeOver(
               created_at: created.createdAt,
               closed_at: null,
               starts_at: created.startsAt ?? null,
+              built_in_course: created.builtInCourse ?? null,
             })
             .execute();
           await trx
@@ -7459,6 +7489,7 @@ function storeOver(
           .where('room.route_sha256', '=', routeSha256)
           .where('private_room.room_id', '!=', exceptRoomId)
           .where('private_room.closed_at', 'is', null)
+          .where('private_room.built_in_course', 'is', null)
           .executeTakeFirstOrThrow();
         return Number(row.n);
       }),
@@ -7480,6 +7511,7 @@ function storeOver(
               'room_course.grades',
               'room_course.riding_position',
               'room_course.drafting',
+              'room_course.draft_strength_percent',
               'room_course.race_started_at',
             ])
             .where('room.visibility', '=', 'public')
@@ -7499,6 +7531,7 @@ function storeOver(
           grades: JSON.parse(row.grades) as [number, number][],
           ridingPosition: row.riding_position,
           drafting: row.drafting === 1,
+          draftStrengthPercent: row.draft_strength_percent,
           loop: row.route_loop === 1,
           raceStarted: row.race_started_at !== null,
         })),

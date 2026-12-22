@@ -11982,6 +11982,61 @@ html:has(.oyl-open-world__go) {
   white-space: nowrap;
 }
 
+/* #4591: a rider's own draft strength on a group ride in a room — its label,
+   the slider and the figure it stands at, on ONE row, so the actions panel
+   grows by one control's height. The slider gives up width, never the label
+   or the figure (#512's reason, under `.oyl-hud .oyl-sound__mute`), and keeps
+   its 2.75 rem floor (SC 2.5.5). The figure's width is fixed at its widest,
+   "100 %", so the slider does not change length under the thumb as it moves.
+   `ride-room.browser.spec.ts` §"#4591" measures it. */
+.oyl-hud__draft-strength {
+  display: flex;
+  align-items: center;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-hud__draft-strength-slider {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--oyl-space-sm);
+  min-width: 0;
+}
+
+.oyl-hud__draft-strength-slider input[type='range'] {
+  flex: 1;
+}
+
+.oyl-hud__draft-strength-label,
+.oyl-hud__draft-strength-value {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.oyl-hud__draft-strength-value {
+  min-inline-size: 3.25em;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* ⚠️ #4591: NOT DRAWN ON A PHONE'S OVERLAY, either way up — measured, not
+   chosen. A row more in the actions panel put that panel over the leaning
+   rider on every upright phone (360×752, 360×800, and 390×844 with sounds
+   on), ran it and the route panel 3 px off a 736×360 stage, and pushed the
+   lifted sound row 4 px into the primary readings at 844×390. Sharing the
+   room's row does not fit either: upright with sounds on, *Follow*, *Report*,
+   the mute and the volume leave it 15 px. So on those two layouts the control
+   is not displayed — out of the tab order and the accessibility tree too, so
+   no rider is offered a control another cannot see — and a rider on a phone
+   rides at the room's strength. Where a phone's slider goes is the owner's to
+   rule on; `ride-room.browser.spec.ts` §"#4591" holds both halves. */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
+  (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud__draft-strength {
+    display: none;
+  }
+}
+
 .oyl-hud__report-reasons {
   display: flex;
   flex-basis: 100%;
@@ -12186,6 +12241,8 @@ html:has(.oyl-open-world__go) {
 }
 
 .oyl-sound input[type='range'],
+.oyl-hud__draft-strength input[type='range'],
+.oyl-rooms__strength input[type='range'],
 .oyl-sounds input[type='range'],
 .oyl-menu-sounds input[type='range'],
 .oyl-music input[type='range'] {

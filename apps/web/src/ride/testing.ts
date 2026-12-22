@@ -347,6 +347,7 @@ export function stubRideController(
     noteOpenWorld: () => undefined,
     noteGroupRide: () => undefined,
     noteRoute: () => undefined,
+    noteRoomDraftStrength: () => undefined,
     noteLapRace: (race) => {
       calls.noteLapRace.push(race);
     },

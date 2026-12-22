@@ -51,10 +51,10 @@ import { formatModerationItem } from '@onyourleft/domain';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
-import type { RaceBlockAnswer, RaceResultRow, RoomsPort } from '../net/rooms-port';
+import type { RaceBlockAnswer, RaceDraft, RaceResultRow, RoomsPort } from '../net/rooms-port';
 import { raceResultLines } from './race-result';
 import { NoticePageLink } from '../views/InstancePages';
-import { ROOMS_REFUSAL_TEXT, ROOMS_UNREACHABLE_TEXT } from './RoomPanel';
+import { ROOM_DRAFT_STRENGTH_TEXT, ROOMS_REFUSAL_TEXT, ROOMS_UNREACHABLE_TEXT } from './RoomPanel';
 
 /** How many times a result that is still arriving is asked for, a second apart. */
 export const RESULT_ASKS = 5;
@@ -146,7 +146,12 @@ export interface RaceResultProps {
 type Shown =
   | { readonly kind: 'asking' }
   | { readonly kind: 'waiting'; readonly notOver: boolean }
-  | { readonly kind: 'shown'; readonly rows: readonly RaceResultRow[] }
+  | {
+      readonly kind: 'shown';
+      readonly rows: readonly RaceResultRow[];
+      /** #4591: how the race drafted, where the instance says. */
+      readonly draft?: RaceDraft | undefined;
+    }
   | { readonly kind: 'problem'; readonly text: string };
 
 export function RaceResult(props: RaceResultProps): JSX.Element {
@@ -186,7 +191,8 @@ export function RaceResult(props: RaceResultProps): JSX.Element {
   const askOnce = (): void => {
     setShown({ kind: 'asking' });
     void rooms.results(roomId).then((answer) => {
-      if (answer.kind === 'result') setShown({ kind: 'shown', rows: answer.rows });
+      if (answer.kind === 'result')
+        setShown({ kind: 'shown', rows: answer.rows, draft: answer.draft });
       else if (answer.kind === 'no-result')
         setShown({ kind: 'problem', text: RACE_NO_RESULT_TEXT });
       else if (answer.kind === 'refused' && answer.reason === 'no-such-room') {
@@ -211,7 +217,7 @@ export function RaceResult(props: RaceResultProps): JSX.Element {
         if (answer.kind === 'result') {
           const placed = answer.rows.filter((row) => row.place !== null).length;
           if (placed >= finishers || ask === RESULT_ASKS) {
-            setShown({ kind: 'shown', rows: answer.rows });
+            setShown({ kind: 'shown', rows: answer.rows, draft: answer.draft });
             return;
           }
         } else if (answer.kind === 'no-result') {
@@ -257,6 +263,13 @@ export function RaceResult(props: RaceResultProps): JSX.Element {
             declared; a flag means a figure went over what the room checks for, and is shown to
             everyone who rode.
           </p>
+          {/* #4591, the owner's ruling of 2026-12-20: the result shows the
+              race's draft strength. Nothing where the instance says none. */}
+          {shown.draft === undefined ? null : (
+            <p data-oyl-race-draft="">
+              {ROOM_DRAFT_STRENGTH_TEXT.result(shown.draft.drafting, shown.draft.strengthPercent)}
+            </p>
+          )}
           <ol className="oyl-race-result__rows">
             {raceResultLines(shown.rows, props.ownWatts).map((line, index) => {
               const row = index + 1;

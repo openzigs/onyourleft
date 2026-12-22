@@ -131,6 +131,35 @@ export function draftFactor(gapMetres: number, depth: number): number {
 }
 
 /**
+ * A rider's `k` at a **draft strength** — #4591, ADR 0038's amendment of
+ * 2026-12-20: `1 − s·(1 − k)`, so strength `0` is riding alone (`1`) and
+ * strength `1` is the model's own `k`. The share of drag the draft removes,
+ * `1 − k`, is scaled by `s` and nothing else is: the table, the reach and the
+ * combination rule are untouched.
+ *
+ * ⚠️ **Full strength returns `k` itself, never `1 − (1 − k)`**, which is not
+ * the same bits for every `k` below one half. So a room at full strength, which
+ * is every room made before #4591, rides every rider at exactly the multiplier
+ * it did, and no agreement vector moves.
+ *
+ * @param k a multiplier from this model, in (0, 1].
+ * @param strength in [0, 1]. The caller validates what a rider or a room's
+ * maker stated; anything else here is refused, never clamped.
+ */
+export function draftAtStrength(k: number, strength: number): number {
+  if (!(k > 0 && k <= 1)) {
+    throw new PhysicsError('a draft multiplier is above 0 and at most 1');
+  }
+  if (!(strength >= 0 && strength <= 1)) {
+    throw new PhysicsError('a draft strength is at least 0 and at most 1');
+  }
+  if (strength === 1) {
+    return k;
+  }
+  return 1 - strength * (1 - k);
+}
+
+/**
  * `k_ahead_of`: the leading-rider effect of a rider `gapMetres` behind
  * (ADR 0038 D-3.2). Level under {@link LEVEL_METRES}, so `1`; exactly `1` from
  * {@link DRAFT_REACH_METRES}.

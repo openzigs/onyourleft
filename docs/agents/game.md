@@ -3482,7 +3482,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rider had no stub and no street. And a
                         **fork** — a street leaving the route at under 30°,
                         which has no stub — is drawn from the verge, not from
-                        the 23.5 m hand-over a stub covers.
+                        the 23.5 m hand-over a stub covers. ⚠️ Since #4592
+                        not where the road bends away from it
+                        (`cross-streets.ts` §`bendsAwayFrom`: the route's own
+                        street carried straight on past a bend, or a fork
+                        just before one): that is a junction with a stub, at
+                        15° or more, reaching 23.5 m off 40 m along.
                         ⚠️ **Since #3107 an open-world ride reads them a
                         slice a frame**: `NearbyStreetScan` here and
                         `cross-streets.ts` §`JunctionScan`, one of each a ride
