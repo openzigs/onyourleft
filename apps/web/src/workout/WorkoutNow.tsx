@@ -316,7 +316,9 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
   // §`testOver`) — and a "Holding 50 W." here beside "released" there was the
   // screen saying two things. The Target reading above still gives the number.
   const holding =
-    workout.test?.stage === 'cool-down' ? null : <p>{holdingSentence(workout, hasControl)}</p>;
+    workout.test?.stage === 'cool-down' ? null : (
+      <p className="oyl-workout-now__holding">{holdingSentence(workout, hasControl)}</p>
+    );
   if (step === undefined) {
     // Finished: no card (#3669's), the lines as they were, so none is lost meanwhile.
     return (

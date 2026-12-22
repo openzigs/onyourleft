@@ -476,7 +476,16 @@ function LiveRide({
     //
     // The ORDER in the document is unchanged — live, trainer, sensors — so a
     // screen reader and the tab key meet everything in the order they did.
-    <div className="oyl-ride" ref={screen}>
+    //
+    // #4589: `data-oyl-workout` while a workout is loaded, FINISHED or not, so
+    // that the tablet layout it brings (`theme.css` §"A WORKOUT ON A LANDSCAPE
+    // TABLET") goes on a rider's press and never by itself when the last block
+    // runs out: *Pause* and *Stop* would jump under a rider's hand.
+    <div
+      className="oyl-ride"
+      ref={screen}
+      data-oyl-workout={snapshot.workout === undefined ? undefined : ''}
+    >
       <div className="oyl-ride__group oyl-ride__group--live">
         <div className="oyl-ride__heading">
           <h2>Live</h2>

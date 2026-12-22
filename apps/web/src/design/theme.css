@@ -4660,11 +4660,10 @@ a.oyl-button {
  *   at 1280×800 the notice put most of the graph under the fold. The Live
  *   group's height does not change with the workout, so the whole graph is
  *   on screen there in every state — `rideview.browser.spec.ts` §"#1307".
- * - **Two columns, landscape** (60rem to 76rem — 1024×768): under BOTH
- *   groups, across the whole width. The Live group is one column there, its
- *   four readings are two rows, and what is left under the clock is about
- *   110 px by 430: not room for three lanes a rider can read. ⚠️ So at
- *   1024×768 the graph MAY be under the fold, and the page scrolls to it.
+ * - **Two columns, landscape** (60rem to 76rem — 1024×768): under the clock,
+ *   in the Live group's column, since #4589 (§"A WORKOUT ON A LANDSCAPE
+ *   TABLET" below). ⚠️ A reviewer who remembers it under BOTH groups, across
+ *   the width and off the screen, is reading the old file.
  *
  * In landscape the lanes stand SIDE BY SIDE, because what there is to spare
  * is width.
@@ -4913,6 +4912,208 @@ a.oyl-button {
 
   .oyl-ride__group--graph .oyl-workout-graph__key {
     margin: 0;
+  }
+}
+
+/*
+ * A WORKOUT ON A LANDSCAPE TABLET — #4589.
+ *
+ * With a workout running, everything a rider reads or presses is on a
+ * landscape tablet's screen without scrolling: *Pause*, *Stop* and *Lock*, the
+ * four readings, the elapsed and moving time, the workout's graph, the target
+ * card and its band. Measured before it at 1280×800 in the shell the band
+ * ended 120 px under the fold — more with the sounds on — and at 1024×768 the
+ * graph was not on the screen at all, so a rider scrolled *Pause* and *Stop*
+ * off it. `rideview.browser.spec.ts` §"#4589" holds each part to the screen.
+ *
+ * What pays for it, and nothing a rider reads during an interval is smaller:
+ *
+ * - The page's title and its line are drawn for a screen reader only. The
+ *   rail and the tab above already say *Ride*, and the row was 50 px of both
+ *   columns. A title block with an ⓘ in it is left alone: that is a control.
+ * - *Trainer* and the control sentence share a row; it, the ERG line, the
+ *   3 s power and the ERG cue are at the small step.
+ * - "Holding … W." and "Riding — 5 min of 12 min" share a line of the Now
+ *   card where both fit. ⚠️ `order` moves the Next line under them on screen
+ *   and not in the document: each is a sentence that stands alone and none
+ *   can take focus, so no tab order disagrees with what is drawn.
+ * - The sounds and the manufacturer's control-point note are under *More*
+ *   (`ride/WorkoutPanel.tsx` §`WorkoutMore`), at every size.
+ * - *End workout and save* and *Switch ERG off* take the small step at their
+ *   sides, so both stay on ONE row on wider fonts than a Mac's: a second row
+ *   is 56 px. Their 48 px is unchanged, and the switch is never put away.
+ *
+ * ⚠️ On `[data-oyl-workout]` — a workout LOADED, finished or not — and not on
+ * the graph's group, so the row the title gives back goes on a press and never
+ * by itself under a rider's hand (`views/RideView.tsx`).
+ *
+ * Landscape only: upright there is height to spare, and a phone's page
+ * scrolls.
+ */
+@media (min-width: 60rem) and (orientation: landscape) {
+  .oyl-main:has(> .oyl-ride[data-oyl-workout]) > .oyl-view-head:not(:has(> .oyl-help)) {
+    /* `.oyl-visually-hidden`'s technique: never `display: none`, which would
+       take the page's `h1` from a screen reader. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* A grid, so that the heading and the sentence share its first row and
+     everything after them has the whole width. */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer {
+    align-content: start;
+    column-gap: var(--oyl-space-md);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > h2 {
+    align-self: baseline;
+    grid-column: 1;
+    margin-block: 0 var(--oyl-space-xs);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-trainer__state {
+    align-self: baseline;
+    font-size: var(--oyl-font-size-sm);
+    grid-column: 2;
+    margin-block: 0 var(--oyl-space-xs);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-trainer__erg {
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+    margin-block-start: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-controls > .oyl-button {
+    padding-inline: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now {
+    column-gap: var(--oyl-space-md);
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > * {
+    flex: 0 0 100%;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > p {
+    line-height: 1.35;
+    margin-block-start: 2px;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__holding,
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__status {
+    flex: 0 1 auto;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__next {
+    order: 1;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-target-band__standing > :not(.oyl-target-band__word),
+  .oyl-ride[data-oyl-workout] .oyl-target-band__cue {
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-target-band__word {
+    line-height: 1.3;
+  }
+}
+
+/*
+ * #4589, on two columns (1024×768): the graph moves under the clock, in the
+ * Live group's column, and the trainer column takes the screen's height beside
+ * both. It was under BOTH groups, across the width, and off the screen: what
+ * was left under the clock was 110 px by 430 while the title row, the full
+ * card spacing and three rows of small facts stood above it. The Live column is the wider one, for the graph's two
+ * lanes. Four readings stay two by two, tightened as #692 tightens them, and
+ * the clock's small facts stand beside the two times rather than under them.
+ */
+@media (min-width: 60rem) and (max-width: 75.99rem) and (orientation: landscape) {
+  .oyl-ride[data-oyl-workout] {
+    gap: var(--oyl-space-sm) var(--oyl-space-lg);
+    /* 3 : 2, so the plan's lane keeps the 18rem its "50 %" and its watts need. */
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--graph {
+    align-self: start;
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--live > .oyl-metric-grid {
+    gap: var(--oyl-space-sm);
+    margin-block: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--live .oyl-metric {
+    padding: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__clock {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    margin-block-start: var(--oyl-space-sm);
+    row-gap: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__time {
+    grid-row: 1 / span 3;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__time--small {
+    grid-column: 3;
+    grid-row: auto;
+    line-height: 1.35;
+  }
+
+  /* The last lane's readings on one line: at the `lead` size they took two. */
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__reading--lead {
+    font-size: var(--oyl-font-size-md);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__frame {
+    padding-bottom: var(--oyl-space-xs);
+  }
+}
+
+/* #4589: and on that screen less its system bars (1024×720), the two drawings
+   a step shorter than #3660's 6rem, and the page starts a small step under the
+   tabs: without them the graph's key ends 5 px from the fold on a Mac, and
+   it and the band end under it on wider fonts. */
+@media (min-width: 60rem) and (max-width: 75.99rem) and (max-height: 47rem) and (orientation: landscape) {
+  .oyl-main:has(> .oyl-ride[data-oyl-workout]) {
+    padding-block-start: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__svg--plan {
+    height: 5rem;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__svg--trace {
+    height: 4rem;
   }
 }
 
