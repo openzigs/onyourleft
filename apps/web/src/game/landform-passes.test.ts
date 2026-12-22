@@ -151,6 +151,10 @@ describe('the ground beside a pass whose road is not drawn — #4594', () => {
     const turn = route.totalDistance / 2;
     const columns = TERRAIN_COLUMN_OFFSETS.length;
     let alongside = 0;
+    // ⚠️ #4649: collected here and asserted once below. An `expect` for every
+    // row and triangle was 370 648 of them, nearly all of the case's time,
+    // and ran it past the 5 s limit on a CI runner.
+    const underDrawnGround: string[] = [];
     for (const offset of [-290, -270, -250, -230, -210]) {
       const corridor = roadCorridor(route, corridorOrigin(route), turn + offset);
       // Non-vacuity: a frame with nothing moved.
@@ -195,13 +199,14 @@ describe('the ground beside a pass whose road is not drawn — #4594', () => {
           if (area === 0) continue;
           const u = ((bx - point.x) * (cz - point.z) - (cx - point.x) * (bz - point.z)) / area;
           const v = ((cx - point.x) * (az - point.z) - (ax - point.x) * (cz - point.z)) / area;
-          expect(
-            u > 1e-6 && v > 1e-6 && 1 - u - v > 1e-6,
-            `${String(offset)} m: row ${String(row)} under the drawn pass's ground`,
-          ).toBe(false);
+          if (u > 1e-6 && v > 1e-6 && 1 - u - v > 1e-6) {
+            underDrawnGround.push(`${String(offset)} m: row ${String(row)}`);
+            break;
+          }
         }
       });
     }
+    expect(underDrawnGround).toEqual([]);
     // Non-vacuity: the pass alongside is there, its ground kept.
     expect(alongside).toBeGreaterThan(20);
   });
