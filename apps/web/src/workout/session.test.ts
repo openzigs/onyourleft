@@ -969,6 +969,23 @@ describe('a Resume is on its way back to the target from the press — #4580', (
     expect(climbing.session.state().ramping).toBe(false);
   });
 
+  it('stops saying so when another workout takes the trainer over', async () => {
+    const pressed = await pausedInTheBlock();
+    pressed.session.resume(seconds(20));
+    expect(pressed.session.state().ramping).toBe(true);
+    pressed.session.supersede();
+    expect(pressed.session.state().ramping).toBe(false);
+
+    const climbing = await pausedInTheBlock();
+    climbing.session.resume(seconds(20));
+    await ride(climbing.session, 20, 21);
+    expect(climbing.session.state().ramping).toBe(true);
+    climbing.session.supersede();
+    expect(climbing.session.state().ramping).toBe(false);
+    await flush();
+    expect(climbing.session.state().ramping).toBe(false);
+  });
+
   it('still says so when a write from before the pause is answered after the Resume', async () => {
     // A machine that answers each target only when told to, so the block's
     // first write is still on the wire through the pause and the Resume.

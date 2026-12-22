@@ -1489,6 +1489,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     supersede(): void {
       player.stop();
       ramp = undefined;
+      // As in `finish`: this workout is over, and on its way to no target.
+      resuming = false;
+      lastOffered = undefined;
       writer.close();
       leaveFlat();
       // A bare Stop, as ever. Not `ease`: the writer is closed, and the
