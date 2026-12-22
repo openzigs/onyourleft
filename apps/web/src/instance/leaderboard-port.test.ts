@@ -59,9 +59,7 @@ import {
   FROM_THE_INSTANCE_REFUSAL,
   HELD_STORAGE_KEY,
   IN_A_ZONE_REFUSAL,
-  MAXIMUM_LISTED_RIDES,
   MAXIMUM_SWEEP_PAGES,
-  MAXIMUM_SWEEP_WITHDRAWAL_CALLS,
   NOT_PUBLIC_REFUSAL,
   parseBoard,
   parseSegmentList,
@@ -1767,79 +1765,7 @@ describe('a zone added after publishing, swept on the next sync (#4283, ADR 0004
     expect(sharedOn(bea, segmentId)).toEqual([]);
   });
 
-  /**
-   * Bea's ranked effort on Anna's segment, a zone on it, and an efforts list
-   * naming `count` rides; each withdrawal is taken or refused by `takes`,
-   * given how many came before it.
-   */
-  async function manyListed(count: number, takes: (before: number) => boolean) {
-    const { w, bea, segmentId } = await rankedOnAnnas();
-    const files = Array.from({ length: count }, (_, index) => index.toString(16).padStart(64, '0'));
-    const sweeping = sweepingWith(
-      w,
-      bea,
-      '/v1/segment-efforts',
-      listing(
-        files.map((content) => ({
-          segmentId,
-          content,
-          startedAt: 1,
-          elapsedSeconds: 95,
-          visibility: 'public',
-        })),
-      ),
-    );
-    let before = 0;
-    const withdrawals = vi
-      .spyOn(w.segments, 'shareEfforts')
-      .mockImplementation(() =>
-        Promise.resolve(
-          takes((before += 1) - 1)
-            ? { ok: true, value: { efforts: 0 } }
-            : { ok: false, code: 'not_found' },
-        ),
-      );
-    return { sweeping, withdrawals };
-  }
-
-  it('takes off at most a hundred rides in one sweep, and counts the rest as not done', async () => {
-    const { sweeping, withdrawals } = await manyListed(MAXIMUM_LISTED_RIDES + 1, () => true);
-
-    expect(await sweeping.sweepZones()).toEqual({
-      withdrawnSegments: 0,
-      withdrawnRides: MAXIMUM_LISTED_RIDES,
-      failed: 1,
-    });
-    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_LISTED_RIDES);
-  });
-
-  it('counts only withdrawals taken against the hundred: rides past a run of refused ones are still tried', async () => {
-    const { sweeping, withdrawals } = await manyListed(
-      MAXIMUM_LISTED_RIDES + 1,
-      (before) => before >= MAXIMUM_LISTED_RIDES,
-    );
-
-    expect(await sweeping.sweepZones()).toEqual({
-      withdrawnSegments: 0,
-      withdrawnRides: 1,
-      failed: MAXIMUM_LISTED_RIDES,
-    });
-    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_LISTED_RIDES + 1);
-  });
-
-  it('makes no more withdrawal calls in one sweep than its bound, every one refused, and counts the rest as not done', async () => {
-    const { sweeping, withdrawals } = await manyListed(
-      MAXIMUM_SWEEP_WITHDRAWAL_CALLS + 1,
-      () => false,
-    );
-
-    expect(await sweeping.sweepZones()).toEqual({
-      withdrawnSegments: 0,
-      withdrawnRides: 0,
-      failed: MAXIMUM_SWEEP_WITHDRAWAL_CALLS + 1,
-    });
-    expect(withdrawals).toHaveBeenCalledTimes(MAXIMUM_SWEEP_WITHDRAWAL_CALLS);
-  });
+  // How many withdrawals one sweep makes is `leaderboard-port.sweep-bounds.test.ts`'s (#4614).
 
   /** The rider's published segment, a path the instance serves in its place, and a sweeping port. */
   async function servedInstead(zoneOnServed: boolean) {
