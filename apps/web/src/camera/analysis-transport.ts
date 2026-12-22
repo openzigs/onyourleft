@@ -346,9 +346,10 @@ function nativeAnalysisPort(
 
 /**
  * Whether the page is on screen: `document.visibilityState`, which the iOS
- * WebView follows as the app goes to and comes back from the background, as
- * Capacitor's Android WebView does on pause and resume
- * (`secure-window.ts` §`documentForeground`).
+ * WebView is expected to follow as the app goes to and comes back from the
+ * background, as Capacitor's Android WebView does on pause and resume
+ * (`secure-window.ts` §`documentForeground`). ⚠️ Not yet measured on an iPhone
+ * or iPad: the device check on #733 says so or not.
  */
 function pageVisible(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'visible';

@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-17.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-22.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
