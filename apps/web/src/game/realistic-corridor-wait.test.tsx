@@ -551,13 +551,13 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
 });
 
 describe('a corridor that arrives once the ride has started — #4408, ADR 0116', () => {
-  /** A house 15 m off the road, `along` metres up it. */
-  const house = (along: number): BuildingFeature => ({
+  /** A house `off` metres off the road, `along` metres up it. */
+  const house = (along: number, off = 15): BuildingFeature => ({
     kind: 'building',
     heightMetres: 6,
     minHeightMetres: null,
     ...NO_BUILDING_FIELDS,
-    rings: [Float32Array.of(15, along, 24, along, 24, along + 9, 15, along + 9)],
+    rings: [Float32Array.of(off, along, off + 9, along, off + 9, along + 9, off, along + 9)],
   });
   /** Six kilometres of mapped road: a house at 400 m and one at 5 km, and the road's own name. */
   const LONG: WorldCorridor = {
@@ -595,7 +595,7 @@ describe('a corridor that arrives once the ride has started — #4408, ADR 0116'
   }
 
   /** Frames until the ride's newest one has a corridor, at most `most` of them. */
-  async function pumpUntilTakenUp(most = 200): Promise<void> {
+  async function pumpUntilTakenUp(most = 50): Promise<void> {
     for (let frame = 0; frame < most && inputs.at(-1)?.worldCorridor === undefined; frame += 1) {
       await pump(1);
     }
@@ -674,8 +674,8 @@ describe('a corridor that arrives once the ride has started — #4408, ADR 0116'
   it('begins no Delivery round: the ride rides on as an ordinary one, with the scenery', async () => {
     await startWithout(START_WITHOUT_SCENERY_TEXT, true);
     expect(text()).toContain(HOUSES_NOT_READY_TEXT);
-    // Houses enough past the box for a round, had one been begun from them.
-    const buildings = Array.from({ length: 120 }, (_, index) => house(2_600 + index * 25));
+    // Houses enough past the box, and near enough to the road, for a round to begin from them.
+    const buildings = Array.from({ length: 120 }, (_, index) => house(2_600 + index * 25, 9));
     await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: { ...LONG, buildings } }));
     await pumpUntilTakenUp();
     await pump(4);
