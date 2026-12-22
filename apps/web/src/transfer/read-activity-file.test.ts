@@ -20,12 +20,15 @@ import {
   encodeFitActivity,
   encodeGpx,
   encodeTcx,
+  MAXIMUM_FIT_FILE_BYTES,
+  MAXIMUM_XML_DOCUMENT_BYTES,
   trackPointsOf,
   type FitRecord,
   type TrackPoint,
 } from '@onyourleft/fit';
 
 import { corpusBytes, IMPORTABLE_CORPUS_FILES, REFUSED_CORPUS_FILES } from './corpus';
+import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES, maximumFileBytes } from './file-format';
 import { type FixtureLap, LAPPED_FILE_START, lappedFile, syntheticCourseGpx } from './testing';
 import {
   ActivityImportError,
@@ -391,6 +394,40 @@ describe('readActivityFile', () => {
 
     expect(refusal.code).toBe('too-many-samples');
     expect(refusal.message).toContain(String(MAXIMUM_IMPORTED_SAMPLES / 3600));
+  });
+});
+
+describe('a file larger than the largest of its format this client reads', () => {
+  /** `size` bytes that begin as a file of the format does, and are nothing after. */
+  function sized(format: 'fit' | 'gpx' | 'tcx', size: number): Uint8Array {
+    const bytes = new Uint8Array(size).fill(0xff);
+    if (format === 'fit') bytes.set([14, 0x20, 0, 0, 0, 0, 0, 0, 0x2e, 0x46, 0x49, 0x54]);
+    else
+      bytes.set(new TextEncoder().encode(format === 'gpx' ? '<gpx>' : '<TrainingCenterDatabase>'));
+    return bytes;
+  }
+
+  it.each(['fit', 'gpx', 'tcx'] as const)(
+    'refuses a %s file a byte over, by its size, and reads one at the size for what it holds',
+    (format) => {
+      const most = maximumFileBytes(format);
+      const over = refusalOf(() => readActivityFile(`big.${format}`, sized(format, most + 1)));
+      expect(over.code).toBe('too-large');
+      expect(over.message).toBe(fileTooLargeDetail(most + 1, format));
+      expect(over.message).toContain(String(most));
+      expect(over.cause).toBeUndefined();
+      // At the size it is decoded, and refused for what is in it.
+      expect(refusalOf(() => readActivityFile(`big.${format}`, sized(format, most))).code).toBe(
+        'undecodable',
+      );
+    },
+  );
+
+  it('holds each format to its codec’s own limit', () => {
+    expect(maximumFileBytes('fit')).toBe(MAXIMUM_FIT_FILE_BYTES);
+    expect(maximumFileBytes('gpx')).toBe(MAXIMUM_XML_DOCUMENT_BYTES);
+    expect(maximumFileBytes('tcx')).toBe(MAXIMUM_XML_DOCUMENT_BYTES);
+    expect(MAXIMUM_IMPORT_FILE_BYTES).toBe(MAXIMUM_XML_DOCUMENT_BYTES);
   });
 });
 

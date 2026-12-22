@@ -67,7 +67,12 @@ import type { StreamChannel, StreamChannels, StreamChannelValue } from '@onyourl
 import { recordedStretch } from '../recording/laps';
 import { fitLapKindsOf } from './fit-lap-mark';
 import { courseVerdict, type CourseVerdict } from './course-shaped';
-import { detectActivityFileFormat, type ActivityFileFormat } from './file-format';
+import {
+  detectActivityFileFormat,
+  fileTooLargeDetail,
+  maximumFileBytes,
+  type ActivityFileFormat,
+} from './file-format';
 import { distanceAlongTrack } from './track-distance';
 
 /**
@@ -110,7 +115,9 @@ export type ImportFaultCode =
   /** Decoded, and carried no sample with an absolute time to place it at. */
   | 'no-timestamped-samples'
   /** @see MAXIMUM_IMPORTED_SAMPLES */
-  | 'too-many-samples';
+  | 'too-many-samples'
+  /** Larger than the largest file of its format this client reads. @see maximumFileBytes */
+  | 'too-large';
 
 /**
  * What was wrong with a file that imported anyway, as a value — #4082.
@@ -276,6 +283,11 @@ export function readActivityFile(fileName: string, bytes: Uint8Array): ImportedR
         'other things too — a summary spreadsheet, media, and compressed copies of the rides ' +
         'themselves — and this client reads the three activity formats uncompressed.',
     );
+  }
+  // Before any decoding: the size is a fact about the file, not about what a
+  // decoder made of it.
+  if (bytes.length > maximumFileBytes(format)) {
+    throw new ActivityImportError('too-large', fileTooLargeDetail(bytes.length, format));
   }
   return format === 'fit' ? readFit(fileName, bytes) : readXml(format, fileName, bytes);
 }

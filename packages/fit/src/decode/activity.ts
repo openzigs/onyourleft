@@ -86,6 +86,7 @@ import { isInvalidByteArray, readFieldValue } from './base-types';
 import type { FitContainer, FitFileHeader, FitMessage } from './container';
 import { streamFitContainer } from './container';
 import { FitDecodeError } from './errors';
+import { faultList } from '../fault-list';
 import { FIELD, GLOBAL_MESSAGE, SCALE } from './profile';
 
 /**
@@ -399,7 +400,7 @@ function readPosition(
 
 function readRecord(
   message: FitMessage,
-  descriptions: ReadonlyMap<string, FitDeveloperFieldDescription>,
+  developerFields: readonly FitDeveloperField[],
   faults: FitDecodeError[],
 ): FitRecord {
   return {
@@ -448,7 +449,7 @@ function readRecord(
       degreesCelsius,
       faults,
     ),
-    developerFields: readDeveloperFields(message, descriptions),
+    developerFields,
   };
 }
 
@@ -503,6 +504,69 @@ function readDeveloperFields(
 // --- Assembly ---------------------------------------------------------------
 
 /**
+ * The most messages a decoded activity keeps: **400 000**, counted across its
+ * records, laps, sessions, events, device infos, heart rate events and
+ * developer applications together.
+ *
+ * A constant, and not a number read from the file, for the reason
+ * {@link MAXIMUM_RETAINED_BYTES_PER_INPUT_BYTE} gives.
+ *
+ * How the number was chosen: a 24-hour ride recorded every second is 86 400
+ * records, and the longest ride the app places on a timeline is 48 hours,
+ * 172 800. 400 000 is that ride recorded twice a second with room for its
+ * laps and events, or 111 hours at one record a second, and the largest
+ * committed fixture is 177 800 messages.
+ *
+ * Past it the activity keeps what it has, later messages are left out, and
+ * one `too-many-messages` fault says so.
+ */
+export const MAXIMUM_FIT_MESSAGES = 400_000;
+
+/**
+ * The most developer field values a decoded activity keeps, across all its
+ * records and laps: **500 000**.
+ *
+ * Counted apart from {@link MAXIMUM_FIT_MESSAGES} because one message may
+ * carry many of them, each kept with its name and units beside it.
+ *
+ * How the number was chosen: a 48-hour ride recorded every second with two
+ * developer fields in every record, a 24-hour one with five, or a 12-hour one
+ * with eleven.
+ *
+ * Past it every message is still kept, with its own fields, and the developer
+ * field values of the message that would pass the limit and of every message
+ * after it are left out, with one `too-many-developer-fields` fault.
+ */
+export const MAXIMUM_FIT_DEVELOPER_FIELDS = 500_000;
+
+/**
+ * The most `field_description` messages a decoded activity keeps: **1 024**.
+ *
+ * A file describes each of its developer fields once, and a file that has
+ * any has a handful: 1 024 is four applications describing every field
+ * number a byte can name.
+ *
+ * Past it later descriptions are left out, with one `too-many-messages`
+ * fault, and a developer field only they describe keeps its bytes and has no
+ * name.
+ */
+export const MAXIMUM_FIT_FIELD_DESCRIPTIONS = 1_024;
+
+/** The three counts a decoded activity is held to. */
+export interface FitActivityLimits {
+  readonly messages: number;
+  readonly developerFields: number;
+  readonly fieldDescriptions: number;
+}
+
+/** What every decode is held to. A test passes smaller ones to reach them cheaply. */
+export const FIT_ACTIVITY_LIMITS: FitActivityLimits = {
+  messages: MAXIMUM_FIT_MESSAGES,
+  developerFields: MAXIMUM_FIT_DEVELOPER_FIELDS,
+  fieldDescriptions: MAXIMUM_FIT_FIELD_DESCRIPTIONS,
+};
+
+/**
  * The `field_description` messages a file carries, gathered on their own.
  *
  * The first of the two passes assembly needs, split out so that it can be run
@@ -516,21 +580,43 @@ function readDeveloperFields(
  * records, which is what makes streaming worth doing: a four-hour ride is
  * hundreds of thousands of records and a handful of descriptions.
  */
-function createDescriptionCollector(): {
+function createDescriptionCollector(limits: FitActivityLimits): {
   accept: (message: FitMessage) => void;
   readonly descriptions: ReadonlyMap<string, FitDeveloperFieldDescription>;
   readonly descriptionList: readonly FitDeveloperFieldDescription[];
+  /** The container's faults, and after them this pass's own, if it has one. */
+  faultsAfter: (container: readonly FitDecodeError[]) => FitDecodeError[];
 } {
   const descriptions = new Map<string, FitDeveloperFieldDescription>();
   const descriptionList: FitDeveloperFieldDescription[] = [];
+  let leftOutAt: number | undefined;
   return {
     descriptions,
     descriptionList,
+    faultsAfter(container: readonly FitDecodeError[]): FitDecodeError[] {
+      const faults = faultList(container);
+      if (leftOutAt !== undefined) {
+        faults.push(
+          new FitDecodeError(
+            'too-many-messages',
+            leftOutAt,
+            `the file holds more than ${String(limits.fieldDescriptions)} field_description ` +
+              'messages, the most a decoded activity keeps; the later ones are left out',
+          ),
+        );
+      }
+      return faults;
+    },
     accept(message: FitMessage): void {
       if (message.globalMessageNumber !== GLOBAL_MESSAGE.fieldDescription) return;
       const developerDataIndex = numeric(message, FIELD.fieldDescription.developerDataIndex);
       const fieldDefinitionNumber = numeric(message, FIELD.fieldDescription.fieldDefinitionNumber);
       if (developerDataIndex === undefined || fieldDefinitionNumber === undefined) return;
+      // The map and the list are held to one count.
+      if (descriptionList.length >= limits.fieldDescriptions) {
+        leftOutAt ??= message.byteOffset;
+        return;
+      }
       const description: FitDeveloperFieldDescription = {
         developerDataIndex,
         fieldDefinitionNumber,
@@ -562,6 +648,7 @@ function createActivityAssembler(
   descriptions: ReadonlyMap<string, FitDeveloperFieldDescription>,
   descriptionList: readonly FitDeveloperFieldDescription[],
   faults: FitDecodeError[],
+  limits: FitActivityLimits,
 ): {
   accept: (message: FitMessage) => void;
   finish: (header: FitFileHeader) => FitDecodeResult;
@@ -576,6 +663,62 @@ function createActivityAssembler(
   const heartRateEvents: FitHeartRateEvent[] = [];
   const developerApplications: FitDeveloperApplication[] = [];
   const skippedGlobalMessages = new Map<number, number>();
+  let keptMessages = 0;
+  let keptDeveloperFields = 0;
+  let messagesLeftOut = false;
+  let developerFieldsLeftOut = false;
+
+  /**
+   * Whether one more message is within {@link FitActivityLimits.messages};
+   * counted if it is. The first message past the limit is a fault, and the
+   * later ones are left out without another.
+   */
+  function kept(message: FitMessage): boolean {
+    if (keptMessages >= limits.messages) {
+      if (!messagesLeftOut) {
+        messagesLeftOut = true;
+        faults.push(
+          new FitDecodeError(
+            'too-many-messages',
+            message.byteOffset,
+            `the file holds more than ${String(limits.messages)} messages, the most a decoded ` +
+              'activity keeps; the later ones are left out',
+          ),
+        );
+      }
+      return false;
+    }
+    keptMessages += 1;
+    return true;
+  }
+
+  /**
+   * A kept message's developer fields, or none once they would pass
+   * {@link FitActivityLimits.developerFields}. The message itself is kept
+   * either way. The first message whose developer fields are left out is a
+   * fault, and so are those of every message after it, without another.
+   */
+  function developerFieldsOf(message: FitMessage): readonly FitDeveloperField[] {
+    const count = message.developerFields.length;
+    if (count === 0) return [];
+    if (developerFieldsLeftOut || keptDeveloperFields + count > limits.developerFields) {
+      if (!developerFieldsLeftOut) {
+        developerFieldsLeftOut = true;
+        faults.push(
+          new FitDecodeError(
+            'too-many-developer-fields',
+            message.byteOffset,
+            `the file holds more than ${String(limits.developerFields)} developer field values, ` +
+              'the most a decoded activity keeps; every message is kept, and the developer ' +
+              'field values from here on are left out',
+          ),
+        );
+      }
+      return [];
+    }
+    keptDeveloperFields += count;
+    return readDeveloperFields(message, descriptions);
+  }
 
   function accept(message: FitMessage): void {
     switch (message.globalMessageNumber) {
@@ -607,6 +750,7 @@ function createActivityAssembler(
         break;
 
       case GLOBAL_MESSAGE.deviceInfo:
+        if (!kept(message)) break;
         deviceInfos.push({
           timestamp: dateTime(message, FIELD.timestamp, 'device_info.timestamp', faults),
           deviceIndex: numeric(message, FIELD.deviceInfo.deviceIndex),
@@ -618,6 +762,7 @@ function createActivityAssembler(
         break;
 
       case GLOBAL_MESSAGE.event:
+        if (!kept(message)) break;
         events.push({
           timestamp: dateTime(message, FIELD.timestamp, 'event.timestamp', faults),
           event: numeric(message, FIELD.event.event),
@@ -627,10 +772,12 @@ function createActivityAssembler(
         break;
 
       case GLOBAL_MESSAGE.record:
-        records.push(readRecord(message, descriptions, faults));
+        if (!kept(message)) break;
+        records.push(readRecord(message, developerFieldsOf(message), faults));
         break;
 
       case GLOBAL_MESSAGE.lap:
+        if (!kept(message)) break;
         laps.push({
           timestamp: dateTime(message, FIELD.timestamp, 'lap.timestamp', faults),
           messageIndex: numeric(message, FIELD.messageIndex),
@@ -656,11 +803,12 @@ function createActivityAssembler(
             (raw) => metres(raw / SCALE.distance),
             faults,
           ),
-          developerFields: readDeveloperFields(message, descriptions),
+          developerFields: developerFieldsOf(message),
         });
         break;
 
       case GLOBAL_MESSAGE.session:
+        if (!kept(message)) break;
         sessions.push({
           timestamp: dateTime(message, FIELD.timestamp, 'session.timestamp', faults),
           messageIndex: numeric(message, FIELD.messageIndex),
@@ -715,6 +863,7 @@ function createActivityAssembler(
         break;
 
       case GLOBAL_MESSAGE.hr:
+        if (!kept(message)) break;
         heartRateEvents.push({
           timestamp: dateTime(message, FIELD.timestamp, 'hr.timestamp', faults),
           eventTimestamp: quantity(
@@ -728,6 +877,7 @@ function createActivityAssembler(
         break;
 
       case GLOBAL_MESSAGE.developerDataId:
+        if (!kept(message)) break;
         developerApplications.push({
           developerDataIndex: numeric(message, FIELD.developerDataId.developerDataIndex),
           applicationId: bytesOf(message, FIELD.developerDataId.applicationId),
@@ -766,7 +916,7 @@ function createActivityAssembler(
         developerFieldDescriptions: descriptionList,
         skippedGlobalMessages,
       },
-      faults,
+      faults: [...faults],
     };
   }
 
@@ -789,12 +939,18 @@ function createActivityAssembler(
  * the #154 review found this file and `README.md` §2 already recommending
  * different ones.
  */
-export function decodeActivity(container: FitContainer): FitDecodeResult {
-  const collector = createDescriptionCollector();
+export function decodeActivity(
+  container: FitContainer,
+  limits: FitActivityLimits = FIT_ACTIVITY_LIMITS,
+): FitDecodeResult {
+  const collector = createDescriptionCollector(limits);
   for (const message of container.messages) collector.accept(message);
-  const assembler = createActivityAssembler(collector.descriptions, collector.descriptionList, [
-    ...container.faults,
-  ]);
+  const assembler = createActivityAssembler(
+    collector.descriptions,
+    collector.descriptionList,
+    collector.faultsAfter(container.faults),
+    limits,
+  );
   for (const message of container.messages) assembler.accept(message);
   return assembler.finish(container.header);
 }
@@ -862,12 +1018,18 @@ export const MAXIMUM_RETAINED_BYTES_PER_INPUT_BYTE = 32;
  *
  * @throws {FitDecodeError} exactly as `streamFitContainer` does.
  */
-export function decodeFitActivityFromBytes(bytes: Uint8Array): FitDecodeResult {
-  const collector = createDescriptionCollector();
+export function decodeFitActivityFromBytes(
+  bytes: Uint8Array,
+  limits: FitActivityLimits = FIT_ACTIVITY_LIMITS,
+): FitDecodeResult {
+  const collector = createDescriptionCollector(limits);
   const described = streamFitContainer(bytes, collector.accept);
-  const assembler = createActivityAssembler(collector.descriptions, collector.descriptionList, [
-    ...described.faults,
-  ]);
+  const assembler = createActivityAssembler(
+    collector.descriptions,
+    collector.descriptionList,
+    collector.faultsAfter(described.faults),
+    limits,
+  );
   streamFitContainer(bytes, assembler.accept);
   return assembler.finish(described.header);
 }

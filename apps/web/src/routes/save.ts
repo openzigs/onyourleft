@@ -56,7 +56,12 @@ import type {
 } from '@onyourleft/store';
 
 import { unresolvedLegs, type RouteDraft } from '../routing/draft';
-import { detectActivityFileFormat, type ActivityFileFormat } from '../transfer/file-format';
+import {
+  detectActivityFileFormat,
+  fileTooLargeDetail,
+  maximumFileBytes,
+  type ActivityFileFormat,
+} from '../transfer/file-format';
 import { plannedShape, type PlannedElevation } from '../routing/elevation';
 import { draftIsLoop } from '../routing/loop';
 import { routeShare, ROUTE_SHARE_FAULT_TEXT } from './share';
@@ -225,6 +230,11 @@ function unreadableRouteText(fileName: string): string {
   return `${fileName} isn’t a route this app can read.`;
 }
 
+/** What a rider is told about a file larger than the largest the importer reads. */
+export function routeFileTooLargeText(fileName: string): string {
+  return `${fileName} is too large for this app to read as a route.`;
+}
+
 /**
  * Turn a GPX, TCX or FIT file's bytes into a route ready to save — #2741.
  *
@@ -240,6 +250,14 @@ export function routeFromFileBytes(bytes: Uint8Array, options: ImportOptions): S
   const format = detectActivityFileFormat(options.fileName, bytes);
   if (format === undefined) {
     return refuse('unreadable-file', notARouteFileText(options.fileName));
+  }
+  // Before any decoding, as the Files importer does.
+  if (bytes.length > maximumFileBytes(format)) {
+    return refuse(
+      'unreadable-file',
+      routeFileTooLargeText(options.fileName),
+      fileTooLargeDetail(bytes.length, format),
+    );
   }
   const profileOptions = options.loop === undefined ? {} : { loop: options.loop };
   if (format === 'fit') {

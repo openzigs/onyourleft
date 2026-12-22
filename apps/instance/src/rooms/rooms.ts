@@ -76,6 +76,11 @@
  * ⚠️ **The course is the creator's app's arithmetic.** The room re-simulates
  * every rider on the length and grade steps the creator's app derived from the
  * route (ADR 0028 D-2); this instance does not parse the route to check them.
+ * It reads one thing from the route, when the room is made: how long its line
+ * is ({@link roomRouteCheck}). The line a member's app would build a profile
+ * from is held to the same {@link MAXIMUM_COURSE_METRES} as `lengthMetres`,
+ * a route that cannot be read is refused, and nothing the instance read is
+ * kept or answered.
  * A creator whose app sent other grades than its route has only made their own
  * room ride differently from its road — every rider's trainer is still driven
  * by the rider's OWN reading of the route (`apps/web` §`game/gradient.ts`).
@@ -168,6 +173,7 @@
  * own, relayed and never served as content (ADR 0028 D-7.1).
  */
 
+import { gpxRouteLengthMetres } from '@onyourleft/fit';
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
 import { isBuiltInCourseId, MAXIMUM_LAPS } from '@onyourleft/protocol';
 
@@ -194,6 +200,34 @@ export const MAXIMUM_COURSE_METRES = 1_000_000;
 
 /** The steepest grade a course may carry, either way, in percent. */
 export const MAXIMUM_GRADE_PERCENT = 40;
+
+/**
+ * What reading a room's route found: its line is within
+ * {@link MAXIMUM_COURSE_METRES} (`ok`), is longer (`too-long`), or the text is
+ * not a GPX document a member's app can read (`unreadable`).
+ *
+ * `lengthMetres` is what the creator's app said; this is the route itself,
+ * read with the reader every member's app reads it with, so the road a member
+ * builds is held to the bound the course already has. The creator's app
+ * writes the route with this repository's own GPX writer and sends the length
+ * of this same line (plus, for a loop, the few metres that close it), so a
+ * room it made is neither kind of refusal.
+ *
+ * The text judged is the text a member is served: the route is stored as
+ * UTF-8 and read back from it, so text that does not survive that unchanged is
+ * `unreadable` too. Only the length is read; no point of the route is kept,
+ * logged or answered.
+ */
+export function roomRouteCheck(gpx: string): 'ok' | 'too-long' | 'unreadable' {
+  if (!gpx.isWellFormed()) return 'unreadable';
+  let length: number;
+  try {
+    length = gpxRouteLengthMetres(gpx);
+  } catch {
+    return 'unreadable';
+  }
+  return length <= MAXIMUM_COURSE_METRES ? 'ok' : 'too-long';
+}
 
 /**
  * How many rooms one athlete may have made that are not over — #784. A room
@@ -757,6 +791,13 @@ export function createRooms(options: RoomsOptions): Rooms {
         MAXIMUM_OPEN_ROOMS_PER_ATHLETE
       ) {
         return refuse('rate_limited');
+      }
+      // The route is read here, after the two limits above and not with the
+      // other field checks, so every read has spent one of the caller's tries.
+      if (typeof gpx === 'string' && bytes !== undefined) {
+        const read = roomRouteCheck(gpx);
+        if (read === 'unreadable') return invalid('gpx', 'must be a GPX route');
+        if (read === 'too-long') return invalid('gpx', 'must be a route of at most 1 000 km');
       }
 
       const routeSha256 =

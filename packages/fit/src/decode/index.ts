@@ -69,6 +69,7 @@ export {
   FIELD_TIMESTAMP,
   FIT_HEADER_SIZE,
   FIT_LEGACY_HEADER_SIZE,
+  MAXIMUM_FIT_FILE_BYTES,
   readFitContainer,
   streamFitContainer,
 } from './container';
@@ -94,7 +95,15 @@ export {
 // below is the public entry point and the only one, so a consumer cannot pick
 // the wrong one. #154's review found this package recommending both — `README`
 // §2 one, `activity.ts` the other — with #51 about to become the first caller.
-export { decodeActivity, MAXIMUM_RETAINED_BYTES_PER_INPUT_BYTE } from './activity';
+export type { FitActivityLimits } from './activity';
+export {
+  decodeActivity,
+  FIT_ACTIVITY_LIMITS,
+  MAXIMUM_FIT_DEVELOPER_FIELDS,
+  MAXIMUM_FIT_FIELD_DESCRIPTIONS,
+  MAXIMUM_FIT_MESSAGES,
+  MAXIMUM_RETAINED_BYTES_PER_INPUT_BYTE,
+} from './activity';
 export { decodeFitString, decodeUtf8, REPLACEMENT_CHARACTER } from './utf8';
 
 /**
