@@ -3,7 +3,7 @@
 /**
  * A Delivery round's traffic: which of the ordinary ride's moving cars a round
  * has, and where the rider is drawn while one passes — #4553, phase 1 of
- * ADR 0114, accepted by the owner on 2026-12-17.
+ * ADR 0114, accepted by the owner on 2026-12-17, and drawn since #4554, phase 2.
  *
  * ## Scenery, and the rider is drawn clear of it (D-1)
  *
@@ -28,7 +28,8 @@
  *   and the far end of the throw window of a house on the oncoming side while
  *   the rider is in that window or {@link TRAFFIC_HOUSE_LEAD_METRES} short of
  *   it; and a crossing car's junction is in any house's window or lead, on
- *   either side;
+ *   either side. A house that must NOT get a parcel (#2365) is kept clear the
+ *   same way: a car would hide the sign that says not to throw;
  * - **the rider drawn clear** (D-1.3): the ease below would put the rider in
  *   an obstacle's reach, or its box would still come within `moving-cars.ts`
  *   §`MOVING_CAR_CLEAR_METRES` of the rider's middle in some lane — its
@@ -55,10 +56,15 @@
  * count or what a frame before drew. A verdict is worked out once a car and
  * kept with the round's {@link DeliveryTraffic}; keeping it changes no answer.
  *
- * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
+ * ## Who asks (#4554)
  *
- * @unwired phase 1 of ADR 0114 places the cars and draws nothing; phase 2
- * (#4554) is what asks for them in a round.
+ * `GameView`, once a round for its {@link deliveryTraffic} and once a frame for
+ * the oncoming cars there: it hands them to `scene.ts`
+ * (§`SceneInput.roundTraffic`), draws the rider where {@link clearOfTraffic}
+ * says and holds the camera's eye off them (`camera-clear.ts`). Nothing asks
+ * for the crossing cars yet; that is phase 3 (#4555).
+ *
+ * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
@@ -133,8 +139,9 @@ export interface TrafficRoad {
   readonly setting: TrafficSettingAt;
   readonly town: TownAt;
   /**
-   * The racing line across the road. The model drops a car the line would
-   * meet, and a round adds none back, though its rider is steered.
+   * The line an ordinary ride is drawn on, across the road. The model drops a
+   * car the line would meet, and a round adds none back, though its rider is
+   * steered.
    */
   readonly lineAt: RiderLateralAt;
 }
@@ -142,7 +149,7 @@ export interface TrafficRoad {
 /** What a round placed at its start that its traffic keeps off. */
 export type RoundPlacement = Pick<
   DeliveryRide,
-  'obstacles' | 'targets' | 'throwWindow' | 'widerWindows'
+  'obstacles' | 'targets' | 'noDeliveryTargets' | 'throwWindow' | 'widerWindows'
 >;
 
 /** A round's traffic. @see deliveryTraffic */
@@ -205,6 +212,13 @@ function easedShare(car: OncomingCar, rider: number): number {
   return Math.min(1, Math.max(0, share));
 }
 
+/** How far over the nearest of `cars` has a rider at `rider` eased. @see easedShare */
+function mostEased(cars: readonly OncomingInReach[], rider: number): number {
+  let share = 0;
+  for (const { car } of cars) share = Math.max(share, easedShare(car, rider));
+  return share;
+}
+
 /**
  * Where a rider drawn at `rider` along the route is drawn across it, metres
  * right of the centre line, for one steered to `steered` — ADR 0114 D-1.3:
@@ -217,9 +231,35 @@ export function clearOfTraffic(
   steered: number,
 ): number {
   if (steered * ROAD_SIDE >= 0) return steered;
-  let share = 0;
-  for (const { car } of cars) share = Math.max(share, easedShare(car, rider));
-  return steered * (1 - share);
+  return steered * (1 - mostEased(cars, rider));
+}
+
+/** How far on {@link trafficSway} looks to read the ease's slope, metres. */
+const SWAY_STEP_METRES = 0.1;
+
+/**
+ * How fast the rider {@link clearOfTraffic} draws is moving across the road,
+ * metres a second, positive to the right, for one riding at `speed` and
+ * steered across at `steering` (`lanes.ts` §`sidewaysSpeedOf`): what the drawn
+ * bicycle turns and leans into, so that it does not slide (#2456).
+ *
+ * Two parts. The ease's own; and the steering's, less the share of it the ease
+ * holds back in the other half, so a lane change pressed while the rider is
+ * held in the middle, which moves them nowhere, leans them nowhere.
+ */
+export function trafficSway(
+  cars: readonly OncomingInReach[],
+  rider: number,
+  steered: number,
+  steering: number,
+  speed: number,
+): number {
+  const here = clearOfTraffic(cars, rider, steered);
+  const next = clearOfTraffic(cars, rider + SWAY_STEP_METRES, steered);
+  // In the middle, it is the half they are steering into that says.
+  const across = (steered === 0 ? steering : steered) * ROAD_SIDE;
+  const held = across < 0 ? mostEased(cars, rider) : 0;
+  return steering * (1 - held) + ((next - here) / SWAY_STEP_METRES) * speed;
 }
 
 /** How near along the road a car is swept at the fine step, metres, and the two steps. */
@@ -285,7 +325,7 @@ export function deliveryTraffic(road: TrafficRoad, round: RoundPlacement): Deliv
     return { from: reach.from - RIDER_AHEAD_METRES, to: reach.to + RIDER_BEHIND_METRES };
   });
   const after = round.throwWindow.afterMetres * (round.widerWindows ? ASSISTED_THROW_SCALE : 1);
-  const houses = round.targets.map((target) => ({
+  const houses = [...round.targets, ...round.noDeliveryTargets].map((target) => ({
     side: target.side,
     from: target.distance - round.throwWindow.beforeMetres - TRAFFIC_HOUSE_LEAD_METRES,
     until: target.distance + after,

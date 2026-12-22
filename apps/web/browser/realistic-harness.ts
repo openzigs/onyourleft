@@ -112,6 +112,7 @@ import {
   decorationBeltOf,
   decorationKindTriangles,
   decorationKindsOf,
+  DELIVERY_REALISTIC_OBSTACLE_TRIANGLES,
   deliveryDrawnOf,
   deliveryWeatherOf,
   facadeTrimsOf,
@@ -175,7 +176,7 @@ import {
   type Lever,
   type Percentiles,
 } from './realistic/config';
-import { deliveryAhead } from './realistic/delivery';
+import { deliveryAhead, trafficAhead } from './realistic/delivery';
 import { drawCounter } from './realistic/draws';
 import { RACE_HIT, lapRaceAhead, raceBotsAhead } from './realistic/lap-race';
 import {
@@ -339,6 +340,14 @@ function textureSummary(): TextureSummary {
   return { formats, bytes, sky };
 }
 
+/** What one frame of a round cost, with or without its moving cars. @see Window.__oylRealisticTraffic */
+interface TrafficCost {
+  readonly calls: number;
+  readonly triangles: number;
+  readonly instances: number;
+  readonly photo?: string;
+}
+
 declare global {
   interface Window {
     __oylRealisticEarly?: EarlyRecord;
@@ -388,6 +397,22 @@ declare global {
      * @see RungCost
      */
     __oylRealisticRungs?: (frames: number, photograph?: boolean) => readonly RungCost[];
+    /**
+     * #4554: the held frame of `town=level` with a round of each of
+     * `obstacles` of each piece, drawn with no moving car and with the most a
+     * frame may carry: what each submitted, counted at the WebGL entry points, and how
+     * many instances the obstacles' one call drew. With `photograph`, a PNG of
+     * each, for the owner's before and after. @see realistic/delivery.ts §`trafficAhead`
+     */
+    __oylRealisticTraffic?: (
+      obstacles: readonly number[],
+      photograph?: boolean,
+    ) => readonly {
+      readonly without: TrafficCost;
+      readonly with: TrafficCost;
+      /** What one instance of the call submits (`three-renderer.ts` §`DELIVERY_REALISTIC_OBSTACLE_TRIANGLES`). */
+      readonly roster: number;
+    }[];
     __oylRealisticRound?: (leads: readonly number[]) => {
       /** The houses on the round: the fixture level's own `round.houses`. */
       readonly houses: number;
@@ -1219,6 +1244,48 @@ async function run(): Promise<void> {
   if (town !== undefined && config.town === 'level') {
     const buildings = town.buildings;
     const houses = fixtureLevel.round.houses;
+    window.__oylRealisticTraffic = (obstacles, photograph = false) => {
+      const along = config.at;
+      if (along === undefined) throw new Error('the traffic is measured on the held frame of ?at=');
+      const frameWith = (
+        pieces: number,
+        roundTraffic: ReturnType<typeof trafficAhead>,
+      ): SceneFrame => {
+        const bare = rideFrame({
+          profile,
+          origin,
+          distance: along,
+          elapsed: 0,
+          rung: worldRung(state),
+          parkedCarsOff: true,
+          roundTraffic,
+          town,
+        });
+        return { ...bare, delivery: deliveryAhead(bare, along, pieces) };
+      };
+      // Settled once, as the looks are, the place being one: the trees' hand-over is a step a frame.
+      const settled = frameWith(0, []);
+      for (let settle = 0; settle < LOOKS_SETTLE_FRAMES; settle += 1) view.render(settled);
+      const cost = (pieces: number, traffic: ReturnType<typeof trafficAhead>): TrafficCost => {
+        const frame = frameWith(pieces, traffic);
+        // Drawn twice, the second counted: the first rebuilds what the change of round asks for.
+        view.render(frame);
+        counter.takeCalls();
+        counter.takeTriangles();
+        view.render(frame);
+        const drawn = {
+          calls: counter.takeCalls(),
+          triangles: counter.takeTriangles(),
+          instances: deliveryDrawnOf(view, 'obstacles').length,
+        };
+        return photograph ? { ...drawn, photo: canvas.toDataURL('image/png') } : drawn;
+      };
+      return obstacles.map((pieces) => ({
+        without: cost(pieces, []),
+        with: cost(pieces, trafficAhead(along)),
+        roster: DELIVERY_REALISTIC_OBSTACLE_TRIANGLES,
+      }));
+    };
     window.__oylRealisticRound = (leads) => {
       // The round's seed, fixed: `ride-round.ts` draws one at the press from
       // `crypto.getRandomValues`, and some seeds pick the fixture's houses on
