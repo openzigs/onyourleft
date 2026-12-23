@@ -550,3 +550,26 @@ ships ML-DSA in WebCrypto, and records the re-read as a dated amendment.
   or a release note.
 - ADR 0047 stands except where the header says this ADR supersedes it in part, and nothing of it is
   built until [#3913](https://github.com/openzigs/onyourleft/issues/3913).
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-23** — **D-2's list is three packages, not four, and D-6's "about 17 KB" is 20.3 KB**
+  (the owner's approval of 2026-12-23 on
+  [#4735](https://github.com/openzigs/onyourleft/issues/4735)). Both figures were true of
+  `@noble/post-quantum` 0.7.1, which the spike measured; the pins moved to 0.8.1 in
+  [#4651](https://github.com/openzigs/onyourleft/issues/4651). **The packages:** 0.7.1 declared
+  three dependencies, and since 0.8.0 the library declares two, `@noble/curves` and
+  `@noble/hashes`. `@noble/ciphers` is no longer one of them, no file of the other three imports
+  it, and it was never in what X-Wing loads, so its pin was removed. D-2 condition 1 now binds
+  **three packages** (`@noble/post-quantum`, `@noble/curves`, `@noble/hashes`): pinned exactly, and
+  every bump still a security change with the source difference read. The Context's "four
+  packages, not one" reads the same way, and the removal issue
+  ([#3916](https://github.com/openzigs/onyourleft/issues/3916)) lists three. Conditions 2 to 6 are
+  as written. **The size:** the chunk loaded on the first sealed request measured 20.3 KB gzipped
+  at 0.8.1 (58,405 bytes; 20,289 with `gzip -9`, product build), where the Context says 16.8 KB,
+  D-6 "about 17 KB" and the Consequences "17 KB more in the app". It is still loaded only when a
+  sealed request is made. The body above is not edited. (#4735)

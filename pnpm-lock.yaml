@@ -380,9 +380,6 @@ importers:
 
   packages/store:
     dependencies:
-      '@noble/ciphers':
-        specifier: 2.5.0
-        version: 2.5.0
       '@noble/curves':
         specifier: 2.5.2
         version: 2.5.2
@@ -764,10 +761,6 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2
-
-  '@noble/ciphers@2.5.0':
-    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
-    engines: {node: '>= 20.19.0'}
 
   '@noble/curves@2.5.2':
     resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
@@ -3271,8 +3264,6 @@ snapshots:
       '@emnapi/runtime': 2.0.0-beta.2
       '@tybys/wasm-util': 0.10.3
     optional: true
-
-  '@noble/ciphers@2.5.0': {}
 
   '@noble/curves@2.5.2':
     dependencies:
