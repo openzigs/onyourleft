@@ -5386,6 +5386,22 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(tarmac.far.changed).toBe(0);
   });
 
+  test('tones the grass near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    console.log(fadeLine('grass', fades.grass.stations));
+    const grass = fadeRead(fades.grass);
+    expect(grass.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the grass.
+    expect(grass.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the grass is the grass without it
+    // to the byte. A fade that never begins tones the grass there, 65 pixels
+    // of the 109 measured, and this is red.
+    expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(grass.far.changed).toBe(0);
+  });
+
   test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({
     harnessRun,
   }) => {

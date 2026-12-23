@@ -12,6 +12,7 @@ import {
   CLEAR_DAY_LIGHT,
   GRADE_NEUTRAL_EXPOSURE,
   GRASS_TONE_DRY,
+  GRASS_TONE_FADE_METRES,
   GRASS_TONE_GLSL,
   GRASS_TONE_LUSH,
   gradedLook,
@@ -571,6 +572,12 @@ describe('the ground’s program — #4639', () => {
     );
     expect(fragment).toContain(
       'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
+    );
+  });
+
+  it('fades the grass’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(GRASS_TONE_FADE_METRES[0])}.0, ${String(GRASS_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
     );
   });
 

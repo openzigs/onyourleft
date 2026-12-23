@@ -401,7 +401,11 @@ export const GRASS_TONE_DRY: LinearColour = [1.2, 1.1, 1.08];
 /** The grass tone's two noise scales, in cycles a metre: patches about 22 m and 77 m across. */
 export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
 
-/** Where the grass's tone fades to the plain colour, metres from the camera. */
+/**
+ * Where the grass's tone fades to the plain colour, metres in front of the
+ * camera; past the second its two noise reads are not run. Until #4723 the
+ * program read the depth negated and the fade never began.
+ */
 export const GRASS_TONE_FADE_METRES: readonly [number, number] = [90, 300];
 
 /**
@@ -549,9 +553,10 @@ export const SNOW_TONE_CREST: LinearColour = [1.1, 1.07, 1.03];
  * {@link GRASS_TONE_SCALES} and fading as the grass's do, and the snow costs
  * no noise read of its own. At no snow it is `grass`, exactly.
  *
- * ⚠️ The grass's fade over {@link GRASS_TONE_FADE_METRES} never begins as it is
- * written today (#4723), so the snow's patches reach the haze as the grass's
- * do. That is the picture the snow's two colours were chosen against.
+ * ⚠️ The snow's two colours were chosen against patches that reached the
+ * haze: until #4723 the grass's fade over {@link GRASS_TONE_FADE_METRES}
+ * never began. Since it, the snow's patches fade out over those metres as
+ * the grass's do.
  *
  * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link SNOWED_TONE_GLSL} to it; the product runs the GLSL.
  */

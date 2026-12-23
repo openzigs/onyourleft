@@ -21119,11 +21119,13 @@ const GROUND_BLEND_MIX = /* glsl */ `
  * only inside the worn band, and no texture.
  *
  * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
- * reason: noise at a grazing angle aliases.
+ * reason: noise at a grazing angle aliases. #4723: by `vViewPosition.z`,
+ * which three hands over NEGATED, so it is the depth as it stands; negated
+ * again, neither fade ever began.
  */
 const GROUND_VARIATION = /* glsl */ `
 {
-  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, -vViewPosition.z);
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z);
   if (oylToneNear > 0.0) {
     float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
       + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
