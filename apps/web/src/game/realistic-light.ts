@@ -828,4 +828,15 @@ export function valleyHazeFactor(
  * So there is no grade constant here, deliberately: the grade is
  * [#701](https://github.com/openzigs/onyourleft/issues/701), to be decided
  * after Part AG and #622's own by-eye rows.
+ *
+ * ⚠️ **Since #4639 there IS a grade, and it is not in this file**: it is
+ * `realistic-look.ts` §`REALISTIC_GRADE`, accepted in ADR 0117, which reopened
+ * the owner's ruling of 2026-12-10 on #701: *"no grade … Reopen if a tablet
+ * ride shows the world's colour is off"*. What became of the three reasons above:
+ * 1. the gates that read a colour through the tone mapping were run again
+ *    under it, and the road's cue is a luminance the grade's twin is tested
+ *    against; 2. the owner has since looked, at spike 0051's pictures, and
+ *    asked for that look (#4637); 3. the grade is written into three's own
+ *    `CustomToneMapping` hook, which three's background material reads as
+ *    every other material does, so the sky is graded with the world.
  */

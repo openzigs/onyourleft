@@ -3957,6 +3957,23 @@ const SURFACE_BOUNDS_TOLERANCE = 0;
 const SURFACE_CONTROL_PIXELS = 1_000;
 
 /**
+ * #4639: how far each channel of the road's drawn hue may stand from
+ * `tarmacColour`'s: **0.1**. Measured on 2026-12-22 (a Mac): 1.314 / 0.991 /
+ * 0.587 against 1.363 / 0.989 / 0.551 predicted. A road in its slate-blue tint
+ * reads 1 / 1 / 1, and one halfway there 0.18 and 0.22 out.
+ */
+const ROAD_HUE_TOLERANCE = 0.1;
+
+/** #4639: the least share of the carriageway's samples the tarmac's tone must move: 0.30 measured, 0 undrawn. */
+const TARMAC_TONED_SHARE = 0.1;
+
+/** #4639: the least the grass's tone must move some sample past the worn band, as a share: 0.047 measured, 0 undrawn. */
+const GRASS_TONED_SHARE = 0.02;
+
+/** #4639: the least the grass's blue over red must fall in the worn band, against the grass past it: 0.10 measured, 0 unworn. */
+const WORN_BLUE_FALL = 0.04;
+
+/**
  * #1523: how far, in steps of one channel of one pixel, the wooded frame drawn
  * with the firs' depth pre-pass may differ from the same frame drawn without
  * it: **none**. Both passes are one program (`three-renderer.ts`
@@ -5171,6 +5188,39 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // left out: not one pixel may move, on the road or on the bank.
     expect(road.largest).toBeLessThanOrEqual(SURFACE_BOUNDS_TOLERANCE);
     expect(bank.largest).toBeLessThanOrEqual(SURFACE_BOUNDS_TOLERANCE);
+  });
+
+  test('draws the road in its photograph’s hue, spares the paint, tones the tarmac and wears the grass at the road’s edge — #4639', async ({
+    harnessRun,
+  }) => {
+    const { surfaceLook: look } = await realistic(harnessRun);
+    console.log(`#4639 surfaces: ${JSON.stringify(look)}`);
+    expect(look.measured).toBe(true);
+    // The carriageway: the tint at its own luminance in the photograph's hue,
+    // as `tarmacColour` has it from the photograph's own file. The light and
+    // the grain cancel; what is left is the sheen, which is in both frames and
+    // draws every ratio a little towards 1, and the bytes' rounding.
+    for (const channel of [0, 1, 2] as const) {
+      expect(
+        Math.abs(look.hue[channel] - look.huePredicted[channel]),
+        `the road's hue, channel ${String(channel)}`,
+      ).toBeLessThan(ROAD_HUE_TOLERANCE);
+    }
+    // Non-vacuity: a road left in its tint is far outside that, both ways.
+    expect(look.huePredicted[0]).toBeGreaterThan(1 + 2 * ROAD_HUE_TOLERANCE);
+    expect(look.huePredicted[2]).toBeLessThan(1 - 2 * ROAD_HUE_TOLERANCE);
+    // The paint is no tarmac: not one byte of it moves with the hue.
+    expect(look.paintSamples).toBeGreaterThan(50);
+    expect(look.paintLargest).toBe(0);
+    // The tarmac's tone is drawn. It moves the road by 3 % at the most, a byte
+    // or two, so it is counted and not sized; its bound is the unit suite's.
+    expect(look.tarmacToned).toBeGreaterThan(TARMAC_TONED_SHARE);
+    // The grass's tone is drawn past the worn band, and is a tone: its blue
+    // over red hardly moves there.
+    expect(look.grassLargest).toBeGreaterThan(GRASS_TONED_SHARE);
+    expect(Math.abs(look.grassBlue - 1)).toBeLessThan(WORN_BLUE_FALL);
+    // And beside the road's EDGE the grass is worn towards earth.
+    expect(look.grassBlue - look.wornBlue).toBeGreaterThan(WORN_BLUE_FALL);
   });
 
   test('draws the firs the same after their depth pre-pass as without it — and draws none with the EQUAL test alone — #1523', async ({

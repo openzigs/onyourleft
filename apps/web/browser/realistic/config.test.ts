@@ -32,6 +32,7 @@ import {
   facadeKitWithLevers,
   LAYERS,
   LEVERS,
+  lookWithLevers,
   parseConfig,
   percentiles,
   rungWithLevers,
@@ -771,7 +772,13 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(LEVERS).toContain('ground-blend');
     expect(LEVERS).toContain('road-wear');
     expect(LEVERS).toContain('surface-bounds');
-    const drawn = { groundBlend: true, roadWear: true, bounded: true };
+    const drawn = {
+      groundBlend: true,
+      roadWear: true,
+      bounded: true,
+      tarmacHue: true,
+      variation: true,
+    };
     // No lever is the product, and no OTHER lever touches either surface.
     expect(surfacesWithLevers([])).toEqual(drawn);
     expect(surfacesWithLevers(parseConfig('?levers=-air,-crag,-texture-bias').leversOff)).toEqual(
@@ -795,6 +802,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
       groundBlend: false,
       roadWear: false,
     });
+    // #4639: the road's own hue and the surfaces' variation, each its own lever.
+    expect(surfacesWithLevers(parseConfig('?levers=-tarmac-hue').leversOff)).toEqual({
+      ...drawn,
+      tarmacHue: false,
+    });
+    expect(surfacesWithLevers(parseConfig('?levers=-surface-variation').leversOff)).toEqual({
+      ...drawn,
+      variation: false,
+    });
+    // And the look is neither surface's: its lever leaves both as the product builds them.
+    expect(surfacesWithLevers(parseConfig('?levers=-clear-light').leversOff)).toEqual(drawn);
+    expect(lookWithLevers([])).toBe(true);
+    expect(lookWithLevers(parseConfig('?levers=-tarmac-hue,-surface-variation').leversOff)).toBe(
+      true,
+    );
+    expect(lookWithLevers(parseConfig('?levers=-clear-light').leversOff)).toBe(false);
     // And the URL round-trips, so a tablet row names the program it measured.
     expect(configQuery(parseConfig('?levers=-road-wear,-ground-blend'))).toBe(
       `?levers=${encodeURIComponent('-ground-blend,-road-wear')}`,

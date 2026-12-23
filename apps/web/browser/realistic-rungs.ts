@@ -92,5 +92,32 @@ export async function holdsEveryRung(
       );
     }
   }
+  surfacesFollowTheRungs(scene, costs);
+  // The walk put the page's own rung back, and the meshes wear its surfaces again.
+  const back = await page.evaluate(() => window.__oylRealisticSurfaces?.() ?? []);
+  expect(back, `${scene}: the surfaces after the walk`).toEqual(costs[0]?.surfaces);
   return costs;
+}
+
+/**
+ * #4639: what the road and the ground are drawn with at each rung, read off
+ * the scene's meshes. The road is in its photograph's hue on every rung; the
+ * tarmac's tone and the grass's variation are drawn on every rung that has the
+ * surface detail and are built out of both programs on the last, which gives
+ * the detail up (`quality.ts` §`REALISTIC_LADDER`, whose last rung alone has
+ * `surfaceDetail: false`; `quality-rungs.test.ts` holds that).
+ */
+function surfacesFollowTheRungs(scene: string, costs: readonly RungCost[]): void {
+  console.log(`#4639 ${scene}: ${JSON.stringify(costs.map((cost) => cost.surfaces))}`);
+  for (const [at, cost] of costs.entries()) {
+    const road = cost.surfaces.filter((key) => key.startsWith('oyl-photographic-road'));
+    const ground = cost.surfaces.filter((key) => key.startsWith('oyl-photographic-ground'));
+    // One road program and one ground program on the meshes, never an old one beside a new.
+    expect(road, `${scene} rung ${String(at)}'s road`).toHaveLength(1);
+    expect(ground, `${scene} rung ${String(at)}'s ground`).toHaveLength(1);
+    expect(road[0], `${scene} rung ${String(at)}'s road hue`).toContain('|tarmac-hue');
+    const detailed = at < costs.length - 1;
+    expect(road[0]?.includes('|tone'), `${scene} rung ${String(at)}'s tarmac tone`).toBe(detailed);
+    expect(ground[0]?.includes('|varied'), `${scene} rung ${String(at)}'s grass`).toBe(detailed);
+  }
 }

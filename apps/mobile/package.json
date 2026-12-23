@@ -20,7 +20,7 @@
     "@onyourleft/sensors": "workspace:*"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.2",
+    "@capacitor/cli": "8.7.1",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
   },
