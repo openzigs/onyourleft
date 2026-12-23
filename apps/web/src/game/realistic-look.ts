@@ -305,6 +305,8 @@ export function realisticSharesIn(weather?: DeliveryWeatherFrame, on = true): Re
  * `peakDirect`, times the exposure. ADR 0026 D-10's clipping statement is that
  * this stays far under `realistic-light.ts` §`AGX_WHITE_INPUT`;
  * `realistic-look.test.ts` holds it to `world.ts`'s own constants.
+ *
+ * @test-facing ADR 0026 D-10's clipping statement, which `realistic-look.test.ts` holds; the product draws the light and never asks how bright it can be.
  */
 export function peakLitInput(light: RealisticShares, ambient: number, peakDirect: number): number {
   return (light.sky * ambient + light.sun * peakDirect) * light.exposure;
@@ -324,6 +326,8 @@ export function peakLitInput(light: RealisticShares, ambient: number, peakDirect
  * every contrast `terrain.test.ts` and `road-wear.test.ts` hold between a
  * climb and a descent is the contrast it was. Only the hue moves: from the
  * tint's slate blue to whatever the photograph is.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link TARMAC_GLSL} to it; the product runs the GLSL.
  */
 export function tarmacColour(tinted: LinearColour, mean: LinearColour): LinearColour {
   const share = luminance(tinted) / Math.max(luminance(mean), 0.001);
@@ -358,6 +362,8 @@ export const TARMAC_TONE_FADE_METRES: readonly [number, number] = [60, 160];
  * The tarmac's tone at a noise value `macro` in [0, 1], seen with `near` of
  * it left (1 beside the camera, 0 past {@link TARMAC_TONE_FADE_METRES}): a
  * share to ADD to the wear, from −{@link TARMAC_TONE_SHARE} to +it.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link TARMAC_TONE_GLSL} to it; the product runs the GLSL.
  */
 export function tarmacTone(macro: number, near: number): number {
   return TARMAC_TONE_SHARE * (macro * 2 - 1) * near;
@@ -387,7 +393,11 @@ export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
 /** Where the grass's tone fades to the plain colour, metres from the camera. */
 export const GRASS_TONE_FADE_METRES: readonly [number, number] = [90, 300];
 
-/** The grass's tone at a noise value `macro` in [0, 1]. @see GRASS_TONE_LUSH */
+/**
+ * The grass's tone at a noise value `macro` in [0, 1]. @see GRASS_TONE_LUSH
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link GRASS_TONE_GLSL} to it; the product runs the GLSL.
+ */
 export function grassTone(macro: number): LinearColour {
   return [0, 1, 2].map(
     (channel) =>
@@ -420,6 +430,8 @@ export const WORN_VERGE_EARTH: LinearColour = [0.03, 0.022, 0.012];
  * How much of the grass is worn to earth `fromEdge` metres from the road's
  * edge, where a noise in [0, 1] reads `breakup` and the winter's slush is
  * `slush` (`world.ts` §`vergeSlushIn`): none under slush, which covers it.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link WORN_VERGE_GLSL} to it; the product runs the GLSL.
  */
 export function wornVerge(fromEdge: number, breakup: number, slush: number): number {
   const [from, to] = WORN_VERGE_METRES;
@@ -428,7 +440,11 @@ export function wornVerge(fromEdge: number, breakup: number, slush: number): num
   return WORN_VERGE_SHARE * band * (0.55 + 0.45 * breakup) * (1 - slush);
 }
 
-/** `grass` worn by `worn` of itself. @see wornVerge */
+/**
+ * `grass` worn by `worn` of itself. @see wornVerge
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link WORN_VERGE_GLSL} to it; the product runs the GLSL.
+ */
 export function wornGround(grass: LinearColour, worn: number): LinearColour {
   return [0, 1, 2].map((channel) => {
     const own = grass[channel] as number;

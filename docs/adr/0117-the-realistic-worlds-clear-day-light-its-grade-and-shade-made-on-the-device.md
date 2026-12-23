@@ -230,6 +230,11 @@ Each has the pictures named in #4639's pull request beside it.
    (`road-wear.ts`), and that arithmetic was set from a measurement.
 7. **Is D-5 the basis for #4682?** *Recommendation: yes.* It is the only design measured so far
    that gives shade to an imported route.
+8. **Is the surfaces' variation (D-4) worth 32 MHz of the clock and 0.6 to 0.9 frames a second
+   on the tablet?** *Recommendation: yes for now, inside #4639's limit, with a follow-up to make
+   it cheaper* (the grass's tone could be worked out at the ground's vertices, not at every
+   pixel). If the answer is no, one default (`REALISTIC_SURFACES_DRAWN.variation`) turns it off on
+   every rung and D-1 to D-3 keep 1.4 %.
 
 ## Consequences
 
@@ -254,9 +259,12 @@ Each has the pictures named in #4639's pull request beside it.
   that rewrites AgX stops the renderer's module from loading until the grade is placed again. That
   is the intended failure, and `realistic-look.test.ts` reads every number of the CPU copy of AgX
   back out of three's chunk for the same reason.
-- **GPU and script time on the tablet**: the rows are in validation 0002 Part AH, "#4639's rows",
-  and summarised in #4639's pull request. The issue's limit is 10 % on the graphics chip's clock
-  over `main` on the same stretch.
+- **On the tablet it costs 5.8 to 5.9 % of the graphics chip's clock and 0.6 to 0.9 frames a
+  second**, the ladder held, on a town street and on the valley road (validation 0002 Part AH,
+  "#4639's rows"). #4639's limit is 10 %. **Most of that is D-4**: with the variation alone taken
+  out the clock is 1.4 % over the frame before and the frame rate is the frame's before. The
+  page's script time by the clock does not move; per frame it reads 0.08 to 0.12 ms more, the
+  same time divided by fewer frames. D-7 question 8 asks whether D-4 is worth that.
 - Dusk, rain and overcast frames change a little: more contrast and saturation at the same middle
   grey (D-7 question 3).
 
