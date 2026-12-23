@@ -3286,7 +3286,9 @@ async function workoutDetail(page: Page) {
       ...(detail?.querySelectorAll<HTMLElement>('.oyl-workout-actions button') ?? []),
     ].map((button) => {
       const box = button.getBoundingClientRect();
-      return { text: button.textContent ?? '', top: box.top, width: box.width, height: box.height };
+      // The word drawn on it; its hidden name repeats that word (#4663).
+      const text = button.querySelector('[aria-hidden="true"]')?.textContent ?? '';
+      return { text, top: box.top, width: box.width, height: box.height };
     });
     const boxes = (selector: string) =>
       [...(detail?.querySelectorAll<HTMLElement>(selector) ?? [])].map((label) => {
@@ -3332,7 +3334,7 @@ test.describe('#3666 — a saved workout’s detail', () => {
     );
     expect(read.plotHeight).toBeGreaterThanOrEqual(160);
     expect(read.plotTop).toBeLessThan(400);
-    expect(read.buttons.map(({ text }) => text.split(':')[0])).toEqual(['Export', 'Delete']);
+    expect(read.buttons.map(({ text }) => text)).toEqual(['Export', 'Delete']);
     expect(
       Math.abs((read.buttons[0]?.top ?? 0) - (read.buttons[1]?.top ?? Number.NaN)),
     ).toBeLessThanOrEqual(1);

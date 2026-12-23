@@ -255,7 +255,7 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
     // Each address's read of the list, answered by hand. The chooser's own read
     // is the same call, so each address is told apart by its count.
     const waiting: {
-      readonly answer: (list: readonly WorkoutRecord[]) => void;
+      readonly answer: (list: WorkoutRecord[]) => void;
       readonly fail: () => void;
     }[] = [];
     const port: WorkoutStub = {
