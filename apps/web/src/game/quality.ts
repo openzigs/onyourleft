@@ -901,7 +901,35 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
   },
 ];
 
-/** The frame time above which a sample is hot — the ladder's only input since #2289. */
+/**
+ * The frame time above which a sample is hot — the ladder's only input since #2289.
+ *
+ * ## ⚠️ A ride at 25 frames a second does not step down — #4709
+ *
+ * Measured on the test tablet on 2026-12-23: a minute at about 25 a second in
+ * a dense town, 33 to 43 % of its frames late, and the realistic ladder stayed
+ * on its top rung throughout. That is this number and
+ * {@link SUSTAINED_SAMPLES} working as written, not a fault in the loop that
+ * feeds them. On a 60 Hz display a frame is shown after 16.7, 33.3 or 50 ms,
+ * so 25 a second is a mix of 33.3 ms and 50 ms frames, and only the 50 ms
+ * ones are hot. A hot frame adds one to the pressure; a 33.3 ms frame argues
+ * for nothing and takes one off ({@link step}); a frame under
+ * {@link FRAME_MS_RESTORE_BELOW} starts it again from nought. So the pressure
+ * reaches thirty only where more of the frames are late than not for long
+ * enough, with none shown on time in between: two late in three does it, a
+ * steady 20 a second does it, and the tablet's two in five never does.
+ *
+ * ⚠️ **Not changed by #4709, and a decision for the owner.** #4637's floor is
+ * 99 frames of 100 on time at 30 a second, which this ladder cannot hold a
+ * ride to: it steps down when late frames outnumber the rest, and the floor
+ * allows one in a hundred. Lowering this number is not the change. It must
+ * stay above 33.4, or every rung that is capped at 30 would read its own cap
+ * as hot, and a threshold between 33.4 and 50 is the same test as this one on
+ * a 60 Hz display. A ladder that holds the floor counts the share of late
+ * frames in a window, and what share and what window are measured on the
+ * tablet before they are chosen.
+ * `quality.test.ts` §"a ride at 25 frames a second" holds what is said here.
+ */
 export const FRAME_MS_REDUCE_ABOVE = 45;
 
 /** The frame time below which quality is allowed back up. */
