@@ -63,7 +63,19 @@
  * | macOS, Darwin 25.6.0, arm64 (where the committed files were made) | 26.13.0 | the committed digests, all forty-two |
  * | the same | 24.24.0 | the same forty-two |
  * | the same | 22.22.3 | the same forty-two |
+ * | Linux, arm64, in a container | 26.15.0 | the same forty-two |
+ * | Linux, x64, in a container under emulation | 26.15.0 | the same forty-two, and every array byte for byte |
  * | CI, `ubuntu-latest`, x64 | the workflow's | this file, wherever the test shard runs: a different digest is a red build |
+ *
+ * ⚠️ **The x64 rows were not so at first, and CI said it**: five of the
+ * forty-two differed there (run 51229125995, Node 26.15.0), in fifteen bark
+ * normals that were the rounding of a zero — 4.2e-17 on arm64 where x64 has
+ * 0. Linux on arm64 agreed with the machine the files were made on, so it is
+ * the processor and not the system or the Node release. Such a number is now
+ * stored as zero (`generated-trees.ts` §`ROUNDING_RESIDUE`), and the table
+ * above is of the numbers after that. The container under emulation gave
+ * CI's five digests exactly before the change, which is why its row is
+ * believed.
  *
  * As float32, as before. The pine is the evergreen branch with two branch
  * levels where the fir has one, and the birch is the first species with a
@@ -109,6 +121,7 @@ import {
   geometryDigest,
   levelGltf,
   levelPlan,
+  ROUNDING_RESIDUE,
   runNumbers,
   runNumbersDigest,
   runPlan,
@@ -397,6 +410,30 @@ describe('every tree is reproducible from its committed numbers — ADR 0049 D-1
           tree.geometry[which],
         );
         expect(tree.geometry[which]).toMatch(/^[0-9a-f]{64}$/);
+      }
+    }
+  });
+
+  it('stores a zero where the generator left only the rounding of one, in every position and normal — #4640', () => {
+    // What made five digests differ between arm64 and x64: a bark normal of
+    // 4.2e-17 on one and 0 on the other. `ROUNDING_RESIDUE` says why it is
+    // 1e-12; this holds that nothing under it is handed to Blender, and that
+    // a zero is the one zero, since -0 is another four bytes.
+    for (const tree of GENERATED_TREES) {
+      for (const which of ['full', 'middle'] as const) {
+        const made = level(tree, which);
+        let smallest = Infinity;
+        let minusZeros = 0;
+        for (const part of [made.bark, made.leaves]) {
+          for (const array of [part.positions, part.normals]) {
+            for (const value of array) {
+              if (value === 0) minusZeros += Object.is(value, -0) ? 1 : 0;
+              else smallest = Math.min(smallest, Math.abs(value));
+            }
+          }
+        }
+        expect(smallest, `${tree.name} ${which}`).toBeGreaterThanOrEqual(ROUNDING_RESIDUE);
+        expect(minusZeros, `${tree.name} ${which}`).toBe(0);
       }
     }
   });

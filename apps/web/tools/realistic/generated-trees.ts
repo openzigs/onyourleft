@@ -849,7 +849,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'oak',
     seed: 1283,
     geometry: {
-      full: 'cedcf8af7344ce066c02606643fffb1a49479393c0c5d8b2db1748bc6ff1965d',
+      full: '2713e7040d3511052c035b0d88575c8939d7bcf8c52de6f49549e02dbcf0d90f',
       middle: '04cea33e55991f2b1f49ecfb258ce5d2fc9dfac08781f0242e0a9db318652b61',
     },
   },
@@ -859,7 +859,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 3849,
     distantAs: 'generated_oak_a',
     geometry: {
-      full: 'c40f1f6c7f37e8cdcf7240e70441707a4a0262cb3a9d847a8bd4b67255b0b986',
+      full: '90e790fc4dd2002d839bbbc0d8cdbdbcb0447e202a35e6cd1cdadbec9c33fd4d',
       middle: '201ba57e619078337ec620fee7e7e8c4002904a614225e428d61810a6966151b',
     },
   },
@@ -868,8 +868,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'hornbeam',
     seed: 617,
     geometry: {
-      full: '34622eea29ef58e14515a6da9459a19ea066666923d5e678186a917aa97aee96',
-      middle: 'db2daa9186fee947ecb68e887ac6e674426e5214447f769355936465e02d8392',
+      full: 'f23c946b46a54a3360c4e1fabc8576e6d01bef18caa6d87681a89ce1de9c94fa',
+      middle: '25bbe2524da86ae9f553bf494fe981f2309caeb54e1d03d6f29bd9712720d770',
     },
   },
   {
@@ -878,7 +878,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 639,
     distantAs: 'generated_hornbeam_a',
     geometry: {
-      full: 'cf44f1b8fd50c5b656c9efa146365fdc89b31707cc050d60bfa5c6ad4f07fe60',
+      full: 'e5dc0125c6ea3057ac510091d2ef22d61fc9600638c229d0ac0fd42c076ce460',
       middle: 'a81c445a1488290e110560a86778d51f72d58e49aa9fcbc688a7bf8b964e3032',
     },
   },
@@ -887,8 +887,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'fir',
     seed: 1313,
     geometry: {
-      full: '5d6e511069c4c40ecc1fefac756ee9929d2ee1b381352af130faf943c16ce3a6',
-      middle: 'f956f6bfcdeaa7368602fac853099c4b8312f01ff3240668173c5b2a2b32e347',
+      full: 'cae5c165c44def3ec5217302426a2cced0efa6e9ccd54b044cd34d9425b77811',
+      middle: 'cbd5038990c5b7c301bf3cfcb8fe23d25e833a6fb076397d8f006aa00ecd115b',
     },
   },
   {
@@ -897,8 +897,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 1324,
     distantAs: 'generated_fir_a',
     geometry: {
-      full: 'fc9bd37b802addf9e9d9aaff007449706e3c52f5fd2acc5e8bd99f30ecf8de23',
-      middle: 'fa7ecfba0fa488f59c1116445e8f1628de9586001441b03bed2e4eddd1177f19',
+      full: '5f617d9a7eba5edf88269eafd249e679add6a0b0ba0f1c03c43fc94614c0767c',
+      middle: 'd9b006573d4ec7c8d3ae5dc665dd9762c76d7a2af22d99c98fd44d42fe68491b',
     },
   },
   {
@@ -907,7 +907,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 2566,
     distantAs: 'generated_oak_a',
     geometry: {
-      full: '94ebb8921681bc5ba22eed28cba42f0cc16548920fd4ecf726f15f53a3ccbfa8',
+      full: 'b935881465ba4e2490b75d7b9d28fe9e3d8f1da7b119ab3a65a407e35ccbff08',
       middle: '8cc6c098abdf33bc4d73528bd45c43d729a93575380f7ad2a9ccb8afb33e5f26',
     },
   },
@@ -917,7 +917,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 621,
     distantAs: 'generated_hornbeam_a',
     geometry: {
-      full: 'f04c5f479c8c0a87b7ac7410509c8ca299ed275644f53ba6a27adce767e7e3f2',
+      full: 'baf7906f122bf3d8563b34003cd93dc3c4829990f0dfd5fc4156ccad5402fc9c',
       middle: '03b1768c9c882635b61f080bd45e6da2677cdf911bdab77b5acdb327b6793e4c',
     },
   },
@@ -927,8 +927,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 1330,
     distantAs: 'generated_fir_a',
     geometry: {
-      full: '7fb168fc96913b6abc715f2a372bbde62fddb1227d30971c6a972ec7c1e7b45f',
-      middle: '895d41e4f2988efe5f74e93107328afd2b9be2aed1039091f1ddabd3a424c6a1',
+      full: 'ebadb45e182cbf974ff861b71bdfd3578a64760d6d7befac8311c352f78ab8b5',
+      middle: 'd5bf75339da91ee37d5a2674fa8944e78502b572c4277c73f5fa6cb7a57957db',
     },
   },
   {
@@ -936,7 +936,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'maple',
     seed: 4640,
     geometry: {
-      full: 'd4adc5c2eed9610420f6a3c27e2d39686b07bdd99968f5fc87340d84afaa4e5b',
+      full: '1b66b2a2cea438cc38b81c6d7882b0fddd764debae5bc0a5cd8eb79b155b2290',
       middle: '18ae44b1f119c83af34fe11b937d144bdccb806482bcd027760c491fbd87468a',
     },
   },
@@ -946,7 +946,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4641,
     distantAs: 'generated_maple_a',
     geometry: {
-      full: '20d0c2f10b4393d58cf35fadc6279e50b80148da6e4f6c6205df0dde80ecac4c',
+      full: '47d6ca805045f5c0979cea8606750fe4753a7005fa461dd69aec15d74b82fb83',
       middle: '2a04365ee017b269b57d3b3b23055d4c1defcd9d3ba3f17ce4f73f91a4cb6dab',
     },
   },
@@ -956,7 +956,7 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4642,
     distantAs: 'generated_maple_a',
     geometry: {
-      full: 'f8d3eb8a7ea19a49d11b5aea6216e482ba1a94c7f43c81807200eba26e2dfc94',
+      full: 'b1e64794bc400f20693d156b00b7d5e27f70eae541f2dea833cbbdcfc0c001a0',
       middle: 'b431c9631251b479e40a09ce4b8701776659360a62dab25428a0ced47da2a01e',
     },
   },
@@ -965,8 +965,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'birch',
     seed: 4643,
     geometry: {
-      full: '159adb0dddd1de3a89aad50714ce29588e4c086a615e009830047eca8365f065',
-      middle: 'ea17b7b4af9a969b6e465a3730ba20416c22d555260b181a4ec91d111f5b7363',
+      full: '8d77bd84adde98b5694986b31c28b073a888642d7d031feaef9e31d816faf1c4',
+      middle: '40fffe52ef2e74dbc09aee1eb2201d18060cf01821183424e159267f0db40e2f',
     },
   },
   {
@@ -975,8 +975,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4644,
     distantAs: 'generated_birch_a',
     geometry: {
-      full: '588b32f9366393fcff19579cf71c4fb31c695e4b334e8a97c6b7cf91d5224b85',
-      middle: 'edd32dc6efe08c21bdb52649acb9d1c6e370631d4283e31ae31fb63c0dc2343d',
+      full: 'bb0494a06027ca9a999476fc12e099bb545245ae198c53ab228584498a7eaf4a',
+      middle: '7a3f4b22a3544307ef8c134d11920d3a9188160dcc182706b67c299aca431279',
     },
   },
   {
@@ -985,8 +985,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4645,
     distantAs: 'generated_birch_a',
     geometry: {
-      full: '14fec2343d6de8fc20282a9680f98bd99bd1b1fd089388d2b8e374b096dfbad4',
-      middle: '697dd86a1037e92f0a58786e33a17aa247b7dbbf2407d37e1875455b8d9c4b54',
+      full: '0ba8c94c306c00e694a2369a59c08d829d77032a78ecff852af06b5c8ff15616',
+      middle: '7e816e0038dc46764d5cebf6122fd4938cc8a033b19842c5dae1ec1c7467319f',
     },
   },
   {
@@ -994,8 +994,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'plane',
     seed: 4646,
     geometry: {
-      full: 'fcd846491b22e595f20cd7a3d22fc6e96a56ef4a1a6dc2c66d3ba2fa3995b102',
-      middle: '23d2a2ddc719c87c9e3b10d664322d5d7910f81bff90a046da3a3ba42207c6f4',
+      full: 'd18e68621f453263e2d928edc4720e5757221e00ffc7b56fc1efc94714c4ffa7',
+      middle: '7f41577770d6ac570b8b4ce45f65360c0c6a64cc11bee7317199051d26206d69',
     },
   },
   {
@@ -1004,8 +1004,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4647,
     distantAs: 'generated_plane_a',
     geometry: {
-      full: 'cc1d1136597282318b92ca1f1ddc71f1d81302a3421ba731b68b0787bf688fa9',
-      middle: 'b341880e8a1da7eeac07f3fb22723e6dfd991bea5a5d89c30433de0343b56dff',
+      full: '5e967d83dff332ce5975c987e750d89922c6a7dff0712706bc9df15b24b3ea7b',
+      middle: '1a53a55b52ae9529eb67eda900f2b69a51eb344b16575fbe5d8d17deff3dc855',
     },
   },
   {
@@ -1014,8 +1014,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4648,
     distantAs: 'generated_plane_a',
     geometry: {
-      full: '86480bcd8dfe85e4e35274e5952d399239d8795f3ae10b9c15d4e9dda07963b1',
-      middle: '1bc57b9f719ca10c7e0d36c0db39d41d820f0a368a48845c8e62415c9ade9b36',
+      full: 'd5e12bb957fb24853b5646bb727adf93dbbf818459f4b8b8baf06c6595a5d253',
+      middle: '5f3d540621de5fd785d6469abfbb65b4f4e69e41e19a23233830912294fe8014',
     },
   },
   {
@@ -1023,8 +1023,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'pine',
     seed: 4656,
     geometry: {
-      full: '3842b30a8eb09766dc28e7f79d4abc62a5491fd46457b46a33e9006b2a0f56d5',
-      middle: 'b66e1b948744526719702bc4e70144d5a61342ec225477b27ec304f1a0fb705e',
+      full: 'bd6b51ae4931a05e71ad647134d260f674b9837f96c958b3ac522aeb032701b4',
+      middle: 'e660f5f3f99a841e4040bffd75a2d0f280efb98d77384d8eae5f4446ea9acf5d',
     },
   },
   {
@@ -1033,8 +1033,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4659,
     distantAs: 'generated_pine_a',
     geometry: {
-      full: '70302cda81b1521104cd39e8243a5a1648b739bb1cd0eb2a8c0e762af61838f2',
-      middle: 'b03f5371b412a23c4f7767979dce20d6390c1b4ff4e3f9dbf03f49495c096a2a',
+      full: 'f8d720704167ff841a3afc28a710191a36195cbfb09d1f727452a8b6d2156557',
+      middle: 'fee5fda79b15e74835a8ea5efbb35eb7694d651e885dde0ea791be0ea2379189',
     },
   },
   {
@@ -1043,8 +1043,8 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4663,
     distantAs: 'generated_pine_a',
     geometry: {
-      full: 'fd3cc3b3354a37b8bdf528aed44a9bd18e9d0ef257041f6a9825efbd1dd5ab96',
-      middle: 'fb23eb3554f4694c4193e7b59647a660edf100ebc6d7683f5ab7745a1e13a217',
+      full: 'eb88b4a3de26ef794f13075f43a5971b382d647403720ce9b8241fe9dd5c23bc',
+      middle: '5bfaf484501d4f06a2289f638e10f266fa80a763e8d1420182a8f3fe3986aa1c',
     },
   },
 ];
@@ -1097,6 +1097,30 @@ function configure(tree: EzTree, parameters: TreeParameters, seed: number, plan:
   options.leaves.size = parameters.leaves.size;
   options.leaves.sizeVariance = parameters.leaves.sizeVariance;
 }
+
+/**
+ * Below this, a position (in metres) or a normal's component is the rounding
+ * left over from a sine or cosine that should have come to zero, and it is
+ * stored as zero — #4640.
+ *
+ * ⚠️ **Which side of zero that rounding lands on is the processor's.** The
+ * generator turns a ring of bark about its branch with `Math.sin` and
+ * `Math.cos`, and where the answer should be 0 an arm64 build of Node gives
+ * 4.2e-17 where an x64 build gives 0, or 9.7e-17 against 5.6e-17. Everywhere
+ * else two such answers differ in a double's last place and round to one
+ * float32; next to zero a float32 holds both exactly, so the level's digest
+ * moved between the machine the trees are made on and CI's: five of
+ * #4640's forty-two, in fifteen numbers, every one a bark normal. The twelve
+ * digests before #4640 held such numbers too and happened to agree.
+ *
+ * Measured over the forty-two levels: no such number is over 5.6e-16, and the
+ * smallest number that is a real coordinate is 6.8e-9, so this sits where
+ * there is nothing on either side of it for a rounding to move across.
+ */
+export const ROUNDING_RESIDUE = 1e-12;
+
+/** A coordinate as it is stored: {@link ROUNDING_RESIDUE}. */
+const settled = (value: number): number => (Math.abs(value) < ROUNDING_RESIDUE ? 0 : value);
 
 /** The vertices one leaf card holds: a quad, or two crossed. */
 function cardVertices(parameters: TreeParameters): number {
@@ -1151,8 +1175,8 @@ export function treeLevel(
   const barkUvs = new Float32Array(remap.size * 2);
   for (const [from, to] of remap) {
     for (let axis = 0; axis < 3; axis += 1) {
-      barkPositions[to * 3 + axis] = (wood.verts[from * 3 + axis] as number) * scale;
-      barkNormals[to * 3 + axis] = wood.normals[from * 3 + axis] as number;
+      barkPositions[to * 3 + axis] = settled((wood.verts[from * 3 + axis] as number) * scale);
+      barkNormals[to * 3 + axis] = settled(wood.normals[from * 3 + axis] as number);
     }
     barkUvs[to * 2] = (wood.uvs[from * 2] as number) * species.bark.repeat[0];
     barkUvs[to * 2 + 1] = (wood.uvs[from * 2 + 1] as number) * species.bark.repeat[1];
@@ -1192,7 +1216,7 @@ export function treeLevel(
           (root[axis] as number) +
           ((tree.leaves.verts[from * 3 + axis] as number) - (root[axis] as number)) *
             plan.leafGrowth;
-        leafPositions[to * 3 + axis] = grown * scale;
+        leafPositions[to * 3 + axis] = settled(grown * scale);
       }
       leafUvs[to * 2] = tree.leaves.uvs[from * 2] as number;
       // glTF's v runs DOWN a picture and the generator's runs up it: turned
@@ -1216,7 +1240,7 @@ export function treeLevel(
       const normal = crownNormal(face, middle, crown);
       for (let which = 0; which < 4; which += 1) {
         for (let axis = 0; axis < 3; axis += 1) {
-          leafNormals[(base + which) * 3 + axis] = normal[axis] as number;
+          leafNormals[(base + which) * 3 + axis] = settled(normal[axis] as number);
         }
       }
       // ⚠️ The side the normal is on is the card's FRONT. The runtime draws a
