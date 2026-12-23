@@ -960,7 +960,7 @@ hairpin walks (their own 30 s). What would move them is a cheaper `sceneFrame` a
 change to this job's shape — the two coverage jobs this section's table already calls for, or
 fewer Vitest workers on the two-core runner — and those are the owner's to choose.
 
-##### Eleven files and two graph walks — #4701
+##### The slow game files and two graph walks — #4701
 
 The nightly runs of 2026-12-22 and 2026-12-23 were red on cases past their limit under coverage,
 in eleven game files and the two walks of the module graph. Each now does less work, and **no
@@ -990,7 +990,12 @@ against it:
 On a development Mac under coverage, with two workers, the slowest case of those files is 1.6 s and
 the slowest hook 3.0 s, where they were 3.8 s and 8.2 s. On the nightly's slowest runner, the EPYC
 7763, `u-turn-press` was still at 4.9 s and `junction-corner` at 4.3 s on this change's first run,
-which is why the two ride there in a hook since.
+which is why the two ride there in a hook since. Its second run put the third coverage job on a
+slower 7763 still, and three files #4701 does not name went past 5 s there (`ride-group`,
+`turnaround-coast`, `moving-cars-scene`), with `solo-draft-wiring`, `turnaround-grade`,
+`realistic-choice` and `stage-chooser-imports` at 4.6 s to 5.0 s: those seven were cut too, by the
+same means. ⚠️ **A synchronous hook is timed as well**: its 10 s is for all of it, so two long
+set-ups take a `beforeAll` each.
 
 #### Two coverage jobs — #2285
 
