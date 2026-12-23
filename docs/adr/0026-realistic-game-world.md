@@ -680,6 +680,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and its world is kept for the next ride of the visit. The download of the renderer itself (the
   `three` chunk) still cannot be aborted. No sentence the rider sees changes, and nothing else in
   this ADR's decisions changes.
+- **2026-12-22** — **The 2026-12-14 entry on
+  [#4367](https://github.com/openzigs/onyourleft/issues/4367) says ADR 0054 D-2.4 is unchanged and the
+  ride's corridor is fixed at the start. From this date that is no longer so for a ride started before
+  its read answered**: [ADR 0116](0116-a-late-corridor-is-taken-up-while-the-ride-runs.md) (#4408, on
+  the owner's ruling of 2026-12-22) has that ride take the corridor up when it arrives. The loading
+  screen, its waits and its two buttons are as that entry has them.
 - **2026-12-22** — **D-9's light on a clear day, the road's colour and where baked light comes
   from are changed in part by
   [ADR 0117](0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md),

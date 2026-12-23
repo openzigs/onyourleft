@@ -93,7 +93,11 @@ afterEach(() => {
   mounted = undefined;
 });
 
-function panel(workout: RideWorkoutSnapshot | undefined, failingLibrary = false) {
+function panel(
+  workout: RideWorkoutSnapshot | undefined,
+  failingLibrary = false,
+  clock?: () => number,
+) {
   const port = workoutStub(ATHLETE, [record]);
   if (failingLibrary) port.failNextList();
   return (
@@ -104,6 +108,7 @@ function panel(workout: RideWorkoutSnapshot | undefined, failingLibrary = false)
       thresholdPower={watts(250)}
       onStart={() => undefined}
       onEnd={() => undefined}
+      announcerClock={clock}
     />
   );
 }
@@ -172,6 +177,48 @@ describe('the block being ridden is announced when it CHANGES — not when it fi
     expect(region?.hasAttribute('hidden')).toBe(false);
     expect(region?.getAttribute('aria-hidden')).toBeNull();
     expect(region?.style.display).not.toBe('none');
+  });
+});
+
+describe('a workout ridden to its end is said once — #3669', () => {
+  it('"Workout complete.", once, however many snapshots say it is finished', async () => {
+    // Ten seconds between renders: the 3 s window is open for each of them,
+    // so a sentence offered again would be said again.
+    let now = 0;
+    const clock = (): number => now;
+    const finished = running({ status: 'finished', elapsedSeconds: 600, nowRiding: undefined });
+    mounted = await mount(panel(running({ elapsedSeconds: 599 }), false, clock));
+    await settle();
+    /** Every sentence said: the region draws each as a new node. */
+    const said = new Set<Node>();
+    for (let render = 0; render < 5; render += 1) {
+      now += 10;
+      // A moment later on the workout's clock, so each render is a change the
+      // announcer looks at.
+      await mounted.rerender(
+        panel({ ...finished, elapsedSeconds: 599.5 + render / 10 }, false, clock),
+      );
+      await settle();
+      expect(announcer()?.textContent).toBe('Workout complete.');
+      for (const node of announcer()?.childNodes ?? []) said.add(node);
+    }
+    expect(said.size).toBe(1);
+  });
+
+  it('is not said on a screen that opens on a workout already finished', async () => {
+    mounted = await mount(panel(running({ status: 'finished', elapsedSeconds: 600 })));
+    await settle();
+    expect(announcer()?.textContent).toBe('');
+  });
+
+  // The announcer's half only. That the controller goes straight from running to
+  // none, never by `finished`, is `threshold-end.store.test.tsx` §"#3669".
+  it('is not said when the rider ends the workout, which unloads it', async () => {
+    mounted = await mount(panel(running()));
+    await settle();
+    await mounted.rerender(panel(undefined));
+    await settle();
+    expect(announcer()?.textContent).toBe('');
   });
 });
 

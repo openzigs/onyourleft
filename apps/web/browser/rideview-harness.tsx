@@ -329,13 +329,14 @@ interface GraphFixture {
   readonly blocks: readonly WorkoutBlock[];
   readonly elapsedSeconds: number;
   readonly holdingWatts: number | undefined;
-  readonly nowRiding: string;
+  readonly nowRiding: string | undefined;
   readonly hold?: WorkoutHold;
   /** The confirmed target at a second of the workout; `undefined` where none is known. */
   readonly target: (at: number) => number | undefined;
   readonly heartRate?: (at: number) => number;
   /** As the real controller sets each — `ride/controller.ts` §`RideWorkoutSnapshot`. */
-  readonly status?: 'running' | 'paused';
+  readonly status?: 'running' | 'paused' | 'finished';
+  readonly done?: NonNullable<RideSnapshot['workout']>['done'];
   readonly hasControl?: boolean;
   readonly refused?: boolean;
   readonly fault?: string;
@@ -507,6 +508,33 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
   },
   /*
+   * #3669: `stepped` ridden to its end, after *Skip warm-up* and with the set
+   * eased once. The counts are the block log's, whose blocks are the plan's
+   * three and not its twelve steps (`ride/controller.test.ts` §"#3669").
+   */
+  finished: {
+    name: 'Two-minute efforts',
+    blocks: [
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.6) },
+      {
+        kind: 'intervals',
+        repeats: 5,
+        hardSeconds: seconds(120),
+        hardTarget: thresholdShare(1.05),
+        easySeconds: seconds(120),
+        easyTarget: thresholdShare(0.55),
+      },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 1800,
+    status: 'finished',
+    done: { ridden: 2, cutShort: 0, skipped: 1, eased: 1, of: 3 },
+    // What the release wrote: the floor, then the Stop.
+    holdingWatts: 0,
+    nowRiding: undefined,
+    target: () => 125,
+  },
+  /*
    * #3658: the widest the Now card's two readings can be — a four-digit
    * confirmed target and a block with more than an hour left (`1:39:59`) —
    * for the reflow cases, as `?readings=widest` is the live cards'.
@@ -579,6 +607,7 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
     hasControl: fixture.hasControl ?? true,
     live: fixture.live ?? { power: last?.power, heartRate: last?.heartRate },
     refused: fixture.refused ?? false,
+    done: fixture.done,
   };
 }
 
@@ -1018,7 +1047,14 @@ function snapshot(): RideSnapshot {
       trainer:
         workout.hasControl === false
           ? { ...riding.trainer, hasControl: false, target: { kind: 'none' } }
-          : riding.trainer,
+          : workout.status === 'finished'
+            ? // As the controller says it once the end of the workout let go.
+              {
+                ...riding.trainer,
+                target: { kind: 'unknown', attempted: watts(0) },
+                easedOffTo: watts(0),
+              }
+            : riding.trainer,
       metrics: riding.metrics.map((metric) => {
         const value =
           metric.id === 'power'

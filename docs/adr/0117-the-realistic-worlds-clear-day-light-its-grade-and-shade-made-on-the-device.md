@@ -12,10 +12,11 @@
   [#4637](https://github.com/openzigs/onyourleft/issues/4637). The measurements behind it are
   [spike 0051](../spikes/0051-one-built-in-route-as-far-as-three-js-goes.md) and the tablet rows in
   [validation 0002](../validation/0002-android-shell-and-game.md) Part AH, "#4639's rows"
-- **Number**: **0117**. On 2026-12-22 `main` holds ADRs up to 0115 and the three numbering records
-  give 0116 as the next free number, but **0116 is claimed** by the open pull request
-  [#4636](https://github.com/openzigs/onyourleft/pull/4636) (#4408's late corridor). No open pull
-  request names 0117
+- **Number**: **0117**. When this was written on 2026-12-22, `main` held ADRs up to 0115 and
+  0116 was claimed by the then-open pull request
+  [#4636](https://github.com/openzigs/onyourleft/pull/4636) (#4408's late corridor), which has
+  since merged as [ADR 0116](0116-a-late-corridor-is-taken-up-while-the-ride-runs.md). No open
+  pull request named 0117
 - **Supersedes, in part**, each for the clause named and nothing else:
   - [ADR 0026](0026-realistic-game-world.md) **D-9**, its second bullet: *"Baked lighting and
     ambient occlusion are texture or vertex data produced by D-5's pipeline"*. They may also be

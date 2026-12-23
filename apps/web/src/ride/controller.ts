@@ -170,10 +170,12 @@ import {
   type RideSaveStore,
 } from '../recording/finish';
 import {
+  blockCounts,
   blockLogFrom,
   logEnd,
   logTick,
   NO_BLOCKS,
+  type BlockCounts,
   type BlockLog,
 } from '../recording/workout-blocks';
 import {
@@ -693,6 +695,11 @@ export interface RideWorkoutSnapshot {
    * switched off. {@link holdingWatts} is `undefined` while it does.
    */
   readonly flatRoad?: boolean | undefined;
+  /**
+   * What became of the blocks, from the block log this ride saves (#1319) —
+   * #3669. Only once {@link status} is `finished` and the log has closed.
+   */
+  readonly done?: BlockCounts | undefined;
 }
 
 /**
@@ -4816,6 +4823,13 @@ export function createRideController(options: RideControllerOptions): RideContro
      * is back and the workout carries on (@see carryOnWorkout).
      */
     readonly trainer: { current: TrainerConnection | undefined };
+    /**
+     * Set as {@link endWorkoutSession} ends it, and never cleared: no snapshot
+     * shows the workout from then on. Ending its session makes the player
+     * `finished` and publishes, as riding to the last second does, so without
+     * this a workout the rider ended early was drawn and said as complete — #3669.
+     */
+    ending?: true;
     /** @see RideWorkoutSnapshot.carryOn. `at` is when it carried on. */
     carryOn:
       | { readonly stage: 'reconnecting' | 'pedal' | 'asking' | 'refused' }
@@ -4947,9 +4961,9 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const EMPTY_BLOCK: WorkoutBlock = { kind: 'free-ride', seconds: seconds(1) };
 
-  /** What the screen reads about the workout, or `undefined` when none is loaded. */
+  /** What the screen reads about the workout, or `undefined` when none is loaded or it is being ended. */
   const workoutSnapshot = (): RideWorkoutSnapshot | undefined => {
-    if (workout === undefined) {
+    if (workout === undefined || workout.ending) {
       return undefined;
     }
     const state = workout.session.state();
@@ -4996,6 +5010,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? undefined
           : blockText(shown.workout.blocks[segment.block] ?? EMPTY_BLOCK),
       cadence: segment?.cadence,
+      done: state.player.status === 'finished' ? blockCounts(workout.blocks) : undefined,
       fault: state.lastFault,
       // #1305's second pass: the session's, which words a relief that lowers
       // nothing as such.
@@ -5391,6 +5406,9 @@ export function createRideController(options: RideControllerOptions): RideContro
         logEnd(workout.blocks, plan.waiting ?? plan.riding, markOf(recorder)),
       );
     }
+    // Before the session ends, which publishes. `workout` itself stays until the
+    // release is on its way: the guards on other writers read it.
+    workout.ending = true;
     if (handover === 'replace') {
       workout.session.supersede();
     } else {

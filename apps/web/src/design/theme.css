@@ -4751,6 +4751,11 @@ a.oyl-button {
     grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
   }
 
+  /* #3669: a finished workout is its plan alone, across the frame. */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:not(:has([data-oyl-lane='trace'])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .oyl-ride__group--graph .oyl-workout-graph__svg--plan {
     height: 6rem;
   }
@@ -10260,6 +10265,44 @@ html:has(.oyl-open-world__go) {
 }
 
 .oyl-workout-now__status {
+  color: var(--oyl-color-ink-muted);
+}
+
+/*
+ * A WORKOUT RIDDEN TO ITS END (#3669) — `workout/WorkoutDone.tsx`: the Now
+ * card's own frame in its place, with two fact-size readings. No success
+ * green: "Workout complete" is a statement, and every body line is `ink`, the
+ * counts `inkMuted`, both declared pairs on `surface`. The readings wrap onto
+ * two rows where the card cannot hold them side by side, as on a phone at
+ * twice the text size.
+ */
+.oyl-workout-done {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  margin-top: var(--oyl-space-sm);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-workout-done > p {
+  margin: var(--oyl-space-xs) 0 0;
+}
+
+.oyl-workout-done > .oyl-workout-done__title {
+  font-size: var(--oyl-font-size-lg);
+  font-weight: 600;
+  margin: 0;
+}
+
+.oyl-workout-done__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-xs) var(--oyl-space-lg);
+  margin-top: var(--oyl-space-xs);
+}
+
+.oyl-workout-done__counts {
   color: var(--oyl-color-ink-muted);
 }
 

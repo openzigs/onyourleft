@@ -152,6 +152,7 @@ import {
   mappedGradeCrossings,
   type GradeCrossing,
 } from './overpasses';
+import { finished, type Steps } from './steps';
 import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
@@ -677,16 +678,24 @@ function knownPiece(
  * Every nearby street of a corridor, cut into pieces — #2973. Built once per
  * corridor and route, the same object after. @see the header
  */
-export function nearbyStreets(
+export function nearbyStreets(...asked: Parameters<typeof nearbyStreetsSteps>): NearbyStreets {
+  return finished(nearbyStreetsSteps(...asked));
+}
+
+/** {@link nearbyStreets}, put down between streets, and kept for it once found — #4408. */
+export function* nearbyStreetsSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
-): NearbyStreets {
+): Steps<NearbyStreets> {
   const cached = found.get(corridor);
   if (cached?.profile === profile) return cached.streets;
   const pieces: NearbyStreetPiece[] = [];
   const reading = readingOf(corridor, profile, origin, undefined);
-  for (const street of corridor.streets) readStreet(street, reading, pieces);
+  for (const street of corridor.streets) {
+    yield undefined;
+    readStreet(street, reading, pieces);
+  }
   const streets = new PiecesFound(pieces);
   found.set(corridor, { profile, streets });
   return streets;

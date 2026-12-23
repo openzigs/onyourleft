@@ -11,8 +11,11 @@
  * it) for the fixture's own route — `corridor-harness.ts`'s set-up, ridden.
  * `none`: the same port with no archive configured, which is a self-hoster's
  * build with none: the corridor is `off`, and the world is today's.
+ * `late` — #4408, ADR 0116: `archive`'s read over five kilometres of road,
+ * every tile of it held until the spec calls `window.__oylAnswerCorridor`, so
+ * the ride starts with the read still running and takes the map up as it rides.
  *
- * Both answer as if the realistic world were chosen (`realisticOn`), which is
+ * All three answer as if the realistic world were chosen (`realisticOn`), which is
  * the only world a corridor is read for. ⚠️ The page's renderer is NOT
  * switched to the realistic world — the credit is keyed on the corridor the
  * ride was given, not on which world draws, and the realistic assets are
@@ -28,20 +31,34 @@ import { ensureLocalAthlete, LOCAL_ATHLETE } from '../src/local-athlete';
 import { createWorldCorridorPort, type WorldCorridorPort } from '../src/world-data/corridor-port';
 import { corridorArchive } from '../src/world-data/corridor-source';
 
-import { CORRIDOR_ARCHIVE_FILE, corridorFixtureRoute } from './corridor-fixture';
+import {
+  CORRIDOR_ARCHIVE_FILE,
+  corridorFixtureRoute,
+  LATE_CORRIDOR_ROUTE_METRES,
+  LONG_CORRIDOR_ARCHIVE_FILE,
+} from './corridor-fixture';
 
-export type CorridorRideKind = 'archive' | 'none';
+declare global {
+  interface Window {
+    /** `?corridor=late`: lets the archive answer the tiles it was asked for. */
+    __oylAnswerCorridor?: () => void;
+  }
+}
+
+export type CorridorRideKind = 'archive' | 'none' | 'late';
 
 /** The query's kind, or `undefined` on every other ride harness page. */
 export function corridorRideKind(search: string): CorridorRideKind | undefined {
   const kind = new URLSearchParams(search).get('corridor');
-  return kind === 'archive' || kind === 'none' ? kind : undefined;
+  return kind === 'archive' || kind === 'none' || kind === 'late' ? kind : undefined;
 }
 
 /** What the harness's game port takes from this: the route, and the read. */
 export interface CorridorRide {
   readonly profile: RouteProfile;
   readonly loadWorldCorridor: NonNullable<GamePort['loadWorldCorridor']>;
+  /** Whether the archive has been asked for a tile: the read is running. */
+  readonly asked: () => boolean;
 }
 
 /**
@@ -56,11 +73,18 @@ export function corridorRide(
   climbFrom?: number,
 ): CorridorRide {
   const profile = corridorFixtureRoute(
-    false,
+    kind === 'late' ? LATE_CORRIDOR_ROUTE_METRES : false,
     climbFrom === undefined
       ? undefined
       : (along) => 10 + Math.min(Math.max(along - climbFrom, 0), 800) * 0.06,
   );
+  let asked = false;
+  const answered =
+    kind === 'late'
+      ? new Promise<void>((resolve) => {
+          window.__oylAnswerCorridor = resolve;
+        })
+      : Promise.resolve();
   let opened: Promise<WorldCorridorPort> | undefined;
   const port = (): Promise<WorldCorridorPort> => {
     opened ??= (async () => {
@@ -83,10 +107,26 @@ export function corridorRide(
           kind === 'none'
             ? undefined
             : {
-                archiveUrl: new URL(`/${CORRIDOR_ARCHIVE_FILE}`, location.href).href,
+                archiveUrl: new URL(
+                  `/${kind === 'late' ? LONG_CORRIDOR_ARCHIVE_FILE : CORRIDOR_ARCHIVE_FILE}`,
+                  location.href,
+                ).href,
                 attribution: '',
               },
-        archive: corridorArchive,
+        archive: (config) => {
+          const archive = corridorArchive(config);
+          return {
+            open: (signal) => archive.open(signal),
+            tile: async (tile, signal) => {
+              asked = true;
+              await answered;
+              // Abandoned while it was held: nothing is asked for, as nothing is
+              // by a read that has stopped.
+              signal.throwIfAborted();
+              return archive.tile(tile, signal);
+            },
+          };
+        },
         mapTilesOn: () => true,
         realisticOn: () => true,
         recording: () => false,
@@ -98,6 +138,7 @@ export function corridorRide(
   };
   return {
     profile,
+    asked: () => asked,
     loadWorldCorridor: async (route, signal, progress) =>
       (await port()).load(route, signal, progress),
   };

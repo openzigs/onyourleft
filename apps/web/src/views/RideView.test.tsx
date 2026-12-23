@@ -1863,13 +1863,26 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     ).toContain('Target the trainer last confirmed: 180 W, where the plan asks for 150 W.');
   });
 
-  it('draws no graph, and no empty group, with no workout or a finished one', async () => {
+  it('draws no graph, and no empty group, with no workout', async () => {
     await show(riding(undefined));
     expect(document.querySelector('.oyl-ride__group--graph')).toBeNull();
-    mounted?.unmount();
-    await show(riding(workout({ status: 'finished' })));
-    expect(document.querySelector('.oyl-ride__group--graph')).toBeNull();
     expect(document.querySelector('[data-oyl-workout-graph]')).toBeNull();
+  });
+
+  it('keeps the whole plan on the screen once it is ridden, and the live lanes go — #3669', async () => {
+    await show(riding(workout({ status: 'finished' })));
+    const group = document.querySelector('.oyl-ride__group--graph');
+    const lanes = queryAll(document, '[data-oyl-workout-graph] [data-oyl-lane]');
+    expect(lanes.map((lane) => lane.getAttribute('data-oyl-lane'))).toEqual(['plan']);
+    expect(group?.querySelector('.oyl-workout-graph__caption')?.textContent).toMatch(
+      /^Workout complete · /,
+    );
+    expect(
+      group?.querySelector('[class*="__now"], .oyl-workout-graph__elapsed'),
+      'a mark of now on a workout that is over',
+    ).toBeNull();
+    // Sensors come back with the end of the workout, after it (D4, #3837).
+    expect(document.querySelector('.oyl-ride__group--sensors')).not.toBeNull();
   });
 
   it('keeps drawing it while the workout is paused', async () => {

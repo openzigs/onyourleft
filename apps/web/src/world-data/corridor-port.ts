@@ -18,7 +18,10 @@
  *    identity is checked against the identity this device last saw the archive
  *    answer with; a device that has not opened the archive since it started
  *    trusts the record, which is what makes a stored corridor work offline.
- * 5. **A ride recording** — nothing (ADR 0054 D-2.4).
+ * 5. **A ride recording** — nothing is begun (ADR 0054 D-2.4). #4408, ADR
+ *    0116 D-3: a chosen route's read that is already running when its ride
+ *    starts to record runs on, for that ride, until it ends or the ride does;
+ *    a save's background read stops as it did.
  * 6. Otherwise the read (`game/world-data/corridor.ts`), less the athlete's
  *    privacy zones, and the result kept with `putWorldCorridor`.
  *
@@ -86,7 +89,10 @@ export interface WorldCorridorPortOptions {
   readonly archive: (config: BasemapConfig) => CorridorArchive;
   readonly mapTilesOn: () => boolean;
   readonly realisticOn: () => boolean;
-  /** Whether a ride is recording: no read starts, and a running one stops (ADR 0054 D-2.4). */
+  /**
+   * Whether a ride is recording: no read starts (ADR 0054 D-2.4), and a
+   * save's running one stops. A chosen route's runs on (ADR 0116 D-3).
+   */
   readonly recording: () => boolean;
   readonly now: () => Date;
   readonly log?: ((line: string) => void) | undefined;
@@ -94,7 +100,11 @@ export interface WorldCorridorPortOptions {
 }
 
 export interface WorldCorridorPort {
-  /** The corridor for a chosen route: from the store, or read. Never rejects. */
+  /**
+   * The corridor for a chosen route: from the store, or read. Never rejects.
+   * Once its requests have begun a ride that starts to record does not stop
+   * them: `signal` does, as another route is chosen or the ride ends.
+   */
   load(
     route: CorridorRoute,
     signal: AbortSignal,
@@ -176,6 +186,7 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     route: CorridorRoute,
     signal: AbortSignal,
     progress: (state: CorridorState) => void,
+    mustStop?: () => boolean,
   ): Promise<CorridorState> => {
     if (!options.realisticOn()) return { kind: 'off', why: 'stylised-world' };
     if (!options.mapTilesOn()) return { kind: 'off', why: 'map-tiles-off' };
@@ -213,9 +224,8 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
       const state = await fromKept(route, record);
       if (state !== undefined) return state;
     }
-    // A ride recording is checked by the read itself, before every request
-    // (`mustStop` below), so a read that starts while one records asks nothing.
-    if (signal.aborted) return { kind: 'unavailable', why: 'refused' };
+    // ADR 0054 D-2.4: no read begins while a ride records.
+    if (signal.aborted || options.recording()) return { kind: 'unavailable', why: 'refused' };
 
     const plan = planCorridor(positions, zones);
     if (plan === undefined || plan.requestable.length === 0) return NOTHING_FOR_THIS_ROUTE;
@@ -228,7 +238,7 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
         progress({ kind: 'reading', done, of });
       },
       log,
-      mustStop: options.recording,
+      mustStop,
       yieldToIdle: options.yieldToIdle,
       // #3245, ADR 0100: each street's name, kept with the corridor
       // on this device alone, for the name painted along the route's street.
@@ -286,7 +296,7 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     },
     afterSave: async (route) => {
       try {
-        return await load(route, new AbortController().signal, () => undefined);
+        return await load(route, new AbortController().signal, () => undefined, options.recording);
       } catch (error) {
         log(describeCorridorFailure({ kind: 'store', name: nameOf(error) }));
         return { kind: 'unavailable', why: 'refused' };
