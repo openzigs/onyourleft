@@ -7932,6 +7932,15 @@ export interface StreetArrivalMeasurement {
   readonly preparedLinks: number;
   /** And by a view drawn at once: the control, whose street's frame must build some. */
   readonly unpreparedLinks: number;
+  /** Programs linked while the prepared view was prepared: all of them, before the ride. */
+  readonly linksInPrepare: number;
+  /** Pixels of the street's frame, and how many the two views' pictures of it disagree about. */
+  readonly pixels: number;
+  readonly pixelsDiffering: number;
+  /** How many differ from the picture's first pixel: that it is a picture. */
+  readonly pixelsDrawn: number;
+  /** The comparison's control: how many the same view's frame before the street's differs by. */
+  readonly pixelsMovedOn: number;
 }
 
 const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
@@ -7941,6 +7950,11 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
   cars: 0,
   preparedLinks: 0,
   unpreparedLinks: 0,
+  linksInPrepare: 0,
+  pixels: 0,
+  pixelsDiffering: 0,
+  pixelsDrawn: 0,
+  pixelsMovedOn: 0,
 };
 
 /**
@@ -7965,6 +7979,21 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  *
  * Links are counted at WebGL's own `linkProgram`. Milliseconds are not
  * asserted: a software rasteriser's are not the tablet's.
+ *
+ * ## And the view built a part a task draws the control's picture — #4709
+ *
+ * Behind a realistic ride's loading screen `GameView` now asks for its view
+ * in parts (`threeGameRenderer.createInParts`: the realistic belts one a
+ * task) and `prepare` writes its programs a slice a task, where both were
+ * one task each and froze the screen. So the product's half here is built
+ * that way, and the control is built in one go and never prepared: the
+ * street's frame is read back from each, and the two pictures must agree
+ * pixel for pixel. A belt built in another order would draw in another
+ * order, because every belt's mesh stands at the origin and three breaks
+ * that tie by the order they were made in; and a program prepared against
+ * another set of lamps would be built again inside the street's frame, which
+ * the link count above already holds at none. No view is built for this that
+ * was not built before: the nightly's load pays nothing more for it.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;
@@ -8002,16 +8031,26 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       const canvas = document.createElement('canvas');
       canvas.width = WIDTH;
       canvas.height = HEIGHT;
-      const view = threeGameRenderer.create(canvas, REALISTIC_LADDER[0] as QualitySettings);
+      const rung = REALISTIC_LADDER[0] as QualitySettings;
+      // #4709: the product's half is built a part a task, as a ride behind its loading screen is.
+      const view = prepared
+        ? await threeGameRenderer.createInParts?.(canvas, rung, () => false)
+        : threeGameRenderer.create(canvas, rung);
+      if (view === undefined) return undefined;
       view.resize(WIDTH, HEIGHT);
       const gl = canvas.getContext('webgl2');
+      const read = (): Uint8Array =>
+        gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
+      const beforePrepare = links();
       if (prepared) {
         // As `GameView` does: the first frame it builds is the one it prepares with.
         await view.prepare(frameAt(open));
       }
+      const linksInPrepare = links() - beforePrepare;
       view.render(frameAt(open + 1));
       view.render(frameAt(open + 2));
-      awaitTheGpu(gl);
+      // Read back, which waits for the GPU as well.
+      const openCountry = read();
       const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
       // The street's frame: the village's furniture, and a car at its kerb.
       const kerb = onTheRoad(frameAt(beside), 20, KERB_LATERAL_METRES - 1.2);
@@ -8027,7 +8066,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       };
       const linked = links();
       view.render(frameAt(beside, [car]));
-      awaitTheGpu(gl);
+      const street = read();
       const streetLinks = links() - linked;
       const drawn = {
         world: drawnWorldOf(view),
@@ -8035,6 +8074,9 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
         pieces: { ...furnitureCountsOf(view) },
         cars: parkedCarStatsOf(view)?.cars ?? 0,
         streetLinks,
+        linksInPrepare,
+        openCountry,
+        street,
       };
       view.destroy();
       return drawn;
@@ -8042,14 +8084,35 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   // The control first, as in `rideStartProbe`.
   const unprepared = await arriving(false);
   const prepared = await arriving(true);
+  if (unprepared === undefined || prepared === undefined) return NO_STREET_ARRIVAL;
+  const first = prepared.street.slice(0, 4);
+  let pixelsDrawn = 0;
+  for (let at = 0; at < prepared.street.length; at += 4) {
+    if (
+      prepared.street[at] !== first[0] ||
+      prepared.street[at + 1] !== first[1] ||
+      prepared.street[at + 2] !== first[2]
+    ) {
+      pixelsDrawn += 1;
+    }
+  }
   return {
-    // Both halves drew the realistic world, or neither measured it.
-    measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
+    // Both halves drew the realistic world and were read back, or neither measured it.
+    measured:
+      unprepared.world === 'realistic' &&
+      prepared.world === 'realistic' &&
+      prepared.street.length === WIDTH * HEIGHT * 4 &&
+      unprepared.street.length === prepared.street.length,
     piecesBefore: prepared.before,
     pieces: prepared.pieces,
     cars: prepared.cars,
     preparedLinks: prepared.streetLinks,
     unpreparedLinks: unprepared.streetLinks,
+    linksInPrepare: prepared.linksInPrepare,
+    pixels: prepared.street.length / 4,
+    pixelsDiffering: pixelsChanged(unprepared.street, prepared.street),
+    pixelsDrawn,
+    pixelsMovedOn: pixelsChanged(prepared.openCountry, prepared.street),
   };
 }
 

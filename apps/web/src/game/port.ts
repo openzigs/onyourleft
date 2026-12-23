@@ -952,6 +952,33 @@ export interface GameView {
 export interface GameRenderer {
   create(canvas: HTMLCanvasElement, settings: QualitySettings): GameView;
   /**
+   * {@link create}, a part at a time and each part in a task of its own —
+   * #4709. For a ride held on its loading screen (`realistic-start.ts`),
+   * whose view took one task of 800 ms to build on a desktop slowed six
+   * times, most of it the realistic world's belts, with nothing painted and
+   * no press answered meanwhile. The view it settles with is the view
+   * `create` would have built, and is not handed over until it is whole.
+   *
+   * `stopped` is asked between parts: once it answers true nothing more is
+   * built, what was built is destroyed, and this settles with `undefined`.
+   *
+   * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
+   * is built by `create` in one task, which is slower and never wrong, and a
+   * hundred test renderers need no part-built view. So a `threeGameRenderer`
+   * that stopped offering it is GREEN in `check:wiring`;
+   * `realistic-textures.test.ts` §"#4709" is what goes red.
+   *
+   * ⚠️ **A renderer that wraps {@link create} wraps this too**, or a held
+   * ride's view passes the wrapper by: `browser/open-world-harness.tsx`
+   * spread the product's renderer over its own `create`, never saw the view,
+   * and waited a minute for a frame.
+   */
+  createInParts?(
+    canvas: HTMLCanvasElement,
+    settings: QualitySettings,
+    stopped: () => boolean,
+  ): Promise<GameView | undefined>;
+  /**
    * Loads the realistic world, all of it or none of it — #475, ADR 0026 D-7.
    *
    * Asked only for a ride whose rider chose the realistic world

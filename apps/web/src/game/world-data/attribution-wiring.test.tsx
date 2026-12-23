@@ -191,7 +191,10 @@ async function startRide(corridor: GamePort['loadWorldCorridor'], said: string):
     await Promise.resolve();
   });
   await settle();
-  await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+  // The stage itself, by the world's canvas: the loading screen wears the
+  // stage's class before the stage is built, and since #4709 the town is
+  // planned behind it a slice a task.
+  await until(() => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null);
 }
 
 describe('the OpenStreetMap credit on the ride screen — #1552', () => {

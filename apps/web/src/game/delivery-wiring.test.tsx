@@ -71,7 +71,7 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { createSteeringController, STEERING_CONTROLLER_BUTTONS } from '../ride/steering-controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 import type { GameEffectName } from './audio-port';
 import { recordingOutput, type RecordingOutput } from './audio-testing';
 import { writeMasterMuted } from './audio-mix';
@@ -3649,6 +3649,9 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
     );
     await settle();
     await clickThrough(buttonStarting('Ride '));
+    // #4709: its town is planned on the loading screen a slice a task, so
+    // the loop's first frame is asked for some tasks after the press.
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     // #4362: the realistic ride waits for its first frame to be prepared, at
     // the press's instant, so the scripted frames below are the ride's own.
     for (
@@ -4141,6 +4144,8 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
           await clickThrough(label?.querySelector('input') ?? undefined);
         }
         await clickThrough(buttonStarting('Ride '));
+        // #4709: as in `rideLevel`: the town's plan takes some tasks.
+        await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
         for (
           let held = 0;
           held < 10 && document.body.textContent?.includes(REALISTIC_LOADING_TEXT);

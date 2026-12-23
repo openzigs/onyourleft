@@ -186,26 +186,34 @@ let lastFrame: SceneFrame | undefined;
 let framesDrawn = 0;
 let road: OpenWorldRoad | undefined;
 
+/** Keeps the view the game is handed, and its frames as it draws them. */
+function kept(made: RenderedView): RenderedView {
+  view = made;
+  return new Proxy(made, {
+    get(target, property) {
+      if (property === 'render') {
+        return (frame: SceneFrame): void => {
+          lastFrame = frame;
+          framesDrawn += 1;
+          target.render(frame);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === 'function'
+        ? (value as (...inner: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+}
+
 const renderer: GameRenderer = {
   ...threeGameRenderer,
-  create: (...args) => {
-    const made = threeGameRenderer.create(...args);
-    view = made;
-    return new Proxy(made, {
-      get(target, property) {
-        if (property === 'render') {
-          return (frame: SceneFrame): void => {
-            lastFrame = frame;
-            framesDrawn += 1;
-            target.render(frame);
-          };
-        }
-        const value: unknown = Reflect.get(target, property, target);
-        return typeof value === 'function'
-          ? (value as (...inner: unknown[]) => unknown).bind(target)
-          : value;
-      },
-    });
+  create: (...args) => kept(threeGameRenderer.create(...args)),
+  // #4709: a ride held on its loading screen asks for its view a part a
+  // task, which is how the realistic ride here gets its view.
+  createInParts: async (...args) => {
+    const made = await threeGameRenderer.createInParts?.(...args);
+    return made === undefined ? undefined : kept(made);
   },
 };
 

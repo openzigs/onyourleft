@@ -234,7 +234,7 @@ import {
   Bone,
   type DepthModes,
   type Material,
-  type Object3D,
+  Object3D,
   SkinnedMesh,
   Skeleton,
   type Sphere,
@@ -1005,6 +1005,7 @@ import {
   type WorldStyle,
 } from './world';
 import { NO_SEASON, type Holiday, type Season } from './season';
+import { finished, inTasks, LOADING_SLICE_MS, nextTask, taskBreaks, type Steps } from './steps';
 import {
   decorationsFor,
   HOLIDAY_DECORATIONS,
@@ -9295,12 +9296,25 @@ async function loadEveryRealisticFile(
     for (const outcome of settled) {
       if (outcome.status === 'rejected') throw outcome.reason;
     }
+    // #4709: every file is here, and what is left is this thread's own work
+    // on them. Every `await` below is of a load that has settled, so until
+    // #4709 it all ran as one task, with whatever the caller did next: 630 ms
+    // of a 1.4 s task behind the loading screen, on a desktop slowed six
+    // times. It is put down wherever `rested` is awaited, once a slice is
+    // spent (`steps.ts` §`LOADING_SLICE_MS`) — and stops there, as a load
+    // aborted before the swap always did, if nobody waits on it any longer.
+    const rest = taskBreaks();
+    const rested = async (): Promise<void> => {
+      await rest();
+      if (signal?.aborted === true) throw new RealisticLoadAborted();
+    };
     const vegetation = new Map<RealisticVegetationKind, readonly RealisticShape[]>();
     // #3252: each committed tree before its materials are merged, by name.
     const hosts = new Map<string, RealisticShape>();
     for (const each of shapes) {
       const prepared: RealisticShape[] = [];
       for (const one of each.models) {
+        await rested();
         const near = prepareRealisticShape(
           await one.scene,
           one.name,
@@ -9343,6 +9357,7 @@ async function loadEveryRealisticFile(
             bark: grownBark,
           };
     for (const species of grownMaps === undefined ? [] : grownPlanted) {
+      await rested();
       const host = hosts.get(species.host);
       const grown =
         host === undefined || grownMaps === undefined
@@ -9419,6 +9434,7 @@ async function loadEveryRealisticFile(
       bicycle[each.map] = map;
     }
     skyTexture.mapping = EquirectangularReflectionMapping;
+    await rested();
     // #4710: the photograph's own trees cut out of it, before anything reads
     // it: every band below, the environment a view prefilters from it and each
     // weather graded from it are the cut sky's.
@@ -9447,6 +9463,7 @@ async function loadEveryRealisticFile(
     // threw, must leave the world a view draws intact — the first version of
     // this released first and lost both, which `realistic-renderer.test.ts`
     // §"never half a world" caught.
+    await rested();
     const wordmarkTexture = await wordmark;
     wordmarkTexture.colorSpace = SRGBColorSpace;
     wordmarkTexture.minFilter = LinearMipmapLinearFilter;
@@ -9461,6 +9478,7 @@ async function loadEveryRealisticFile(
     const glyphBytes = await glyphs;
     const banners = bannersOf(glyphBytes);
     if (banners !== undefined) loaded.textures.push(banners.texture);
+    await rested();
     // #1585: the models' triangles, copied once; the atlas, never repeated.
     const houseGeometries = await Promise.all(
       houseScenes.map(async (each) => houseGeometryOf(await each)),
@@ -9473,6 +9491,7 @@ async function loadEveryRealisticFile(
     atlasTexture.minFilter = LinearMipmapLinearFilter;
     atlasTexture.wrapS = ClampToEdgeWrapping;
     atlasTexture.wrapT = ClampToEdgeWrapping;
+    await rested();
     // #3334: the kit's pieces, copied once; its atlas, never repeated.
     const kitGeometries = kitGeometriesOf(await kitScene);
     const kitTexture = await kitAtlas;
@@ -9490,6 +9509,7 @@ async function loadEveryRealisticFile(
           ...(kitGeometries === undefined ? {} : { kit: { ...kitGeometries, atlas: kitTexture } }),
         }
       : undefined;
+    await rested();
     // #1274: the roadside models' triangles, copied once, or none of them.
     const roadsideGeometries = await Promise.all(
       roadsideScenes.map(async (each) => ({
@@ -9532,6 +9552,7 @@ async function loadEveryRealisticFile(
       chainLinkPiece === undefined || wireTexture === undefined
         ? undefined
         : { geometry: chainLinkPiece, wire: wireTexture };
+    await rested();
     // #2540: Delivery's car, its parts copied once, or none; #2847: three
     // bodies, and their atlas, in sRGB as every colour map is.
     const carAtlas = await deliveryCarAtlas;
@@ -9549,8 +9570,10 @@ async function loadEveryRealisticFile(
     const people: RealisticPeople | undefined = anybody
       ? { scene: peopleModel, atlas: peopleTexture }
       : undefined;
+    await rested();
     // #3286: the field life's shapes, copied once, or none.
     const fieldLife = fieldLifeShapesOf(await fieldLifeScene);
+    await rested();
     // #4375: aborted after every file had arrived, it is still nobody's
     // world. It swaps in nothing, and the release below lets all of it go —
     // a world swapped in now could replace one a fresh load is building.
@@ -9581,7 +9604,9 @@ async function loadEveryRealisticFile(
       ...(people === undefined ? {} : { people }),
     };
     // #545: the near-plane cull's shapes, built now rather than on a frame.
-    warmNearFieldShapes('realistic');
+    // #4709: a slice a task, as the rest of this is; and no further once
+    // nobody waits on the load, which leaves the world loaded all the same.
+    await warmNearFieldShapesInTasks('realistic', rest, () => signal?.aborted === true);
     if (previous !== undefined) {
       try {
         releaseRealisticWorld(previous);
@@ -32189,6 +32214,129 @@ export function setTreeLevels(levels: TreeLevels): void {
   treeLevels = levels;
 }
 
+/** The belts a {@link RealisticDrawing} is made of. @see realisticDrawingSteps */
+interface RealisticBelts {
+  readonly shade: ShadeWindow;
+  readonly footways: FootwayBelt;
+  readonly vegetation: RealisticVegetationBelt;
+  readonly structures: RealisticStructureBelts;
+  readonly primitives: ScatterBelt;
+  readonly riders: RealisticRiderBelt;
+  readonly silhouette: RiderSilhouette;
+  readonly shadows: RiderSilhouetteBelt;
+  readonly grounding: GroundBlobBelt;
+  readonly gantries: GantryBelt;
+  readonly logos: LogoBelt;
+  readonly signs: RoadSignBelt;
+  readonly pavements: PavementBelt;
+  readonly furniture: FurnitureBelt;
+  readonly people: PeopleBelt;
+  readonly decorations: DecorationBelt;
+  readonly villageHouses: VillageHouseBelt;
+}
+
+/**
+ * A {@link RealisticDrawing}, built a belt at a time — #4709.
+ *
+ * Until #4709 its constructor built every belt in one go, inside the task
+ * that made the view: 530 ms of an 800 ms task behind the loading screen, on
+ * a desktop slowed six times, with the people's bake (230 ms) and the
+ * structures' pieces (135 ms) the most of it. A ride's view is now built with
+ * a task break at each `yield` (`viewInParts`); everything else runs these
+ * steps to their end in one go ({@link finished}), so both build the same
+ * drawing.
+ *
+ * ⚠️ **The order is the constructor's, and is not to be changed for a better
+ * break.** Three numbers every mesh and material as it is made, and draws in
+ * that order where nothing else decides between two: these belts' meshes all
+ * stand at the origin, so two see-through ones are told apart by nothing
+ * else. `shade` and `footways` come first because they were the class's own
+ * field initialisers, which run before a constructor's body.
+ */
+function* realisticDrawingSteps(
+  world: RealisticWorld,
+  /** The renderer's `capabilities.getMaxAnisotropy()`. */
+  maxAnisotropy: number,
+  /**
+   * The sky prefiltered with the view's own renderer, which the drawing
+   * owns and disposes. @see prefilteredSky
+   */
+  environment: Texture,
+  fields: {
+    readonly span: { value: number };
+    readonly count: { value: number };
+    readonly treeLine: { value: number };
+    readonly park?: ParkGroundUniforms | undefined;
+  },
+  /**
+   * The kit the rider chose — #623. Required, so a view whose world arrives
+   * after the rider was dressed cannot build a realistic rider in the house
+   * kit by forgetting to pass it on.
+   */
+  riderKit: RiderKit,
+  /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
+  surfaces: RealisticSurfaces,
+): Steps<RealisticDrawing> {
+  const shade = new ShadeWindow();
+  const footways = new FootwayBelt();
+  const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
+  for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
+  const vegetation = new RealisticVegetationBelt(world.vegetation, treeLevels);
+  yield undefined;
+  const structures = new RealisticStructureBelts(world.structures, world.chainLink);
+  yield undefined;
+  const primitives = new ScatterBelt(new Map(), {
+    skip: REALISTIC_PRIMITIVE_SKIP,
+    physical: true,
+  });
+  const riders = new RealisticRiderBelt(world.body, world.bicycle, world.rider, world);
+  riders.setRiderKit(riderKit);
+  yield undefined;
+  const silhouette = riders.silhouette();
+  const shadows = new RiderSilhouetteBelt(silhouette);
+  yield undefined;
+  const grounding = new GroundBlobBelt();
+  const gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
+  const logos = new LogoBelt(world.wordmark, 'realistic');
+  const signs = new RoadSignBelt(world.signs);
+  const pavements = new PavementBelt('realistic', world.structures.get('paving'));
+  const furniture = new FurnitureBelt(
+    'realistic',
+    world.structures.get('planks'),
+    world.roadside?.lamp,
+    world.litter,
+    // #4668: the scanned looks, with the lamp's models or not at all.
+    world.roadside === undefined
+      ? undefined
+      : { 'street-seat': world.roadside.bench, 'metal-can': world.roadside.can },
+  );
+  yield undefined;
+  // #2722: the scenery cyclists' bodies seated by the riders' own pose.
+  const people = new PeopleBelt(world.people, (crankAngle) => riders.ridingPose(crankAngle));
+  yield undefined;
+  const decorations = new DecorationBelt('realistic');
+  const villageHouses = new VillageHouseBelt(world.houses);
+  return new RealisticDrawing(world, environment, fields, surfaces, {
+    shade,
+    footways,
+    vegetation,
+    structures,
+    primitives,
+    riders,
+    silhouette,
+    shadows,
+    grounding,
+    gantries,
+    logos,
+    signs,
+    pavements,
+    furniture,
+    people,
+    decorations,
+    villageHouses,
+  });
+}
+
 /**
  * What one view builds to draw the realistic world — ADR 0026 D-10's second
  * path, beside the stylised one in this same file.
@@ -32218,7 +32366,7 @@ class RealisticDrawing {
   readonly silhouette: RiderSilhouette;
   readonly grounding: GroundBlobBelt;
   /** #4682: the window of soft shade the ground, the road and the paths read. */
-  readonly shade = new ShadeWindow();
+  readonly shade: ShadeWindow;
   /** #4682: what {@link shadeScenery} hands a bake for its buildings. */
   readonly #shadeBoxes: BlobCasters[] = [];
   /** #4682: whether this rung works the shade out. @see QualitySettings.deviceShade */
@@ -32232,7 +32380,7 @@ class RealisticDrawing {
   /** The village streets' kerbs and pavements, in ambientCG's paving — #1535. */
   readonly pavements: PavementBelt;
   /** #2972: the corridor's mapped footways and zebras. */
-  readonly footways = new FootwayBelt();
+  readonly footways: FootwayBelt;
   /** What stands on them: lamp posts, bollards, benches and bins — #1536. */
   readonly furniture: FurnitureBelt;
   /**
@@ -32302,10 +32450,13 @@ class RealisticDrawing {
   /** Where the belts were added, for the mapped buildings' belt, built later. */
   #scene: Scene | undefined;
 
+  /**
+   * ⚠️ Not called but by {@link realisticDrawingSteps}, which builds `belts`:
+   * a drawing is built a belt at a time (#4709), and a constructor cannot be
+   * put down half-way.
+   */
   constructor(
     world: RealisticWorld,
-    /** The renderer's `capabilities.getMaxAnisotropy()`. */
-    maxAnisotropy: number,
     /**
      * The sky prefiltered with the view's own renderer, which this drawing
      * owns and disposes. @see prefilteredSky
@@ -32317,50 +32468,31 @@ class RealisticDrawing {
       readonly treeLine: { value: number };
       readonly park?: ParkGroundUniforms | undefined;
     },
-    /**
-     * The kit the rider chose — #623. Required, so a view whose world arrives
-     * after the rider was dressed cannot build a realistic rider in the house
-     * kit by forgetting to pass it on.
-     */
-    riderKit: RiderKit,
     /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
     surfaces: RealisticSurfaces,
+    belts: RealisticBelts,
   ) {
     this.#world = world;
     this.#fields = fields;
     this.#surfaces = surfaces;
-    const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
-    for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
-    this.vegetation = new RealisticVegetationBelt(world.vegetation, treeLevels);
-    this.structures = new RealisticStructureBelts(world.structures, world.chainLink);
-    this.primitives = new ScatterBelt(new Map(), {
-      skip: REALISTIC_PRIMITIVE_SKIP,
-      physical: true,
-    });
-    this.riders = new RealisticRiderBelt(world.body, world.bicycle, world.rider, world);
-    this.riders.setRiderKit(riderKit);
-    this.silhouette = this.riders.silhouette();
-    this.shadows = new RiderSilhouetteBelt(this.silhouette);
-    this.grounding = new GroundBlobBelt();
-    this.gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
-    this.logos = new LogoBelt(world.wordmark, 'realistic');
-    this.signs = new RoadSignBelt(world.signs);
-    this.pavements = new PavementBelt('realistic', world.structures.get('paving'));
-    this.furniture = new FurnitureBelt(
-      'realistic',
-      world.structures.get('planks'),
-      world.roadside?.lamp,
-      world.litter,
-      // #4668: the scanned looks, with the lamp's models or not at all.
-      world.roadside === undefined
-        ? undefined
-        : { 'street-seat': world.roadside.bench, 'metal-can': world.roadside.can },
-    );
+    this.shade = belts.shade;
+    this.footways = belts.footways;
+    this.vegetation = belts.vegetation;
+    this.structures = belts.structures;
+    this.primitives = belts.primitives;
+    this.riders = belts.riders;
+    this.silhouette = belts.silhouette;
+    this.shadows = belts.shadows;
+    this.grounding = belts.grounding;
+    this.gantries = belts.gantries;
+    this.logos = belts.logos;
+    this.signs = belts.signs;
+    this.pavements = belts.pavements;
+    this.furniture = belts.furniture;
     this.lampModelled = world.roadside !== undefined;
-    // #2722: the scenery cyclists' bodies seated by the riders' own pose.
-    this.people = new PeopleBelt(world.people, (crankAngle) => this.riders.ridingPose(crankAngle));
-    this.decorations = new DecorationBelt('realistic');
-    this.villageHouses = new VillageHouseBelt(world.houses);
+    this.people = belts.people;
+    this.decorations = belts.decorations;
+    this.villageHouses = belts.villageHouses;
     this.#casterLists = [this.vegetation.grounded, this.#structureCasters, NO_BLOB_CASTERS];
     this.shade.setOn(surfaces.shade && this.#shadeRung);
     this.#road = this.#roadMaterial();
@@ -32830,16 +32962,33 @@ function prefilteredSky(renderer: WebGLRenderer, sky: Texture): Texture {
  */
 export function realisticDrawingOfLoadedWorld(): RealisticDrawing | undefined {
   const world = realisticWorld;
-  return world === undefined
-    ? undefined
-    : new RealisticDrawing(
-        world,
-        1,
-        new DataTexture(),
-        { span: { value: 1 }, count: { value: 1 }, treeLine: { value: 0 } },
-        RIDER_KITS.rider,
-        REALISTIC_SURFACES_DRAWN,
-      );
+  return world === undefined ? undefined : finished(realisticDrawingStepsOf(world));
+}
+
+/**
+ * {@link realisticDrawingOfLoadedWorld}'s drawing a step at a time, as a
+ * ride's view builds it with a task break at each (#4709), or `undefined`
+ * when no world is loaded.
+ *
+ * @test-facing `realistic-textures.test.ts` §"#4709" counts the places it
+ * can be put down; that a view built from them draws what one built in one
+ * go draws is `game.browser.spec.ts` §"#4709"
+ */
+export function realisticDrawingStepsOfLoadedWorld(): Steps<RealisticDrawing> | undefined {
+  const world = realisticWorld;
+  return world === undefined ? undefined : realisticDrawingStepsOf(world);
+}
+
+/** The steps of a drawing with no GPU. @see realisticDrawingOfLoadedWorld */
+function realisticDrawingStepsOf(world: RealisticWorld): Steps<RealisticDrawing> {
+  return realisticDrawingSteps(
+    world,
+    1,
+    new DataTexture(),
+    { span: { value: 1 }, count: { value: 1 }, treeLine: { value: 0 } },
+    RIDER_KITS.rider,
+    REALISTIC_SURFACES_DRAWN,
+  );
 }
 
 /**
@@ -33275,6 +33424,30 @@ function warmNearFieldShapes(world: DrawnWorld): void {
     // ⚠️ Not a failed load: the models ARE loaded, and a load reported as
     // failed after its world was swapped in would leave the old one unreleased.
     // Whatever did not warm is built on the frame that first asks, as before.
+  }
+}
+
+/**
+ * {@link warmNearFieldShapes}, put down between two shapes once `rest`'s
+ * slice is spent — #4709: 280 ms of the realistic load's last task, on a
+ * desktop slowed six times. Stops once `stopped` answers true; what did not
+ * warm is built on the frame that first asks, as it is after a failure.
+ */
+async function warmNearFieldShapesInTasks(
+  world: DrawnWorld,
+  rest: () => Promise<void>,
+  stopped: () => boolean,
+): Promise<void> {
+  try {
+    for (const kind of SCENERY_KINDS) {
+      for (const shape of nearFieldShapesOf(world, kind) ?? []) {
+        await rest();
+        if (stopped()) return;
+        prepareShape(shape);
+      }
+    }
+  } catch {
+    // ⚠️ Not a failed load, for {@link warmNearFieldShapes}'s reason.
   }
 }
 
@@ -34630,7 +34803,16 @@ class ThreeGameView implements GameView {
   #vertexCapacity = 0;
   #indexCapacity = 0;
 
-  constructor(canvas: HTMLCanvasElement, settings: QualitySettings) {
+  /**
+   * @param quality `'later'` — #4709, for {@link viewInParts} alone: the view
+   *   is built without `settings` applied, and is not fit to draw until
+   *   {@link qualitySteps} has been run to its end with them.
+   */
+  constructor(
+    canvas: HTMLCanvasElement,
+    settings: QualitySettings,
+    quality: 'applied' | 'later' = 'applied',
+  ) {
     this.#quality = settings;
     let renderer: WebGLRenderer | undefined;
     try {
@@ -34714,7 +34896,7 @@ class ThreeGameView implements GameView {
     // never told otherwise. Nothing creates one at that rung today (`GameView`
     // starts at `INITIAL_QUALITY`), which is exactly why it is worth closing
     // rather than leaving for the first caller who does.
-    this.setQuality(settings);
+    if (quality === 'applied') this.setQuality(settings);
   }
 
   render(given: SceneFrame): void {
@@ -35266,7 +35448,10 @@ class ThreeGameView implements GameView {
    *    the next frame the host builds writes over them.
    * 2. **`compile`** over the whole scene, hidden objects included, under
    *    the rung's lights and with `shadowMap.enabled` as the rung left it, so
-   *    the program keys match what `render` will look up. With
+   *    the program keys match what `render` will look up. Since #4709 a few
+   *    objects a task ({@link compiledInTasks}), where it was one task for
+   *    every program's source: 410 ms behind the loading screen for a
+   *    made-up street grid's 80 programs, on a desktop slowed six times. With
    *    `KHR_parallel_shader_compile` the links run off the main thread and
    *    {@link programsLinked} polls for them — until they link, the view is
    *    destroyed, the context is lost, or {@link PREPARE_FENCE_LIMIT_MS}.
@@ -35323,7 +35508,11 @@ class ThreeGameView implements GameView {
       this.#scatter.warm();
       // Not `compileAsync`: its own poll can neither be stopped nor survive the
       // view going away. @see programsLinked
-      renderer.compile(this.#scene, this.#camera);
+      // #4709: and a slice a task, not the whole scene in this one.
+      await compiledInTasks(renderer, this.#scene, this.#camera, () => this.#destroyed);
+      if (this.#destroyed) {
+        return;
+      }
       await programsLinked(
         renderer.getContext(),
         () => renderer.info.programs ?? [],
@@ -35347,6 +35536,16 @@ class ThreeGameView implements GameView {
   }
 
   setQuality(settings: QualitySettings): void {
+    finished(this.qualitySteps(settings));
+  }
+
+  /**
+   * {@link setQuality}, put down wherever a realistic world's belts are built
+   * — #4709. One body: `setQuality` runs these steps to their end in one go,
+   * and a ride's view is built with a task break at each ({@link viewInParts}).
+   * ⚠️ The view is not fit to draw between two steps.
+   */
+  *qualitySteps(settings: QualitySettings): Steps<void> {
     this.#quality = settings;
     this.#applyShading();
     this.#applyRiderShadows();
@@ -35377,7 +35576,7 @@ class ThreeGameView implements GameView {
     setSurfaceDetail(this.#roadMaterial, settings.surfaceDetail);
     // ADR 0026. Which world this rung draws — after everything above, so the
     // realistic belts it may build are budgeted by the same rung.
-    this.#applyWorld(settings.world);
+    yield* this.#applyWorld(settings.world);
     // #626: after the world, because which contact shadow is drawn depends on it.
     this.#applyContactShadows();
     this.#applySize();
@@ -35395,8 +35594,12 @@ class ThreeGameView implements GameView {
    * GPU: the textures are disposed, so a phone that stepped down because it was
    * hot is not left holding a hundred mebibytes it will not draw again this
    * ride — `quality.ts` §`nextWorldQuality` never climbs back.
+   *
+   * ⚠️ **Steps since #4709**, put down where the realistic drawing is built:
+   * after the sky's prefilter, and between its belts
+   * ({@link realisticDrawingSteps}). @see qualitySteps
    */
-  #applyWorld(wanted: QualitySettings['world']): void {
+  *#applyWorld(wanted: QualitySettings['world']): Steps<void> {
     const loaded = realisticWorld;
     const world =
       wanted === 'realistic' && loaded !== undefined && this.#renderer !== undefined
@@ -35416,10 +35619,13 @@ class ThreeGameView implements GameView {
     this.#lapRace = undefined;
     if (realistic && loaded !== undefined && this.#renderer !== undefined) {
       if (this.#realistic === undefined) {
-        this.#realistic = new RealisticDrawing(
+        // #4709: the sky's prefilter, then the drawing a belt at a time.
+        const environment = prefilteredSky(this.#renderer, loaded.sky.texture);
+        yield undefined;
+        this.#realistic = yield* realisticDrawingSteps(
           loaded,
           this.#renderer.capabilities.getMaxAnisotropy(),
-          prefilteredSky(this.#renderer, loaded.sky.texture),
+          environment,
           this.#terrain.fields,
           this.#riderKit,
           this.#surfacesDrawn(),
@@ -36459,6 +36665,92 @@ export const PREPARE_FENCE_LIMIT_MS = 10_000;
 /** How often {@link gpuFinished} and {@link programsLinked} look again. */
 const PREPARE_FENCE_POLL_MS = 16;
 
+/** How many of a scene's drawn objects one call of three's `compile` is handed by {@link compiledInTasks}. */
+const COMPILE_BATCH = 8;
+
+/**
+ * A few of a scene's drawn objects, as three's `compile` walks an object that
+ * is about to join a scene: it prepares a material for each object `traverse`
+ * hands it, and counts the lights of the scene it is told they belong to.
+ * This hands it those few and holds none of them: every one is in the scene
+ * already, and stays there.
+ */
+class CompileSlice extends Object3D {
+  drawn: readonly Object3D[] = [];
+
+  override traverse(callback: (object: Object3D) => void): void {
+    for (const each of this.drawn) callback(each);
+  }
+}
+
+/** Whether three's `compile` prepares a material for `object`: its own test. */
+function isCompiled(object: Object3D): boolean {
+  const kind = object as {
+    readonly isMesh?: boolean;
+    readonly isPoints?: boolean;
+    readonly isLine?: boolean;
+    readonly isSprite?: boolean;
+  };
+  return (
+    kind.isMesh === true || kind.isPoints === true || kind.isLine === true || kind.isSprite === true
+  );
+}
+
+/**
+ * `renderer.compile(scene, camera)`, a slice a task — #4709.
+ *
+ * three's `compile` walks the scene once and builds a program for every
+ * material it finds: each program's source is written, and its compile and
+ * link asked for, on the main thread and in one task. This hands it
+ * {@link COMPILE_BATCH} of the scene's drawn objects at a time, with the
+ * scene as the target those objects belong to (`compile`'s third argument),
+ * and puts the work down between batches once a slice is spent
+ * (`steps.ts` §`LOADING_SLICE_MS`).
+ *
+ * **The programs are the ones one pass builds, in the order it builds them**:
+ * the same objects in the scene's own order, each prepared against the
+ * scene's lights, fog and environment, which `compile` reads from its target.
+ * `compiled-in-tasks.test.ts` holds what `compile` is handed, and the browser
+ * gate that a prepared view builds no program in its ride
+ * (`game-harness.ts` §`rideStartProbe`, §`streetArrivalProbe`).
+ *
+ * ⚠️ **Each slice reads the scene as it stands**, and prepares what no
+ * earlier slice has: a rung that changes while this waits swaps meshes and
+ * disposes materials, and a list made at the start would then prepare
+ * programs for materials nothing draws.
+ *
+ * Settles once nothing is left, or as soon as `stopped` answers true: the
+ * view is gone, and nothing more is prepared.
+ */
+export async function compiledInTasks(
+  renderer: Pick<WebGLRenderer, 'compile'>,
+  scene: Object3D,
+  camera: Camera,
+  stopped: () => boolean,
+): Promise<void> {
+  const prepared = new Set<Object3D>();
+  const slice = new CompileSlice();
+  for (;;) {
+    // The first of them too: what staged the frame is not run together with it.
+    await nextTask();
+    if (stopped()) return;
+    const left: Object3D[] = [];
+    scene.traverse((object) => {
+      if (isCompiled(object) && !prepared.has(object)) left.push(object);
+    });
+    if (left.length === 0) return;
+    const until = performance.now() + LOADING_SLICE_MS;
+    let from = 0;
+    do {
+      slice.drawn = left.slice(from, from + COMPILE_BATCH);
+      for (const each of slice.drawn) prepared.add(each);
+      renderer.compile(slice, camera, scene as Scene);
+      from += COMPILE_BATCH;
+    } while (from < left.length && performance.now() < until);
+    slice.drawn = [];
+  }
+}
+
 /**
  * Settles the first time `done` answers true, or after
  * {@link PREPARE_FENCE_LIMIT_MS} whatever it answers. Polled on a timer, never
@@ -36558,11 +36850,44 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
   attribute.needsUpdate = true;
 }
 
+/**
+ * A view built a part at a time, each in a task of its own — #4709, for a
+ * ride held on its loading screen. @see GameRenderer.createInParts
+ *
+ * Until #4709 `create` ran in one task there: the context, the belts both
+ * worlds share, the sky's prefilter and every belt of the realistic world,
+ * 800 ms on a desktop slowed six times, with the first frame's task straight
+ * after it and no frame between. The view is the one `create` builds: the
+ * same constructor, then the same {@link ThreeGameView.qualitySteps}
+ * `setQuality` runs in one go.
+ *
+ * Settles with nothing once `stopped` answers true, and whatever was built by
+ * then is destroyed, its context with it.
+ */
+async function viewInParts(
+  canvas: HTMLCanvasElement,
+  settings: QualitySettings,
+  stopped: () => boolean,
+): Promise<GameView | undefined> {
+  // What ran before this — the ride's stage being mounted — is not run
+  // together with the context being made.
+  await nextTask();
+  if (stopped()) return undefined;
+  const view = new ThreeGameView(canvas, settings, 'later');
+  await inTasks(view.qualitySteps(settings), stopped);
+  if (stopped()) {
+    view.destroy();
+    return undefined;
+  }
+  return view;
+}
+
 /** The renderer this app ships. @see GameRenderer */
 export const threeGameRenderer: GameRenderer = {
   create(canvas, settings) {
     return new ThreeGameView(canvas, settings);
   },
+  createInParts: viewInParts,
   // #475: the one way the shipped app reaches the realistic world, and only
   // for a rider who chose it. @see GameRenderer.loadRealisticWorld
   // ⚠️ Through `loadRealisticWorldOnce`, never the raw loader: a second

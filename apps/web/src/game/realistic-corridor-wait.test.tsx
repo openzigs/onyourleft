@@ -40,7 +40,7 @@ import {
 import { NO_BUILDING_FIELDS, type BuildingFeature } from '@onyourleft/map-features';
 
 import { OSM_ATTRIBUTION } from '../map/basemap';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { endRideAnswer } from './end-ride-testing';
 
@@ -304,6 +304,8 @@ describe('a realistic ride waits for its map data on the loading screen — #436
     // The read runs on under the screen.
     expect(reads[0]?.signal.aborted).toBe(false);
     await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    // #4709: the town is planned on the loading screen a slice a task.
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -385,6 +387,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
     expect(created).toBe(0);
     expect(loadingShown()).toBe(true);
     await actAndSettle(() => last?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     await pump(10);
     expect(created).toBe(1);
     expect(inputs[0]?.worldCorridor).toBe(CORRIDOR);
@@ -478,6 +481,7 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
       scenery?.click();
     });
     await settle();
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     await pump(10);
     // Stage 2 began on the corridor, and the press did not end it: the first
     // frame is not prepared, so the ride has not started.

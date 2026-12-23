@@ -36,7 +36,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watts } from '@onyourleft/domain';
 
 import { riderMassFor } from '../athlete/mass';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { DELIVERY_PROGRESS_STORAGE_KEY, readDeliveryProgress } from './delivery/delivery-progress';
 import { deliveryTown } from './delivery/delivery-town-testing';
@@ -313,6 +313,9 @@ const TABLET: GameTrainerPort = {
  * ride has started — so the frames a case pumps after it are the ride's own.
  */
 async function started(): Promise<void> {
+  // #4709: the town is planned on the loading screen a slice a task, so the
+  // loop's first frame is asked for some tasks after the world has loaded.
+  await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
   for (
     let held = 0;
     held < 10 && (mounted?.container.textContent ?? '').includes(REALISTIC_LOADING_TEXT);

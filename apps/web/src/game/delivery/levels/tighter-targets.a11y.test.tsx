@@ -23,7 +23,7 @@ import { kilograms, watts } from '@onyourleft/domain';
 import { levelRouteId } from '@onyourleft/store';
 
 import { auditAccessibility, formatViolations } from '../../../a11y/audit';
-import { mount, queryAll, settle, type Mounted } from '../../../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../../../testing/mount';
 import { GameView, type GamePort } from '../../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY, DEFAULT_ANNOUNCEMENTS } from '../../hud/announce-preference';
 import { skipHouseSentence } from '../../hud/delivery-announce';
@@ -172,6 +172,9 @@ describe('#2365 — a house that must not get a parcel, said in words', () => {
       await Promise.resolve();
     });
     await settle();
+    // #4709: the level's town is planned on the loading screen a slice a
+    // task, so the ride's frames begin some tasks after the press.
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     const region = (): string =>
       document.querySelector('[data-oyl-announcer="hud"]')?.textContent ?? '';
     let heard: string | undefined;
