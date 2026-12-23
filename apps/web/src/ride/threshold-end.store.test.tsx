@@ -484,7 +484,7 @@ describe('an ordinary workout: End workout and save — D1, #3833', () => {
 
     const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
     if (more === null) throw new Error('no More');
-    // Closed, its control is not in the document (`WorkoutPanel` §`KeepRidingWithout`).
+    // Closed, its control is not in the document (`WorkoutPanel` §`WorkoutMore`).
     expect(() => button(KEEP_RIDING_WITHOUT)).toThrow();
     more.open = true;
     more.dispatchEvent(new Event('toggle'));

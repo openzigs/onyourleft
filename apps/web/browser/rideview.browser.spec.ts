@@ -4945,10 +4945,11 @@ test(`#3659 — a power past either end of the bar is pinned to it, and under, i
  * ERG off* on the row. `?workout=running` has the long name that takes the
  * heading's whole line, `?workout=stepped` the plan with three zones.
  *
- * ⚠️ **What is NOT held**: a standing notice (*Eased*, a heart-rate hold's)
- * goes above the target card by #605's order, and then the BAND may end under
- * the fold. The controls, the readings, the clock and the graph are in the
- * other column or above it and stay; §"#605" and §"#1307" hold those.
+ * ⚠️ **What is NOT held**: a standing notice (a re-plan waiting with *Keep the
+ * plan*, *Eased*, a heart-rate hold's) goes above the target card by #605's
+ * order, and then the BAND ends under the fold. That limit is accepted, and
+ * recorded with its size, by §"#4685" below: the notice says what is being done
+ * to the rider's plan or trainer, and the band repeats the card's target.
  *
  * The control takes the attribute the layout hangs on off the page, which
  * draws the screen as it was before #4589, and must put a part off it at each
@@ -4972,13 +4973,14 @@ async function openWorkoutAtItsFullest(
   page: Page,
   viewport: Viewport,
   state: string,
+  muted = false,
 ): Promise<void> {
-  await page.addInitScript(() => {
+  await page.addInitScript((isMuted) => {
     localStorage.setItem(
       'oyl.cues.v1',
-      JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+      JSON.stringify({ enabled: true, volume: 0.5, muted: isMuted }),
     );
-  });
+  }, muted);
   await open(page, viewport, `?workout=${state}&vendor=also`);
 }
 
@@ -4986,6 +4988,7 @@ async function openWorkoutAtItsFullest(
 async function workoutPartMargins(
   page: Page,
   viewport: Viewport,
+  selectors: Readonly<Record<string, string>> = WORKOUT_PARTS,
 ): Promise<{ readonly part: string; readonly margin: number }[]> {
   const insets = insetsOf(viewport);
   const boxes = await page.evaluate(
@@ -4994,7 +4997,7 @@ async function workoutPartMargins(
         const box = document.querySelector(selector)?.getBoundingClientRect();
         return { part, top: box?.top, bottom: box?.bottom, height: box?.height ?? 0 };
       }),
-    WORKOUT_PARTS,
+    selectors,
   );
   const controls = (await measure(page)).controls;
   const found = [
@@ -5063,6 +5066,118 @@ for (const viewport of TABLETS) {
     });
     const off = (await workoutPartMargins(page, viewport)).filter((each) => each.margin < 0);
     expect(off.map((each) => each.part)).toContain('Ride band');
+  });
+}
+
+/**
+ * #4685 — the closed *More* says that the sounds are muted, and nothing above
+ * leaves the screen for it. `?workout=stepped`'s name leaves room for *More*
+ * beside it and not for the longer line, which goes under the heading: 24 px
+ * off everything below it.
+ */
+for (const viewport of TABLETS) {
+  test(`#4685 — More · Sounds muted, and everything is still on the screen — ${viewport.name}`, async ({
+    page,
+  }) => {
+    await openWorkoutAtItsFullest(page, viewport, 'stepped', true);
+    const line = page.locator('[data-oyl-workout-more] > summary');
+    await expect(line).toHaveText('More · Sounds muted');
+    const box = await line.boundingBox();
+    const column = await page.locator('.oyl-ride__group--trainer').boundingBox();
+    if (box === null || column === null) throw new Error('More is not drawn');
+    expect(box.x + box.width).toBeLessThanOrEqual(column.x + column.width + SUBPIXEL_TOLERANCE);
+    const parts = await workoutPartMargins(page, viewport);
+    expect(parts.filter((each) => each.margin < 0)).toEqual([]);
+  });
+}
+
+/**
+ * #4685 — the accepted limit, with its size. While a notice stands above the
+ * target card, the ride BAND ends under a landscape tablet's fold: measured on a
+ * Mac, 51 to 119 px with a re-plan waiting and 38 to 109 with an *Eased* or a
+ * heart-rate hold's. Everything else a rider reads or presses stays on the
+ * screen, the graph's lanes included; under them *Eased* adds the graph's own
+ * sentence, which may run past the fold too.
+ *
+ * {@link BAND_PAST_THE_FOLD_PIXELS} is the most it may be: the widest of
+ * those and two more lines of the column's text, for the runner's wider fonts.
+ */
+const BAND_PAST_THE_FOLD_PIXELS = 170;
+
+for (const viewport of TABLETS) {
+  for (const state of ['replan', 'eased', 'hold'] as const) {
+    test(`#4685 — under a standing notice only the ride band leaves the screen — ?workout=${state} — ${viewport.name}`, async ({
+      page,
+    }, testInfo) => {
+      await openWorkoutAtItsFullest(page, viewport, state);
+      const parts = await workoutPartMargins(page, viewport, {
+        ...WORKOUT_PARTS,
+        Graph: '.oyl-workout-graph__lanes',
+      });
+      const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
+      testInfo.annotations.push({ type: '#4685 margins', description: note });
+      console.log(`#4685 — ?workout=${state} — ${viewport.name} — ${note}`);
+      expect(parts.filter((each) => each.margin < 0 && each.part !== 'Ride band')).toEqual([]);
+      const band = parts.find((each) => each.part === 'Ride band');
+      expect(band?.margin).toBeGreaterThanOrEqual(-BAND_PAST_THE_FOLD_PIXELS);
+    });
+  }
+}
+
+/**
+ * #4685 — a phone upright at twice the text size: the elapsed and the moving
+ * time overlapped, the second one past the edge of the screen, and the app's bar
+ * was wider than the screen, with *More* off it.
+ */
+for (const width of [390, 360]) {
+  test(`#4685 — at 200 % text the two times stand apart and the bar's six destinations are on the screen — ${String(width)}×844`, async ({
+    page,
+  }) => {
+    await open(page, { name: `${String(width)}×844`, width, height: 844 }, '?workout=running');
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await page.evaluate(() => {
+      const inked = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        return { left, right, top, bottom, text: element.textContent };
+      };
+      return {
+        page: document.documentElement.scrollWidth,
+        times: [...document.querySelectorAll('.oyl-ride__clock .oyl-reading__value')].map(inked),
+        destinations: [...document.querySelectorAll('.oyl-nav-link')].map((link) => {
+          const { left, right, width: across, height } = link.getBoundingClientRect();
+          const label = link.querySelector('.oyl-nav-label');
+          return {
+            left,
+            right,
+            across,
+            height,
+            label: label === null ? undefined : inked(label),
+            fontSize: label === null ? 0 : Number.parseFloat(getComputedStyle(label).fontSize),
+          };
+        }),
+      };
+    });
+    expect(seen.page).toBeLessThanOrEqual(width);
+    expect(seen.times).toHaveLength(2);
+    const [elapsed, moving] = seen.times;
+    if (elapsed === undefined || moving === undefined) throw new Error('no two times');
+    expect(moving.top).toBeGreaterThanOrEqual(elapsed.bottom);
+    for (const each of seen.times) expect(each.right).toBeLessThanOrEqual(width);
+    expect(seen.destinations).toHaveLength(6);
+    let end = 0;
+    for (const each of seen.destinations) {
+      if (each.label === undefined) throw new Error('a destination with no label');
+      expect(each.left).toBeGreaterThanOrEqual(end - SUBPIXEL_TOLERANCE);
+      expect(each.label.left).toBeGreaterThanOrEqual(each.left - SUBPIXEL_TOLERANCE);
+      expect(each.label.right).toBeLessThanOrEqual(each.right + SUBPIXEL_TOLERANCE);
+      expect(Math.min(each.across, each.height)).toBeGreaterThanOrEqual(44 - 0.5);
+      // Larger than at the default size, which is 0.8rem: 12.8 px.
+      expect(each.fontSize).toBeGreaterThan(14);
+      end = each.right;
+    }
+    expect(end).toBeLessThanOrEqual(width + SUBPIXEL_TOLERANCE);
   });
 }
 
@@ -5138,8 +5253,7 @@ for (const scale of [1, 2] as const) {
       return {
         right: box.right,
         spill: card.scrollWidth - card.clientWidth,
-        // The two groups this state changes, and not the page: at twice the
-        // text the app's own bar is wider than a phone in every state.
+        // The two groups this state changes; §"#4685" holds the page.
         groups: ['trainer', 'graph'].map((name) => {
           const group = document.querySelector(`.oyl-ride__group--${name}`);
           return group === null ? Infinity : group.scrollWidth - group.clientWidth;
