@@ -39,6 +39,11 @@ import {
 } from '../testing/mount';
 import { liveRegionsSaying, timesSaid } from '../testing/said-once';
 import type { DownloadableFile } from '../transfer/store-port';
+import {
+  markChangedBySync,
+  SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
 import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
@@ -487,6 +492,26 @@ describe('deleting a workout asks first', () => {
     await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);
     await settle();
     expect(view.container.textContent).toContain('Deleted “Sweet spot”');
+  });
+
+  it('takes the workout’s changed-by-sync mark with it, and leaves another workout’s', async () => {
+    // Marked as a sync marks them, in this device's own storage.
+    markChangedBySync(localStorage, 'workout-1', 1);
+    markChangedBySync(localStorage, 'workout-other', 1);
+    try {
+      const stub = workoutStub(ATHLETE, [workout()]);
+      const view = await render(stub, undefined, 'workout-1');
+      // Asking is not deleting: the mark is still there at the question.
+      await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
+      expect(workoutsChangedBySync(localStorage).has('workout-1')).toBe(true);
+      await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
+      await settle();
+      expect(stub.rows()).toEqual([]);
+      // Read back as the Ride screen reads it.
+      expect([...workoutsChangedBySync(localStorage)]).toStrictEqual(['workout-other']);
+    } finally {
+      localStorage.removeItem(SYNC_CHANGED_WORKOUTS_STORAGE_KEY);
+    }
   });
 });
 

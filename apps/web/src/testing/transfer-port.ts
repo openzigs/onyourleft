@@ -73,6 +73,7 @@ export async function emptyTransferPort(options: { readonly withRide?: boolean }
     instanceAnalysis: { forget: () => undefined },
     trainerTargets: { forget: () => undefined },
     rememberedSensors: { forget: () => undefined },
+    changedWorkouts: { forget: () => undefined },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
   return { port, harness };

@@ -408,6 +408,8 @@ export async function eraseDevice(
     readonly trainerTargets?: EraseSideStores | undefined;
     /** The sensors the Android shell remembers, by device id (#2669) — `ride/remembered-sensors.ts`. */
     readonly rememberedSensors?: EraseSideStores | undefined;
+    /** Which saved workouts a sync changed, by id — `workouts/changed-by-sync.ts` §`changedBySyncEraser`. */
+    readonly changedWorkouts?: EraseSideStores | undefined;
     /**
      * The iOS restoration hold, its sensors and the recording id it names
      * (#1763) — `ride/shell-ride-controller.ts` §`forgetHold`. Forgotten
@@ -427,6 +429,7 @@ export async function eraseDevice(
   options.instanceAnalysis?.forget();
   options.trainerTargets?.forget();
   options.rememberedSensors?.forget();
+  options.changedWorkouts?.forget();
   if (options.athlete !== undefined) {
     await store.ensureAthlete(options.athlete);
   }

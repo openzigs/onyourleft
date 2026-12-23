@@ -138,6 +138,11 @@ const REPLANS_AVAILABLE =
  */
 const NO_THRESHOLD = new URLSearchParams(window.location.search).get('threshold') === 'none';
 const STARTING_POINT = new URLSearchParams(window.location.search).get('from');
+/**
+ * `rideview.html?ride=idle&sent=saved` — #3667: the saved workout sent here by
+ * *Ride it* on Workouts, so the idle screen shows it as the ready-to-ride card.
+ */
+const SENT_SAVED = new URLSearchParams(window.location.search).get('sent') === 'saved';
 
 const RIDER: AthleteRecord = {
   id: ATHLETE,
@@ -2207,8 +2212,9 @@ async function run(): Promise<void> {
   if (host === null) {
     throw new Error('rideview harness: #shell is missing from rideview.html');
   }
-  window.location.hash =
-    STARTING_POINT === null
+  window.location.hash = SENT_SAVED
+    ? `#/ride?workout=saved-${WORKOUT.id}`
+    : STARTING_POINT === null
       ? '#/ride'
       : `#/ride?workout=built-in%3Aramp-test&from=${encodeURIComponent(STARTING_POINT)}`;
   if (ZOOMED) {
@@ -2263,7 +2269,7 @@ async function run(): Promise<void> {
     await until('the sensor banner', () => document.querySelector('[data-oyl-sensor-banner]'));
   } else if (RIDE_STATE === 'saved') {
     await until('the result card', () => document.querySelector('[data-oyl-result-card]'));
-  } else if (RIDE_STATE === 'idle' && STARTING_POINT !== null) {
+  } else if (RIDE_STATE === 'idle' && (STARTING_POINT !== null || SENT_SAVED)) {
     // D4, #3836: idle with a test in the address, the ready-to-ride card's
     // *Start* is the screen's one primary, and *Start recording* is under
     // *More options*, not drawn until that is opened.

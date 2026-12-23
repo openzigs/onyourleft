@@ -63,6 +63,14 @@ import { orderedRows, PAGE_SIZE } from '../library/rows';
 import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summary';
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { importActivityFiles } from '../transfer/import-batch';
+import {
+  markChangedBySync,
+  marksChangedBySync,
+  MOST_MARKED_BY_SYNC,
+  onChangedBySync,
+  SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
 import { workoutRow } from '../workouts/library';
 import { ProbeBackoff } from './hybrid-sealing';
 import {
@@ -338,6 +346,8 @@ function syncDependencies(on: Device, store: SyncDependencies['store']): SyncDep
     newDocumentId: () => crypto.randomUUID(),
     // #331: the race offer, as `main.tsx` binds it — this device's zones.
     raceRoute: raceRouteOf(store as never, LOCAL_ATHLETE, webCryptoSha256),
+    // This device's own storage: where a workout a sync replaced is marked.
+    storage: on.account,
   };
 }
 
@@ -2276,11 +2286,90 @@ describe('the rider’s saved workouts, through to the agent’s tool (#1100)', 
     await b.on.harness.write((store) => ensureLocalAthlete(store, NOW));
     expect(await b.sync()).toMatchObject({ workoutsPulled: 1, failures: [] });
 
+    // Neither is marked as changed by a sync yet: A wrote it, and B never
+    // held an earlier version of it.
+    expect([...workoutsChangedBySync(a.on.account)]).toStrictEqual([]);
+    expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([]);
+
     // Changed on B only: A, unchanged since, brings it back.
     await b.on.harness.write((store) => store.putWorkout(renamed(workout, 'From B')));
     expect(await b.sync()).toMatchObject({ workoutsPushed: 1, failures: [] });
-    expect(await a.sync()).toMatchObject({ workoutsPulled: 1, workoutsPushed: 0, failures: [] });
+
+    // While A's storage takes every write but the mark's, which it drops,
+    // A's workout is not replaced, and the sync says it was not stored.
+    const account = a.on.account as { setItem(key: string, value: string): void };
+    const keep = account.setItem.bind(account);
+    account.setItem = (key, value) => {
+      if (key !== SYNC_CHANGED_WORKOUTS_STORAGE_KEY) keep(key, value);
+    };
+    // What an open Ride screen is told, and when, beside A's workout writes.
+    const order: string[] = [];
+    const stop = onChangedBySync(() => order.push('told'));
+    const refused = await a.sync();
+    expect(order).toStrictEqual([]);
+    expect(refused).toMatchObject({ workoutsPulled: 0, workoutsPushed: 0 });
+    expect(refused.failures).toStrictEqual([
+      { kind: 'workout', key: workout.id, reason: 'not-stored' },
+    ]);
+    // Read back as the Ride screen lists it: the workout A had, unmarked.
+    expect((await workoutsOn(a.on)).map((row) => row.name)).toStrictEqual(['Both']);
+    expect([...workoutsChangedBySync(a.on.account)]).toStrictEqual([]);
+    // And the instance still holds B's, which A did not send over.
+    expect(await instanceItem(a.on, 'workout', workout.id)).toMatchObject({ name: 'From B' });
+    account.setItem = keep;
+    // Marks left for workouts A no longer holds fill the list: they go
+    // first, so they do not stand in the way of this one.
+    for (let index = 0; index < MOST_MARKED_BY_SYNC; index += 1) {
+      markChangedBySync(a.on.account, `gone-${String(index)}`, 1);
+    }
+    expect(workoutsChangedBySync(a.on.account).size).toBe(MOST_MARKED_BY_SYNC);
+
+    const pulled = await a.on.harness.write((store) =>
+      syncWithInstance(
+        syncDependencies(
+          a.on,
+          new Proxy(store, {
+            get(target, property) {
+              if (property === 'putWorkout') {
+                return async (...args: Parameters<typeof target.putWorkout>) => {
+                  const id = await target.putWorkout(...args);
+                  order.push('written');
+                  return id;
+                };
+              }
+              const value: unknown = Reflect.get(target, property);
+              return typeof value === 'function'
+                ? (value as (...args: unknown[]) => unknown).bind(target)
+                : value;
+            },
+          }),
+        ),
+      ),
+    );
+    stop();
+    expect(pulled).toMatchObject({ workoutsPulled: 1, workoutsPushed: 0, failures: [] });
     expect((await workoutsOn(a.on)).map((row) => row.name)).toStrictEqual(['From B']);
+    // Told once, after the workout was written: a list read then is the new one.
+    expect(order).toStrictEqual(['written', 'told']);
+    // A's copy was replaced by the sync, and A's own storage says which one —
+    // read as the Ride screen reads it. B's own change marks nothing on B.
+    expect([...workoutsChangedBySync(a.on.account)]).toStrictEqual([workout.id]);
+    expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([]);
+    // The mark names the version written: the record's own stamp, which is
+    // later than the record it replaced though the clock has not moved.
+    const stamped = (await workoutsOn(a.on))[0]?.updatedAt;
+    expect(stamped).toBe(Math.max(NOW, workout.updatedAt + 1));
+    expect(marksChangedBySync(a.on.account).get(workout.id)).toBe(stamped);
+    // Replaced again in the same second: a later version, and the mark is its.
+    await b.on.harness.write(async (store) =>
+      store.putWorkout(renamed((await store.getWorkout(LOCAL_ATHLETE, workout.id))!, 'B twice')),
+    );
+    expect(await b.sync()).toMatchObject({ workoutsPushed: 1, failures: [] });
+    expect(await a.sync()).toMatchObject({ workoutsPulled: 1, failures: [] });
+    expect((await workoutsOn(a.on)).map((row) => row.name)).toStrictEqual(['B twice']);
+    const again = (await workoutsOn(a.on))[0]?.updatedAt;
+    expect(again).toBe((stamped ?? 0) + 1);
+    expect(marksChangedBySync(a.on.account).get(workout.id)).toBe(again);
 
     // Changed on both: each device's own change wins on it, and is sent.
     await b.on.harness.write(async (store) =>
@@ -2293,9 +2382,20 @@ describe('the rider’s saved workouts, through to the agent’s tool (#1100)', 
     expect(await a.sync()).toMatchObject({ workoutsPushed: 1, workoutsPulled: 0, failures: [] });
     expect((await workoutsOn(a.on)).map((row) => row.name)).toStrictEqual(['A wins']);
     expect(await instanceItem(a.on, 'workout', workout.id)).toMatchObject({ name: 'A wins' });
+    // Still marked on A: sending A's own change says nothing about whether
+    // the rider was shown the change the earlier sync brought.
+    expect([...workoutsChangedBySync(a.on.account)]).toStrictEqual([workout.id]);
     // B, unchanged since its own push, now brings A's back.
     expect(await b.sync()).toMatchObject({ workoutsPulled: 1, workoutsPushed: 0, failures: [] });
     expect((await workoutsOn(b.on)).map((row) => row.name)).toStrictEqual(['A wins']);
+    // And B's copy is the one a sync replaced this time.
+    expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([workout.id]);
+
+    // B deletes it, by the store alone: the next sync takes its mark too.
+    await b.on.harness.write((store) => store.deleteWorkout(LOCAL_ATHLETE, workout.id));
+    expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([workout.id]);
+    expect(await b.sync()).toMatchObject({ workoutsDeletedOnInstance: 1, failures: [] });
+    expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([]);
   }, 60_000);
 
   it('writes nothing, and remembers nothing, for a workout on the instance this program would not read', async () => {
@@ -2719,6 +2819,8 @@ describe('a pull does not undo a change made here while it waited on the instanc
       );
       expect(report).toMatchObject({ workoutsPulled: 0, workoutsPushed: 0, failures: [] });
       expect((await workoutsOn(b.on)).map((row) => row.name)).toStrictEqual(['Typed on B']);
+      // The sync replaced nothing, so it left no mark that it had.
+      expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([]);
 
       expect(await b.sync()).toMatchObject({ workoutsPushed: 1, workoutsPulled: 0, failures: [] });
       expect(await instanceItem(a.on, 'workout', workout.id)).toMatchObject({ name: 'Typed on B' });
@@ -2727,11 +2829,15 @@ describe('a pull does not undo a change made here while it waited on the instanc
 
     it('keeps a workout deleted here in the wait deleted, and deletes it on the instance at the next sync', async () => {
       const { a, b } = await pending();
+      // Marked by an earlier sync, and not yet shown to the rider.
+      markChangedBySync(b.on.account, workout.id, 1);
       const report = await syncEditingBefore(b.on, 'putWorkout', (store) =>
         store.deleteWorkout(LOCAL_ATHLETE, workout.id),
       );
       expect(report).toMatchObject({ workoutsPulled: 0, failures: [] });
       expect(await workoutsOn(b.on)).toStrictEqual([]);
+      // The refused pull put back the mark there was: the version it named.
+      expect([...marksChangedBySync(b.on.account)]).toStrictEqual([[workout.id, 1]]);
 
       expect(await b.sync()).toMatchObject({
         workoutsDeletedOnInstance: 1,
@@ -2757,6 +2863,7 @@ describe('a pull does not undo a change made here while it waited on the instanc
       const report = await syncEditingBefore(b.on, 'putWorkout', nothing);
       expect(report).toMatchObject({ workoutsPulled: 1, failures: [] });
       expect((await workoutsOn(b.on)).map((row) => row.name)).toStrictEqual(['From A']);
+      expect([...workoutsChangedBySync(b.on.account)]).toStrictEqual([workout.id]);
     }, 60_000);
   });
 
