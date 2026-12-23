@@ -581,6 +581,12 @@ describe('the ground’s program — #4639', () => {
     );
   });
 
+  it('fades the worn verge’s break-up by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      'float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));',
+    );
+  });
+
   it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
     const { fragment } = ground(ALL_SURFACES);
     const varied = fragment.indexOf('diffuseColor.rgb *= oylGrassTone(');

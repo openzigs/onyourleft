@@ -5402,6 +5402,23 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grass.far.changed).toBe(0);
   });
 
+  test('breaks the worn verge up near the camera and draws it even past where the break-up fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    console.log(fadeLine('verge', fades.verge.stations));
+    const verge = fadeRead(fades.verge);
+    expect(verge.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins, 0.6 m up the road is another
+    // piece of the break-up's noise, and the verge is drawn differently.
+    expect(verge.near.changed).toBeGreaterThan(0);
+    // Past its end the break-up is its mean wherever the rider is: not one
+    // byte moves. A fade that never begins leaves the noise there, 15 pixels
+    // of the 20 measured, and this is red.
+    expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(verge.far.changed).toBe(0);
+  });
+
   test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({
     harnessRun,
   }) => {
