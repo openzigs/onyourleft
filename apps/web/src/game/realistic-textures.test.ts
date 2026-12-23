@@ -154,8 +154,9 @@ import {
   type RealisticTrees,
 } from './realistic-assets';
 import { GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
-import { GROWN_SPECIES as EVERY_GROWN_SPECIES, growTree } from './grown-trees';
-import { isPlantedShape, SCENERY_SETTINGS, shapeNameFor } from './scenery-plan';
+import { PLANTED_GROWN_SPECIES as GROWN_SPECIES, plantedGrownMapFiles } from './grown-maps-testing';
+import { growTree } from './grown-trees';
+import { SCENERY_SETTINGS, shapeNameFor } from './scenery-plan';
 import {
   accessorValues,
   chainLinkFacts,
@@ -410,24 +411,6 @@ function served(): (() => void)[] {
       const file =
         transcoder === undefined ? join(PUBLIC, path) : transcoderSource(WEB, transcoder);
       return new Uint8Array(readFileSync(file));
-    }),
-  ];
-}
-
-/**
- * The species grown in code that a setting plants — #4640: the two bushes.
- * The renderer grows no other and fetches no other's bark
- * (`scenery-plan.ts` §`isPlantedShape`), so these are what a load can show.
- */
-const GROWN_SPECIES = EVERY_GROWN_SPECIES.filter((species) => isPlantedShape(species.id));
-
-/** The grown species' maps a load asks for: the leaf atlas, and a planted species' bark. */
-function plantedGrownMapFiles(): string[] {
-  return [
-    ...Object.values(REALISTIC_GROWN_LEAVES),
-    ...GROWN_SPECIES.flatMap((species) => {
-      const bark = GROWN_WEAR[species.id]?.bark;
-      return bark === undefined ? [] : Object.values(REALISTIC_GROWN_BARK[bark]);
     }),
   ];
 }
