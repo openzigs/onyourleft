@@ -434,7 +434,7 @@ export function routeFromDraft(draft: RouteDraft, options: DraftSaveOptions): Sa
       };
     }
   } catch (error: unknown) {
-    // `no-distance`: every waypoint in one place. The domain's message names
+    // `no-distance`: a line under a metre long. The domain's message names
     // the problem and no coordinate (ADR 0004 decision D).
     if (error instanceof RouteError) return refuse('not-a-route', `${error.message}.`);
     throw error;

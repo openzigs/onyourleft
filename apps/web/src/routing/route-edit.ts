@@ -31,7 +31,13 @@
  * per sample on a 100 m stretch in a long route). Inside a short stretch the
  * spacing can be 7.5 m against 10 m, so a consumer that indexes by
  * `index * resolution` (`gridAt`, the racing line, landform) can drift by up to
- * about half a sample per edit.
+ * half a sample per edit, and by nearly a whole one where the new stretch is
+ * shorter than half a sample.
+ *
+ * ⚠️ **On a line spaced under a metre it is nearly two samples, about 20 m.**
+ * Such a line is thinned as it is edited ({@link replaceStretch}), and what is
+ * left over at each of its ends is a piece shorter than a sample. Each piece
+ * can put a distance out by nearly a whole sample, and so can the new stretch.
  *
  * ⚠️ **Kept gradients near a seam describe the old line.** A kept sample keeps
  * its gradient byte for byte, but a gradient is fitted over a window of heights,
@@ -304,11 +310,13 @@ export type StretchEnd = number | 'new-end';
  * The spacing a new stretch of `profile` is sampled at: the route's own, or
  * {@link PROFILE_RESOLUTION_METRES} where that is under a metre.
  *
- * Only a route saved before `routeProfile` refused a line under
+ * In practice only a route saved before `routeProfile` refused a line under
  * {@link MINIMUM_ROUTE_METRES}, or one edited from such a route, is spaced that
- * finely: the spacing was the length of the line. It says nothing of how a road
- * should be sampled, and a stretch of any length sampled at it is slow to build
- * or is refused for the samples it would be.
+ * finely: the spacing was the length of the line. A route barely over a metre
+ * long can come out of an edit so too, because a stretch is a whole number of
+ * samples: 1.002 m given an end at 2.6 m is spaced at 0.87 m. Neither spacing
+ * says how a road should be sampled, and a stretch of any length sampled at it
+ * is slow to build or is refused for the samples it would be.
  */
 function stretchSpacing(profile: RouteProfile): number {
   return profile.resolution >= MINIMUM_ROUTE_METRES
@@ -368,9 +376,13 @@ export function replaceStretch(
   ) {
     throw new RouteError('invalid-option', 'a stretch must start before it ends, on the route');
   }
-  const spacing = stretchSpacing(profile);
+  const wanted = stretchSpacing(profile);
   // 1 for every line but one spaced under a metre.
-  const every = Math.round(spacing / profile.resolution);
+  const every = Math.round(wanted / profile.resolution);
+  // ⚠️ The spacing the kept samples come out at, not the one wanted: every 11th
+  // sample at 0.95 m is 10.45 m, and beside a stretch sampled at 10 m the
+  // difference adds up along the line. Infinite steps are a line spaced at 0.
+  const spacing = Number.isFinite(every) ? every * profile.resolution : wanted;
   const before = from === 'new-start' ? [] : indicesTowards(from, 0, every).reverse();
   const after = to === 'new-end' ? [] : indicesTowards(to, last, every);
 

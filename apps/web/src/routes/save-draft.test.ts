@@ -128,7 +128,9 @@ describe('what is refused, and nothing is saved — #2006', () => {
     if (outcome.status !== 'refused') throw new Error('saved a route with no length');
     expect(outcome.refusal.code).toBe('not-a-route');
     // ADR 0004 decision D: the message names the problem, never the place.
-    expect(outcome.refusal.message).not.toMatch(/40|105/);
+    expect(outcome.refusal.message).toBe(
+      'this route is less than a metre long, which is too short to follow.',
+    );
   });
 });
 
