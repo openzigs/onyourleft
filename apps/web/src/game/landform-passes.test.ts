@@ -264,4 +264,54 @@ describe('clearReach stops no side short of a taken pass — #2205, #1996', () =
     expect(facing).toBeGreaterThanOrEqual(TERRAIN_COLUMN_OFFSETS[1] as number);
     expect(6 - (TERRAIN_COLUMN_OFFSETS[2] as number)).toBeLessThan(ROAD_CLEARANCE_METRES);
   });
+
+  /**
+   * A road north from the origin, a point every 2 m, and after it a second
+   * road east across its line `before` metres short of `(0, start)`, whose
+   * first point is taken so that nothing joins the two. With the row of the
+   * second road 1 m to one side of the first one's line.
+   */
+  function crossedBefore(
+    start: number,
+    before: number,
+  ): { centre: CorridorPoint[]; crossing: number } {
+    const centre: CorridorPoint[] = [];
+    for (let row = 0; row < 20; row += 1) {
+      centre.push({ x: 0, y: 0, z: row * 2, distance: row * 2, along: row * 2 });
+    }
+    for (let row = 0; row < 12; row += 1) {
+      const along = 100 + row * 2;
+      centre.push({ x: -11 + row * 2, y: 0, z: start - before, distance: along, along });
+    }
+    return { centre, crossing: 20 + 6 };
+  }
+
+  it('stops another pass’s ground where a drawn run STARTS, not a clearance before it — #4599', () => {
+    // The first road's first five points are taken, so its drawn run starts
+    // at (0, 10); the second road crosses its line 12 m before that.
+    const { centre, crossing } = crossedBefore(10, 12);
+    const roles = new Uint8Array(centre.length);
+    roles.fill(1, 0, 5);
+    roles[20] = 1;
+    const reach = clearReach(centre, ribbonNormals(centre), unbounded(centre.length), roles);
+    const facing = Math.min(reach[crossing * 2] as number, reach[crossing * 2 + 1] as number);
+    // Up to the run's first point, 12 m off: a capsule stopped it a
+    // clearance short, at 8 m.
+    expect(facing).toBeGreaterThan(12 - 0.5);
+    expect(facing).toBeLessThanOrEqual(12);
+    // The side facing away is as it was.
+    expect(Math.max(reach[crossing * 2] as number, reach[crossing * 2 + 1] as number)).toBe(
+      Number.POSITIVE_INFINITY,
+    );
+  });
+
+  it('still stops it a clearance before the corridor’s own first point, where the road goes on unseen', () => {
+    const { centre, crossing } = crossedBefore(0, 12);
+    const roles = new Uint8Array(centre.length);
+    roles[20] = 1;
+    const reach = clearReach(centre, ribbonNormals(centre), unbounded(centre.length), roles);
+    const facing = Math.min(reach[crossing * 2] as number, reach[crossing * 2 + 1] as number);
+    expect(facing).toBeLessThan(12 - ROAD_CLEARANCE_METRES + 0.5);
+    expect(facing).toBeGreaterThan(12 - ROAD_CLEARANCE_METRES - 0.5);
+  });
 });
