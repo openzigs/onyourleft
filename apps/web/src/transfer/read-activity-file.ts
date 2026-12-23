@@ -116,7 +116,10 @@ export type ImportFaultCode =
   | 'no-timestamped-samples'
   /** @see MAXIMUM_IMPORTED_SAMPLES */
   | 'too-many-samples'
-  /** Larger than the largest file of its format this client reads. @see maximumFileBytes */
+  /**
+   * Larger than the largest file of its format this client reads, or with more
+   * points in it than the codec takes. @see maximumFileBytes
+   */
   | 'too-large';
 
 /**
@@ -458,6 +461,11 @@ function decode<T>(run: () => T): T {
     return run();
   } catch (cause: unknown) {
     if (cause instanceof FitDecodeError || cause instanceof ActivityXmlError) {
+      // A file with more points in it than a decoder takes is a file that is
+      // too large, whatever its bytes came to.
+      if (cause.code === 'too-many-points') {
+        throw new ActivityImportError('too-large', cause.message, { cause });
+      }
       throw new ActivityImportError('undecodable', cause.message, { cause });
     }
     throw cause;

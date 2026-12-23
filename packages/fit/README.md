@@ -84,6 +84,7 @@ and **collects a fault** when the file is readable up to a point.
 | `bad-signature` | bytes 8..11 are not `.FIT` |
 | `bad-header-crc` | the 14-byte header's CRC does not match its first twelve bytes |
 | `bad-file-crc` | the trailing CRC does not match the bytes it covers |
+| `too-many-points` | `decodeFitRoute` only: more points than a route is read with (`MAXIMUM_POINTS`, 1 500 000) |
 
 | Collected | When |
 |---|---|
@@ -268,8 +269,8 @@ two tables agree. If they ever disagree, that test says so.
 **No number was taken from a Garmin SDK artefact, from `Profile.xlsx`, or from GPL/AGPL prior-art
 source.** Reading prior art to check a protocol detail is permitted by `docs/agents/scope-and-ip.md` §6; copying from
 it is not, and nothing was copied. That includes the sixteen-entry CRC nibble table the public
-documentation presents inside a C routine: the routine is expression, so `src/decode/crc.ts` derives
-the loop from the polynomial instead, and `crc.test.ts` regenerates the nibble table from the same
+documentation presents inside a C routine: the routine is expression, so `src/decode/crc.ts` works its
+own table out from the polynomial instead, and `crc.test.ts` regenerates the nibble table from the same
 polynomial and asserts the two agree.
 
 > ⚠️ **Two of the numbers below rest on the corpus alone**, and that is stated rather than hidden.
@@ -677,8 +678,16 @@ most `MAXIMUM_DEPTH` deep, and at most `MAXIMUM_ATTRIBUTES` (256) attributes on 
 laps, a GPX `<trkseg>` or `<rte>` being one: past that the points of later laps join the last lap
 listed, none is lost, and one `too-many-laps` fault is collected.
 
-`gpxRouteLengthMetres` reads how long the line of a GPX route is and nothing else: the points
-`decodeGpxRoute` would build its profile from, with no profile built, no point kept and no fault
+GPX, TCX and a FIT file read as a route are all held to `MAXIMUM_POINTS` (1 500 000): one more is
+`too-many-points`, thrown at the point past the limit before it is made. `src/point-limit.ts` says how
+the number was chosen, and that no ride or route the other limits admit reaches it. A TCX or FIT
+route's course points count with its line's.
+
+A decoder keeps at most `MAXIMUM_FAULTS_PER_CODE` (1 000) faults of each code, the first ones, and
+past that it drops a bad value without making a fault, or an error of any kind, for it.
+
+`gpxRouteOutline` reads how long the line of a GPX route is, and whether `decodeGpxRoute` could build
+a profile from it: from the points that would, with no profile built, no point kept and no fault
 collected. It throws for a document that is not well-formed GPX, as `decodeGpxRoute` does.
 
 ## 8. Route export — #74, and the four questions it asks

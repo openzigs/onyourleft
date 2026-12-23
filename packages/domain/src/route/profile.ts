@@ -103,6 +103,23 @@ export const PROFILE_RESOLUTION_METRES = 10;
 export const MAXIMUM_ROUTE_METRES = 8_000_000;
 
 /**
+ * The shortest line a profile is built for: **1 metre**.
+ *
+ * Points closer together than this over a whole line are one place, and the
+ * line is refused with `no-distance` as points that are exactly one place are.
+ *
+ * How the number was chosen: a consumer receiver places a point to a few
+ * metres, a bicycle is longer than a metre, and it is a tenth of
+ * {@link PROFILE_RESOLUTION_METRES}, so a line under it is no route anybody
+ * can ride and no file of one is refused by it. It is far above what rounding
+ * makes of a distance of nought.
+ *
+ * It is measured before a loop's closing gap is added, so that whether a line
+ * is long enough does not depend on `loop`.
+ */
+export const MINIMUM_ROUTE_METRES = 1;
+
+/**
  * The most samples a profile holds: what {@link MAXIMUM_ROUTE_METRES} comes to
  * at the default resolution, 800 001.
  *
@@ -240,9 +257,27 @@ export interface RouteProfile {
   readonly positions: readonly GeographicPosition[];
 }
 
-/** An odd sample count covering `windowMetres` at `resolution`, never below 3. */
-function windowSamples(windowMetres: number, resolution: number): number {
-  const half = Math.max(1, Math.round(windowMetres / resolution / 2));
+/**
+ * The most samples a window reaches to each side on a grid too short to say:
+ * the wider default window, the gradient's, at one sample to
+ * {@link MINIMUM_ROUTE_METRES}.
+ *
+ * That is twice what a default window needs on the shortest line there is, so
+ * the bound in {@link windowSamples} changes no profile built with them.
+ */
+const SHORT_GRID_REACH = GRADIENT_WINDOW_METRES / MINIMUM_ROUTE_METRES;
+
+/**
+ * An odd sample count covering `windowMetres` at `resolution`, never below 3.
+ *
+ * Bounded by `count`, the grid's own number of samples: a window that reaches
+ * that far to each side already covers the whole grid from any sample of it,
+ * and past the ends there is only the end sample repeated (`clamped`). On a
+ * short grid those repeats are still counted, up to {@link SHORT_GRID_REACH}.
+ */
+function windowSamples(windowMetres: number, resolution: number, count: number): number {
+  const wanted = Math.max(1, Math.round(windowMetres / resolution / 2));
+  const half = Math.min(wanted, Math.max(count, SHORT_GRID_REACH));
   return half * 2 + 1;
 }
 
@@ -527,8 +562,9 @@ export function routeLengthMetres(points: readonly RoutePoint[]): number {
  * @throws {RouteError} for every way a route can fail to be one — see
  * {@link RouteErrorCode}. Each message names the problem and the constraint,
  * because a route is a file a rider chose rather than a call a programmer made.
- * A line longer than {@link MAXIMUM_ROUTE_METRES} is refused before any array
- * is sized from its length.
+ * A line longer than {@link MAXIMUM_ROUTE_METRES}, or shorter than
+ * {@link MINIMUM_ROUTE_METRES}, is refused before any array is sized from its
+ * length.
  */
 export function routeProfile(
   given: readonly RoutePoint[],
@@ -590,7 +626,8 @@ export function routeProfile(
     cumulative.push((cumulative[index - 1] as number) + step);
   }
   const total = cumulative[cumulative.length - 1] as number;
-  if (total <= 0) {
+  // The line as it was given, without a loop's closing gap.
+  if ((cumulative[given.length - 1] as number) < MINIMUM_ROUTE_METRES) {
     throw new RouteError(
       'no-distance',
       'every point of this route is in the same place, so the route has no length',
@@ -645,8 +682,8 @@ export function routeProfile(
   // sample is the first point's own, and the median keeps an end's value
   // because the window replicates it past the end (`clamped`) — measured by
   // mutation, an explicit copy here changed nothing.
-  const despiked = medianFilter(sampled, windowSamples(despikeWindow, resolution));
-  const grades = slopes(despiked, windowSamples(gradientWindow, resolution), resolution);
+  const despiked = medianFilter(sampled, windowSamples(despikeWindow, resolution, count));
+  const grades = slopes(despiked, windowSamples(gradientWindow, resolution, count), resolution);
   if (loop) {
     // #440: the gradient is NOT continuous without help — each end's slope is
     // fitted over its own neighbourhood — and a step in the gradient at the

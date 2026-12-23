@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { distanceBetween, metres, seconds, unixSeconds, watts } from '@onyourleft/domain';
 import {
+  ActivityXmlError,
   decodeFitActivity,
   decodeGpx,
   decodeTcx,
@@ -21,6 +22,7 @@ import {
   encodeGpx,
   encodeTcx,
   MAXIMUM_FIT_FILE_BYTES,
+  MAXIMUM_POINTS,
   MAXIMUM_XML_DOCUMENT_BYTES,
   trackPointsOf,
   type FitRecord,
@@ -422,6 +424,16 @@ describe('a file larger than the largest of its format this client reads', () =>
       );
     },
   );
+
+  it('refuses a file with more points than the codec takes as too large, not as damaged', () => {
+    const many = `<gpx><trk><trkseg>${'<trkpt/>'.repeat(MAXIMUM_POINTS + 1)}</trkseg></trk></gpx>`;
+    const bytes = new TextEncoder().encode(many);
+    expect(bytes.length).toBeLessThan(maximumFileBytes('gpx'));
+    const over = refusalOf(() => readActivityFile('many.gpx', bytes));
+    expect(over.code).toBe('too-large');
+    expect(over.message).toContain(String(MAXIMUM_POINTS));
+    expect(over.cause).toBeInstanceOf(ActivityXmlError);
+  });
 
   it('holds each format to its codec’s own limit', () => {
     expect(maximumFileBytes('fit')).toBe(MAXIMUM_FIT_FILE_BYTES);

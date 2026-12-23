@@ -467,7 +467,10 @@ class Parser {
   }
 
   #pop(prefix: string): void {
-    this.#namespaces.get(prefix)?.pop();
+    const bindings = this.#namespaces.get(prefix);
+    bindings?.pop();
+    // A prefix nothing in scope binds is not kept.
+    if (bindings?.length === 0) this.#namespaces.delete(prefix);
   }
 
   #resolve(prefix: string | undefined, offset: number, isElement: boolean): string | undefined {

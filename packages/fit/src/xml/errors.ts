@@ -53,6 +53,13 @@ export type ActivityXmlFaultCode =
   | 'attribute-limit-exceeded'
   /** A document longer than the parser will read. Thrown before any of it is. */
   | 'document-too-large'
+  /**
+   * More points than a decoder holds. Thrown at the first one past the limit,
+   * before it is made.
+   *
+   * @see MAXIMUM_POINTS
+   */
+  | 'too-many-points'
   /** An element carries the same attribute name twice. */
   | 'duplicate-attribute'
   /** A namespace prefix nothing in scope has bound. */

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { decodeGpxRoute, gpxRouteLengthMetres } from '../route/gpx-route';
+import { decodeGpxRoute, gpxRouteOutline } from '../route/gpx-route';
 import { decodeTcxRoute } from '../route/tcx-route';
 import { ActivityXmlError } from './errors';
 import { decodeGpx } from './gpx';
@@ -30,7 +30,7 @@ const READERS: readonly [string, (text: string) => unknown][] = [
   ['parseXml', (text) => parseXml(text, {})],
   ['decodeGpx', decodeGpx],
   ['decodeGpxRoute', (text) => decodeGpxRoute(text)],
-  ['gpxRouteLengthMetres', gpxRouteLengthMetres],
+  ['gpxRouteOutline', gpxRouteOutline],
   ['decodeTcx', decodeTcx],
   ['decodeTcxRoute', (text) => decodeTcxRoute(text)],
 ];

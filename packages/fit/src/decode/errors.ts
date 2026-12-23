@@ -43,6 +43,13 @@ export type FitFaultCode =
   | 'bad-header-crc'
   /** The trailing CRC does not match the bytes it covers. Thrown. */
   | 'bad-file-crc'
+  /**
+   * A file read as a route holds more points than a decoder holds. Thrown at
+   * the first one past the limit, before it is made.
+   *
+   * @see MAXIMUM_POINTS
+   */
+  | 'too-many-points'
   /** The header promises more data than the file contains. Collected. */
   | 'truncated-file'
   /** A message runs off the end of the available bytes. Collected. */

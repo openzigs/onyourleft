@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `gpxRouteLengthMetres` reads a length and reports nothing else: it builds no
+ * `gpxRouteOutline` answers its two questions and reports nothing else: it builds no
  * fault for a value it cannot read. Held by counting every `ActivityXmlError`
  * made while it runs, through a module mock, which is why this is its own
  * file.
@@ -23,7 +23,7 @@ vi.mock('../xml/errors', async (importOriginal) => {
 });
 
 const { decodeGpx } = await import('../xml/gpx');
-const { gpxRouteLengthMetres } = await import('./gpx-route');
+const { gpxRouteOutline } = await import('./gpx-route');
 
 /** A track whose every other point cannot be read, one way or another. */
 function trackWithUnreadableValues(points: number): string {
@@ -52,7 +52,7 @@ describe('reading a route’s length', () => {
     expect(built.count).toBeGreaterThanOrEqual(200);
 
     built.count = 0;
-    const length = gpxRouteLengthMetres(text);
+    const length = gpxRouteOutline(text).lengthMetres;
     expect(built.count).toBe(0);
     // And it still read the line: 200 points a ten-thousandth of a degree
     // apart, each about eleven metres from the one before.
@@ -61,7 +61,7 @@ describe('reading a route’s length', () => {
 
   it('builds the one error it throws for a document it refuses', () => {
     built.count = 0;
-    expect(() => gpxRouteLengthMetres('<kml/>')).toThrow();
+    expect(() => gpxRouteOutline('<kml/>')).toThrow();
     expect(built.count).toBe(1);
   });
 });

@@ -160,9 +160,10 @@ function onClimb(profile: RouteProfile, nearest: number, step: number): boolean 
  * at or past its end. What `RotationView.climbAheadM` is given.
  *
  * A route shorter than {@link COURSE_HILL_LEAST_METRES} has no room for a
- * climb, so it reads `null` before its spacing is looked at: `routeProfile`
- * gives a route under a metre long a spacing under a metre, and a group ride
- * on one must not stop on its first tick.
+ * climb, so it reads `null` before its spacing is looked at: a profile stored
+ * before `routeProfile` refused a line under `MINIMUM_ROUTE_METRES` may have a
+ * spacing under a metre, and a group ride on one must not stop on its first
+ * tick.
  *
  * @throws {GroupRideError} `view-out-of-range` for a profile of a climb's
  *   least length or more whose `resolution` is not a finite number of metres,

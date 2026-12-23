@@ -230,7 +230,7 @@ function unreadableRouteText(fileName: string): string {
   return `${fileName} isn’t a route this app can read.`;
 }
 
-/** What a rider is told about a file larger than the largest the importer reads. */
+/** What a rider is told about a file larger, or with more points, than the importer reads. */
 export function routeFileTooLargeText(fileName: string): string {
   return `${fileName} is too large for this app to read as a route.`;
 }
@@ -315,7 +315,9 @@ function routeFromDecoder(
       // coordinate (ADR 0004 decision D), so they are safe to pass through.
       return refuse(
         'unreadable-file',
-        unreadableRouteText(options.fileName),
+        error.code === 'too-many-points'
+          ? routeFileTooLargeText(options.fileName)
+          : unreadableRouteText(options.fileName),
         // #4017's plain sentence for the rider; #2741's, which names the
         // format the bytes were read as, is the detail behind the toggle.
         `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: ${error.message}`,

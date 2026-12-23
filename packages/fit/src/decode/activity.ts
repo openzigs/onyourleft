@@ -63,31 +63,18 @@ import type {
   UnixSeconds,
   Watts,
 } from '@onyourleft/domain';
-import {
-  beatsPerMinute,
-  degreesCelsius,
-  eventTicks,
-  fitAltitudeToMetres,
-  fitTimestampToUnixSeconds,
-  isFitSystemTime,
-  latitudeSemicircles,
-  longitudeSemicircles,
-  metres,
-  metresPerSecond,
-  revolutionsPerMinute,
-  seconds,
-  semicirclesToPosition,
-  UnitError,
-  watts,
-} from '@onyourleft/domain';
+import { UnitError } from '@onyourleft/domain';
 
 import type { FitFieldValue } from './base-types';
 import { isInvalidByteArray, readFieldValue } from './base-types';
 import type { FitContainer, FitFileHeader, FitMessage } from './container';
 import { streamFitContainer } from './container';
 import { FitDecodeError } from './errors';
+import type { FaultList } from '../fault-list';
 import { faultList } from '../fault-list';
-import { FIELD, GLOBAL_MESSAGE, SCALE } from './profile';
+import type { Measure } from '../measures';
+import { FIT_MEASURE, MEASURE, SEMICIRCLES } from '../measures';
+import { FIELD, GLOBAL_MESSAGE } from './profile';
 
 /**
  * A FIT `date_time`, which is two different things sharing one field.
@@ -305,13 +292,14 @@ function quantity<T>(
   message: FitMessage,
   fieldNumber: number,
   what: string,
-  make: (raw: number) => T,
-  faults: FitDecodeError[],
+  measure: Measure<T>,
+  faults: FaultList<FitDecodeError>,
 ): T | undefined {
   const found = field(message, fieldNumber);
   if (found?.numeric === undefined) return undefined;
+  if (!measure.admits(found.numeric) && !faults.takes('invalid-field-value')) return undefined;
   try {
-    return make(found.numeric);
+    return measure.make(found.numeric);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -331,7 +319,7 @@ function dateTime(
   message: FitMessage,
   fieldNumber: number,
   what: string,
-  faults: FitDecodeError[],
+  faults: FaultList<FitDecodeError>,
 ): FitDateTime | undefined {
   const compressed =
     fieldNumber === FIELD.timestamp && field(message, FIELD.timestamp) === undefined
@@ -339,10 +327,10 @@ function dateTime(
       : undefined;
   const raw = compressed ?? numeric(message, fieldNumber);
   if (raw === undefined) return undefined;
+  const measure = FIT_MEASURE.dateTime;
+  if (!measure.admits(raw) && !faults.takes('invalid-field-value')) return undefined;
   try {
-    return isFitSystemTime(raw)
-      ? { kind: 'systemTime', sinceDeviceStart: seconds(raw) }
-      : { kind: 'instant', instant: fitTimestampToUnixSeconds(raw) };
+    return measure.make(raw);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -361,12 +349,13 @@ function dateTime(
 
 function readPosition(
   message: FitMessage,
-  faults: FitDecodeError[],
+  faults: FaultList<FitDecodeError>,
 ): GeographicPosition | undefined {
   const latitude = numeric(message, FIELD.record.positionLatitude);
   const longitude = numeric(message, FIELD.record.positionLongitude);
   if (latitude === undefined && longitude === undefined) return undefined;
   if (latitude === undefined || longitude === undefined) {
+    if (!faults.takes('invalid-field-value')) return undefined;
     faults.push(
       new FitDecodeError(
         'invalid-field-value',
@@ -377,13 +366,11 @@ function readPosition(
     );
     return undefined;
   }
+  if (!SEMICIRCLES.admits(latitude, longitude) && !faults.takes('invalid-field-value')) {
+    return undefined;
+  }
   try {
-    // The two labelling functions are distinct branded types, so these
-    // arguments cannot be transposed without a compile error. This is the one
-    // place in the decoder where an unlabelled sint32 becomes a coordinate, as
-    // `packages/domain`'s index.ts requires: "#30 and #31 must call them at the
-    // field read, where a reviewer can see which field is which".
-    return semicirclesToPosition(latitudeSemicircles(latitude), longitudeSemicircles(longitude));
+    return SEMICIRCLES.make(latitude, longitude);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -401,7 +388,7 @@ function readPosition(
 function readRecord(
   message: FitMessage,
   developerFields: readonly FitDeveloperField[],
-  faults: FitDecodeError[],
+  faults: FaultList<FitDecodeError>,
 ): FitRecord {
   return {
     timestamp: dateTime(message, FIELD.timestamp, 'record.timestamp', faults),
@@ -410,43 +397,31 @@ function readRecord(
       message,
       FIELD.record.altitude,
       'record.altitude',
-      fitAltitudeToMetres,
+      FIT_MEASURE.altitude,
       faults,
     ),
     distance: quantity(
       message,
       FIELD.record.distance,
       'record.distance',
-      (raw) => metres(raw / SCALE.distance),
+      FIT_MEASURE.distance,
       faults,
     ),
-    speed: quantity(
-      message,
-      FIELD.record.speed,
-      'record.speed',
-      (raw) => metresPerSecond(raw / SCALE.speed),
-      faults,
-    ),
+    speed: quantity(message, FIELD.record.speed, 'record.speed', FIT_MEASURE.speed, faults),
     heartRate: quantity(
       message,
       FIELD.record.heartRate,
       'record.heart_rate',
-      beatsPerMinute,
+      MEASURE.heartRate,
       faults,
     ),
-    cadence: quantity(
-      message,
-      FIELD.record.cadence,
-      'record.cadence',
-      revolutionsPerMinute,
-      faults,
-    ),
-    power: quantity(message, FIELD.record.power, 'record.power', watts, faults),
+    cadence: quantity(message, FIELD.record.cadence, 'record.cadence', MEASURE.cadence, faults),
+    power: quantity(message, FIELD.record.power, 'record.power', MEASURE.power, faults),
     temperature: quantity(
       message,
       FIELD.record.temperature,
       'record.temperature',
-      degreesCelsius,
+      MEASURE.temperature,
       faults,
     ),
     developerFields,
@@ -585,7 +560,7 @@ function createDescriptionCollector(limits: FitActivityLimits): {
   readonly descriptions: ReadonlyMap<string, FitDeveloperFieldDescription>;
   readonly descriptionList: readonly FitDeveloperFieldDescription[];
   /** The container's faults, and after them this pass's own, if it has one. */
-  faultsAfter: (container: readonly FitDecodeError[]) => FitDecodeError[];
+  faultsAfter: (container: readonly FitDecodeError[]) => FaultList<FitDecodeError>;
 } {
   const descriptions = new Map<string, FitDeveloperFieldDescription>();
   const descriptionList: FitDeveloperFieldDescription[] = [];
@@ -593,7 +568,7 @@ function createDescriptionCollector(limits: FitActivityLimits): {
   return {
     descriptions,
     descriptionList,
-    faultsAfter(container: readonly FitDecodeError[]): FitDecodeError[] {
+    faultsAfter(container: readonly FitDecodeError[]): FaultList<FitDecodeError> {
       const faults = faultList(container);
       if (leftOutAt !== undefined) {
         faults.push(
@@ -647,7 +622,7 @@ function createDescriptionCollector(limits: FitActivityLimits): {
 function createActivityAssembler(
   descriptions: ReadonlyMap<string, FitDeveloperFieldDescription>,
   descriptionList: readonly FitDeveloperFieldDescription[],
-  faults: FitDecodeError[],
+  faults: FaultList<FitDecodeError>,
   limits: FitActivityLimits,
 ): {
   accept: (message: FitMessage) => void;
@@ -730,6 +705,7 @@ function createActivityAssembler(
         // end of the file choose that identity, which is a decision a crafted
         // file should not get to make silently. See `duplicate-file-id`.
         if (fileId !== undefined) {
+          if (!faults.takes('duplicate-file-id')) break;
           faults.push(
             new FitDecodeError(
               'duplicate-file-id',
@@ -786,21 +762,21 @@ function createActivityAssembler(
             message,
             FIELD.lap.totalElapsedTime,
             'lap.total_elapsed_time',
-            (raw) => seconds(raw / SCALE.time),
+            FIT_MEASURE.duration,
             faults,
           ),
           totalTimerTime: quantity(
             message,
             FIELD.lap.totalTimerTime,
             'lap.total_timer_time',
-            (raw) => seconds(raw / SCALE.time),
+            FIT_MEASURE.duration,
             faults,
           ),
           totalDistance: quantity(
             message,
             FIELD.lap.totalDistance,
             'lap.total_distance',
-            (raw) => metres(raw / SCALE.distance),
+            FIT_MEASURE.distance,
             faults,
           ),
           developerFields: developerFieldsOf(message),
@@ -818,21 +794,21 @@ function createActivityAssembler(
             message,
             FIELD.session.totalElapsedTime,
             'session.total_elapsed_time',
-            (raw) => seconds(raw / SCALE.time),
+            FIT_MEASURE.duration,
             faults,
           ),
           totalTimerTime: quantity(
             message,
             FIELD.session.totalTimerTime,
             'session.total_timer_time',
-            (raw) => seconds(raw / SCALE.time),
+            FIT_MEASURE.duration,
             faults,
           ),
           totalDistance: quantity(
             message,
             FIELD.session.totalDistance,
             'session.total_distance',
-            (raw) => metres(raw / SCALE.distance),
+            FIT_MEASURE.distance,
             faults,
           ),
           numLaps: numeric(message, FIELD.session.numLaps),
@@ -846,7 +822,7 @@ function createActivityAssembler(
             message,
             FIELD.activity.totalTimerTime,
             'activity.total_timer_time',
-            (raw) => seconds(raw / SCALE.time),
+            FIT_MEASURE.duration,
             faults,
           ),
           numSessions: numeric(message, FIELD.activity.numSessions),
@@ -870,7 +846,7 @@ function createActivityAssembler(
             message,
             FIELD.hr.eventTimestamp,
             'hr.event_timestamp',
-            eventTicks,
+            FIT_MEASURE.eventTicks,
             faults,
           ),
         });
