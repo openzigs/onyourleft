@@ -834,6 +834,7 @@ import {
   TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SCALES,
+  SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
@@ -22689,14 +22690,19 @@ export function photographicGroundMaterial(
 #ifdef USE_MAP
 {
 ${blended ? groundBlendShares(bounded) : ''}
-  vec3 oylNear = texture2D(map, vMapUv).rgb;
+  // #4728: under snow the near sample is read mip levels down, so a blade of
+  // grass is not drawn as a streak on white. It is the rung's own biased
+  // read (@see withTextureLodBias, which this material is always given),
+  // moved by the snow: with no snow the bias is the rung's, to the bit.
+  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + ${glslFloat(SNOW_GRAIN_BLUR_LEVELS)} * oylGroundSnow).rgb;
   vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
   float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
   vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a
-  // quilt, fades to its mean with distance. A branch on a uniform: the grass
-  // runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
+  // quilt, fades to its mean with distance, and (#4728) what stays of it is
+  // its light and dark with none of its colour. A branch on a uniform: the
+  // grass runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
   // so its z is the depth in front of the camera as it stands.
   if (oylGroundSnow > 0.0) {
     float oylSnowFaded = smoothstep(${glslFloat(SNOW_GRAIN_FADE_METRES[0])}, ${glslFloat(SNOW_GRAIN_FADE_METRES[1])}, vViewPosition.z);

@@ -1272,6 +1272,27 @@ const GROUND_BLOB_WINDOW = [GROUND_BLOB_STATED - 0.05, GROUND_BLOB_STATED + 0.05
 const EVENED_RANGE_MAXIMUM = 4;
 
 /**
+ * What the snow beside the rider may have of the grass's own grain there, and
+ * must keep of it — #4728. Each is a share of the same block's figure with no
+ * snow, read off the same frame, so that a machine's own texture format
+ * (BC7 on CI's Linux, ASTC on a Mac) is in both halves. Set between what the
+ * pinned Chromium read on 2026-12-23 for the product and for each fault:
+ *
+ * | figure | grass | snow | the fault, and what it read |
+ * |---|---|---|---|
+ * | tint | 0.0397 | 0.0024 | the grass's colour kept in the snow's grain: 0.0086 |
+ * | streaks | 0.0244 | 0.0028 | the grain read with no blur: 0.0123 |
+ * | unevenness | 0.0453 | 0.0088 | no grain in the snow at all: 0.0036 |
+ *
+ * So the ceilings stand at 0.0048 and 0.0061 and the floor at 0.0059 on that
+ * machine. ⚠️ CHOSEN, about half way in ratio between the product and the
+ * fault: nothing but these readings says where a rider would see the line.
+ */
+const NEAR_SNOW_TINT_SHARE = 0.12;
+const NEAR_SNOW_STREAK_SHARE = 0.25;
+const NEAR_SNOW_UNEVENNESS_SHARE = 0.13;
+
+/**
  * #621's margins, read back off the drawing buffer. The control's is the
  * issue's own: two instances of one shape drawn untinted differ by under 2 %
  * in their widest channel. The product's is set under what the pinned Chromium
@@ -5010,6 +5031,48 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grounding.woodedBlobs).toBeGreaterThan(0);
     expect(grounding.woodedTriangles).toBe(2 * grounding.woodedBlobs);
     expect(grounding.woodedTriangles).toBeLessThanOrEqual(124);
+  });
+
+  test('draws the snow beside the rider with no colour of its own and no streaks, and not as a flat sheet — #4728', async ({
+    harnessRun,
+  }) => {
+    // One block of ground 3 m up the road from the rider and 8 m right of its
+    // centre line, read off the same frame under full snow, with no snow (the
+    // grass, the control) and under snow with every photograph at its mean
+    // (the flat sheet). @see nearSnowProbe
+    const { nearSnow } = await realistic(harnessRun);
+    const { snow, grass, evened } = nearSnow;
+    const figures = (name: string, grain: typeof snow): string =>
+      `${name} ${JSON.stringify(grain.mean.map(Math.round))} tint ${grain.tint.toFixed(4)}, ` +
+      `streaks ${grain.streaks.toFixed(4)}, unevenness ${grain.unevenness.toFixed(4)}`;
+    console.log(
+      `#4728: ${nearSnow.metres.toFixed(1)} m from the camera; ${figures('snow', snow)}; ` +
+        `${figures('grass', grass)}; ${figures('evened', evened)} ` +
+        `(range ${String(nearSnow.evenedRange)} bytes)`,
+    );
+    // Non-vacuity: the block is in the frame, beside the camera, where the
+    // snow's grain is all but whole (it is gone by SNOW_GRAIN_FADE_METRES[1]),
+    // and nothing but ground is in it: evened, every pixel of it is the same.
+    expect(nearSnow.inFrame).toBe(true);
+    expect(nearSnow.metres).toBeGreaterThan(0);
+    expect(nearSnow.metres).toBeLessThan(10);
+    expect(nearSnow.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
+    // And snow was drawn: lighter in every channel than the grass at its lightest.
+    expect(Math.min(...snow.mean)).toBeGreaterThan(Math.max(...grass.mean) * 1.5);
+    // THE CONTROL: the grass there has a grain with a colour and a pixel-wide
+    // streak to it, so each figure below sees what the snow must not have.
+    expect(grass.tint).toBeGreaterThan(0.02);
+    expect(grass.streaks).toBeGreaterThan(0.01);
+    // No colour of its own: what is left is what the light and the normal map
+    // give any ground. Read 0.0024 against the grass's 0.0397; with the grass's
+    // colour kept in the snow's grain it read 0.0086.
+    expect.soft(snow.tint).toBeLessThan(grass.tint * NEAR_SNOW_TINT_SHARE);
+    // No streaks: 0.0028 against the grass's 0.0244; read with no blur, 0.0123.
+    expect.soft(snow.streaks).toBeLessThan(grass.streaks * NEAR_SNOW_STREAK_SHARE);
+    // And not a flat sheet: 0.0088 against the grass's 0.0453; with the grain
+    // taken out of the snow altogether it read 0.0036, and evened it is nought.
+    expect.soft(snow.unevenness).toBeGreaterThan(grass.unevenness * NEAR_SNOW_UNEVENNESS_SHARE);
+    expect(evened.unevenness).toBeLessThan(snow.unevenness / 4);
   });
 
   test('compiles every shader it draws with — #501, the realistic half', async ({ harnessRun }) => {
