@@ -10,7 +10,9 @@
  * 1. The four packages (`@noble/post-quantum`, `@noble/curves`,
  *    `@noble/hashes`, `@noble/ciphers`) are pinned exactly in
  *    `packages/store/package.json`; a bump is a security change, read as a
- *    source diff.
+ *    source diff. Since `@noble/post-quantum` 0.8.0 the library no longer
+ *    depends on `@noble/ciphers`, so nothing loads that one (#4651); its pin
+ *    stays while ADR 0109 D-2 names four.
  * 2. **This is the only file that imports the library**, statically or
  *    dynamically, and nothing in `apps/instance` does: `eslint.config.js`
  *    §`NOBLE_IMPORT_FILE` refuses it anywhere else.
@@ -31,7 +33,8 @@
  * ## Loaded only when a sealed request is made
  *
  * The library is imported dynamically, on the first encapsulation, so the
- * ~17 KB it costs (ADR 0109 D-6) is not in the app's first load. An import
+ * ~20 KB gzipped it costs is not in the app's first load (about 17 KB when
+ * ADR 0109 D-6 measured 0.7.1; 20.3 KB with 0.8.1, #4651). An import
  * that FAILS — a chunk the network dropped — is not kept (#3935): the next
  * encapsulation imports again, rather than every `v: 2` request failing until
  * the app is reloaded ({@link loadOnce}).
