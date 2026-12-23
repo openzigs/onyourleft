@@ -37,6 +37,7 @@ import {
   type ControlRequest,
   type FitnessMachineChannel,
   type SimulationParameters,
+  type TrainerControl,
   type TrainerControlOptions,
 } from './fitness-machine-control';
 import {
@@ -913,6 +914,58 @@ describe('losing control', () => {
 
     expect(trainer.hasControl()).toBe(false);
     expect(reasons).toStrictEqual(['permission-lost']);
+  });
+
+  it.each<{
+    readonly write: string;
+    readonly opCode: number;
+    readonly send: (trainer: TrainerControl) => Promise<unknown>;
+  }>([
+    {
+      write: 'a target',
+      opCode: FTMS_OP_CODE.setTargetPower,
+      send: (trainer) => trainer.setTargetPower(watts(100)),
+    },
+    { write: 'a Stop', opCode: FTMS_OP_CODE.stopOrPause, send: (trainer) => trainer.stop() },
+    { write: 'a release', opCode: FTMS_OP_CODE.stopOrPause, send: (trainer) => trainer.letGo() },
+    {
+      write: 'a Request Control',
+      opCode: FTMS_OP_CODE.requestControl,
+      send: (trainer) => trainer.requestControl(),
+    },
+  ])(
+    'vouches for the held target no more once $write is answered Control Not Permitted',
+    async ({ opCode, send }) => {
+      const trainer = control({ reacquireControl: false });
+      const atTheLoss: unknown[] = [];
+      trainer.onControlLost(() => atTheLoss.push(trainer.targetPower()));
+      await trainer.requestControl();
+      await trainer.setTargetPower(watts(250));
+      expect(trainer.targetPower()).toStrictEqual({ kind: 'confirmed', target: 250 });
+      machine.answer(opCode, FTMS_RESULT_CODE.controlNotPermitted);
+
+      await expect(send(trainer)).rejects.toThrow(SensorError);
+      // The 250 W it last held, never the 100 W that was refused.
+      const unknown = { kind: 'unknown', attempted: 250 };
+      expect(atTheLoss).toStrictEqual([unknown]);
+
+      // Being granted control again says nothing of what the machine holds…
+      machine.answer(opCode, FTMS_RESULT_CODE.success);
+      await trainer.requestControl();
+      expect(trainer.targetPower()).toStrictEqual(unknown);
+      // …and the next answer to a target does.
+      await trainer.setTargetPower(watts(120));
+      expect(trainer.targetPower()).toStrictEqual({ kind: 'confirmed', target: 120 });
+    },
+  );
+
+  it('knows of no target after Control Not Permitted when it never had one', async () => {
+    const trainer = control({ reacquireControl: false });
+    await trainer.requestControl();
+    machine.answer(FTMS_OP_CODE.setTargetPower, FTMS_RESULT_CODE.controlNotPermitted);
+
+    await expect(trainer.setTargetPower(watts(250))).rejects.toThrow(SensorError);
+    expect(trainer.targetPower()).toStrictEqual({ kind: 'none' });
   });
 
   it('gives up its OWN control on a successful Reset — FTMS §4.16.2.1', async () => {

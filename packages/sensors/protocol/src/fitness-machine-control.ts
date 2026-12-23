@@ -651,6 +651,11 @@ export type TargetPower =
  * that was never written.
  */
 function targetAfterStop(before: TargetPower): TargetPower {
+  return noLongerVouchedFor(before);
+}
+
+/** A confirmed target the machine may have left since: `unknown`. Any other stays as it is. */
+function noLongerVouchedFor(before: TargetPower): TargetPower {
   return before.kind === 'confirmed' ? { kind: 'unknown', attempted: before.target } : before;
 }
 
@@ -1174,6 +1179,13 @@ export function createTrainerControl(
       // The routine case on a phone that reconnected. No status notification
       // arrives; the machine simply says no. A client that kept believing it
       // had control would write into the void for the rest of the ride.
+      //
+      // ⚠️ The held target is forgotten with it, and before a listener can read
+      // it: whoever has the machine may have set anything since, and a target
+      // left `confirmed` would still say so once control is granted again.
+      // `unknown` and not the `none` a `0xFF` leaves: nothing was heard from
+      // the machine but a refusal, so it may be holding that target yet.
+      target = noLongerVouchedFor(target);
       loseControl('permission-lost');
       // ⚠️ NOT folded into the `control-rejected` branch below. `0x05` is the
       // one result code that says something a rider can act on, and swallowing
