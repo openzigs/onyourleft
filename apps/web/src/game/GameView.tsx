@@ -332,7 +332,7 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
-import { finished } from './steps';
+import { finished, inTasks } from './steps';
 import type { MappedTown } from './settlements';
 import {
   climbLeadIn,
@@ -3034,6 +3034,13 @@ function GameScreen({
   const roundTrafficRef = useRef<DeliveryTraffic | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
+   * A view being built a part a task for a ride held on its loading screen —
+   * #4709 (`port.ts` §`GameRenderer.createInParts`). The ride's, as
+   * {@link viewRef} is: set from the ask until the view is taken or refused,
+   * so no second one is asked for, and stopped by `teardown` alone.
+   */
+  const viewBuildRef = useRef<{ stopped: boolean } | undefined>(undefined);
+  /**
    * The view that has been prepared — #547. The loop draws the world only into
    * THIS view, so a ride's first shown frame never builds a program or uploads
    * a buffer: Part T measured a 4 950 ms GPU frame at the start of a ride with
@@ -3808,6 +3815,9 @@ function GameScreen({
     lockRef.current = NO_SCREEN_LOCK;
     viewRef.current?.destroy();
     viewRef.current = undefined;
+    // #4709: and a view still being built is built no further.
+    if (viewBuildRef.current !== undefined) viewBuildRef.current.stopped = true;
+    viewBuildRef.current = undefined;
     simulationRef.current = undefined;
     // #4408: a read this ride took with it, and the planning of its answer, end with the ride.
     lateReadRef.current?.controller.abort();
@@ -4257,6 +4267,34 @@ function GameScreen({
       let fellBack: string | undefined;
       /** Stage 2's wait, for a ride whose world loaded. */
       let held: WorldWait | undefined;
+      /** #4709: the scenery a held ride planned on its loading screen. */
+      let plannedOnScreen: RideScenery | undefined;
+      /**
+       * The corridor ready for this route now (ADR 0054 D-2.4). A preview
+       * rides the corridor its picker had ready (@see PreviewAsked.corridor)
+       * where its own screen's read has not ended.
+       */
+      const corridorAtStart = (): WorldCorridor | undefined => {
+        const ready =
+          corridorStateRef.current?.kind === 'ready'
+            ? corridorStateRef.current
+            : (preview?.corridor ?? corridorStateRef.current);
+        return ready?.kind === 'ready' && ready.corridor.routeId === route.id
+          ? ready.corridor
+          : undefined;
+      };
+      /** What of the ride's scenery depends on the ride, in the world it starts in. */
+      const sceneryChoiceIn = (realisticWorld: boolean): RideSceneryChoice => ({
+        // #3334: wraps of the downtown kit's pieces are planned only for a ride that asked
+        // for the realistic world, the one world that draws them.
+        facadeKit: realisticWorld,
+        // #3245: none on a built-in circuit or level, whose line is ours.
+        // ⚠️ `onLevel` names none today without this guard: a level's corridor
+        // is its own file's (`levels.ts` §`levelCorridor`), with no street at
+        // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
+        // does not rest on what a level file happens to hold.
+        streetNames: !onCircuit && !onLevel,
+      });
       const loadRenderer = props.renderer;
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
@@ -4349,6 +4387,23 @@ function GameScreen({
           setWorldLoading((shown) =>
             shown === undefined ? shown : { ...shown, onlyScenery: false },
           );
+          // #4709: the town's plan, here on the loading screen and a slice a
+          // task, where it ran in one go in the task that ended the file
+          // load: with the load's own end, 1.4 s of a made-up street grid's
+          // load with no frame, on a desktop slowed six times. Planned from
+          // the corridor the ride below is given, and taken there only for
+          // that corridor. Left meanwhile, nothing more is planned and
+          // nothing starts.
+          const corridor = corridorAtStart();
+          if (corridor !== undefined) {
+            const waiting = held;
+            const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
+            plannedOnScreen = await inTasks(
+              rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+              left,
+            );
+            if (left()) return;
+          }
         } else {
           // D-7's fallback, said; or the rider's own *Start in the simple
           // world*, which is not news to them. The stylised world from the
@@ -4775,14 +4830,7 @@ function GameScreen({
       // this route HERE, at the start (ADR 0054 D-2.4). #4408, ADR 0116: with
       // nothing ready and the read still running, the ride takes the read with
       // it, and its answer up once, past what the rider can see.
-      // A preview rides the corridor its picker had ready (@see PreviewAsked.corridor)
-      // where its own screen's read has not ended.
-      const ready =
-        corridorStateRef.current?.kind === 'ready'
-          ? corridorStateRef.current
-          : (preview?.corridor ?? corridorStateRef.current);
-      const given =
-        ready?.kind === 'ready' && ready.corridor.routeId === route.id ? ready.corridor : undefined;
+      const given = corridorAtStart();
       setRideCorridor(given);
       // #2293, ADR 0064 D-5.3: the road this ride draws is a circuit's line,
       // drawn from OpenStreetMap, so the credit is owed in every world; and
@@ -4801,21 +4849,15 @@ function GameScreen({
       // planned, and the route's street names placed, ONCE, here
       // (`late-scenery.ts`) — so no scene frame plans. #1540 states <= 400 ms
       // for a dense town.
-      const sceneryChoice: RideSceneryChoice = {
-        // #3334: wraps of the downtown kit's pieces are planned only for a ride that asked
-        // for the realistic world, the one world that draws them.
-        facadeKit: realistic,
-        // #3245: none on a built-in circuit or level, whose line is ours.
-        // ⚠️ `onLevel` names none today without this guard: a level's corridor
-        // is its own file's (`levels.ts` §`levelCorridor`), with no street at
-        // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
-        // does not rest on what a level file happens to hold.
-        streetNames: !onCircuit && !onLevel,
-      };
+      const sceneryChoice = sceneryChoiceIn(realistic);
+      // #4709: a held ride planned it on its loading screen, a slice a task;
+      // every other ride plans it here, in one go.
       rideSceneryRef.current =
         given === undefined
           ? undefined
-          : finished(rideScenerySteps(given, route.profile, sceneryChoice));
+          : plannedOnScreen?.corridor === given
+            ? plannedOnScreen
+            : finished(rideScenerySteps(given, route.profile, sceneryChoice));
       const running = corridorReadRef.current;
       if (given === undefined && running?.read.routeId === route.id && !running.read.ended) {
         lateReadRef.current = {
@@ -5313,16 +5355,15 @@ function GameScreen({
           if (cancelled) {
             return;
           }
-          if (viewRef.current === undefined) {
-            const view = renderer.create(
-              canvas,
-              rungOf(
-                qualityRef.current,
-                shadowMapRef.current,
-                renderScaleCapRef.current,
-                edgeSmoothingRef.current,
-              ),
+          const rung = (): QualitySettings =>
+            rungOf(
+              qualityRef.current,
+              shadowMapRef.current,
+              renderScaleCapRef.current,
+              edgeSmoothingRef.current,
             );
+          /** Takes a view just built as the ride's, dressed before its first frame. */
+          const take = (view: RendererView): void => {
             viewRef.current = view;
             // #623: dressed before its first frame. @see kitColourRef
             view.setRiderKit(kitColourRef.current);
@@ -5358,7 +5399,43 @@ function GameScreen({
               // #2392: the town is here, so the round begins from where the rider is.
               beginWaitingRound(deliveryWaitingRef);
             }
+          };
+          if (viewRef.current !== undefined || viewBuildRef.current !== undefined) {
+            return;
           }
+          // #4709: a ride held on its loading screen has its view built a
+          // part a task, so the screen is painted and its buttons answer
+          // meanwhile; the loop builds no frame until the view is here. It is
+          // the ride's, not this run's: only `teardown` stops it (the end of
+          // the ride, and so the stage unmounting), because a view destroyed
+          // half-built takes its canvas's context with it.
+          if (worldHeldRef.current !== undefined && renderer.createInParts !== undefined) {
+            const build = { stopped: false };
+            viewBuildRef.current = build;
+            void renderer
+              .createInParts(canvas, rung(), () => build.stopped)
+              .then((view) => {
+                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                if (view === undefined) return;
+                if (build.stopped || viewRef.current !== undefined) {
+                  view.destroy();
+                  return;
+                }
+                // *Start in the simple world*, pressed while it was built:
+                // the rung the ride is on now, as a view built now would be.
+                if (!qualityRef.current.realistic) view.setQuality(rung());
+                take(view);
+              })
+              .catch(() => {
+                // Built in parts it failed: in one go, as every view was
+                // until #4709, so the ride is not left without a world.
+                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                if (build.stopped || viewRef.current !== undefined) return;
+                take(renderer.create(canvas, rung()));
+              });
+            return;
+          }
+          take(renderer.create(canvas, rung()));
         },
         () => {
           // #2392's review: `three` failed to arrive, so no view and no realistic

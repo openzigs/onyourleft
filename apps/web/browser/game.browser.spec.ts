@@ -4192,6 +4192,38 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     console.log(`a street arriving mid-ride — ${measured}`);
   });
 
+  /**
+   * **A view built a part a task draws what a view built in one go draws —
+   * #4709.** Behind a realistic ride's loading screen the view was built in
+   * one task and its programs were written in the next with no frame
+   * between: seconds of a frozen screen on a tablet. `GameView` now asks for
+   * the view a part a task and `prepare` writes the programs a slice a task.
+   * `game-harness.ts` §`streetArrivalProbe` builds its prepared view that
+   * way and its control in one go with no `prepare`, and reads the street's
+   * frame back from both.
+   */
+  test('draws the same picture with a view built and prepared a part a task as with one built in one go — #4709', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realistic(harnessRun);
+    expect(arrival.measured).toBe(true);
+    // Non-vacuity: the programs were built in `prepare`, the picture is one,
+    // and the same comparison sees a picture that is another.
+    expect(arrival.linksInPrepare).toBeGreaterThan(20);
+    expect(arrival.pixelsDrawn).toBeGreaterThan(arrival.pixels / 4);
+    expect(arrival.pixelsMovedOn).toBeGreaterThan(arrival.pixels / 100);
+    // The same picture, pixel for pixel, and nothing left to build in the ride.
+    expect(arrival.pixelsDiffering).toBe(0);
+    expect(arrival.preparedLinks).toBe(0);
+    const measured =
+      `built and prepared in parts: ${String(arrival.linksInPrepare)} programs linked in prepare ` +
+      `and ${String(arrival.preparedLinks)} in the street's frame; ${String(arrival.pixelsDiffering)} ` +
+      `of ${String(arrival.pixels)} pixels differ from the view built in one go ` +
+      `(${String(arrival.pixelsDrawn)} drawn, ${String(arrival.pixelsMovedOn)} differ from the frame before)`;
+    testInfo.annotations.push({ type: 'a view built in parts', description: measured });
+    console.log(`a view built in parts — ${measured}`);
+  });
+
   test('is drawn only when it is loaded, and otherwise falls back and says so — D-7', async ({
     harnessRun,
   }) => {

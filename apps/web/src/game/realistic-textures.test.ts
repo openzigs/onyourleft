@@ -103,6 +103,7 @@ import { sceneFrame } from './scene';
 import { REALISTIC_HORIZON_HAZE_SHARE } from './realistic-light';
 import { seasonOn, type Season } from './season';
 import { atStartLine } from './simulation';
+import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
   groundColourIn,
   roofSnowIn,
@@ -153,6 +154,7 @@ import {
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
   type RealisticTrees,
+  type RealisticWorldOutcome,
 } from './realistic-assets';
 import { GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
 import { PLANTED_GROWN_SPECIES as GROWN_SPECIES, plantedGrownMapFiles } from './grown-maps-testing';
@@ -6483,5 +6485,239 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
     } finally {
       realistic.destroy();
     }
+  });
+});
+
+describe('the realistic world is made ready a part a task — #4709', () => {
+  /** The stand-ins a view needs for the frame clock Node has not got. */
+  function withoutAFrameClock(): void {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+  }
+
+  it('builds the drawing a belt at a time, and the view built in parts holds the scene `create` builds', async () => {
+    const renderer = await loadedForAView();
+    // The drawing's own steps: six places a view built in parts is put down.
+    const steps = renderer.realisticDrawingStepsOfLoadedWorld();
+    if (steps === undefined) throw new Error('no realistic world is loaded');
+    let breaks = 0;
+    let next = steps.next();
+    while (next.done !== true) {
+      breaks += 1;
+      next = steps.next();
+    }
+    next.value.dispose();
+    expect(breaks).toBe(6);
+
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const whole = renderer.threeGameRenderer.create(blindCanvas(), top);
+    const parts = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => false);
+    if (parts === undefined) throw new Error('the renderer built no view in parts');
+    try {
+      expect(renderer.drawnWorldOf(whole)).toBe('realistic');
+      expect(renderer.drawnWorldOf(parts)).toBe('realistic');
+      // Every mesh of the scene and what it wears, in the scene's own order.
+      const built = renderer.sceneMaterialsOf(parts);
+      expect(built.length).toBeGreaterThan(40);
+      expect(built).toEqual(renderer.sceneMaterialsOf(whole));
+    } finally {
+      whole.destroy();
+      parts.destroy();
+    }
+  });
+
+  it('asks the canvas for no context when it is stopped before its first part', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const canvas = blindCanvas();
+    const asked = vi.spyOn(canvas, 'getContext');
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => true),
+    ).resolves.toBeUndefined();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('builds no further once it is stopped, hands no view over and lets go of what it built', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const canvas = blindCanvas();
+    const asked = vi.spyOn(canvas, 'getContext');
+    // three lets go of the canvas's context-loss listeners when it is disposed.
+    const letGo = vi.spyOn(canvas, 'removeEventListener');
+    // Not stopped as the context is made, and stopped from then on.
+    let asks = 0;
+    const view = await renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+      asks += 1;
+      return asks > 1;
+    });
+    expect(view).toBeUndefined();
+    expect(asked).toHaveBeenCalled();
+    expect(letGo).toHaveBeenCalled();
+  });
+
+  it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
+    // `ThreeGameView.prepare` itself, on a context that counts the programs
+    // three asks it for. The scene's programs were all written in the task
+    // `prepare` was called in: the last of the three long tasks behind the
+    // loading screen. The clock is the test's, a slice gone at every read, so
+    // that every handful of meshes is a task of its own on any runner.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    let programs = 0;
+    const counting = new Proxy(context, {
+      get(target, property, receiver): unknown {
+        const answer: unknown = Reflect.get(target, property, receiver);
+        if (property !== 'createProgram' || typeof answer !== 'function') return answer;
+        return (...args: unknown[]): unknown => {
+          programs += 1;
+          return (answer as (...given: unknown[]) => unknown)(...args);
+        };
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
+    const view = renderer.threeGameRenderer.create(canvas, top);
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+    try {
+      const town = mixedTownFixture();
+      const start = atStartLine(town.profile);
+      const frame = retainedFrame(
+        sceneFrame({
+          profile: town.profile,
+          origin: town.origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+          structureItems: REALISTIC_STRUCTURE_ITEMS,
+        }),
+      );
+      const before = programs;
+      let settled = false;
+      const prepared = view.prepare(frame).then(() => {
+        settled = true;
+      });
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      // Staged, and the scene's programs not begun: the thread is handed back
+      // first. The three there are the window of shade's, whose first piece
+      // is baked as the frame is staged (#4682).
+      const inTheCallingTask = programs - before;
+      expect(inTheCallingTask).toBeLessThanOrEqual(3);
+      const writtenIn: number[] = [];
+      while (!settled) {
+        const had = programs;
+        await nextTask();
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        if (programs > had) writtenIn.push(programs - had);
+      }
+      await prepared;
+      // Non-vacuity: three did write programs, and over many tasks.
+      expect(programs - before - inTheCallingTask).toBeGreaterThan(20);
+      expect(writtenIn.length).toBeGreaterThan(5);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  /**
+   * A fresh renderer whose every place to put the load's work down IS one: a
+   * task break each time, counted, where the product takes one only once a
+   * slice is spent. So what is held is where the breaks are, on any runner.
+   */
+  async function breakingRenderer(onBreak: (renderer: Renderer, breaks: number) => void): Promise<{
+    readonly renderer: Renderer;
+    readonly breaks: () => number;
+  }> {
+    vi.resetModules();
+    let breaks = 0;
+    const loading: { renderer?: Renderer } = {};
+    vi.doMock('./steps', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./steps')>();
+      return {
+        ...actual,
+        taskBreaks: () => async () => {
+          breaks += 1;
+          if (loading.renderer !== undefined) onBreak(loading.renderer, breaks);
+          await actual.nextTask();
+        },
+      };
+    });
+    undo.push(() => {
+      vi.doUnmock('./steps');
+      vi.resetModules();
+    });
+    loading.renderer = await import('./three-renderer');
+    return { renderer: loading.renderer, breaks: () => breaks };
+  }
+
+  /** The whole world, asked of `renderer` through the product's loaders, as {@link loadedOn} asks. */
+  function loadOf(renderer: Renderer, signal?: AbortSignal): Promise<RealisticWorldOutcome> {
+    const inner = renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    const at = (url: string): string => `${ORIGIN}${url}`;
+    return renderer.loadRealisticWorld(
+      {
+        model: (url) => inner.model(at(url)),
+        texture: (url) => inner.texture(at(url)),
+        sky: (url) => inner.sky(at(url)),
+        dispose: inner.dispose,
+      },
+      signal,
+    );
+  }
+
+  it('loads the same world when its own work is put down at every break', async () => {
+    const whole = (await loadedForAView()).realisticTextureReport();
+    const { renderer, breaks } = await breakingRenderer(() => undefined);
+    await expect(loadOf(renderer)).resolves.toEqual({ loaded: true });
+    // Every tree, shrub and rock, the sky, the models, and the shapes warmed after the swap.
+    expect(breaks()).toBeGreaterThan(40);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
+    expect(renderer.realisticTextureReport()).toEqual(whole);
+  });
+
+  it('stops at the break a load is aborted at, before the swap: nothing more is prepared and no world is kept', async () => {
+    const leave = new AbortController();
+    let abortedAt = -1;
+    const { renderer, breaks } = await breakingRenderer((_, count) => {
+      // The third break: among the trees, with most of the work still to do.
+      if (count === 3) {
+        abortedAt = count;
+        leave.abort();
+      }
+    });
+    await expect(loadOf(renderer, leave.signal)).resolves.toMatchObject({
+      loaded: false,
+      offline: false,
+    });
+    expect(abortedAt).toBe(3);
+    expect(breaks()).toBe(3);
+    expect(renderer.realisticWorldLoaded()).toBe(false);
+  });
+
+  it('warms no further shape once a load is aborted after the swap, and keeps the world', async () => {
+    const leave = new AbortController();
+    let abortedAt = -1;
+    const { renderer, breaks } = await breakingRenderer((loading, count) => {
+      // The first break with the world swapped in: the shapes are being warmed.
+      if (abortedAt < 0 && loading.realisticWorldLoaded()) {
+        abortedAt = count;
+        leave.abort();
+      }
+    });
+    await expect(loadOf(renderer, leave.signal)).resolves.toEqual({ loaded: true });
+    expect(abortedAt).toBeGreaterThan(40);
+    expect(breaks()).toBe(abortedAt);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
   });
 });
