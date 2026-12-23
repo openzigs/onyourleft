@@ -26,6 +26,7 @@ import { athleteId as toAthleteId, workoutId, type WorkoutRecord } from '@onyour
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { writeMasterMuted } from '../game/audio-mix';
 import { recordingOutput } from '../game/audio-testing';
 import { DEFAULT_CUES, writeCuePreference } from '../game/cue-preference';
 import type { PreferenceStorage } from '../game/hud/announce-preference';
@@ -891,6 +892,18 @@ describe('what a workout puts under More, so its own card stays on the screen �
     expect(queryAll<HTMLButtonElement>(more, 'button').at(-1)?.textContent).toBe(
       'Keep riding without the workout',
     );
+  });
+
+  it('says nothing of a mute with the ride’s sounds off: there is none to undo there — #4685', async () => {
+    const storage = soundsOn();
+    writeMasterMuted(storage, true);
+    const props = { sounds: recordingOutput(), workout: running(), onEndAndSave: () => undefined };
+    const on = await render({ ...props, announcements: storage });
+    expect(moreOf(on.container)?.textContent).toBe('More · Sounds muted');
+    on.unmount();
+    writeCuePreference(storage, { ...DEFAULT_CUES, enabled: false });
+    const off = await render({ ...props, announcements: storage });
+    expect(moreOf(off.container)?.textContent).toBe('More');
   });
 
   it('is there for the sounds alone, and not at all with nothing to put in it', async () => {

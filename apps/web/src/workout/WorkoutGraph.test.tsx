@@ -322,6 +322,24 @@ describe('the running workout’s graph — #1307', () => {
     expect(classes).toContain('oyl-workout-graph__heart-rate');
   });
 
+  it('takes the heart-rate lane away at the finish, a hold in its last minutes or not — #4685', () => {
+    const lanes = (status: WorkoutGraphInput['status']): readonly (string | null)[] =>
+      [
+        ...rendered(
+          <WorkoutGraph
+            workout={input({
+              status,
+              elapsedSeconds: 1500,
+              trace: trace(RANGE).map((each) => ({ ...each, at: each.at + 1200 })),
+            })}
+          />,
+        ).querySelectorAll('[data-oyl-lane]'),
+      ].map((lane) => lane.getAttribute('data-oyl-lane'));
+    // The same minutes draw it while the workout runs, so what is gone is the finish's doing.
+    expect(lanes('running')).toEqual(['plan', 'heart-rate', 'trace']);
+    expect(lanes('finished')).toEqual(['plan']);
+  });
+
   it('draws what the plan asks and what the trainer holds, where the two differ', () => {
     // 60 % of 250 W is 150 W; the trainer confirmed 180 W.
     const classes = classesOf(rendered(<WorkoutGraph workout={input({ holdingWatts: 180 })} />));

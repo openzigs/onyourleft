@@ -350,9 +350,10 @@ export const TONE_HELP =
  * announcements.
  *
  * ⚠️ **The mute is not here, and that is deliberate**: it is on the ride's own
- * screen (`game/SoundControls.tsx`), because WCAG 2.2 SC 1.4.2 needs a rider
- * to be able to stop the sound where it is playing. The volume is here AND
- * there — set once, adjusted mid-ride.
+ * page (`game/SoundControls.tsx`) — on the game's HUD, and under a running
+ * workout's *More* (#4589) — because WCAG 2.2 SC 1.4.2 needs a rider to be able
+ * to stop the sound where it is playing. The volume is here AND there — set
+ * once, adjusted mid-ride.
  *
  * ⚠️ Nothing here claims a sound is better than the screen — the research does
  * not establish that. The claim is only what each sound means.
@@ -406,8 +407,8 @@ function SoundsPanel({
         Ride sounds
       </SectionHeading>
       <p className="oyl-muted">
-        Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the
-        ride screen.
+        Off unless you turn it on; a ride has Mute sounds and a volume slider, which a workout keeps
+        under More.
       </p>
       <p>
         <label className="oyl-announce__switch">

@@ -1420,7 +1420,7 @@ function RideControls({
  * control in the Live group as a ride control that must be on screen; and a
  * rider who opened it once would find *Start recording* drawn beside *Start*
  * on every workout after. So it is rendered only while open, and starts
- * closed each time, as `WorkoutPanel.tsx` §`KeepRidingWithout` is.
+ * closed each time, as `WorkoutPanel.tsx` §`WorkoutMore` is.
  */
 function StartRecordingUnderMore({ children }: { readonly children: JSX.Element }): JSX.Element {
   const [open, setOpen] = useState(false);

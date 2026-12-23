@@ -410,7 +410,7 @@ the next press of a sound control or of *Ride* resumes it. I7 checks that. A rid
 Ride screen mid-workout and comes back gets the tone back **with no press** where the audio is still
 running, and nothing is resumed on the way — returning to a screen is not a gesture; where Android
 suspended the audio meanwhile, the tone stays silent until *Mute sounds* or the volume is touched.
-I12 checks both.
+I12 checks both. While a workout runs, both controls are under **More**, on the workout's heading line.
 
 | Step | What to do | What should happen |
 |---|---|---|
@@ -418,14 +418,14 @@ I12 checks both.
 | I2 | Settings → Sounds: on, volume 50 %. Ride a workout with a power meter | The tone, steady when on target |
 | I3 | Push hard, then ease right off | The pitch **rises**, then **falls** below the steady pitch |
 | I4 | Switch the power meter off mid-interval | The tone **stops**. It does not drop to its lowest pitch |
-| I5 | Press **Mute sounds** on the ride screen, mid-ride | Silence, at once. Press again: sound returns |
-| I6 | Move **Sound volume** mid-ride, with the **phone's own volume unchanged** | The sound gets quieter and louder independently of the system volume — WCAG 2.2 SC 1.4.2 |
-| I7 | Lock the screen for 30 s mid-ride, unlock, press **Mute sounds** twice | Sound resumes; record whether it was ever heard while locked |
+| I5 | Mid-workout, open **More** and press **Mute sounds**. Close **More**, open it, and press again | Silence, at once, and the closed line says *More · Sounds muted*. The second press: sound returns |
+| I6 | Mid-workout, open **More** and move **Sound volume**, with the **phone's own volume unchanged** | The sound gets quieter and louder independently of the system volume — WCAG 2.2 SC 1.4.2 |
+| I7 | Lock the screen for 30 s mid-ride, unlock, open **More** and press **Mute sounds** twice | Sound resumes; record whether it was ever heard while locked |
 | I8 | Ride across a block boundary | Two rising notes, **and** *"Now: …"* with TalkBack on |
 | I9 | In the game, with distance every 1 km, cross a mark | One low note **and** *"N kilometres to go"* |
 | I10 | End the workout, then end the ride | The tone **stops** with the workout, and nothing is left sounding |
 | I11 | Start a second workout straight after | **One** tone, not two layered on each other |
-| I12 | Mid-workout with the tone sounding, open **Routes**, wait 10 s, return to **Ride**. Then repeat with the screen locked for 30 s while away | The first time the tone **returns on its own**. The second, record whether it returned; if not, pressing **Mute sounds** twice brings it back |
+| I12 | Mid-workout with the tone sounding, open **Routes**, wait 10 s, return to **Ride**. Then repeat with the screen locked for 30 s while away | The first time the tone **returns on its own**. The second, record whether it returned; if not, opening **More** and pressing **Mute sounds** twice brings it back |
 | I13 | ([#447](https://github.com/openzigs/onyourleft/issues/447)) End a workout, then play music from another app for 30 s, then start a second workout straight away | The music is **not** interrupted or ducked after the first workout ends (the app has let the audio stop), and the second workout's tone **is** heard from its first press — the press on *Ride* wakes it |
 | I14 | ([#946](https://github.com/openzigs/onyourleft/issues/946)) With **Menu sounds** off (the default), press around Home, Activities and Settings. Then Settings → **Menu sounds**: on, **Menu sound volume** 50 %, with Sounds (the ride's) left **off**. Press a navigation link, a ride card, *Save* on a form, and *All rides* on a ride's page; hover, Tab and arrow through the same controls without pressing. Then start a recording on Ride, go to Activities and press a ride there; pause the ride and press another. Last, end the ride, play music from another app, and with **Menu sounds** on press around Home and Activities again | Off: **no sound at all**. On: one soft short note for a link or card, two rising for *Save*, two falling for *All rides*, each **over before the press feels finished** and **quieter than the ride's two-note block sound** (I8). Hovering, Tab and the arrows make **no** sound. Mid-ride and paused: **no** menu sound. The ride's sounds stay off throughout, and moving **Menu sound volume** changes only the menu sounds. Record whether the other app's music is **ducked or interrupted** by a menu sound, and whether it stays ducked afterwards (the shared audio context stays running until a ride ends, #1091's review N7) |
 

@@ -2110,4 +2110,12 @@ describe('ridden to its end: the whole plan, ridden, and nothing of now — #366
     );
     expect(workoutGraphKey(finished({ refused: true }))).toBe('');
   });
+
+  it('its name still says what a re-plan replaced, which stays drawn — #4685', () => {
+    const replanned = finished({ replaced: input().timeline.segments });
+    expect(workoutGraphText(replanned)).toBe(
+      `${workoutGraphText(finished())} ${GRAPH_KEY_REPLACED}`,
+    );
+    expect(workoutGraphPaths(replanned).plan.replaced).not.toBe('');
+  });
 });

@@ -139,6 +139,7 @@ import {
   type PreferenceStorage,
 } from '../game/hud/announce-preference';
 import { RideCues } from '../game/audio-cues';
+import { readMusicAndMaster } from '../game/audio-mix';
 import type { CueOutput } from '../game/audio-port';
 import { readCuePreference, writeCuePreference, type CuePreference } from '../game/cue-preference';
 import { SoundControls } from '../game/SoundControls';
@@ -417,6 +418,12 @@ export const KEEP_RIDING_WITHOUT = 'Keep riding without the workout';
 /** D1 (#3833): the disclosure *Keep riding without the workout* is under. */
 export const MORE = 'More';
 
+/**
+ * On the closed *More* while the ride's sounds are on and muted — #4685 (DRAFT
+ * wording, for the owner's approval). *Mute sounds*' own word for it.
+ */
+export const SOUNDS_MUTED = 'Sounds muted';
+
 /** The label of the control that offers a test again at a lower starting point — #3682 (DRAFT). */
 export const START_AGAIN_LOWER = 'Too hard already? Start again lower';
 
@@ -550,6 +557,12 @@ export function WorkoutPanel({
     refresh();
   }, [loaded, storage, refresh]);
   const [sound, setSound] = useState<CuePreference>(() => readCuePreference(storage));
+  /**
+   * #4685: the header's *Mute all sound*, which silences the ride's sounds too.
+   * Read again at each press that can find it changed: a ride route's one
+   * control that writes it is the ride's own *Mute sounds*.
+   */
+  const [masterMuted, setMasterMuted] = useState(() => readMusicAndMaster(storage).masterMuted);
   /** This panel's sounds — made once, fed on every render. @see game/audio-cues.ts */
   const cuesRef = useRef<RideCues | undefined>(undefined);
   cuesRef.current ??= new RideCues(sounds ?? sharedCueOutput(), sound);
@@ -643,6 +656,7 @@ export function WorkoutPanel({
     // Settings since this panel mounted is the one this workout sounds with.
     const choice = readCuePreference(storage);
     setSound(choice);
+    setMasterMuted(readMusicAndMaster(storage).masterMuted);
     cues.set(choice);
     cues.begin();
     if (!trainer.hasControl) setAsking(true);
@@ -659,6 +673,8 @@ export function WorkoutPanel({
 
   function changeSound(next: CuePreference): void {
     setSound(next);
+    // *Mute sounds* clears the master before it calls this (#2219).
+    setMasterMuted(readMusicAndMaster(storage).masterMuted);
     writeCuePreference(storage, next);
     cues.set(next);
     // Inside the press: resumes a context the platform suspended.
@@ -807,6 +823,7 @@ export function WorkoutPanel({
                 <SoundControls preference={sound} onChange={changeSound} storage={storage} />
               ) : undefined
             }
+            muted={sound.muted || masterMuted}
             note={vendorAlsoPresent(trainer) ? VENDOR_ALSO_PRESENT : undefined}
             onEnd={endAndSave === undefined ? undefined : onEnd}
           />
@@ -1696,7 +1713,11 @@ function ReadyCard({
  *   reading the old file: with a workout running the two were up to 150 px
  *   between the rider and the target card, on a landscape tablet that could
  *   not show that card whole. One press shows them, and WCAG 2.2 SC 1.4.2 asks
- *   for a way to stop the sound on the page, which this is.
+ *   for a way to stop the sound on the page, which this is. While they are
+ *   muted, here or by the header's *Mute all sound*, the closed line says so
+ *   (#4685): a silent workout otherwise has nothing on the screen to say why.
+ *   Closed only: open, *Mute sounds* shows it, and a line that grew under the
+ *   press would move the button.
  * - *Keep riding without the workout* — Owner decision D1 (#3833): the workout
  *   ends, the trainer is released, and the ride records on, as *End workout*
  *   did before D1. Last, so that opening *More* never puts it where a rider
@@ -1709,11 +1730,14 @@ function ReadyCard({
  */
 function WorkoutMore({
   sounds,
+  muted,
   note,
   onEnd,
 }: {
   /** The sound controls, or `undefined` with the ride's sounds off. */
   readonly sounds: JSX.Element | undefined;
+  /** Whether those sounds are muted, by the ride's own mute or the master. */
+  readonly muted: boolean;
   readonly note: string | undefined;
   /** *Keep riding without the workout*, where that is offered. */
   readonly onEnd: (() => void) | undefined;
@@ -1728,7 +1752,10 @@ function WorkoutMore({
         setOpen(event.currentTarget.open);
       }}
     >
-      <summary>{MORE}</summary>
+      <summary>
+        {MORE}
+        {muted && sounds !== undefined && !open ? ` · ${SOUNDS_MUTED}` : null}
+      </summary>
       {open ? (
         <>
           {sounds}
