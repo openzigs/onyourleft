@@ -14,7 +14,8 @@
  * - a car is drawn where the frame says, facing the way it says, inside the
  *   box the planner keeps clear (`parked-cars.ts` §`PARKED_CAR_BOX`), in its
  *   own paint;
- * - the mesh is rebuilt only when the frame's cars are not the last frame's.
+ * - the mesh is rebuilt only when the frame's cars are not the last frame's;
+ * - a rebuild bakes only the cars the mesh before it did not hold (#4709).
  *
  * Nothing here may import three (`three-seam.test.ts`): the loader's scene is
  * made from the file's own nodes, as `delivery-car.test.ts` makes it.
@@ -410,6 +411,90 @@ describe('the parked cars’ belt — #3278', () => {
     belt.update({ cars: [car({ z: 20 })] });
     expect(belt.stats.rebuilds).toBe(2);
     expect(belt.mesh.geometry).not.toBe(built);
+    belt.dispose();
+  });
+
+  /** Every corner's position, normal, colour and uv, as the mesh holds them. */
+  function held(belt: ParkedCarBelt): readonly (readonly number[])[] {
+    return ['position', 'normal', 'color', 'uv'].map((name) =>
+      Array.from(belt.mesh.geometry.getAttribute(name).array),
+    );
+  }
+
+  /** The same cars in a belt that has held none before: every car baked. */
+  function fresh(cars: readonly ParkedCar[]): readonly (readonly number[])[] {
+    const belt = new ParkedCarBelt(WORN);
+    belt.update({ cars });
+    const corners = held(belt);
+    belt.dispose();
+    return corners;
+  }
+
+  it('bakes only the cars its last mesh did not hold, and holds the same corners — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    // A street of cars, each its own body, heading and slope.
+    const street = Array.from({ length: PARKED_CARS_NEAR_MAX }, (_, at) =>
+      car({
+        x: at % 2 === 0 ? 6 : -6,
+        y: at * 0.25,
+        z: at * 5.4,
+        heading: at * 0.3,
+        pitch: at * 0.01,
+        look: lookOf(at % REALISTIC_DELIVERY_CAR_BODIES.length),
+        level: at < 4 ? 'near' : 'far',
+      }),
+    );
+    belt.update({ cars: street });
+    expect(belt.bakedCars).toBe(street.length);
+    // The rider passes one car: it loses its wheels, and the next gains its own.
+    const passed = street.map((each, at): ParkedCar => {
+      if (at === 0) return { ...each, level: 'far' };
+      if (at === 4) return { ...each, level: 'near' };
+      return each;
+    });
+    belt.update({ cars: passed });
+    expect(belt.stats.rebuilds).toBe(2);
+    // Two cars changed level, so two were baked: not the street again.
+    expect(belt.bakedCars).toBe(street.length + 2);
+    expect(held(belt)).toEqual(fresh(passed));
+    // The next cell's plan names the same cars as new objects, in another order.
+    const replanned = [...passed].reverse().map((each) => ({ ...each }));
+    belt.update({ cars: replanned });
+    expect(belt.stats.rebuilds).toBe(3);
+    expect(belt.bakedCars).toBe(street.length + 2);
+    expect(held(belt)).toEqual(fresh(replanned));
+    belt.dispose();
+  });
+
+  it('keeps a car’s corners by the level it is DRAWN at, which the near cap may lower — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    // One car more than the cap names itself near: the last is drawn without its wheels.
+    const cars = Array.from({ length: PARKED_CARS_NEAR_MAX + 1 }, (_, at) =>
+      car({ z: at * 6, level: 'near' }),
+    );
+    belt.update({ cars });
+    expect(belt.stats.near).toBe(PARKED_CARS_NEAR_MAX);
+    // The same cars, the last one first: now it has its wheels and another has not.
+    const turned = [cars[cars.length - 1] as ParkedCar, ...cars.slice(0, -1)];
+    belt.update({ cars: turned });
+    expect(belt.stats.near).toBe(PARKED_CARS_NEAR_MAX);
+    expect(held(belt)).toEqual(fresh(turned));
+    // Each of the two was baked again at its new level, and no other car was.
+    expect(belt.bakedCars).toBe(cars.length + 2);
+    belt.dispose();
+  });
+
+  it('forgets a car’s corners with the mesh that held it — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    const here = [car(), car({ z: 9, level: 'far' })];
+    const there = [car({ z: 40 })];
+    belt.update({ cars: here });
+    belt.update({ cars: there });
+    expect(belt.bakedCars).toBe(3);
+    // Back where it was: the mesh between held neither car, so both are baked again.
+    belt.update({ cars: [...here] });
+    expect(belt.bakedCars).toBe(5);
+    expect(held(belt)).toEqual(fresh(here));
     belt.dispose();
   });
 

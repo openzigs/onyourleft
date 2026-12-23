@@ -21591,6 +21591,24 @@ function carTurned(v: Vector3, part: number, pose: DeliveryCarPose): Vector3 {
   return v;
 }
 
+/** One parked car's corners as the belt's mesh holds them — #4709. @see ParkedCarBelt */
+interface BakedCar {
+  readonly position: Float32Array;
+  readonly normal: Float32Array;
+  readonly colour: Float32Array;
+}
+
+/**
+ * What one parked car's corners are a function of — #4709: its place, its
+ * heading, its pitch, its look (its body and its paint) and whether it is
+ * drawn with its wheels. Two cars with one key have the same corners, so the
+ * belt bakes them once. `near` is the level the belt DRAWS the car at, which
+ * its near cap may hold below the level the frame names.
+ */
+function bakedCarKey(car: ParkedCar, near: boolean): string {
+  return `${String(car.x)},${String(car.y)},${String(car.z)},${String(car.heading)},${String(car.pitch)},${String(car.look)},${near ? 'near' : 'far'}`;
+}
+
 /**
  * The parked cars in reach — #3278 (`parked-cars.ts`): **one merged mesh and
  * ONE draw call of its own**, and none on a frame that carries no car. Each
@@ -21613,6 +21631,16 @@ function carTurned(v: Vector3, part: number, pose: DeliveryCarPose): Vector3 {
  * (§`parkedCarsSeenFrom`), so the mesh is rebuilt once every few metres
  * ridden along a street of cars — every 5.4 m on the page's `town=streets`,
  * 0.7 ms a rebuild at the caps on a desktop — and never per frame.
+ *
+ * ⚠️ **#4709: a rebuild bakes only the cars the mesh did not hold.** On the
+ * ride screen with the main thread slowed six times, a street of 36 cars was
+ * rebuilt about twice a second and each rebuild took 31 ms on one frame (51
+ * at worst), because it baked every car's corners again where one car had
+ * gained its wheels. A car's corners are a function of its place, its
+ * heading, its pitch, its look and its level and of nothing else, so each
+ * car's are kept from one rebuild to the next ({@link BakedCar}, by
+ * {@link bakedCarKey}) and copied; only a car the last mesh did not hold at
+ * that level is baked. What the mesh holds is the same, corner for corner.
  *
  * #3283: **and the moving cars** (`moving-cars.ts`), in the same mesh and the
  * same call, after the parked ones and inside their caps: each moving car is
@@ -21647,6 +21675,10 @@ export class ParkedCarBelt {
   readonly #corner = new Vector3();
   readonly #paint = new Color();
   #held: readonly ParkedCar[] | undefined;
+  /** #4709: the corners of each parked car the mesh holds, by {@link bakedCarKey}. */
+  #baked = new Map<string, BakedCar>();
+  /** #4709: how many parked cars' corners have been baked, every rebuild together. */
+  #bakes = 0;
   #driving: readonly MovingCar[] = NO_MOVING_CARS;
   /** The body of each moving car the mesh holds, in order. */
   #drivingBodies: readonly number[] = [];
@@ -21680,6 +21712,18 @@ export class ParkedCarBelt {
   /** What the last frame drew. @see parkedCarStatsOf */
   get stats(): ParkedCarStats {
     return this.#stats;
+  }
+
+  /**
+   * How many parked cars' corners the belt has baked since it was made —
+   * #4709: a rebuild bakes a car only where the mesh before it did not hold
+   * that car at that level, and copies every other car's.
+   *
+   * @test-facing `parked-car-belt.test.ts` counts a rebuild's work by it; the
+   * product reads {@link stats}
+   */
+  get bakedCars(): number {
+    return this.#bakes;
   }
 
   /**
@@ -21729,26 +21773,21 @@ export class ParkedCarBelt {
     const colour = new Float32Array(corners * 3);
     const uv = new Float32Array(corners * 2);
     let at = 0;
-    for (const { car, shape } of drawn) {
-      // Its nose along `(sin heading, cos heading)`, tipped up the ground by its pitch.
-      this.#place(car);
-      for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
-        const to = (at + corner) * 3;
-        this.#corner
-          .fromArray(shape.position, corner * 3)
-          .applyMatrix4(this.#matrix)
-          .toArray(position, to);
-        this.#corner
-          .fromArray(shape.normal, corner * 3)
-          .applyQuaternion(this.#turn)
-          .toArray(normal, to);
-        colour[to] = (shape.colour[corner * 3] as number) * this.#paint.r;
-        colour[to + 1] = (shape.colour[corner * 3 + 1] as number) * this.#paint.g;
-        colour[to + 2] = (shape.colour[corner * 3 + 2] as number) * this.#paint.b;
-      }
+    // #4709: every car the last mesh held at this level is copied, not baked again.
+    const kept = this.#baked;
+    const baked = new Map<string, BakedCar>();
+    for (const { car, near, shape } of drawn) {
+      const key = bakedCarKey(car, near);
+      const corners = kept.get(key) ?? baked.get(key) ?? this.#bake(car, shape);
+      baked.set(key, corners);
+      position.set(corners.position, at * 3);
+      normal.set(corners.normal, at * 3);
+      colour.set(corners.colour, at * 3);
       uv.set(shape.uv, at * 2);
       at += shape.triangles * 3;
     }
+    // Only this mesh's cars are kept: a car out of reach is forgotten with its mesh.
+    this.#baked = baked;
     this.#movingFrom = parkedCorners;
     this.#write(driving, movingShapes, position, normal, colour, uv);
     this.#drivingBodies = driving.map((car) => parkedCarBody(car, bodies));
@@ -21767,6 +21806,26 @@ export class ParkedCarBelt {
       rebuilds: this.#stats.rebuilds + 1,
       moves: this.#stats.moves,
     };
+  }
+
+  /** One parked car's corners as `shape`: placed, turned and painted — #4709, kept by {@link #rebuild}. */
+  #bake(car: ParkedCar, shape: ParkedCarShape): BakedCar {
+    const count = shape.triangles * 3;
+    const position = new Float32Array(count * 3);
+    const normal = new Float32Array(count * 3);
+    const colour = new Float32Array(count * 3);
+    // Its nose along `(sin heading, cos heading)`, tipped up the ground by its pitch.
+    this.#place(car);
+    for (let corner = 0; corner < count; corner += 1) {
+      const to = corner * 3;
+      this.#corner.fromArray(shape.position, to).applyMatrix4(this.#matrix).toArray(position, to);
+      this.#corner.fromArray(shape.normal, to).applyQuaternion(this.#turn).toArray(normal, to);
+      colour[to] = (shape.colour[to] as number) * this.#paint.r;
+      colour[to + 1] = (shape.colour[to + 1] as number) * this.#paint.g;
+      colour[to + 2] = (shape.colour[to + 2] as number) * this.#paint.b;
+    }
+    this.#bakes += 1;
+    return { position, normal, colour };
   }
 
   /** The moving cars rewritten in place, with the bodies the mesh already holds for them. */
