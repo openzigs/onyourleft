@@ -5,7 +5,7 @@ One photoscanned rock, cut down to what a phone can draw -- #430, #474.
 Run by `process-assets.ts`, never by hand:
 
     Blender -b --factory-startup --python process_rock.py -- \
-        <in.gltf> <out.glb> <report.json> <object> <target-tris>
+        <in.gltf> <out.glb> <report.json> <object>[+<object>...] <target-tris>
 
 A rock is the easy case the tree script is not: its silhouette is its whole
 shape and it has no cards to lose, so a collapse-decimate is the right tool.
@@ -34,11 +34,21 @@ sees both. The decimated rock has 2 400 triangles over under two metres, so a
 vertex colour is a few centimetres apart: fine enough for a contact shadow and
 the gaps between lobes, and it costs no texture at all.
 
+## A group of stones is several of a pack's rocks, set down together -- #4669
+
+`<object>` may name several of the pack's rocks joined by `+`. The first is
+set down as it is and each one after it smaller and beside it, by
+GROUP_LAYOUT below, every stone standing on the ground; they are then one
+mesh, cut down and baked as one rock is. The pack's rocks share one material
+and one set of maps, so the group is still one material and costs one draw
+call. A single name takes the same steps it always took.
+
 ADR 0026 D-5: every choice is an argument or a constant here, the input is
 pinned by `inputs.lock.json` and the tool by `sources.ts` section PINNED_BLENDER.
 """
 
 import json
+import math
 import os
 import sys
 
@@ -66,6 +76,18 @@ AO_DISTANCE = 0.5
 # The ground plane the bake sees and the export does not: wide enough that
 # every ray leaving the rock's foot sideways within AO_DISTANCE meets it.
 AO_GROUND_METRES = 8.0
+# #4669: how each stone of a group after the first is set down -- its size of
+# its scanned size, the bearing it lies on from the first stone's middle, in
+# degrees, how far it is turned about the vertical, and how much of the
+# touching distance (half the first stone's width and half its own) it stands
+# off at. This repository's own numbers: a big stone, two middling ones either
+# side and a small one out in front, none in a row with another.
+GROUP_LAYOUT = (
+    (0.62, 205.0, 70.0, 0.86),
+    (0.48, 95.0, 160.0, 0.82),
+    (0.36, 330.0, 250.0, 0.92),
+    (0.3, 20.0, 35.0, 1.05),
+)
 
 
 def triangles(obj):
@@ -78,9 +100,13 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 # there stops the run if `mesh.validate()` ever drops one of its own choosing.
 repeated_triangles = import_scan(IN_GLTF)
 meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-keep = [o for o in meshes if o.name == OBJECT]
-if len(keep) != 1:
-    raise SystemExit(f"expected one object named {OBJECT}: {[o.name for o in meshes]}")
+NAMES = OBJECT.split("+")
+if len(NAMES) - 1 > len(GROUP_LAYOUT) or len(set(NAMES)) != len(NAMES):
+    raise SystemExit(f"a group is at most {len(GROUP_LAYOUT) + 1} different rocks: {NAMES}")
+by_name = {o.name: o for o in meshes}
+keep = [by_name[name] for name in NAMES if name in by_name]
+if len(keep) != len(NAMES):
+    raise SystemExit(f"expected one object named for each of {NAMES}: {[o.name for o in meshes]}")
 for obj in bpy.data.objects:
     if obj not in keep:
         bpy.data.objects.remove(obj, do_unlink=True)
@@ -89,6 +115,53 @@ bpy.context.view_layer.objects.active = rock
 rock.select_set(True)
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 source_tris = triangles(rock)
+
+
+def box_of(obj):
+    points = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    return (
+        Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points))),
+        Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points))),
+    )
+
+
+if len(keep) > 1:
+    # --- 1b. a group: each further stone smaller, beside the first, on the ground ---
+    low, high = box_of(rock)
+    middle = (low + high) / 2
+    first_half = max(high.x - low.x, high.y - low.y) / 2
+    for stone, (size, bearing, turn, stand_off) in zip(keep[1:], GROUP_LAYOUT):
+        bpy.ops.object.select_all(action="DESELECT")
+        stone.select_set(True)
+        bpy.context.view_layer.objects.active = stone
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        source_tris += triangles(stone)
+        s_low, s_high = box_of(stone)
+        s_middle = (s_low + s_high) / 2
+        # About its own middle, on its own lowest point: turned, then sized.
+        turned = math.radians(turn)
+        cos, sin = math.cos(turned), math.sin(turned)
+        for vertex in stone.data.vertices:
+            x = vertex.co.x - s_middle.x
+            y = vertex.co.y - s_middle.y
+            vertex.co = Vector(
+                ((x * cos - y * sin) * size, (x * sin + y * cos) * size, (vertex.co.z - s_low.z) * size)
+            )
+        stone.data.update()
+        own_half = max(d for d in stone.dimensions[:2]) / 2
+        reach = stand_off * (first_half + own_half)
+        along = math.radians(bearing)
+        offset = Vector((middle.x + reach * math.cos(along), middle.y + reach * math.sin(along), low.z))
+        for vertex in stone.data.vertices:
+            vertex.co += offset
+        stone.data.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    for stone in keep:
+        stone.select_set(True)
+    bpy.context.view_layer.objects.active = rock
+    bpy.ops.object.join()
+    rock = bpy.context.view_layer.objects.active
+    rock.name = NAMES[0]
 
 corners = [rock.matrix_world @ Vector(c) for c in rock.bound_box]
 low_z = min(c.z for c in corners)
@@ -230,6 +303,8 @@ report = {
     "darkestAmbientOcclusion": darkest_ao,
     "repeatedTrianglesDropped": repeated_triangles,
 }
+if len(NAMES) > 1:
+    report["stones"] = len(NAMES)
 with open(OUT_REPORT, "w") as handle:
     json.dump(report, handle, indent=2, sort_keys=True)
 print("REPORT", json.dumps(report, sort_keys=True))

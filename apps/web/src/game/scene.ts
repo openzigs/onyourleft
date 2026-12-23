@@ -115,8 +115,8 @@ import {
   type WaysOutPlacing,
 } from './scatter';
 import { FOLIAGE_SWAY_METRES } from './foliage-light';
-import { sceneryPlanRadius } from './near-field';
-import { drawnScale } from './scenery-plan';
+import { sceneryPlanRadius, sceneryReach } from './near-field';
+import { drawnScale, leanShift } from './scenery-plan';
 import {
   gradeCrossingsAt,
   mappedGradeCrossings,
@@ -2810,7 +2810,12 @@ export function sideRoadNaturalMargin(item: ScatterItem): number {
   );
   const sway = item.kind === 'rock' ? 0 : FOLIAGE_SWAY_METRES;
   // #3252's review: by the size it is DRAWN at, as the renderer sizes it.
-  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, reach * drawnScale(item).across + sway);
+  const drawn = drawnScale(item);
+  const across = reach * drawn.across;
+  // #4669: and as far as its lean carries its top (`scenery-plan.ts`
+  // §`instanceLean`): a tree in open country, by the realistic world's height.
+  const lean = leanShift(item, sceneryReach(item.kind, 'realistic').top * drawn.up);
+  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, across + sway + lean);
 }
 
 /**

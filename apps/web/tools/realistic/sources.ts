@@ -1889,6 +1889,8 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  *   sapling scaled to a tree and read as bare twigs (spike 0005 §"What the
  *   pictures already say"); this pack's saplings are about 9 m.
  * - `shrub_02`, `boulder_01` — the shrub and the rock, #474's two new kinds.
+ * - {@link SHRUB_SCANS}, {@link ROCK_SCANS} — #4669's four more shrubs and
+ *   five more rocks.
  * - `makehuman` — the rider's body: base mesh, default skeleton and weights,
  *   CC0 since September 2020, stated in the repository's own asset licence
  *   and again in the mesh file's header.
@@ -1902,6 +1904,148 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  *   and a village's litter.
  * - {@link CHAIN_LINK_SOURCE} — the chain-link fence (#1274).
  */
+/**
+ * How much of its baked occlusion a #4669 shrub keeps: **a half**, where every
+ * plant before it keeps all of it (`process_tree.py` §`AO_SHARE`, which says
+ * what was measured). These are compact plants whose cards the bake counts as
+ * whole sheets: kept whole, the first object tried, `othonna_cerarioides_a`,
+ * came to a mean of 0.17 beside `shrub_02_a`'s 0.73 and a generated tree's
+ * leaves at 0.69 to 0.80. At a half the four come to 0.64 to 0.76.
+ */
+export const SHRUB_OCCLUSION_SHARE = 0.5;
+
+/**
+ * The opacity map #4669's shrubs are cut out by — Poly Haven's own
+ * `Alpha` map of each, which its Blender, FBX and USD files include and its
+ * glTF does not (`process_tree.py` §`<cut-out>`, which says what was
+ * measured). Without it a leaf card is a whole sheet: black round every leaf
+ * of the two bushes, and a fern whose every frond is a strap. Taken as the
+ * `maps` of a model's selection are ({@link PolyHavenSelection}): a JPEG at
+ * the model's resolution, beside its glTF.
+ */
+export const SHRUB_CUT_OUT_MAP = 'Alpha';
+
+/** The file {@link SHRUB_CUT_OUT_MAP} is fetched as, beside the scan's glTF: Poly Haven's own name for it. */
+export function shrubCutOutFile(id: string): string {
+  return `${id}_alpha_1k.jpg`;
+}
+
+/**
+ * The four shrubs #4669 adds, each ONE object of a Poly Haven scan, chosen
+ * for its habit — the issue's "round, upright, low and spreading, flowering".
+ * Poly Haven is ADR 0049 D-10's row for "photoscanned vegetation and rocks",
+ * and each asset's own page is read by `realistic:fetch` on the day it is
+ * locked (`inputs.lock.json`).
+ *
+ * Each is one of its pack's SMALLER objects, fitted to a shrub's size at
+ * runtime as every shape is: the largest of each pack was tried first, and
+ * thinned from 57 000 and 143 000 triangles to a shrub's 5 500 it kept one
+ * leaf in ten and read as bare wood. The round bush and the upright one are
+ * two objects of one scan, a low dome and a column.
+ *
+ * `foliage` is how `process_tree.py` cuts it down: `auto` where the scan has
+ * its wood and its leaf cards in materials of their own, `all` where a few
+ * thousand triangles of leaf are the whole plant, and `solid` where the
+ * leaves are modelled surfaces that a collapse keeps and a thinning does not
+ * (`process_tree.py` says what was measured). `triangles` is at most 5 500 —
+ * under the 5 988 of `shrub_02_c`, the heaviest shrub before #4669, so the
+ * worst frame's eight shrubs are no heavier than they were
+ * (`realistic-budget.ts` §`REALISTIC_NEAR_MESHES`).
+ *
+ * | Object | Habit | Scan | Shipped |
+ * |---|---|--:|--:|
+ * | `othonna_cerarioides_g` | round: a low dome | 3 124 | 2 780 |
+ * | `othonna_cerarioides_d` | upright: a column of stems | 9 320 | 5 500 |
+ * | `fern_02_b` | low and spreading: a rosette of fronds | 2 384 | 2 384 |
+ * | `didelta_spinosa_small` | flowering: broad leaves and yellow flower heads | 38 888 | 5 334 |
+ */
+export const SHRUB_SCANS: readonly {
+  readonly id: string;
+  readonly object: string;
+  readonly triangles: number;
+  readonly foliage: 'auto' | 'all' | 'solid';
+}[] = [
+  { id: 'othonna_cerarioides', object: 'othonna_cerarioides_g', triangles: 5_500, foliage: 'auto' },
+  { id: 'othonna_cerarioides', object: 'othonna_cerarioides_d', triangles: 5_500, foliage: 'auto' },
+  { id: 'fern_02', object: 'fern_02_b', triangles: 2_384, foliage: 'all' },
+  { id: 'didelta_spinosa', object: 'didelta_spinosa_small', triangles: 5_500, foliage: 'solid' },
+];
+
+/**
+ * The five rocks #4669 adds, from two Poly Haven sets by one author — a
+ * mossy brown set for a wood's floor and a grey, lichened one for open
+ * ground: "from a small stone group to a boulder, matching the ground they
+ * stand on".
+ *
+ * `objects` is one rock of the set, or several that `process_rock.py` sets
+ * down together as ONE mesh (its `GROUP_LAYOUT`): a set's rocks share one
+ * material, so a group is still one draw call. `triangles` is at most 2 400,
+ * what `boulder_01` ships at, so the worst frame's twelve rocks are no
+ * heavier than they were.
+ *
+ * | File | What | Scan | Shipped |
+ * |---|---|--:|--:|
+ * | `rock_moss_slab` | a mossy slab, wider than tall | 11 000 | 1 800 |
+ * | `rock_moss_block` | a mossy boulder, as tall as wide | 10 589 | 1 800 |
+ * | `rock_field_low` | a low grey field stone | 8 000 | 1 800 |
+ * | `rock_field_block` | a grey boulder | 8 000 | 1 800 |
+ * | `rock_stone_group` | five stones, a big one and four smaller | 41 647 | 2 400 |
+ */
+export const ROCK_SCANS: readonly {
+  readonly file: string;
+  readonly id: string;
+  readonly objects: readonly string[];
+  readonly triangles: number;
+  readonly words: string;
+}[] = [
+  {
+    file: 'rock_moss_slab',
+    id: 'rock_moss_set_01',
+    objects: ['rock_moss_set_01_rock01'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_01_rock01), collapse-decimated from 11 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_moss_block',
+    id: 'rock_moss_set_01',
+    objects: ['rock_moss_set_01_rock04'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_01_rock04), collapse-decimated from 10 589 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_field_low',
+    id: 'rock_moss_set_02',
+    objects: ['rock_moss_set_02_rock10'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_02_rock10), collapse-decimated from 8 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_field_block',
+    id: 'rock_moss_set_02',
+    objects: ['rock_moss_set_02_rock11'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_02_rock11), collapse-decimated from 8 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_stone_group',
+    id: 'rock_moss_set_02',
+    objects: [
+      'rock_moss_set_02_rock07',
+      'rock_moss_set_02_rock08',
+      'rock_moss_set_02_rock09',
+      'rock_moss_set_02_rock12',
+      'rock_moss_set_02_rock13',
+    ],
+    triangles: 2_400,
+    words:
+      'five rocks of the set (rock07, rock08, rock09, rock12 and rock13) set down together as a group of stones — the first as scanned, each other smaller, turned and beside it, by the script’s committed layout — joined into one mesh and collapse-decimated from 41 647 to about 2 400 triangles',
+  },
+];
+
 export const SOURCES: readonly AssetSource[] = [
   polyHaven('farm_field', { type: 'hdri', resolution: '2k' }),
   polyHaven('asphalt_02', {
@@ -1917,6 +2061,13 @@ export const SOURCES: readonly AssetSource[] = [
   polyHaven('fir_sapling_medium', { type: 'model', resolution: '1k' }),
   polyHaven('shrub_02', { type: 'model', resolution: '1k' }),
   polyHaven('boulder_01', { type: 'model', resolution: '1k' }),
+  // #4669: four more shrubs, of three scans, and two sets of rocks.
+  ...[...new Set(SHRUB_SCANS.map((scan) => scan.id))].map((id) =>
+    polyHaven(id, { type: 'model', resolution: '1k', maps: [SHRUB_CUT_OUT_MAP] }),
+  ),
+  ...[...new Set(ROCK_SCANS.map((scan) => scan.id))].map((id) =>
+    polyHaven(id, { type: 'model', resolution: '1k' }),
+  ),
   ...STRUCTURE_TEXTURES.map((texture) =>
     polyHaven(texture.id, { type: 'texture', resolution: '1k', maps: ['Diffuse', 'nor_gl'] }),
   ),
@@ -2780,6 +2931,29 @@ export const OUTPUTS: readonly OutputSpec[] = [
     modified:
       'collapse-decimated from 66 122 to about 2 400 triangles, its colour and normal maps downsized to 512 px and its roughness map dropped; stood on its base; ambient occlusion baked into a vertex colour against a ground plane',
   },
+  // #4669: four more shrubs, and five more rocks.
+  ...SHRUB_SCANS.map((scan) =>
+    plant(
+      scan.object,
+      scan.id,
+      scan.object,
+      String(scan.triangles),
+      scan.foliage,
+      SHRUB_OCCLUSION_SHARE,
+      shrubCutOutFile(scan.id),
+    ),
+  ),
+  ...ROCK_SCANS.map((scan): OutputSpec => ({
+    file: `${scan.file}.glb`,
+    from: scan.id,
+    recipe: {
+      how: 'blender',
+      script: 'blender/process_rock.py',
+      args: [scan.objects.join('+'), String(scan.triangles)],
+      images: 'ktx2',
+    },
+    modified: `${scan.words}, its colour and normal maps downsized to 512 px and its roughness map dropped; stood on its base; ambient occlusion baked into a vertex colour against a ground plane`,
+  })),
   ...[...STRUCTURE_TEXTURES, ...GROUND_BLEND_TEXTURES].flatMap((texture) => {
     const made = structureMapFiles(texture.id);
     return [
@@ -3295,17 +3469,47 @@ export function generatedInputDigest(
 }
 
 /** A plant with no impostor: a shrub stands in the near field or not at all. */
-function plant(name: string, from: string, object: string, triangles: string): OutputSpec {
+function plant(
+  name: string,
+  from: string,
+  object: string,
+  triangles: string,
+  foliage: 'auto' | 'all' | 'solid' = 'all',
+  /** #4669: how much of its baked occlusion it keeps, where that is not all of it. */
+  occlusionShare?: number,
+  /** #4669: the scan's own opacity map, beside its glTF, where its glTF leaves it out. */
+  cutOut?: string,
+): OutputSpec {
+  // #4669: what was done to it, by how its foliage was cut down. `all` is the
+  // sentence `shrub_02`'s rows have always carried, to the letter.
+  const cut = {
+    all: 'foliage thinned by whole cards and each survivor grown',
+    auto: 'its wood collapse-decimated, its foliage thinned by whole cards and each survivor grown',
+    solid: `the whole plant, whose leaves are modelled surfaces, welded and collapse-decimated to about ${triangles} triangles`,
+  }[foliage];
   return {
     file: `${name}.glb`,
     from,
     recipe: {
       how: 'blender',
       script: TREE_SCRIPT,
-      args: [object, triangles, 'none', 'all'],
+      // The script's own defaults where no share is named, so the two shrubs
+      // made before #4669 are run by the arguments they always were.
+      args:
+        occlusionShare === undefined
+          ? [object, triangles, 'none', foliage]
+          : [
+              object,
+              triangles,
+              'none',
+              foliage,
+              'maps',
+              String(occlusionShare),
+              ...(cutOut === undefined ? [] : [cutOut, 'rounded']),
+            ],
       images: 'ktx2',
     },
-    modified: `one object of the pack (${object}); foliage thinned by whole cards and each survivor grown, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}`,
+    modified: `one object of the pack (${object}); ${cut}, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour${occlusionShare === undefined ? '' : ` and ${String(occlusionShare)} of it kept`}${cutOut === undefined ? '' : `; its leaves cut out by the scan's own opacity map (${cutOut}), which its glTF leaves out, written into its colour map's alpha with each leaf's colour bled past its edge, and its materials made the one that reads it; its normals rounded to the plant's own shape and its faces wound to agree`}; then ${GLB_IMAGES_WORDS}`,
   };
 }
 

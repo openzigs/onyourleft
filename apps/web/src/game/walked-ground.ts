@@ -94,7 +94,7 @@ import type { LandClassMask } from './land-class';
 import { pavementBands } from './people';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import type { ScatterItem } from './scatter';
-import { drawnScale, shapeNameFor, type PlannedKind } from './scenery-plan';
+import { drawnScale, leanShift, shapeNameFor, type PlannedKind } from './scenery-plan';
 import { SETTLEMENT_CLEARED_KINDS } from './settlements';
 import { standsOnPavement, STREET_TREE_ROAD_METRES } from './street-trees';
 import { DOOR_PATH_WIDTH_METRES, type VillageStreet } from './streets';
@@ -168,6 +168,16 @@ export const LOW_REACH_METRES: Readonly<Record<string, readonly number[]>> = {
   grown_thorn: [0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8],
   grown_laurel: [0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8],
   boulder_01: [1, 1, 1, 1, 1, 1, 1, 1],
+  // #4669: the four scanned bushes and the five scanned rocks.
+  othonna_cerarioides_g: [0.8, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95],
+  othonna_cerarioides_d: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+  fern_02_b: [1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1],
+  didelta_spinosa_small: [0.55, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9],
+  rock_moss_slab: [1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05],
+  rock_moss_block: [1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1],
+  rock_field_low: [0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95],
+  rock_field_block: [1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05],
+  rock_stone_group: [1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05],
 };
 
 /**
@@ -190,6 +200,10 @@ function reachUnder(shape: string, height: number): number {
  * arrangement draws both (ADR 0026 D-3). A tree drawn tall carries its crown
  * over a walker's head, and reaches no further than its trunk; one drawn
  * small is in leaf at head height.
+ *
+ * #4669: and how far its lean carries what is at head height
+ * (`scenery-plan.ts` §`leanShift`) — 13 cm for a tree tipped its whole 3°,
+ * nothing for one on a street or in a garden, which stands plumb.
  */
 export function lowFoliageReach(item: ScatterItem): number {
   const drawn = drawnScale(item);
@@ -199,10 +213,11 @@ export function lowFoliageReach(item: ScatterItem): number {
   const kind = item.kind as PlannedKind;
   return (
     across *
-    Math.max(
-      reachUnder(shapeNameFor(kind, item.setting, item.variant), height),
-      reachUnder(`stylised:${item.kind}`, height),
-    )
+      Math.max(
+        reachUnder(shapeNameFor(kind, item.setting, item.variant), height),
+        reachUnder(`stylised:${item.kind}`, height),
+      ) +
+    leanShift(item, HEAD_HEIGHT_METRES)
   );
 }
 

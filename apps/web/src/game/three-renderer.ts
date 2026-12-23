@@ -785,6 +785,9 @@ import {
 import { GROWN_BARK_NAMES, GROWN_WEAR, leafCellTransform, type GrownBark } from './grown-maps';
 import {
   drawnScale,
+  instanceLean,
+  leanShift,
+  turnsInAutumnShape,
   fenceFoldOf,
   hedgeFoldOf,
   PLAN_SLOTS,
@@ -18947,6 +18950,32 @@ function impostorQuad(): BufferGeometry {
 }
 
 /**
+ * Where a corner of a tree's impostor stands in the world, in GLSL — #4669:
+ * `x` across the quad and `y` up it (the plane's own −0.5 to 0.5 and 0 to
+ * 1), from the instance's `centre`, the `right` that faces the camera, the
+ * instance's girth `size`, and — the point — the instance's OWN `up`, its
+ * matrix's second column at its own length.
+ *
+ * Until #4669 the quad stood plumb and as tall as the instance's GIRTH made
+ * it (`vec3(0, QUAD_BOTTOM + y * QUAD_H, 0) * size`), while the meshes it
+ * hands over to stand along that column: a tree's height is not its girth
+ * (`scenery-plan.ts` §`instanceBuild`, §`regionScale` — up to 8 % apart, and
+ * more toward the tree line), so a tree changed height where its levels
+ * meet, and a tree that leans (§`instanceLean`) would have straightened
+ * there. An instance that is upright and as tall as it is wide has `up` at
+ * `(0, size, 0)`, and this is the sum it was.
+ *
+ * `QUAD_W`, `QUAD_H` and `QUAD_BOTTOM` are the material's defines. Exported
+ * so that `scenery-shapes.test.ts` §"#4669" can run it on the matrices a belt
+ * writes; {@link impostorMaterial} splices it into the vertex program.
+ */
+export const IMPOSTOR_CORNER_GLSL = /* glsl */ `
+  vec3 oylImpostorCorner(vec3 centre, vec3 right, vec3 up, float size, float x, float y) {
+    return centre + right * x * QUAD_W * size + up * (QUAD_BOTTOM + y * QUAD_H);
+  }
+`;
+
+/**
  * The far band's material: a billboard that turns about the vertical to face
  * the camera, drawn with whichever of the strip's eight views faces it, sized
  * from the scan the strip was rendered from. Constructed here — D-11 — and
@@ -19010,6 +19039,7 @@ function impostorMaterial(
       varying vec2 vOylCrown;
       ${TINT_DECODE_GLSL}
       ${FOLIAGE_SWAY_COMMON}
+      ${IMPOSTOR_CORNER_GLSL}
       void main() {
         #ifdef USE_INSTANCING_COLOR
           vOylKeep = instanceColor.xy;
@@ -19028,9 +19058,9 @@ function impostorMaterial(
         float localZ = dot(toCamera.xz, along.xz / size);
         float frame = mod(floor(atan(localX, localZ) / (2.0 * PI) * FRAMES + 0.5), FRAMES);
         vec3 right = vec3(facing.y, 0.0, -facing.x);
-        vec3 world = centre
-          + right * position.x * QUAD_W * size
-          + vec3(0.0, QUAD_BOTTOM + position.y * QUAD_H, 0.0) * size;
+        // #4669: up the instance's OWN up. @see IMPOSTOR_CORNER_GLSL
+        vec3 up = (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+        vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y);
         // #630: the breeze, as a shear of the quad matching the meshes' push.
         float oylRise = clamp((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT, 0.0, 1.0);
         world.xz += oylWindDirection
@@ -19413,7 +19443,10 @@ export class RealisticVegetationBelt {
           if (tree) withTreeDither(part.material);
           else withInstanceChannels(part.material, false);
           // #1623: a broadleaf turns in autumn; a fir stays green.
-          if (kind === 'tree-broadleaf') withAutumn(part.material);
+          // #4669: and so does a bush that sheds its leaves.
+          if (kind === 'tree-broadleaf' || turnsInAutumnShape(shape.name)) {
+            withAutumn(part.material);
+          }
           // #1523: a fir is drawn after a depth pre-pass.
           if (kind === 'tree-conifer') withDepthPrepass(part.material);
           // PR #2522: and every plant goes down at dusk with the ground it stands on.
@@ -19737,8 +19770,10 @@ export class RealisticVegetationBelt {
         const reach = each.reach[variant];
         // #3252's review: by the size it is DRAWN at, its girth and height too.
         const drawn = drawnScale(item);
-        const radius = ((reach?.across ?? 0) * each.fit * drawn.across) / shape.extent;
         const height = ((reach?.up ?? 0) * each.fit * drawn.up) / shape.extent;
+        // #4669: and as far out as its lean carries its top.
+        const radius =
+          ((reach?.across ?? 0) * each.fit * drawn.across) / shape.extent + leanShift(item, height);
         if (!treeCanBeSeen(item, pose, radius, height)) continue;
       }
       this.#seen[index] = 1;
@@ -19790,10 +19825,20 @@ export class RealisticVegetationBelt {
       this.#scale.set(size, tall, size);
       if (each.kind === 'rock') {
         // #3252: a rock sits IN the ground, sunk and tipped, and not on it.
-        const seat = rockSeat(item.x, item.z, this.#seat);
+        // #4669: by the rock it is — a group of stones barely, and all but level.
+        const seat = rockSeat(item.x, item.z, this.#seat, shape.name);
         this.#position.y -= seat.sink * (each.footprint[variant]?.height ?? 0) * tall;
         this.#tiltAxis.set(Math.cos(seat.azimuth), 0, Math.sin(seat.azimuth));
         this.#quaternion.premultiply(this.#tilt.setFromAxisAngle(this.#tiltAxis, seat.tilt));
+      } else {
+        // #4669: a tree or a bush leans a little, about its own foot, the same
+        // at every level it is drawn at — its impostor too, which stands along
+        // this matrix's own up (`impostorMaterial`).
+        const lean = instanceLean(item, this.#seat);
+        if (lean.tilt > 0) {
+          this.#tiltAxis.set(Math.cos(lean.azimuth), 0, Math.sin(lean.azimuth));
+          this.#quaternion.premultiply(this.#tilt.setFromAxisAngle(this.#tiltAxis, lean.tilt));
+        }
       }
       this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
       // #3252: a grown tree's far band, its host's picture at this tree's height.
