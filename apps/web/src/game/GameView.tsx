@@ -103,6 +103,7 @@ import {
   MODE_ENDED_LABEL,
   modeEndedText,
   RIDE_STOPPED_LABEL,
+  lateSceneryFaultLog,
   rideFaultLog,
   rideStoppedText,
   type RideMode,
@@ -4768,17 +4769,23 @@ function GameScreen({
         lateReadRef.current = {
           ...running,
           takeUp: (corridor) => {
-            void prepareLateScenery({
+            prepareLateScenery({
               corridor,
               profile: route.profile,
               choice: sceneryChoice,
               rider: () => simulation.state.ride.distance,
               signal: running.controller.signal,
-            }).then((scenery) => {
-              if (scenery === undefined) return;
-              rideSceneryRef.current = scenery;
-              setRideCorridor(corridor);
-            });
+            })
+              .then((scenery) => {
+                if (scenery === undefined) return;
+                rideSceneryRef.current = scenery;
+                setRideCorridor(corridor);
+              })
+              // A corridor that cannot be planned leaves the ride as it
+              // started, without scenery, and nothing is owed to the rider.
+              .catch((error: unknown) => {
+                console.error(lateSceneryFaultLog(error));
+              });
           },
         };
       }

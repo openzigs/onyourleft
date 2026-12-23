@@ -71,6 +71,34 @@ vi.mock('./scene', async (importOriginal) => {
   };
 });
 
+/** Each index the street map's render asked for: of which corridor, and how often it read {@link counting}'s streets. */
+let indexed: { corridor: WorldCorridor; read: number }[] = [];
+let streetReads = 0;
+
+vi.mock('./hud/street-map', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./hud/street-map')>();
+  return {
+    ...actual,
+    streetMapIndex: (...asked: Parameters<typeof actual.streetMapIndex>) => {
+      const before = streetReads;
+      const index = actual.streetMapIndex(...asked);
+      indexed.push({ corridor: asked[0], read: streetReads - before });
+      return index;
+    },
+  };
+});
+
+/** `corridor`, counting how often its streets are read. */
+function counting(corridor: WorldCorridor): WorldCorridor {
+  return Object.defineProperty({ ...corridor }, 'streets', {
+    enumerable: true,
+    get: () => {
+      streetReads += 1;
+      return corridor.streets;
+    },
+  });
+}
+
 const ROUTE_ID = 'route-4367';
 
 /** How long the route is, in 10 m steps. */
@@ -164,6 +192,8 @@ function renderer(): GameRenderer {
 
 beforeEach(() => {
   inputs.length = 0;
+  indexed = [];
+  streetReads = 0;
   routeSteps = 100;
   reads = [];
   world = undefined;
@@ -648,6 +678,43 @@ describe('a corridor that arrives once the ride has started — #4408, ADR 0116'
       expect(streetMapShown()).toBe(true);
     });
   }
+
+  it('files the street map before the render that first shows it', async () => {
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    const corridor = counting(LONG);
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor }));
+    await pumpUntilTakenUp();
+    await pump(2);
+    expect(streetMapShown()).toBe(true);
+    expect(streetReads).toBeGreaterThan(0);
+    expect(indexed.length).toBeGreaterThan(0);
+    for (const each of indexed) {
+      // The whole corridor: a map, not scenery, so no box is left out of it (ADR 0116 D-4).
+      expect(each.corridor).toBe(corridor);
+      expect(each.read).toBe(0);
+    }
+  });
+
+  it('rides on without scenery when the planning fails, and logs the error’s class alone', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await startWithout(START_WITHOUT_SCENERY_TEXT);
+    const broken = Object.defineProperty({ ...LONG }, 'streets', {
+      enumerable: true,
+      get: () => {
+        throw new RangeError('Placeholder Road at 51.501364');
+      },
+    });
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: broken }));
+    await pump(10);
+    expect(logged.mock.calls).toEqual([
+      ['On Your Left: a fault in planning the scenery (RangeError); the ride goes on without it.'],
+    ]);
+    const frames = inputs.length;
+    await pump(5);
+    expect(inputs.length).toBeGreaterThan(frames);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+    expect(creditShown()).toBe(false);
+  });
 
   it('changes nothing, and says nothing, when the read ends with none', async () => {
     await startWithout(START_WITHOUT_SCENERY_TEXT);

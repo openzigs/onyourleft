@@ -2436,7 +2436,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         press runs is written as `…Steps`** (`steps.ts`) with
                         its old name over it: a new one with a long loop needs
                         the same, or a late corridor holds a frame. A cache the
-                        first frame would fill is filled in `lateScenerySteps`
+                        first frame would fill is filled in `lateScenerySteps`,
+                        and so is the street map's, which a render would
     src/game/land-class.ts
                         what the ground is where map data was read (#1546) — a
                         sparse 5 m mask built ONCE at the press from the ride's

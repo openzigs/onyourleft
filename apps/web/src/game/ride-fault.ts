@@ -75,13 +75,27 @@ export function rideStoppedText(released: boolean): string {
     : 'Something went wrong in this app and the ride stopped. End the ride when you are ready.';
 }
 
+/** What kind of fault `error` was: its class, or its type where it is no `Error`. */
+function kindOf(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * The console line for a fault in planning a late corridor (#4408,
+ * `late-scenery.ts`): the error's class alone, as {@link rideFaultLog}'s is —
+ * the planners are handed coordinates and street names.
+ */
+export function lateSceneryFaultLog(error: unknown): string {
+  return `On Your Left: a fault in planning the scenery (${kindOf(error)}); the ride goes on without it.`;
+}
+
 /**
  * The console line for a fault in a frame: what it ended, and the error's
  * class. Never the message nor the stack, whose first line is the message —
  * the module note says why.
  */
 export function rideFaultLog(ended: readonly RideMode[], error: unknown): string {
-  const kind = error instanceof Error ? error.name : typeof error;
+  const kind = kindOf(error);
   return ended.length === 0
     ? `On Your Left: a fault in the ride's frame (${kind}) stopped the ride.`
     : `On Your Left: a fault in the ride's frame (${kind}) ended ${listed(ended)}; the ride goes on.`;

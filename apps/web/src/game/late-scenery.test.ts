@@ -32,6 +32,8 @@ import {
   rideScenerySteps,
   type RideScenery,
 } from './late-scenery';
+import { footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
+import { streetMapCellsSteps, streetMapIndex } from './hud/street-map';
 import { terrainCorridor } from './landform';
 import type { SceneFrame } from './port';
 import { northRoute } from './route-fixtures-testing';
@@ -255,6 +257,58 @@ describe('a ride’s map data, taken up while it rides — #4408, ADR 0116', () 
     }
     expect(inside).toBe(0);
     expect(beyond).toBeGreaterThan(0);
+  });
+
+  it('leaves the footways’ index to no frame: it is filled as the scenery is planned', () => {
+    const scenery = finished(
+      lateScenerySteps(WHOLE, PROFILE, CHOICE, from, LATE_SCENERY_AHEAD_METRES),
+    );
+    if (scenery === undefined) throw new Error('nothing taken up');
+    const packed = vi.spyOn(Float32Array, 'from');
+    /** The lists of segments packed while `corridor`'s first frame is built: five numbers each. */
+    const lengthsPacked = (corridor: WorldCorridor): number[] => {
+      packed.mockClear();
+      sceneFrame(inputAt(from, { ...scenery, corridor }));
+      return packed.mock.calls.map(([values]) => Array.from(values).length);
+    };
+    try {
+      const planned = lengthsPacked(scenery.corridor);
+      // The control: the same corridor, as one no planning has seen.
+      const unseen = lengthsPacked({ ...scenery.corridor });
+      const ribbons = Math.max(...unseen);
+      expect(ribbons).toBeGreaterThan(500);
+      expect(ribbons % 5).toBe(0);
+      expect(planned).not.toContain(ribbons);
+    } finally {
+      packed.mockRestore();
+    }
+  });
+
+  it('leaves the street map’s shapes to no render: the whole corridor’s are filed as it is planned', () => {
+    let reads = 0;
+    const counted: WorldCorridor = Object.defineProperty({ ...WHOLE }, 'streets', {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return WHOLE.streets;
+      },
+    });
+    finished(lateScenerySteps(counted, PROFILE, CHOICE, from, LATE_SCENERY_AHEAD_METRES));
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    expect(streetMapIndex(counted, PROFILE).cells.size).toBeGreaterThan(0);
+    expect(reads).toBe(0);
+  });
+
+  it('puts both of those down as often as there is a ribbon or a feature to file', () => {
+    const { corridor, land } = whole;
+    const asked = [{ ...corridor }, PROFILE, ORIGIN, scatterSeed(PROFILE), land] as const;
+    finished(footwaySurfacesSteps(...asked));
+    expect([...footwayGroundSteps(...asked)].length).toBeGreaterThan(50);
+    const waters = corridor.landUse.filter((feature) => feature.layer === 'water');
+    expect([...streetMapCellsSteps({ ...corridor })]).toHaveLength(
+      waters.length + corridor.streets.length + corridor.paths.length,
+    );
   });
 
   it('is nothing on a road the kept-out box holds all of', () => {

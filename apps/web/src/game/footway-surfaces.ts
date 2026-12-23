@@ -284,8 +284,10 @@ interface Surfaces {
   readonly zebras: readonly Zebra[];
   /** The road and the corridor's side roads, as the clearance reads them. */
   readonly road: RoadDistance;
-  /** #4631: the ribbons as ground nothing is planted on, indexed the first time it is asked. */
+  /** #4631: the ribbons as ground nothing is planted on. */
   ground?: FootwayGround;
+  /** What {@link ground} reads, filled the first time it is asked or by {@link footwayGroundSteps}. */
+  groundIndex?: GroundIndex;
 }
 
 const built = new WeakMap<WorldCorridor, Surfaces[]>();
@@ -416,11 +418,61 @@ function groundCellKey(column: number, row: number): number {
   return (column + 0x8000) * 0x1_0000 + (row + 0x8000);
 }
 
+/** Every segment of a corridor's ribbons, and the cells each touches. */
+interface GroundIndex {
+  /** Five floats a segment: `ax, az, bx, bz` and the ribbon's half-width. */
+  readonly segments: Float32Array;
+  readonly cells: ReadonlyMap<number, readonly number[]>;
+}
+
+/** Indexes `chunks`, put down after each. */
+function* groundIndexSteps(chunks: readonly Chunk[]): Steps<GroundIndex> {
+  const flat: number[] = [];
+  const cells = new Map<number, number[]>();
+  for (const chunk of chunks) {
+    const half = FOOTWAY_SURFACE_WIDTHS[chunk.kind] / 2;
+    const points = chunk.points;
+    for (let at = 0; at + 3 < points.length; at += 2) {
+      const ax = points[at] as number;
+      const az = points[at + 1] as number;
+      const bx = points[at + 2] as number;
+      const bz = points[at + 3] as number;
+      if (![ax, az, bx, bz].every(Number.isFinite)) continue;
+      const segment = flat.length / 5;
+      flat.push(ax, az, bx, bz, half);
+      const lastColumn = Math.floor((Math.max(ax, bx) + half) / GROUND_CELL_METRES);
+      const lastRow = Math.floor((Math.max(az, bz) + half) / GROUND_CELL_METRES);
+      const firstRow = Math.floor((Math.min(az, bz) - half) / GROUND_CELL_METRES);
+      for (
+        let column = Math.floor((Math.min(ax, bx) - half) / GROUND_CELL_METRES);
+        column <= lastColumn;
+        column += 1
+      ) {
+        for (let row = firstRow; row <= lastRow; row += 1) {
+          const key = groundCellKey(column, row);
+          const cell = cells.get(key);
+          if (cell === undefined) cells.set(key, [segment]);
+          else cell.push(segment);
+        }
+      }
+    }
+    yield undefined;
+  }
+  return { segments: Float32Array.from(flat), cells };
+}
+
+/** Builds and keeps what {@link footwayGround} answers from, put down between ribbons — #4408. */
+export function* footwayGroundSteps(...asked: Parameters<typeof surfacesSteps>): Steps<void> {
+  if (asked[0].paths.length === 0) return;
+  const surfaces = yield* surfacesSteps(...asked);
+  surfaces.groundIndex ??= yield* groundIndexSteps(surfaces.chunks);
+}
+
 /**
  * `corridor`'s footways as {@link FootwayGround}, built once a corridor,
  * profile and mask with its surfaces and indexed the first time it is asked
- * a distance: every segment of every ribbon, in a grid of
- * {@link GROUND_CELL_METRES} cells, so an answer reads the few segments in
+ * a distance, or before by {@link footwayGroundSteps}: every segment of
+ * every ribbon, in a grid of {@link GROUND_CELL_METRES} cells, so an answer reads the few segments in
  * the cells its reach touches. A corridor with no mapped footway — an
  * open-world ride's — is {@link NO_FOOTWAY_GROUND}, and reads nothing.
  *
@@ -442,49 +494,12 @@ export function footwayGround(
     surfaces.ground = NO_FOOTWAY_GROUND;
     return NO_FOOTWAY_GROUND;
   }
-  /** Five floats a segment: `ax, az, bx, bz` and the ribbon's half-width. */
-  let segments: Float32Array | undefined;
-  let cells: Map<number, number[]> | undefined;
-  const index = (): void => {
-    const flat: number[] = [];
-    const byCell = new Map<number, number[]>();
-    for (const chunk of surfaces.chunks) {
-      const half = FOOTWAY_SURFACE_WIDTHS[chunk.kind] / 2;
-      const points = chunk.points;
-      for (let at = 0; at + 3 < points.length; at += 2) {
-        const ax = points[at] as number;
-        const az = points[at + 1] as number;
-        const bx = points[at + 2] as number;
-        const bz = points[at + 3] as number;
-        if (![ax, az, bx, bz].every(Number.isFinite)) continue;
-        const segment = flat.length / 5;
-        flat.push(ax, az, bx, bz, half);
-        const lastColumn = Math.floor((Math.max(ax, bx) + half) / GROUND_CELL_METRES);
-        const lastRow = Math.floor((Math.max(az, bz) + half) / GROUND_CELL_METRES);
-        const firstRow = Math.floor((Math.min(az, bz) - half) / GROUND_CELL_METRES);
-        for (
-          let column = Math.floor((Math.min(ax, bx) - half) / GROUND_CELL_METRES);
-          column <= lastColumn;
-          column += 1
-        ) {
-          for (let row = firstRow; row <= lastRow; row += 1) {
-            const key = groundCellKey(column, row);
-            const cell = byCell.get(key);
-            if (cell === undefined) byCell.set(key, [segment]);
-            else cell.push(segment);
-          }
-        }
-      }
-    }
-    segments = Float32Array.from(flat);
-    cells = byCell;
-  };
   const ground: FootwayGround = {
     any: true,
     distance(x, z, reach) {
-      if (cells === undefined || segments === undefined) index();
-      const s = segments as Float32Array;
-      const byCell = cells as Map<number, number[]>;
+      const { segments: s, cells } = (surfaces.groundIndex ??= finished(
+        groundIndexSteps(surfaces.chunks),
+      ));
       let least = Number.POSITIVE_INFINITY;
       const lastColumn = Math.floor((x + reach) / GROUND_CELL_METRES);
       const lastRow = Math.floor((z + reach) / GROUND_CELL_METRES);
@@ -495,7 +510,7 @@ export function footwayGround(
         column += 1
       ) {
         for (let row = firstRow; row <= lastRow; row += 1) {
-          const cell = byCell.get(groundCellKey(column, row));
+          const cell = cells.get(groundCellKey(column, row));
           if (cell === undefined) continue;
           for (const segment of cell) {
             const ax = s[segment * 5] as number;

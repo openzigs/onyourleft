@@ -34,9 +34,10 @@ import { courseJunctionsTurned } from './course-junctions';
 import { mappedJunctionsSteps, mappedTracks, routeBridgesSteps } from './cross-streets';
 import { FOOTPRINT_MAX_VERTICES, footprintPlansSteps, mappedTown } from './footprint-buildings';
 import { fieldLifeSiteSteps } from './field-life';
-import { footwaySurfacesSteps } from './footway-surfaces';
+import { footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
 import { pavementSides } from './footways';
 import { landClassMaskSteps, type LandClassMask } from './land-class';
+import { streetMapCellsSteps } from './hud/street-map';
 import { HORIZON_RADIUS_METRES } from './landform';
 import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { mappedGradeCrossings } from './overpasses';
@@ -160,9 +161,13 @@ export function* lateScenerySteps(
   pavementSides(corridor, profile, origin);
   yield* footwayWalksSteps(corridor, profile, origin, land);
   yield* footwaySurfacesSteps(corridor, profile, origin, seed, land);
+  yield* footwayGroundSteps(corridor, profile, origin, seed, land);
   yield* fieldLifeSiteSteps(corridor);
   const at = drawnRoadPosition(profile, origin, rider);
   parkDressingInView(corridor, profile, origin, seed, land, at.x, at.z);
+  yield undefined;
+  // The HUD's street map draws the whole of the corridor, the box included.
+  yield* streetMapCellsSteps(whole);
   return scenery;
 }
 
