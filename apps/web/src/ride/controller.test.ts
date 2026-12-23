@@ -7282,7 +7282,7 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
       rig.controller.dispose();
     });
 
-    it('changes nothing once the game ride has ended before the answer', async () => {
+    it('keeps the grant from the next game ride too, once this one has ended before the answer — #4646', async () => {
       const rig = await owedStopBeingPaid();
       const port = gameTrainerPortOver(rig.controller);
       port.gameRideBegan?.();
@@ -7291,12 +7291,108 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
       rig.deliverHeldControlAnswer();
       await flushMicrotasks(40);
 
-      // As a payment with no game ride near it: #4297, #4361.
       expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
       expect(rig.trainerControl()?.hasControl()).toBe(true);
-      expect(port.readTrainer().kind).toBe('ready');
+      port.gameRideBegan?.();
+      expect(port.readTrainer().kind).toBe('no-control');
       rig.controller.dispose();
     });
+  });
+
+  // #4646: the machine answered, the Stop went, and only then does a game ride
+  // open. The control left behind is still not the rider's asking.
+  describe('a game ride opened after the owed Stop was paid — #4646', () => {
+    const SIMULATION = 0x11;
+    const CLIMB = { grade: gradePercent(6) };
+
+    /** Paid on the trainer's return, by a pairing with no game ride near it. */
+    async function paidOnReturn(): Promise<Bench> {
+      const rig = await owedStopBeingPaid();
+      rig.holdControlAnswers(false);
+      rig.deliverHeldControlAnswer();
+      await flushMicrotasks(40);
+      return rig;
+    }
+    /** Paid at the end of the ride itself: a client the rider did ask for once. */
+    async function paidAtTheEnd(): Promise<Bench> {
+      const rig = await rideWithTheAllowanceSpent();
+      await endTheRide(rig);
+      return rig;
+    }
+
+    for (const [when, paid] of [
+      ['when the trainer came back', paidOnReturn],
+      ['at the end of the ride', paidAtTheEnd],
+    ] as const) {
+      it(`asks for control itself before a gradient is sent: paid ${when}`, async () => {
+        const rig = await paid();
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+        expect(rig.trainerControl()?.hasControl()).toBe(true);
+
+        const port = gameTrainerPortOver(rig.controller);
+        port.gameRideBegan?.();
+        const handle = rig.controller.simulationControl();
+        expect(port.readTrainer()).toMatchObject({ kind: 'no-control', control: undefined });
+        await expect(handle?.setSimulationParameters(CLIMB)).rejects.toMatchObject({
+          code: 'control-not-held',
+        });
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+
+        // The press on *Ride* asks the machine, and the gradient follows.
+        await port.askForControlOnRide();
+        const found = port.readTrainer();
+        expect(found.kind).toBe('ready');
+        await found.control?.setSimulationParameters(CLIMB);
+        expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP, REQUEST_CONTROL, SIMULATION]);
+        rig.controller.dispose();
+      });
+    }
+
+    it('withholds no Stop: the game’s own release still reaches the machine', async () => {
+      const rig = await paidOnReturn();
+      const port = gameTrainerPortOver(rig.controller);
+      port.gameRideBegan?.();
+      rig.written.length = 0;
+      await rig.controller.simulationControl()?.letGo();
+      await flushMicrotasks(20);
+      expect(opcodes(rig)).toEqual([STOP]);
+      rig.controller.dispose();
+    });
+
+    it('leaves the Ride screen’s own target as it was: written, and eased and stopped at the end', async () => {
+      const rig = await paidOnReturn();
+      rig.written.length = 0;
+      await rig.controller.setTargetPower(watts(150));
+      await flushMicrotasks(20);
+      expect(rig.targetOnTheTrainer()).toBe(150);
+      await rig.controller.clearTargetPower();
+      await flushMicrotasks(20);
+      expect(opcodes(rig)).toEqual([0x05, 0x05, STOP]);
+      rig.controller.dispose();
+    });
+  });
+
+  // #4646: the machine refused the payment, so no control was held; the next
+  // recording's allowance then lets the client take it back by itself.
+  it('keeps a refused payment’s client from the game when it takes control back by itself — #4646', async () => {
+    const rig = await rideWithTheAllowanceSpent();
+    const port = gameTrainerPortOver(rig.controller);
+    port.gameRideBegan?.();
+    rig.anotherAppKeepsControl(true);
+    await endTheRide(rig);
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+    rig.anotherAppKeepsControl(false);
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.start();
+    rig.permissionLost();
+    await flushMicrotasks(40);
+
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+    expect(port.readTrainer().kind).toBe('no-control');
+    await expect(
+      rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(6) }),
+    ).rejects.toMatchObject({ code: 'control-not-held' });
+    rig.controller.dispose();
   });
 
   it('sends the Stop when a discarded ride ends too', async () => {
