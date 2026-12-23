@@ -180,11 +180,8 @@ import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
 import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
-import {
-  changedBySyncSentence,
-  clearChangedBySync,
-  hardestTargetWatts,
-} from '../workouts/changed-by-sync';
+import { clearChangedBySync } from '../workouts/changed-by-sync';
+import { changedBySyncSentence, hardestTargetWatts } from '../workouts/changed-by-sync-sentence';
 import { workoutRow } from '../workouts/library';
 import { NOT_SAVED_HERE, type RideOffer } from '../workouts/saved-ride';
 import { markedVersionOf, useChangedBySync } from '../workouts/use-changed-by-sync';

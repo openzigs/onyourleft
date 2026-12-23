@@ -15,7 +15,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { PreferenceStorage } from '../game/hud/announce-preference';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { changedBySyncSentence, markChangedBySync } from '../workouts/changed-by-sync';
+import { markChangedBySync } from '../workouts/changed-by-sync';
+import { changedBySyncSentence } from '../workouts/changed-by-sync-sentence';
 import { workoutStub } from '../workouts/testing';
 
 import type { TrainerSnapshot } from './controller';

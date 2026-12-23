@@ -14,9 +14,7 @@ import type { PreferenceStorage } from '../game/hud/announce-preference';
 
 import {
   announceChangedBySync,
-  changedBySyncSentence,
   clearChangedBySync,
-  hardestTargetWatts,
   markChangedBySync,
   marksChangedBySync,
   MOST_MARKED_BY_SYNC,
@@ -26,6 +24,7 @@ import {
   SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
   workoutsChangedBySync,
 } from './changed-by-sync';
+import { changedBySyncSentence, hardestTargetWatts } from './changed-by-sync-sentence';
 
 /** A device's storage, in memory, and what it holds. */
 function memory(seed: Record<string, string> = {}) {

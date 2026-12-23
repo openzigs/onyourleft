@@ -35,12 +35,12 @@ import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../
 import { RideView } from '../views/RideView';
 import {
   announceChangedBySync,
-  changedBySyncSentence,
   markChangedBySync,
   marksChangedBySync,
   SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
   workoutsChangedBySync,
 } from '../workouts/changed-by-sync';
+import { changedBySyncSentence } from '../workouts/changed-by-sync-sentence';
 import { STALE_LIST_WAIT_MS } from '../workouts/use-changed-by-sync';
 import { workoutStub } from '../workouts/testing';
 import { createRideController, type RideController, type RideSavePort } from './controller';
