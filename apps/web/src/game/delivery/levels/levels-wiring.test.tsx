@@ -211,6 +211,16 @@ async function until(condition: () => boolean, tries = 200): Promise<void> {
   expect(condition()).toBe(true);
 }
 
+/**
+ * Waits for the ride's stage itself: the world's canvas. The loading screen
+ * wears the stage's class before the stage is built (`GameView.tsx`, stage 1),
+ * and since #4709 a level's town is planned behind it a slice a task, so the
+ * class is there some tasks before the ride is.
+ */
+async function rideOnStage(): Promise<void> {
+  await until(() => mounted?.container.querySelector('.oyl-game--riding .oyl-game__world') != null);
+}
+
 const text = (): string => mounted?.container.textContent ?? '';
 const region = (): string =>
   document.querySelector('[data-oyl-announcer="hud"]')?.textContent ?? '';
@@ -321,7 +331,7 @@ describe('the Delivery picker lists the built-in levels — #2362, ADR 0065 D-8.
     expect(read).toStrictEqual([FIRST.id]);
     expect(rideButton()?.textContent).toContain(FIRST.name);
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
 
     const heard = new Set<string>();
     let creditless = 0;
@@ -586,7 +596,7 @@ describe('levels open in order, kept on the device — #2363, ADR 0065 D-9', () 
     stubSeed(7);
     await openSetup(href);
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     // Twice the 10 frames the round takes, so a round that never keeps its
     // level fails on the read below, not on the clock.
     for (let frame = 0; frame < 20 && !localStorage.getItem(LEVEL_PROGRESS_STORAGE_KEY); frame++) {
@@ -620,7 +630,7 @@ describe('levels open in order, kept on the device — #2363, ADR 0065 D-9', () 
     stubSeed(7);
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     for (let frame = 0; frame < 5; frame++) await pump(1_000);
     await click(
       queryAll<HTMLButtonElement>(mounted?.container ?? document.body, 'button').find((button) =>
@@ -693,7 +703,7 @@ describe('a hazard ahead is always said — the owner’s ruling of 2026-11-08, 
     stubSeed(7);
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     const hazard = /^A (parked car|bin) ahead, in the ((left|right) lane|middle of the road)\.$/;
     const housesLeft = (): string =>
       [...document.querySelectorAll('.oyl-hud__field--delivery')]
@@ -765,7 +775,7 @@ describe('a recorded level ride, saved or discarded, leaves the week as it was �
         trainer: recordingTrainer(ended),
       });
       await click(rideButton());
-      await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+      await rideOnStage();
       // Until a house is settled, so a round that kept the week would change it.
       const housesLeft = (): string =>
         [...document.querySelectorAll('.oyl-hud__field--delivery')]
@@ -806,7 +816,7 @@ describe('a press on a level is always a round — ADR 0065 D-8.1', () => {
     await click(toggle);
     expect(toggle?.checked).toBe(false);
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     await pump();
     const houses = [...document.querySelectorAll('.oyl-hud__field--delivery')].find((each) =>
       (each.textContent ?? '').startsWith('Houses'),
@@ -878,7 +888,7 @@ describe('a level’s houses agree from the picker to the HUD, and its round is 
     expect(card).toContain(`Delivery: ${levelHousesText({ houses, noDelivery: skip })}`);
     expect(card).not.toContain('up to');
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     await pump();
     // Left on the HUD: the houses the setup said to deliver to.
     expect(hudField('Houses')).toStrictEqual({
@@ -899,7 +909,7 @@ describe('people on a level’s round — #2969', () => {
   it('asks the scene for verge walkers on every frame of a level’s round (a saved route’s: delivery-wiring.test.tsx)', async () => {
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     for (let frame = 0; frame < 8; frame += 1) await pump();
     // The round starts once the level's town is planned; every frame from it asks.
     const from = verges.indexOf(true);
@@ -922,7 +932,7 @@ describe('the weather a level’s round rides in, chosen in the setup — #2578'
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     if (choice !== undefined) await click(weatherRadio(choice));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     for (let frame = 0; frame < 4; frame += 1) await pump();
     return rendered.filter((frame) => frame.delivery !== undefined);
   };
@@ -989,7 +999,7 @@ describe('a level rides in the realistic world whatever Settings chose — the o
     const stored = { ...localStorage };
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     await pump();
     const houses = [...document.querySelectorAll('.oyl-hud__field--delivery')].find((each) =>
       (each.textContent ?? '').startsWith('Houses'),
@@ -1081,7 +1091,7 @@ describe('a level rides in the realistic world whatever Settings chose — the o
     );
     await until(() => !text().includes('Loading your routes'));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     await pump();
     expect(realisticAsked).toBe(0);
   });
@@ -1092,7 +1102,7 @@ describe('a ride on a level carries the OpenStreetMap credit in every world — 
     writeRealisticWorldChoice(localStorage, false);
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
     await click(rideButton());
-    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await rideOnStage();
     let creditless = 0;
     for (let frame = 0; frame < 40; frame += 1) {
       await pump();
