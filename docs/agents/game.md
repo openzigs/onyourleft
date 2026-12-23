@@ -3324,6 +3324,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mesh and admitted only beside an anchor the frame
                         draws, so 0 calls; ≤ `LITTER_CAPACITY` a frame,
                         inside `REALISTIC_STREET_TRIANGLES`. Lever `-litter`
+    src/game/streets.ts §`FurnitureLook`
+                        a street's furniture drawn as a second shape (#4668):
+                        a street seat, a metal can, a bike rack, a blank sign,
+                        and beside a park its lamp and a marker post. A look
+                        is never a piece more: the kinds, their places and the
+                        stylised world are unmoved. Realistic only, in
+                        `FurnitureBelt`'s painted mesh, counted as its kind
+                        and no heavier, so 0 calls and no ceiling moved; off
+                        with the litter's rung (`FurnitureBelt.setLooks`)
     src/game/chain-link.ts
                         the chain-link fence (#1274, owner ruling 2026-11-05)
                         — along mapped `industrial`, `school` and `pitch`

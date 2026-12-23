@@ -324,15 +324,10 @@ function LiveRide({
     ],
   );
   const offered = builtInOffer ?? savedOffer;
-  /** #4663: the address's workout is known, and is not one to offer. */
-  const turnedDown = offered !== undefined && offered.status !== 'offered';
   /** What the address asks for, built-in or saved, or `undefined` for none. */
   const asked = ride ?? savedId;
-  /**
-   * The workout this screen was opened for. ⚠️ Not one the address was turned
-   * down for (#4663): that screen is an ordinary Ride screen with a warning.
-   */
-  const openedFor = turnedDown ? undefined : asked;
+  /** The address's answer, or `undefined` while it is read. */
+  const answer = offered?.status;
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not
    * sure why I see my previous ride."* Opening the Ride screen with a workout
@@ -366,8 +361,10 @@ function LiveRide({
    */
   useEffect(() => {
     if (rideInProgress(snapshot.phase)) {
-      if (openedFor === undefined) riddenForWorkout.delete(controller);
-      else riddenForWorkout.set(controller, 'recording');
+      if (asked === undefined) riddenForWorkout.delete(controller);
+      // ⚠️ Only while the workout is offered (#4663), and never unmarked by a
+      // later answer: a sync can take the workout away during its own ride.
+      else if (answer === 'offered') riddenForWorkout.set(controller, 'recording');
     } else if (snapshot.savedRide !== undefined) {
       if (riddenForWorkout.get(controller) === 'recording') {
         riddenForWorkout.set(controller, snapshot.savedRide.activityId);
@@ -378,14 +375,13 @@ function LiveRide({
       // saved anywhere — a game ride, say — and keep ITS card on opening.
       riddenForWorkout.delete(controller);
     }
-  }, [controller, openedFor, snapshot.phase, snapshot.savedRide, snapshot.stopping]);
-  const answered = offered !== undefined;
+  }, [controller, asked, answer, snapshot.phase, snapshot.savedRide, snapshot.stopping]);
   const putAwayFor = useRef<typeof asked>(undefined);
   useEffect(() => {
     if (asked === undefined) putAwayFor.current = undefined;
-    if (asked === undefined || !answered || putAwayFor.current === asked) return;
+    if (asked === undefined || answer === undefined || putAwayFor.current === asked) return;
     putAwayFor.current = asked;
-    if (turnedDown) return;
+    if (answer !== 'offered') return;
     const now = controller.getSnapshot();
     const saved = now.savedRide?.activityId;
     if (
@@ -396,7 +392,7 @@ function LiveRide({
       return;
     }
     void controller.startNewRide();
-  }, [controller, asked, answered, turnedDown]);
+  }, [controller, asked, answer]);
   /*
    * The owner's ruling of 2026-12-02 on #3626: a workout's *Ride* pressed
    * over a saved ride whose threshold estimate is unanswered starts a new

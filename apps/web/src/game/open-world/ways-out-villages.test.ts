@@ -40,6 +40,7 @@ import { PEOPLE_FAR_METRES } from '../people';
 import type { SceneFrame } from '../port';
 import { sceneFrame } from '../scene';
 import { atStartLine } from '../simulation';
+import type { FurnitureItem } from '../streets';
 import { corridorOrigin, localGroundPosition } from '../terrain';
 import { OpenWorldRoad } from './road';
 
@@ -276,6 +277,26 @@ describe('what stands past a junction stays through a choice — #3095', () => {
       });
     }
     expect(compared).toBeGreaterThanOrEqual(2);
+  });
+});
+
+/** A piece of furniture, by its place, its kind and what it looks like — #4668. */
+const lookKey = (item: FurnitureItem): string => `${key(item)} ${item.kind} ${item.look ?? '-'}`;
+
+describe('what street furniture looks like past a junction — #4668', () => {
+  it('keeps every look of every village’s street through a choice', () => {
+    let compared = 0;
+    for (const pressed of [press(3, 110), press(4, 110), press(5, 110)]) {
+      const looks = (frame: SceneFrame): string[] => {
+        const furniture = frame.streets.flatMap((street) => street.furniture);
+        const past = new Set(pastTheCorner(pressed, furniture));
+        return furniture.filter((item) => past.has(key(item))).map(lookKey);
+      };
+      const before = looks(pressed.before);
+      compared += before.filter((each) => !each.endsWith('-')).length;
+      expect(changed(before, looks(pressed.after))).toStrictEqual({ gone: [], added: [] });
+    }
+    expect(compared).toBeGreaterThan(5);
   });
 });
 

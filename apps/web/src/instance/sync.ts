@@ -209,6 +209,14 @@
  *      D-4, and `validateWorkout`'s expansion bound, D-6), BEFORE anything is
  *      written. A body it refuses writes nothing — no workout and no base row
  *      — and is reported as `not-a-workout`, so the next sync asks again.
+ *      One that REPLACES a workout held here is marked on this device
+ *      (`workouts/changed-by-sync.ts`), so the Ride screen says a sync
+ *      changed it, with its hardest target in watts, before it is started.
+ *      The record written is stamped later than the one it replaces, and
+ *      the mark names that stamp: the version, not only the workout.
+ *      A mark that cannot be kept on the device, and the workout here is
+ *      not replaced (`not-stored`). A sync takes a mark away only for a
+ *      workout this device no longer holds.
  *    A new workout's id is `workout-` and a random UUID (`WorkoutsView`), so
  *    two devices never mint one key; an id minted from a device's clock
  *    before that is still a key, and two devices collide on one only if they
@@ -310,6 +318,15 @@ import {
 import { exportActivity } from '../transfer/export-activity';
 import { MAXIMUM_ROOM_ROUTE_ANSWER_BYTES, type SealedInstance } from './instance-transport';
 import { importActivityFiles } from '../transfer/import-batch';
+import {
+  announceChangedBySync,
+  clearChangedBySync,
+  markChangedBySync,
+  marksChangedBySync,
+  nextVersion,
+  restoreChangedBySync,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
 import { workoutFromFile } from '../workouts/transfer';
 import type { TransferStore } from '../transfer/store-port';
 
@@ -437,6 +454,12 @@ export interface SyncDependencies {
    * leave it. Absent, no offer is sent and none is withdrawn.
    */
   readonly raceRoute?: (activityId: ActivityId) => Promise<string | null>;
+  /**
+   * This device's own storage, where a workout a sync replaced is marked
+   * (`workouts/changed-by-sync.ts`) for the Ride screen to read. Only that
+   * mark is written to it: a workout's id, and nothing of its content.
+   */
+  readonly storage: Pick<Storage, 'getItem' | 'setItem'>;
 }
 
 /**
@@ -1106,6 +1129,11 @@ export async function syncWithInstance(dependencies: SyncDependencies): Promise<
   }
   if (workouts !== undefined) {
     const held = new Map<string, WorkoutRecord>(workouts.map((each) => [each.id, each]));
+    // A workout this device no longer holds has no row to say anything on:
+    // its mark goes, however the workout went.
+    for (const marked of workoutsChangedBySync(dependencies.storage)) {
+      if (!held.has(marked)) clearChangedBySync(dependencies.storage, marked);
+    }
     const keys = new Set<string>([
       ...held.keys(),
       ...manifest
@@ -1385,15 +1413,28 @@ export async function syncWithInstance(dependencies: SyncDependencies): Promise<
     const now = dependencies.now();
     const outcome = workoutFromFile(text, { id, owner: athleteId, now });
     if (outcome.status === 'refused') return 'not-a-workout';
+    // A record that replaces one here is a new VERSION of it: stamped later
+    // than the one it replaces and than any mark the workout already has,
+    // so the mark below names this record and no other.
+    const replaces = local !== undefined;
+    const marked = replaces ? marksChangedBySync(dependencies.storage).get(key) : undefined;
+    const version = replaces ? unixSeconds(nextVersion(now, local.updatedAt, marked)) : now;
     const record: WorkoutRecord = {
       ...outcome.record,
       createdAt: local?.createdAt ?? now,
-      updatedAt: now,
+      updatedAt: version,
     };
     // `read` is also undefined for a workout here that cannot be encoded, and
     // then the condition accepts it: unreachable, `syncWorkout` answers
     // `not-a-workout` for such a row before it pulls.
     const read = local === undefined ? undefined : workoutBody(local);
+    // Marked BEFORE the write, and put back as it was if the write is
+    // refused: a page that stops between the two leaves a mark on a version
+    // this device never held, which shows no sentence and clears nothing —
+    // never a changed workout with no mark. ⚠️ A mark that is not on the
+    // device afterwards — storage that refuses, a full list — and the
+    // workout here is KEPT: no write, no base row, so a later sync asks again.
+    if (replaces && !markChangedBySync(dependencies.storage, key, version)) return 'not-stored';
     try {
       await store.putWorkout(record, {
         onlyIf: (row) =>
@@ -1402,8 +1443,11 @@ export async function syncWithInstance(dependencies: SyncDependencies): Promise<
             : local !== undefined && workoutBody(row) === read,
       });
     } catch (error) {
+      if (replaces) restoreChangedBySync(dependencies.storage, key, marked);
       return error instanceof StoreConflictError ? CHANGED_HERE : 'not-stored';
     }
+    // After the write: an open Ride screen lists the workout it now holds.
+    if (replaces) announceChangedBySync();
     const localDigest = await hex(utf8(encodeWorkoutFile(record.workout)), sha256);
     await remember({ kind: WORKOUT_KIND, key, activityId: null, localDigest, remoteDigest });
     return 'pulled';

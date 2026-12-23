@@ -29,16 +29,25 @@ import {
   type StoreHarness,
 } from '@onyourleft/store/testing';
 import type { JSX } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
+import {
+  announceChangedBySync,
+  markChangedBySync,
+  marksChangedBySync,
+  SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
+import { changedBySyncSentence } from '../workouts/changed-by-sync-sentence';
+import { STALE_LIST_WAIT_MS } from '../workouts/use-changed-by-sync';
 import { workoutStub } from '../workouts/testing';
 import { createRideController, type RideController, type RideSavePort } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
-import { START, WORKOUT_TRAINER_PROMISE } from './WorkoutPanel';
+import { FROM_WORKOUTS, START, WORKOUT_TRAINER_PROMISE } from './WorkoutPanel';
 
 const REQUEST_CONTROL = 0x00;
 const SET_TARGET_POWER = 0x05;
@@ -74,6 +83,12 @@ const STEPS: WorkoutRecord = {
   updatedAt: unixSeconds(1),
 };
 
+/**
+ * Long enough into {@link STEPS} for its hard step's target to be reached: a rise is sent in steps
+ * the trainer confirms one by one (#4552), and this is 40 seconds into the 60-second step.
+ */
+const INTO_THE_HARD_STEP_SECONDS = 100;
+
 /** A ride save that keeps nothing and answers saved — the result card's way in. */
 let saves = 0;
 const SAVES: RideSavePort = {
@@ -99,10 +114,22 @@ async function onTheScreen(
     readonly query?: string;
     /** The rider's threshold; 250 W when absent. */
     readonly athlete?: Pick<AthleteRecord, 'thresholdPower'>;
+    /** The least the trainer says it accepts, in watts. */
+    readonly minTargetPower?: number;
+    /** A ride being recorded when the screen opens, with no workout in it. */
+    readonly recordingFirst?: boolean;
   } = {},
 ) {
   const { transport, bench } = createSimulator({
-    devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
+    devices: [
+      ftmsTrainer({
+        id: 'kickr',
+        name: 'KICKR 1F2A',
+        ...(options.minTargetPower === undefined
+          ? {}
+          : { minTargetPower: watts(options.minTargetPower) }),
+      }),
+    ],
   });
   const written: number[][] = [];
   const controller: RideController = createRideController({
@@ -139,7 +166,9 @@ async function onTheScreen(
     await controller.confirmStop();
     expect(controller.getSnapshot().saveState).toBe('saved');
   }
+  if (options.recordingFirst === true) await controller.start();
   expect(controller.getSnapshot().trainer.hasControl).toBe(false);
+  /** This device's saved workouts, the same store on every opening. */
   const workouts = workoutStub(ATHLETE_A, [STEPS]);
   const view = (query: string | undefined, athlete: typeof options.athlete): JSX.Element => (
     <RideView
@@ -182,7 +211,23 @@ async function onTheScreen(
     written
       .filter((octets) => octets[0] === SET_TARGET_POWER)
       .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
-  return { controller, written, ride, targets, open, withAthlete };
+  /** Every read of the saved workouts waits until the function this answers is called. */
+  const holdLists = (): (() => void) => {
+    const list = workouts.store.listWorkouts.bind(workouts.store);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    workouts.store.listWorkouts = async (...args) => {
+      await held;
+      return list(...args);
+    };
+    return () => {
+      workouts.store.listWorkouts = list;
+      release();
+    };
+  };
+  return { controller, written, ride, targets, open, withAthlete, workouts, holdLists };
 }
 
 /**
@@ -543,6 +588,33 @@ describe('the last ride’s card, over an address with no workout to offer — #
     expect(document.body.textContent).toContain(RESULT_CARD);
   });
 
+  it('stays for a workout that a sync took away while it was ridden, once it is back', async () => {
+    const ADDRESS = 'workout=saved-w-steps';
+    const screen = await onTheScreen({ query: ADDRESS });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.workouts.store.deleteWorkout(ATHLETE_A, STEPS.id);
+    announceChangedBySync();
+    // The rider keeps riding without it, so the panel says what became of it.
+    screen.controller.endWorkout();
+    await until(
+      () => (document.body.textContent ?? '').includes('was not found among your saved workouts'),
+      'the warning',
+    );
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    await screen.workouts.store.putWorkout(STEPS);
+    // *Open this ride*, and Back to the same address.
+    await screen.open(ADDRESS);
+    await settle();
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+
   it('a ride ridden there is an ordinary one: the next workout’s address puts its card away', async () => {
     const screen = await onTheScreen({ query: 'workout=saved-gone' });
     await activateWithKeyboard(button('Start recording'));
@@ -617,5 +689,385 @@ describe('the screen while a workout runs, on the real controller — D4, #3837'
     expect(shown().ergForm).toBe(true);
     await settle();
     expect(screen.written.length).toBe(released);
+  });
+});
+
+describe('a saved workout a sync changed since it was last started', () => {
+  afterEach(() => {
+    localStorage.removeItem(SYNC_CHANGED_WORKOUTS_STORAGE_KEY);
+  });
+
+  /** The sentence on the screen, or `undefined`. */
+  const line = (): HTMLElement | undefined =>
+    queryAll<HTMLElement>(document, '[data-oyl-changed-by-sync]')[0];
+
+  /** One press on *Ride Steps*, ridden for five seconds: every octet the trainer was sent. */
+  async function riddenFromOnePress(): Promise<number[][]> {
+    const screen = await onTheScreen();
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(5);
+    return screen.written.map((octets) => [...octets]);
+  }
+
+  it('says nothing on the row of a workout no sync changed', async () => {
+    await onTheScreen();
+    expect(line()).toBeUndefined();
+    expect(document.body.textContent).not.toContain('A sync changed this workout');
+  });
+
+  it('says so on its row, with the hardest target it sets in watts, kept on the screen before any press', async () => {
+    // Marked as the sync marks it, in this device's own storage.
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    await onTheScreen();
+    // 0.8 of a 250 W threshold is the hardest of its two steps.
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
+    expect(line()?.textContent).toBe(
+      'A sync changed this workout: its hardest target is now 200 W.',
+    );
+    expect(line()?.hasAttribute('data-oyl-kept-visible')).toBe(true);
+    // And it is what the row's own Ride is described by.
+    expect(button('Ride Steps').getAttribute('aria-describedby')).toBe(line()?.id);
+  });
+
+  it('sends the trainer the same octets whether the workout is marked or not', async () => {
+    const unmarked = await riddenFromOnePress();
+    mounted?.unmount();
+    mounted = undefined;
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const marked = await riddenFromOnePress();
+    // Not vacuous: control was asked for and a target was set.
+    expect(unmarked.map((octets) => octets[0])).toContain(SET_TARGET_POWER);
+    expect(marked).toStrictEqual(unmarked);
+  });
+
+  it('keeps the mark until the workout is started, and the sentence is gone the next time the list is shown', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen();
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([STEPS.id]);
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(1);
+    // Read back from the storage a later screen reads, not from this one's state.
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+    // The hardest target the sentence named is the hardest this workout sets.
+    await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+    expect(Math.max(...screen.targets())).toBe(200);
+  });
+
+  it('takes the sentence off the row in the same visit, once the workout it described has been started', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen();
+    expect(line()).toBeDefined();
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    screen.controller.endWorkout();
+    await until(
+      () =>
+        queryAll<HTMLButtonElement>(document, 'button').some((each) =>
+          (each.textContent ?? '').startsWith('Ride Steps'),
+        ),
+      'the list back',
+    );
+    // The same mount, listing again: the row no longer says it.
+    expect(line()).toBeUndefined();
+    expect(button('Ride Steps').hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('keeps a mark made while the list was on screen, when the row pressed never showed it, and shows it on the next visit', async () => {
+    const screen = await onTheScreen();
+    expect(line()).toBeUndefined();
+    // Marked as a sync marks it, with this list already on the screen and
+    // not told: the row still shows no sentence.
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    await settle();
+    expect(line()).toBeUndefined();
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(1);
+    // Never shown, so not taken away: read back from the device's storage.
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([STEPS.id]);
+
+    screen.controller.endWorkout();
+    await settle();
+    await screen.open(undefined);
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
+    expect(button('Ride Steps').getAttribute('aria-describedby')).toBe(line()?.id);
+  });
+
+  /** *Steps* as a sync replaces it: a later version, whose hardest step is all of the threshold. */
+  const REPLACED: WorkoutRecord = {
+    ...STEPS,
+    workout: { name: 'Steps', blocks: [step(60, 0.4, 'Warm-up'), step(60, 1)] },
+    updatedAt: unixSeconds(STEPS.updatedAt + 1),
+  };
+  const running = (screen: Awaited<ReturnType<typeof onTheScreen>>) =>
+    until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+
+  it('lists a workout again when a sync replaces it with the list on screen: its sentence, and the workout the press then rides', async () => {
+    const screen = await onTheScreen();
+    expect(line()).toBeUndefined();
+    // What the sync does, in its order: the mark, the workout, the word.
+    markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+    await screen.workouts.store.putWorkout(REPLACED);
+    announceChangedBySync();
+    await until(() => line() !== undefined, 'the sentence');
+    // The number is the replaced workout's: all of a 250 W threshold.
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(250)));
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await running(screen);
+    await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+    // The workout ridden is the one the sentence was worked out from.
+    expect(Math.max(...screen.targets())).toBe(250);
+    // Shown, then started: the mark is gone.
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+  });
+
+  it('shows no sentence for a version the list does not hold yet, and a press in that gap keeps the mark', async () => {
+    const screen = await onTheScreen();
+    const release = screen.holdLists();
+    // The sync has marked, written and said so; this list's read is not back.
+    markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+    await screen.workouts.store.putWorkout(REPLACED);
+    announceChangedBySync();
+    await settle();
+    // The row still holds the record listed before: not the version marked,
+    // so no sentence, and never that record's number under the newer mark.
+    expect(line()).toBeUndefined();
+    expect(document.body.textContent).not.toContain('A sync changed this workout');
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await running(screen);
+    await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+    // The record listed is the one ridden: 0.8 of 250 W.
+    expect(Math.max(...screen.targets())).toBe(200);
+    // Its sentence was never shown, so the mark is still there, version and all.
+    expect([...marksChangedBySync(localStorage)]).toStrictEqual([[STEPS.id, REPLACED.updatedAt]]);
+
+    release();
+    screen.controller.endWorkout();
+    await until(() => line() !== undefined, 'the sentence, once the list is read');
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(250)));
+  });
+
+  it('reads the list again by itself when the record listed is older than its mark', async () => {
+    const screen = await onTheScreen();
+    // Another tab's sync: the mark first, and this tab told of it at once,
+    // before the workout it names has been written.
+    markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+    window.dispatchEvent(new StorageEvent('storage', { key: SYNC_CHANGED_WORKOUTS_STORAGE_KEY }));
+    await settle();
+    expect(line()).toBeUndefined();
+    // The write lands, and nothing more is said.
+    await screen.workouts.store.putWorkout(REPLACED);
+    await new Promise((resolve) => setTimeout(resolve, STALE_LIST_WAIT_MS + 50));
+    await until(() => line() !== undefined, 'the sentence');
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(250)));
+  });
+
+  it('keeps the mark of a version written since the sentence was shown, with nothing said of it', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen();
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
+    // Replaced again, as from another tab, and this list is told nothing:
+    // the sentence on the screen is still the earlier version's.
+    markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+    await screen.workouts.store.putWorkout(REPLACED);
+
+    await activateWithKeyboard(button('Ride Steps'));
+    await running(screen);
+    await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+    // What was shown is what was ridden.
+    expect(Math.max(...screen.targets())).toBe(200);
+    // And the version never shown is still marked.
+    expect([...marksChangedBySync(localStorage)]).toStrictEqual([[STEPS.id, REPLACED.updatedAt]]);
+  });
+
+  it('keeps the mark when a sync replaces the workout again between the press and its start', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen();
+    expect(line()).toBeDefined();
+    const pressed = activateWithKeyboard(button('Ride Steps'));
+    // Before the trainer has answered: what the row showed is no longer
+    // what the device holds.
+    markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+    void screen.workouts.store.putWorkout(REPLACED);
+    announceChangedBySync();
+    await pressed;
+    await running(screen);
+    await screen.ride(1);
+    expect([...marksChangedBySync(localStorage)]).toStrictEqual([[STEPS.id, REPLACED.updatedAt]]);
+  });
+
+  it('names the trainer’s minimum where that is above the hardest target, which is what the trainer is sent', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    // 0.8 of 250 W is 200 W; this trainer accepts no less than 220 W.
+    const screen = await onTheScreen({ minTargetPower: 220 });
+    expect(line()?.textContent).toBe(
+      'A sync changed this workout: its hardest target is now 220 W.',
+    );
+    await activateWithKeyboard(button('Skip warm-up'));
+    await running(screen);
+    await screen.ride(30);
+    expect(Math.max(...screen.targets())).toBe(220);
+  });
+
+  it('stops listening when the screen goes: nothing is read for a sync or another tab after it', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    await onTheScreen();
+    mounted?.unmount();
+    mounted = undefined;
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    try {
+      announceChangedBySync();
+      window.dispatchEvent(new StorageEvent('storage', { key: SYNC_CHANGED_WORKOUTS_STORAGE_KEY }));
+      await settle();
+      expect(
+        read.mock.calls.filter(([key]) => key === SYNC_CHANGED_WORKOUTS_STORAGE_KEY),
+      ).toStrictEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  describe('sent from Workouts — #3667', () => {
+    const ADDRESS = 'workout=saved-w-steps';
+    const card = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>('[data-oyl-ready-to-ride]');
+    const describedBy = (control: HTMLElement): string[] =>
+      (control.getAttribute('aria-describedby') ?? '').split(' ');
+
+    it('the ready card says so for the record it will ride, describes every start by it, and its Start takes the mark', async () => {
+      markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+      const screen = await onTheScreen({ query: ADDRESS });
+      await until(() => card() !== null, 'the card');
+      // On the card, and once on the screen: the workout is not a row too.
+      expect(queryAll(document, '[data-oyl-changed-by-sync]')).toHaveLength(1);
+      expect(card()?.contains(line() ?? null)).toBe(true);
+      expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
+      expect(line()?.hasAttribute('data-oyl-kept-visible')).toBe(true);
+      // In the place Start is docked from, so it is drawn wherever Start is.
+      expect(line()?.closest('[data-oyl-dock-place]')).toBe(
+        start().closest('[data-oyl-dock-place]'),
+      );
+      expect(start().closest('[data-oyl-dock-place]')).not.toBeNull();
+      const id = line()?.id ?? 'no line';
+      expect(describedBy(start())).toContain(id);
+      expect(describedBy(button('Skip warm-up'))).toContain(id);
+      const details = document.querySelector<HTMLDetailsElement>('[data-oyl-start-at]');
+      await activateWithKeyboard(details?.querySelector('summary') as HTMLElement);
+      await settle();
+      expect(describedBy(button('Ride from'))).toContain(id);
+
+      await activateWithKeyboard(start());
+      await running(screen);
+      await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+      expect(Math.max(...screen.targets())).toBe(200);
+      expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+    });
+
+    it('the ready card follows a sync: the record it offers and its sentence are the version written', async () => {
+      const screen = await onTheScreen({ query: ADDRESS });
+      await until(() => card() !== null, 'the card');
+      expect(line()).toBeUndefined();
+      markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+      await screen.workouts.store.putWorkout(REPLACED);
+      announceChangedBySync();
+      await until(() => line() !== undefined, 'the sentence');
+      expect(card()?.contains(line() ?? null)).toBe(true);
+      expect(line()?.textContent).toBe(changedBySyncSentence(watts(250)));
+
+      await activateWithKeyboard(start());
+      await running(screen);
+      await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+      expect(Math.max(...screen.targets())).toBe(250);
+      expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+    });
+
+    it('the ready card shows no sentence, and its Start keeps the mark, while it holds a record older than the mark', async () => {
+      const screen = await onTheScreen({ query: ADDRESS });
+      await until(() => card() !== null, 'the card');
+      const release = screen.holdLists();
+      markChangedBySync(localStorage, STEPS.id, REPLACED.updatedAt);
+      await screen.workouts.store.putWorkout(REPLACED);
+      announceChangedBySync();
+      await settle();
+      expect(line()).toBeUndefined();
+      await activateWithKeyboard(start());
+      await running(screen);
+      await screen.ride(INTO_THE_HARD_STEP_SECONDS);
+      expect(Math.max(...screen.targets())).toBe(200);
+      expect([...marksChangedBySync(localStorage)]).toStrictEqual([[STEPS.id, REPLACED.updatedAt]]);
+      release();
+    });
+
+    it('the first row, marked From Workouts, says so too, and its Ride takes the mark', async () => {
+      markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+      const screen = await onTheScreen({ query: ADDRESS, recordingFirst: true });
+      await until(() => line() !== undefined, 'the sentence');
+      expect(card()).toBeNull();
+      const row = line()?.closest('li');
+      expect(row?.textContent).toContain(FROM_WORKOUTS);
+      expect(queryAll(document, '[data-oyl-changed-by-sync]')).toHaveLength(1);
+      expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
+      expect(button('Ride Steps').getAttribute('aria-describedby')).toBe(line()?.id);
+      // In the place its Ride is docked from, so it is drawn wherever Ride is.
+      expect(button('Ride Steps').closest('[data-oyl-dock-place]')).not.toBeNull();
+      expect(line()?.closest('[data-oyl-dock-place]')).toBe(
+        button('Ride Steps').closest('[data-oyl-dock-place]'),
+      );
+
+      await activateWithKeyboard(button('Ride Steps'));
+      await running(screen);
+      await screen.ride(1);
+      expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+    });
+  });
+
+  it('describes a later start by the sentence too, and that start takes the mark with it', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen();
+    const details = document.querySelector<HTMLDetailsElement>('[data-oyl-start-at]');
+    await activateWithKeyboard(details?.querySelector('summary') as HTMLElement);
+    await settle();
+    const later = button('Ride from');
+    expect(later.getAttribute('aria-describedby')).toBe(line()?.id);
+    expect(button('Skip warm-up').getAttribute('aria-describedby')).toBe(line()?.id);
+    await activateWithKeyboard(later);
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.ride(1);
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([]);
+  });
+
+  it('keeps the mark and the sentence when the trainer refuses the press', async () => {
+    markChangedBySync(localStorage, STEPS.id, STEPS.updatedAt);
+    const screen = await onTheScreen({ refuseControl: true });
+    await activateWithKeyboard(button('Ride Steps'));
+    await until(() => screen.controller.getSnapshot().trainer.refusal !== undefined, 'the refusal');
+    await screen.ride(2);
+    expect(screen.targets()).toEqual([]);
+    expect([...workoutsChangedBySync(localStorage)]).toStrictEqual([STEPS.id]);
+    expect(line()?.textContent).toBe(changedBySyncSentence(watts(200)));
   });
 });

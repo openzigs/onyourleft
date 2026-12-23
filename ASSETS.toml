@@ -2967,6 +2967,30 @@ script = "apps/web/tools/realistic/blender/process_roadside_model.py"
 tool = "Blender 4.4.3"
 
 [[asset]]
+path = "apps/web/public/realistic/modular_street_seating.glb"
+source = "Poly Haven, modular_street_seating by Stuart Attenborrow (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-12-22"
+sha256 = "c7c66580871350cdc86b28b63246bcaad6370a1fdf343284fc8b1e6e4237db92"
+modified = "not collapsed but made again from 9 of the scan's objects (seat, seat_back, legs_double, legs_single, back_support_l, back_support_r, arm_rest_01, arm_rest_02, crossbar), each where the scan stands it and each the box it fills in its own frame, twelve triangles, the whole stood on its base; its colour the scan's own, read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) as one colour a scan vertex, each corner the mean of the 8 vertices of its own object nearest it; its materials, maps and texture coordinates dropped; every edge creased; geometry and vertex colour only, no picture"
+input = "https://polyhaven.com/a/modular_street_seating"
+inputsha256 = "18e8a6c9250dde8829f57944fb706ab717fc8b7688757c6a99d41253f84beb08"
+script = "apps/web/tools/realistic/blender/process_roadside_model.py"
+tool = "Blender 4.4.3"
+
+[[asset]]
+path = "apps/web/public/realistic/metal_trash_can.glb"
+source = "Poly Haven, metal_trash_can by GurJas Studios (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-12-22"
+sha256 = "121ec7d61e3683f2df2f00c53da608dca0fe269a9814d248a16948621a24bada"
+modified = "not collapsed but measured and made again as a body of revolution of 8 sides and 4 rings, standing on its base: its height cut into 48 slices and each slice into 16 sectors about the middle of its footprint, a slice's radius the median over its sectors of the farthest point of the scan's surface in each, the rings the lowest slice, the highest and those the others' straight lines miss by most, and its top closed with a fan; its colour the scan's own, read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) as one colour a scan vertex, each new vertex the mean of the 8 scan vertices nearest it; its materials, maps and texture coordinates dropped; edges past 65 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture"
+input = "https://polyhaven.com/a/metal_trash_can"
+inputsha256 = "0d32438b8771db9b62010a3038a5c7831905ac3a34f02095b94af7fc4c34575d"
+script = "apps/web/tools/realistic/blender/process_roadside_model.py"
+tool = "Blender 4.4.3"
+
+[[asset]]
 path = "apps/web/public/realistic/modular_chainlink_fence.glb"
 source = "Poly Haven, modular_chainlink_fence by James Ray Cock (All); Amal Kumar (Fence Wire Material); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"

@@ -122,6 +122,7 @@ async function openPort(): Promise<TransferPort> {
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
+    changedWorkouts: { forget: () => forgotten.push('changed-workouts') },
     restorationHold: { forget: () => forgotten.push('restoration-hold') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
@@ -1306,6 +1307,8 @@ describe('TransferView — what it may say about another platform', () => {
     // #672: the palette choice is on this device outside the store, as the
     // half-drawn route is, and the erase forgets both through the port.
     expect([...forgotten].sort()).toStrictEqual([
+      // The marks on workouts a sync changed go with the workouts.
+      'changed-workouts',
       'draft',
       'instance',
       'instance-analysis',
