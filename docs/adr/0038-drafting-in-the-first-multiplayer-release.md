@@ -447,3 +447,37 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     every number in it, D-5's percentage of aerodynamic drag and never watts, D-6, and D-7, which
     stays a record of what was accepted on 2026-09-28. Solo rides (ADR 0066, ADR 0067) have no
     strength and are unchanged.
+- **2026-12-23** — **A group ride started from the room panel starts at the figure the panel
+  shows, also on a seat that kept another; and which figure wins when a link comes back.**
+  Recorded in the pull request that builds the panel's slider
+  ([#4602](https://github.com/openzigs/onyourleft/issues/4602),
+  [#4712](https://github.com/openzigs/onyourleft/pull/4712)), whose decision 1 was kept on
+  2026-12-23.
+  - **What this narrows.** The 2026-12-20 entry says a seat keeps its strength while it is held
+    for a rejoin, *"so a session that never held it (the app started again, a second device)
+    starts from what the room rides"*. That holds for a session made holding no strength. Since
+    #4602 every ride the product starts is started from the room panel, and the panel's figure is
+    always handed to the session, moved or not: 100 % unless the rider moved the panel's slider.
+    So an app started again inside the rejoin window puts a seat that kept 40 % back to 100 %
+    unless the rider sets the panel again. This agrees with the same entry's *"every group ride
+    starts each rider at 100 %, and a rider's strength is not remembered between rides"*, and it
+    is why: a phone's ride draws no slider, so a figure the panel does not show would be one the
+    rider can neither see nor change.
+  - **What is unchanged in it.** The room still keeps a held seat's strength and the welcome
+    still says the seat's figure. A session rejoining a seat it already holds does not put the
+    seat back: see the next bullet.
+  - **Which figure wins after a rejoin** (the maintainer's scope of 2026-12-23 on #4602: the
+    newest setting wins). A session's own strength stands until a welcome for the same seat says
+    a figure the session neither knew the seat to hold nor had said itself; that figure was set
+    from another device, and the session rides at it and drops its own. A strength the session
+    said counts as the room's only once a frame's `ackSequence` is past it, so a strength lost
+    with a dying link is said again on the next one and is not mistaken for another device's
+    setting. A new seat's figure is the room's own, which nobody set: the session's stands.
+    `apps/web/src/net/room-session.ts` names the cases that cannot be told apart.
+  - **The panel's sentence**, approved by the owner on 2026-12-23: *"Each rider sets their own
+    draft strength: here before the ride, and on a tablet or a computer during it too."* It
+    replaces *"Each rider sets their own draft strength during the ride."*, which a phone rider
+    could not do.
+  - **Unchanged, by name**: D-1 to D-7, every other bullet of the 2026-12-20 entry, the protocol
+    and the room (no message, field or version is added), and trainer control, which the
+    strength still does not reach.

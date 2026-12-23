@@ -1125,8 +1125,9 @@ const DRAFT_RIDE = ROOM_QUERY === 'draft';
  * (§`DRAFT_RIDE`). The page stops there, as every `?picker=chooser` does, and
  * the room is played on: when the spec presses *Ride in the room*, the
  * scripted room welcomes the rider onto a new seat at the room's own 100 %,
- * and every strength it is then told is published on the document
- * (`data-oyl-room-strength-said`, in order, comma-separated; empty for none).
+ * and every strength it is told up to the ride's first report is published
+ * on the document, once (`data-oyl-room-strength-said`, in order,
+ * comma-separated; empty for none).
  * `ride-room.browser.spec.ts` §"#4602" measures the slider and reads that.
  */
 const PANEL_ROOM = AT_THE_PICKER && ROOM_QUERY === 'panel';
@@ -1981,9 +1982,13 @@ async function run(): Promise<void> {
         clearInterval(asked);
         room.accept();
         room.welcome(0, 'ride', 'on', undefined, undefined, 100);
-        setInterval(() => {
+        // Published once, at the ride's first report, and the watch stops
+        // there: the panel's strength is said before that report, so the
+        // list is whole. A strength moved later on the ride is not shown.
+        const said = setInterval(() => {
           const reported = room.socket.sent.some((message) => message.type === 'report');
           if (!reported) return;
+          clearInterval(said);
           document.documentElement.dataset.oylRoomStrengthSaid = room.socket.sent
             .flatMap((message) => (message.type === 'draft-strength' ? [message.percent] : []))
             .join(',');

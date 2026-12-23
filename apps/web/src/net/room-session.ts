@@ -120,12 +120,29 @@
  * ### Which figure wins after a welcome — #4602
  *
  * This session keeps the figure the room holds for its seat as far as it
- * knows: what the last welcome said, or what it has said since. A later
- * welcome is one of three things, and the seat's number tells them apart:
+ * KNOWS: what the last welcome said, or a figure of its own that the room has
+ * acknowledged since. Handing a strength to the socket is not knowing — a
+ * link that is dead but not yet closed takes the text too — so a strength
+ * said is only *unheard* until a frame's `ackSequence` is past its number.
+ * The strength counts on the one sequence the reports count on, the room
+ * reads a link's messages in order, and `ackSequence` is the last report it
+ * admitted on this link: past the strength's number, the room had the
+ * strength before that report. An unheard strength is not said twice on one
+ * link; every welcome forgets the unheard ones, because the room starts each
+ * link's sequence again and a later report's acknowledgement would cover
+ * numbers the room never saw.
  *
- * - **The same seat at that figure.** Nothing changed: the wish stands and
- *   is not said again, the room has it.
- * - **The same seat at another figure.** The rider set it meanwhile from
+ * A later welcome is then one of four things, and the seat's number tells
+ * the first three from the last:
+ *
+ * - **The same seat at the figure this session knows.** Nothing changed that
+ *   this session can see: the wish stands. Whatever was unheard was lost
+ *   with the link, so a wish at another figure is said again with the first
+ *   report — the rider on a phone has no slider on the ride to put it back.
+ * - **The same seat at a figure this session said and had not heard back.**
+ *   It arrived after all: the room has it, the wish stands, and it is said
+ *   again only if the rider has moved it since.
+ * - **The same seat at any other figure.** The rider set it meanwhile from
  *   somewhere else — a second device on the seat. That is the newer setting,
  *   so this session DROPS its own wish and rides at the welcome's (the
  *   maintainer's scope of 2026-12-23: "the newest setting wins"). Until
@@ -135,9 +152,20 @@
  *   room's rejoin window) and the new one starts at the room's strength,
  *   which nobody set: the wish stands and is said with the first report.
  *
- * ⚠️ A room that lost its seats and numbers them again from the start is
- * read as the second case, and the wish is dropped for the room's figure:
- * the two cannot be told apart from a welcome.
+ * ⚠️ What a welcome and an acknowledgement cannot tell apart:
+ *
+ * - A room that lost its seats and numbers them again from the start is
+ *   read as the third case, and the wish is dropped for the room's figure.
+ * - An unheard strength that did arrive, after which another device put the
+ *   seat back to the figure this session knew, is read as the first case:
+ *   the wish is said again and wins, though the other setting was newer.
+ * - An unheard strength that was lost, on a seat another device then set to
+ *   a third figure, is read as the third case and the wish is dropped,
+ *   whichever of the two the rider made last.
+ * - An acknowledgement says the strength REACHED the room, not that the
+ *   room took it: the room takes at most eight in a second (this client
+ *   says at most two) and none on a seat it holds for a rejoin. A frame
+ *   names no strength, so the next welcome is what puts that right.
  */
 
 import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
@@ -573,9 +601,16 @@ export class RoomSession {
   #draftStrength: number | undefined;
   /**
    * The strength the room holds for this seat, as far as this session knows
-   * (#4602): what the last welcome said, or what this session has said since.
+   * (#4602): what the last welcome said, or a figure of this session's that a
+   * frame has acknowledged since.
    */
   #draftStrengthHeld: number | undefined;
+  /**
+   * The strengths said on the current link that no frame has acknowledged
+   * yet (#4602), oldest first, one entry a figure: handed to the socket,
+   * which is not the room having them. Emptied by every welcome.
+   */
+  #draftStrengthUnheard: { readonly sequence: number; readonly percent: number }[] = [];
 
   constructor(options: RoomSessionOptions) {
     this.#options = options;
@@ -885,15 +920,23 @@ export class RoomSession {
             // than the one this session knew it at — the rider set it from
             // somewhere else meanwhile, and the newest setting wins. A new
             // seat's figure is the room's, which nobody set: the wish stands.
+            // A figure this session said and never heard back is its own,
+            // arrived after all; one it never said is the other device's.
             const strengthSaid = message.roomConfig.draftStrengthPercent;
+            const unheard = this.#draftStrengthUnheard;
             if (
               this.#riderId === message.riderId &&
               this.#draftStrengthHeld !== undefined &&
-              strengthSaid !== this.#draftStrengthHeld
+              strengthSaid !== this.#draftStrengthHeld &&
+              !unheard.some((said) => said.percent === strengthSaid)
             ) {
               this.#draftStrength = undefined;
             }
             this.#draftStrengthHeld = strengthSaid;
+            // A new link is a new sequence at the room: a report on it would
+            // acknowledge numbers the room never saw. What was lost is said
+            // again, because the wish is not what the room holds.
+            this.#draftStrengthUnheard = [];
             this.#riderId = message.riderId;
             this.#kind = message.roomConfig.kind;
             // #1347: standings from before a loss are gaps that stopped
@@ -921,6 +964,8 @@ export class RoomSession {
           case 'frame':
             // #3750: a frame that arrived is a link that is alive, kept or not.
             this.#frameArrived();
+            // #4602: and what it acknowledges reached the room, kept or not.
+            this.#draftStrengthHeard(message.ackSequence);
             if (this.#options.acceptFrame?.() === false) return;
             this.#framed = true;
             this.#snapshots?.push(message, this.#options.now());
@@ -1151,21 +1196,45 @@ export class RoomSession {
 
   /**
    * The rider's draft strength, said to the room when it is not what the room
-   * holds for the seat (#4591, #4602): before the report, on the report's own
-   * timer.
+   * holds for the seat (#4591, #4602) — or will, once the newest strength
+   * said on this link is heard: before the report, on the report's own timer.
+   * Said is not held: {@link #draftStrengthHeard} decides that.
    */
   #sayDraftStrength(): void {
     const wanted = this.#draftStrength;
-    if (wanted === undefined || wanted === this.#draftStrengthHeld) return;
+    const unheard = this.#draftStrengthUnheard;
+    const newest = unheard[unheard.length - 1];
+    if (wanted === undefined || wanted === (newest?.percent ?? this.#draftStrengthHeld)) return;
     if (this.draftStrength()?.adjustable !== true) return;
     this.#sequence += 1;
+    const sequence = this.#sequence;
     const said = this.#send({
       type: 'draft-strength',
-      sequence: this.#sequence,
+      sequence,
       atMs: Math.max(0, Math.round(this.#options.now())),
       percent: wanted,
     });
-    if (said) this.#draftStrengthHeld = wanted;
+    if (!said) return;
+    // One entry a figure, so the list is bounded by the figures there are.
+    this.#draftStrengthUnheard = [
+      ...unheard.filter((earlier) => earlier.percent !== wanted),
+      { sequence, percent: wanted },
+    ];
+  }
+
+  /**
+   * A frame's `ackSequence` — #4602: the room admitted a report with that
+   * number on this link, so it had every strength said before that report.
+   * The newest of them is what the room holds for the seat.
+   */
+  #draftStrengthHeard(ackSequence: number | undefined): void {
+    if (ackSequence === undefined) return;
+    const unheard = this.#draftStrengthUnheard;
+    const heard = unheard.filter((said) => said.sequence < ackSequence);
+    const newest = heard[heard.length - 1];
+    if (newest === undefined) return;
+    this.#draftStrengthHeld = newest.percent;
+    this.#draftStrengthUnheard = unheard.filter((said) => said.sequence >= ackSequence);
   }
 
   #report(): void {

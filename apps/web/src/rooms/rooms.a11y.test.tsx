@@ -331,6 +331,11 @@ describe('a room’s draft strength on the panel and the result — #4591, the o
     expect(document.body.textContent).not.toContain('Draft strength');
     mounted?.unmount();
     await audited(<RoomPanel {...panel({ entered: { ...joined, kind: 'group' } })} />);
+    // The owner's wording of 2026-12-23 (#4602): it names the slider beside it.
+    expect(document.body.textContent).toContain(
+      'Each rider sets their own draft strength: here before the ride, and on a tablet or a ' +
+        'computer during it too.',
+    );
     expect(document.body.textContent).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
     expect(document.body.textContent).not.toContain('fixed for the race');
     mounted?.unmount();

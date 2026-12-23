@@ -1224,6 +1224,46 @@ describe('a draft strength set on the room panel before the ride — #4602, the 
     expect(hudSlider()?.value).toBe('35');
   });
 
+  // The review of #4712: the socket took the strength and the room never had
+  // it. A phone has no slider on the ride, so the ride must say it again.
+  it('tells the room the panel’s strength again when the link that carried it died unacknowledged, and not once the room has it', async () => {
+    const room = new ScriptedRoom();
+    await picker(room, { GROUP: enteredRoom('room-1', 'group') });
+    await joinByCode('GROUP');
+    await move(panelSlider(), '35');
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    expect(said(room)).toEqual([35]);
+    // No frame acknowledged it, and the edge closes the socket.
+    room.closeFromServer(1006);
+    await pump(6);
+    room.accept();
+    // The room still holds its own figure for the seat.
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    expect(room.sockets).toHaveLength(2);
+    expect(said(room)).toEqual([35]);
+    expect(hudSlider()?.value).toBe('35');
+    // This time the room's frame acknowledges the report sent after it.
+    const reports = room.socket.sent.flatMap((message) =>
+      message.type === 'report' ? [message.sequence] : [],
+    );
+    room.frame(1, [frameRider(0, 0)], { ackSequence: reports.at(-1) as number });
+    await pump(2);
+    room.closeFromServer(1006);
+    await pump(6);
+    room.accept();
+    // The same welcome as before, and now it means another device put the
+    // seat back meanwhile: the newest setting wins.
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    expect(room.sockets).toHaveLength(3);
+    expect(said(room)).toEqual([]);
+    expect(hudSlider()?.value).toBe('100');
+  });
+
   it('says nothing to the room when the panel’s slider was left at the strength the seat is welcomed at', async () => {
     const room = new ScriptedRoom();
     await picker(room, { GROUP: enteredRoom('room-1', 'group') });

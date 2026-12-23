@@ -1067,10 +1067,25 @@ describe('a draft strength, from this client’s side — #4591', () => {
     room.welcome(riderId, 'ride', 'on', undefined, undefined, strength);
   }
 
+  /**
+   * The room's next frame, acknowledging the newest report this link carried
+   * — as `apps/instance` §`room.ts` does: `ackSequence` is the last REPORT it
+   * admitted on the connection, and it reads a connection's messages in order.
+   */
+  function acknowledge(room: ScriptedRoom, tick: number): void {
+    const reports = room.socket.sent.flatMap((message) =>
+      message.type === 'report' ? [message.sequence] : [],
+    );
+    const newest = reports.at(-1);
+    if (newest === undefined) throw new Error('no report to acknowledge');
+    room.frame(tick, [frameRider(3, 100), frameRider(4, 101)], { ackSequence: newest });
+  }
+
   it('keeps its strength over a rejoin to the seat that kept it, and does not say it again', async () => {
     const { room, clock, s } = await inRoom('ride', 100);
     s.setDraftStrength(20);
     await clock.advance(500);
+    // Not acknowledged, and the welcome says it arrived all the same.
     await rejoin(room, clock, 3, 20);
     expect(s.draftStrength()).toEqual({ percent: 20, adjustable: true });
     await clock.advance(1_000);
@@ -1083,6 +1098,8 @@ describe('a draft strength, from this client’s side — #4591', () => {
     const { room, clock, s } = await inRoom('ride', 100);
     s.setDraftStrength(20);
     await clock.advance(500);
+    // The room had it: this session knows the seat at 20 %.
+    acknowledge(room, 2);
     // The seat was given up meanwhile: another number, at the room's strength.
     await rejoin(room, clock, 7, 100);
     expect(s.draftStrength()).toEqual({ percent: 20, adjustable: true });
@@ -1097,6 +1114,7 @@ describe('a draft strength, from this client’s side — #4591', () => {
     s.setDraftStrength(20);
     await clock.advance(500);
     expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+    acknowledge(room, 2);
     await rejoin(room, clock, 3, 55);
     room.frame(2, [frameRider(3, 100), frameRider(4, 101)]);
     expect(s.draftStrength()).toEqual({ percent: 55, adjustable: true });
@@ -1112,6 +1130,109 @@ describe('a draft strength, from this client’s side — #4591', () => {
     s.setDraftStrength(70);
     await clock.advance(500);
     expect(strengths(room)).toMatchObject([{ percent: 70 }]);
+  });
+
+  // The review of #4712. `#send` answering `true` means the socket took the
+  // text, which a link that is dead but not yet closed does too. The room
+  // then still holds the old figure and welcomes the seat at it: that is a
+  // lost message, not a setting from somewhere else.
+  it('says again a strength the room never acknowledged, when its seat is welcomed at the figure it had before', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+    // No frame acknowledged it; the link dies; the same seat, still at 100 %.
+    await rejoin(room, clock, 3, 100);
+    expect(s.draftStrength()).toEqual({ percent: 20, adjustable: true });
+    await clock.advance(500);
+    // On the new link, before its first report.
+    const sent = room.socket.sent.filter((message) => message.type !== 'hello');
+    expect(sent.map((message) => message.type)).toEqual(['draft-strength', 'report']);
+    expect(sent[0]).toMatchObject({ percent: 20 });
+    // Once the new link's report is acknowledged the room has it: a rejoin
+    // at 20 % says nothing more.
+    acknowledge(room, 3);
+    await rejoin(room, clock, 3, 20);
+    await clock.advance(1_000);
+    expect(s.draftStrength()?.percent).toBe(20);
+    expect(strengths(room)).toEqual([]);
+  });
+
+  // The same welcome as the test above — the same seat, at 100 % — after the
+  // room HAD the strength: another device put the seat back, and that wins.
+  it('drops a strength the room acknowledged when its seat is welcomed back at the figure before it', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    acknowledge(room, 2);
+    await rejoin(room, clock, 3, 100);
+    expect(s.draftStrength()).toEqual({ percent: 100, adjustable: true });
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+  });
+
+  it('does not take a frame from before the strength as the room having it', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    await clock.advance(500);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    const sent = room.socket.sent.flatMap((message) =>
+      message.type === 'hello' ? [] : [[message.type, message.sequence]],
+    );
+    expect(sent).toEqual([
+      ['report', 1],
+      ['draft-strength', 2],
+      ['report', 3],
+    ]);
+    // The room's tick was taken before it read the strength: report 1 only.
+    room.frame(2, [frameRider(3, 100), frameRider(4, 101)], { ackSequence: 1 });
+    await rejoin(room, clock, 3, 100);
+    expect(s.draftStrength()?.percent).toBe(20);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+  });
+
+  it('knows an unacknowledged strength of its own in a welcome, and keeps the one the rider moved to after it', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(35);
+    await clock.advance(500);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 35 }, { percent: 20 }]);
+    // Neither was acknowledged. The first arrived, the second was lost.
+    await rejoin(room, clock, 3, 35);
+    expect(s.draftStrength()).toEqual({ percent: 20, adjustable: true });
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+  });
+
+  it('reads a figure it said, had acknowledged and then moved on from as another device’s when a welcome says it', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(35);
+    await clock.advance(500);
+    acknowledge(room, 2);
+    s.setDraftStrength(20);
+    await clock.advance(500);
+    acknowledge(room, 3);
+    // The room held 20 %. It says 35 %: somebody set that after this session did.
+    await rejoin(room, clock, 3, 35);
+    expect(s.draftStrength()).toEqual({ percent: 35, adjustable: true });
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+  });
+
+  it('says a strength once on a link, acknowledged or not, and says the figure before it when the rider goes back', async () => {
+    const { room, clock, s } = await inRoom('ride', 100);
+    s.setDraftStrength(20);
+    await clock.advance(2_000);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }]);
+    // Back to what the welcome said, which is not what the room will hold.
+    s.setDraftStrength(100);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 20 }, { percent: 100 }]);
+    acknowledge(room, 2);
+    await clock.advance(1_000);
+    expect(strengths(room)).toHaveLength(2);
   });
 
   it('keeps a strength it has not said yet over a rejoin to the seat as it knew it', async () => {
@@ -1228,6 +1349,54 @@ describe('a draft strength set before the ride, on the room panel — #4602', ()
       expect(s.draftStrength()?.percent, String(figure)).toBe(figure);
       await clock.advance(1_000);
       expect(strengths(room), String(figure)).toEqual([]);
+    }
+  });
+
+  // The review of #4712: a phone says the panel's figure once, with the first
+  // report, and has no slider on the ride to put it back.
+  it('is said again when the link that carried it died before the room acknowledged it', async () => {
+    const { room, clock, s } = await startedAt(35, 'ride', 100);
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 35 }]);
+    room.closeFromServer(1006);
+    await clock.advance(BACKOFF_BASE_MS);
+    room.accept();
+    // The room never had it: the same seat, at the room's own figure still.
+    room.welcome(3, 'ride', 'on', undefined, undefined, 100);
+    expect(s.draftStrength()).toEqual({ percent: 35, adjustable: true });
+    await clock.advance(500);
+    expect(strengths(room)).toMatchObject([{ percent: 35 }]);
+  });
+
+  it('is dropped when the room acknowledged it and the seat is then welcomed at another figure', async () => {
+    const { room, clock, s } = await startedAt(35, 'ride', 100);
+    await clock.advance(500);
+    expect(room.socket.sent.at(-1)).toMatchObject({ type: 'report', sequence: 2 });
+    room.frame(2, [frameRider(3, 100), frameRider(4, 101)], { ackSequence: 2 });
+    room.closeFromServer(1006);
+    await clock.advance(BACKOFF_BASE_MS);
+    room.accept();
+    // Set from another device meanwhile: back at 100 %.
+    room.welcome(3, 'ride', 'on', undefined, undefined, 100);
+    expect(s.draftStrength()).toEqual({ percent: 100, adjustable: true });
+    await clock.advance(1_000);
+    expect(strengths(room)).toEqual([]);
+  });
+
+  it('is said again on a new seat, acknowledged on the first or not', async () => {
+    for (const acknowledged of [true, false]) {
+      const { room, clock, s } = await startedAt(35, 'ride', 100);
+      await clock.advance(500);
+      if (acknowledged) {
+        room.frame(2, [frameRider(3, 100), frameRider(4, 101)], { ackSequence: 2 });
+      }
+      room.closeFromServer(1006);
+      await clock.advance(BACKOFF_BASE_MS);
+      room.accept();
+      room.welcome(7, 'ride', 'on', undefined, undefined, 100);
+      expect(s.draftStrength()?.percent, String(acknowledged)).toBe(35);
+      await clock.advance(500);
+      expect(strengths(room), String(acknowledged)).toMatchObject([{ percent: 35 }]);
     }
   });
 

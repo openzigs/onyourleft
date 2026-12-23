@@ -203,7 +203,9 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
  * 2026-12-20: a race's maker sets it before the start, it is fixed for the
  * race, every rider is told it before the start and the result shows it; in
  * a group ride each rider moves their own while riding. Approved by the
- * owner, 2026-12-20 (#4601).
+ * owner, 2026-12-20 (#4601). `group` was reworded with the owner's approval on
+ * 2026-12-23 (#4602, #4712): a phone's ride draws no slider, so the sentence
+ * names the one on this panel, which it is drawn beside and nowhere else.
  */
 export const ROOM_DRAFT_STRENGTH_TEXT = {
   /** The creation form's slider, offered for a race with drafting on. */
@@ -216,7 +218,9 @@ export const ROOM_DRAFT_STRENGTH_TEXT = {
   race: (percent: number): string =>
     `Draft strength is ${String(percent)} % for every rider, fixed for the race.`,
   /** Said to every rider in a group ride's room that drafts. */
-  group: 'Each rider sets their own draft strength during the ride.',
+  group:
+    'Each rider sets their own draft strength: here before the ride, and on a tablet or a ' +
+    'computer during it too.',
   /** On a race's result. */
   result: (drafting: boolean, percent: number): string =>
     drafting
@@ -226,6 +230,52 @@ export const ROOM_DRAFT_STRENGTH_TEXT = {
 
 /** How far one arrow key moves the creation form's strength slider, in percent. */
 export const ROOM_DRAFT_STRENGTH_STEP = 5;
+
+/**
+ * A draft strength slider on this panel, from 0 % to 100 % — the creation
+ * form's (a race's, #4591) and the rider's own for a group ride entered
+ * (#4602) are this one, so the two cannot drift: a native range input as it
+ * is, named by its label, described by the sentence under it (`id` +
+ * `-detail`), with the figure beside it in text.
+ */
+function StrengthSlider(props: {
+  readonly id: string;
+  readonly label: string;
+  readonly detail: string;
+  /** How far one arrow key moves it, in percent. */
+  readonly step: number;
+  readonly percent: number;
+  /** `percent` in words: the slider's `aria-valuetext`, and the text beside it. */
+  readonly valueText: string;
+  readonly onChange: (percent: number) => void;
+}): JSX.Element {
+  const detailId = `${props.id}-detail`;
+  return (
+    <div className="oyl-rooms__strength">
+      <div className="oyl-volume-row">
+        <label htmlFor={props.id}>{props.label}</label>
+        <input
+          id={props.id}
+          type="range"
+          min={0}
+          max={100}
+          step={props.step}
+          value={props.percent}
+          aria-valuetext={props.valueText}
+          aria-describedby={detailId}
+          onChange={(event) => {
+            props.onChange(Number(event.target.value));
+          }}
+        />
+        {/* The slider says its own value; this is the same figure in text. */}
+        <span aria-hidden="true">{props.valueText}</span>
+      </div>
+      <p id={detailId} className="oyl-muted">
+        {props.detail}
+      </p>
+    </div>
+  );
+}
 
 /**
  * A room's drafting, in words — #787, the owner's ruling of 2026-09-30: said
@@ -442,29 +492,15 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
             words (`DraftStrengthControl.tsx`), and a native range input as
             it is, so the keys and a screen reader work it the same way. */}
         {entered.kind === 'group' && entered.drafting ? (
-          <div className="oyl-rooms__strength">
-            <div className="oyl-volume-row">
-              <label htmlFor="oyl-room-own-strength">{DRAFT_STRENGTH_TEXT.label}</label>
-              <input
-                id="oyl-room-own-strength"
-                type="range"
-                min={0}
-                max={100}
-                step={DRAFT_STRENGTH_STEP}
-                value={props.draftStrength}
-                aria-valuetext={DRAFT_STRENGTH_TEXT.value(props.draftStrength)}
-                aria-describedby="oyl-room-own-strength-detail"
-                onChange={(event) => {
-                  props.onDraftStrength(Number(event.target.value));
-                }}
-              />
-              {/* The slider says its own value; this is the same figure in text. */}
-              <span aria-hidden="true">{DRAFT_STRENGTH_TEXT.value(props.draftStrength)}</span>
-            </div>
-            <p id="oyl-room-own-strength-detail" className="oyl-muted">
-              {DRAFT_STRENGTH_TEXT.describes}
-            </p>
-          </div>
+          <StrengthSlider
+            id="oyl-room-own-strength"
+            label={DRAFT_STRENGTH_TEXT.label}
+            detail={DRAFT_STRENGTH_TEXT.describes}
+            step={DRAFT_STRENGTH_STEP}
+            percent={props.draftStrength}
+            valueText={DRAFT_STRENGTH_TEXT.value(props.draftStrength)}
+            onChange={props.onDraftStrength}
+          />
         ) : undefined}
         {entered.kind === 'race' ? (
           <p data-oyl-kept-visible="">{RACE_WEIGHT_DISCLOSURE}</p>
@@ -703,29 +739,15 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
                 Not offered for a group ride, where each rider has their own,
                 nor with drafting off (#787 stays the switch). */}
             {kind === 'group' || !drafting ? undefined : (
-              <div className="oyl-rooms__strength">
-                <div className="oyl-volume-row">
-                  <label htmlFor="oyl-room-strength">{ROOM_DRAFT_STRENGTH_TEXT.choice}</label>
-                  <input
-                    id="oyl-room-strength"
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={ROOM_DRAFT_STRENGTH_STEP}
-                    value={draftStrength}
-                    aria-valuetext={ROOM_DRAFT_STRENGTH_TEXT.value(draftStrength)}
-                    aria-describedby="oyl-room-strength-detail"
-                    onChange={(event) => {
-                      setDraftStrength(Number(event.target.value));
-                    }}
-                  />
-                  {/* The slider says its own value; this is the same figure in text. */}
-                  <span aria-hidden="true">{ROOM_DRAFT_STRENGTH_TEXT.value(draftStrength)}</span>
-                </div>
-                <p id="oyl-room-strength-detail" className="oyl-muted">
-                  {ROOM_DRAFT_STRENGTH_TEXT.choiceDetail}
-                </p>
-              </div>
+              <StrengthSlider
+                id="oyl-room-strength"
+                label={ROOM_DRAFT_STRENGTH_TEXT.choice}
+                detail={ROOM_DRAFT_STRENGTH_TEXT.choiceDetail}
+                step={ROOM_DRAFT_STRENGTH_STEP}
+                percent={draftStrength}
+                valueText={ROOM_DRAFT_STRENGTH_TEXT.value(draftStrength)}
+                onChange={setDraftStrength}
+              />
             )}
             {kind === 'lap-race' ? undefined : (
               <label>
