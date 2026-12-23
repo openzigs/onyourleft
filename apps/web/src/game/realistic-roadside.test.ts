@@ -88,6 +88,7 @@ import {
   FURNITURE_CAPACITY,
   FURNITURE_LOOK_MODEL,
   FurnitureBelt,
+  PavementBelt,
   GANTRY_FOLD_GLSL,
   GANTRY_PART_ATTRIBUTE,
   GANTRY_SHAPE_ATTRIBUTE,
@@ -167,6 +168,70 @@ describe('the realistic lamp post is Poly Haven’s street lamp — #1274', () =
   );
   const first = (streets[0] as VillageStreet).furniture[0] as FurnitureItem;
   const near = { x: first.x, z: first.z };
+
+  it('carries a piece’s attributes on each surface while it holds no piece, so the programs built before the ride are the ones a street is drawn with — #4709', () => {
+    // What three keys a program on, of a geometry (`WebGLPrograms.js`): which
+    // attributes it carries, and how many parts its colour has.
+    const keyed = (mesh: ReturnType<FurnitureBelt['meshOf']>): string[] =>
+      Object.entries(mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort();
+    for (const belt of [
+      new FurnitureBelt('realistic', planks, lamp),
+      new FurnitureBelt('stylised'),
+    ]) {
+      // As the view makes it, before any frame.
+      const made = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      // A ride's first frame with no street in reach, which `prepare` builds programs from.
+      belt.update([], near);
+      const empty = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      for (const surface of FURNITURE_SURFACES) {
+        expect(belt.meshOf(surface).visible, surface).toBe(false);
+        expect(belt.meshOf(surface).geometry.getAttribute('position').count, surface).toBe(0);
+      }
+      // And a village's street in reach: pieces on both surfaces.
+      belt.update(streets, near);
+      const held = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      for (const surface of FURNITURE_SURFACES) {
+        expect(belt.meshOf(surface).visible, surface).toBe(true);
+        expect(
+          belt.meshOf(surface).geometry.getAttribute('position').count,
+          surface,
+        ).toBeGreaterThan(0);
+      }
+      for (const each of held)
+        expect(each).toEqual(expect.arrayContaining(['position/3', 'normal/3']));
+      expect(made).toEqual(held);
+      expect(empty).toEqual(held);
+      belt.dispose();
+    }
+  });
+
+  it('carries a street’s attributes on the pavements’ mesh while it holds no street — #4709', () => {
+    const keyed = (belt: PavementBelt): string[] => [
+      ...Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      belt.mesh.geometry.index === null ? 'unindexed' : 'indexed',
+    ];
+    for (const belt of [new PavementBelt('realistic'), new PavementBelt('stylised')]) {
+      // As the view makes it, before any frame.
+      const made = keyed(belt);
+      // A ride's first frame with no street in view, which `prepare` builds programs from.
+      belt.update([]);
+      const empty = keyed(belt);
+      expect(belt.mesh.visible).toBe(false);
+      expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+      belt.update(streets);
+      expect(belt.mesh.visible).toBe(true);
+      expect(belt.mesh.geometry.getAttribute('position').count).toBeGreaterThan(0);
+      const held = keyed(belt);
+      expect(held).toEqual(['normal/3', 'position/3', 'uv/2', 'indexed']);
+      expect(made).toEqual(held);
+      expect(empty).toEqual(held);
+      belt.dispose();
+    }
+  });
 
   it('stands the committed lamp, its own triangles and colours, where a lamp post stands', () => {
     const belt = new FurnitureBelt('realistic', planks, lamp);

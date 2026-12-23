@@ -4153,6 +4153,45 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     console.log(`the realistic world arriving mid-ride — ${measured}`);
   });
 
+  /**
+   * **No program built when a street comes into view — #4709.** On the ride
+   * screen in a made-up city centre two programs were linked 39.5 s and
+   * 41.2 s into the ride, one for each of the street furniture's meshes, and
+   * another on the first parked car: 20 ms a frame alone and 195 to 282 ms
+   * with the graphics process busy. `game-harness.ts` §`streetArrivalProbe`
+   * rides two fresh realistic views through open country and then draws one
+   * frame beside a village with a car at its kerb: at once — the control,
+   * which must build programs inside that frame — and after `prepare`, which
+   * must build none: the programs `prepare` built for the furniture's empty
+   * meshes and the parked cars' are the ones their pieces are drawn with.
+   */
+  test('builds no GPU program in the frame a street’s furniture and a parked car come into view — #4709', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realistic(harnessRun);
+    expect(arrival.measured).toBe(true);
+    // The fixture: nothing of a street before its frame, and in it furniture
+    // on both surfaces' meshes and a parked car.
+    expect(arrival.piecesBefore).toBe(0);
+    const painted =
+      (arrival.pieces['lamp-post'] ?? 0) +
+      (arrival.pieces.bollard ?? 0) +
+      (arrival.pieces.bin ?? 0);
+    expect(painted).toBeGreaterThan(0);
+    expect(arrival.pieces.bench ?? 0).toBeGreaterThan(0);
+    expect(arrival.cars).toBe(1);
+    // The control reproduces the cause: the street's frame builds programs.
+    expect(arrival.unpreparedLinks).toBeGreaterThan(0);
+    // And `prepare` had built every one of them.
+    expect(arrival.preparedLinks).toBe(0);
+    const measured =
+      `pieces ${JSON.stringify(arrival.pieces)} and ${String(arrival.cars)} parked car in the ` +
+      `street's frame, ${String(arrival.piecesBefore)} before it; drawn at once it linked ` +
+      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}`;
+    testInfo.annotations.push({ type: 'a street arriving mid-ride', description: measured });
+    console.log(`a street arriving mid-ride — ${measured}`);
+  });
+
   test('is drawn only when it is loaded, and otherwise falls back and says so — D-7', async ({
     harnessRun,
   }) => {
