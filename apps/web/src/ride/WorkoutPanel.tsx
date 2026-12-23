@@ -238,7 +238,7 @@ export interface WorkoutPanelProps {
    *
    * #3667: or a saved workout sent the same way (`workouts/saved-ride.ts`),
    * offered first and marked, and not listed a second time among the rest; or
-   * the answer that it is not saved on this device.
+   * the answer that it was not found, or not read.
    */
   readonly offered?: RideOffer | undefined;
   /**
