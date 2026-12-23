@@ -1726,6 +1726,15 @@ export const REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS = 1;
  * (`streets.ts` §`CITY_PAVEMENT_TRIANGLES_PER_PIECE`, 584 each), six at most
  * in a frame: 3 504, inside the two rows above. Not raised.
  *
+ * ⚠️ **#4668's looks are inside the furniture's row, and it did not move**
+ * (`streets.ts` §`FurnitureLook`): a look is a second shape for a piece of a
+ * kind, counted in that kind's capacity, and none is more triangles than the
+ * figure its kind has above — the street seat 108 for a bench's 108, the
+ * metal can 56 and the bike rack 56 for a bin's 64, the blank sign 60 and the
+ * marker post 24 for a bollard's 64, the park's lamp 208 for a lamp post's
+ * 223 (`realistic-roadside.test.ts` §"the street furniture's looks"). All are
+ * in the painted mesh, so the street's calls did not move either.
+ *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, by that constant's own
  * rule, all but the lamps' 8 640 and the litter's 640**: what a street is in BOTH worlds — the
  * stylised street's 25 024 — does not change with the world, as the
