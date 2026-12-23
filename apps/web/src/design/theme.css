@@ -1287,8 +1287,8 @@ ul.oyl-sections.oyl-game-courses__list {
   /*
    * #4685: six items fit the bar at any text size. At 200 % text on a 390 px
    * phone they were 546 px wide, with *Routes* cut and *More* off the screen.
-   * Each cap is wider than the value it caps from 320 px up at the default
-   * text size, so nothing changes there; past it a label grows with the
+   * Each cap is at least as wide as the value it caps from 320 px up at the
+   * default text size, so nothing changes there; past it a label grows with the
    * text as far as its sixth of the bar lets it. The rest is the browser's own
    * zoom, which reflows the page and is not capped (WCAG 2.2 SC 1.4.4). Not
    * two rows of items: the bar is fixed, and a second would take a fifth
@@ -5096,8 +5096,31 @@ a.oyl-button {
       line-height: inherit;
     }
 
+    /* #4699: the ring INSIDE the disclosure's own 44 px. Outside it, it ran
+       over the sentence's last line, which this rule brings closer. The space
+       at each side keeps it off the marker, and moves nothing. */
+    .oyl-status__more > summary {
+      margin-inline: calc(-1 * var(--oyl-space-xs));
+      padding-inline: var(--oyl-space-xs);
+    }
+
+    .oyl-status__more > summary:focus-visible {
+      outline-offset: -3px;
+    }
+
     .oyl-workout-now__reading > .oyl-metric__label {
       line-height: 1.2;
+    }
+
+    /* #4699: figures and "W" have nothing under the baseline, so the room for
+       it goes: 11 px a row. On a wide font at 1024 px there are two rows, and
+       the 4 px between them goes too. */
+    .oyl-workout-now__readings {
+      row-gap: 0;
+    }
+
+    .oyl-workout-now__value .oyl-reading__value {
+      line-height: 0.9;
     }
 
     /* A word's space between "Holding … W." and "Riding — …", so that on a wide
@@ -5584,14 +5607,23 @@ select.oyl-ride-picker {
 /*
  * The summary keeps `.oyl-details`' 44 px floor (SC 2.5.5) and takes no more
  * of the line than the heading does: the difference between the floor and
- * the heading's line (1.25rem × 1.2) hangs over, half above and half below.
- * So the line is as tall as the heading alone, and nothing under it moves —
- * #692's fold margins are measured with every notice standing. Closed only:
+ * the heading's line (1.25rem × 1.2) hangs over, all of it ABOVE. So the line
+ * is as tall as the heading alone, and nothing under it moves — #692's fold
+ * margins are measured with every notice standing. ⚠️ Not half below, as it
+ * was until #4699: under the heading, where a long name or "More · Sounds
+ * muted" puts it, that half ran 2 px into *End workout and save*. Above it
+ * there is only text, and the row below is #669's 8 px away.
+ * `rideview.browser.spec.ts` §"#4685" measures it. Closed only:
  * open, *Keep riding without the workout* is under the summary, and the line
- * takes its full height so the button keeps #669's 8 px from the row below.
+ * takes its full height so the button keeps those 8 px from the row below.
  */
 .oyl-workout-head > .oyl-details:not([open]) {
-  margin-block: calc((1.5rem - 2.75rem) / 2);
+  margin-block-start: calc(1.5rem - 2.75rem);
+}
+
+.oyl-workout-head > .oyl-details:not([open]) > summary {
+  line-height: 1.5rem;
+  padding-block: calc(2.75rem - 1.5rem) 0;
 }
 
 /*

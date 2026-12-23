@@ -25,7 +25,12 @@ import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testin
 import { FROM_WORKOUTS, START } from '../ride/WorkoutPanel';
 import { matchHash } from '../shell/routes';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { hrefForRidingSaved, NOT_AMONG_SAVED, SAVED_NOT_READ } from '../workouts/saved-ride';
+import {
+  CHOSEN_NOT_READ,
+  hrefForRidingSaved,
+  NOT_AMONG_SAVED,
+  SAVED_NOT_READ,
+} from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
 import { RideView } from './RideView';
@@ -224,8 +229,43 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
     await rideScreen(hrefForRidingSaved(OLDEST.id), { workouts: unreadable() });
     expect(times(SAVED_NOT_READ)).toBe(1);
     expect(said(SAVED_NOT_READ)).toBe(1);
+    expect(said(CHOSEN_NOT_READ)).toBe(0);
     expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
   });
+
+  it.each([
+    ['idle', readyScreen(), true],
+    ['mid-ride', ridingSnapshot(), true],
+    ['with no threshold', readyScreen(), false],
+  ])(
+    'where only the Ride screen’s own read fails, it says so and the chooser does not, %s — #4699',
+    async (_, snapshot, threshold) => {
+      const base = workoutStub(ATHLETE_A, ALL);
+      let reads = 0;
+      const screenUnreadable: WorkoutStub = {
+        ...base,
+        store: {
+          ...base.store,
+          // The chooser, drawn inside the screen, reads first.
+          listWorkouts: (...args) =>
+            (reads += 1) === 2
+              ? Promise.reject(new Error('unavailable'))
+              : base.store.listWorkouts(...args),
+        },
+      };
+      await rideScreen(hrefForRidingSaved(OLDEST.id), {
+        workouts: screenUnreadable,
+        snapshot,
+        ...(threshold ? {} : { threshold: false }),
+      });
+      expect(reads).toBe(2);
+      // The apparatus: the chooser's own read did not fail.
+      if (threshold) expect(rows()).toHaveLength(3);
+      expect(said(CHOSEN_NOT_READ)).toBe(1);
+      expect(said(SAVED_NOT_READ)).toBe(0);
+      expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
+    },
+  );
 
   it.each([
     ['idle', idleSnapshot()],

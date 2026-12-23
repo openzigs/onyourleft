@@ -5074,6 +5074,9 @@ for (const viewport of TABLETS) {
  * leaves the screen for it. `?workout=stepped`'s name leaves room for *More*
  * beside it and not for the longer line, which goes under the heading: 24 px
  * off everything below it.
+ *
+ * #4699: and its 44 px end #669's 8 px above *End workout and save*, which they
+ * ran 2 px into.
  */
 for (const viewport of TABLETS) {
   test(`#4685 — More · Sounds muted, and everything is still on the screen — ${viewport.name}`, async ({
@@ -5086,6 +5089,15 @@ for (const viewport of TABLETS) {
     const column = await page.locator('.oyl-ride__group--trainer').boundingBox();
     if (box === null || column === null) throw new Error('More is not drawn');
     expect(box.x + box.width).toBeLessThanOrEqual(column.x + column.width + SUBPIXEL_TOLERANCE);
+    const end = await page
+      .getByRole('button', { name: 'End workout and save', exact: true })
+      .boundingBox();
+    if (end === null) throw new Error('End workout and save is not drawn');
+    // The apparatus: the line has wrapped, so the two share columns.
+    expect(end.x).toBeLessThan(box.x + box.width);
+    expect(box.x).toBeLessThan(end.x + end.width);
+    expect(box.height).toBeGreaterThanOrEqual(44 - 0.5);
+    expect(end.y - (box.y + box.height)).toBeGreaterThanOrEqual(8 - 0.5);
     const parts = await workoutPartMargins(page, viewport);
     expect(parts.filter((each) => each.margin < 0)).toEqual([]);
   });
@@ -5094,8 +5106,8 @@ for (const viewport of TABLETS) {
 /**
  * #4685 — the accepted limit, with its size. While a notice stands above the
  * target card, the ride BAND can end under a landscape tablet's fold: with the
- * notice and the card set closer (`theme.css` §"#4685"), by up to 54 px on a
- * Mac's font and 168 on Verdana, both at 1024×720. Everything else a rider
+ * notice and the card set closer (`theme.css` §"#4685"), by up to 45 px on a
+ * Mac's font and 146 on Verdana, both at 1024×720. Everything else a rider
  * reads or presses stays on the screen, the graph's lanes included; under them
  * *Eased* adds the graph's own sentence, which may run past the fold too.
  *
@@ -5105,6 +5117,8 @@ for (const viewport of TABLETS) {
  * room as the runner's did, so a run on a Mac now says so too.
  *
  * {@link BAND_PAST_THE_FOLD_PIXELS} is the most it may be, on either font.
+ * ⚠️ #4699 made room under it for one more line of a notice, and the case after
+ * these holds that room. If either goes red, make room; do not raise the number.
  */
 const BAND_PAST_THE_FOLD_PIXELS = 170;
 
@@ -5137,6 +5151,69 @@ for (const viewport of TABLETS) {
       });
     }
   }
+}
+
+/** #4699 — the tightest of the cases above, with one more line in its notice. */
+test('#4699 — a heart-rate hold’s notice can take one more line on a wide font at 1024×720', async ({
+  page,
+}) => {
+  await openWorkoutAtItsFullest(page, SMALL_TABLET_IN_THE_SHELL, 'hold');
+  await page.addStyleTag({ content: WIDE_FONT });
+  const added = await page.evaluate(() => {
+    const words = document.querySelector(
+      '.oyl-ride__group--trainer > section > .oyl-status > :last-child',
+    );
+    if (words === null) throw new Error('no notice');
+    const before = words.getBoundingClientRect().height;
+    words.append(document.createElement('br'), 'One more line.');
+    return words.getBoundingClientRect().height - before;
+  });
+  expect(added).toBeGreaterThan(20);
+  const parts = await workoutPartMargins(page, SMALL_TABLET_IN_THE_SHELL);
+  expect(parts.filter((each) => each.margin < 0 && each.part !== 'Ride band')).toEqual([]);
+  const band = parts.find((each) => each.part === 'Ride band');
+  expect(band?.margin).toBeGreaterThanOrEqual(-BAND_PAST_THE_FOLD_PIXELS);
+});
+
+/**
+ * #4699 — the focus ring of *How the target comes back* stays in the control's
+ * own 44 px: outside them it ran over the last line of the sentence above.
+ */
+for (const viewport of TABLETS) {
+  test(`#4699 — the ring on How the target comes back covers no words — ${viewport.name}`, async ({
+    page,
+  }) => {
+    await openWorkoutAtItsFullest(page, viewport, 'eased');
+    const summary = page.locator('.oyl-status__more > summary');
+    // A key press first, so that the ring is a keyboard's.
+    await page.keyboard.press('Tab');
+    await summary.focus();
+    const seen = await summary.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      const width = Number.parseFloat(style.outlineWidth);
+      const offset = Number.parseFloat(style.outlineOffset);
+      const sentence = element.closest('.oyl-status')?.querySelector('.oyl-status__sentence');
+      if (sentence === null || sentence === undefined) throw new Error('no sentence');
+      const words = document.createRange();
+      words.selectNodeContents(sentence);
+      return {
+        ringed: element.matches(':focus-visible') && style.outlineStyle === 'solid',
+        width,
+        height: box.height,
+        ringTop: box.top - offset - width,
+        ringInside: -offset,
+        beside: Number.parseFloat(style.paddingLeft),
+        wordsBottom: words.getBoundingClientRect().bottom,
+      };
+    });
+    expect(seen.ringed).toBe(true);
+    expect(seen.width).toBeGreaterThanOrEqual(2);
+    expect(seen.height).toBeGreaterThanOrEqual(44 - 0.5);
+    expect(seen.ringTop).toBeGreaterThanOrEqual(seen.wordsBottom);
+    // Nor its own marker.
+    expect(seen.beside).toBeGreaterThanOrEqual(seen.ringInside);
+  });
 }
 
 /**
