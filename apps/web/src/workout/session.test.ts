@@ -102,9 +102,10 @@ const RETAINS_THROUGH_STOP = () => ftmsTrainer({ id: 'kickr', retainsTargetsThro
  * hard-coded one (#441). Read back through `trainer.powerRange`, never typed.
  */
 const FLOOR_WATTS = 25;
-const MEASURED_TRAINER = () =>
+const MEASURED_TRAINER = (grid = 1) =>
   ftmsTrainer({
     id: 'kickr',
+    powerIncrement: watts(grid),
     retainsTargetsThroughStop: true,
     minTargetPower: watts(FLOOR_WATTS),
   });
@@ -974,27 +975,58 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
       await ride(session, 52, 65);
       expect(trainer.targetPowerOnTheTrainer()).toBe(250);
     });
+
+    // A tenth of the rise is under one increment here, so the first step
+    // rounded down would be the refused floor again, every second.
+    it.each([
+      { grid: 5, to: 60, climb: [30, 35, 40, 45, 50, 55, 60] },
+      { grid: 10, to: 115, climb: [35, 45, 55, 65, 75, 85, 95, 105, 115] },
+    ])(
+      'asks a trainer that refuses its own minimum for it once, then climbs to $to W on a $grid W grid',
+      async ({ grid, to, climb }) => {
+        const { trainer, session, refuse, asked } = await refusingLoop(to, grid);
+        session.start(seconds(0));
+        await ride(session, 0, 2);
+        await trainer.control.stop();
+        session.linkLost(seconds(3));
+        const before = trainer.wire.length;
+        asked.length = 0;
+        refuse.add(FLOOR_WATTS);
+
+        session.carryOn(seconds(50));
+        // Rounded down, a step can take two ticks to earn its increment.
+        await ride(session, 50, 50 + 2 * CARRY_ON_RAMP_SECONDS);
+        expect(asked.filter((target) => target === FLOOR_WATTS)).toHaveLength(1);
+        expect(targetsWritten(trainer, before)).toStrictEqual(climb);
+        expect(trainer.targetPowerOnTheTrainer()).toBe(to);
+      },
+    );
   });
 
-  /** One 250 W block, on a trainer that refuses the targets in `refuse`. */
-  async function refusingLoop() {
-    const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER() });
+  /** One block at `to` watts, on a trainer that refuses the targets in `refuse`. */
+  async function refusingLoop(to = 250, grid = 1) {
+    const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER(grid) });
     await trainer.control.requestControl();
     const refuse = new Set<number>();
+    /** Every target the session asked for, the refused ones too. */
+    const asked: number[] = [];
     const over = workoutTrainerOver(trainer.control);
     const session = createWorkoutSession({
-      timeline: expandWorkout(workout([steady(120, 1.0)])),
+      timeline: expandWorkout(workout([steady(120, to / THRESHOLD)])),
       thresholdPower: THRESHOLD,
       powerFloor: trainer.powerRange.minimum,
+      powerIncrement: trainer.powerRange.increment,
       control: {
         ...over,
-        setTargetPower: (target) =>
-          refuse.has(target)
+        setTargetPower: (target) => {
+          asked.push(target);
+          return refuse.has(target)
             ? Promise.reject(new SensorError('control-rejected', 'the machine refused op code 0x5'))
-            : over.setTargetPower(target),
+            : over.setTargetPower(target);
+        },
       },
     });
-    return { trainer, session, refuse };
+    return { trainer, session, refuse, asked };
   }
 
   describe('a step lost late in a ramp', () => {

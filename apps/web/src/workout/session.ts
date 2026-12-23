@@ -1210,7 +1210,10 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       ergStep = undefined;
       return undefined;
     }
-    ergStep.step = onGrid(line, Math.floor);
+    // Never back down to a floor the machine has refused: it would be refused
+    // again, and the ramp planned again from it, every tick.
+    const least = viaFloor?.refused === true ? powerFloor + increment : powerFloor;
+    ergStep.step = watts(Math.max(onGrid(line, Math.floor), least));
     ergStep.before = confirmed;
     return ergStep.step;
   };
