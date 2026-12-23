@@ -1408,7 +1408,7 @@ export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing
  * | Rung | Label | What that step gives up |
  * |---|---|---|
  * | 0 | realistic | — |
- * | 1 | realistic, no cyclists or litter | the scenery cyclists, the litter; capture and presence checking |
+ * | 1 | realistic, no cyclists or litter | the scenery cyclists, the litter; capture and presence checking; since #4682 the soft shade worked out on the device ({@link QualitySettings.deviceShade}) |
  * | 2 | realistic, no park dressing or decorations | the park dressing, the holiday decorations, the far band of people, the parked cars |
  * | 3 | realistic, simpler trees and a shorter town | the nearest trees one level of detail down; mapped buildings beyond {@link REDUCED_MAPPED_BUILDING_REACH_METRES} |
  * | 4 | realistic, reduced resolution and scenery | the stylised ladder's first step down: resolution, scenery, variety, far ground, water shader, surface detail, the near people; one mip coarser (#619) |
