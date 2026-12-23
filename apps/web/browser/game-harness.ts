@@ -9141,8 +9141,9 @@ export interface GroundGrain {
 
 /** What {@link nearSnowProbe} measures — #4728. */
 export interface NearSnowMeasurement {
-  /** Metres in front of the camera the block's middle is, and whether the whole block is in the frame. */
+  /** Metres in front of the camera the block's middle is. */
   readonly metres: number;
+  /** Whether the whole block is in the frame. */
   readonly inFrame: boolean;
   /** The block under full snow, as the product draws it. */
   readonly snow: GroundGrain;

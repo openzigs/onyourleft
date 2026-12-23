@@ -836,6 +836,8 @@ import {
   TARMAC_TONE_SCALES,
   SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
+  SNOW_GRAIN_FRAME,
+  snowGrainBlurLevels,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
   WORN_VERGE_GLSL,
@@ -944,6 +946,7 @@ import {
   cameraRig,
   type CameraRig,
   verticalFieldOfViewDegrees,
+  verticalHalfTangent,
 } from './camera';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -11321,6 +11324,12 @@ const SEASON = {
   oylVergeSlush: { value: 0 },
   /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
   oylGroundSnow: { value: 0 },
+  /**
+   * #4728: how many mip levels under the rung's read the ground's near sample
+   * is read under full snow, for the drawing buffer and the rung of the view
+   * that draws (`realistic-look.ts` §`snowGrainBlurLevels`).
+   */
+  oylSnowGrainLevels: { value: SNOW_GRAIN_BLUR_LEVELS },
   /** #1626: 1 while the ride's holiday is the winter lights — the mapped doors' wreath. */
   oylWreath: { value: 0 },
 };
@@ -22642,9 +22651,10 @@ export function photographicGroundMaterial(
     // #4710: the season's snow on the ground, shared by every ground as the
     // slush is and written by the view that draws.
     shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
-      `#include <common>\nuniform float oylGroundSnow;\n${SNOWED_TEXEL_GLSL}`,
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOWED_TEXEL_GLSL}`,
     );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
@@ -22693,8 +22703,9 @@ ${blended ? groundBlendShares(bounded) : ''}
   // #4728: under snow the near sample is read mip levels down, so a blade of
   // grass is not drawn as a streak on white. It is the rung's own biased
   // read (@see withTextureLodBias, which this material is always given),
-  // moved by the snow: with no snow the bias is the rung's, to the bit.
-  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + ${glslFloat(SNOW_GRAIN_BLUR_LEVELS)} * oylGroundSnow).rgb;
+  // moved by the snow: with no snow the bias is the rung's, to the bit. How
+  // many levels is the view's to say, for its drawing buffer and its rung.
+  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;
   vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
   float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
   vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
@@ -34630,6 +34641,9 @@ class ThreeGameView implements GameView {
     snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
   };
   #widthCssPixels = 1;
+  /** #4728: the drawing buffer's height and the lens's half tangent, as {@link #applySize} left them. */
+  #bufferPixelsTall: number = SNOW_GRAIN_FRAME.pixelsTall;
+  #halfTangent = SNOW_GRAIN_FRAME.halfTangent;
   #heightCssPixels = 1;
   /** Whether {@link destroy} has run, so a {@link prepare} still in flight draws nothing after it. */
   #destroyed = false;
@@ -34764,6 +34778,14 @@ class ThreeGameView implements GameView {
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
     REALISTIC_TEXTURE_LOD_BIAS.value =
       this.#drawing === 'realistic' ? this.#quality.textureLodBias : 0;
+    // #4728: and the snow's own levels under that, for this view's drawing
+    // buffer, lens and rung, so that the near snow looks the same on a display
+    // of any pixel ratio and on every rung. Written here for the same reason.
+    SEASON.oylSnowGrainLevels.value = snowGrainBlurLevels(
+      this.#bufferPixelsTall,
+      this.#halfTangent,
+      this.#quality.textureLodBias,
+    );
     // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
     // in either world, so every frame writes them — nought unless it is dusk.
     applyDuskGlows(this.#weather);
@@ -36441,7 +36463,11 @@ class ThreeGameView implements GameView {
     const devicePixels = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
     this.#renderer.setPixelRatio(Math.max(0.1, devicePixels * this.#quality.renderScale));
     this.#renderer.setSize(this.#widthCssPixels, this.#heightCssPixels, false);
+    // #4728: what the snow's grain is read by. The canvas's height is the
+    // drawing buffer's, which `setSize` has just written.
+    this.#bufferPixelsTall = Math.max(1, this.#renderer.domElement.height);
     const aspect = this.#widthCssPixels / this.#heightCssPixels;
+    this.#halfTangent = verticalHalfTangent(aspect);
     this.#camera.aspect = aspect;
     // ⚠️ #423 made the lens a function of the frame. The world was a 16 : 9
     // letterbox, so one vertical angle served every rider; it fills the

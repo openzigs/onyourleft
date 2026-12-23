@@ -24,6 +24,8 @@ import {
   realisticLookGlsl,
   SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
+  SNOW_GRAIN_FRAME,
+  snowGrainBlurLevels,
   SNOW_TONE_CREST,
   SNOW_TONE_HOLLOW,
   SNOWED_TEXEL_GLSL,
@@ -725,9 +727,10 @@ describe('the ground under snow — #4710', () => {
       // and by nothing with none; the far one and the mean are as they were.
       expect(
         fragment.split(
-          `vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + ${String(SNOW_GRAIN_BLUR_LEVELS)}.0 * oylGroundSnow).rgb;`,
+          'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;',
         ),
       ).toHaveLength(2);
+      expect(fragment.split('uniform float oylSnowGrainLevels;')).toHaveLength(2);
       expect(fragment.split('texture(map,')).toHaveLength(2);
       expect(fragment.split('texture2D(map,')).toHaveLength(2);
       expect(fragment.split('textureLod(map,')).toHaveLength(2);
@@ -735,7 +738,38 @@ describe('the ground under snow — #4710', () => {
       expect(fragment.split('uniform float oylTextureLodBias;')).toHaveLength(2);
     }
     expect(SNOW_GRAIN_FADE_METRES[1]).toBeGreaterThan(SNOW_GRAIN_FADE_METRES[0]);
-    expect(SNOW_GRAIN_BLUR_LEVELS).toBeGreaterThan(0);
+    // The levels are the season's one uniform, which the view that draws
+    // writes for its own drawing buffer and rung: every ground follows it.
+    const blended = snowed(ALL_SURFACES).uniforms['oylSnowGrainLevels'];
+    expect(blended).toBe(snowed({ treeLine: { value: 123 } }).uniforms['oylSnowGrainLevels']);
+    expect(blended?.value).toBe(SNOW_GRAIN_BLUR_LEVELS);
+  });
+
+  it('reads the near snow the pictured number of levels down on the pictured frame, and by as much screen on any other — #4728', () => {
+    const { pixelsTall, halfTangent } = SNOW_GRAIN_FRAME;
+    // The frame the number was pictured on, at a rung with no bias of its own.
+    expect(SNOW_GRAIN_BLUR_LEVELS).toBe(3);
+    expect(pixelsTall).toBe(800);
+    expect(halfTangent).toBeCloseTo(Math.tan((35 * Math.PI) / 180), 12);
+    expect(snowGrainBlurLevels(pixelsTall, halfTangent, 0)).toBe(SNOW_GRAIN_BLUR_LEVELS);
+    // A display with a pixel ratio of 2: each pixel covers half as much of
+    // the photograph, so the same patch on the screen is one level further down.
+    expect(snowGrainBlurLevels(2 * pixelsTall, halfTangent, 0)).toBeCloseTo(4, 12);
+    expect(snowGrainBlurLevels(pixelsTall / 2, halfTangent, 0)).toBeCloseTo(2, 12);
+    // The browser gate's 360-pixel canvas.
+    expect(snowGrainBlurLevels(360, halfTangent, 0)).toBeCloseTo(3 + Math.log2(360 / 800), 12);
+    // An upright phone's right-angle lens: a pixel covers more ground, so fewer levels.
+    expect(snowGrainBlurLevels(pixelsTall, 1, 0)).toBeCloseTo(3 + Math.log2(halfTangent), 12);
+    expect(snowGrainBlurLevels(pixelsTall, 1, 0)).toBeLessThan(3);
+    // The rung's own bias is taken off, because the program adds this to it:
+    // what the near snow is read at is the same on the ladder's floor.
+    for (const rungBias of [0, 1, 2.5]) {
+      expect(rungBias + snowGrainBlurLevels(1600, halfTangent, rungBias)).toBeCloseTo(4, 12);
+    }
+    // Never sharper than the rung's own read: a buffer too small to need the
+    // blur, and the gate's evened ground with every photograph at its mean.
+    expect(snowGrainBlurLevels(50, halfTangent, 0)).toBe(0);
+    expect(snowGrainBlurLevels(pixelsTall, halfTangent, 16)).toBe(0);
   });
 
   it('reads a depth that grows in front of the camera: three hands the fragment its view position negated', () => {

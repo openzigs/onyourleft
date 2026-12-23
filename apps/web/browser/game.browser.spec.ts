@@ -1280,17 +1280,27 @@ const EVENED_RANGE_MAXIMUM = 4;
  *
  * | figure | grass | snow | the fault, and what it read |
  * |---|---|---|---|
- * | tint | 0.0397 | 0.0024 | the grass's colour kept in the snow's grain: 0.0086 |
- * | streaks | 0.0244 | 0.0028 | the grain read with no blur: 0.0123 |
- * | unevenness | 0.0453 | 0.0088 | no grain in the snow at all: 0.0036 |
+ * | tint | 0.0397 | 0.0024 | the grass's colour kept in the snow's grain: 0.0263 |
+ * | streaks | 0.0244 | 0.0048 | the grain read with no blur: 0.0123 |
+ * | unevenness | 0.0453 | 0.0136 | no grain in the snow at all: 0.0036 |
  *
- * So the ceilings stand at 0.0048 and 0.0061 and the floor at 0.0059 on that
+ * So the ceilings stand at 0.0048 and 0.0076 and the floor at 0.0068 on that
  * machine. ⚠️ CHOSEN, about half way in ratio between the product and the
  * fault: nothing but these readings says where a rider would see the line.
+ *
+ * ⚠️ **The snow's figures are this page's, not a rider's.** The grain is read
+ * a number of mip levels down that follows the drawing buffer's height
+ * (`realistic-look.ts` §`snowGrainBlurLevels`): 3 on a buffer 800 pixels
+ * tall, and 1.85 on this page's 360, where the same patch on the screen is
+ * fewer pixels wide. So the streaks and the unevenness, which are counted in
+ * pixels, read higher here than they did when the levels were 3 on every
+ * buffer (0.0028 and 0.0088), and the two bounds were set again from the
+ * readings above. They hold the three named faults and not the number of
+ * levels: with `SNOW_GRAIN_BLUR_LEVELS` at 2 or at 4 this case stays green.
  */
 const NEAR_SNOW_TINT_SHARE = 0.12;
-const NEAR_SNOW_STREAK_SHARE = 0.25;
-const NEAR_SNOW_UNEVENNESS_SHARE = 0.13;
+const NEAR_SNOW_STREAK_SHARE = 0.31;
+const NEAR_SNOW_UNEVENNESS_SHARE = 0.15;
 
 /**
  * #621's margins, read back off the drawing buffer. The control's is the
@@ -5065,11 +5075,11 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grass.streaks).toBeGreaterThan(0.01);
     // No colour of its own: what is left is what the light and the normal map
     // give any ground. Read 0.0024 against the grass's 0.0397; with the grass's
-    // colour kept in the snow's grain it read 0.0086.
+    // colour kept in the snow's grain it read 0.0263.
     expect.soft(snow.tint).toBeLessThan(grass.tint * NEAR_SNOW_TINT_SHARE);
-    // No streaks: 0.0028 against the grass's 0.0244; read with no blur, 0.0123.
+    // No streaks: 0.0048 against the grass's 0.0244; read with no blur, 0.0123.
     expect.soft(snow.streaks).toBeLessThan(grass.streaks * NEAR_SNOW_STREAK_SHARE);
-    // And not a flat sheet: 0.0088 against the grass's 0.0453; with the grain
+    // And not a flat sheet: 0.0136 against the grass's 0.0453; with the grain
     // taken out of the snow altogether it read 0.0036, and evened it is nought.
     expect.soft(snow.unevenness).toBeGreaterThan(grass.unevenness * NEAR_SNOW_UNEVENNESS_SHARE);
     expect(evened.unevenness).toBeLessThan(snow.unevenness / 4);

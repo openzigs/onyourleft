@@ -91,6 +91,7 @@ import {
 import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
 import { qualitySettings, REALISTIC_LADDER } from './quality';
+import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
@@ -5233,6 +5234,32 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, frame.world.groundColour);
       expect(vergeSlush(realistic)).toBe(0);
       expect(groundSnow(realistic)).toBe(0);
+
+      // #4728: and how far down the near snow's grain is read, which the view
+      // writes for its own drawing buffer and rung, through the same program.
+      // The pictured frame first: 800 pixels tall, a rung with no bias.
+      const grainLevels = (): unknown => groundUniform(realistic, 'oylSnowGrainLevels');
+      realistic.resize(1280, 800);
+      realistic.render(framed());
+      expect(grainLevels()).toBe(SNOW_GRAIN_BLUR_LEVELS);
+      // A display with a pixel ratio of 2: a buffer twice as tall, one level more.
+      vi.stubGlobal('devicePixelRatio', 2);
+      realistic.resize(1280, 800);
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(SNOW_GRAIN_BLUR_LEVELS + 1, 12);
+      // A rung at half the pixels with a bias of its own: back to the pictured
+      // buffer, and the rung's level taken off what the program adds to it.
+      realistic.setQuality({ ...top, renderScale: 0.5, textureLodBias: 1 });
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(SNOW_GRAIN_BLUR_LEVELS - 1, 12);
+      // An upright frame, whose lens is opened to a right angle: fewer levels.
+      realistic.setQuality(top);
+      realistic.resize(800, 1280);
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(
+        SNOW_GRAIN_BLUR_LEVELS + Math.log2((2 * 1280 * Math.tan((35 * Math.PI) / 180)) / 800),
+        12,
+      );
     } finally {
       stylised.destroy();
       realistic.destroy();
