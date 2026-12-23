@@ -2224,6 +2224,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         point closed round the road's end (§`retracedRoles`),
                         or drawn 1.5 m under where it only lies alongside
                         (#2469).
+                        ⚠️ Since #4599 no quad is drawn between two sheets of
+                        that ground — a sunk row and a drawn one, or turned
+                        rows and a row that is not their anchor.
+                        `TerrainMesh.undrawn` names the row pairs; the
+                        frame's index list is then LENT, with those quads
+                        emptied, so the renderer compares the pairs and not
+                        the array (`TerrainBelt.update`); and a reader that
+                        walks the mesh's quads by row (`groundTop`,
+                        `ground-blob.ts`) skips them, or it stands scenery
+                        on ground that is not drawn.
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

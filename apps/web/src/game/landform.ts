@@ -382,9 +382,23 @@ export interface TerrainMesh {
   /**
    * Triangles, innermost band first — both sides, every row — then the next
    * band out. @see TERRAIN_BANDS for why the order is load-bearing.
-   * ⚠️ **Borrowed**: shared by every mesh of the same row count.
+   * ⚠️ **Borrowed**: shared by every mesh of the same row count, except in a
+   * frame with {@link undrawn} rows, where it is lent with the vertices and
+   * the six indices of every quad not drawn are one vertex. Its length and
+   * its bands are the same either way.
    */
   readonly indices: Uint32Array;
+  /**
+   * #4599: one byte a row, 1 where the quads between that row and the next
+   * are NOT drawn, both sides and every band — absent where every quad is.
+   * Lent with the rest of the mesh. @see undrawnPairs
+   *
+   * ⚠️ **Whoever walks the ground's quads by row reads it**, as
+   * {@link indices} already leaves them out: {@link standingOnGround} and
+   * its kin here, and `ground-blob.ts`. A quad left out stands nothing and
+   * shades nothing.
+   */
+  readonly undrawn?: Uint8Array | undefined;
   /**
    * How many cross-sections there are: the corridor's own centreline points.
    * Vertex `(row, side, column)` is at `row · 2 · columns + side · columns +
@@ -924,7 +938,12 @@ export function terrainCorridor(
   if (roles !== undefined) {
     retracedGround(profile, origin, seed, land, ways, centre, normals2d, roles, lent);
   }
-  const indices = terrainIndices(rows);
+  // #4599: and the quads that join two different sheets of it are not drawn.
+  const undrawn = roles === undefined ? undefined : undrawnPairs(roles, lent.capAnchor, lent);
+  const indices =
+    undrawn === undefined
+      ? terrainIndices(rows)
+      : withoutPairs(terrainIndices(rows), undrawn, lent);
   gridNormals(vertices, rows, normals, roles);
   terrainLease += 1;
   return {
@@ -934,6 +953,7 @@ export function terrainCorridor(
     fields,
     surfaces,
     indices,
+    undrawn,
     rows,
     indicesPerBand: Math.max(0, rows - 1) * 2 * 6,
     fieldSpan: fieldSpanMetres(profile),
@@ -1354,6 +1374,94 @@ function retracedGround(
   }
 }
 
+/**
+ * Which pairs of neighbouring rows have no ground drawn between them, by the
+ * pair's first row, into the lent `undrawn` — #4599. `undefined` where every
+ * pair is drawn.
+ *
+ * ⚠️ **The grid joins every row to the next, and where {@link retracedRoles}
+ * took rows away the two are not always one sheet of ground.** A pair is
+ * drawn only where they are:
+ *
+ * - two rows drawn as they always were (`KEPT`);
+ * - two rows turned round the same anchor (`CAP`);
+ * - a turned row and its own anchor, next to it: the cap's first row lies on
+ *   its anchor's cross-section, so the quads between them have no area in
+ *   plan, and the innermost is the verge's face under the end of the road.
+ *
+ * Every other pair was drawn until #4599, and each was seen:
+ *
+ * - **A `SUNK` row and its neighbour.** The row is one point
+ *   {@link RETRACE_SINK_METRES} under its road, so the triangles to a drawn
+ *   row were a skirt from that row's cross-section down to the point, meant to
+ *   lie under drawn ground. Where the ground beside it had a hole, the skirt
+ *   stood in it 200 m to 235 m tall with the field patchwork running up it:
+ *   the owner's "piece of ground stood on its edge" (#4594). On
+ *   `reversalRoute(172)` 51 triangles of it were in view over the 73 frames
+ *   from 300 m before the turn to 100 m after it.
+ * - **A cap's last row and the drawn row after it** (or its first and the one
+ *   before a cap at a run's start), where the other pass's run is so short
+ *   that the cap takes all of it — a one-point reversal, whose passes part
+ *   within 50 m. The cap's last row lies on its anchor's LEFT, and the row
+ *   after it is the far pass where its road is drawn again, so the quads
+ *   between them were a sheet from the one to the other across the way out's
+ *   own ground, a few millimetres from it: most of the 531 points of the
+ *   view within depth-fight distance of other ground on `reversalRoute(172)`,
+ *   summed over those frames (`turnaround-sheets.test.ts`).
+ * - **Two caps' last rows**, where a run has a turning point at each end.
+ *
+ * Nothing is moved: a row's vertices are what they were, so every reader of
+ * a sunk row's point ({@link groundEdgeHeightNear}) finds it.
+ */
+function undrawnPairs(
+  roles: Uint8Array,
+  capAnchor: Int32Array,
+  lent: NonNullable<typeof terrainScratch>,
+): Uint8Array | undefined {
+  const { undrawn } = lent;
+  const rows = roles.length;
+  let any = false;
+  for (let row = 0; row + 1 < rows; row += 1) {
+    const here = roles[row];
+    const next = roles[row + 1];
+    const drawn =
+      here === KEPT
+        ? next === KEPT || (next === CAP && capAnchor[row + 1] === row)
+        : here === CAP &&
+          (next === CAP
+            ? capAnchor[row + 1] === capAnchor[row]
+            : next === KEPT && capAnchor[row] === row + 1);
+    undrawn[row] = drawn ? 0 : 1;
+    any ||= !drawn;
+  }
+  return any ? undrawn : undefined;
+}
+
+/**
+ * `shared` — {@link terrainIndices}' list — into the lent `indices`, with the
+ * six indices of every quad of an `undrawn` pair made one vertex: a triangle
+ * with no area, which nothing rasterises — #4599. The list keeps its length
+ * and its bands, so a quality rung's draw range (`three-renderer.ts`
+ * §`TerrainBelt.setBands`) is what it was.
+ */
+function withoutPairs(
+  shared: Uint32Array,
+  undrawn: Uint8Array,
+  lent: NonNullable<typeof terrainScratch>,
+): Uint32Array {
+  const { indices } = lent;
+  indices.set(shared);
+  const pairs = undrawn.length - 1;
+  for (let row = 0; row < pairs; row += 1) {
+    if (undrawn[row] !== 1) continue;
+    for (let strip = 0; strip < TERRAIN_BANDS * 2; strip += 1) {
+      const at = (strip * pairs + row) * 6;
+      indices.fill(indices[at] as number, at, at + 6);
+    }
+  }
+  return indices;
+}
+
 /** Each surface's byte in {@link TerrainMesh.surfaces}: one more than its index. */
 const SURFACE_BYTES: Readonly<Record<BareSurface, number>> = Object.freeze(
   Object.fromEntries(BARE_SURFACES.map((surface, index) => [surface, index + 1])) as Record<
@@ -1729,6 +1837,10 @@ let terrainScratch:
       readonly capWay: Int8Array;
       /** The fold's own reach, steadied, before the taper: {@link closeFans}'. */
       readonly folds: Float64Array;
+      /** {@link undrawnPairs}' answer. */
+      readonly undrawn: Uint8Array;
+      /** {@link withoutPairs}' answer: this frame's own index list. */
+      readonly indices: Uint32Array;
     }
   | undefined;
 
@@ -1761,6 +1873,8 @@ function terrainScratchFor(rows: number): NonNullable<typeof terrainScratch> {
     capAngle: new Float64Array(rows),
     capWay: new Int8Array(rows),
     folds: new Float64Array(rows * 2),
+    undrawn: new Uint8Array(rows),
+    indices: new Uint32Array(Math.max(0, rows - 1) * 2 * TERRAIN_BANDS * 6),
   };
   return terrainScratch;
 }
@@ -2218,6 +2332,7 @@ function groundTop(
       continue;
     }
     const last = Math.min(pairs, first + BLOCK_PAIRS);
+    const { undrawn } = mesh;
     // How far past a row's cross-section the point is along the road,
     // written out rather than a function called for each row (#1688).
     let behind =
@@ -2228,9 +2343,10 @@ function groundTop(
       const ahead =
         (x - (across[next] as number)) * (across[next + 2] as number) +
         (z - (across[next + 1] as number)) * (across[next + 3] as number);
+      // #4599: a pair with nothing drawn between its rows is no ground.
       if (
-        (behind >= -CROSSING_SLACK_METRES && ahead <= CROSSING_SLACK_METRES) ||
-        fanned[row] === 1
+        undrawn?.[row] !== 1 &&
+        ((behind >= -CROSSING_SLACK_METRES && ahead <= CROSSING_SLACK_METRES) || fanned[row] === 1)
       ) {
         top = topOfRowPair(mesh.vertices, row, x, z, top);
       }
@@ -3783,8 +3899,20 @@ export function clearReach(
       const dx = to.x - from.x;
       const dz = to.z - from.z;
       const span = dx * dx + dz * dz;
-      const t =
-        span > 0 ? Math.min(1, Math.max(0, ((x - from.x) * dx + (z - from.z) * dz) / span)) : 0;
+      const along = span > 0 ? ((x - from.x) * dx + (z - from.z) * dz) / span : 0;
+      // ⚠️ #4599: **a drawn run of road starts square, at its first drawn
+      // point.** Until then a segment was a capsule, so another pass's
+      // ground was also cut where its cross-section passed BEFORE the start
+      // of a run, within the clearance of its first point and across no
+      // road: a wedge of no ground beside the far pass's first drawn point,
+      // 4 m by 20 m on `reversalRoute(168)`, which only the sheet
+      // {@link undrawnPairs} stopped drawing lay over. Where the segment
+      // before this one is drawn too, its own round end still keeps the
+      // joint clear. Not the corridor's first point, before which there is
+      // road the frame does not hold; and the END of a run is as it was, no
+      // frame measured asking.
+      if (along < 0 && segment > 0) continue;
+      const t = Math.min(1, Math.max(0, along));
       const ox = x - (from.x + dx * t);
       const oz = z - (from.z + dz * t);
       if (ox * ox + oz * oz < clearance) {

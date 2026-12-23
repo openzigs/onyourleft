@@ -613,7 +613,10 @@ function nearestQuadAnywhere(mesh: TerrainMesh): boolean {
  */
 function nearestQuad(mesh: TerrainMesh, from: number, to: number): boolean {
   const perRow = COLUMNS * 2;
+  const { undrawn } = mesh;
   for (let row = from; row < to; row += 1) {
+    // #4599: a pair with nothing drawn between its rows is no sheet.
+    if (undrawn?.[row] === 1) continue;
     for (let side = 0; side < 2; side += 1) {
       for (let column = 0; column + 1 < COLUMNS; column += 1) {
         const a = row * perRow + side * COLUMNS + column;
@@ -644,7 +647,10 @@ function keptNearer(): boolean {
 /** The first triangle between cross-sections `from` and `to` that {@link search}'s `(x, z)` is over. */
 function quadsUnder(mesh: TerrainMesh, from: number, to: number, into: GroundPoint): boolean {
   const perRow = COLUMNS * 2;
+  const { undrawn } = mesh;
   for (let row = from; row < to; row += 1) {
+    // #4599: a pair with nothing drawn between its rows is no ground.
+    if (undrawn?.[row] === 1) continue;
     for (let side = 0; side < 2; side += 1) {
       for (let column = 0; column + 1 < COLUMNS; column += 1) {
         // `landform.ts` §`terrainIndices`' two triangles of this quad:

@@ -33,6 +33,9 @@ export function retainedFrame(frame: SceneFrame): SceneFrame {
         colours: mesh.colours.slice(),
         fields: mesh.fields.slice(),
         surfaces: mesh.surfaces.slice(),
+        // #4599: lent too in a frame that leaves quads out; shared otherwise.
+        indices: mesh.undrawn === undefined ? mesh.indices : mesh.indices.slice(),
+        undrawn: mesh.undrawn?.slice(),
         // Owned now, so no build can write over it.
         lease: undefined,
       },
