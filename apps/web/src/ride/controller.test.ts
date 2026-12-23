@@ -390,7 +390,7 @@ interface BenchOptions {
    */
   readonly machine?: Pick<
     FtmsOptions,
-    'retainsTargetsThroughStop' | 'minTargetPower' | 'supportsSimulation'
+    'retainsTargetsThroughStop' | 'minTargetPower' | 'supportsSimulation' | 'powerIncrement'
   >;
   /**
    * Hand the control client a `scheduleTimeout` the test fires by hand
@@ -14074,18 +14074,23 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(retaken.strip).toBe('Paused · No target');
     expect(retaken.marked).toBeUndefined();
 
-    // The next tick writes the block's target and the trainer acknowledges it.
+    // The next tick writes the trainer's floor, for nothing says what it holds
+    // now, and the climb to the block's target follows (#4647).
     const writes = rig.written.length;
+    const targets = (): unknown[] => rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05);
     await ride(rig, 1);
     await flushMicrotasks(20);
-    expect(rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05)).toEqual([
-      [0x05, 250, 0],
-    ]);
+    expect(targets()).toEqual([[0x05, 0, 0]]);
+    for (let second = 0; second < 5; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    expect(targets().slice(1)).toEqual([50, 100, 150, 200, 250].map((target) => [0x05, target, 0]));
     const confirmed = said(rig);
     expect(confirmed.strip.startsWith('Target 250 W · ')).toBe(true);
     // That tick's sample was taken while the write was on its way; the next
     // one draws the 250 W, and none drew the 250 W from before the loss.
-    expect(confirmed.workout.trace?.at(-1)?.target).toBeUndefined();
+    expect(confirmed.workout.trace?.at(-1)?.target).not.toBe(250);
     await ride(rig, 1);
     await flushMicrotasks(20);
     expect(said(rig).workout.trace?.at(-1)?.target).toBe(250);
@@ -14171,12 +14176,18 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       expect(retaken.strip).toBe('Paused · No target');
       expect(retaken.marked).toBeUndefined();
 
-      // The next tick writes the block's target again and it is acknowledged.
+      // The next tick writes the trainer's floor, for nothing says what it
+      // holds now, and the climb to the block's target follows (#4647).
       const writes = rig.written.length;
+      const targets = (): unknown[] =>
+        rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05);
       await rideOn(rig, 1);
-      expect(rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05)).toEqual([
-        [0x05, 250, 0],
-      ]);
+      const writtenAt = said(rig).workout.trace?.at(-1)?.at ?? 0;
+      expect(targets()).toEqual([[0x05, 0, 0]]);
+      await rideOn(rig, 5);
+      expect(targets().slice(1)).toEqual(
+        [50, 100, 150, 200, 250].map((target) => [0x05, target, 0]),
+      );
       expect(said(rig).strip.startsWith('Target 250 W · ')).toBe(true);
       await rideOn(rig, 1);
       const confirmed = said(rig);
@@ -14188,9 +14199,7 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       // seconds, drawn with no target while the workout ran on without its
       // trainer; the paused stretch now draws nothing at all (the trace ended
       // at the drop, above), so there may be none to count.
-      const unvouched = trace.filter(
-        (sample) => sample.at > droppedAt && sample.at < trace.at(-1)!.at,
-      );
+      const unvouched = trace.filter((sample) => sample.at > droppedAt && sample.at < writtenAt);
       expect(unvouched.filter((sample) => sample.target !== undefined)).toEqual([]);
       rig.controller.dispose();
     });
@@ -16674,7 +16683,8 @@ describe('#3616 — one Ride press asks for control, starts the recording and st
     expect(lost.workout?.elapsedSeconds).toBe(at);
     expect(targetsWritten(rig)).toEqual([]);
 
-    // The rider's Ask is granted: it picks up where it was.
+    // The rider's Ask is granted: it picks up where it was, from the trainer's
+    // floor and up to the block's 100 W (#4647).
     await rig.controller.requestTrainerControl();
     await ride(rig, 2);
     await flushMicrotasks();
@@ -16682,7 +16692,51 @@ describe('#3616 — one Ride press asks for control, starts the recording and st
     expect(back?.status).toBe('running');
     expect(back?.elapsedSeconds).toBeGreaterThan(at);
     expect(back?.elapsedSeconds).toBeLessThanOrEqual(at + 4);
-    expect(targetsWritten(rig)[0]).toBe(100);
+    expect(targetsWritten(rig)[0]).toBe(0);
+    await ride(rig, 12);
+    await flushMicrotasks();
+    expect(targetsWritten(rig)).toEqual([0, 20, 40, 60, 80, 100]);
+    rig.controller.dispose();
+  });
+});
+
+describe('#4647 — a workout’s climb is in the trainer’s own increments', () => {
+  it('writes no step larger than planned on a trainer that holds only every 5 W', async () => {
+    const rig = benchWith({ machine: { powerIncrement: watts(5) } });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const block = (length: number, share: number): WorkoutBlock => ({
+      kind: 'steady',
+      seconds: seconds(length),
+      target: thresholdShare(share),
+    });
+    // 100 W, then 190 W: a fifth of the rise is 18 W.
+    expect(
+      rig.controller.startWorkout(
+        {
+          id: workoutId('w-increments'),
+          createdBy: ATHLETE_A,
+          name: 'Increments',
+          workout: { name: 'Increments', blocks: [block(6, 0.4), block(120, 0.76)] },
+          createdAt: unixSeconds(1),
+          updatedAt: unixSeconds(1),
+        },
+        watts(250),
+      ),
+    ).toBe(true);
+    for (let second = 0; second < 30; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+
+    const targets = rig.written
+      .filter((octets) => octets[0] === 0x05)
+      .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
+    expect(targets[0]).toBe(100);
+    expect(targets.at(-1)).toBe(190);
+    const rises = targets.slice(1).map((target, step) => target - (targets[step] ?? 0));
+    expect(Math.max(...rises)).toBeLessThanOrEqual(18);
     rig.controller.dispose();
   });
 });
