@@ -983,6 +983,8 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
     it.each([
       { grid: 5, to: 60, climb: [30, 35, 40, 45, 50, 55, 60] },
       { grid: 10, to: 115, climb: [35, 45, 55, 65, 75, 85, 95, 105, 115] },
+      // And here the second step too, once the first has landed.
+      { grid: 10, to: 65, climb: [35, 45, 55, 65] },
     ])(
       'asks a trainer that refuses its own minimum for it once, then climbs to $to W on a $grid W grid',
       async ({ grid, to, climb }) => {
@@ -1178,21 +1180,21 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
     it('is followed by the climb when the link was lost in a free-ride block', async () => {
       const { trainer, session } = await reconnected([
         steady(6, 0.4),
-        { kind: 'free-ride', seconds: seconds(10) },
+        { kind: 'free-ride', seconds: seconds(30) },
         steady(120, 1.6),
       ]);
       const before = trainer.wire.length;
-      await ride(session, 20, 45);
+      await ride(session, 20, 60);
       expect(targetsWritten(trainer, before)).toStrictEqual(CLIMB);
     });
 
     it('is followed by the climb on a trainer that rides no flat road', async () => {
       const { trainer, session } = await reconnected(
-        [steady(6, 0.4), { kind: 'free-ride', seconds: seconds(10) }, steady(120, 1.6)],
+        [steady(6, 0.4), { kind: 'free-ride', seconds: seconds(30) }, steady(120, 1.6)],
         false,
       );
       const before = trainer.wire.length;
-      await ride(session, 20, 45);
+      await ride(session, 20, 60);
       expect(targetsWritten(trainer, before)).toStrictEqual(CLIMB);
     });
 
