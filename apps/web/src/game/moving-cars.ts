@@ -46,6 +46,7 @@
  * a mapped footway, cycleway, path or track the route runs along is a
  * `path`, and has no car; a mapped major road is `major`; any other road in a
  * town (`scenery-cyclists.ts` §`townAt`) is `town`, and out of one a `lane`.
+ * The stretch a ride rode before it took its map up (#4408) is a `path` too.
  *
  * - **Oncoming** ({@link oncomingCarOf}): the route is cut into cells of
  *   {@link MOVING_CAR_CELL_METRES}, and each holds a car by a seeded draw at
@@ -290,13 +291,23 @@ function lerp(range: readonly [number, number], share: number): number {
 export interface TrafficWays {
   readonly streets: readonly StreetFeature[];
   readonly paths: readonly PathFeature[];
+  /**
+   * #4408: where the ride began without its map (`WorldCorridor.keptOut`). No
+   * car drives there, so none appears beside a rider as the map is taken up.
+   */
+  readonly keptOut?: TrafficBox;
+}
+
+/** A box in plan. */
+interface TrafficBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
 }
 
 /** A mapped line's box in plan, found once. */
-const lineBoxes = new WeakMap<
-  Float32Array,
-  { minX: number; maxX: number; minZ: number; maxZ: number }
->();
+const lineBoxes = new WeakMap<Float32Array, TrafficBox>();
 
 function boxOf(line: Float32Array): { minX: number; maxX: number; minZ: number; maxZ: number } {
   const known = lineBoxes.get(line);
@@ -379,6 +390,17 @@ function settingOf(
     // The road's forward direction is its normal turned back a quarter (`terrain.ts`).
     const fx = frame.normalZ;
     const fz = -frame.normalX;
+    const out = ways.keptOut;
+    // A path is the one setting with no car of either kind.
+    if (
+      out !== undefined &&
+      frame.x > out.minX &&
+      frame.x < out.maxX &&
+      frame.z > out.minZ &&
+      frame.z < out.maxZ
+    ) {
+      return 'path';
+    }
     let street = Infinity;
     let major = false;
     for (const each of ways.streets) {

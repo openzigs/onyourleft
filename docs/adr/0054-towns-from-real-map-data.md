@@ -839,3 +839,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and D-5.7: the world still names no place. **Status: accepted 2026-12-14**: the owner approved
   this entry and the fixed look with the green lamp lit, and will judge the look on a tablet ride;
   the PR is not to be merged before a moving-ride tablet frame check.
+- **2026-12-22** — **D-2.4 is superseded in part by
+  [ADR 0116](0116-a-late-corridor-is-taken-up-while-the-ride-runs.md)**, on the owner's ruling of that
+  day on [#4408](https://github.com/openzigs/onyourleft/issues/4408): a chosen route's read still
+  running when its ride starts is no longer abandoned, and its corridor is drawn into that ride past
+  what the rider can see. No read begins during a ride, and a save's read still stops for one. This
+  entry is a pointer and changes nothing here.

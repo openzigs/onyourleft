@@ -241,4 +241,38 @@ test.describe('#1552 attribution on a mapped ride', () => {
     await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
     await expect(page.getByText(OSM_ATTRIBUTION)).toHaveCount(0);
   });
+
+  // #4408, ADR 0116: the read is still running as the ride starts, and is
+  // answered on the stage — the real renderer handed a corridor mid-ride.
+  test('a read answered once the ride has started: the ride goes on drawing, and the credit comes with the map', async ({
+    page,
+  }) => {
+    const viewport = OVERLAY_VIEWPORTS[0];
+    if (viewport === undefined) throw new Error('no overlay viewport');
+    const thrown: string[] = [];
+    page.on('pageerror', (error) => thrown.push(error.message));
+    await openRide(page, viewport, '?corridor=late');
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+    await expect(page.getByText(OSM_ATTRIBUTION)).toHaveCount(0);
+    await expect(page.locator('.oyl-hud__street-map')).toHaveCount(0);
+
+    await page.evaluate(() => {
+      window.__oylAnswerCorridor?.();
+    });
+    await expect(credit(page)).toBeVisible();
+    await expect(page.locator('.oyl-hud__street-map')).toHaveCount(1);
+
+    // The world is still drawn and still moving: two pictures of the canvas
+    // alone, both after the take-up, that differ, and nothing thrown in a frame.
+    const world = (): Promise<Buffer> =>
+      page.locator('canvas.oyl-game__world').screenshot({
+        style:
+          '* { visibility: hidden !important } canvas.oyl-game__world { visibility: visible !important }',
+      });
+    const taken = await world();
+    await expect
+      .poll(async () => (await world()).equals(taken), { message: 'the world stopped' })
+      .toBe(false);
+    expect(thrown).toEqual([]);
+  });
 });

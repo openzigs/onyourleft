@@ -113,7 +113,7 @@ export async function countCourses<Route extends CourseRoute>(
       continue;
     }
     // A corridor named for another route draws nothing on this one, at the
-    // press as here (`GameView` §`worldCorridorRef`).
+    // press as here (`GameView` §`rideSceneryRef`).
     if (state.corridor.routeId !== route.id) {
       counted(route.id, {
         kind: 'unread',
