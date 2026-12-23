@@ -6595,6 +6595,8 @@ export function createRideController(options: RideControllerOptions): RideContro
         powerFloor: connection.powerRange.minimum,
         // #1240: H3's ceiling is never above the machine's own maximum.
         powerCeiling: connection.powerRange.maximum,
+        // #4647: so a ramp's step is never rounded up on the wire.
+        powerIncrement: connection.powerRange.increment,
         heartRateHold: holdContext,
         heartRateStrap: heartRateStrapPaired,
         // #3620: a trainer gone quiet eases the target when the metric grid
