@@ -1510,12 +1510,9 @@ describe('the migrations (#769)', () => {
   it('takes the operator’s analysis settings away with 0043, row and all — every field back to .env — and puts the table back empty (#2609)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
-    const settingsRead = () =>
-      withKysely(path, (db) =>
-        createSqlStore(db as unknown as Parameters<typeof createSqlStore>[0]).getAnalysisSetting(),
-      );
+    const settingsRead = () => withKysely(path, (db) => createSqlStore(db).getAnalysisSetting());
     await withKysely(path, (db) =>
-      createSqlStore(db as unknown as Parameters<typeof createSqlStore>[0]).putAnalysisSetting({
+      createSqlStore(db).putAnalysisSetting({
         localUrl: 'http://ollama:11434/v1',
         localModel: 'm',
         reasoningTokens: null,

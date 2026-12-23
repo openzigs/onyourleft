@@ -179,7 +179,7 @@ describe('the street lamps’ lanterns — #3408', () => {
       }
       // The bollard's cream band is the lantern's colour and is not lit; nor are the bench and the bin.
       for (const kind of ['bollard', 'bench', 'bin'] as const) {
-        expect(litVertices(belt.shapeOf(kind) as never), kind).toEqual([]);
+        expect(litVertices(belt.shapeOf(kind)), kind).toEqual([]);
       }
       belt.dispose();
     }
@@ -215,8 +215,8 @@ describe('the street lamps’ lanterns — #3408', () => {
     const litter = belt.litterShapeOf('bag');
     const flat = belt.litterShapeOf('tyre');
     if (litter === undefined || flat === undefined) throw new Error('no litter');
-    expect(litVertices(litter as never)).toEqual([]);
-    expect(litVertices(flat as never)).toEqual([]);
+    expect(litVertices(litter)).toEqual([]);
+    expect(litVertices(flat)).toEqual([]);
     belt.dispose();
   });
 
@@ -246,9 +246,9 @@ describe('the street lamps’ lanterns — #3408', () => {
         ).length;
       expect(lamps).toBeGreaterThan(1);
       const one = litVertices(belt.shapeOf('lamp-post')).length;
-      expect(litVertices(belt.meshOf('painted').geometry as never)).toHaveLength(lamps * one);
+      expect(litVertices(belt.meshOf('painted').geometry)).toHaveLength(lamps * one);
       // The planks are lit nowhere, and carry the mark so the bench reads nought.
-      expect(litVertices(belt.meshOf('planks').geometry as never)).toEqual([]);
+      expect(litVertices(belt.meshOf('planks').geometry)).toEqual([]);
       belt.dispose();
     }
   });
@@ -315,7 +315,7 @@ describe('a rear light on each bicycle — #3408', () => {
       belt.meshes.cranksets.geometry,
       belt.meshes.limbs.geometry,
     ]) {
-      expect(litVertices(geometry as never)).toEqual([]);
+      expect(litVertices(geometry)).toEqual([]);
     }
     belt.dispose();
   });

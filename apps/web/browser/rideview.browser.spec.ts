@@ -2729,7 +2729,9 @@ const LANE_REM: Readonly<Record<string, number>> = { plan: 4.5, 'heart-rate': 4,
  * lane's height: one at 6rem, or 5rem beside a sentence; heart rate and the
  * trace at 2rem and 2.5rem in a hold.
  */
-const PLAN_SIDE_BY_SIDE_REM = 6;
+const planSideBySideRem = (viewport: Viewport): number =>
+  // #4589: a step shorter on a 4:3 tablet less its system bars (1024×720).
+  viewport.width < 1216 && viewport.height <= 752 ? 5 : 6;
 
 /** Landscape puts the lanes side by side; `theme.css` draws that line at 60rem. */
 const lanesSideBySide = (viewport: Viewport): boolean => viewport.width >= 960;
@@ -2797,7 +2799,9 @@ function expectGraphLaidOut(seen: GraphSeen, viewport: Viewport): void {
       // their own, none over another and none lower than the plan lane.
       const plan = seen.lanes[0];
       if (lane.name === 'plan') {
-        expect(Math.abs(lane.svg.height - PLAN_SIDE_BY_SIDE_REM * seen.rem)).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(lane.svg.height - planSideBySideRem(viewport) * seen.rem),
+        ).toBeLessThanOrEqual(1);
         expect(lane.box.left).toBeGreaterThanOrEqual(before - 1);
         before = lane.box.right;
       } else {
@@ -3120,10 +3124,10 @@ for (const state of ['eased', 'raised', 'refused'] as const) {
 }
 
 /**
- * The same states at the 4:3 shell size this suite assumes (1024×720, fold
- * 688): published, not asserted. Under the fold there is accepted — the
- * owner's ruling is for 1280×800 — and this is here so that what "under the
- * fold" means there is a number in every run and not a guess.
+ * The same states at the 4:3 shell size this suite assumes (1024×720):
+ * published, so that where the graph ends there is a number in every run and
+ * not a guess. §"#4589" holds it to the screen in the running states; in a
+ * state with a sentence under the graph, that sentence may be under the fold.
  */
 test(`where the graph is at the 4:3 shell size, state by state — #1307 — ${SMALL_TABLET_IN_THE_SHELL.name}`, async ({
   page,
@@ -3142,12 +3146,13 @@ test(`where the graph is at the 4:3 shell size, state by state — #1307 — ${S
 });
 
 /**
- * 1024×768: two columns, and no room on screen for the graph once a notice
- * stands. It is under both groups, in the flow, and may be under the fold.
- * What is held is that it lies over nothing, and that it can be scrolled to.
+ * 1024×768: two columns. Since #4589 the graph is under the Live group, in its
+ * column, and on the screen in every state (`theme.css` §"A WORKOUT ON A
+ * LANDSCAPE TABLET"); until then it was under both groups, across the width and
+ * off the screen, and the page scrolled to it. In the flow, over nothing.
  */
 for (const state of LANDSCAPE_STATES) {
-  test(`the graph lies over no text, and the page scrolls to it — #1307 — ?workout=${state} — ${SMALL_TABLET.name}`, async ({
+  test(`the graph lies over no text, on the screen, under the Live group — #1307, #4589 — ?workout=${state} — ${SMALL_TABLET.name}`, async ({
     page,
   }) => {
     const viewport = SMALL_TABLET;
@@ -3155,27 +3160,18 @@ for (const state of LANDSCAPE_STATES) {
     expect(seen.scrollY).toBe(0);
     // ⚠️ No control, no notice, no sentence, no heading, no reading.
     expect(seen.overText).toEqual([]);
-    // Under BOTH groups — below the last thing either of them says — and
-    // across both columns.
+    // Below the last thing the Live group says, across that column, beside
+    // the trainer's.
     expect(seen.group.top).toBeGreaterThanOrEqual(seen.liveContentBottom);
-    expect(seen.group.top).toBeGreaterThanOrEqual(seen.trainerContentBottom);
     expect(Math.abs(seen.group.left - seen.live.left)).toBeLessThanOrEqual(1);
-    expect(Math.abs(seen.group.right - seen.trainer.right)).toBeLessThanOrEqual(1);
-    expect(seen.group.width).toBeGreaterThan(700);
-    // The page scrolls to it: brought to the foot of the screen, all of it is on screen…
-    const scrolled = await page.evaluate(() => {
-      const group = document.querySelector('.oyl-ride__group--graph');
-      group?.scrollIntoView({ block: 'end' });
-      const rect = group?.getBoundingClientRect();
-      return { top: rect?.top ?? -1, bottom: rect?.bottom ?? Infinity, scrollY: window.scrollY };
-    });
-    expect(scrolled.top).toBeGreaterThanOrEqual(0);
-    expect(scrolled.bottom).toBeLessThanOrEqual(viewport.height + SUBPIXEL_TOLERANCE);
-    // …and, scrolled, it still lies over nothing.
-    expect((await graphOnTheRideScreen(page))?.overText).toEqual([]);
+    expect(Math.abs(seen.group.right - seen.live.right)).toBeLessThanOrEqual(1);
+    expect(seen.group.right).toBeLessThan(seen.trainer.left);
     console.log(
-      `#1307 the graph in the flow — ?workout=${state} — ${viewport.name}: y = ${seen.group.top.toFixed(1)} to ${seen.group.bottom.toFixed(1)} of ${String(viewport.height)} (${seen.group.bottom > viewport.height ? `${(seen.group.bottom - viewport.height).toFixed(1)} px under the fold` : 'on screen'}); scrolled ${scrolled.scrollY.toFixed(0)} px to bring it on`,
+      `#1307 the graph in the flow — ?workout=${state} — ${viewport.name}: y = ${seen.group.top.toFixed(1)} to ${seen.group.bottom.toFixed(1)} of ${String(viewport.height)}`,
     );
+    // The frame — the lanes and their numbers. The sentence and the key are
+    // under it here, and in the states with a sentence they may end lower.
+    expect(seen.frame.bottom).toBeLessThanOrEqual(viewport.height);
   });
 }
 
@@ -4935,3 +4931,233 @@ test(`#3659 — a power past either end of the bar is pinned to it, and under, i
   // The power bar is 10 px wide.
   expect(inside.power?.box.width).toBeCloseTo(10, 0);
 });
+
+/**
+ * #4589 — with a workout running, everything a rider reads or presses is on a
+ * landscape tablet's screen with no scrolling: *Pause*, *Stop* and *Lock*, the
+ * four readings, the elapsed and moving time, the workout's graph, the target
+ * card with "Left in this block", and the ride band (`theme.css` §"A WORKOUT
+ * ON A LANDSCAPE TABLET").
+ *
+ * Measured at its FULLEST ordinary state: the sounds on, which until #4589
+ * put their controls in the trainer column; a trainer that also carries its
+ * manufacturer's control point, whose sentence stood there too; and *Switch
+ * ERG off* on the row. `?workout=running` has the long name that takes the
+ * heading's whole line, `?workout=stepped` the plan with three zones.
+ *
+ * ⚠️ **What is NOT held**: a standing notice (*Eased*, a heart-rate hold's)
+ * goes above the target card by #605's order, and then the BAND may end under
+ * the fold. The controls, the readings, the clock and the graph are in the
+ * other column or above it and stay; §"#605" and §"#1307" hold those.
+ *
+ * The control takes the attribute the layout hangs on off the page, which
+ * draws the screen as it was before #4589, and must put a part off it at each
+ * of these sizes but the largest.
+ */
+
+/** The issue's own size as CSS pixels, for a display with no scaling. */
+const LARGE_TABLET: Viewport = { name: '2560×1600 CSS pixels', width: 2560, height: 1600 };
+
+/** What must be on the screen, by what draws it. */
+const WORKOUT_PARTS: Readonly<Record<string, string>> = {
+  Readings: '.oyl-metric-grid--live',
+  'Elapsed and moving': '.oyl-ride__clock',
+  Graph: '.oyl-ride__group--graph',
+  'Target card': '[data-oyl-workout-now]',
+  'Left in this block': '[data-oyl-workout-now-reading="Left in this block"]',
+  'Ride band': '[data-oyl-target-band]',
+};
+
+async function openWorkoutAtItsFullest(
+  page: Page,
+  viewport: Viewport,
+  state: string,
+): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'oyl.cues.v1',
+      JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+    );
+  });
+  await open(page, viewport, `?workout=${state}&vendor=also`);
+}
+
+/** Each part's margin to the edge of the screen it is nearest to losing, top or fold. */
+async function workoutPartMargins(
+  page: Page,
+  viewport: Viewport,
+): Promise<{ readonly part: string; readonly margin: number }[]> {
+  const insets = insetsOf(viewport);
+  const boxes = await page.evaluate(
+    (parts) =>
+      Object.entries(parts).map(([part, selector]) => {
+        const box = document.querySelector(selector)?.getBoundingClientRect();
+        return { part, top: box?.top, bottom: box?.bottom, height: box?.height ?? 0 };
+      }),
+    WORKOUT_PARTS,
+  );
+  const controls = (await measure(page)).controls;
+  const found = [
+    ...['Pause', 'Stop', 'Lock'].map((name) => {
+      const box = controls.find((each) => each.name.startsWith(name))?.box;
+      return { part: name, top: box?.top, bottom: box?.bottom, height: box?.height ?? 0 };
+    }),
+    ...boxes,
+  ];
+  return found.map(({ part, top, bottom, height }) => {
+    if (top === undefined || bottom === undefined || height === 0) {
+      throw new Error(`${part} is not drawn with a workout running`);
+    }
+    return { part, margin: Math.min(top - insets.top, viewport.height - insets.bottom - bottom) };
+  });
+}
+
+for (const viewport of [...TABLETS, LARGE_TABLET]) {
+  for (const state of ['running', 'stepped'] as const) {
+    test(`#4589 — with a workout running everything is on the screen, not scrolled — ?workout=${state} — ${viewport.name}`, async ({
+      page,
+    }, testInfo) => {
+      await openWorkoutAtItsFullest(page, viewport, state);
+      const parts = await workoutPartMargins(page, viewport);
+      const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
+      testInfo.annotations.push({ type: '#4589 margins', description: note });
+      console.log(`#4589 — ?workout=${state} — ${viewport.name} — ${note}`);
+      const seen = await measure(page);
+      expect(seen.scrollY).toBe(0);
+      expect(parts.filter((each) => each.margin < 0)).toEqual([]);
+      // The three that end or pause a ride, and the two that let go of the
+      // trainer: on the screen, uncovered, and in no disclosure.
+      for (const name of [
+        'Pause',
+        'Stop',
+        'Lock',
+        'End workout and save',
+        ...(state === 'running' ? ['Switch ERG off'] : []),
+      ]) {
+        const control = seen.controls.find((each) => each.name.startsWith(name));
+        if (control === undefined) throw new Error(`no ${name} on the page`);
+        expect(onScreen(control, viewport), describeControl(control)).toBe(true);
+        expect(
+          await page
+            .getByRole('button', { name: control.name, exact: true })
+            .evaluate((element) => element.closest('details') !== null),
+          `${name} is behind a disclosure`,
+        ).toBe(false);
+      }
+      // The sounds are one press away, and there.
+      await page.locator('[data-oyl-workout-more] > summary').click();
+      await expect(page.getByRole('button', { name: 'Mute sounds' })).toBeVisible();
+      await expect(page.getByRole('slider', { name: 'Sound volume' })).toBeVisible();
+      await expect(page.getByText('manufacturer’s own control point')).toBeVisible();
+    });
+  }
+}
+
+for (const viewport of TABLETS) {
+  test(`#4589 — the control — laid out as before it, part of the workout is off the screen — ${viewport.name}`, async ({
+    page,
+  }) => {
+    await openWorkoutAtItsFullest(page, viewport, 'running');
+    await page.evaluate(() => {
+      document.querySelector('.oyl-ride')?.removeAttribute('data-oyl-workout');
+    });
+    const off = (await workoutPartMargins(page, viewport)).filter((each) => each.margin < 0);
+    expect(off.map((each) => each.part)).toContain('Ride band');
+  });
+}
+
+/**
+ * #3669 — a workout ridden to its end: the card that says so, the whole plan
+ * still under the readings, and the two controls that end things, all on a
+ * landscape tablet's screen; and on a phone, at twice the text size too, the
+ * card's two figures one under the other with nothing past its edge.
+ */
+const FINISHED = '?workout=finished';
+const FINISHED_PARTS = {
+  card: '[data-oyl-workout-done]',
+  profile: '.oyl-ride__group--graph .oyl-workout-graph__frame',
+} as const;
+
+for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
+  test(`#3669 — a workout ridden to its end: End workout, Stop, the card and the whole profile are on the screen — ${viewport.name}`, async ({
+    page,
+  }, testInfo) => {
+    await open(page, viewport, FINISHED);
+    const seen = await measure(page);
+    expect(seen.scrollY).toBe(0);
+    const fold = viewport.height - insetsOf(viewport).bottom;
+    const margins: Record<string, number> = {};
+    for (const name of ['End workout and save', 'Stop']) {
+      const control = seen.controls.find((each) => each.name === name);
+      if (control === undefined) throw new Error(`no ${name} on the page`);
+      expect(onScreen(control, viewport), describeControl(control)).toBe(true);
+      margins[name] = fold - control.box.bottom;
+      expect(margins[name], name).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+    }
+    for (const [name, selector] of Object.entries(FINISHED_PARTS)) {
+      const box = await page.locator(selector).boundingBox();
+      if (box === null || box.height === 0) throw new Error(`the ${name} is not drawn`);
+      margins[name] = fold - (box.y + box.height);
+      expect(margins[name], name).toBeGreaterThanOrEqual(0);
+    }
+    const note = Object.entries(margins)
+      .map(([name, margin]) => `${name} ${margin.toFixed(1)}`)
+      .join(', ');
+    testInfo.annotations.push({ type: '#3669 margins', description: note });
+    console.log(`#3669 — ${viewport.name} — above the fold: ${note}`);
+
+    // The plan alone, across its frame, with its rail filled from end to end.
+    const lanes = page.locator('.oyl-ride__group--graph [data-oyl-lane]');
+    await expect(lanes).toHaveCount(1);
+    const widths = await page.evaluate(() => {
+      const width = (selector: string): number =>
+        document.querySelector(selector)?.getBoundingClientRect().width ?? 0;
+      return {
+        lane: width('[data-oyl-lane="plan"]'),
+        lanes: width('.oyl-workout-graph__lanes'),
+        track: width('.oyl-workout-graph__rail'),
+        fill: width('.oyl-workout-graph__rail-fill'),
+      };
+    });
+    expect(widths.lane).toBeCloseTo(widths.lanes, 0);
+    expect(widths.fill).toBeGreaterThan(0);
+    expect(widths.fill).toBeCloseTo(widths.track, 0);
+  });
+}
+
+for (const scale of [1, 2] as const) {
+  test(`#3669 — the complete card reflows at ${String(scale * 100)} % text — ${PHONE_390.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_390, FINISHED);
+    if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    const seen = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('[data-oyl-workout-done]');
+      if (card === null) throw new Error('no card');
+      const box = card.getBoundingClientRect();
+      return {
+        right: box.right,
+        spill: card.scrollWidth - card.clientWidth,
+        // The two groups this state changes, and not the page: at twice the
+        // text the app's own bar is wider than a phone in every state.
+        groups: ['trainer', 'graph'].map((name) => {
+          const group = document.querySelector(`.oyl-ride__group--${name}`);
+          return group === null ? Infinity : group.scrollWidth - group.clientWidth;
+        }),
+        figures: [...card.querySelectorAll('[data-oyl-workout-done-figure]')].map((figure) => {
+          const { top, bottom, right } = figure.getBoundingClientRect();
+          return { top, bottom, right };
+        }),
+      };
+    });
+    expect(seen.spill).toBeLessThanOrEqual(0);
+    expect(Math.max(...seen.groups)).toBeLessThanOrEqual(0);
+    expect(seen.right).toBeLessThanOrEqual(PHONE_390.width);
+    expect(seen.figures).toHaveLength(2);
+    for (const figure of seen.figures) expect(figure.right).toBeLessThanOrEqual(seen.right);
+    const [time, blocks] = seen.figures;
+    if (scale === 2) {
+      expect(blocks?.top).toBeGreaterThanOrEqual(time?.bottom ?? Infinity);
+    }
+  });
+}

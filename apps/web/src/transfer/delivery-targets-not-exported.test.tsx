@@ -108,7 +108,7 @@ import { writeRealisticWorldChoice } from '../game/world-preference';
 import { REALISTIC_LOADING_TEXT } from '../game/realistic-start';
 import type { WorldCorridor } from '../game/world-data/corridor';
 import { athleteKeysFrom, syncWithInstance, type SyncTransport } from '../instance/sync';
-import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summary';
+import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { createRideController } from '../ride/controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
@@ -1189,7 +1189,7 @@ describe('a Delivery ride keeps no target — #1817, ADR 0059 D-4', () => {
         verifier: webCryptoVerifier,
         now: () => NOW,
         timeZone: 'Europe/London',
-        rideSummary: rideSummaryOf(store as unknown as RideSummaryStore, ATHLETE_A),
+        rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
         storage: { getItem: () => null, setItem: () => undefined },
@@ -1351,7 +1351,7 @@ describe('a ride on a built-in level keeps no target either — #2362, ADR 0065 
         verifier: webCryptoVerifier,
         now: () => NOW,
         timeZone: 'Europe/London',
-        rideSummary: rideSummaryOf(store as unknown as RideSummaryStore, ATHLETE_A),
+        rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
         storage: { getItem: () => null, setItem: () => undefined },

@@ -16755,6 +16755,84 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     rig.controller.dispose();
   });
 
+  it('#3669: what is written to the trainer up to and through the finish, byte for byte', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    // On past the end: nothing is written after the release.
+    await ride(rig, 5);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.status).toBe('finished');
+    // Recorded on `main` before #3669, whose card only reads.
+    expect(rig.written).toEqual([
+      [0x00],
+      [0x05, 150, 0],
+      [0x05, 170, 0],
+      [0x05, 125, 0],
+      [0x05, 0, 0],
+      [0x08, 0x01],
+    ]);
+    rig.controller.dispose();
+  });
+
+  it('#3669: says what became of the blocks once finished, from the log, and nothing before that', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const said: (readonly [string, RideWorkoutSnapshot['done']])[] = [];
+    rig.controller.subscribe(() => {
+      const workout = rig.controller.getSnapshot().workout;
+      if (workout !== undefined) said.push([workout.status, workout.done]);
+    });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    const done = { ridden: 3, cutShort: 0, skipped: 0, eased: 0, of: 3 };
+    expect(rig.controller.getSnapshot().workout?.done).toEqual(done);
+    // Every snapshot on the way: none while running, and none that says the
+    // last block was cut short because its log had not closed yet.
+    expect(said.filter(([status]) => status === 'running').length).toBeGreaterThan(5);
+    for (const [status, each] of said) {
+      if (status === 'finished' && each !== undefined) expect(each).toEqual(done);
+      if (status !== 'finished') expect(each).toBeUndefined();
+    }
+    rig.controller.dispose();
+  });
+
+  it.each<readonly [string, (rig: Bench) => unknown]>([
+    ['End workout and save', (rig) => rig.controller.finishAndSave()],
+    ['Keep riding without the workout', (rig) => rig.controller.endWorkout()],
+    ['End ERG', (rig) => rig.controller.clearTargetPower()],
+    ['another workout in its place', (rig) => rig.controller.startWorkout(threeBlocks, THRESHOLD)],
+  ])('#3669: ended part way by %s, no snapshot says it finished', async (_name, end) => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 6);
+    const said: (string | undefined)[] = [];
+    rig.controller.subscribe(() => said.push(rig.controller.getSnapshot().workout?.status));
+    await end(rig);
+    await flushMicrotasks();
+    expect(said.length).toBeGreaterThan(0);
+    expect(said).not.toContain('finished');
+    rig.controller.dispose();
+  });
+
+  it('#3669: a workout started after its warm-up counts the warm-up as skipped', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(threeBlocks, THRESHOLD, undefined, { startAt: seconds(4) }),
+    ).toBe(true);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    expect(rig.controller.getSnapshot().workout?.done).toEqual({
+      ridden: 2,
+      cutShort: 0,
+      skipped: 1,
+      eased: 0,
+      of: 3,
+    });
+    rig.controller.dispose();
+  });
+
   it('#3616: started at a step, the blocks before it are skipped and the one it starts in carries the offset', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');
@@ -16946,12 +17024,15 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       expect(await savedThreshold()).toBe(250);
       // The wire traffic is the plan's shares of 250 W, as on main: noting the
       // threshold is a write to the recording, never to the trainer.
-      // The 0 is the workout's end letting the trainer go, as on main.
+      // ⚠️ #4615: EVERY write, in order, repeats and all. This read a set, so a
+      // stray write of a number the trainer was sent anyway could not be seen.
+      // The two 0s are the machine's floor, once as the workout ends and once
+      // as the ride does, each letting the trainer go.
       // #4425: the 100 W rise from 150 toward 250 is written as a ramp, and
       // this 6 s block ends before the ramp does, so what lies between is a
       // rising run above 150 that never passes 250.
-      const written = [...new Set(targetsWritten(rig))];
-      const rise = written.slice(1, -2);
+      const written = targetsWritten(rig);
+      const rise = written.slice(1, -3);
       expect(written[0]).toBe(150);
       expect(rise.length).toBeGreaterThan(0);
       // Each step is the ramp's own: 150 plus k/N of the 100 W rise, rising.
@@ -16960,7 +17041,7 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
         (_, k) => 150 + ((k + 1) * 100) / ERG_STEP_RAMP_SECONDS,
       );
       expect(rise).toEqual(steps.slice(0, rise.length));
-      expect(written.slice(-2)).toEqual([125, 0]);
+      expect(written.slice(-3)).toEqual([125, 0, 0]);
       rig.controller.dispose();
     });
 

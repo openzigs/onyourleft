@@ -44,7 +44,7 @@ import {
 } from '@onyourleft/store/testing';
 
 import { athleteKeysFrom, syncWithInstance, type SyncTransport } from '../instance/sync';
-import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summary';
+import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { OtherPlayer } from '../shell/other-player';
 import { manualOtherPlayerClock } from '../shell/other-player-testing';
 import { exportActivity } from '../transfer/export-activity';
@@ -264,7 +264,7 @@ describe('the rider’s own music player keeps nothing of the track — #2073', 
         verifier: webCryptoVerifier,
         now: () => NOW,
         timeZone: 'Europe/London',
-        rideSummary: rideSummaryOf(store as unknown as RideSummaryStore, ATHLETE_A),
+        rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
         storage: { getItem: () => null, setItem: () => undefined },

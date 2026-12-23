@@ -16,6 +16,7 @@ import { countdown } from './countdown';
 import { ON_A_FLAT_ROAD } from './erg-switch-text';
 import { nowNext, stepSentence, type StepView } from './now-next';
 import { protocolSentence } from './test-protocol-text';
+import { WorkoutDone } from './WorkoutDone';
 
 /**
  * The block being ridden, as a card of large readings — #3658: the target
@@ -50,11 +51,10 @@ import { protocolSentence } from './test-protocol-text';
  * #445's defect. Every value is a function of the snapshot, so a paused
  * workout keeps every number and nothing counts down by itself.
  *
- * ## Finished: no card
+ * ## Finished: `WorkoutDone`'s card in this one's place
  *
- * The finished state is #3669's card. Until it lands the lines this section
- * always showed are drawn as they were, outside any card, so no sentence is
- * lost on the way there.
+ * #3669. No block is being ridden, so none of the sentences here is true any
+ * more; what the trainer does after its release is `TrainerPanel`'s to say.
  */
 
 /** What each player status says to a rider. */
@@ -65,6 +65,7 @@ const STATUS_TEXT: Readonly<Record<RideWorkoutSnapshot['status'], string>> = {
   // left off, and telling a rider it stopped would invite them to restart a
   // session they have not lost.
   paused: 'Paused — it will pick up where you left off',
+  // Not drawn: a finished workout is `WorkoutDone`'s (#3669).
   finished: 'Finished',
 };
 
@@ -250,7 +251,11 @@ export interface WorkoutNowProps {
 export function WorkoutNow(props: WorkoutNowProps): JSX.Element {
   return (
     <RenderBoundary fallback={null}>
-      <Drawn {...props} />
+      {props.workout.status === 'finished' ? (
+        <WorkoutDone workout={props.workout} />
+      ) : (
+        <Drawn {...props} />
+      )}
     </RenderBoundary>
   );
 }
@@ -281,12 +286,12 @@ function NowReading({
 }
 
 function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps): JSX.Element {
-  const step = workout.status === 'finished' ? undefined : nowNext(workout);
+  const step = nowNext(workout);
   const now =
     workout.nowRiding === undefined ? null : (
       <p>
         Now: {workout.nowRiding}
-        {step?.current === undefined
+        {step.current === undefined
           ? null
           : ` · block ${String(step.current.number)} of ${String(step.current.of)}`}
       </p>
@@ -316,20 +321,9 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
   // §`testOver`) — and a "Holding 50 W." here beside "released" there was the
   // screen saying two things. The Target reading above still gives the number.
   const holding =
-    workout.test?.stage === 'cool-down' ? null : <p>{holdingSentence(workout, hasControl)}</p>;
-  if (step === undefined) {
-    // Finished: no card (#3669's), the lines as they were, so none is lost meanwhile.
-    return (
-      <>
-        <p>{statusLine(workout)}</p>
-        {protocol}
-        {testGuidance}
-        {now}
-        {cadence}
-        {holding}
-      </>
+    workout.test?.stage === 'cool-down' ? null : (
+      <p className="oyl-workout-now__holding">{holdingSentence(workout, hasControl)}</p>
     );
-  }
   // ⚠️ The trainer's own control as well as the snapshot's: the sentence
   // under the reading is written from `hasControl`, so the two can never
   // disagree about whether a number is vouched for.

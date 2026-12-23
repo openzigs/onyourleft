@@ -346,6 +346,38 @@ export function logEnd(log: BlockLog, timeline: WorkoutTimeline, mark: LapMark):
   };
 }
 
+/** What became of a finished workout's blocks, counted — #3669. */
+export interface BlockCounts {
+  readonly ridden: number;
+  readonly cutShort: number;
+  readonly skipped: number;
+  /** Beside the three above, not one of them: a ridden block may have been eased. */
+  readonly eased: number;
+  /** How many blocks the workout has. */
+  readonly of: number;
+}
+
+/**
+ * The counts of a finished workout's log, for the Ride screen's card (#3669).
+ * `undefined` while a block is open — one is held as cut short until it ends,
+ * so a count taken then would say so of a block ridden whole — and for a log
+ * that saw no block.
+ */
+export function blockCounts(log: BlockLog): BlockCounts | undefined {
+  if (log.open !== undefined || log.blocks.length === 0) {
+    return undefined;
+  }
+  const having = (outcome: RecordedWorkoutBlock['outcome']): number =>
+    log.blocks.filter((each) => each.outcome === outcome).length;
+  return {
+    ridden: having('ridden'),
+    cutShort: having('cut-short'),
+    skipped: having('skipped'),
+    eased: log.blocks.filter((each) => each.outcome !== 'skipped' && each.eased === true).length,
+    of: log.blocks.length,
+  };
+}
+
 /**
  * The block entries to save with a ride, in the order they came up, worked
  * out from `series` — the samples the save writes.

@@ -1108,7 +1108,7 @@ describe('the round’s game sounds — #3012, on by default (the owner’s ruli
   /** The game sounds the ride asked the port for, in order. */
   const effectsOf = (calls: RecordingOutput['calls']): readonly GameEffectName[] =>
     calls.flatMap((call) =>
-      call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue as GameEffectName)
+      call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue)
         ? [call.cue as GameEffectName]
         : [],
     );
