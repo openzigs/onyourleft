@@ -6570,6 +6570,48 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     expect(letGo).toHaveBeenCalled();
   });
 
+  it('builds the view’s own steps a task each, and none after the one it is stopped at', async () => {
+    // The product's `createInParts`, not the drawing's generator beside it:
+    // `stopped` is asked before every slice, so its asks count the tasks the
+    // view was really built over. The clock is the test's, a slice gone at
+    // every read, so that every step is a task of its own on any runner.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+    let asks = 0;
+    const whole = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => {
+      asks += 1;
+      return false;
+    });
+    if (whole === undefined) throw new Error('the renderer built no view in parts');
+    try {
+      expect(renderer.drawnWorldOf(whole)).toBe('realistic');
+      // Before the context; before each of the eight slices the seven breaks
+      // make (one after the sky's prefilter, six in the drawing); and before
+      // the view is handed over.
+      expect(asks).toBe(1 + 8 + 1);
+    } finally {
+      whole.destroy();
+    }
+
+    // Stopped from the third ask: the sky's slice has run and no belt is built.
+    asks = 0;
+    const left = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => {
+      asks += 1;
+      return asks >= 3;
+    });
+    expect(left).toBeUndefined();
+    // The third ask ends the slices, and the fourth is the one that lets go.
+    expect(asks).toBe(4);
+  });
+
   it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
     // `ThreeGameView.prepare` itself, on a context that counts the programs
     // three asks it for. The scene's programs were all written in the task
