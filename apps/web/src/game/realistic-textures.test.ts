@@ -110,6 +110,7 @@ import {
   routeHemisphere,
   routeLatitudeMagnitude,
   type SunStyle,
+  snowCoverIn,
   vergeSlushIn,
 } from './world';
 import { FOLIAGE_TINT, packedInstanceTint } from './instance-tint';
@@ -5159,8 +5160,9 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
         roof.onBeforeCompile(shader, undefined);
         return shader.uniforms['oylRoofSnow']?.value;
       };
-      // #1692: the verge's slush, read back through the ground's own program.
-      const vergeSlush = (view: GameView): unknown => {
+      // #1692: the verge's slush, read back through the ground's own program;
+      // #4710: and the ground's snow cover, through the same.
+      const groundUniform = (view: GameView, name: string): unknown => {
         const ground = (view as unknown as StagedView).terrainMesh.material as {
           onBeforeCompile(shader: unknown, renderer: unknown): void;
         };
@@ -5173,8 +5175,10 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
           defines: {},
         };
         ground.onBeforeCompile(shader, undefined);
-        return shader.uniforms['oylVergeSlush']?.value;
+        return shader.uniforms[name]?.value;
       };
+      const vergeSlush = (view: GameView): unknown => groundUniform(view, 'oylVergeSlush');
+      const groundSnow = (view: GameView): unknown => groundUniform(view, 'oylGroundSnow');
 
       /**
        * #1686: the ground the horizon ridge was hazed from, sRGB channels out of
@@ -5208,6 +5212,9 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, snowedGround);
       expect(vergeSlushIn(frame.world, 1)).toBeGreaterThan(0.5);
       expect(vergeSlush(realistic)).toBe(vergeSlushIn(frame.world, 1));
+      // #4710: and the ground's photograph is told the same snow the colour was mixed by.
+      expect(snowCoverIn(frame.world, 1)).toBeGreaterThan(0.5);
+      expect(groundSnow(realistic)).toBe(snowCoverIn(frame.world, 1));
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.
@@ -5227,6 +5234,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       expect(roofSnow('model')).toBe(0);
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, frame.world.groundColour);
       expect(vergeSlush(realistic)).toBe(0);
+      expect(groundSnow(realistic)).toBe(0);
     } finally {
       stylised.destroy();
       realistic.destroy();

@@ -139,9 +139,8 @@ function coordinateOf(text: string | undefined, most: number): number | undefine
   return value >= -most && value <= most ? value : undefined;
 }
 
-/** The line through one run of points, as far as its length needs it. */
+/** One line of the document, the tracks' or the routes', up to its last whole segment. */
 interface Line {
-  first: GeographicPosition | undefined;
   last: GeographicPosition | undefined;
   metres: number;
   /** Whether any of its places carries a height a road can be at. */
@@ -149,13 +148,29 @@ interface Line {
 }
 
 function emptyLine(): Line {
-  return { first: undefined, last: undefined, metres: 0, elevated: false };
+  return { last: undefined, metres: 0, elevated: false };
 }
 
-function extend(line: Line, position: GeographicPosition): void {
-  if (line.last === undefined) line.first = position;
-  else line.metres += distanceBetween(line.last, position);
-  line.last = position;
+/**
+ * The segment being read: what each line's sum would be were it to end here,
+ * from the segment's first place on; `last` is `undefined` before it.
+ *
+ * It carries the line's own sum on rather than starting one of its own,
+ * because a sum of sums rounds differently from the one `routeProfile` keeps,
+ * and at `MINIMUM_ROUTE_METRES` that is one of them taking a route the other
+ * refuses. Both lines' sums, because it is the tag that closes a segment that
+ * says which it joins. A sum is handed to its line only then, so a segment that
+ * is never closed adds nothing, as `decodeGpx` has it.
+ */
+interface Segment {
+  last: GeographicPosition | undefined;
+  trackMetres: number;
+  routeMetres: number;
+  elevated: boolean;
+}
+
+function metresTo(line: Line, position: GeographicPosition): number {
+  return line.last === undefined ? line.metres : line.metres + distanceBetween(line.last, position);
 }
 
 /** A height {@link decodeGpxRoute} would build a profile from, read from an `<ele>`. */
@@ -185,8 +200,8 @@ export interface GpxRouteOutline {
  *
  * The points {@link decodeGpxRoute} would build its profile from — every one
  * that is a place, in order, a `<trk>` before any `<rte>` — and the sum its
- * profile would measure, so a caller that only has to decide whether a route
- * is one it will take does not pay for the profile.
+ * profile would measure, added up in the same order, so a caller that only has
+ * to decide whether a route is one it will take does not pay for the profile.
  *
  * It reads the document with the same reader and for these answers only: a
  * point's place is read from its `lat` and `lon`, its height from its `<ele>`,
@@ -204,7 +219,7 @@ export function gpxRouteOutline(text: string): GpxRouteOutline {
   let trackSegments = 0;
   // The same three pieces of state `decodeGpx` walks with: the segment being
   // filled, the point being read, and whether the root has been checked.
-  let segment: Line | undefined;
+  let segment: Segment | undefined;
   let point: { position: GeographicPosition | undefined; elevated: boolean } | undefined;
   let characters = '';
   let rootChecked = false;
@@ -222,7 +237,9 @@ export function gpxRouteOutline(text: string): GpxRouteOutline {
         }
       }
       characters = '';
-      if (element.local === 'trkseg' || element.local === 'rte') segment = emptyLine();
+      if (element.local === 'trkseg' || element.local === 'rte') {
+        segment = { last: undefined, trackMetres: 0, routeMetres: 0, elevated: false };
+      }
       if (element.local === 'trkpt' || element.local === 'rtept') {
         if (segment !== undefined) held.add(element.characterOffset);
         let latitude: string | undefined;
@@ -256,7 +273,16 @@ export function gpxRouteOutline(text: string): GpxRouteOutline {
         if (local === 'ele') point.elevated = isRouteElevation(value);
         if (local === 'trkpt' || local === 'rtept') {
           if (segment !== undefined && point.position !== undefined) {
-            extend(segment, point.position);
+            if (segment.last === undefined) {
+              // Segments follow one another on one line, as laps' points do.
+              segment.trackMetres = metresTo(track, point.position);
+              segment.routeMetres = metresTo(route, point.position);
+            } else {
+              const step = distanceBetween(segment.last, point.position);
+              segment.trackMetres += step;
+              segment.routeMetres += step;
+            }
+            segment.last = point.position;
             segment.elevated ||= point.elevated;
           }
           point = undefined;
@@ -264,11 +290,9 @@ export function gpxRouteOutline(text: string): GpxRouteOutline {
         return;
       }
       if (segment !== undefined && (local === 'trkseg' || local === 'rte')) {
-        // Segments follow one another on one line, as laps' points do.
         const whole = local === 'rte' ? route : track;
-        if (segment.first !== undefined && segment.last !== undefined) {
-          extend(whole, segment.first);
-          whole.metres += segment.metres;
+        if (segment.last !== undefined) {
+          whole.metres = local === 'rte' ? segment.routeMetres : segment.trackMetres;
           whole.last = segment.last;
           whole.elevated ||= segment.elevated;
         }

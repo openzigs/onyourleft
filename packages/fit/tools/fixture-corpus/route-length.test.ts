@@ -46,7 +46,6 @@ describe('the length of every committed GPX fixture', () => {
       return routeLengthMetres(places);
     });
     const read = outcome(() => gpxRouteOutline(text).lengthMetres);
-    if (typeof decoded === 'number') expect(read).toBeCloseTo(decoded, 6);
-    else expect(read).toBe(decoded);
+    expect(read).toBe(decoded);
   });
 });

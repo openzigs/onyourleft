@@ -763,6 +763,20 @@ const SIDE_PAIRING =
 const ERG_HELD = QUERY.get('erg') === 'held';
 
 /**
+ * `rideview.html?erg=none` — #4715: control lost on a trainer that reports it
+ * takes no power target, with a target it may still be holding, so the *No ERG*
+ * notice stands under *Ask the trainer for control*. With
+ * `&workout=control-taken`, the same mid-workout.
+ */
+const NO_ERG = QUERY.get('erg') === 'none';
+const NO_ERG_TRAINER = {
+  canSetPower: false,
+  hasControl: false,
+  lost: 'permission-lost',
+  target: { kind: 'unknown', attempted: watts(150) },
+} as const;
+
+/**
  * `rideview.html?sensors=none` — #1012: a ride RECORDING with nothing paired,
  * so the Live group shows the one sensor banner where the readings go. The
  * trainer is unpaired too — a paired trainer IS a paired sensor — so the
@@ -913,17 +927,20 @@ function snapshot(): RideSnapshot {
   const base = ridingSnapshot();
   const riding = {
     ...base,
-    trainer: VENDOR_ALSO
-      ? {
-          ...base.trainer,
-          controlChoice: {
-            kind: 'fitness-machine' as const,
-            service: '00001826-0000-1000-8000-00805f9b34fb',
-            controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
-            vendorAlsoPresent: true,
-          },
-        }
-      : base.trainer,
+    trainer: {
+      ...base.trainer,
+      ...(VENDOR_ALSO
+        ? {
+            controlChoice: {
+              kind: 'fitness-machine' as const,
+              service: '00001826-0000-1000-8000-00805f9b34fb',
+              controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
+              vendorAlsoPresent: true,
+            },
+          }
+        : {}),
+      ...(NO_ERG ? NO_ERG_TRAINER : {}),
+    },
     keepAliveFailed: KEEP_ALIVE_FAILED,
     notificationNotice: NOTIFICATION_REFUSED ? RIDE_NOTIFICATION_REFUSED : undefined,
     storage: STORAGE_FULL ? ('quota-exceeded' as const) : ('ok' as const),
@@ -1076,7 +1093,7 @@ function snapshot(): RideSnapshot {
               ...riding.trainer,
               hasControl: false,
               lost: GRAPH_FIXTURE.lost,
-              target: { kind: 'none' },
+              target: NO_ERG ? NO_ERG_TRAINER.target : { kind: 'none' },
             }
           : workout.status === 'finished'
             ? // As the controller says it once the end of the workout let go.

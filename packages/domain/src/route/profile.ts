@@ -562,9 +562,9 @@ export function routeLengthMetres(points: readonly RoutePoint[]): number {
  * @throws {RouteError} for every way a route can fail to be one — see
  * {@link RouteErrorCode}. Each message names the problem and the constraint,
  * because a route is a file a rider chose rather than a call a programmer made.
- * A line longer than {@link MAXIMUM_ROUTE_METRES}, or shorter than
- * {@link MINIMUM_ROUTE_METRES}, is refused before any array is sized from its
- * length.
+ * How long a line may be is said at {@link MAXIMUM_ROUTE_METRES} and
+ * {@link MINIMUM_ROUTE_METRES}; both are asked before any array is sized from
+ * the length.
  */
 export function routeProfile(
   given: readonly RoutePoint[],

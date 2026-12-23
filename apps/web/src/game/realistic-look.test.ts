@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { glslFunction } from './glsl-testing';
@@ -20,6 +22,13 @@ import {
   REALISTIC_GRADE,
   realisticSharesIn,
   realisticLookGlsl,
+  SNOW_GRAIN_FADE_METRES,
+  SNOW_TONE_CREST,
+  SNOW_TONE_HOLLOW,
+  SNOWED_TEXEL_GLSL,
+  SNOWED_TONE_GLSL,
+  snowedTexel,
+  snowedTone,
   SOLVED_LIGHT,
   TARMAC_GLSL,
   TARMAC_TONE_GLSL,
@@ -447,6 +456,34 @@ const ground = (blend: GroundBlend | undefined, varied = true) =>
     ),
   );
 
+/** The ground's program with the uniforms it was handed — #4710. */
+const snowed = (
+  blend: GroundBlend | undefined,
+  varied = true,
+): {
+  readonly fragment: string;
+  readonly uniforms: Record<string, { value: unknown } | undefined>;
+} => {
+  const material = photographicGroundMaterial(
+    texture(),
+    texture(),
+    { value: 90 },
+    { value: 1 },
+    blend,
+    true,
+    varied,
+  );
+  const shader = {
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    uniforms: {} as Record<string, { value: unknown } | undefined>,
+    defines: {},
+  };
+  (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+  material.dispose();
+  return { fragment: shader.fragmentShader, uniforms: shader.uniforms };
+};
+
 describe('the road’s program — #4639', () => {
   it('draws the tint in the photograph’s hue with the function this file’s twin matches', () => {
     const { fragment } = road();
@@ -551,6 +588,162 @@ describe('the ground’s program — #4639', () => {
     const unblended = ground({ treeLine: { value: 123 } });
     expect(unblended.fragment).not.toContain('oylGrassTone');
     expect(unblended.key).toBe(ground({ treeLine: { value: 123 } }, false).key);
+  });
+});
+
+describe('the ground under snow — #4710', () => {
+  const NEAR: LinearColour = [0.31, 0.42, 0.18];
+  const BLENDED: LinearColour = [0.27, 0.38, 0.2];
+  const MEAN: LinearColour = [0.25, 0.36, 0.16];
+
+  it('is the grass’s own texel and tone with no snow, to the last digit', () => {
+    for (const faded of [0, 0.4, 1]) {
+      expect(snowedTexel(BLENDED, NEAR, MEAN, faded, 0)).toEqual(BLENDED);
+    }
+    for (const macro of [0, 0.3, 1]) {
+      expect(snowedTone(grassTone(macro), macro, 0)).toEqual(grassTone(macro));
+    }
+    expect(
+      vec3Of(glslFunction(SNOWED_TEXEL_GLSL, 'oylSnowedTexel')(BLENDED, NEAR, MEAN, 0.4, 0)),
+    ).toEqual(BLENDED);
+    expect(vec3Of(glslFunction(SNOWED_TONE_GLSL, 'oylSnowedTone')(grassTone(0.3), 0.3, 0))).toEqual(
+      grassTone(0.3),
+    );
+  });
+
+  it('under full snow is the near grain beside the camera and the photograph’s mean beyond: no patch left to repeat', () => {
+    expect(snowedTexel(BLENDED, NEAR, MEAN, 0, 1)).toEqual(NEAR);
+    const far = snowedTexel(BLENDED, NEAR, MEAN, 1, 1);
+    expect(far).toEqual(MEAN);
+    // What the ground is multiplied by there: the texel over the mean, 1 in every channel.
+    far.forEach((channel, index) => expect(channel / (MEAN[index] as number)).toBe(1));
+    // Part snow is part of each.
+    const half = snowedTexel(BLENDED, NEAR, MEAN, 1, 0.5);
+    half.forEach((channel, index) =>
+      expect(channel).toBeCloseTo(((BLENDED[index] as number) + (MEAN[index] as number)) / 2, 12),
+    );
+  });
+
+  it('tones the snow about the world’s own colour, a hollow darker and bluer than a crest', () => {
+    for (const channel of [0, 1, 2] as const) {
+      expect(snowedTone([9, 9, 9], 0.5, 1)[channel]).toBeCloseTo(1, 12);
+      expect((SNOW_TONE_HOLLOW[channel] + SNOW_TONE_CREST[channel]) / 2).toBeCloseTo(1, 12);
+    }
+    expect(snowedTone(grassTone(0), 0, 1)).toEqual(SNOW_TONE_HOLLOW);
+    expect(snowedTone(grassTone(1), 1, 1)).toEqual(SNOW_TONE_CREST);
+    expect(luminance(SNOW_TONE_HOLLOW)).toBeLessThan(luminance(SNOW_TONE_CREST));
+    expect(SNOW_TONE_HOLLOW[2] / SNOW_TONE_HOLLOW[0]).toBeGreaterThan(
+      SNOW_TONE_CREST[2] / SNOW_TONE_CREST[0],
+    );
+  });
+
+  it('is the GLSL the ground’s program is handed, function for function', () => {
+    const { fragment } = snowed(ALL_SURFACES);
+    const texel = glslFunction(fragment, 'oylSnowedTexel');
+    const tone = glslFunction(fragment, 'oylSnowedTone');
+    for (const [faded, snow] of [
+      [0.2, 1],
+      [0.7, 0.35],
+      [1, 1],
+    ] as const) {
+      const drawn = vec3Of(texel(BLENDED, NEAR, MEAN, faded, snow));
+      const twin = snowedTexel(BLENDED, NEAR, MEAN, faded, snow);
+      for (const channel of [0, 1, 2] as const)
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+    }
+    for (const [macro, snow] of [
+      [0.1, 1],
+      [0.8, 0.35],
+    ] as const) {
+      const drawn = vec3Of(tone(grassTone(macro), macro, snow));
+      const twin = snowedTone(grassTone(macro), macro, snow);
+      for (const channel of [0, 1, 2] as const)
+        expect(drawn[channel]).toBeCloseTo(twin[channel], 12);
+    }
+  });
+
+  it('reads the snow from the season’s one uniform, in a ground with its blend and in one without', () => {
+    const blended = snowed(ALL_SURFACES);
+    const plain = snowed({ treeLine: { value: 123 } });
+    for (const { fragment, uniforms } of [blended, plain]) {
+      expect(fragment.split('uniform float oylGroundSnow;')).toHaveLength(2);
+      expect(uniforms['oylGroundSnow']).toEqual({ value: 0 });
+    }
+    // One object, which the view that draws writes: every ground follows it.
+    expect(plain.uniforms['oylGroundSnow']).toBe(blended.uniforms['oylGroundSnow']);
+  });
+
+  it('fades the grain by the fragment’s depth, between the mean’s read and the multiply, in a branch the grass does not take', () => {
+    for (const { fragment } of [snowed(ALL_SURFACES), snowed({ treeLine: { value: 123 } })]) {
+      const mean = fragment.indexOf(
+        'vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));',
+      );
+      const branch = fragment.indexOf('if (oylGroundSnow > 0.0) {', mean);
+      // three's `vViewPosition` is the view position NEGATED: its z is the depth as it is.
+      const fade = fragment.indexOf(
+        `float oylSnowFaded = smoothstep(${String(SNOW_GRAIN_FADE_METRES[0])}.0, ${String(SNOW_GRAIN_FADE_METRES[1])}.0, vViewPosition.z);`,
+      );
+      const cut = fragment.indexOf(
+        'oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow);',
+      );
+      const multiplied = fragment.indexOf('diffuseColor.rgb *= oylTexel / oylMean;');
+      expect(mean).toBeGreaterThan(-1);
+      expect(branch).toBeGreaterThan(mean);
+      expect(fade).toBeGreaterThan(branch);
+      expect(cut).toBeGreaterThan(fade);
+      expect(multiplied).toBeGreaterThan(cut);
+      // No texture is read for it: the ground's own three reads of its map, as before.
+      expect(fragment.split('texture2D(map,')).toHaveLength(3);
+      expect(fragment.split('textureLod(map,')).toHaveLength(2);
+    }
+    expect(SNOW_GRAIN_FADE_METRES[1]).toBeGreaterThan(SNOW_GRAIN_FADE_METRES[0]);
+  });
+
+  it('reads a depth that grows in front of the camera: three hands the fragment its view position negated', () => {
+    // A point in front of three's camera has a NEGATIVE view-space z, and the
+    // standard material's vertex shader negates it on the way to the fragment.
+    // So `vViewPosition.z` is the metres in front of the camera, and a fade
+    // that negates it again reads a number under zero and never begins.
+    const vertex = readFileSync(
+      new URL(
+        '../../node_modules/three/src/renderers/shaders/ShaderLib/meshphysical.glsl.js',
+        import.meta.url,
+      ),
+      'utf8',
+    );
+    expect(vertex.split('vViewPosition = - mvPosition.xyz;')).toHaveLength(2);
+    const { fragment } = snowed(ALL_SURFACES);
+    const fade = fragment.slice(
+      fragment.indexOf('float oylSnowFaded = '),
+      fragment.indexOf('oylTexel = oylSnowedTexel('),
+    );
+    expect(fade).toContain('vViewPosition.z');
+    expect(fade).not.toContain('-vViewPosition.z');
+    expect(fade).not.toContain('- vViewPosition.z');
+  });
+
+  it('tones the snow by the noise the grass’s tone already read, and only where the variation is drawn', () => {
+    const { fragment } = snowed(ALL_SURFACES);
+    const toned = fragment.indexOf(
+      'diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylGroundSnow);',
+    );
+    const grass = fragment.indexOf(
+      'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
+    );
+    expect(toned).toBeGreaterThan(fragment.indexOf('float oylMacro = '));
+    // The grass's own line is the other arm of a branch on the uniform.
+    expect(fragment.slice(toned, grass)).toContain('} else {');
+    expect(fragment.lastIndexOf('if (oylGroundSnow > 0.0) {', toned)).toBeGreaterThan(
+      fragment.indexOf('float oylMacro = '),
+    );
+    // The snow's tone reads no noise of its own: the two reads the grass's tone made.
+    expect(
+      fragment.slice(fragment.indexOf('float oylMacro = '), grass).split('oylNoise('),
+    ).toHaveLength(3);
+    // Without the variation there is no tone, the grass's or the snow's; the grain's fade stays.
+    const plain = snowed(ALL_SURFACES, false);
+    expect(plain.fragment).not.toContain('oylSnowedTone');
+    expect(plain.fragment).toContain('oylSnowedTexel(');
   });
 });
 
