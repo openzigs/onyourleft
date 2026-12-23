@@ -205,6 +205,22 @@ describe('a file that is not a route', () => {
     expect((error as RouteError).message).toContain('2 route points');
   });
 
+  // In semicircles, the field's own unit: 2^31 to 180 degrees. The largest
+  // value of the field means no reading, so the eastern side is the one before.
+  it.each([
+    ['on the antimeridian', [0, 2 ** 31 - 2], [0, -(2 ** 31)]],
+    ['at a pole', [2 ** 30, 0], [2 ** 30, 2 ** 24]],
+    ['a hair apart', [1000, 1000], [1000, 1001]],
+  ])('one place written as two has no length: %s', (_what, ...places) => {
+    const writer = new FitContainerWriter();
+    for (const [north = 0, east = 0] of places) {
+      writer.message(RECORD, [numericValue(north), numericValue(east), numericValue(3000)]);
+    }
+    const error = raised(() => decodeFitRoute(writer.finish()));
+    expect(error).toBeInstanceOf(RouteError);
+    expect((error as RouteError).code).toBe('no-distance');
+  });
+
   it('no elevation anywhere is refused rather than ridden flat', () => {
     const writer = new FitContainerWriter();
     records(writer, 5, false);

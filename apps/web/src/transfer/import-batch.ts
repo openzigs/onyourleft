@@ -245,6 +245,7 @@ export function faultSentenceKind(code: ImportedFaultCode): FaultSentenceKind {
     case 'depth-limit-exceeded':
     case 'attribute-limit-exceeded':
     case 'document-too-large':
+    case 'too-many-points':
     case 'duplicate-attribute':
     case 'unbound-namespace-prefix':
     case 'malformed-document':

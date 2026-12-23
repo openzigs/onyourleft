@@ -18,7 +18,14 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { unixSeconds } from '@onyourleft/domain';
-import { decodeFitRoute, decodeTcxRoute } from '@onyourleft/fit';
+import {
+  BASE_TYPE,
+  decodeFitRoute,
+  decodeTcxRoute,
+  FitContainerWriter,
+  MAXIMUM_POINTS,
+  numericValue,
+} from '@onyourleft/fit';
 import { routeId, type RouteRecord } from '@onyourleft/store';
 import {
   ATHLETE_A,
@@ -36,7 +43,12 @@ import {
 import { bytesSource } from '../transfer/testing';
 
 import { LOOP_FIELD, routeFromImportForm } from './import-form';
-import { notARouteFileText, routeFromFileBytes, type SaveOutcome } from './save';
+import {
+  notARouteFileText,
+  routeFileTooLargeText,
+  routeFromFileBytes,
+  type SaveOutcome,
+} from './save';
 
 const FIXTURES = fileURLToPath(
   new URL('../../../../packages/fit/src/route/fixtures/', import.meta.url),
@@ -211,6 +223,97 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
       message: 'broken.tcx isn’t a route this app can read.',
       detail: 'broken.tcx is not a TCX file this app can read: it is not UTF-8 text.',
     });
+  });
+
+  it('refuses a route with more points than the codec takes as too large', () => {
+    const many = `<gpx><rte>${'<rtept/>'.repeat(MAXIMUM_POINTS + 1)}</rte></gpx>`;
+    const outcome = routeFromFileBytes(new TextEncoder().encode(many), {
+      id: NEW_ROUTE,
+      owner: ATHLETE_A,
+      fileName: 'many.gpx',
+      now: NOW,
+    });
+    const refusal = outcome.status === 'refused' ? outcome.refusal : undefined;
+    expect(refusal?.code).toBe('unreadable-file');
+    expect(refusal?.message).toBe(routeFileTooLargeText('many.gpx'));
+    expect(refusal?.detail).toContain(String(MAXIMUM_POINTS));
+  });
+
+  const COORDINATES = {
+    'on the antimeridian': [
+      [0, 180],
+      [0, -180],
+    ],
+    'at a pole': [
+      [90, 0],
+      [90, 1],
+    ],
+    'a hair apart': [
+      [0.5, 0.5],
+      [0.5, 0.500000001],
+    ],
+  } as const;
+  const inGpx = (places: readonly (readonly [number, number])[]): string =>
+    `<gpx><rte>${places
+      .map(
+        ([latitude, longitude]) =>
+          `<rtept lat="${String(latitude)}" lon="${String(longitude)}"><ele>1</ele></rtept>`,
+      )
+      .join('')}</rte></gpx>`;
+  const inTcx = (places: readonly (readonly [number, number])[]): string =>
+    `<TrainingCenterDatabase><Courses><Course><Track>${places
+      .map(
+        ([latitude, longitude]) =>
+          `<Trackpoint><Position><LatitudeDegrees>${String(latitude)}</LatitudeDegrees>` +
+          `<LongitudeDegrees>${String(longitude)}</LongitudeDegrees></Position>` +
+          '<AltitudeMeters>1</AltitudeMeters></Trackpoint>',
+      )
+      .join('')}</Track></Course></Courses></TrainingCenterDatabase>`;
+  const inFit = (places: readonly (readonly [number, number])[]): Uint8Array => {
+    const semicircles = (degrees: number): number =>
+      Math.min(2 ** 31 - 2, Math.round((degrees / 180) * 2 ** 31));
+    const writer = new FitContainerWriter();
+    for (const [latitude, longitude] of places) {
+      writer.message(
+        {
+          globalMessageNumber: 20,
+          fields: [
+            { number: 0, size: 4, baseType: BASE_TYPE.sint32 },
+            { number: 1, size: 4, baseType: BASE_TYPE.sint32 },
+            { number: 2, size: 2, baseType: BASE_TYPE.uint16 },
+          ],
+        },
+        [
+          numericValue(semicircles(latitude)),
+          numericValue(semicircles(longitude)),
+          numericValue(3000),
+        ],
+      );
+    }
+    return writer.finish();
+  };
+
+  it.each(
+    Object.entries(COORDINATES).flatMap(([what, places]) => [
+      [what, 'one.gpx', new TextEncoder().encode(inGpx(places))] as const,
+      [what, 'one.tcx', new TextEncoder().encode(inTcx(places))] as const,
+      [what, 'one.fit', inFit(places)] as const,
+    ]),
+  )('refuses a route that is one place written as two, %s: %s', (_what, fileName, bytes) => {
+    for (const loop of [false, true]) {
+      const outcome = routeFromFileBytes(new Uint8Array(bytes), {
+        id: NEW_ROUTE,
+        owner: ATHLETE_A,
+        fileName,
+        now: NOW,
+        loop,
+      });
+      expect(outcome.status === 'refused' ? outcome.refusal : undefined).toMatchObject({
+        code: 'not-a-route',
+        message: `${fileName} has no route in it that this app can follow.`,
+        detail: expect.stringContaining('no length') as string,
+      });
+    }
   });
 
   it('applies the loop box to a TCX as to a GPX', async () => {

@@ -216,4 +216,28 @@ describe('a route that came from the room — #784', () => {
     expect(await roomRouteFrom(long, sha, false)).toBeUndefined();
     expect(await roomRouteFrom(long, sha, true)).toBeUndefined();
   });
+
+  it.each([
+    ['on the antimeridian', ['0', '180'], ['0', '-180']],
+    ['at a pole', ['90', '0'], ['90', '1']],
+    ['a hair apart', ['0', '0'], ['0', '0.0000000001']],
+  ])('does not ride a route that is one place written as two: %s', async (_what, ...places) => {
+    const points = places.map(
+      ([latitude = '', longitude = '']) =>
+        `<trkpt lat="${latitude}" lon="${longitude}"><ele>1</ele></trkpt>`,
+    );
+    const gpx = `<gpx version="1.1"><trk><trkseg>${points.join('')}</trkseg></trk></gpx>`;
+    const sha = await routeDigest(gpx);
+    expect(await roomRouteFrom(gpx, sha, false)).toBeUndefined();
+    expect(await roomRouteFrom(gpx, sha, true)).toBeUndefined();
+  });
+
+  it('refuses to share a saved route whose line is one place, in a sentence of its own', () => {
+    const saved = northRoute(200);
+    const profile = { ...saved, positions: saved.positions.map(() => HOME) };
+    expect(sharedRoomRoute({ id: 'route-1', profile }, [])).toEqual({
+      kind: 'refused',
+      reason: 'unreadable',
+    });
+  });
 });

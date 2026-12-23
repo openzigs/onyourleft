@@ -41,6 +41,14 @@ async function open(options: Parameters<typeof startIdentityInstance>[0] = {}) {
   return world;
 }
 
+/** A route of two points, a height on each. */
+const twoPlaces = (...places: readonly (readonly [latitude: string, longitude: string])[]) =>
+  `<gpx version="1.1"><trk><trkseg>${places
+    .map(
+      ([latitude, longitude]) => `<trkpt lat="${latitude}" lon="${longitude}"><ele>1</ele></trkpt>`,
+    )
+    .join('')}</trkseg></trk></gpx>`;
+
 const rider = async (w: IdentityInstance) => riderIn(w, await testDevice());
 
 describe('making a room — #784', () => {
@@ -142,6 +150,11 @@ describe('making a room — #784', () => {
     ['a document cut short', ROOM_GPX.slice(0, ROOM_GPX.length - 20)],
     ['a document of another kind', '<kml><Placemark/></kml>'],
     ['a document that declares a DOCTYPE', `<!DOCTYPE gpx>${ROOM_GPX}`],
+    ['a route with no points', ROOM_GPX.replace(/<trkpt.*<\/trkpt>/, '')],
+    ['a route with no heights', ROOM_GPX.replace(/<ele>[^<]*<\/ele>/g, '')],
+    ['one place on the antimeridian', twoPlaces(['0', '180'], ['0', '-180'])],
+    ['one place at a pole', twoPlaces(['90', '0'], ['90', '1'])],
+    ['two places a hair apart', twoPlaces(['0', '0'], ['0', '0.0000000001'])],
     ['text that is not well-formed Unicode', ROOM_GPX.replace('On Your Left', 'On\uD800')],
   ])('refuses a route that is %s, and keeps nothing of it', async (_what, gpx) => {
     const w = await open();

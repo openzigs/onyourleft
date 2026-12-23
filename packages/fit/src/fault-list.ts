@@ -16,6 +16,11 @@
  * It is what a decoder collects INTO. What a decoder hands back is a plain
  * array of the same faults (`[...faults]`), so a caller holds an `Array` and
  * nothing that behaves unlike one.
+ *
+ * ## A fault that would be left out is not made
+ *
+ * A decoder asks {@link FaultList.takes} before it builds a fault, so one the
+ * list would leave out is never built.
  */
 
 /**
@@ -30,7 +35,20 @@
  */
 export const MAXIMUM_FAULTS_PER_CODE = 1_000;
 
-class FaultList<F extends { readonly code: string }> extends Array<F> {
+/** What a decoder collects its faults in. @see faultList */
+export interface FaultList<F extends { readonly code: string }> extends Array<F> {
+  /**
+   * Whether a fault of this code, pushed now, would be kept.
+   *
+   * `false` tells a decoder not to make one: the list has as many as it keeps.
+   */
+  takes: (code: F['code']) => boolean;
+}
+
+class BoundedFaultList<F extends { readonly code: string }>
+  extends Array<F>
+  implements FaultList<F>
+{
   /** What `map`, `filter` and `slice` hand back is a plain array. */
   static override get [Symbol.species](): ArrayConstructor {
     return Array;
@@ -38,11 +56,14 @@ class FaultList<F extends { readonly code: string }> extends Array<F> {
 
   readonly #kept = new Map<string, number>();
 
+  takes(code: F['code']): boolean {
+    return (this.#kept.get(code) ?? 0) < MAXIMUM_FAULTS_PER_CODE;
+  }
+
   override push(...faults: F[]): number {
     for (const fault of faults) {
-      const kept = this.#kept.get(fault.code) ?? 0;
-      if (kept >= MAXIMUM_FAULTS_PER_CODE) continue;
-      this.#kept.set(fault.code, kept + 1);
+      if (!this.takes(fault.code)) continue;
+      this.#kept.set(fault.code, (this.#kept.get(fault.code) ?? 0) + 1);
       super.push(fault);
     }
     return this.length;
@@ -52,11 +73,14 @@ class FaultList<F extends { readonly code: string }> extends Array<F> {
 /**
  * An empty fault list, or one holding `seed` under the same bound.
  *
- * An array in every respect but one: `push` leaves out a fault whose code the
- * list already holds {@link MAXIMUM_FAULTS_PER_CODE} of.
+ * An array in every respect but two: `push` leaves out a fault whose code the
+ * list already holds {@link MAXIMUM_FAULTS_PER_CODE} of, and
+ * {@link FaultList.takes} says beforehand whether it would.
  */
-export function faultList<F extends { readonly code: string }>(seed: readonly F[] = []): F[] {
-  const list = new FaultList<F>();
+export function faultList<F extends { readonly code: string }>(
+  seed: readonly F[] = [],
+): FaultList<F> {
+  const list = new BoundedFaultList<F>();
   list.push(...seed);
   return list;
 }

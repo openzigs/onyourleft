@@ -415,7 +415,10 @@ export function streamFitContainer(
       const timeOffset = recordHeader & COMPRESSED_TIME_OFFSET_MASK;
       // A message against a definition with no fields is its header byte.
       if (definitions.get(localMessageType)?.bodySize === 0) continue;
-      if (lastFullTimestamp === undefined) {
+      if (
+        lastFullTimestamp === undefined &&
+        faults.takes('compressed-timestamp-without-reference')
+      ) {
         faults.push(
           new FitDecodeError(
             'compressed-timestamp-without-reference',

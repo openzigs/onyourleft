@@ -76,8 +76,8 @@
  * ⚠️ **The course is the creator's app's arithmetic.** The room re-simulates
  * every rider on the length and grade steps the creator's app derived from the
  * route (ADR 0028 D-2); this instance does not parse the route to check them.
- * It reads one thing from the route, when the room is made: how long its line
- * is ({@link roomRouteCheck}). The line a member's app would build a profile
+ * It reads two things from the route, when the room is made: how long its line
+ * is, and whether it reads as a route ({@link roomRouteCheck}). The line a member's app would build a profile
  * from is held to the same {@link MAXIMUM_COURSE_METRES} as `lengthMetres`,
  * a route that cannot be read is refused, and nothing the instance read is
  * kept or answered.
@@ -173,7 +173,7 @@
  * own, relayed and never served as content (ADR 0028 D-7.1).
  */
 
-import { gpxRouteLengthMetres } from '@onyourleft/fit';
+import { gpxRouteOutline, type GpxRouteOutline } from '@onyourleft/fit';
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
 import { isBuiltInCourseId, MAXIMUM_LAPS } from '@onyourleft/protocol';
 
@@ -204,7 +204,9 @@ export const MAXIMUM_GRADE_PERCENT = 40;
 /**
  * What reading a room's route found: its line is within
  * {@link MAXIMUM_COURSE_METRES} (`ok`), is longer (`too-long`), or the text is
- * not a GPX document a member's app can read (`unreadable`).
+ * not a GPX route a member's app can ride (`unreadable`): not a document it
+ * reads, or one with no line or no height in it, which it cannot build a road
+ * from.
  *
  * `lengthMetres` is what the creator's app said; this is the route itself,
  * read with the reader every member's app reads it with, so the road a member
@@ -215,18 +217,19 @@ export const MAXIMUM_GRADE_PERCENT = 40;
  *
  * The text judged is the text a member is served: the route is stored as
  * UTF-8 and read back from it, so text that does not survive that unchanged is
- * `unreadable` too. Only the length is read; no point of the route is kept,
+ * `unreadable` too. Only that outline is read; no point of the route is kept,
  * logged or answered.
  */
 export function roomRouteCheck(gpx: string): 'ok' | 'too-long' | 'unreadable' {
   if (!gpx.isWellFormed()) return 'unreadable';
-  let length: number;
+  let outline: GpxRouteOutline;
   try {
-    length = gpxRouteLengthMetres(gpx);
+    outline = gpxRouteOutline(gpx);
   } catch {
     return 'unreadable';
   }
-  return length <= MAXIMUM_COURSE_METRES ? 'ok' : 'too-long';
+  if (!outline.rideable) return 'unreadable';
+  return outline.lengthMetres <= MAXIMUM_COURSE_METRES ? 'ok' : 'too-long';
 }
 
 /**

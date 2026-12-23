@@ -23,6 +23,7 @@ import { decodeTcx } from './xml/tcx';
 const OVER = MAXIMUM_FAULTS_PER_CODE + 25;
 const SINT32 = 0x85;
 const UINT16 = 0x84;
+const UINT32 = 0x86;
 const UINT8 = 0x02;
 
 function codes(faults: readonly { readonly code: string }[]): Record<string, number> {
@@ -150,6 +151,120 @@ describe('a FIT file with more faults of a kind than the list keeps', () => {
       'compressed-timestamp-without-reference': 1,
       'invalid-field-value': MAXIMUM_FAULTS_PER_CODE,
     });
+  });
+});
+
+describe('a good value after more bad ones than the list keeps', () => {
+  const FULL = { 'invalid-value': MAXIMUM_FAULTS_PER_CODE };
+  const FIT_FULL = { 'invalid-field-value': MAXIMUM_FAULTS_PER_CODE };
+
+  it('is read: GPX', () => {
+    const { activity, faults } = decodeGpx(
+      '<gpx><trk><trkseg>' +
+        '<trkpt lat="91" lon="1"/>'.repeat(OVER) +
+        '<trkpt lat="0.5" lon="0.25"><ele>12</ele><extensions><hr>140</hr><cad>85</cad>' +
+        '<power>210</power><atemp>-3</atemp></extensions></trkpt></trkseg></trk></gpx>',
+    );
+    expect(codes(faults)).toEqual(FULL);
+    expect(activity.laps[0]?.points.at(-1)).toMatchObject({
+      position: { latitude: 0.5, longitude: 0.25 },
+      altitude: 12,
+      heartRate: 140,
+      cadence: 85,
+      power: 210,
+      temperature: -3,
+    });
+  });
+
+  it('is read: GPX as a route', () => {
+    const { profile, faults } = decodeGpxRoute(
+      '<gpx><rte>' +
+        '<rtept lat="91" lon="1"><ele>1</ele></rtept>'.repeat(OVER) +
+        '<rtept lat="0.5" lon="0.5"><ele>12</ele></rtept>' +
+        '<rtept lat="0.5" lon="0.501"><ele>12</ele></rtept></rte></gpx>',
+    );
+    expect(codes(faults)).toEqual(FULL);
+    expect(profile.totalDistance).toBeGreaterThan(100);
+    expect(profile.elevations[0]).toBe(12);
+  });
+
+  const place = (latitude: string, longitude: string): string =>
+    `<Position><LatitudeDegrees>${latitude}</LatitudeDegrees>` +
+    `<LongitudeDegrees>${longitude}</LongitudeDegrees></Position>` +
+    '<AltitudeMeters>12</AltitudeMeters>';
+
+  it('is read: TCX', () => {
+    const { activity, faults } = decodeTcx(
+      '<TrainingCenterDatabase><Activities><Activity Sport="Biking"><Lap><Track>' +
+        `<Trackpoint>${place('91', '1')}</Trackpoint>`.repeat(OVER) +
+        `<Trackpoint>${place('0.5', '0.25')}<DistanceMeters>42</DistanceMeters>` +
+        '<HeartRateBpm><Value>140</Value></HeartRateBpm><Cadence>85</Cadence></Trackpoint>' +
+        '</Track></Lap></Activity></Activities></TrainingCenterDatabase>',
+    );
+    expect(codes(faults)).toEqual(FULL);
+    expect(activity.laps[0]?.points.at(-1)).toMatchObject({
+      position: { latitude: 0.5, longitude: 0.25 },
+      altitude: 12,
+      distance: 42,
+      heartRate: 140,
+      cadence: 85,
+    });
+  });
+
+  it('is read: TCX as a route', () => {
+    const { profile, faults } = decodeTcxRoute(
+      '<TrainingCenterDatabase><Courses><Course><Track>' +
+        `<Trackpoint>${place('91', '1')}</Trackpoint>`.repeat(OVER) +
+        `<Trackpoint>${place('0.5', '0.5')}</Trackpoint>` +
+        `<Trackpoint>${place('0.5', '0.501')}</Trackpoint>` +
+        '</Track></Course></Courses></TrainingCenterDatabase>',
+    );
+    expect(codes(faults)).toEqual(FULL);
+    expect(profile.totalDistance).toBeGreaterThan(100);
+    expect(profile.elevations[0]).toBe(12);
+  });
+
+  /** OVER half positions, then two whole records about a hundred metres apart. */
+  function halfThenWhole(): Uint8Array {
+    const file = new FitBytes()
+      .definition(0, GLOBAL_MESSAGE.record, [
+        { number: FIELD.record.positionLatitude, size: 4, baseType: SINT32 },
+      ])
+      .definition(1, GLOBAL_MESSAGE.record, [
+        { number: FIELD.timestamp, size: 4, baseType: UINT32 },
+        { number: FIELD.record.positionLatitude, size: 4, baseType: SINT32 },
+        { number: FIELD.record.positionLongitude, size: 4, baseType: SINT32 },
+        { number: FIELD.record.altitude, size: 2, baseType: UINT16 },
+        { number: FIELD.record.heartRate, size: 1, baseType: UINT8 },
+      ]);
+    for (let index = 0; index < OVER; index += 1) file.data(0, bytes.u32(1000));
+    for (const longitude of [6000, 18000]) {
+      file.data(1, [
+        ...bytes.u32(1_000_000_000),
+        ...bytes.u32(6000),
+        ...bytes.u32(longitude),
+        // 12 m: five steps to the metre, from 500 m below.
+        ...bytes.u16((12 + 500) * 5),
+        140,
+      ]);
+    }
+    return file.finish();
+  }
+
+  it('is read: FIT', () => {
+    const { activity, faults } = decodeFitActivity(halfThenWhole());
+    expect(codes(faults)).toEqual(FIT_FULL);
+    const last = activity.records.at(-1);
+    expect(last).toMatchObject({ altitude: 12, heartRate: 140 });
+    expect(last?.position?.longitude).toBeCloseTo((18000 * 180) / 2 ** 31, 9);
+    expect(last?.timestamp).toBeDefined();
+  });
+
+  it('is read: FIT as a route', () => {
+    const { profile, faults } = decodeFitRoute(halfThenWhole());
+    expect(codes(faults)).toEqual(FIT_FULL);
+    expect(profile.totalDistance).toBeGreaterThan(100);
+    expect(profile.elevations[0]).toBe(12);
   });
 });
 

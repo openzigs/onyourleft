@@ -20,7 +20,7 @@ import { RouteError, routeLengthMetres } from '@onyourleft/domain';
 import { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
 import { trackPointsOf } from '../xml/track';
-import { decodeGpxRoute, gpxRouteLengthMetres } from './gpx-route';
+import { decodeGpxRoute, gpxRouteOutline } from './gpx-route';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 const OPEN = '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">';
@@ -45,6 +45,9 @@ function raised(read: () => unknown): unknown {
   }
   throw new Error('expected a refusal, and nothing was thrown');
 }
+
+/** The one number of {@link gpxRouteOutline} most of these are about. */
+const gpxRouteLengthMetres = (text: string): number => gpxRouteOutline(text).lengthMetres;
 
 describe('a document that is not a route', () => {
   it('an empty <gpx> says what was looked for and where', () => {
@@ -226,6 +229,78 @@ describe('a route’s length, read on its own', () => {
     expect(error).toBeInstanceOf(ActivityXmlError);
     expect(error.code).toBe(fromTheDecoder.code);
     expect(error.characterOffset).toBe(fromTheDecoder.characterOffset);
+  });
+});
+
+describe('whether a route can be ridden, read without its profile', () => {
+  const at = (longitude: string, inside = ''): string =>
+    `<trkpt lat="0.5" lon="${longitude}">${inside}</trkpt>`;
+  const track = (...places: string[]): string =>
+    route(`<trk><trkseg>${places.join('')}</trkseg></trk>`);
+  const HIGH = '<ele>10</ele>';
+
+  it.each([
+    ['a line with heights', track(at('0.5', HIGH), at('0.51', HIGH)), true],
+    ['a line with one height', track(at('0.5'), at('0.51', HIGH)), true],
+    ['a height of nought', track(at('0.5', '<ele>0</ele>'), at('0.51')), true],
+    [
+      'a height on a later segment',
+      route(`<trk><trkseg>${at('0.5')}</trkseg><trkseg>${at('0.51', HIGH)}</trkseg></trk>`),
+      true,
+    ],
+    [
+      'a height split by a comment, whole no road’s',
+      track(at('0.5', '<ele>90<!-- -->010</ele>'), at('0.51')),
+      false,
+    ],
+    [
+      'a height in the extensions',
+      track(at('0.5', `<extensions>${HIGH}</extensions>`), at('0.51')),
+      true,
+    ],
+    ['a route with heights', route(`<rte>${points(3, 'rtept')}</rte>`), true],
+    ['no points', route(''), false],
+    ['one point', track(at('0.5', HIGH)), false],
+    ['one place twice', track(at('0.5', HIGH), at('0.5', HIGH)), false],
+    ['one place on the antimeridian', track(at('180', HIGH), at('-180', HIGH)), false],
+    [
+      'one place at a pole',
+      route(
+        `<rte><rtept lat="90" lon="0">${HIGH}</rtept><rtept lat="90" lon="1">${HIGH}</rtept></rte>`,
+      ),
+      false,
+    ],
+    ['two places a hair apart', track(at('0.5', HIGH), at('0.5000000001', HIGH)), false],
+    ['a line just under a metre', track(at('0.5', HIGH), at('0.5000089', HIGH)), false],
+    ['a line just over a metre', track(at('0.5', HIGH), at('0.5000091', HIGH)), true],
+    ['no heights', track(at('0.5'), at('0.51')), false],
+    ['a height that is empty', track(at('0.5', '<ele> </ele>'), at('0.51')), false],
+    ['a height that is no number', track(at('0.5', '<ele>high</ele>'), at('0.51')), false],
+    ['a height no road is at', track(at('0.5', '<ele>9001</ele>'), at('0.51')), false],
+    [
+      'a height said twice, the second no number',
+      track(at('0.5', `${HIGH}<ele>x</ele>`), at('0.51')),
+      false,
+    ],
+    ['a height only on a point with no place', track(at('0.5'), at('0.51'), at('x', HIGH)), false],
+    [
+      'a height only on the route beside a track',
+      route(
+        `<rte>${points(3, 'rtept')}</rte><trk><trkseg>${at('0.5')}${at('0.51')}</trkseg></trk>`,
+      ),
+      false,
+    ],
+    ['a height outside any point', track(HIGH, at('0.5'), at('0.51')), false],
+  ])('is whether a profile is built from it: %s', (_what, text, rideable) => {
+    expect(gpxRouteOutline(text).rideable).toBe(rideable);
+    let built = true;
+    try {
+      decodeGpxRoute(text);
+    } catch (error) {
+      if (!(error instanceof RouteError)) throw error;
+      built = false;
+    }
+    expect(built).toBe(rideable);
   });
 });
 

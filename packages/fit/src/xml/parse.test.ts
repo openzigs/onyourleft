@@ -10,7 +10,7 @@
  * next to the assertion.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ActivityXmlError } from './errors';
 import type { XmlAttribute, XmlName, XmlStartElement } from './parse';
@@ -281,6 +281,36 @@ describe('namespaces', () => {
     expect(faultCode('<a><b xmlns:p="urn:one"><p:c/></b><p:d/></a>')).toBe(
       'unbound-namespace-prefix',
     );
+  });
+
+  it('keeps no prefix once every element that declared it has closed', () => {
+    const set = vi.spyOn(Map.prototype, 'set');
+    try {
+      parseXml(
+        '<a xmlns:p="urn:one"><b xmlns:q="urn:two" xmlns:p="urn:inner"/>' +
+          '<c xmlns:r="urn:three" xmlns="urn:four"/><p:d xmlns:xml="urn:five" xml:lang="en"/></a>',
+        {},
+      );
+      // The one map a prefix is bound in: the only one that ever held `xml`.
+      const bindings = set.mock.contexts.filter(
+        (each): each is Map<string, unknown> =>
+          each instanceof Map && Array.isArray(each.get('xml')),
+      );
+      expect(new Set(bindings).size).toBe(1);
+      expect([...(bindings[0]?.keys() ?? [])]).toEqual(['xml']);
+      expect(bindings[0]?.get('xml')).toEqual([XML_NAMESPACE]);
+    } finally {
+      set.mockRestore();
+    }
+  });
+
+  it('binds a prefix again after it was let go', () => {
+    const seen = events('<a><p:b xmlns:p="urn:one"/><p:c xmlns:p="urn:two"/></a>');
+    expect(seen.flatMap((event) => (event.kind === 'start' ? [event.namespace] : []))).toEqual([
+      undefined,
+      'urn:one',
+      'urn:two',
+    ]);
   });
 
   it('leaves an unprefixed attribute in no namespace, even under a default one', () => {

@@ -48,6 +48,8 @@ import type {
   Watts,
 } from '@onyourleft/domain';
 
+import type { FaultList } from '../fault-list';
+import { MAXIMUM_POINTS } from '../point-limit';
 import { ActivityXmlError } from './errors';
 
 /** One sample of a ride, as GPX or TCX can carry it. */
@@ -171,7 +173,7 @@ export interface LapList {
 }
 
 /** An empty {@link LapList}, reporting to `faults`; `limit` is for a test. */
-export function lapList(faults: ActivityXmlError[], limit = MAXIMUM_XML_LAPS): LapList {
+export function lapList(faults: FaultList<ActivityXmlError>, limit = MAXIMUM_XML_LAPS): LapList {
   const laps: OpenLap[] = [];
   let said = false;
   return {
@@ -193,6 +195,35 @@ export function lapList(faults: ActivityXmlError[], limit = MAXIMUM_XML_LAPS): L
             'activity lists; the points of the later ones are kept, in the last lap listed',
         ),
       );
+    },
+  };
+}
+
+/** The points one document has had held, counted as each is met. */
+export interface PointCount {
+  /**
+   * Count the point whose element is at `characterOffset`, before it is made.
+   *
+   * @throws {ActivityXmlError} `too-many-points`, at that element, for one more
+   * than {@link MAXIMUM_POINTS}.
+   */
+  add: (characterOffset: number) => void;
+}
+
+/** A {@link PointCount} with nothing in it. One for each document read. */
+export function pointCount(): PointCount {
+  let points = 0;
+  return {
+    add(characterOffset) {
+      if (points >= MAXIMUM_POINTS) {
+        throw new ActivityXmlError(
+          'too-many-points',
+          characterOffset,
+          `the document holds more than ${String(MAXIMUM_POINTS)} points, the most this reader ` +
+            'takes',
+        );
+      }
+      points += 1;
     },
   };
 }

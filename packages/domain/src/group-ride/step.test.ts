@@ -1456,20 +1456,20 @@ describe('what a tick refuses', () => {
     },
   );
 
-  it('not a route under a metre long that routeProfile built: it holds nothing (#3362)', () => {
-    // Two made-up points 0.5 m apart on the equator from 0° 0°: no place is real.
-    // routeProfile gives it a spacing of 0.5 m, under the 1 m a hand-built profile must have.
-    const tiny = routeProfile([
+  it('not a stored route under a metre long: it holds nothing (#3362)', () => {
+    // Two made-up points 2 m apart on the equator from 0° 0°: no place is real. Then made
+    // 0.5 m long, as a profile stored before routeProfile refused so short a line could be.
+    const built = routeProfile([
       {
         position: geographicPosition(degreesLatitude(0), degreesLongitude(0)),
         elevation: altitudeMetres(100),
       },
       {
-        position: geographicPosition(degreesLatitude(0), degreesLongitude(0.5 / 111_194.9)),
+        position: geographicPosition(degreesLatitude(0), degreesLongitude(2 / 111_194.9)),
         elevation: altitudeMetres(100.1),
       },
     ]);
-    expect(tiny.resolution as number).toBeLessThan(1);
+    const tiny = { ...built, resolution: metres(0.5), totalDistance: metres(0.5) };
     const road: GroupRoad = { course: tiny, plan: PLAN, physics: standIn() };
     const rider = { distanceM: 0, speedMps: GROUP_MPS };
     let state = startGroupRide({ line: LINE, seed: 3, atMs: 0, rider });

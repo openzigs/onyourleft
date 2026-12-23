@@ -25,7 +25,7 @@
 export type RouteErrorCode =
   /** Fewer than two points with a position, so there is no path to measure. */
   | 'too-few-points'
-  /** Every point is at the same place, so the route has no length. */
+  /** Every point is at the same place, to within `MINIMUM_ROUTE_METRES`, so the route has no length. */
   | 'no-distance'
   /** No point carries an elevation, so there is no profile to build. */
   | 'no-elevation'
