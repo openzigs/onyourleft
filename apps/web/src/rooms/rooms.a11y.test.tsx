@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { accessibleName, auditAccessibility, formatViolations } from '../a11y/audit';
 import type { EnteredRoom, RaceResultRow, RoomsPort } from '../net/rooms-port';
 import { mount, settle, type Mounted } from '../testing/mount';
+import { DRAFT_STRENGTH_STEP, DRAFT_STRENGTH_TEXT } from '../game/hud/DraftStrengthControl';
 import { RACE_LEFT_EARLY_TEXT, RaceResult } from './RaceResult';
 import {
   ROOM_DRAFT_STRENGTH_TEXT,
@@ -75,6 +76,8 @@ function panel(overrides: Partial<RoomPanelProps>): RoomPanelProps {
     entered: undefined,
     onEnter: () => undefined,
     onRide: () => undefined,
+    draftStrength: 100,
+    onDraftStrength: () => undefined,
     ...overrides,
   };
 }
@@ -464,5 +467,73 @@ describe('public rooms on the panel pass the accessibility audit — #788', () =
         })}
       />,
     );
+  });
+});
+
+describe('a rider’s own draft strength on the room panel, before the ride — #4602, the owner’s ruling of 2026-12-20', () => {
+  const own = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
+  const GROUP: EnteredRoom = { ...ENTERED, kind: 'group', code: undefined, madeIt: false };
+
+  it('offers it in a group ride that drafts, as a slider named and described in the HUD slider’s own words', async () => {
+    const moved: number[] = [];
+    await audited(
+      <RoomPanel
+        {...panel({
+          entered: GROUP,
+          draftStrength: 100,
+          onDraftStrength: (percent) => {
+            moved.push(percent);
+          },
+        })}
+      />,
+    );
+    const slider = own();
+    expect(slider).not.toBeNull();
+    // A native range input: the keys and a screen reader work it with no script.
+    expect(slider?.type).toBe('range');
+    expect(accessibleName(slider!)).toBe(DRAFT_STRENGTH_TEXT.label);
+    expect(accessibleName(slider!)).toBe('Draft strength');
+    expect(slider?.min).toBe('0');
+    expect(slider?.max).toBe('100');
+    expect(slider?.step).toBe(String(DRAFT_STRENGTH_STEP));
+    expect(slider?.value).toBe('100');
+    expect(slider?.getAttribute('aria-valuetext')).toBe('100 %');
+    expect(
+      document.getElementById(slider?.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe(DRAFT_STRENGTH_TEXT.describes);
+    // Before the ride is started from the panel, so a keyboard reaches it first.
+    const ride = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent === 'Ride in the room',
+    );
+    expect(ride).toBeDefined();
+    expect(slider!.compareDocumentPosition(ride!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    await act(async () => {
+      Reflect.set(HTMLInputElement.prototype, 'value', '35', slider);
+      slider?.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+    });
+    expect(moved).toEqual([35]);
+  });
+
+  it('stands at the figure it is handed, in the slider’s value, what a screen reader says and the text beside it', async () => {
+    await audited(<RoomPanel {...panel({ entered: GROUP, draftStrength: 35 })} />);
+    expect(own()?.value).toBe('35');
+    expect(own()?.getAttribute('aria-valuetext')).toBe('35 %');
+    // Never said by the thumb's place alone (SC 1.4.1): the same figure in text.
+    expect(own()?.closest('.oyl-volume-row')?.textContent).toContain('35 %');
+  });
+
+  it('is not offered in a race or a lap race, whose strength is the room’s, nor with drafting off', async () => {
+    for (const entered of [
+      { ...GROUP, kind: 'race' as const, draftStrengthPercent: 35 },
+      { ...GROUP, kind: 'race' as const, lapRace: { laps: 3, items: true } },
+      { ...GROUP, drafting: false },
+    ]) {
+      await audited(<RoomPanel {...panel({ entered })} />);
+      expect(own(), JSON.stringify([entered.kind, entered.drafting])).toBeNull();
+      mounted?.unmount();
+      mounted = undefined;
+    }
   });
 });

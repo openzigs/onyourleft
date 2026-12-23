@@ -1117,20 +1117,53 @@ const ROOM_NOTICE = ROOM_QUERY === 'paused' || ROOM_QUERY === 'lost' ? ROOM_QUER
  * `ride-room.browser.spec.ts` §"#4591" measures it, with sounds on too.
  */
 const DRAFT_RIDE = ROOM_QUERY === 'draft';
+/**
+ * `ride.html?picker=chooser&room=panel` — #4602, the owner's ruling of
+ * 2026-12-20: the picker's room panel with a GROUP ride that drafts entered
+ * by its code, so the panel carries the rider's own *Draft strength* slider —
+ * the one place a phone rider sets it, since a phone's overlay draws none
+ * (§`DRAFT_RIDE`). The page stops there, as every `?picker=chooser` does, and
+ * the room is played on: when the spec presses *Ride in the room*, the
+ * scripted room welcomes the rider onto a new seat at the room's own 100 %,
+ * and every strength it is then told is published on the document
+ * (`data-oyl-room-strength-said`, in order, comma-separated; empty for none).
+ * `ride-room.browser.spec.ts` §"#4602" measures the slider and reads that.
+ */
+const PANEL_ROOM = AT_THE_PICKER && ROOM_QUERY === 'panel';
 const RACE_ROOM =
-  IN_A_RACE || ROOM_NOTICE !== undefined || DRAFT_RIDE ? new ScriptedRoom() : undefined;
+  IN_A_RACE || ROOM_NOTICE !== undefined || DRAFT_RIDE || PANEL_ROOM
+    ? new ScriptedRoom()
+    : undefined;
 const RACE_PORTS =
   RACE_ROOM === undefined
     ? {}
     : {
         room: roomPortOver(() => RACE_ROOM.link(), {}),
-        roomId: 'harness-race',
+        // #4602: the panel's room is entered on the panel, so the shell is handed none.
+        ...(PANEL_ROOM ? {} : { roomId: 'harness-race' }),
         // The owner's ruling of 2026-09-30: only its maker is offered *Start the race*.
         madeTheRoom: IN_A_RACE,
         riderMass: kilograms(72),
         rooms: {
           create: () => Promise.resolve({ kind: 'unreachable' as const }),
-          join: () => Promise.resolve({ kind: 'unreachable' as const }),
+          join: () =>
+            Promise.resolve(
+              PANEL_ROOM
+                ? {
+                    kind: 'joined' as const,
+                    room: {
+                      roomId: 'harness-panel',
+                      kind: 'group' as const,
+                      ridingPosition: 'hoods' as const,
+                      drafting: true,
+                      madeIt: false,
+                      profile: route(),
+                      // The scripted room's own `welcome.routeRef` (`net/testing.ts`).
+                      routeSha256: 'a'.repeat(64),
+                    },
+                  }
+                : { kind: 'unreachable' as const },
+            ),
           listPublic: () => Promise.resolve({ kind: 'unreachable' as const }),
           joinPublic: () => Promise.resolve({ kind: 'unreachable' as const }),
           start: () => Promise.resolve({ kind: 'started' as const }),
@@ -1927,6 +1960,35 @@ async function run(): Promise<void> {
     // #940: the chooser is what is measured, so the page stops here.
     if (PICKER === 'list') {
       restoreTheList();
+    }
+    if (PANEL_ROOM && RACE_ROOM !== undefined) {
+      // #4602: a group ride that drafts, joined by its code as a rider joins one.
+      const code = await until('the room code box', () =>
+        labelled<HTMLInputElement>('input', 'Room code'),
+      );
+      type(code, 'HARNESS');
+      (
+        await until('Join the room', () => labelled<HTMLButtonElement>('button', 'Join the room'))
+      ).click();
+      await until('the room panel’s draft strength slider', () =>
+        document.querySelector('.oyl-rooms__strength input[type="range"]'),
+      );
+      // The room, played on once the spec rides in it: a new seat at the
+      // room's own strength, and what the room is then told, published.
+      const room = RACE_ROOM;
+      const asked = setInterval(() => {
+        if (room.sockets.length === 0) return;
+        clearInterval(asked);
+        room.accept();
+        room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+        setInterval(() => {
+          const reported = room.socket.sent.some((message) => message.type === 'report');
+          if (!reported) return;
+          document.documentElement.dataset.oylRoomStrengthSaid = room.socket.sent
+            .flatMap((message) => (message.type === 'draft-strength' ? [message.percent] : []))
+            .join(',');
+        }, 50);
+      }, 50);
     }
     // The store's bound, for the spec, which does not import the client.
     document.documentElement.dataset.oylMaximumRouteName = String(MAXIMUM_ROUTE_NAME_LENGTH);

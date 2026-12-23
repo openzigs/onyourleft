@@ -2357,10 +2357,33 @@ function GameScreen({
    */
   const [entered, setEnteredState] = useState<EnteredRoom | undefined>(undefined);
   const enteredRef = useRef<EnteredRoom | undefined>(undefined);
-  const setEntered = useCallback((room: EnteredRoom | undefined) => {
-    enteredRef.current = room;
-    setEnteredState(room);
+  /**
+   * The rider's own draft strength for the room entered, in whole percent —
+   * #4602, the owner's ruling of 2026-12-20 (option (c)): set on the room
+   * panel before the ride, because a phone's ride draws no slider, and what a
+   * group ride started from the panel joins its room holding ({@link begin}).
+   * Full until the rider moves it, and full again in another room. A ref
+   * beside it for {@link begin}, which reads it at the press. ⚠️ It is the
+   * PANEL's figure and nothing else writes it: a move on the ride's HUD is
+   * not carried back, and it is stored nowhere (ADR 0038's 2026-12-20 entry:
+   * a rider's strength is not remembered between rides), so a ride from the
+   * panel starts at what the panel shows.
+   */
+  const [roomStrength, setRoomStrengthState] = useState(100);
+  const roomStrengthRef = useRef(100);
+  const setRoomStrength = useCallback((percent: number) => {
+    roomStrengthRef.current = percent;
+    setRoomStrengthState(percent);
   }, []);
+  const setEntered = useCallback(
+    (room: EnteredRoom | undefined) => {
+      // #4602: a strength is set for ONE room; another starts at full.
+      if (room?.roomId !== enteredRef.current?.roomId) setRoomStrength(100);
+      enteredRef.current = room;
+      setEnteredState(room);
+    },
+    [setRoomStrength],
+  );
   /**
    * A race this ride was in that the room said is over — #785: its result is
    * shown on the picker once the ride ends, and never before the room says so.
@@ -4718,6 +4741,14 @@ function GameScreen({
           // fetched and checked for it (`net/rooms-port.ts`), or it is left.
           routeSha256:
             entered !== undefined && entered.roomId === roomId ? entered.routeSha256 : undefined,
+          // #4602: the strength the room panel stood at for the room it
+          // entered. The session holds it from its first welcome and tells
+          // the room — in a group ride that drafts, where the panel offers
+          // it; anywhere else it keeps none (`net/room-session.ts`).
+          draftStrengthPercent:
+            entered !== undefined && entered.roomId === roomId
+              ? roomStrengthRef.current
+              : undefined,
           // #782's review (N5): the weight the rider DECLARED, or none. A
           // rider with none is not ticketed at a default (ADR 0028 D-1: the
           // room races the declared mass); the room refuses as
@@ -7683,6 +7714,8 @@ function GameScreen({
             position={position}
             entered={entered}
             onEnter={setEntered}
+            draftStrength={roomStrength}
+            onDraftStrength={setRoomStrength}
             onRide={(room) => {
               void start(
                 {

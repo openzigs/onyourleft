@@ -56,6 +56,7 @@ import { formatModerationItem, type RouteProfile } from '@onyourleft/domain';
 import { Button } from '../design/Button';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
+import { DRAFT_STRENGTH_STEP, DRAFT_STRENGTH_TEXT } from '../game/hud/DraftStrengthControl';
 import { LAP_RACE_MOST_LAPS } from '../game/lap-race/choice';
 import { routeFacts } from '../game/StageChooser';
 import type {
@@ -311,6 +312,15 @@ export interface RoomPanelProps {
   /** The room this device is in, if any. */
   readonly entered: EnteredRoom | undefined;
   readonly onEnter: (room: EnteredRoom | undefined) => void;
+  /**
+   * The rider's own draft strength for the room entered, in whole percent
+   * from 0 to 100 — #4602, the owner's ruling of 2026-12-20 (option (c)): set
+   * here before the ride, because a phone's ride draws no slider. Offered in a
+   * group ride that drafts, and what the ride then starts at.
+   */
+  readonly draftStrength: number;
+  /** The rider moved it, to a whole percent from 0 to 100. */
+  readonly onDraftStrength: (percent: number) => void;
   /** Start riding in the room this device is in. */
   readonly onRide: (room: EnteredRoom) => void;
 }
@@ -424,6 +434,38 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
         <p className="oyl-muted" data-oyl-room-route-facts="">
           {routeFacts(entered.profile, units)}
         </p>
+        {/* #4602, the owner's ruling of 2026-12-20: the rider's own draft
+            strength, set before the ride — the one place a phone rider has,
+            whose ride draws no slider (`theme.css` §"#4591: NOT DRAWN ON A
+            PHONE'S OVERLAY"). Where the sentence above says the strength is
+            each rider's: a group ride that drafts. The HUD slider's own
+            words (`DraftStrengthControl.tsx`), and a native range input as
+            it is, so the keys and a screen reader work it the same way. */}
+        {entered.kind === 'group' && entered.drafting ? (
+          <div className="oyl-rooms__strength">
+            <div className="oyl-volume-row">
+              <label htmlFor="oyl-room-own-strength">{DRAFT_STRENGTH_TEXT.label}</label>
+              <input
+                id="oyl-room-own-strength"
+                type="range"
+                min={0}
+                max={100}
+                step={DRAFT_STRENGTH_STEP}
+                value={props.draftStrength}
+                aria-valuetext={DRAFT_STRENGTH_TEXT.value(props.draftStrength)}
+                aria-describedby="oyl-room-own-strength-detail"
+                onChange={(event) => {
+                  props.onDraftStrength(Number(event.target.value));
+                }}
+              />
+              {/* The slider says its own value; this is the same figure in text. */}
+              <span aria-hidden="true">{DRAFT_STRENGTH_TEXT.value(props.draftStrength)}</span>
+            </div>
+            <p id="oyl-room-own-strength-detail" className="oyl-muted">
+              {DRAFT_STRENGTH_TEXT.describes}
+            </p>
+          </div>
+        ) : undefined}
         {entered.kind === 'race' ? (
           <p data-oyl-kept-visible="">{RACE_WEIGHT_DISCLOSURE}</p>
         ) : undefined}

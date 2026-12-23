@@ -12409,9 +12409,11 @@ html:has(.oyl-open-world__go) {
    room's row does not fit either: upright with sounds on, *Follow*, *Report*,
    the mute and the volume leave it 15 px. So on those two layouts the control
    is not displayed — out of the tab order and the accessibility tree too, so
-   no rider is offered a control another cannot see — and a rider on a phone
-   rides at the room's strength. Where a phone's slider goes is the owner's to
-   rule on; `ride-room.browser.spec.ts` §"#4591" holds both halves. */
+   no rider is offered a control another cannot see. The owner ruled on
+   2026-12-20 (#4602, option (c)) that it stays so: a rider on a phone sets
+   their strength on the room panel before the ride (`rooms/RoomPanel.tsx`)
+   and rides at that. `ride-room.browser.spec.ts` §"#4591" holds both halves
+   of this rule, and §"#4602" the panel's slider. */
 @media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
   (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
   .oyl-game--riding .oyl-hud__draft-strength {

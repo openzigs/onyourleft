@@ -26,10 +26,12 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, submitForm, typeInto, type Mounted } from '../testing/mount';
 import { roomPortOver, type RoomPort } from '../net/room-port';
+import type { EnteredRoom, RoomsPort } from '../net/rooms-port';
 import { flush, frameRider, ManualClock, ScriptedRoom, standingsRider } from '../net/testing';
 import { REJOIN_GIVE_UP_MS } from '../net/room-session';
+import { endRideAnswer } from './end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, SceneFrame } from './port';
 import { DRAFT_READING_STORAGE_KEY } from './draft-preference';
@@ -1078,5 +1080,226 @@ describe('a rider’s own draft strength on a group ride in a room — #4591', (
       mounted?.unmount();
       mounted = undefined;
     }
+  });
+});
+
+describe('a draft strength set on the room panel before the ride — #4602, the owner’s ruling of 2026-12-20', () => {
+  /** The room panel's own slider, on the picker. */
+  const panelSlider = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
+  /** The HUD's, on the ride. */
+  const hudSlider = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-hud__draft-strength input[type="range"]');
+  const button = (name: string): HTMLButtonElement | undefined =>
+    queryAll<HTMLButtonElement>(document.body, 'button').find(
+      (each) => (each.textContent ?? '').trim() === name,
+    );
+
+  async function move(input: HTMLInputElement | null, value: string): Promise<void> {
+    if (input === null) throw new Error('no draft strength slider');
+    await act(async () => {
+      Reflect.set(HTMLInputElement.prototype, 'value', value, input);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+  }
+
+  async function press(name: string): Promise<void> {
+    const found = button(name);
+    if (found === undefined) throw new Error(`no “${name}” button`);
+    await act(async () => {
+      found.click();
+      await Promise.resolve();
+    });
+    await settle();
+    await flush();
+  }
+
+  const said = (room: ScriptedRoom): number[] =>
+    room.socket.sent.flatMap((message) =>
+      message.type === 'draft-strength' ? [message.percent] : [],
+    );
+
+  /** A room a join by its code enters: the scripted room's own route digest. */
+  function enteredRoom(roomId: string, kind: 'group' | 'race'): EnteredRoom {
+    return {
+      roomId,
+      kind,
+      ridingPosition: 'hoods',
+      drafting: true,
+      madeIt: false,
+      profile: levelRoute().profile,
+      routeSha256: 'a'.repeat(64),
+      ...(kind === 'race' ? { draftStrengthPercent: 50 } : {}),
+    };
+  }
+
+  /** The picker, with a rooms port whose join by code `code` enters `rooms[code]`. */
+  async function picker(
+    room: ScriptedRoom,
+    rooms: Readonly<Record<string, EnteredRoom>>,
+    told: number[] = [],
+  ): Promise<void> {
+    const port: RoomsPort = {
+      create: () => Promise.resolve({ kind: 'unreachable' }),
+      join: (code) => {
+        const entered = rooms[code];
+        return Promise.resolve(
+          entered === undefined
+            ? { kind: 'refused', reason: 'no-such-room' }
+            : { kind: 'joined', room: entered },
+        );
+      },
+      listPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-public-rooms' }),
+      joinPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
+      start: () => Promise.resolve({ kind: 'started' }),
+      results: () => Promise.resolve({ kind: 'unreachable' }),
+      blockRider: () => Promise.resolve({ kind: 'unreachable' }),
+      noticePage: () => undefined,
+    };
+    mounted = await mount(
+      <GameView
+        port={pedallingPort(levelRoute())}
+        trainer={{
+          readTrainer: () => NO_GAME_TRAINER,
+          askForControlOnRide: () => Promise.resolve(),
+          workoutRescue: () => undefined,
+          recordingMayStop: () => false,
+          gameRideEnded: () => undefined,
+          recordingPaused: () => false,
+          recordingPausedByRider: () => false,
+          rideMovingSeconds: () => undefined,
+          watchRide: () => () => undefined,
+          roomDraftStepped: (percent) => {
+            told.push(percent);
+          },
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+        riderMass={kilograms(DECLARED_MASS)}
+        room={portFor(room)}
+        rooms={port}
+      />,
+    );
+    await settle();
+  }
+
+  async function joinByCode(code: string): Promise<void> {
+    const input = queryAll<HTMLInputElement>(document.body, 'input').find(
+      (each) => each.closest('label')?.textContent?.startsWith('Room code') === true,
+    );
+    const form = input?.closest('form');
+    if (input === undefined || form === null || form === undefined) {
+      throw new Error('no room code form');
+    }
+    await typeInto(input, code);
+    await submitForm(form);
+    await settle();
+    if (button('Ride in the room') === undefined) throw new Error('the room was never entered');
+  }
+
+  it('rides at the strength set on the panel: the room is told it, the recording too, and the HUD’s slider stands at it', async () => {
+    const room = new ScriptedRoom();
+    const told: number[] = [];
+    await picker(room, { GROUP: enteredRoom('room-1', 'group') }, told);
+    await joinByCode('GROUP');
+    // Full until the rider moves it.
+    expect(panelSlider()?.value).toBe('100');
+    await move(panelSlider(), '35');
+    expect(panelSlider()?.value).toBe('35');
+    expect(panelSlider()?.getAttribute('aria-valuetext')).toBe('35 %');
+    // Nothing is joined, and nothing said, before the ride.
+    expect(room.sockets).toEqual([]);
+
+    await press('Ride in the room');
+    room.accept();
+    // A new seat, at the room's own strength.
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    // Read back off the wire the room decodes: this rider's strength, once.
+    expect(said(room)).toEqual([35]);
+    // And off the ride: the recording is told what is ridden, never the room's 100 %.
+    expect(new Set(told)).toEqual(new Set([35]));
+    // Where the HUD draws its slider (not a phone's overlay), it starts there too.
+    expect(hudSlider()?.value).toBe('35');
+  });
+
+  it('says nothing to the room when the panel’s slider was left at the strength the seat is welcomed at', async () => {
+    const room = new ScriptedRoom();
+    await picker(room, { GROUP: enteredRoom('room-1', 'group') });
+    await joinByCode('GROUP');
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    expect(room.socket.sent.some((message) => message.type === 'report')).toBe(true);
+    expect(said(room)).toEqual([]);
+  });
+
+  it('starts a second ride from the panel at what the panel shows, never at what the HUD was moved to', async () => {
+    const room = new ScriptedRoom();
+    await picker(room, { GROUP: enteredRoom('room-1', 'group') });
+    await joinByCode('GROUP');
+    await move(panelSlider(), '35');
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    // Moved on the ride, where a tablet or a laptop draws the slider.
+    await move(hudSlider(), '60');
+    await pump(8);
+    expect(said(room)).toEqual([35, 60]);
+
+    await press('End ride');
+    await act(async () => {
+      endRideAnswer(document, 'End ride').click();
+      await Promise.resolve();
+    });
+    await settle();
+    // The panel's figure is the panel's: where the rider left it.
+    expect(panelSlider()?.value).toBe('35');
+    expect(panelSlider()?.getAttribute('aria-valuetext')).toBe('35 %');
+
+    await press('Ride in the room');
+    room.accept();
+    // The seat kept what the first ride last said; the panel's figure is the newer setting.
+    room.welcome(0, 'ride', 'on', undefined, undefined, 60);
+    await pump(8);
+    expect(room.sockets).toHaveLength(2);
+    expect(said(room)).toEqual([35]);
+    expect(hudSlider()?.value).toBe('35');
+  });
+
+  it('starts at full again in another room: a strength is set for one room', async () => {
+    const room = new ScriptedRoom();
+    await picker(room, {
+      FIRST: enteredRoom('room-1', 'group'),
+      SECOND: enteredRoom('room-2', 'group'),
+    });
+    await joinByCode('FIRST');
+    await move(panelSlider(), '35');
+    await press('Leave the room');
+    await joinByCode('SECOND');
+    expect(panelSlider()?.value).toBe('100');
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+    await pump(8);
+    expect(said(room)).toEqual([]);
+  });
+
+  it('offers none for a race entered from the panel, and the ride holds none', async () => {
+    const room = new ScriptedRoom();
+    const told: number[] = [];
+    await picker(room, { RACE: enteredRoom('room-1', 'race') }, told);
+    await joinByCode('RACE');
+    expect(panelSlider()).toBeNull();
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'race', 'on', undefined, undefined, 50);
+    room.frame(1, [frameRider(0, 0)]);
+    await pump(8);
+    expect(said(room)).toEqual([]);
+    expect(new Set(told)).toEqual(new Set([50]));
   });
 });
