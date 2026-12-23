@@ -3056,6 +3056,72 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
   });
 });
 
+describe('the vegetation belt names every plant that casts shade — #4682', () => {
+  const cast = (belt: RealisticVegetationBelt, items: readonly ScatterItem[]): BlobCasters => {
+    const into = blobCasters(64);
+    belt.castShade(items, POSE, into);
+    return into;
+  };
+
+  it('names every tree and shrub in view, the ones drawn as impostors too, and no rock', () => {
+    const belt = aBelt();
+    // Eight trees: `aBelt` draws two as meshes and six as impostors, and blobs go under two.
+    const trees = [150, 120, 90, 60, 40, 30, 20, 10].map((z) => item('tree-broadleaf', z));
+    const items = [...trees, item('tree-conifer', 70, -9), item('shrub', 25, 6), item('rock', 15)];
+    belt.update(items, POSE);
+    expect(castersAt(belt.grounded)).toEqual([10, 15, 20, 25]);
+    const list = cast(belt, items);
+    expect(castersAt(list)).toEqual([10, 20, 25, 30, 40, 60, 70, 90, 120, 150]);
+    for (const caster of list.casters.slice(0, list.count)) {
+      expect(caster.round).toBe(true);
+      expect(caster.halfAcross).toBeGreaterThan(0);
+      expect(caster.height).toBeGreaterThan(0);
+      expect(caster.strength).toBe(1);
+    }
+  });
+
+  it('sizes a caster as the ground blob under the same plant is sized', () => {
+    const belt = aBelt();
+    const tree = { ...item('tree-broadleaf', 20), y: 3.25, scale: 1.3 };
+    belt.update([tree], POSE);
+    const blob = belt.grounded.casters[0];
+    const shade = cast(belt, [tree]).casters[0];
+    expect(shade?.y).toBe(3.25);
+    expect(shade?.halfAcross).toBeCloseTo(blob?.halfAcross ?? 0, 9);
+    expect(shade?.halfAcross).toBeGreaterThan(0);
+    // Its height from the height it is DRAWN at, which a plant's own build makes
+    // a little more or less than its girth's scale.
+    const drawn = cast(belt, [{ ...tree, scale: 2.6 }]).casters[0];
+    expect(drawn?.height).toBeGreaterThan(shade?.height ?? 0);
+    expect(drawn?.halfAcross).toBeGreaterThan(shade?.halfAcross ?? 0);
+  });
+
+  it('names only what the belt draws: in view, and inside the rung’s budget', () => {
+    const belt = aBelt();
+    const items = [10, 20, 30, 40].map((z) => item('tree-broadleaf', z));
+    // Behind the rider past the cull, and far out to the side: `update` draws neither.
+    const unseen = [item('tree-broadleaf', -400), item('tree-broadleaf', 30, 5000)];
+    expect(castersAt(cast(belt, [...unseen, ...items]))).toEqual([10, 20, 30, 40]);
+    // The first two in the frame's order, as `update` admits them.
+    belt.setBudget(2);
+    expect(castersAt(cast(belt, [...unseen, ...items]))).toEqual([10, 20]);
+    belt.setBudget(Number.POSITIVE_INFINITY);
+    // And stops at the list's room.
+    const small = blobCasters(3);
+    belt.castShade(items, POSE, small);
+    expect(small.count).toBe(3);
+    // The count is written again each time, not added to.
+    belt.castShade(items.slice(0, 1), POSE, small);
+    expect(small.count).toBe(1);
+  });
+
+  it('names nothing while the stylised world is drawn', () => {
+    const belt = aBelt();
+    belt.setShown(false);
+    expect(cast(belt, [item('tree-broadleaf', 20)]).count).toBe(0);
+  });
+});
+
 describe('the structures the ground blobs go under — #620', () => {
   it('takes the structures the structure belts admit, with their footprints and heights', () => {
     const into = blobCasters(4);
@@ -3468,15 +3534,35 @@ describe('the realistic world breathes one air, and the stylised world none of i
     // target for an edge smoothing, then the canvas again. That target is
     // marked so that three converts `fogColor` to the output space for it, as
     // for the canvas (`edge-smoothing.test.ts` holds the mark), so the table
-    // is still right. Exactly those three, in the order written: any other
-    // target, or a bind anywhere else, is still a red build here.
+    // is still right.
+    //
+    // ⚠️ Since #4682 it builds a SECOND kind and binds it in one more place:
+    // §`ShadeWindow`'s targets for the shade worked out on the device (ADR
+    // 0117 D-5), bound for one pass and then whatever was bound before. The
+    // reason it is on this list: nothing FOGGED is ever drawn into them. Their
+    // three programs are §`ShadeWindow`'s own (a wipe, the flat stand-ins and
+    // a softening), which read no fog, no light and no tone mapping, and the
+    // world's scene is never drawn into them, so the table is converted for
+    // no pass it is read in. `shade-drawing.test.ts` holds what those passes
+    // draw and that the bound target is put back.
+    //
+    // Exactly those six, in the order written (the shade's `shadeTarget` and
+    // its one `#draw`, then the smoothing's): any other target, or a bind
+    // anywhere else, is still a red build here.
     const renderer = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
     expect(
       renderTargetsIn(renderer),
-      'a render target in three-renderer.ts beyond §EdgeSmoother’s: convert #622’s fog table ' +
-        'with the space three converts fogColor with (getUnlitUniformColorSpace), per pass — ' +
-        'see §ATMOSPHERE',
-    ).toEqual(['new WebGLRenderTarget', '.setRenderTarget', '.setRenderTarget']);
+      'a render target in three-renderer.ts beyond §ShadeWindow’s and §EdgeSmoother’s: convert ' +
+        '#622’s fog table with the space three converts fogColor with ' +
+        '(getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
+    ).toEqual([
+      'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
+      'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
+    ]);
   });
 
   it('reads the tripwire above off the parsed code: a comment is not a target, and transmission is — #708', () => {

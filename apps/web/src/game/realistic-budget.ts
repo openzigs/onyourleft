@@ -695,6 +695,13 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
  * **35** calls, AT this ceiling (34 with `levers=-dressing`, measured
  * 2026-12-17 in the pinned Chromium). This ceiling was not raised.
  *
+ * ⚠️ **#4682: a frame that draws a piece of the shade's bake submits up to
+ * three calls more than its world's**, on six frames in each 24 m ridden
+ * (`three-renderer.ts` §`ShadeWindow`). They are drawn into the shade's own
+ * small targets before the world, not in it. This ceiling is the world's
+ * frame, held on a view that is not moving, which bakes nothing; it was not
+ * raised. `game.browser.spec.ts` §"#4682" counts a bake's frames.
+ *
  * ⚠️ **A browser-gate figure, not a device measurement.** The call count does
  * not depend on the GPU, so SwiftShader counts what the tablet would; what the
  * calls COST there is validation 0002 Part AH's row, which is the owner's.
@@ -2328,6 +2335,25 @@ export const MAPPED_KIT_TRIANGLES = MAPPED_KIT_NEAR_MAX * REALISTIC_KIT_WRAP_TRI
  * `realistic-budget.test.ts`; the renderer spends it only on the realistic path
  */
 export const REALISTIC_RIDER_SILHOUETTE_BYTES = 128 * 1024;
+
+/**
+ * What the window of shade worked out on the device may hold on the GPU —
+ * #4682's own ceiling, inside {@link REALISTIC_TEXTURE_MEMORY_BYTES} (ADR 0117
+ * D-5.5): **4 MiB**. The window spends 3.75 MiB — three targets of 512² and
+ * three of 256², four bytes a texel, no mipmaps and no depth buffer
+ * (`shade-window.ts` §`shadeWindowBytes`) — and adds no build byte: it is
+ * drawn while the ride runs, never committed.
+ *
+ * ⚠️ **No triangles in the frame and no draw call in the world's**: the
+ * ground, the road and the paths read it in the programs they already run. A
+ * bake's own passes are three calls at most, on eight frames in every 24 m
+ * (`three-renderer.ts` §`ShadeWindow`).
+ *
+ * @test-facing held by `shade-window.test.ts` and `realistic-budget.test.ts`;
+ * the renderer spends it only on the realistic path, on a rung that draws the
+ * shade
+ */
+export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
 
 /**
  * The most bytes the realistic set may add to the build — and so to the APK,

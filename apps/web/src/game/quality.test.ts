@@ -170,6 +170,73 @@ describe('the policy does not react to noise', () => {
   });
 });
 
+describe('a ride at 25 frames a second — #4709', () => {
+  /** A 60 Hz display's frames: shown after one, two or three refreshes. */
+  const REFRESH_MS = 1000 / 60;
+  const ON_TIME: QualitySample = { frameMs: REFRESH_MS };
+  const AT_THIRTY: QualitySample = { frameMs: 2 * REFRESH_MS };
+  const AT_TWENTY: QualitySample = { frameMs: 3 * REFRESH_MS };
+
+  /**
+   * A minute of frames on the realistic ladder, after its settling window:
+   * `late` of every `of` shown after three refreshes, and the rest `between`.
+   */
+  function minuteOf(late: number, of: number, between = AT_THIRTY): WorldQualityState {
+    let state = realisticWorldArrived(INITIAL_REALISTIC_QUALITY);
+    for (let frame = 0; frame < REALISTIC_SETTLING_SAMPLES; frame += 1) {
+      state = nextWorldQuality(state, AT_THIRTY);
+    }
+    for (let frame = 0; frame < 25 * 60; frame += 1) {
+      state = nextWorldQuality(state, frame % of < late ? AT_TWENTY : between);
+    }
+    return state;
+  }
+
+  it('stays on the top rung at 25 a second, half its frames late, as the tablet did', () => {
+    // 33.3 ms and 50 ms frames in turn: 41.7 ms a frame, 24 a second.
+    const state = minuteOf(1, 2);
+
+    expect(state.realistic).toBe(true);
+    expect(state.quality.level).toBe(0);
+    // Never more than one hot frame's pressure: each frame at 30 takes it off again.
+    expect(state.quality.pressure).toBeLessThanOrEqual(1);
+  });
+
+  it('stays there with two frames in five late, the most the tablet read', () => {
+    // 43 % of the frames over 33.4 ms in the slow minute: fewer hot than not.
+    const state = minuteOf(2, 5);
+
+    expect(state.quality.level).toBe(0);
+    expect(state.quality.pressure).toBeLessThanOrEqual(2);
+  });
+
+  it('steps down once more of its frames are late than not, and at a steady 20 a second', () => {
+    // Two late in three: one more of pressure every three frames.
+    expect(minuteOf(2, 3).quality.level).toBeGreaterThan(0);
+    expect(minuteOf(1, 1).quality.level).toBeGreaterThan(0);
+  });
+
+  it('stays there however many are late, where one frame in thirty is shown on time', () => {
+    const state = minuteOf(SUSTAINED_SAMPLES - 1, SUSTAINED_SAMPLES, ON_TIME);
+
+    expect(state.quality.level).toBe(0);
+  });
+
+  it('starts its count again at one frame shown on time', () => {
+    let state: QualityState = sustain(INITIAL_QUALITY, AT_TWENTY, SUSTAINED_SAMPLES - 1);
+    expect(state.pressure).toBe(SUSTAINED_SAMPLES - 1);
+    state = nextQuality(state, ON_TIME);
+    expect(state.pressure).toBe(-1);
+    expect(state.level).toBe(0);
+  });
+
+  it('does not read a rung capped at 30 as hot', () => {
+    // Why the threshold cannot simply come down to the floor's 33.4 ms.
+    expect(frameTimeHot(AT_THIRTY)).toBe(false);
+    expect(frameTimeHot(AT_TWENTY)).toBe(true);
+  });
+});
+
 describe('recovery, and the hysteresis that stops it oscillating', () => {
   it('restores a level once the phone is properly cool again', () => {
     const reduced = sustain(INITIAL_QUALITY, HOT, SUSTAINED_SAMPLES);
@@ -609,9 +676,17 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
 
   it('is the stylised target with the world swapped, so its cost is the world alone', () => {
     const [top] = REALISTIC_LADDER;
-    // …but the structures, #506 (@see REALISTIC_STRUCTURE_ITEMS), and the
-    // people, #1541, which only the realistic world draws (`people.test.ts`).
-    expect({ ...top, world: 'stylised', label: '', structureItems: 0, people: 0 }).toEqual({
+    // …but the structures, #506 (@see REALISTIC_STRUCTURE_ITEMS), the
+    // people, #1541, which only the realistic world draws (`people.test.ts`),
+    // and since #4682 the shade worked out on the device, which only it reads.
+    expect({
+      ...top,
+      world: 'stylised',
+      label: '',
+      structureItems: 0,
+      people: 0,
+      deviceShade: false,
+    }).toEqual({
       ...QUALITY_LADDER[0],
       label: '',
       structureItems: 0,
@@ -880,11 +955,27 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     }
   });
 
+  it('works the shade out on the device on the realistic top rung alone — #4682', () => {
+    // The first thing the ladder gives up: no rung below the top bakes it, on
+    // either ladder, so a stylised ride never does (ADR 0117 D-5.5).
+    expect(REALISTIC_LADDER.map((rung) => rung.deviceShade)).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    for (const rung of [...QUALITY_LADDER, RIDER_SHADOW_MAP_RUNG]) {
+      expect(rung.deviceShade, rung.label).toBe(false);
+    }
+  });
+
   it('keeps D-3: the realistic ladder runs from stylised 0 to stylised 1 with the world swapped, and realism goes two steps before any frame rate', () => {
     // #3282: the top and the floor are the stylised rungs 0 and 1 with the
     // world swapped. The structures apart — #506 — the texture bias — #619 —
-    // the people — #1541 — and what rungs 1 to 3 shed — #3282 — each asserted
-    // on its own (`quality-rungs.test.ts`).
+    // the people — #1541 — the shade worked out on the device — #4682 — and
+    // what rungs 1 to 3 shed — #3282 — each asserted on its own
+    // (`quality-rungs.test.ts`).
     const asStylised = (rung: QualitySettings): QualitySettings => ({
       ...rung,
       world: 'stylised',
@@ -892,6 +983,7 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
       structureItems: 0,
       textureLodBias: 0,
       people: 0,
+      deviceShade: false,
       scenery: ALL_SCENERY,
       nearestTrees: 'full',
       mappedBuildingReach: 0,

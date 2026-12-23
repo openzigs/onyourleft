@@ -98,6 +98,7 @@ import {
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TEXTURE_CEILING_PIXELS,
   REALISTIC_RIDER_SILHOUETTE_BYTES,
+  REALISTIC_SHADE_WINDOW_BYTES,
   REALISTIC_TEXTURE_MEMORY_BYTES,
   REALISTIC_GROWN_MAPS,
   REALISTIC_TEXTURE_PIXELS,
@@ -124,6 +125,7 @@ import {
   type RoadsideFacts,
 } from './realistic-bytes-testing';
 import { STRUCTURE_KINDS } from './scatter';
+import { shadeWindowBytes } from './shade-window';
 import { BOUNDARY_PIECE_METRES, STRUCTURE_MAX_ITEMS } from './settlements';
 import { SCENERY_MODELS } from './scenery-models';
 import { BUILT_KINDS } from './buildings';
@@ -1684,11 +1686,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(banners).toBeLessThanOrEqual(2 ** 20);
     // #626: and the riders' silhouette, made at runtime at its own ceiling.
     // #1541: and the people's animation texture, made at load at its own ceiling.
+    // #4682: and the window of shade, drawn while the ride runs, at its own
+    // ceiling (ADR 0117 D-5.5: counted against this budget).
+    expect(shadeWindowBytes()).toBeLessThanOrEqual(REALISTIC_SHADE_WINDOW_BYTES);
+    expect(REALISTIC_SHADE_WINDOW_BYTES).toBe(4 * 2 ** 20);
     const total =
       compressed +
       skyBytes() +
       REALISTIC_RIDER_SILHOUETTE_BYTES +
       PERSON_ANIMATION_MAX_BYTES +
+      REALISTIC_SHADE_WINDOW_BYTES +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);

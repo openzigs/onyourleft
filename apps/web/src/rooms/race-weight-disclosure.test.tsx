@@ -54,6 +54,8 @@ function panel(overrides: Partial<RoomPanelProps>): RoomPanelProps {
     entered: undefined,
     onEnter: () => undefined,
     onRide: () => undefined,
+    draftStrength: 100,
+    onDraftStrength: () => undefined,
     ...overrides,
   };
 }

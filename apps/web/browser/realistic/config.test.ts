@@ -778,6 +778,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
       bounded: true,
       tarmacHue: true,
       variation: true,
+      shade: true,
     };
     // No lever is the product, and no OTHER lever touches either surface.
     expect(surfacesWithLevers([])).toEqual(drawn);
@@ -810,6 +811,12 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(surfacesWithLevers(parseConfig('?levers=-surface-variation').leversOff)).toEqual({
       ...drawn,
       variation: false,
+    });
+    // #4682: and the shade worked out on the device, its own lever.
+    expect(LEVERS).toContain('shade');
+    expect(surfacesWithLevers(parseConfig('?levers=-shade').leversOff)).toEqual({
+      ...drawn,
+      shade: false,
     });
     // And the look is neither surface's: its lever leaves both as the product builds them.
     expect(surfacesWithLevers(parseConfig('?levers=-clear-light').leversOff)).toEqual(drawn);

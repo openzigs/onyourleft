@@ -132,6 +132,8 @@ import {
   realisticSurfaceKeysOf,
   realisticSurfacesOf,
   realisticTextureReport,
+  shadeBakedWhole,
+  shadeWindowOf,
   setRealisticRoadside,
   setRealisticLitter,
   setRealisticChainLink,
@@ -246,6 +248,11 @@ export interface RungCost {
    * meshes hold them at this rung. @see realisticSurfaceKeysOf
    */
   readonly surfaces: readonly string[];
+  /**
+   * #4682: whether the view shows a window of shade baked on the device at
+   * this rung, after the rung's frames. @see QualitySettings.deviceShade
+   */
+  readonly shadeShown: boolean;
   /** The rung's last frame as a PNG data URL, when asked for. */
   readonly photo?: string;
 }
@@ -299,6 +306,18 @@ export interface RealisticSample {
   readonly layersOff: readonly Layer[];
   /** #619's levers switched off for this run. Empty for an ordinary ride. */
   readonly leversOff: readonly Lever[];
+  /**
+   * #4682: how many whole windows of shade the device has baked since the
+   * page loaded. `0` with the `-shade` lever, on the last rung and in the
+   * stylised world. A ride's cost of it is this run against one with the lever.
+   */
+  readonly shadeBakes: number;
+  /**
+   * #4682: what the last of those bakes cast, as stand-ins: a crown for each
+   * plant (80 triangles) and a box for each building (12), drawn once from the
+   * sun and once from above. Both 0 where nothing was baked.
+   */
+  readonly shadeCast: { readonly crowns: number; readonly boxes: number };
   readonly drawingBuffer: readonly [number, number];
   readonly devicePixelRatio: number;
   readonly stalls: number;
@@ -878,6 +897,8 @@ async function run(): Promise<void> {
   let lastFrameTriangles = 0;
   let lastFrameCalls = 0;
   let lastFrameRendererTriangles: number | undefined;
+  /** #4682: whether the page has yet to draw a frame. */
+  let firstFrame = true;
   let shownAt = 0;
   /** The frame handed to `view.render` last — #1559's census reads it. */
   let drawn: SceneFrame | undefined;
@@ -897,6 +918,11 @@ async function run(): Promise<void> {
     },
     layersOff: config.layersOff,
     leversOff: config.leversOff,
+    shadeBakes: shadeWindowOf(view)?.schedule.bakes ?? 0,
+    shadeCast: {
+      crowns: shadeWindowOf(view)?.crowns.count ?? 0,
+      boxes: shadeWindowOf(view)?.boxes ?? 0,
+    },
     drawingBuffer: [gl?.drawingBufferWidth ?? 0, gl?.drawingBufferHeight ?? 0],
     devicePixelRatio,
     stalls,
@@ -1009,7 +1035,17 @@ async function run(): Promise<void> {
     }
     // #1972: a lap race's pieces on the road ahead, or no race at all.
     if (config.race !== undefined) drawn = lapRaceAhead(drawn, distance);
+    // #4682: a ride's first window of shade is baked whole while the ride
+    // loads (`three-renderer.ts` §`ThreeGameView.prepare`). This page draws
+    // with no such step, so its first frame bakes it whole instead, and every
+    // bake after that is the product's: a piece a frame. ⚠️ Without this the
+    // first bake's passes fall in the window a held frame is measured over,
+    // whose first frame alone outlasts the warm-up in the pinned Chromium:
+    // measured, the village hold's mean read 46 calls against its frame's 45.
+    shadeBakedWhole(firstFrame);
     view.render(drawn);
+    shadeBakedWhole(false);
+    firstFrame = false;
     lastFrameCalls = counter.takeCalls();
     callsInWindow += lastFrameCalls;
     lastFrameTriangles = counter.takeTriangles();
@@ -1195,6 +1231,7 @@ async function run(): Promise<void> {
         calls,
         triangles,
         surfaces: realisticSurfaceKeysOf(view),
+        shadeShown: shadeWindowOf(view)?.schedule.shown !== undefined,
       };
       // Before the next rung draws over it.
       return photograph ? { ...cost, photo: canvas.toDataURL('image/png') } : cost;
@@ -1246,7 +1283,13 @@ async function run(): Promise<void> {
     for (let settle = 0; settle < LOOKS_SETTLE_FRAMES; settle += 1) view.render(bare);
     const read = (look: RideLook) => {
       const frame: SceneFrame = { ...bare, weather: rideWeatherOf(look) };
+      // #4682: a look that moves the sun is a window of shade to bake again
+      // (`shade-window.ts` §`shadeBakeDue`), a piece a frame in a ride. Baked
+      // whole on this uncounted frame, so the counted one is the look's own:
+      // without it an overcast's counted frame held the cast's three calls.
+      shadeBakedWhole(true);
       view.render(frame);
+      shadeBakedWhole(false);
       counter.takeCalls();
       counter.takeTriangles();
       view.render(frame);

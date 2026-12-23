@@ -138,6 +138,8 @@ describe('a room’s references (#913)', () => {
         entered={ENTERED}
         onEnter={() => undefined}
         onRide={() => undefined}
+        draftStrength={100}
+        onDraftStrength={() => undefined}
       />,
     );
     await settle();
@@ -162,6 +164,8 @@ describe('a room’s references (#913)', () => {
         entered={ENTERED}
         onEnter={() => undefined}
         onRide={() => undefined}
+        draftStrength={100}
+        onDraftStrength={() => undefined}
       />,
     );
     await settle();
