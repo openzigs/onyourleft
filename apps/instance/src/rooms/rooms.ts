@@ -76,11 +76,9 @@
  * ⚠️ **The course is the creator's app's arithmetic.** The room re-simulates
  * every rider on the length and grade steps the creator's app derived from the
  * route (ADR 0028 D-2); this instance does not parse the route to check them.
- * It reads two things from the route, when the room is made: how long its line
- * is, and whether it reads as a route ({@link roomRouteCheck}). The line a member's app would build a profile
- * from is held to the same {@link MAXIMUM_COURSE_METRES} as `lengthMetres`,
- * a route that cannot be read is refused, and nothing the instance read is
- * kept or answered.
+ * It reads the route for one thing, when the room is made: whether it is a
+ * route a member's app can ride. {@link roomRouteCheck} says what is refused,
+ * and nothing the instance read is kept or answered.
  * A creator whose app sent other grades than its route has only made their own
  * room ride differently from its road — every rider's trainer is still driven
  * by the rider's OWN reading of the route (`apps/web` §`game/gradient.ts`).
@@ -205,8 +203,10 @@ export const MAXIMUM_GRADE_PERCENT = 40;
  * What reading a room's route found: its line is within
  * {@link MAXIMUM_COURSE_METRES} (`ok`), is longer (`too-long`), or the text is
  * not a GPX route a member's app can ride (`unreadable`): not a document it
- * reads, or one with no line or no height in it, which it cannot build a road
- * from.
+ * reads, or one whose line or heights `routeProfile` would refuse, so that it
+ * cannot build a road from it. How short is too short is said once, at
+ * `MINIMUM_ROUTE_METRES` in `packages/domain`, and asked of
+ * {@link gpxRouteOutline} here.
  *
  * `lengthMetres` is what the creator's app said; this is the route itself,
  * read with the reader every member's app reads it with, so the road a member

@@ -16,8 +16,10 @@ import {
   degreesLongitude,
   distanceBetween,
   geographicPosition,
+  gradePercent,
   LOOP_CLOSURE_METRES,
   metres,
+  PROFILE_RESOLUTION_METRES,
   routeProfile,
   RouteError,
   RoutingError,
@@ -250,6 +252,119 @@ describe('redrawing a stretch', () => {
     expect(() =>
       replaceStretch(line, 0, lastSample(line) + 1, straightStretch(place, place, {})),
     ).toThrow(RouteError);
+  });
+});
+
+describe('a route spaced under a metre, saved before a line that short was refused', () => {
+  /** `count` samples due north, `spacing` metres apart, climbing 1 in 10. */
+  function finelySpaced(count: number, spacing: number): EditedLine {
+    const total = (count - 1) * spacing;
+    const each = <T>(of: (index: number) => T): T[] =>
+      Array.from({ length: count }, (_, index) => of(index));
+    return lineOf(
+      savedRoute({
+        profile: {
+          loop: false,
+          resolution: metres(spacing),
+          totalDistance: metres(total),
+          totalAscent: metres(0),
+          totalDescent: metres(0),
+          elevations: each((index) => altitudeMetres(100 + index * spacing * 0.1)),
+          grades: each((index) => gradePercent(10 + index / count)),
+          positions: each((index) => at(index * spacing, 0)),
+        },
+      }),
+    );
+  }
+
+  it.each([0.5, 0.01, 1e-9, 0])(
+    'is given a new end 500 m on, spaced as any route is: its own spacing %s m',
+    (spacing) => {
+      const line = finelySpaced(2, spacing);
+      for (const join of [0, 1]) {
+        const from = line.profile.positions[join]!;
+        const edited = replaceStretch(
+          line,
+          join,
+          'new-end',
+          straightStretch(from, at(500, 0), { from: heightAt(line, join) }),
+        );
+        expect(edited.profile.positions).toHaveLength(51 + join);
+        expectSameSamples(line.profile, 0, edited.profile, 0, join + 1);
+        expect(edited.profile.totalDistance).toBeCloseTo(500, 0);
+      }
+    },
+  );
+
+  it('is given a new start', () => {
+    const line = finelySpaced(2, 0.01);
+    const edited = replaceStretch(
+      line,
+      'new-start',
+      0,
+      straightStretch(at(-500, 0), line.profile.positions[0]!, { to: heightAt(line, 0) }),
+    );
+    expect(edited.profile.positions).toHaveLength(52);
+    expectSameSamples(line.profile, 0, edited.profile, 50, 2);
+  });
+
+  it('keeps its samples at the new spacing, so a distance along it is still where it says', () => {
+    // 400 m at 1 cm: one of those lines, lengthened when its spacing was kept.
+    const line = finelySpaced(40_001, 0.01);
+    const from = 10_000;
+    const to = 30_000;
+    const edited = replaceStretch(
+      line,
+      from,
+      to,
+      straightStretch(line.profile.positions[from]!, line.profile.positions[to]!, {
+        from: heightAt(line, from),
+        to: heightAt(line, to),
+      }),
+    );
+    expect(edited.profile.positions).toHaveLength(41);
+    expect(edited.ramped).toHaveLength(41);
+    expect(edited.ramped.filter(Boolean)).toHaveLength(19);
+    expect(edited.profile.resolution).toBeCloseTo(PROFILE_RESOLUTION_METRES, 2);
+    for (let index = 0; index <= 40; index += 1) {
+      const along = distanceBetween(line.profile.positions[0]!, edited.profile.positions[index]!);
+      expect(Math.abs(along - index * edited.profile.resolution)).toBeLessThan(0.1);
+      // A kept sample is the line's own, height and gradient with it.
+      if (index <= 10 || index >= 30) {
+        expectSameSamples(line.profile, index * 1_000, edited.profile, index, 1);
+      }
+    }
+  });
+
+  it('keeps the two ends of what is kept where the spacing does not land on them', () => {
+    const line = finelySpaced(2_501, 0.01);
+    const edited = replaceStretch(line, 1_205, 1_210, {
+      points: [
+        { position: line.profile.positions[1_205]!, elevation: altitudeMetres(100) },
+        { position: at(12, 30), elevation: undefined },
+        { position: line.profile.positions[1_210]!, elevation: altitudeMetres(100) },
+      ],
+      measured: false,
+    });
+    const kept = (index: number, sampleOfLine: number): void => {
+      expectSameSamples(line.profile, sampleOfLine, edited.profile, index, 1);
+    };
+    kept(0, 0);
+    kept(1, 205);
+    kept(2, 1_205);
+    // 60 m of detour is five samples between its ends.
+    kept(8, 1_210);
+    kept(9, 2_210);
+    kept(10, 2_500);
+    expect(edited.profile.positions).toHaveLength(11);
+  });
+
+  it('leaves the spacing of a route of a metre or more alone, and every sample of it', () => {
+    const line = finelySpaced(101, 1);
+    const edited = detour(line, 20, 40);
+    expectSameSamples(line.profile, 0, edited.profile, 0, 21);
+    expectSameSamples(line.profile, 40, edited.profile, edited.profile.positions.length - 61, 61);
+    expect(edited.profile.resolution).toBeCloseTo(1, 1);
   });
 });
 
