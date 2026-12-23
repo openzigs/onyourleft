@@ -679,6 +679,54 @@ describe('people kept off the drawn side roads — #1619', () => {
     expect(road(-4.5, 0, 5)).toBe(4.5);
   });
 
+  it('files the same side roads once, in whatever list a frame hands them, and other roads anew — #4709', () => {
+    // Two side roads square across a line at `x = 6`, at `z = 50` and `z = 80`,
+    // each counting how often its segments are read: once a filing.
+    let filings = 0;
+    const counted = (
+      z: number,
+    ): { readonly segments: Float32Array; readonly halfWidths: Float32Array } => {
+      const segments = Float32Array.from([4, z, 40, z]);
+      return {
+        get segments() {
+          filings += 1;
+          return segments;
+        },
+        halfWidths: Float32Array.from([1.75]),
+      };
+    };
+    const at50 = counted(50);
+    const at80 = counted(80);
+    const first = besideSideRoads(ALONG_Z, [at50, at80]);
+    expect(filings).toBe(2);
+    expect(first(6, 50, 5)).toBeLessThan(PERSON_CLEARANCE_METRES);
+    expect(first(6, 80, 5)).toBeLessThan(PERSON_CLEARANCE_METRES);
+    // The next frame: the same two roads in a new list, and another road's distance.
+    const next = besideSideRoads((x) => Math.abs(x) + 100, [at50, at80]);
+    expect(filings).toBe(2);
+    expect(next(6, 50, 5)).toBe(first(6, 50, 5));
+    expect(next(6, 10, 5)).toBe(106);
+    // A list as long, of which one is another road: filed anew, and read as itself.
+    const at20 = counted(20);
+    const changed = besideSideRoads(ALONG_Z, [at50, at20]);
+    expect(filings).toBe(4);
+    expect(changed(6, 20, 5)).toBeLessThan(PERSON_CLEARANCE_METRES);
+    expect(changed(6, 80, 5)).toBe(6);
+    // The first two again, the other way round: not the list filed last.
+    const turned = besideSideRoads(ALONG_Z, [at80, at50]);
+    expect(filings).toBe(6);
+    expect(turned(6, 80, 5)).toBe(first(6, 80, 5));
+    expect(turned(6, 20, 5)).toBe(6);
+    // A caller that writes to its list afterwards changes nothing filed.
+    const list = [at50];
+    const one = besideSideRoads(ALONG_Z, list);
+    list[0] = at80;
+    const other = besideSideRoads(ALONG_Z, list);
+    expect(one(6, 50, 5)).toBeLessThan(PERSON_CLEARANCE_METRES);
+    expect(other(6, 50, 5)).toBe(6);
+    expect(other(6, 80, 5)).toBeLessThan(PERSON_CLEARANCE_METRES);
+  });
+
   it('drops a person between two kept points who stands on a side road, and reads its own width', () => {
     // A side road square across a line at `x = 6`, `z` 0 to 100: 3.5 m wide, at `z = 50`.
     const road = besideSideRoads(ALONG_Z, [

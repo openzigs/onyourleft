@@ -13565,6 +13565,13 @@ export class SignalPostBelt {
  * world's wears ambientCG's paving (`realistic-assets.ts`
  * §`REALISTIC_STRUCTURE_SURFACES`' `paving`), its flags the size the
  * photograph's own repeat says, and breathes the realistic air.
+ *
+ * ⚠️ **A mesh that holds no street carries a street's attributes, each
+ * empty** — #4709, for {@link FurnitureBelt}'s reason: the program built
+ * before the ride for a mesh with no attribute is not the one a pavement is
+ * drawn with, and the first street in view linked another inside its frame
+ * (`browser/game-harness.ts` §`streetArrivalProbe` counted it). The empty
+ * mesh is what {@link pavementGeometry} makes of no street.
  */
 export class PavementBelt {
   readonly #mesh: Mesh;
@@ -13613,7 +13620,11 @@ export class PavementBelt {
         flat: constructed(new MeshBasicMaterial({ color: PAVEMENT_COLOUR })),
       };
     }
-    this.#mesh = new Mesh(new BufferGeometry(), this.#materials.lit);
+    // #4709: no street yet, and a street's attributes. @see the header
+    this.#mesh = new Mesh(
+      pavementGeometry(NO_STREETS, this.#tileMetres, true),
+      this.#materials.lit,
+    );
     this.#mesh.visible = false;
   }
 
@@ -14492,6 +14503,20 @@ function furnitureSurfaceGeometry(
  * so the street's calls and its triangle ceiling are where they were. The
  * stylised belt has no look and draws every piece as its kind, and so does a
  * realistic one loaded without the roadside models (`setRealisticRoadside`).
+ *
+ * ⚠️ **A mesh that holds no piece carries a piece's attributes, each empty**
+ * — #4709, and {@link streetNameGeometry}'s reason (#3107). Three keys a
+ * program on the attributes its geometry carries (`WebGLPrograms.js`:
+ * whether it has a position, a normal, a tangent, a four-part colour), and a
+ * ride's programs are built before its first frame from the scene as it then
+ * stands (`ThreeGameView.prepare`), hidden meshes included. Until #4709 a
+ * belt that held nothing had a geometry with no attribute, so the program
+ * built for each surface there was one no street is drawn with, and the first
+ * piece in reach linked another inside its frame: in a made-up city centre,
+ * two programs 39.5 s and 41.2 s into the ride, 20 ms each alone and 195 to
+ * 282 ms with the graphics process busy. The empty mesh is now what
+ * {@link furnitureSurfaceGeometry} makes of no piece, which is also what the
+ * belt has always held once a street has gone out of reach.
  */
 export class FurnitureBelt {
   readonly #meshes = new Map<FurnitureSurface, Mesh>();
@@ -14613,7 +14638,8 @@ export class FurnitureBelt {
       this.#shapes.set(surface, shapes);
       this.#held.set(surface, []);
       this.#inReach.set(surface, []);
-      const mesh = new Mesh(new BufferGeometry(), materials.lit);
+      // #4709: no piece yet, and a piece's attributes. @see the header
+      const mesh = new Mesh(furnitureSurfaceGeometry([], shapes), materials.lit);
       // Spread along a village: a sphere about two villages' pieces culls
       // nothing a rider would miss, and two calls are all it could save.
       mesh.frustumCulled = false;
@@ -21686,17 +21712,103 @@ interface BakedCar {
   readonly position: Float32Array;
   readonly normal: Float32Array;
   readonly colour: Float32Array;
+  /** The height and the pitch the corners were baked at. @see PARKED_CAR_HOLD_METRES */
+  readonly y: number;
+  readonly pitch: number;
 }
 
 /**
- * What one parked car's corners are a function of — #4709: its place, its
- * heading, its pitch, its look (its body and its paint) and whether it is
- * drawn with its wheels. Two cars with one key have the same corners, so the
- * belt bakes them once. `near` is the level the belt DRAWS the car at, which
- * its near cap may hold below the level the frame names.
+ * How far the height a frame names for a parked car may be from the height
+ * its corners were baked at, in metres, and the car still be drawn as it was
+ * baked: **5 mm** — #4709. @see PARKED_CAR_HOLD_PITCH for the two together
+ */
+export const PARKED_CAR_HOLD_METRES = 0.005;
+
+/**
+ * And how far its pitch may be, in radians: **0.002**, a ninth of a degree —
+ * #4709.
+ *
+ * ⚠️ **Why a car is held at all.** A new cell's plan stands every car on the
+ * frame's ground again (`parked-cars.ts` §`parkedCarsAt`), and on a slope the
+ * ground's rows have slid under it since the plan before: the same car comes
+ * back a fraction of a millimetre higher or lower, a different car to
+ * {@link bakedCarKey} as #4713 wrote it, and was baked again. Riding the
+ * street grid of `footprint-fixtures-testing.ts` §`neighbourhoodFixture` on a
+ * rolling road, 1 539 of the 6 339 cars a new plan named again had moved; 9
+ * in 10 of those by under 1.1 mm and 0.0004 rad, and 1 464 by less than this
+ * hold. The rest had moved 3 cm to 1.8 m, which is a car stood somewhere
+ * else, and is baked again.
+ *
+ * ⚠️ **What it costs a rider: under a centimetre, and no step.** A held car
+ * is drawn where it was baked, so no corner of it is more than
+ * {@link PARKED_CAR_HOLD_METRES} and this pitch over its length from
+ * where the frame's plan stands it: 9.8 mm at a bumper
+ * ({@link PARKED_CAR_HOLD_REACH_METRES}; `parked-car-belt.test.ts` holds
+ * every corner of every body to it). The street it stands on is itself laid within
+ * 2.5 cm of the ground (`nearby-streets.ts`
+ * §`NEARBY_STREET_GROUND_HOLD_METRES`), so the car is held closer than its
+ * street. And it is held against the height it was BAKED at, not the plan
+ * before, so the difference never adds up from cell to cell.
+ */
+export const PARKED_CAR_HOLD_PITCH = 0.002;
+
+/**
+ * How far from the line a parked car is pitched about its farthest corner is
+ * taken to be, in metres: **2.4** — the committed bodies' farthest is the
+ * saloon's, 2.33 m (`parked-car-belt.test.ts` measures every one). With the
+ * two holds, the most a held car's corner is from where a fresh bake would
+ * put it: 5 mm and 2.4 m × 0.002, **9.8 mm**.
+ *
+ * @test-facing the bound `parked-car-belt.test.ts` holds every committed
+ * body's farthest corner to; the belt itself reads the two holds, never this
+ */
+export const PARKED_CAR_HOLD_REACH_METRES = 2.4;
+
+/**
+ * Which car a parked car is to the belt — #4709: its place in plan, its
+ * heading, its look (its body and its paint) and whether it is drawn with its
+ * wheels. Its height and its pitch are not in it: the belt keeps a car's
+ * corners while both are within {@link PARKED_CAR_HOLD_METRES} and
+ * {@link PARKED_CAR_HOLD_PITCH} of what they were baked at. `near` is the
+ * level the belt DRAWS the car at, which its near cap may hold below the
+ * level the frame names.
  */
 function bakedCarKey(car: ParkedCar, near: boolean): string {
-  return `${String(car.x)},${String(car.y)},${String(car.z)},${String(car.heading)},${String(car.pitch)},${String(car.look)},${near ? 'near' : 'far'}`;
+  return `${String(car.x)},${String(car.z)},${String(car.heading)},${String(car.look)},${near ? 'near' : 'far'}`;
+}
+
+/** Whether `car` is within the belt's hold of the height and pitch `baked` was baked at. */
+function heldAsBaked(baked: BakedCar | undefined, car: ParkedCar): baked is BakedCar {
+  return (
+    baked !== undefined &&
+    Math.abs(car.y - baked.y) <= PARKED_CAR_HOLD_METRES &&
+    Math.abs(car.pitch - baked.pitch) <= PARKED_CAR_HOLD_PITCH
+  );
+}
+
+/**
+ * The geometry the parked cars' mesh draws: every corner's place, normal,
+ * paint and place in the atlas.
+ *
+ * ⚠️ **The same four attributes with no car as with a street of them** —
+ * #4709, and {@link streetNameGeometry}'s reason (#3107): three keys a
+ * program on the attributes its geometry carries, so a belt whose mesh had
+ * none while it held no car would be compiled, in `ThreeGameView.prepare`, as
+ * a program no car is drawn with, and the first car in reach would link
+ * another inside its frame.
+ */
+function parkedCarGeometry(
+  position: Float32Array,
+  normal: Float32Array,
+  colour: Float32Array,
+  uv: Float32Array,
+): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new BufferAttribute(colour, 3));
+  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+  return geometry;
 }
 
 /**
@@ -21730,13 +21842,16 @@ function bakedCarKey(car: ParkedCar, near: boolean): string {
  * heading, its pitch, its look and its level and of nothing else, so each
  * car's are kept from one rebuild to the next ({@link BakedCar}, by
  * {@link bakedCarKey}) and copied; only a car the last mesh did not hold at
- * that level is baked. What the mesh holds is the same, corner for corner.
- * ⚠️ **On sloped ground a new cell still bakes nearly every car.** The key
- * holds a car's height and pitch exactly, and a new cell's plan reads both
- * off the frame's ground again: #4713's review rode the `parked-cars-scene`
- * fixture, and of 539 cars named again 529 kept their key on a level road, 28
- * on rolling ground and none on a 4 % climb. A car that only gains or loses its wheels keeps
- * every other car's on any ground.
+ * that level is baked.
+ * ⚠️ **And a car's height and pitch are held, so sloped ground keeps them
+ * too.** As #4713 wrote it the key held both exactly, and a new cell's plan
+ * reads both off the frame's ground again: its review rode the
+ * `parked-cars-scene` fixture, and of 539 cars named again 529 kept their key
+ * on a level road, 28 on rolling ground and none on a 4 % climb. So a car's
+ * corners are kept while its height and pitch are within
+ * {@link PARKED_CAR_HOLD_METRES} and {@link PARKED_CAR_HOLD_PITCH} of what
+ * they were baked at: what the mesh holds is the same corner for corner
+ * where neither moved, and within a centimetre where they did.
  *
  * #3283: **and the moving cars** (`moving-cars.ts`), in the same mesh and the
  * same call, after the parked ones and inside their caps: each moving car is
@@ -21749,9 +21864,12 @@ function bakedCarKey(car: ParkedCar, near: boolean): string {
  * moving cars' corners, in place, and uploads only that range: at most
  * `moving-cars.ts` §`MOVING_CARS_MAX` cars' triangles a frame, never the street.
  *
- * The view builds it on the first realistic frame that carries a car, so
- * every other frame — a ride with no corridor, the owner's village and wooded
- * holds, a Delivery round — makes no call and submits no triangle for it.
+ * The view builds it on the first realistic frame of a ride that may park a
+ * car — one whose frames carry a parked cars' view, with a car in it or none
+ * (#4709; until then, on the first that carried a car) — or that carries a
+ * moving car. A frame with no car hides it, so every such frame — and every
+ * frame of a ride with no corridor, the owner's village and wooded holds, a
+ * Delivery round — makes no call and submits no triangle for it.
  * Held to `realistic-budget.ts` §`REALISTIC_PARKED_CAR_TRIANGLES` and
  * §`REALISTIC_PARKED_CAR_DRAW_CALLS`. No shadow caster, nothing transparent,
  * no new pass, no texture the frame had not loaded.
@@ -21790,7 +21908,16 @@ export class ParkedCarBelt {
     };
     this.#moving = bodies.map((body) => movingCarShapeOf(car, body));
     this.#bodies = car.bodies;
-    this.#mesh = new Mesh(new BufferGeometry(), parkedCarMaterial(car.atlas));
+    // #4709: no car yet, and a car's attributes. @see parkedCarGeometry
+    this.#mesh = new Mesh(
+      parkedCarGeometry(
+        new Float32Array(0),
+        new Float32Array(0),
+        new Float32Array(0),
+        new Float32Array(0),
+      ),
+      parkedCarMaterial(car.atlas),
+    );
     // Spread along a street: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
     this.#mesh.visible = false;
@@ -21874,7 +22001,9 @@ export class ParkedCarBelt {
     const baked = new Map<string, BakedCar>();
     for (const { car, near, shape } of drawn) {
       const key = bakedCarKey(car, near);
-      const corners = kept.get(key) ?? baked.get(key) ?? this.#bake(car, shape);
+      const known = kept.get(key) ?? baked.get(key);
+      // Kept while its height and its pitch are within the hold of what it was baked at.
+      const corners = heldAsBaked(known, car) ? known : this.#bake(car, shape);
       baked.set(key, corners);
       position.set(corners.position, at * 3);
       normal.set(corners.normal, at * 3);
@@ -21887,11 +22016,7 @@ export class ParkedCarBelt {
     this.#movingFrom = parkedCorners;
     this.#write(driving, movingShapes, position, normal, colour, uv);
     this.#drivingBodies = driving.map((car) => parkedCarBody(car, bodies));
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('color', new BufferAttribute(colour, 3));
-    geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+    const geometry = parkedCarGeometry(position, normal, colour, uv);
     this.#mesh.geometry.dispose();
     this.#mesh.geometry = geometry;
     this.#stats = {
@@ -21921,7 +22046,7 @@ export class ParkedCarBelt {
       colour[to + 2] = (shape.colour[to + 2] as number) * this.#paint.b;
     }
     this.#bakes += 1;
-    return { position, normal, colour };
+    return { position, normal, colour, y: car.y, pitch: car.pitch };
   }
 
   /** The moving cars rewritten in place, with the bodies the mesh already holds for them. */
@@ -34842,8 +34967,15 @@ class ThreeGameView implements GameView {
 
   /**
    * The parked cars in reach — #3278: the belt built on the first realistic
-   * frame that carries a car, from the cars the realistic world loaded, and
-   * hidden on every frame with none.
+   * frame that carries a parked cars' view, from the cars the realistic world
+   * loaded, and hidden on every frame with no car.
+   *
+   * ⚠️ **On the first frame that carries a VIEW, not the first that carries a
+   * car** — #4709. A ride that may park a car hands every frame its view,
+   * empty where no car is in reach (`scene.ts` §`parkedCars`), so the belt is
+   * in the scene on the frame {@link prepare} is handed and its program is
+   * among those built before the ride. Built on the first car, as it was, its
+   * program was linked inside the frame that car came into view.
    */
   #updateParkedCars(
     view: ParkedCarsInView | undefined,
@@ -34851,7 +34983,7 @@ class ThreeGameView implements GameView {
   ): void {
     const cars = realisticWorld?.deliveryCar;
     // #3283: or the first that carries a moving car.
-    const carried = (view?.cars.length ?? 0) > 0 || (moving?.length ?? 0) > 0;
+    const carried = view !== undefined || (moving?.length ?? 0) > 0;
     if (this.#parkedCars === undefined && cars !== undefined && carried) {
       this.#parkedCars = new ParkedCarBelt(cars);
       this.#parkedCars.addTo(this.#scene);
