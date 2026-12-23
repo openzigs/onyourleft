@@ -103,9 +103,14 @@ export async function holdsEveryRung(
  * #4639: what the road and the ground are drawn with at each rung, read off
  * the scene's meshes. The road is in its photograph's hue on every rung; the
  * tarmac's tone and the grass's variation are drawn on every rung that has the
- * surface detail and are built out of both programs on the last, which gives
+ * surface detail, and since #4682 the shade worked out on the device is read
+ * on them; all three are built out of both programs on the last, which gives
  * the detail up (`quality.ts` §`REALISTIC_LADDER`, whose last rung alone has
  * `surfaceDetail: false`; `quality-rungs.test.ts` holds that).
+ *
+ * ⚠️ The shade itself is BAKED on the top rung alone (`QualitySettings.deviceShade`):
+ * rungs 1 to 3 keep its code, so that crossing that rung compiles nothing,
+ * and show no window.
  */
 function surfacesFollowTheRungs(scene: string, costs: readonly RungCost[]): void {
   console.log(`#4639 ${scene}: ${JSON.stringify(costs.map((cost) => cost.surfaces))}`);
@@ -119,5 +124,16 @@ function surfacesFollowTheRungs(scene: string, costs: readonly RungCost[]): void
     const detailed = at < costs.length - 1;
     expect(road[0]?.includes('|tone'), `${scene} rung ${String(at)}'s tarmac tone`).toBe(detailed);
     expect(ground[0]?.includes('|varied'), `${scene} rung ${String(at)}'s grass`).toBe(detailed);
+    // #4682: and both read the shade worked out on the device on those rungs,
+    // and hold none of its code on the last (ADR 0117 D-5.5).
+    expect(road[0]?.includes('|oyl-shade'), `${scene} rung ${String(at)}'s road shade`).toBe(
+      detailed,
+    );
+    expect(ground[0]?.includes('|oyl-shade'), `${scene} rung ${String(at)}'s ground shade`).toBe(
+      detailed,
+    );
+    // And a window of it is baked and shown on the top rung, and on no other:
+    // the shade is the first thing the ladder gives up.
+    expect(cost.shadeShown, `${scene} rung ${String(at)}'s window of shade`).toBe(at === 0);
   }
 }

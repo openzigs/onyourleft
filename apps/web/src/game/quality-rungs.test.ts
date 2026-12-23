@@ -84,8 +84,9 @@ function changed(above: QualitySettings, below: QualitySettings): string[] {
 const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }[] = [
   {
     to: 'realistic, no cyclists or litter',
-    // #382 and #390: the work that is not the world goes with the first of it.
-    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'capture', 'presence'],
+    // #382 and #390: the work that is not the world goes with the first of it;
+    // #4682: and the shade worked out on the device, before any of the world it shades.
+    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'capture', 'presence', 'deviceShade'],
   },
   {
     to: 'realistic, no park dressing or decorations',

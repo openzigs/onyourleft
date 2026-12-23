@@ -64,6 +64,7 @@ import {
   loadSceneryModels,
   mappedBuildingsDrawnOf,
   programsOf,
+  shadeWindowOf,
   threeGameRenderer,
 } from '../src/game/three-renderer';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../src/game/world-preference';
@@ -94,6 +95,13 @@ export interface OpenWorldRideReport {
   readonly buildings: number;
   /** The world the last frame was drawn in. */
   readonly world: string;
+  /**
+   * #4682: the whole windows of shade the ride's own view has baked on the
+   * device since it began, by the stretch's end, and the buildings the last
+   * of them cast: both 0 in the stylised world, which draws no shade.
+   */
+  readonly shadeBakes: number;
+  readonly shadeBoxes: number;
 }
 
 export interface OpenWorldHarness {
@@ -374,6 +382,8 @@ async function main(): Promise<void> {
         nameLetters: lastFrame?.streetNames?.cells.length ?? 0,
         buildings,
         world: view === undefined ? 'none' : drawnWorldOf(view),
+        shadeBakes: (view === undefined ? undefined : shadeWindowOf(view))?.schedule.bakes ?? 0,
+        shadeBoxes: (view === undefined ? undefined : shadeWindowOf(view))?.boxes ?? 0,
       };
     },
     shaderErrorsChecked: () => (view === undefined ? undefined : programsOf(view)?.checked),

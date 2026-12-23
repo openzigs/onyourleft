@@ -54,6 +54,8 @@ import {
   MappedBuildingBelt,
   mappedBlobList,
   refillMappedBuildings,
+  shadeBoxLists,
+  ShadeWindow,
   structureCasters,
 } from './three-renderer';
 import type { SunStyle } from './world';
@@ -633,5 +635,38 @@ describe('a mapped building beside the carriageway darkens none of it — #1657'
     expect(onRoad).toBeGreaterThan(0);
     expect(darkened).toBeGreaterThan(0);
     expect(darkenedOnRoad).toBe(0);
+  });
+});
+
+describe('the buildings the shade’s bake is handed, as the product assembles them — #4682', () => {
+  it('casts a box for each structure and each mapped building drawn, bake after bake, and the structures alone off map data', () => {
+    // The line `RealisticDrawing.shadeScenery` runs; that a view runs it on
+    // its own frames is `realistic-textures.test.ts` §"#4682", which is nightly.
+    const frame = townFrame(1_500);
+    const view = frame.mappedBuildings;
+    if (view === undefined) throw new Error('the frame carries no mapped buildings');
+    const mapped = kept(new MappedBuildingBelt(buildings, textures));
+    refillMappedBuildings(mapped, view, [], 0, REALISTIC_STRUCTURE_ITEMS);
+    const structures = blobCasters(4);
+    structures.count = 3;
+    for (const caster of structures.casters) caster.round = false;
+    const lists: BlobCasters[] = [];
+    /** The boxes a new window's first piece gathers; that piece draws nothing, so asks nothing of its renderer. */
+    const boxesOf = (belt: MappedBuildingBelt | undefined): number => {
+      const shade = kept(new ShadeWindow());
+      const none = {} as Parameters<ShadeWindow['step']>[0];
+      const gathered = (): readonly BlobCasters[] => shadeBoxLists(lists, structures, belt);
+      expect(shade.step(none, frame.camera, OVERHEAD, gathered)).toBe('gather');
+      return shade.boxes;
+    };
+    // Non-vacuity: the town has buildings drawn here, so neither list can stand for both.
+    expect(mapped.stats.buildings).toBeGreaterThan(0);
+    expect(boxesOf(mapped)).toBe(3 + mapped.stats.buildings);
+    // The array is lent from bake to bake and holds no list of the last one.
+    expect(boxesOf(mapped)).toBe(3 + mapped.stats.buildings);
+    expect(boxesOf(undefined)).toBe(3);
+    // A belt switched off casts none.
+    mapped.switchOn(false);
+    expect(boxesOf(mapped)).toBe(3);
   });
 });

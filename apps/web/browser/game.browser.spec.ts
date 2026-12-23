@@ -84,6 +84,7 @@ import {
   STYLISED_SCENE_DRAW_CALLS,
   stylisedSceneDrawCallCeiling,
 } from '../src/game/realistic-budget';
+import { SHADE_PIECES } from '../src/game/shade-window';
 import { MAXIMUM_DRAWN_SET } from '../src/net/interest';
 import { SIDE_ROAD_FRAME_TRIANGLES } from '../src/game/cross-streets';
 import { FURNITURE_SURFACES } from '../src/game/streets';
@@ -3964,6 +3965,38 @@ const SURFACE_CONTROL_PIXELS = 1_000;
  */
 const ROAD_HUE_TOLERANCE = 0.1;
 
+/** #4682: the fewest samples a read of the shade is taken over. */
+const SHADE_PROBE_SAMPLES = 20;
+
+/**
+ * #4682: the most of its unshaded luminance a lane under a whole shadow may
+ * keep, **0.5**. A whole shadow takes 0.8 of the sun (`shade-window.ts`
+ * §`SHADE_FLECK_FLOOR`) and the sun is most of a clear day's light on a level
+ * road: it read 0.32 in the pinned Chromium on 2026-12-23.
+ */
+const SHADE_DRAWN_SHARE = 0.5;
+
+/**
+ * #4682: how much lighter than the file's whole shadow the ground deep in a
+ * tree's own may be, as a share of its unshaded luminance: **0.05**, the
+ * softened texture's last few hundredths short of whole.
+ */
+const SHADE_WHOLE_TOLERANCE = 0.05;
+
+/** #4682: the most draw calls a piece of a bake adds to its frame: a cast's wipe, crowns and boxes. */
+const SHADE_BAKE_MOST_CALLS = 3;
+
+/** #4682: the least it keeps, **0.1**: the sky's light still reaches under a tree. */
+const SHADE_DEEPEST_SHARE = 0.1;
+
+/**
+ * #4682: the most any channel of a sample may move between two windows baked
+ * 20 m apart, in bytes: **2**. The two windows' corners differ by whole
+ * texels, so each reads the same texels at the same place; what is left is
+ * the rounding of two different window corners in the programs' floats.
+ */
+const SHADE_REBAKE_TOLERANCE = 2;
+
 /** #4639: the least share of the carriageway's samples the tarmac's tone must move: 0.30 measured, 0 undrawn. */
 const TARMAC_TONED_SHARE = 0.1;
 
@@ -5221,6 +5254,42 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(Math.abs(look.grassBlue - 1)).toBeLessThan(WORN_BLUE_FALL);
     // And beside the road's EDGE the grass is worn towards earth.
     expect(look.grassBlue - look.wornBlue).toBeGreaterThan(WORN_BLUE_FALL);
+  });
+
+  test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({
+    harnessRun,
+  }) => {
+    const { shade } = await realistic(harnessRun);
+    console.log(`#4682 shade: ${JSON.stringify(shade)}`);
+    expect(shade.measured).toBe(true);
+    // The bake held the one tree of the frame, and every window asked for was baked whole.
+    expect(shade.casters).toBe(1);
+    expect(shade.bakes).toBeGreaterThanOrEqual(2);
+    // A file's two textures in the window's place: a whole shadow where the
+    // file has one, nothing where it has none, and no bake while it covers the rider.
+    expect(shade.fileShaded).toBeLessThan(SHADE_DRAWN_SHARE);
+    expect(shade.fileShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
+    expect(shade.fileOpenLargest).toBe(0);
+    expect(shade.fileBakes).toBe(0);
+    // Under the tree the ground is as dark as under the file's whole shadow or
+    // darker, the leaves overhead taking some of the sky's light too, and is no hole.
+    expect(shade.shadedSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.shaded).toBeLessThan(shade.fileShaded + SHADE_WHOLE_TOLERANCE);
+    expect(shade.shaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
+    // Clear of it not one byte moves: the shade is where a caster is and nowhere else.
+    expect(shade.openSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.openLargest).toBe(0);
+    // The window moved 20 m and the shade did not: its soft rim is in the
+    // samples, and no sample of it moves by more than a byte's rounding.
+    expect(shade.rimSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.rebakeLargest).toBeLessThanOrEqual(SHADE_REBAKE_TOLERANCE);
+    // What a bake costs: its passes on six frames of its eight, none of them
+    // more than a cast's three calls, and nothing once it is shown.
+    expect(shade.bakeCalls).toHaveLength(SHADE_PIECES.length + 2);
+    expect(shade.bakeCalls.filter((calls) => calls !== 0)).toHaveLength(6);
+    expect(Math.max(...shade.bakeCalls)).toBeLessThanOrEqual(SHADE_BAKE_MOST_CALLS);
+    expect(Math.min(...shade.bakeCalls)).toBe(0);
+    expect(shade.bakeCalls.slice(SHADE_PIECES.length - 1)).toEqual([0, 0, 0]);
   });
 
   test('draws the firs the same after their depth pre-pass as without it — and draws none with the EQUAL test alone — #1523', async ({
