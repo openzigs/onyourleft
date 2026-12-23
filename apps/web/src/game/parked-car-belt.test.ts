@@ -484,6 +484,31 @@ describe('the parked cars’ belt — #3278', () => {
     belt.dispose();
   });
 
+  it('bakes a car again where any one thing its corners depend on has changed — #4709', () => {
+    // One at a time: a car named again at a new cell may differ in its height alone.
+    const changes: readonly Partial<ParkedCar>[] = [
+      { x: 1.5 },
+      { y: 0.4 },
+      { z: 2.5 },
+      { heading: 0.7 },
+      { pitch: 0.05 },
+      { look: lookOf(0, 1) },
+      { look: lookOf(1, 0) },
+    ];
+    for (const change of changes) {
+      const belt = new ParkedCarBelt(WORN);
+      const before = [car({ look: lookOf(0, 0) })];
+      const after = [car({ look: lookOf(0, 0), ...change })];
+      const name = JSON.stringify(change);
+      belt.update({ cars: before });
+      belt.update({ cars: after });
+      expect(belt.bakedCars, name).toBe(2);
+      expect(held(belt), name).toEqual(fresh(after));
+      expect(held(belt), name).not.toEqual(fresh(before));
+      belt.dispose();
+    }
+  });
+
   it('forgets a car’s corners with the mesh that held it — #4709', () => {
     const belt = new ParkedCarBelt(WORN);
     const here = [car(), car({ z: 9, level: 'far' })];

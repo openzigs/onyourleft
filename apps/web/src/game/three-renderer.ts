@@ -21641,6 +21641,12 @@ function bakedCarKey(car: ParkedCar, near: boolean): string {
  * car's are kept from one rebuild to the next ({@link BakedCar}, by
  * {@link bakedCarKey}) and copied; only a car the last mesh did not hold at
  * that level is baked. What the mesh holds is the same, corner for corner.
+ * ⚠️ **On sloped ground a new cell still bakes nearly every car.** The key
+ * holds a car's height and pitch exactly, and a new cell's plan reads both
+ * off the frame's ground again: #4713's review rode the `parked-cars-scene`
+ * fixture, and of 539 cars named again 529 kept their key on a level road, 28
+ * on rolling ground and none on a 4 % climb. A car that only gains or loses its wheels keeps
+ * every other car's on any ground.
  *
  * #3283: **and the moving cars** (`moving-cars.ts`), in the same mesh and the
  * same call, after the parked ones and inside their caps: each moving car is
