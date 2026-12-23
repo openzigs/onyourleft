@@ -47,9 +47,9 @@ import {
 } from '@onyourleft/domain';
 
 import { FIXTURE_LATITUDE } from './route-fixtures-testing';
-import { sceneFrame } from './scene';
+import { drawnRiderDistance, sceneFrame, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
-import { ROAD_COLUMNS, corridorOrigin } from './terrain';
+import { ROAD_COLUMNS, corridorOrigin, roadCorridor } from './terrain';
 
 const METRES_PER_DEGREE_LATITUDE = 111_320;
 
@@ -106,6 +106,13 @@ const CELL_METRES = 0.1;
  * would paint it on one frame and not the next.
  */
 const CELL_PHASE = 0.37;
+
+/** The bends ridden before a turnaround: how sharp, in degrees, and how far short of it, metres. */
+const BENDS = [
+  [90, 15],
+  [120, 15],
+  [120, 40],
+] as const;
 
 interface Ride {
   readonly profile: RouteProfile;
@@ -207,13 +214,29 @@ function atTheBend(profile: RouteProfile): Ride {
   return { profile, turn, tipX: nearest.x, tipZ: nearest.z };
 }
 
-function frameAt(profile: RouteProfile, odometer: number): ReturnType<typeof sceneFrame> {
+function inputAt(profile: RouteProfile, odometer: number): SceneInput {
   const start = atStartLine(profile);
-  return sceneFrame({
+  return {
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(odometer) } },
-  });
+  };
+}
+
+function frameAt(profile: RouteProfile, odometer: number): ReturnType<typeof sceneFrame> {
+  return sceneFrame(inputAt(profile, odometer));
+}
+
+/**
+ * The road {@link frameAt}'s frame draws, without the rest of the frame —
+ * #4701: these cases read the road's paint and nothing else, 300 frames each,
+ * and nine tenths of a frame is its ground and what stands on it. It is what
+ * `sceneFrame` builds a frame's road from where no junction is in view, at the
+ * place the drawn rider is, and the first case below holds the two together.
+ */
+function roadAt(profile: RouteProfile, odometer: number): ReturnType<typeof roadCorridor> {
+  const rider = drawnRiderDistance(inputAt(profile, odometer));
+  return roadCorridor(profile, corridorOrigin(profile), rider);
 }
 
 /**
@@ -225,7 +248,7 @@ function frameAt(profile: RouteProfile, odometer: number): ReturnType<typeof sce
  * the marks, two triangles each.
  */
 function paintAt(at: Ride, odometer: number): Set<string> {
-  const { corridor } = frameAt(at.profile, odometer);
+  const corridor = roadAt(at.profile, odometer);
   const { vertices, indices } = corridor;
   const segments = corridor.centre.length - 1;
   const lanes = ROAD_COLUMNS / 2;
@@ -325,6 +348,21 @@ function changedFrames(paint: readonly Set<string>[]): number {
 }
 
 describe('the paint round a one-point turnaround holds still — #3254', () => {
+  it('reads the road the frame draws, through each turn and bend below', () => {
+    for (const at of [
+      ...LANES.map(ride),
+      ...BENDS.map(([degrees, leg]) => atTheBend(bendThenReversal(degrees, leg, 1))),
+    ]) {
+      for (const past of [-80, -30.5, -10.25, -1, 0, 1.75, 10, 20]) {
+        const drawn = frameAt(at.profile, at.turn + past).corridor;
+        const read = roadAt(at.profile, at.turn + past);
+        expect(read.vertices, `${String(past)} m`).toEqual(drawn.vertices);
+        expect(read.indices, `${String(past)} m`).toEqual(drawn.indices);
+        expect(read.centre, `${String(past)} m`).toEqual(drawn.centre);
+      }
+    }
+  });
+
   it.each(LANES)(
     'draws the same paint round the turn on every frame of the approach, the way back %d m over',
     (lane) => {
@@ -387,12 +425,6 @@ describe('the paint round a one-point turnaround holds still — #3254', () => {
  * bend 40 m before it, where the points beyond slid and those inside did not.
  */
 describe('the paint on a bend before a one-point turnaround holds still — #3254', () => {
-  const BENDS = [
-    [90, 15],
-    [120, 15],
-    [120, 40],
-  ] as const;
-
   it.each(BENDS)(
     'draws the same paint on a %d° bend %d m before the turn on every frame of the approach',
     (degrees, leg) => {

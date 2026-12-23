@@ -12,13 +12,19 @@
  * `privacy/no-network.test.ts` is the network half, unchanged.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { importWalk } from '../camera/import-walk-testing';
 
 describe('#940 — what the chooser imports', () => {
+  // #4701: the walk parses every module the chooser reaches, which is all but
+  // a few milliseconds of this file, so it is walked in a hook.
+  let closure: ReturnType<ReturnType<typeof importWalk>['closure']>;
+  beforeAll(() => {
+    closure = importWalk().closure(['game/StageChooser.tsx']);
+  });
+
   it('reaches no renderer, no map and no three.js', () => {
-    const closure = importWalk().closure(['game/StageChooser.tsx']);
     const reached = [...closure.modules];
     // The walk itself, held: it read the chooser and what the cards draw with.
     expect(reached).toContain('game/StageChooser.tsx');

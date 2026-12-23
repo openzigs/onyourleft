@@ -193,10 +193,10 @@ jobs:
       # who remembers this step running `test:browser:nightly` is reading the
       # old file: on one worker the whole set took 804 s of its 840 s stop
       # (run 40141730529) and three runs stopped there with 9 to 15 not run.
-      # This shard is every nightly spec but the owner's realistic page, whose
-      # four spec files the `browser-2` to `browser-5` jobs
-      # below run, each on a runner of its own, so each still has the CPU to
-      # itself (#1698: the page's one file outgrew one job, reaching 840 s on
+      # This shard is the game spec, alone since #4701; the `browser-2` to
+      # `browser-5` jobs below run the owner's realistic page's spec files,
+      # and `browser-3` the other default-world files too, each on a runner
+      # of its own, so each still has the CPU to itself (#1698: the page's one file outgrew one job, reaching 840 s on
       # run 40188796060). Split by FILE rather than with `--shard`, which
       # balances by test count and would have put the game spec's 54 cases
       # alone in one half and every other file in the other: the game spec's
@@ -651,6 +651,10 @@ jobs:
 
   # `realistic-trees.browser.spec.ts`: the page's tree levers (#1283, #1294,
   # #1523). As `browser-2`, whose comment says why it is a job of its own.
+  # Since #4701 the five default-world spec files that are not the game's as
+  # well, moved from `heavy`: a failed case makes the game spec load its
+  # harnesses again, and that run then reached the 840 s stop with the last
+  # of those files not run.
   # A deliberate copy of `browser-2` (and `browser-4` and `browser-5` of
   # both), not a matrix: `nightly-split.test.ts` holds each shard in a job of
   # its own, so a change to one job's steps or SHA pins is made in all four.

@@ -84,6 +84,14 @@ const TURN_COLUMN = GRID_COLUMNS[2] as number;
 /** How far short of the junction the turn is pressed, ride metres: inside the prompt, past the lock's 100 m. */
 const PRESS_SHORT_METRES = 115;
 
+/**
+ * #4701: how far a ride goes before a frame is read, ride metres, short of
+ * every press; and how long its frames are until then, milliseconds, four
+ * times the rest's (`turned-off-road.test.tsx` §`APPROACH_METRES`).
+ */
+const APPROACH_METRES = 300;
+const APPROACH_FRAME_MS = 2_000;
+
 /** How far short of the junction the frames are held from, ride metres: after the press. */
 const BEFORE_METRES = 100;
 
@@ -147,6 +155,7 @@ let ride: OfferedWaysRide | undefined;
 /** Rides `streets` east, presses right {@link PRESS_SHORT_METRES} short of the second junction, and rides on past it. */
 async function rideTheTurn(streets: readonly GraphFixtureStreet[]): Promise<TurnRidden> {
   ride = await startOfferedWaysRide(streets, START_COLUMN, START_ROW);
+  await ride.rideTo(APPROACH_METRES, APPROACH_FRAME_MS);
   const prompted = (): number[] =>
     [
       ...new Set(

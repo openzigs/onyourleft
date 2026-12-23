@@ -1197,7 +1197,8 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(comebacks.slice(0, 3)).toEqual([]);
   });
 
-  it('moves no crossing car in view along its path at a stroke, nor brings one into view part way along it, when the pacer is switched on or off', () => {
+  /** Rides, each from its first number with the pacer its second ahead, at least `leastInView` of whose switches have a crossing in view. */
+  const popsNone = (rides: readonly (readonly [number, number])[], leastInView: number) => {
     // A ride alone, then with the pacer up the road, then alone again: the
     // lead a crossing car is placed by jumps at each switch. Every crossing
     // car drawn on two frames running has moved no further than its pace lets
@@ -1270,22 +1271,14 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       });
       return found;
     };
-    // #4441: each ride here has a crossing the same ride with nothing
+    // #4441: each ride below has a crossing the same ride with nothing
     // remembered jumps, pops or draws again. 1 000 m with the pacer 70 m ahead
     // and 2 500 m with it 40 m ahead had none, no crossing under way at a
     // switch and none held as gone, so guarded nothing; their frames, and the
     // control's over every ride, ran this case past the default under coverage.
-    const RIDES = [
-      [400, 120],
-      [520, 120],
-      [640, 60],
-      [1_300, 200],
-      [1_900, 90],
-      [700, 50],
-    ] as const;
     let switchedInView = 0;
     let goneHeld = 0;
-    for (const [from, ahead] of RIDES) {
+    for (const [from, ahead] of rides) {
       const memory = movingCarMemory();
       const frames = ride(from, ahead, memory);
       // What it holds as gone it forgets once nothing would place it again.
@@ -1305,9 +1298,34 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     // Not vacuous: crossings under way at the switches, and the same rides
     // with nothing remembered do jump — the control, which stops at the first
     // ride that does (#4441).
-    expect(switchedInView).toBeGreaterThan(0);
+    expect(switchedInView).toBeGreaterThanOrEqual(leastInView);
     expect(goneHeld).toBeGreaterThan(0);
-    expect(RIDES.some(([from, ahead]) => pops(ride(from, ahead, undefined)).length > 0)).toBe(true);
+    expect(rides.some(([from, ahead]) => pops(ride(from, ahead, undefined)).length > 0)).toBe(true);
+  };
+
+  // #4701: the six rides in two cases, each with a car held as gone and a ride
+  // the control finds a jump on. The one with a crossing in view at a switch is
+  // the 640 m one, so only its case asks for it.
+  it('moves no crossing car in view along its path at a stroke, nor brings one into view part way along it, when the pacer is switched on or off', () => {
+    popsNone(
+      [
+        [400, 120],
+        [520, 120],
+        [640, 60],
+      ],
+      1,
+    );
+  });
+
+  it('moves none, nor brings one into view part way along it, further up the road', () => {
+    popsNone(
+      [
+        [1_300, 200],
+        [1_900, 90],
+        [700, 50],
+      ],
+      0,
+    );
   });
 
   it('holds a crossed car as gone at least as far past its junction as any crossing car can still be placed', () => {
@@ -1321,22 +1339,16 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     );
   });
 
-  it('never draws a crossing car that has crossed again when the lead is lost, as the rider rides past its junction', () => {
+  /** Rides past a junction, each from its first number with the pacer its second ahead, at least `leastGone` of them with a car held as gone at the switch. */
+  const drawsNoneAgain = (rides: readonly (readonly [number, number])[], leastGone: number) => {
     // The pacer up the road places each crossing car; one that has crossed by
     // the pacer's distance is, by the rider's own, behind, still on its path
     // until the rider is some way past its junction. The pacer switched off
     // with such a car held as gone: the ride forgets it only once nothing would
     // place it again, not as the rider passes its junction.
     const PACED = 80;
-    const RIDES = [
-      [600, 60],
-      [700, 150],
-      [1_200, 100],
-      [1_800, 150],
-      [2_100, 60],
-    ] as const;
     let goneAtTheSwitch = 0;
-    for (const [from, ahead] of RIDES) {
+    for (const [from, ahead] of rides) {
       const memory = movingCarMemory();
       const frames: Placed[] = [];
       for (let f = 0; f < PACED + 150; f += 1) {
@@ -1370,7 +1382,30 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       expect(again, `${String(from)} m, the pacer ${String(ahead)} m ahead`).toEqual([]);
     }
     // Not vacuous: cars held as gone when the pacer is switched off.
-    expect(goneAtTheSwitch).toBeGreaterThan(0);
+    expect(goneAtTheSwitch).toBeGreaterThanOrEqual(leastGone);
+  };
+
+  // #4701: the five rides in two cases. The one with a car held as gone when
+  // the pacer is switched off is the 700 m one, so only its case asks for it.
+  it('never draws a crossing car that has crossed again when the lead is lost, as the rider rides past its junction', () => {
+    drawsNoneAgain(
+      [
+        [600, 60],
+        [700, 150],
+        [1_200, 100],
+      ],
+      1,
+    );
+  });
+
+  it('never draws a crossing car that has crossed again when the lead is lost, further up the road', () => {
+    drawsNoneAgain(
+      [
+        [1_800, 150],
+        [2_100, 60],
+      ],
+      0,
+    );
   });
 
   it('carries cars beside the pacer and in a group ride, and none for the same group frames unsaid', () => {
@@ -1587,15 +1622,20 @@ describe('twice the traffic on a country road, towns as they were — #4368', ()
    * The straight country lane: a lane's cars, the cyclists' country rate
    * outside its villages. Straight, because the winding {@link ROAD}'s racing
    * line crosses the centre at every apex, which keeps a lane's few cars off
-   * it. Built, with the tally the first two tests share, before the tests
-   * rather than as the file is collected; the frames the other two read are
-   * placed inside each.
+   * it. Built, with the tally the first two tests share and, since #4701, the
+   * last one's rides, before the tests rather than as the file is collected;
+   * the frames the other two read are placed inside each.
    */
   let COUNTRY: Ride;
   let TALLY: RideTally;
+  let SHARED: ReturnType<typeof shared>;
   beforeAll(() => {
     COUNTRY = straightLane(LANE_LENGTH);
     TALLY = tallyOf(COUNTRY);
+  });
+  // A hook of its own: the two together are near one hook's 10 s on CI (#4701).
+  beforeAll(() => {
+    SHARED = shared();
   });
   /**
    * How far either side of where a car meets the rider a ride past it runs,
@@ -1687,14 +1727,13 @@ describe('twice the traffic on a country road, towns as they were — #4368', ()
     expect(townCyclists.met).toBeLessThanOrEqual(mostCyclists);
   });
 
+  // #4701: a case for the racing line and one for the centre line, where one rode both.
   it('keeps every car on a country lane out of the rider’s half and clear of the rider, a cyclist and another car', () => {
     // Every place on the lane a car and an oncoming cyclist meet the rider close together, and every frame of a ride past each.
     const closeCalls = closeCallsOnTheLane(COUNTRY);
     const pastEach = closeCalls.map((meeting) => around(meeting));
     const solo = pastEach.flat();
-    const centre = closeCalls.flatMap((meeting) => around(meeting, { centreline: true }));
     expect(violations(solo, 0, COUNTRY).slice(0, 5)).toEqual([]);
-    expect(violations(centre, 0, COUNTRY).slice(0, 5)).toEqual([]);
     // Not vacuous: close calls, the oncoming cyclist drawn at each, and cars on the stretches ridden.
     expect(closeCalls.length).toBeGreaterThan(0);
     for (const past of pastEach) {
@@ -1703,6 +1742,13 @@ describe('twice the traffic on a country road, towns as they were — #4368', ()
       );
     }
     expect(solo.some((frame) => frame.cars.some((car) => car.kind === 'oncoming'))).toBe(true);
+  });
+
+  it('keeps every car on a country lane clear of a rider on the centre line, a cyclist and another car', () => {
+    const centre = closeCallsOnTheLane(COUNTRY).flatMap((meeting) =>
+      around(meeting, { centreline: true }),
+    );
+    expect(violations(centre, 0, COUNTRY).slice(0, 5)).toEqual([]);
     // The control: a car a metre wider comes within the gap of somebody.
     expect(violations(centre, 1, COUNTRY).length).toBeGreaterThan(0);
   });
@@ -1724,7 +1770,7 @@ describe('twice the traffic on a country road, towns as they were — #4368', ()
     expect(setting(DOUBLED_ONLY_MEETING)).toBe('lane');
     const drawsIt = (frame: { readonly cars: readonly MovingCar[] }): boolean =>
       frame.cars.some((each) => each.kind === 'oncoming' && each.look === doubled?.key);
-    const rides = shared();
+    const rides = SHARED;
     const [pacer, ...pulledOff] = rides;
     // Not vacuous: both pulled-off rides have that car to keep out of everybody's way — a frame where a rider alone is drawn it and they are not…
     expect(

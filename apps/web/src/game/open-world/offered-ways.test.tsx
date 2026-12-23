@@ -118,12 +118,14 @@ function ridden(
   streets: Parameters<typeof startOfferedWaysRide>[0],
   metres: number,
   column = START_COLUMN,
+  /** Ride time between frames, where it is not {@link OfferedWaysRide.rideTo}'s own. */
+  frameMs?: number,
 ): void {
   beforeAll(async () => {
     wayRoadsHanded.length = 0;
     stationsAsked.length = 0;
     ride = await startOfferedWaysRide(streets, column, START_ROW);
-    await ride.rideTo(metres);
+    await ride.rideTo(metres, frameMs);
   });
   afterAll(() => {
     ride?.end();
@@ -411,7 +413,10 @@ describe('a town of short blocks, with more way in view than a frame reads — #
   // 100 m, about 110 m on at the start, and moves on a block each 40 m: to the
   // bridge street's, the sixth crossroads, from about 90 m to 130 m, and to a
   // sixth junction from about 170 m. 180 m is that and two frames.
-  ridden(OPEN_WORLD_DENSE_STREETS, 180, DENSE_START_COLUMN);
+  // #4701: a second a frame, half the others' rate, still two or more frames
+  // of every block; and what a frame may read is a bound a FRAME, so fewer
+  // frames give the drawing less, not more, time to catch up.
+  ridden(OPEN_WORLD_DENSE_STREETS, 180, DENSE_START_COLUMN, 1_000);
 
   it('draws every way the pop-up offers as road, the bridge street among them', () => {
     const frames = framesRidden();

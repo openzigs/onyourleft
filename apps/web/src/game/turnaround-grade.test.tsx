@@ -186,8 +186,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A quarter second a frame: four samples to each of the driver's one-second writes. */
-const FRAME_MS = 250;
+/** Half a second a frame: two samples to each of the driver's one-second writes, and half the frames of four (#4701). */
+const FRAME_MS = 500;
 
 describe('the gradient sent through a one-point turnaround — #3104', () => {
   it('sends only finite grades inside the clamp, the road’s own, both sides of the turn', async () => {
