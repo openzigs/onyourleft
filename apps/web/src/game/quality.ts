@@ -393,6 +393,39 @@ export interface QualitySettings {
    */
   readonly textureLodBias: number;
   /**
+   * Whether the realistic world's soft shade is worked out on the device on
+   * this rung — [#4682](https://github.com/openzigs/onyourleft/issues/4682),
+   * [ADR 0117](../../../../docs/adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
+   * D-5.5, *"the quality ladder can switch the shade off"*: **`true` on
+   * {@link REALISTIC_LADDER}'s top rung and `false` on every other rung of
+   * both ladders.** So it is among the first things a ride gives up when
+   * frames run late (the maintainer's scope note on #4682, 2026-12-23), with
+   * the scenery cyclists and the litter, before any tree or building.
+   *
+   * A rung without it bakes nothing and holds none of the window's targets
+   * (`shade-window.ts` §`shadeWindowBytes`): no script for a bake, no pass
+   * and no texture read that leaves one texel.
+   *
+   * ⚠️ **It rebuilds no shader**, which is why it can be the first to go. The
+   * ladder climbs back up a rung when frames recover, and a program built
+   * again on every crossing would stall the frame that crosses. On a rung
+   * without it the ground's, the road's and the paths' programs keep the
+   * shade's code and read a one-texel texture that says "no shade"
+   * (`three-renderer.ts` §`NO_SHADE`); the code itself leaves the road's and
+   * the ground's programs only on the rung without {@link surfaceDetail},
+   * which is this ladder's last.
+   *
+   * ⚠️ **Read by the realistic world only**: every stylised rung carries
+   * `false`, and no stylised material is shaded by it.
+   *
+   * ## ⚠️ Provenance — a decision, not a measurement
+   *
+   * What the shade costs on the tablet is the owner's to read (validation
+   * 0002 Part AH, "#4682's rows"), with the owner's page's `?levers=-shade`
+   * as the control.
+   */
+  readonly deviceShade: boolean;
+  /**
    * Which of the two worlds this rung draws — [ADR 0026](../../../../docs/adr/0026-realistic-game-world.md)
    * D-3 and D-10.
    *
@@ -682,6 +715,7 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
   people: 0,
   surfaceDetail: false,
   textureLodBias: 0,
+  deviceShade: false,
   shading: 'lit',
   riderShadows: 'contact',
   world: 'stylised',
@@ -783,6 +817,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: true,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'lit',
     riderShadows: 'contact',
     world: 'stylised',
@@ -819,6 +854,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: false,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'lit',
     riderShadows: 'contact',
     world: 'stylised',
@@ -851,6 +887,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: false,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'flat',
     riderShadows: 'contact',
     world: 'stylised',
@@ -1429,17 +1466,21 @@ const REALISTIC_TOP: QualitySettings = {
   structureItems: REALISTIC_STRUCTURE_ITEMS,
   // #1541: the people, down to rung 4. @see QualitySettings.people
   people: PEOPLE_NEAR_MAX,
+  // #4682: the only rung that works the shade out. @see QualitySettings.deviceShade
+  deviceShade: true,
   world: 'realistic',
   label: 'realistic',
 };
 
-/** #3282 rung 1: the scenery cyclists and the litter, and the work that is not the world. */
+/** #3282 rung 1: the scenery cyclists and the litter, the work that is not the world, and since #4682 the shade. */
 const REALISTIC_NO_CYCLISTS: QualitySettings = {
   ...REALISTIC_TOP,
   scenery: sceneryAt(1),
   // #382 and #390: before any of the world. @see QualitySettings.capture
   capture: false,
   presence: false,
+  // #4682: and the shade worked out on the device, before any of the world it shades.
+  deviceShade: false,
   label: 'realistic, no cyclists or litter',
 };
 

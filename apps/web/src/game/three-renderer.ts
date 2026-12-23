@@ -145,6 +145,7 @@
  */
 
 import {
+  AdditiveBlending,
   AgXToneMapping,
   AmbientLight,
   BackSide,
@@ -173,6 +174,7 @@ import {
   FogExp2,
   Group,
   HalfFloatType,
+  IcosahedronGeometry,
   InstancedBufferAttribute,
   BatchedMesh,
   InstancedMesh,
@@ -188,6 +190,8 @@ import {
   MeshLambertMaterial,
   MeshStandardMaterial,
   NearestFilter,
+  NoBlending,
+  NoColorSpace,
   NoToneMapping,
   OctahedronGeometry,
   OrthographicCamera,
@@ -833,6 +837,29 @@ import {
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
 } from './realistic-look';
+import {
+  boxPlacement,
+  CROWN_LUMPS,
+  crownPlacement,
+  SHADE_ABOVE,
+  SHADE_CAST_FRAGMENT,
+  SHADE_CAST_VERTEX,
+  SHADE_PIECES,
+  SHADE_PLACEMENT_FLOATS,
+  SHADE_RECEIVER_PARS,
+  SHADE_RECEIVER_SAMPLES,
+  SHADE_RECEIVER_VERTEX,
+  SHADE_RECEIVER_VERTEX_PARS,
+  SHADE_SOFTEN_FRAGMENT,
+  SHADE_SOFTEN_VERTEX,
+  SHADE_SUN,
+  ShadeSchedule,
+  shadeFilePlace,
+  softenStep,
+  type ShadeFile,
+  type ShadePiece,
+  type ShadeVector,
+} from './shade-window';
 import {
   directionalFogColour,
   drawnHorizonColour,
@@ -10997,6 +11024,10 @@ export function readsTextureLodBias(material: Material): boolean {
  *   the OUTPUT space for it, as for the canvas, which is what keeps this
  *   table right; `edge-smoothing.test.ts` holds the mark, and the tripwire
  *   names that one target and its two binds and still fails on any other.
+ *   ⚠️ **Since #4682 it binds a second kind**: {@link ShadeWindow}'s targets,
+ *   into which nothing fogged is ever drawn (its three programs are its own
+ *   and read no fog), so this table is converted for no pass it is read in.
+ *   The tripwire names those and their two binds too.
  * - `oylFogShare`: `realistic-light.ts` §`REALISTIC_FOG_DIRECTION_SHARE`, or 0
  *   where the horizon is not the photographed sky's (#544's control).
  * - `oylSkyTurn`: `realistic-light.ts` §`skyRotation`, so a direction in the
@@ -13557,15 +13588,19 @@ export class PavementBelt {
     if (world === 'realistic') {
       this.#tileMetres = REALISTIC_STRUCTURE_SURFACES.paving.tileMetres;
       const finish = STRUCTURE_SURFACE_FINISH.paving;
-      const material = withAtmosphere(
-        withTextureLodBias(
-          constructed(
-            new MeshStandardMaterial({
-              color: finish.tint,
-              roughness: finish.roughness,
-              metalness: finish.metalness,
-              ...(paving === undefined ? {} : { map: paving.colour, normalMap: paving.normal }),
-            }),
+      // #4682: a pavement lies on the ground and is shaded as it is. On a rung
+      // without the shade it reads {@link NO_SHADE}, one texel, and draws as before.
+      const material = withShade(
+        withAtmosphere(
+          withTextureLodBias(
+            constructed(
+              new MeshStandardMaterial({
+                color: finish.tint,
+                roughness: finish.roughness,
+                metalness: finish.metalness,
+                ...(paving === undefined ? {} : { map: paving.colour, normalMap: paving.normal }),
+              }),
+            ),
           ),
         ),
       );
@@ -14044,16 +14079,19 @@ export class FootwayBelt {
   #shown = true;
 
   constructor() {
-    this.#material = withAtmosphere(
-      constructed(
-        new MeshStandardMaterial({
-          vertexColors: true,
-          roughness: 0.92,
-          metalness: 0,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
+    // #4682: shaded as the ground under it is. @see PavementBelt
+    this.#material = withShade(
+      withAtmosphere(
+        constructed(
+          new MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.92,
+            metalness: 0,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          }),
+        ),
       ),
     );
     this.#mesh = new Mesh(new BufferGeometry(), this.#material);
@@ -20221,6 +20259,51 @@ export class RealisticVegetationBelt {
     }
   }
 
+  /**
+   * Every tree and shrub of `items` this belt draws, as what casts shade —
+   * #4682: written into `into` with the crown's own radius and the plant's
+   * height, whatever level it is drawn at, its impostor too. {@link update}'s
+   * own rule for which items those are: in view, and inside the rung's budget
+   * counted over every kind in the frame's order. A rock casts none: it is
+   * under a metre. Stops at the list's capacity. Allocates nothing.
+   *
+   * ⚠️ Not {@link grounded}, which holds only the few plants drawn as meshes:
+   * a blob under an impostor would show through it, and shade lies on the
+   * ground whatever the tree is drawn as.
+   */
+  castShade(items: readonly ScatterItem[], pose: CameraPose, into: BlobCasters): void {
+    into.count = 0;
+    if (!this.#shown) return;
+    let admitted = 0;
+    for (const item of items) {
+      if (!inView(item, pose)) continue;
+      if (admitted >= this.#budget) break;
+      admitted += 1;
+      const each = this.#slotFor(item);
+      if (each === undefined || each.kind === 'rock' || each.shapes.length === 0) continue;
+      const caster = into.casters[into.count];
+      if (caster === undefined) break;
+      const variant = shapeIndexOf(each, item);
+      const footprint = each.footprint[variant];
+      const shape = each.shapes[variant];
+      if (footprint === undefined || shape === undefined) continue;
+      // #3252: the size it is DRAWN at, from the one function every guard reads.
+      const scaled = drawnScale(item);
+      const radius = (footprint.radius * each.fit * scaled.across) / shape.extent;
+      caster.x = item.x;
+      caster.y = item.y;
+      caster.z = item.z;
+      caster.yaw = 0;
+      caster.round = true;
+      caster.halfAlong = radius;
+      caster.halfAcross = radius;
+      caster.centreAlong = 0;
+      caster.height = (footprint.height * each.fit * scaled.up) / shape.extent;
+      caster.strength = 1;
+      into.count += 1;
+    }
+  }
+
   /** One caster into {@link grounded}, if it has room. */
   #ground(
     item: ScatterItem,
@@ -20444,6 +20527,12 @@ export function photographicRoadMaterial(
   tarmacHue = true,
   /** #4639: the tarmac's tone, one more term of the wear. @see RealisticSurfaces.variation */
   varied = true,
+  /**
+   * #4682: shaded by the window's two textures. ⚠️ `false` unless asked:
+   * shade is drawn where a {@link ShadeWindow} feeds it, which is a view's
+   * realistic drawing. @see RealisticSurfaces.shade
+   */
+  shaded = false,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -20556,8 +20645,9 @@ ${tarmacHue ? '  oylRoadMean = oylMeanTexel;' : ''}
           : 'oyl-photographic-road-worn-unbounded'
         : 'oyl-photographic-road'
     }${tarmacHue ? '|tarmac-hue' : ''}${worn && varied ? '|tone' : ''}`;
-  // #619 lever 2 and #622's air, chained after the assignment above.
-  return withAtmosphere(withTextureLodBias(material));
+  // #619 lever 2 and #622's air, chained after the assignment above; #4682's shade last.
+  const breathing = withAtmosphere(withTextureLodBias(material));
+  return shaded ? withShade(breathing) : breathing;
 }
 
 /**
@@ -22286,6 +22376,8 @@ export function photographicGroundMaterial(
   bounded = true,
   /** #4639: the grass's tone and the worn verge. @see RealisticSurfaces.variation */
   varied = true,
+  /** #4682: shaded by the window's two textures; `false` unless asked. @see photographicRoadMaterial */
+  shaded = false,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -22376,10 +22468,11 @@ ${blended ? groundBlendShares(bounded) : ''}
         }${varied ? '|varied' : ''}`
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
-  // and #619 lever 2's bias after both.
-  return withAtmosphere(
+  // and #619 lever 2's bias after both; #4682's shade last.
+  const breathing = withAtmosphere(
     withTextureLodBias(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
   );
+  return shaded ? withShade(breathing) : breathing;
 }
 
 /**
@@ -31252,6 +31345,566 @@ export function setRealisticTints(foliage: TintBound, masonry: TintBound): void 
   realisticTints = { foliage, masonry };
 }
 
+/* ============================================================================
+ * Soft shade worked out on the device, in a window that follows the rider —
+ * #4682, ADR 0117 D-5. `shade-window.ts` decides everything; this draws it.
+ * ========================================================================== */
+
+/** What a shaded program reads where no shade has been drawn: nothing covered. */
+const NO_SHADE: Texture = ((): Texture => {
+  const texture = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat, UnsignedByteType);
+  texture.needsUpdate = true;
+  return texture;
+})();
+
+/**
+ * The shade — #4682. One set of uniforms every shaded realistic material
+ * reads, written by the view that is about to draw ({@link ShadeWindow.apply}),
+ * for {@link REALISTIC_TEXTURE_LOD_BIAS}'s reason: several views share these
+ * materials.
+ *
+ * - `oylShadeSun`, `oylShadeAbove`: the two textures, or {@link NO_SHADE}.
+ * - `oylShadeSunU`, `oylShadeSunV`, `oylShadeSunFrame`: where the sun's lies
+ *   (`shade-window.ts` §`shadeUv`): its two axes, its corner and one over its
+ *   reach. `oylShadeAboveFrame`: the same for the one from above, whose axes
+ *   are the frame's own `x` and `z`.
+ * - `oylShadeShare`: how much of a sun shadow the weather draws
+ *   (`weather-look.ts` §`shadowShareIn`).
+ */
+const SHADE = {
+  oylShadeSun: { value: NO_SHADE },
+  oylShadeAbove: { value: NO_SHADE },
+  oylShadeSunU: { value: new Vector3(1, 0, 0) },
+  oylShadeSunV: { value: new Vector3(0, 0, 1) },
+  oylShadeSunFrame: { value: new Vector4(0, 0, 1, 1) },
+  oylShadeAboveFrame: { value: new Vector4(0, 0, 1, 1) },
+  oylShadeShare: { value: 0 },
+};
+
+/** The materials {@link withShade} has taught. */
+const SHADED = new WeakSet<Material>();
+
+/**
+ * Teaches a lit realistic material to be shaded — #4682: its sun cut by the
+ * sun's texture and its sky by the one from above
+ * (`shade-window.ts` §`SHADE_RECEIVER_SAMPLES`), after three has summed its
+ * light. Two texture reads a fragment, no draw call and no triangle.
+ *
+ * Chained after the material's other injections and keyed apart, for
+ * {@link withAtmosphere}'s reasons; every replacement throws if three's chunk
+ * is not there. Idempotent.
+ */
+function withShade<M extends Material>(material: M): M {
+  if (SHADED.has(material)) return material;
+  SHADED.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4682's shade";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    Object.assign(shader.uniforms, SHADE);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\n${SHADE_RECEIVER_VERTEX_PARS}`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${SHADE_RECEIVER_VERTEX}`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${SHADE_RECEIVER_PARS}`,
+        'fragment',
+        spliced,
+      ),
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>\n${SHADE_RECEIVER_SAMPLES}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-shade`;
+  return material;
+}
+
+/**
+ * Whether a material is shaded — #4682.
+ *
+ * @test-facing held by `shade-drawing.test.ts`, which asserts the ground, the
+ * road and the paths are taught it and that a surface built without it is not
+ */
+export function receivesShade(material: Material): boolean {
+  return SHADED.has(material);
+}
+
+/**
+ * A target one of the shade's textures is drawn into — #4682: square, a byte
+ * a channel, no depth buffer (the cast compares none, ADR 0117 D-5.2) and no
+ * mipmaps. Linear values, never a colour: it is drawn into by
+ * {@link ShadeWindow}'s own three programs and by nothing else.
+ */
+export function shadeTarget(texels: number): WebGLRenderTarget {
+  return new WebGLRenderTarget(texels, texels, {
+    type: UnsignedByteType,
+    format: RGBAFormat,
+    colorSpace: NoColorSpace,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+  });
+}
+
+/** One texture's three targets. @see ShadeWindow */
+interface ShadeTargets {
+  /** What the programs read. */
+  shown: WebGLRenderTarget;
+  /** What the bake under way is drawn into, and shown when it is whole. */
+  next: WebGLRenderTarget;
+  /** What a softening pass goes through. */
+  readonly scratch: WebGLRenderTarget;
+}
+
+/** A crown as the shade casts it: `shade-window.ts` §`CROWN_LUMPS`, 80 triangles. */
+function shadeCrownGeometry(): BufferGeometry {
+  const lumps = CROWN_LUMPS.map(([x, y, z, radius]) =>
+    new IcosahedronGeometry(radius, 0).translate(x, y, z),
+  );
+  const merged = mergeGeometries(lumps);
+  for (const lump of lumps) lump.dispose();
+  return merged;
+}
+
+/** The two textures a file handed a view — ADR 0117 D-5.6. @see ShadeWindow.setFile */
+export interface ShadeFilePictures {
+  readonly sun: Texture;
+  readonly above: Texture;
+}
+
+/**
+ * One of a file's two textures from its decoded bytes — ADR 0117 D-5.6:
+ * `texels` square, four bytes a texel in rows from the texture's `v = 0`, read
+ * as the device's own are (linear values, smoothed between texels, no
+ * mipmaps, nothing repeated past its edge).
+ *
+ * @test-facing the browser gate makes a file's two textures with it
+ * (`game-harness.ts` §`shadeProbe`); no built-in route ships a file yet
+ * (#4641), so nothing in the product decodes one
+ */
+export function shadeFilePicture(bytes: Uint8Array<ArrayBuffer>, texels: number): Texture {
+  if (bytes.length !== texels * texels * 4) {
+    throw new Error(
+      `a shade file's texture of ${String(texels)} texels square holds ` +
+        `${String(texels * texels * 4)} bytes, not ${String(bytes.length)}`,
+    );
+  }
+  const picture = new DataTexture(bytes, texels, texels, RGBAFormat, UnsignedByteType);
+  picture.colorSpace = NoColorSpace;
+  picture.minFilter = LinearFilter;
+  picture.magFilter = LinearFilter;
+  picture.generateMipmaps = false;
+  picture.needsUpdate = true;
+  return picture;
+}
+
+/** Whether a bake is done whole on the frame it is due. @see shadeBakedWhole */
+let shadeWhole = false;
+
+/**
+ * Has every window of shade bake **whole on the frame it is due**, or (the
+ * product's way, `false`) one piece a frame.
+ *
+ * @test-facing the browser gate's page (`game-harness.ts`), whose probes each
+ * move the camera and read a frame or two later, counting its draw calls: a
+ * bake spread over eight frames would be in one of two frames compared and
+ * not in the other. §`shadeProbe` puts the product's way back to read it. And
+ * the owner's page (`realistic-harness.ts`) for its first frame only, in the
+ * place of {@link ThreeGameView.prepare}. The product never calls this
+ */
+export function shadeBakedWhole(on: boolean): void {
+  shadeWhole = on;
+}
+
+/**
+ * The window of shade one view's realistic world holds — #4682, ADR 0117 D-5:
+ * the two textures of `shade-window.ts`, drawn again as the rider moves, one
+ * piece of a bake a frame (`shade-window.ts` §`SHADE_PIECES`).
+ *
+ * ## What it draws, and into what
+ *
+ * A bake draws **stand-ins**, never the scene: a crown for each plant and a
+ * box for each building, from the casters the frame already lists for the
+ * ground blobs (#620). So it asks the page for no scene of its own, and an
+ * open-world ride is the same case as a fixed route. A cast is three calls
+ * (a wipe and the two instanced stand-ins, each only where it has an
+ * instance) and at most 80 triangles a crown and 12 a box; a softening pass
+ * is one call.
+ *
+ * ⚠️ **These calls are not in `renderer.info`, and they ARE a frame's.** They
+ * are drawn before the world, and three resets `renderer.info` when the world
+ * is drawn. A frame that does a piece submits up to three calls more than the
+ * world's own, on six frames of a bake's eight: `realistic-budget.ts`'s call
+ * ceilings are held on a frame that is not moving, which bakes nothing
+ * (`game.browser.spec.ts` §"#4682" counts a bake's frames at the WebGL calls).
+ *
+ * ## ⚠️ The render targets, and #703
+ *
+ * This is the second place this file binds a target
+ * (`realistic-renderer.test.ts` §"#703" holds the list). #703's hazard is a
+ * FOGGED material drawn into a target, for which three converts `fogColor` to
+ * another colour space than {@link ATMOSPHERE}'s table is in. Nothing fogged
+ * is drawn here: the three programs below are this class's own, they read no
+ * fog, no light and no tone mapping, and the world's scene is never drawn
+ * into these targets. The target bound before is put back after every pass.
+ *
+ * Exported for `shade-drawing.test.ts`, for {@link RiderBelt}'s reasons.
+ */
+export class ShadeWindow {
+  readonly schedule = new ShadeSchedule();
+  /** The plants that cast, written by the vegetation belt on a `gather` frame. */
+  readonly crowns: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+  #on = true;
+  #sun: ShadeTargets | undefined;
+  #above: ShadeTargets | undefined;
+  #file: ShadeFilePictures | undefined;
+  readonly #place = {
+    oylShadeU: { value: new Vector3(1, 0, 0) },
+    oylShadeV: { value: new Vector3(0, 0, 1) },
+    oylShadeFrame: { value: new Vector4(0, 0, 1, 1) },
+  };
+  readonly #crownInk = { value: new Vector4(1, 0, 0, 1) };
+  readonly #boxInk = { value: new Vector4(1, 0, 0, 1) };
+  readonly #crownMaterial = this.#castMaterial(this.#crownInk);
+  readonly #boxMaterial = this.#castMaterial(this.#boxInk);
+  readonly #crownMesh = new InstancedMesh(
+    shadeCrownGeometry(),
+    this.#crownMaterial,
+    SCATTER_MAX_ITEMS,
+  );
+  readonly #boxMesh = new InstancedMesh(
+    new BoxGeometry(1, 1, 1),
+    this.#boxMaterial,
+    REALISTIC_STRUCTURE_ITEMS + MAPPED_BUILDING_MAX,
+  );
+  /** Written over the whole target before a cast: three clears to the WORLD's clear colour. */
+  readonly #wipeMaterial = new ShaderMaterial({
+    name: 'oyl-shade-wipe',
+    vertexShader: SHADE_SOFTEN_VERTEX,
+    fragmentShader: 'void main() {\n\tgl_FragColor = vec4( 0.0 );\n}',
+    depthTest: false,
+    depthWrite: false,
+    blending: NoBlending,
+    toneMapped: false,
+  });
+  readonly #softenMaterial = new ShaderMaterial({
+    name: 'oyl-shade-soften',
+    uniforms: { oylSource: { value: null }, oylStep: { value: new Vector2(0, 0) } },
+    vertexShader: SHADE_SOFTEN_VERTEX,
+    fragmentShader: SHADE_SOFTEN_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    blending: NoBlending,
+    toneMapped: false,
+  });
+  readonly #quad = new PlaneGeometry(2, 2);
+  readonly #castScene = new Scene();
+  readonly #softenScene = new Scene();
+  readonly #camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #placement = new Float64Array(SHADE_PLACEMENT_FLOATS);
+  readonly #matrix = new Matrix4();
+  readonly #position = new Vector3();
+  readonly #quaternion = new Quaternion();
+  readonly #scale = new Vector3();
+  readonly #up = new Vector3(0, 1, 0);
+  #pieces = 0;
+
+  constructor() {
+    const wipe = new Mesh(this.#quad, this.#wipeMaterial);
+    // Before the casters, whatever three would sort them by.
+    wipe.renderOrder = -1;
+    for (const mesh of [wipe, this.#crownMesh, this.#boxMesh]) {
+      mesh.frustumCulled = false;
+      this.#castScene.add(mesh);
+    }
+    this.#crownMesh.count = 0;
+    this.#boxMesh.count = 0;
+    const soften = new Mesh(this.#quad, this.#softenMaterial);
+    soften.frustumCulled = false;
+    this.#softenScene.add(soften);
+  }
+
+  /** A cast's material: every stand-in in one flat ink, added to what is there. */
+  #castMaterial(ink: { value: Vector4 }): ShaderMaterial {
+    return new ShaderMaterial({
+      name: 'oyl-shade-cast',
+      uniforms: { ...this.#place, oylShadeInk: ink },
+      vertexShader: SHADE_CAST_VERTEX,
+      fragmentShader: SHADE_CAST_FRAGMENT,
+      side: DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      // A crown over a building must leave both channels of the one from above.
+      blending: AdditiveBlending,
+      toneMapped: false,
+    });
+  }
+
+  /** How many pieces of a bake this window has done. For the tests and the owner's page. */
+  get pieces(): number {
+    return this.#pieces;
+  }
+
+  /** How many buildings the last bake gathered as boxes. For the tests and the browser gate. */
+  get boxes(): number {
+    return this.#boxMesh.count;
+  }
+
+  /** Whether the shade is drawn. @see setOn */
+  get on(): boolean {
+    return this.#on;
+  }
+
+  /** The texture the programs read for the sun, or `undefined` before the first bake. For the tests. */
+  get sunTarget(): WebGLRenderTarget | undefined {
+    return this.#sun?.shown;
+  }
+
+  /** The texture the programs read from above, or `undefined` before the first bake. For the tests. */
+  get aboveTarget(): WebGLRenderTarget | undefined {
+    return this.#above?.shown;
+  }
+
+  /**
+   * Draws the shade, or not: a rung without it (`QualitySettings.deviceShade`,
+   * and `RealisticSurfaces.shade` on the rung that gives up the surface
+   * detail) bakes nothing and holds no target, and {@link apply} hands the
+   * programs {@link NO_SHADE}. It builds no program either way.
+   */
+  setOn(on: boolean): void {
+    if (on === this.#on) return;
+    this.#on = on;
+    if (!on) this.#release();
+  }
+
+  /**
+   * The same two textures from a file — ADR 0117 D-5.6: wherever they cover
+   * the rider they are what the programs read, and nothing is baked. This
+   * window does not own `pictures` and does not dispose of them.
+   * `undefined` lets go of them.
+   */
+  setFile(file: ShadeFile | undefined, pictures?: ShadeFilePictures): void {
+    if (file === undefined || pictures === undefined) {
+      this.#file = undefined;
+      this.schedule.hold(undefined);
+      return;
+    }
+    this.schedule.hold(shadeFilePlace(file));
+    this.#file = pictures;
+  }
+
+  /**
+   * At most one piece of a bake, for a rider at `rider` under `sun`. `boxes`
+   * is asked for the buildings' casters, and to write the plants' into
+   * {@link crowns}, on the one frame of a bake that gathers them.
+   *
+   * @returns the piece done, or `undefined` on a frame with none
+   */
+  step(
+    renderer: WebGLRenderer,
+    rider: ShadeVector,
+    sun: ShadeVector,
+    boxes: () => readonly BlobCasters[],
+  ): ShadePiece | undefined {
+    let piece = this.#piece(renderer, rider, sun, boxes);
+    // The browser gate's: the rest of the bake on the same frame. @see shadeBakedWhole
+    while (shadeWhole && piece !== undefined && piece !== 'show') {
+      piece = this.#piece(renderer, rider, sun, boxes);
+    }
+    return piece;
+  }
+
+  /** @see step */
+  #piece(
+    renderer: WebGLRenderer,
+    rider: ShadeVector,
+    sun: ShadeVector,
+    boxes: () => readonly BlobCasters[],
+  ): ShadePiece | undefined {
+    // A sun at or under the horizon throws no shadow this can place.
+    if (!this.#on || !(sun.y > 0)) return undefined;
+    const step = this.schedule.step(rider, sun);
+    if (step === undefined) return undefined;
+    this.#pieces += 1;
+    const { piece, window } = step;
+    if (piece === 'gather') {
+      this.#gather(boxes());
+      return piece;
+    }
+    if (piece === 'show') {
+      if (!this.schedule.fromFile) {
+        for (const targets of [this.#sun, this.#above]) {
+          if (targets === undefined) continue;
+          const shown = targets.shown;
+          targets.shown = targets.next;
+          targets.next = shown;
+        }
+      }
+      return piece;
+    }
+    const ofSun = piece === 'cast-sun' || piece.startsWith('soften-sun');
+    const texture = ofSun ? SHADE_SUN : SHADE_ABOVE;
+    const targets = ofSun
+      ? (this.#sun ??= this.#targets(SHADE_SUN.texels))
+      : (this.#above ??= this.#targets(SHADE_ABOVE.texels));
+    if (piece === 'cast-sun' || piece === 'cast-above') {
+      const projection = ofSun ? window.sun : window.above;
+      this.#place.oylShadeU.value.set(projection.u.x, projection.u.y, projection.u.z);
+      this.#place.oylShadeV.value.set(projection.v.x, projection.v.y, projection.v.z);
+      this.#place.oylShadeFrame.value.set(
+        projection.minU,
+        projection.minV,
+        1 / projection.span,
+        1 / projection.span,
+      );
+      // From the sun a building is shade as a crown is; from above it is its own channel.
+      this.#boxInk.value.set(ofSun ? 1 : 0, ofSun ? 0 : 1, 0, 1);
+      this.#draw(renderer, targets.next, this.#castScene);
+      return piece;
+    }
+    const across = piece.endsWith('across');
+    const uniforms = this.#softenMaterial.uniforms as {
+      oylSource: { value: Texture | null };
+      oylStep: { value: Vector2 };
+    };
+    uniforms.oylSource.value = (across ? targets.next : targets.scratch).texture;
+    uniforms.oylStep.value.set(across ? softenStep(texture) : 0, across ? 0 : softenStep(texture));
+    this.#draw(renderer, across ? targets.scratch : targets.next, this.#softenScene);
+    return piece;
+  }
+
+  /**
+   * Points every shaded program at what this window shows, with `share` of a
+   * sun shadow (`weather-look.ts` §`shadowShareIn`): {@link NO_SHADE} before
+   * the first bake is whole, and on a rung without the shade.
+   */
+  apply(share: number): void {
+    const shown = this.#on ? this.schedule.shown : undefined;
+    const fromFile = this.schedule.fromFile;
+    const sun = fromFile ? this.#file?.sun : this.#sun?.shown.texture;
+    const above = fromFile ? this.#file?.above : this.#above?.shown.texture;
+    if (shown === undefined || sun === undefined || above === undefined) {
+      SHADE.oylShadeSun.value = NO_SHADE;
+      SHADE.oylShadeAbove.value = NO_SHADE;
+      SHADE.oylShadeShare.value = 0;
+      return;
+    }
+    SHADE.oylShadeSun.value = sun;
+    SHADE.oylShadeAbove.value = above;
+    SHADE.oylShadeSunU.value.set(shown.sun.u.x, shown.sun.u.y, shown.sun.u.z);
+    SHADE.oylShadeSunV.value.set(shown.sun.v.x, shown.sun.v.y, shown.sun.v.z);
+    SHADE.oylShadeSunFrame.value.set(
+      shown.sun.minU,
+      shown.sun.minV,
+      1 / shown.sun.span,
+      1 / shown.sun.span,
+    );
+    SHADE.oylShadeAboveFrame.value.set(
+      shown.above.minU,
+      shown.above.minV,
+      1 / shown.above.span,
+      1 / shown.above.span,
+    );
+    SHADE.oylShadeShare.value = share;
+  }
+
+  dispose(): void {
+    this.#release();
+    this.#crownMesh.geometry.dispose();
+    this.#crownMesh.dispose();
+    this.#boxMesh.geometry.dispose();
+    this.#boxMesh.dispose();
+    this.#quad.dispose();
+    this.#crownMaterial.dispose();
+    this.#boxMaterial.dispose();
+    this.#wipeMaterial.dispose();
+    this.#softenMaterial.dispose();
+    // A view that is going must not leave another's programs reading its targets.
+    if (SHADE.oylShadeSun.value !== NO_SHADE) this.apply(0);
+  }
+
+  /** The stand-ins' matrices, from the plants in {@link crowns} and the buildings in `boxes`. */
+  #gather(boxes: readonly BlobCasters[]): void {
+    let crowns = 0;
+    const crownRoom = this.#crownMesh.instanceMatrix.count;
+    for (let at = 0; at < this.crowns.count && crowns < crownRoom; at += 1) {
+      crownPlacement(this.crowns.casters[at] as BlobCaster, this.#placement);
+      this.#crownMesh.setMatrixAt(crowns, this.#placed());
+      crowns += 1;
+    }
+    this.#crownMesh.count = crowns;
+    this.#crownMesh.instanceMatrix.needsUpdate = true;
+    let placed = 0;
+    const boxRoom = this.#boxMesh.instanceMatrix.count;
+    for (const list of boxes) {
+      for (let at = 0; at < list.count && placed < boxRoom; at += 1) {
+        const caster = list.casters[at] as BlobCaster;
+        // A round caster among the buildings is a plant the blobs drew: the crowns have it.
+        if (caster.round) continue;
+        boxPlacement(caster, this.#placement);
+        this.#boxMesh.setMatrixAt(placed, this.#placed());
+        placed += 1;
+      }
+    }
+    this.#boxMesh.count = placed;
+    this.#boxMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** {@link #placement} as a matrix. */
+  #placed(): Matrix4 {
+    const at = this.#placement;
+    this.#position.set(at[0] as number, at[1] as number, at[2]);
+    this.#quaternion.setFromAxisAngle(this.#up, at[3] as number);
+    this.#scale.set(at[4] as number, at[5] as number, at[6]);
+    return this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+  }
+
+  #targets(texels: number): ShadeTargets {
+    return { shown: shadeTarget(texels), next: shadeTarget(texels), scratch: shadeTarget(texels) };
+  }
+
+  /** One pass into `target`, and the target that was bound before put back. */
+  #draw(renderer: WebGLRenderer, target: WebGLRenderTarget, scene: Scene): void {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    try {
+      renderer.render(scene, this.#camera);
+    } finally {
+      // A pass that throws (`ride-fault.ts`) must not leave the world drawing into a texture.
+      renderer.setRenderTarget(before);
+    }
+  }
+
+  /** Lets go of every target and forgets every bake. */
+  #release(): void {
+    for (const targets of [this.#sun, this.#above]) {
+      targets?.shown.dispose();
+      targets?.next.dispose();
+      targets?.scratch.dispose();
+    }
+    this.#sun = undefined;
+    this.#above = undefined;
+    this.schedule.reset();
+  }
+}
+
 /**
  * How the trees are drawn in every view built after {@link setTreeLevels} —
  * the product's levels, unless the browser gate is building its control.
@@ -31300,6 +31953,12 @@ class RealisticDrawing {
   /** What {@link shadows} casts. For the browser gate. */
   readonly silhouette: RiderSilhouette;
   readonly grounding: GroundBlobBelt;
+  /** #4682: the window of soft shade the ground, the road and the paths read. */
+  readonly shade = new ShadeWindow();
+  /** #4682: what {@link shadeScenery} hands a bake for its buildings. */
+  readonly #shadeBoxes: BlobCasters[] = [];
+  /** #4682: whether this rung works the shade out. @see QualitySettings.deviceShade */
+  #shadeRung = true;
   /** The start and finish gantries — #679. */
   readonly gantries: GantryBelt;
   /** The wordmark's boards, on every gate (the finish's since #978) and the billboards — #966. */
@@ -31439,6 +32098,7 @@ class RealisticDrawing {
     this.decorations = new DecorationBelt('realistic');
     this.villageHouses = new VillageHouseBelt(world.houses);
     this.#casterLists = [this.vegetation.grounded, this.#structureCasters, NO_BLOB_CASTERS];
+    this.shade.setOn(surfaces.shade && this.#shadeRung);
     this.#road = this.#roadMaterial();
     this.#ground = this.#groundMaterial();
     this.environment = environment;
@@ -31496,16 +32156,20 @@ class RealisticDrawing {
     this.#surfaces = surfaces;
     const rebound = surfaces.bounded !== was.bounded;
     const revaried = surfaces.variation !== was.variation;
+    // #4682: both programs carry the shade's code or neither does.
+    const reshaded = surfaces.shade !== was.shade;
+    this.shade.setOn(surfaces.shade && this.#shadeRung);
     if (
       surfaces.roadWear !== was.roadWear ||
       surfaces.tarmacHue !== was.tarmacHue ||
       revaried ||
-      rebound
+      rebound ||
+      reshaded
     ) {
       this.#road.dispose();
       this.#road = wettened(this.#roadMaterial(), this.#wet);
     }
-    if (surfaces.groundBlend !== was.groundBlend || revaried || rebound) {
+    if (surfaces.groundBlend !== was.groundBlend || revaried || rebound || reshaded) {
       this.#ground.dispose();
       this.#ground = this.#groundMaterial();
     }
@@ -31520,6 +32184,7 @@ class RealisticDrawing {
       this.#surfaces.bounded,
       this.#surfaces.tarmacHue,
       this.#surfaces.variation,
+      this.#surfaces.shade,
     );
   }
 
@@ -31547,6 +32212,7 @@ class RealisticDrawing {
         : { treeLine: fields.treeLine },
       this.#surfaces.bounded,
       this.#surfaces.variation,
+      this.#surfaces.shade,
     );
   }
 
@@ -31640,11 +32306,15 @@ class RealisticDrawing {
   /**
    * What this rung sheds inside the belts this drawing owns — #3282: the
    * litter, the far band of people, the nearest trees' level and the mapped
-   * buildings' reach. The view calls it with every rung, and once as the
-   * drawing is built, so a drawing made on a lower rung starts on it.
+   * buildings' reach; and since #4682 the window of shade, which a rung
+   * without `deviceShade` neither bakes nor holds, its programs untouched
+   * ({@link ShadeWindow.setOn}). The view calls it with every rung, and once
+   * as the drawing is built, so a drawing made on a lower rung starts on it.
    * @see QualitySettings.scenery
    */
   setRung(settings: QualitySettings): void {
+    this.#shadeRung = settings.deviceShade;
+    this.shade.setOn(this.#surfaces.shade && this.#shadeRung);
     this.furniture.setLitter(settings.scenery.litter);
     this.furniture.setLooks(settings.scenery.litter);
     this.people.setFarBand(settings.scenery.farPeople);
@@ -31804,6 +32474,31 @@ class RealisticDrawing {
     this.grounding.update(this.#casterLists, corridor, terrain, sun);
   }
 
+  /**
+   * At most one piece of the shade's bake — #4682. Called after
+   * {@link groundScenery}, whose structure casters a bake reads: the
+   * procedural structures and the village models this frame, and the mapped
+   * buildings as their last refill wrote them. The plants are every tree and
+   * shrub of `items` the vegetation belt draws, whatever it draws them as
+   * ({@link RealisticVegetationBelt.castShade}). All of it only on the one
+   * frame of a bake that gathers: every other frame this reads two numbers.
+   */
+  shadeScenery(
+    renderer: WebGLRenderer,
+    items: readonly ScatterItem[],
+    pose: CameraPose,
+    sun: SunStyle,
+  ): ShadePiece | undefined {
+    return this.shade.step(renderer, pose, sun, () => {
+      this.vegetation.castShade(items, pose, this.shade.crowns);
+      this.#shadeBoxes.length = 0;
+      this.#shadeBoxes.push(this.#structureCasters);
+      // The mapped belt's own list is empty while it draws nothing.
+      if (this.#mapped !== undefined) this.#shadeBoxes.push(this.#mapped.grounded);
+      return this.#shadeBoxes;
+    });
+  }
+
   /** @see mappedBlobsShownOf */
   mappedBlobsShown(on: boolean): void {
     this.#mappedBlobs = on;
@@ -31834,6 +32529,7 @@ class RealisticDrawing {
     this.riders.dispose();
     this.shadows.dispose();
     this.grounding.dispose();
+    this.shade.dispose();
     this.gantries.dispose();
     this.logos.dispose();
     this.signs.dispose();
@@ -32785,6 +33481,17 @@ export interface RealisticSurfaces {
    * rung gives it up with the rest of the surface detail.
    */
   readonly variation: boolean;
+  /**
+   * #4682: the soft shade worked out on the device ({@link ShadeWindow}). The
+   * road's and the ground's programs are built with its code, and the window
+   * is baked; `false` builds both without it and bakes nothing. ⚠️ The view
+   * builds its code in only on a rung with `QualitySettings.surfaceDetail`,
+   * as it does {@link variation}: the realistic ladder's last rung gives it
+   * up. ⚠️ And it BAKES only on a rung with `QualitySettings.deviceShade`,
+   * the top one: the rungs between keep the code and read no shade, so that
+   * a ride crossing that rung either way compiles nothing.
+   */
+  readonly shade: boolean;
 }
 
 /** What the product draws: all of it, bounded. */
@@ -32794,6 +33501,7 @@ const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
   bounded: true,
   tarmacHue: true,
   variation: true,
+  shade: true,
 };
 
 /**
@@ -32812,6 +33520,19 @@ const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
  */
 export function realisticSurfacesOf(view: GameView, surfaces: RealisticSurfaces): void {
   if (view instanceof ThreeGameView) view.realisticSurfaces(surfaces);
+}
+
+/**
+ * The window of soft shade a view's realistic world holds, or `undefined`
+ * while it draws the stylised world — #4682.
+ *
+ * @test-facing the browser gate reads what was baked off it and hands it a
+ * file's two textures (`game-harness.ts` §`shadeProbe`), and the owner's page
+ * reports its bakes (`realistic-harness.ts` §`RealisticSample.shadeBakes`);
+ * the product bakes it from `ThreeGameView.render` and asks nothing of it
+ */
+export function shadeWindowOf(view: GameView): ShadeWindow | undefined {
+  return view instanceof ThreeGameView ? view.shadeWindow() : undefined;
 }
 
 /**
@@ -33805,6 +34526,8 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylSkyTurn.value = this.#air?.turn ?? 0;
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
+      // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
+      this.#realistic?.shade.apply(shadow);
     }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
@@ -33943,6 +34666,10 @@ class ThreeGameView implements GameView {
       frame.terrain.mesh,
       frame.world.sun,
     );
+    // #4682: and at most one piece of the shade's bake, from those casters.
+    // The plants are `placed`, not `scenery`: a tree the near plane cut from
+    // this frame still stands, and its shade lies ahead of the camera.
+    this.#bakeShade(placed, frame);
     // #783: a realistic frame draws the nearest remote riders realistically,
     // the next few stylised, and no more. @see realisticRemoteSplit
     const realisticFrame = this.#drawing === 'realistic';
@@ -34314,6 +35041,13 @@ class ThreeGameView implements GameView {
     }
     try {
       this.#stage(frame);
+      // #4682: the first window of shade whole, here where a ride is still
+      // loading, so that no ride's first frames are drawn unshaded and its
+      // three programs are among those this waits for.
+      const placed = withMarkerPosts(frame, this.#drawing);
+      for (let piece = 0; piece < SHADE_PIECES.length; piece += 1) {
+        if (this.#bakeShade(placed, frame) === 'show') break;
+      }
       // #3287: and the program the batched scenery is drawn with, whether or
       // not this frame holds any of it.
       this.#scatter.warm();
@@ -34764,6 +35498,20 @@ class ThreeGameView implements GameView {
     this.#decorationKinds = kinds;
   }
 
+  /**
+   * At most one piece of the realistic world's shade — #4682; nothing in the
+   * stylised world, which draws none. @see RealisticDrawing.shadeScenery
+   */
+  #bakeShade(items: readonly ScatterItem[], frame: SceneFrame): ShadePiece | undefined {
+    if (this.#renderer === undefined || this.#drawing !== 'realistic') return undefined;
+    return this.#realistic?.shadeScenery(this.#renderer, items, frame.camera, frame.world.sun);
+  }
+
+  /** @see shadeWindowOf */
+  shadeWindow(): ShadeWindow | undefined {
+    return this.#drawing === 'realistic' ? this.#realistic?.shade : undefined;
+  }
+
   /** @see realisticSurfacesOf */
   realisticSurfaces(surfaces: RealisticSurfaces): void {
     this.#surfaces = surfaces;
@@ -34779,8 +35527,9 @@ class ThreeGameView implements GameView {
    */
   #surfacesDrawn(): RealisticSurfaces {
     const surfaces = this.#surfaces;
-    return surfaces.variation && !this.#quality.surfaceDetail
-      ? { ...surfaces, variation: false }
+    // #4682: and the shade with it, the window's bakes too.
+    return (surfaces.variation || surfaces.shade) && !this.#quality.surfaceDetail
+      ? { ...surfaces, variation: false, shade: false }
       : surfaces;
   }
 

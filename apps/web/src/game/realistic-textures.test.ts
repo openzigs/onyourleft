@@ -95,6 +95,7 @@ import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
 import { scatterSeed } from './scatter';
+import { SHADE_PIECES } from './shade-window';
 import { siteAt, siteSpacing, type Site } from './settlements';
 import { streetsAt } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
@@ -5166,7 +5167,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
           vertexShader:
             '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}',
           fragmentShader:
-            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <fog_fragment>\n}',
+            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}',
           defines: {},
         };
         ground.onBeforeCompile(shader, undefined);
@@ -5229,6 +5230,191 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       realistic.destroy();
     }
   }, 120_000);
+});
+
+describe('the shade worked out on the device, baked by a view from the frames it draws — #4682', () => {
+  it('bakes a window a piece a frame, hands the ground its textures, gives it up on the first rung down and its code up with the surface detail', async () => {
+    // `ThreeGameView.render` itself, on the loaded world, as §"#1623" above
+    // has it: nothing here calls `ShadeWindow.step` or `apply`. The world is
+    // the one that case loaded (`loadedForAView`), so this pays for a view
+    // and its frames. What the GPU then draws is `game.browser.spec.ts` §"#4682".
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const buildings = mappedBuildingsOf(
+      footprintPlans(town.corridor, land, town.profile, town.origin).plans,
+    );
+    const scene = await import('./scene');
+    const framed = (): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+        worldCorridor: town.corridor,
+        landClass: land,
+        mappedBuildings: buildings,
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+      });
+    const top = REALISTIC_LADDER[0];
+    const last = REALISTIC_LADDER.at(-1);
+    if (top === undefined || last === undefined) throw new Error('no realistic rung');
+    // Non-vacuity: the last rung is the one without the surface detail.
+    expect(top.surfaceDetail).toBe(true);
+    expect(last.surfaceDetail).toBe(false);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const realistic = renderer.threeGameRenderer.create(blindCanvas(), top);
+    const stylised = renderer.threeGameRenderer.create(blindCanvas(), qualitySettings(0));
+    try {
+      // The stylised world draws no shade and holds no window.
+      expect(renderer.shadeWindowOf(stylised)).toBeUndefined();
+      const shade = renderer.shadeWindowOf(realistic);
+      if (shade === undefined) throw new Error('the realistic view holds no window of shade');
+      /** The ground's own program, as three would compile it: its key and what it reads. */
+      const ground = (): {
+        key: string;
+        uniforms: Record<string, { value: unknown } | undefined>;
+      } => {
+        const material = (realistic as unknown as StagedView).terrainMesh.material as {
+          onBeforeCompile(shader: unknown, renderer: unknown): void;
+          customProgramCacheKey(): string;
+        };
+        const shader = {
+          uniforms: {} as Record<string, { value: unknown } | undefined>,
+          vertexShader:
+            '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}',
+          fragmentShader:
+            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}',
+          defines: {},
+        };
+        material.onBeforeCompile(shader, undefined);
+        return { key: material.customProgramCacheKey(), uniforms: shader.uniforms };
+      };
+
+      // A piece a frame, and nothing shown until the eighth has made it whole.
+      expect(shade.on).toBe(true);
+      for (let frame = 1; frame < SHADE_PIECES.length; frame += 1) {
+        realistic.render(framed());
+        expect(shade.pieces, String(frame)).toBe(frame);
+        expect(shade.schedule.shown, String(frame)).toBeUndefined();
+        expect(ground().uniforms['oylShadeShare']?.value, String(frame)).toBe(0);
+      }
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(1);
+      const camera = framed().camera;
+      expect(shade.schedule.shown?.centre).toEqual({ x: camera.x, y: camera.y, z: camera.z });
+      // The town's own trees were cast, from the frame's own list.
+      expect(shade.crowns.count).toBeGreaterThan(0);
+      // And the ground's program is built with the shade and reads this window's sun texture.
+      const shaded = ground();
+      expect(shaded.key).toContain('|oyl-shade');
+      expect(shade.sunTarget).toBeDefined();
+      expect(shaded.uniforms['oylShadeSun']?.value).toBe(shade.sunTarget?.texture);
+      expect(shaded.uniforms['oylShadeAbove']?.value).toBe(shade.aboveTarget?.texture);
+      expect(shaded.uniforms['oylShadeShare']?.value).toBeGreaterThan(0);
+      // A rider who has not moved bakes nothing more.
+      realistic.render(framed());
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      /** The road's and the ground's program keys, as the scene's meshes hold them. */
+      const keys = (): readonly string[] => renderer.realisticSurfaceKeysOf(realistic);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+
+      // The owner's page's `-shade` lever, which changes nothing else: both
+      // programs are built again without the shade, and the window is let go.
+      const drawn = {
+        groundBlend: true,
+        roadWear: true,
+        bounded: true,
+        tarmacHue: true,
+        variation: true,
+      };
+      renderer.realisticSurfacesOf(realistic, { ...drawn, shade: false });
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      // A frame, as the keys are read off the meshes it dresses; it bakes nothing.
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) {
+        expect(key).not.toContain('oyl-shade');
+        // Non-vacuity: still this rung's programs, the variation in them.
+        expect(key).toMatch(/\|tone|\|varied/);
+      }
+      renderer.realisticSurfacesOf(realistic, { ...drawn, shade: true });
+      expect(shade.on).toBe(true);
+      // A window let go is baked again from its first piece.
+      for (let frame = 0; frame < SHADE_PIECES.length; frame += 1) realistic.render(framed());
+      expect(shade.pieces).toBe(2 * SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(2);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+
+      // The FIRST rung down gives the shade up, before any of the world it
+      // shades (`QualitySettings.deviceShade`), and builds nothing to do it:
+      // no target and no bake, and the ground's own material still, the
+      // shade's code in it reading one texel that says "no shade".
+      const second = REALISTIC_LADDER[1];
+      if (second === undefined) throw new Error('no second realistic rung');
+      // Non-vacuity: the rung the shade goes on is not the one the detail goes on.
+      expect(top.deviceShade).toBe(true);
+      expect(second.deviceShade).toBe(false);
+      expect(second.surfaceDetail).toBe(true);
+      const worn = (): unknown => (realistic as unknown as StagedView).terrainMesh.material;
+      const before = worn();
+      realistic.setQuality(second);
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      expect(shade.aboveTarget).toBeUndefined();
+      realistic.render(framed());
+      realistic.render(framed());
+      expect(shade.pieces).toBe(2 * SHADE_PIECES.length);
+      expect(shade.schedule.shown).toBeUndefined();
+      expect(worn()).toBe(before);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+      const unshaded = ground();
+      expect(unshaded.uniforms['oylShadeShare']?.value).toBe(0);
+      const texel = unshaded.uniforms['oylShadeSun']?.value as {
+        image: { width: number; height: number };
+      };
+      expect([texel.image.width, texel.image.height]).toEqual([1, 1]);
+      expect(unshaded.uniforms['oylShadeAbove']?.value).toBe(texel);
+      // And the top rung bakes it again from the first piece, the material still the same one.
+      realistic.setQuality(top);
+      expect(shade.on).toBe(true);
+      for (let frame = 0; frame < SHADE_PIECES.length; frame += 1) realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(3);
+      expect(worn()).toBe(before);
+      expect(ground().uniforms['oylShadeSun']?.value).toBe(shade.sunTarget?.texture);
+
+      // The ladder's last rung gives the shade's code up with the surface
+      // detail: no target, no bake, and a ground program with none of it.
+      realistic.setQuality(last);
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).not.toContain('oyl-shade');
+      expect(ground().uniforms['oylShadeSun']).toBeUndefined();
+      // And the top rung bakes again, from the first piece.
+      realistic.setQuality(top);
+      expect(shade.on).toBe(true);
+      realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length + 1);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+      expect(ground().uniforms['oylShadeShare']?.value).toBe(0);
+    } finally {
+      stylised.destroy();
+      realistic.destroy();
+    }
+  });
 });
 
 describe('a ride’s own frame draws the rider the athlete chose — #2839, PR #2845’s review', () => {

@@ -271,6 +271,9 @@ import {
   roadWearOf,
   groundBlendOf,
   realisticSurfacesOf,
+  shadeBakedWhole,
+  shadeFilePicture,
+  shadeWindowOf,
   realisticSurfaceUniformsOf,
   impostorsLitOf,
   foliageStillOf,
@@ -337,6 +340,13 @@ import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
 import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import {
+  CROWN_MIDDLE_SHARE,
+  SHADE_PIECES,
+  sunAxes,
+  type ShadeFile,
+  type ShadeVector,
+} from '../src/game/shade-window';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import {
@@ -9640,6 +9650,8 @@ export interface RealisticMeasurement {
   readonly surfaceBounds: SurfaceBoundsMeasurement;
   /** #4639: the road's hue, the tarmac's tone and the grass, read off the buffer. @see surfaceLookProbe */
   readonly surfaceLook: SurfaceLookMeasurement;
+  /** #4682: the shade worked out on the device, read off the buffer. @see shadeProbe */
+  readonly shade: ShadeMeasurement;
   /** #1523: the wooded frame with the firs' depth pre-pass and without, read back. @see firPrepassProbe */
   readonly firPrepass: FirPrepassMeasurement;
   /** #1534: the vegetation drawn on a village's ground, cleared and not. @see settlementClearingProbe */
@@ -10062,8 +10074,11 @@ const WEAR_PROBE_AHEAD: readonly number[] = [14, 15, 16, 17, 18, 19, 20, 21, 22,
  * 7.7 % with the wear off, which is no control at all. On a slant the strip
  * crosses the tile's columns as it goes, and the photograph averages out.
  */
-function slantedLevelRoute(grade = 0): ReturnType<typeof northRoute> {
-  const bearing = (WEAR_PROBE_BEARING_DEGREES * Math.PI) / 180;
+function slantedLevelRoute(
+  grade = 0,
+  bearingDegrees = WEAR_PROBE_BEARING_DEGREES,
+): ReturnType<typeof northRoute> {
+  const bearing = (bearingDegrees * Math.PI) / 180;
   const metresPerDegree = 111_320;
   const points: RoutePoint[] = [];
   for (let along = 0; along <= 2_000; along += 10) {
@@ -10440,6 +10455,7 @@ const SURFACES_DRAWN: RealisticSurfaces = {
   bounded: true,
   tarmacHue: true,
   variation: true,
+  shade: true,
 };
 
 /** @see SurfaceProgramMeasurement */
@@ -10741,6 +10757,318 @@ function surfaceLookProbe(
     wornBlue: blueMoved(worn),
     grassBlue: blueMoved(grass),
     grassLargest: Math.max(...grass.map(shareMoved)),
+  };
+}
+
+/**
+ * #4682 — one tree beside a level road, and the shade worked out on the
+ * device read off the drawing buffer: the same frame drawn with the shade and
+ * without it (`shade: false`), under two windows baked 20 m apart, and with a
+ * file's two textures in the window's place (ADR 0117 D-5.6).
+ *
+ * Everything else in each pair of frames is the same, so what differs is what
+ * the shade DREW, which no uniform and no program key can say.
+ */
+export interface ShadeMeasurement {
+  readonly measured: boolean;
+  /** The plants the bake held as casters, and the whole bakes the window had made by the end. */
+  readonly casters: number;
+  readonly bakes: number;
+  /**
+   * The left lane under the tree's shade: how many samples were read, and
+   * their luminance with the shade over without it.
+   */
+  readonly shadedSamples: number;
+  readonly shaded: number;
+  /**
+   * Road and ground well clear of the tree: how many samples were read, and
+   * the most any channel of any moved with the shade.
+   */
+  readonly openSamples: number;
+  readonly openLargest: number;
+  /**
+   * The ground about the shade, its soft rim included, drawn under a window
+   * baked 10 m behind this frame and under one baked 10 m ahead of it: how
+   * many samples lie on the rim, and the most any channel of any sample moved
+   * between the two windows.
+   */
+  readonly rimSamples: number;
+  readonly rebakeLargest: number;
+  /**
+   * What a bake costs the frames it is spread over: the draw calls each of
+   * the ten frames after the camera moved 30 m submitted beyond a frame with
+   * no bake in it, counted at the WebGL calls. A bake is eight of them.
+   */
+  readonly bakeCalls: readonly number[];
+  /** The crown the bake cast, and where the middle of its shadow falls from the tree, in metres. */
+  readonly crown: { readonly radius: number; readonly height: number };
+  readonly fall: { readonly ahead: number; readonly across: number };
+  /**
+   * A file whose sun texture shades everything left of the road's centre line
+   * and nothing right of it: the left lane's luminance with it over without
+   * any shade, the most any channel moved on the right, and how many bakes the
+   * device made while the file covered the rider.
+   */
+  readonly fileShaded: number;
+  readonly fileOpenLargest: number;
+  readonly fileBakes: number;
+}
+
+const NO_SHADE: ShadeMeasurement = {
+  measured: false,
+  casters: 0,
+  bakes: 0,
+  shadedSamples: 0,
+  shaded: 1,
+  openSamples: 0,
+  openLargest: 0,
+  rimSamples: 0,
+  rebakeLargest: 0,
+  bakeCalls: [],
+  crown: { radius: 0, height: 0 },
+  fall: { ahead: 0, across: 0 },
+  fileShaded: 1,
+  fileOpenLargest: 0,
+  fileBakes: 0,
+};
+
+/**
+ * Where {@link shadeProbe}'s tree stands: 18 m up the road and 4 m left of its
+ * centre line, half a metre off the tarmac, twice as big as it grows, so that
+ * the middle of its shadow reaches the lane beside it. Left, because the rider
+ * and the camera hold the right-hand lane (#546) and the shade is read off the
+ * lane they are not in. ⚠️ Off the LANE and not off the verge: the chase
+ * camera is a metre and a half up, so at 18 m a verge 10 cm off the road's
+ * level is read more than a metre from where it was asked for.
+ */
+const SHADE_TREE = { ahead: 18, across: -4, scale: 2 } as const;
+
+/**
+ * The bearing {@link shadeProbe} rides on, in degrees: **217**, the wear
+ * probe's road ridden the other way. That is 8° off the sun's own bearing
+ * (`world.ts` §`SUN_AZIMUTH_DEGREES`), so a tree's shadow is thrown towards
+ * the camera and lies on the ground in front of it. ⚠️ On the wear probe's
+ * 37° the shadow falls behind the tree, and the camera reads the tree's own
+ * crown where the shade is: measured, a sixth darker and not two thirds.
+ */
+const SHADE_PROBE_BEARING_DEGREES = 217;
+
+/** How many texels square each of {@link shadeProbe}'s file's two textures is. */
+const SHADE_FILE_TEXELS = 256;
+
+/** How much ground each of them covers, in metres: the rider is at its middle. */
+const SHADE_FILE_SPAN_METRES = 320;
+
+/** @see ShadeMeasurement */
+function shadeProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  riding: (profile: ReturnType<typeof northRoute>, distance: number) => SceneFrame,
+): ShadeMeasurement {
+  const route = slantedLevelRoute(0, SHADE_PROBE_BEARING_DEGREES);
+  const bare: SceneFrame = { ...riding(route, 400), markers: [], scatter: [] };
+  const stand = onTheRoad(bare, SHADE_TREE.ahead, SHADE_TREE.across);
+  const tree: ScatterItem = {
+    kind: 'tree-broadleaf',
+    x: stand.x,
+    y: stand.y,
+    z: stand.z,
+    rotation: 0,
+    scale: SHADE_TREE.scale,
+    variant: 0,
+  };
+  const at = (distance: number): SceneFrame => ({
+    ...riding(route, distance),
+    markers: [],
+    scatter: [tree],
+  });
+  const frame = at(400);
+  const drawn = (): Uint8Array => {
+    // More than twice: the tree's hand-over between levels has settled.
+    for (let render = 0; render < 4; render += 1) view.render(frame);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  /** A window with nothing baked, then one baked whole about the camera at `distance`. */
+  const bakedAt = (distance: number): void => {
+    realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
+    realisticSurfacesOf(view, SURFACES_DRAWN);
+    const from = at(distance);
+    for (let piece = 0; piece <= SHADE_PIECES.length; piece += 1) view.render(from);
+  };
+  pavementsShownOf(view, false);
+  // The product's way: a piece of a bake a frame.
+  shadeBakedWhole(false);
+  bakedAt(390);
+  const baked = shadeWindowOf(view);
+  if (baked === undefined) {
+    pavementsShownOf(view, true);
+    shadeBakedWhole(true);
+    return NO_SHADE;
+  }
+  const behind = drawn();
+  bakedAt(410);
+  const ahead = drawn();
+  const caster = baked.crowns.casters[0];
+  const casters = baked.crowns.count;
+  // 30 m on, which is past `SHADE_REBAKE_METRES`: the bake's eight frames and two after them.
+  const frameCalls: number[] = [];
+  countingDrawCalls((calls) => {
+    const on = at(440);
+    for (let render = 0; render < SHADE_PIECES.length + 2; render += 1) {
+      const before = calls();
+      view.render(on);
+      frameCalls.push(calls() - before);
+    }
+  });
+  const steady = frameCalls.at(-1) ?? 0;
+  const bakeCalls = frameCalls.map((calls) => calls - steady);
+
+  // A file whose sun texture is all shade left of the centre line: each texel
+  // is a line down the sun, and it is shaded if that line meets the road's
+  // level left of the line.
+  const sun = frame.world.sun;
+  const axes = sunAxes(sun);
+  const pose = frame.camera;
+  const origin = onTheRoad(frame, 0, 0);
+  const span = SHADE_FILE_SPAN_METRES;
+  const texels = SHADE_FILE_TEXELS;
+  const along = (v: ShadeVector, x: number, y: number, z: number): number =>
+    v.x * x + v.y * y + v.z * z;
+  const minU = along(axes.u, pose.x, pose.y, pose.z) - span / 2;
+  const minV = along(axes.v, pose.x, pose.y, pose.z) - span / 2;
+  const sunBytes = new Uint8Array(new ArrayBuffer(texels * texels * 4));
+  for (let row = 0; row < texels; row += 1) {
+    for (let column = 0; column < texels; column += 1) {
+      const u = minU + ((column + 0.5) / texels) * span;
+      const v = minV + ((row + 0.5) / texels) * span;
+      // The point of the texel's line at the road's level.
+      const lift =
+        (origin.y - (u * axes.u.y + v * axes.v.y)) / (axes.toward.y === 0 ? 1 : axes.toward.y);
+      const x = u * axes.u.x + v * axes.v.x + lift * axes.toward.x;
+      const z = u * axes.u.z + v * axes.v.z + lift * axes.toward.z;
+      // Its distance right of the centre line, as `onTheRoad` has `across`.
+      const across = -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX;
+      sunBytes[(row * texels + column) * 4] = across < 0 ? 255 : 0;
+    }
+  }
+  const file: ShadeFile = {
+    toward: [axes.toward.x, axes.toward.y, axes.toward.z],
+    sun: {
+      u: [axes.u.x, axes.u.y, axes.u.z],
+      v: [axes.v.x, axes.v.y, axes.v.z],
+      minU,
+      minV,
+      span,
+    },
+    above: { minX: pose.x - span / 2, minZ: pose.z - span / 2, span },
+  };
+  const pictures = {
+    sun: shadeFilePicture(sunBytes, texels),
+    // Nothing overhead: a file's shade from the sun alone.
+    above: shadeFilePicture(new Uint8Array(new ArrayBuffer(4)), 1),
+  };
+  const bakesBefore = baked.schedule.bakes;
+  baked.setFile(file, pictures);
+  const fromFile = drawn();
+  const fileBakes = baked.schedule.bakes - bakesBefore;
+  baked.setFile(undefined);
+  pictures.sun.dispose();
+  pictures.above.dispose();
+
+  realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
+  const without = drawn();
+  // Last, so every probe after this one draws the product's surfaces, each
+  // bake whole on its frame as this page has them.
+  realisticSurfacesOf(view, SURFACES_DRAWN);
+  pavementsShownOf(view, true);
+  shadeBakedWhole(true);
+  // And the frame the probe before this one left: no scenery. The trees hand
+  // over between their levels across frames, and a probe that reads its second
+  // frame must not start from this one's tree.
+  view.render(bare);
+  view.render(bare);
+  const bakes = baked.schedule.bakes;
+  if (caster === undefined || casters === 0) return { ...NO_SHADE, bakes, bakeCalls };
+
+  const byteAt = (up: number, across: number): number => {
+    const { x, y } = pixelFor(frame, canvas, onTheRoad(frame, up, across));
+    return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+  };
+  const range = (from: number, to: number, step: number): number[] =>
+    Array.from(
+      { length: Math.max(0, Math.round((to - from) / step) + 1) },
+      (_, index) => from + index * step,
+    );
+  const channels = [0, 1, 2] as const;
+  const luminance = (pixels: Uint8Array, places: readonly number[]): number =>
+    places.reduce(
+      (sum, place) =>
+        sum +
+        0.2126 * srgbByteToLinear(pixels[place] ?? 0) +
+        0.7152 * srgbByteToLinear(pixels[place + 1] ?? 0) +
+        0.0722 * srgbByteToLinear(pixels[place + 2] ?? 0),
+      0,
+    ) / Math.max(1, places.length);
+  const largest = (a: Uint8Array, b: Uint8Array, places: readonly number[]): number =>
+    places.reduce(
+      (most, place) =>
+        Math.max(
+          most,
+          ...channels.map((channel) =>
+            Math.abs((a[place + channel] ?? 0) - (b[place + channel] ?? 0)),
+          ),
+        ),
+      0,
+    );
+
+  // Where the middle of the crown's shadow falls, in the road's own terms:
+  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
+  const fall = (caster.height * CROWN_MIDDLE_SHARE) / sun.y;
+  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
+  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
+  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
+  const radius = caster.halfAcross;
+  // What lies within `reach` of that middle, from `left` as far right as the lane's own paint.
+  const places = (reach: number, left: number): number[] =>
+    range(middle.up - reach, middle.up + reach, 0.25).flatMap((up) =>
+      range(Math.max(middle.across - reach, left), Math.min(middle.across + reach, -0.8), 0.1)
+        .filter((across) => Math.hypot(up - middle.up, across - middle.across) <= reach)
+        .map((across) => byteAt(up, across)),
+    );
+  // The lane well inside the crown's shadow, and the lane and the verge out past its soft rim.
+  const shaded = places(radius * 0.5, -3.2);
+  const about = places(radius * 1.8, Number.NEGATIVE_INFINITY);
+  const share = (place: number): number =>
+    luminance(ahead, [place]) / Math.max(1e-6, luminance(without, [place]));
+  const deepest = Math.min(...about.map(share), 1);
+  const rim = about.filter((place) => {
+    const taken = (1 - share(place)) / Math.max(1e-6, 1 - deepest);
+    return taken > 0.2 && taken < 0.8;
+  });
+  // The far side of the road from the tree, past the camera's own lane.
+  const open = range(8, 30, 1).flatMap((up) =>
+    range(5, 9, 0.5).map((across) => byteAt(up, across)),
+  );
+  const lane = range(8, 30, 0.5).flatMap((up) =>
+    range(-3, -1.6, 0.2).map((across) => byteAt(up, across)),
+  );
+  return {
+    measured: true,
+    casters,
+    bakes,
+    shadedSamples: shaded.length,
+    shaded: luminance(ahead, shaded) / Math.max(1e-6, luminance(without, shaded)),
+    openSamples: open.length,
+    openLargest: largest(ahead, without, open),
+    rimSamples: rim.length,
+    rebakeLargest: largest(behind, ahead, about),
+    bakeCalls,
+    crown: { radius, height: caster.height },
+    fall: { ahead: fallAhead, across: fallAcross },
+    fileShaded: luminance(fromFile, lane) / Math.max(1e-6, luminance(without, lane)),
+    fileOpenLargest: largest(fromFile, without, open),
+    fileBakes,
   };
 }
 
@@ -12099,6 +12427,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   surfacePrograms: NO_SURFACE_PROGRAMS,
   surfaceBounds: NO_SURFACE_BOUNDS,
   surfaceLook: NO_SURFACE_LOOK,
+  shade: NO_SHADE,
   firPrepass: NO_FIR_PREPASS,
   settlementClearing: NO_SETTLEMENT_CLEARING,
   gantry: NO_GANTRY,
@@ -13448,6 +13777,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const surfaceLook = surfaceLookProbe(view, gl, canvas, riding);
   phaseEnds('realistic: surface look — #4639');
 
+  // #4682: one tree's shade, under two windows, and a file's.
+  const shade = shadeProbe(view, gl, canvas, riding);
+  phaseEnds('realistic: shade — #4682');
+
   // #1523: the firs' depth pre-pass draws the picture the firs drew without it.
   const firPrepass = firPrepassProbe(view, gl, canvas, wooded);
   phaseEnds('realistic: fir depth pre-pass — #1523');
@@ -14041,6 +14374,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     surfacePrograms,
     surfaceBounds,
     surfaceLook,
+    shade,
     firPrepass,
     settlementClearing,
     gantry,
@@ -14972,6 +15306,12 @@ async function run(): Promise<void> {
   // the same place and for exactly the same reason. A harness that skipped it
   // would draw the primitive world and every assertion below would pass.
   await loadSceneryModels();
+  // #4682: every probe on this page moves the camera and reads a frame or two
+  // later, many counting its draw calls. A bake of the shade spread over eight
+  // frames would be in one of two frames compared and not the other, so here
+  // each is done whole on the frame it is due; `shadeProbe` reads the
+  // product's way, a piece a frame.
+  shadeBakedWhole(true);
   // #966: and the wordmark, on the same seam `main.tsx` loads it on.
   await loadGameWordmark();
   // #966's review: and the picture the orientation reading is compared with.
