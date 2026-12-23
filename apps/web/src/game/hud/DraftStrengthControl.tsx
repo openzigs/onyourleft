@@ -44,7 +44,11 @@ import { HIDES_ATTRIBUTE } from './controls-reveal';
 /** How far one arrow key moves the slider, in percent. */
 export const DRAFT_STRENGTH_STEP = 5;
 
-/** Every rider-facing word of the control. Approved by the owner, 2026-12-20 (#4601). */
+/**
+ * Every rider-facing word of the control. Approved by the owner, 2026-12-20
+ * (#4601). The room panel's slider says the same words (#4602,
+ * `rooms/RoomPanel.tsx`): the strength set before the ride is this one.
+ */
 export const DRAFT_STRENGTH_TEXT = {
   /** The slider's visible label and its accessible name. */
   label: 'Draft strength',

@@ -1816,7 +1816,9 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
  * On a phone's overlay, either way up, the slider is NOT DISPLAYED
  * (`theme.css` §"#4591: NOT DRAWN ON A PHONE'S OVERLAY" records the
  * measurements), and the same ride is held to the same measurement without
- * it.
+ * it. That is the layout the owner ruled to keep (#4602, option (c),
+ * 2026-12-20): a phone rider sets the strength on the room panel before the
+ * ride, which §"#4602" below measures.
  *
  * ## The controls
  *
@@ -1918,4 +1920,115 @@ test.describe('a rider’s own draft strength on a group ride in a room — #459
       expect(roomWithSoundsFailures(seen, viewport)).not.toEqual([]);
     });
   }
+});
+
+/**
+ * #4602 — a rider's own draft strength on the picker's room panel, before the
+ * ride, `ride-harness.tsx` §`PANEL_ROOM`: the owner's ruling of 2026-12-20,
+ * option (c). A phone's overlay draws no slider on the ride (§"#4591"), so
+ * this one is where a phone rider sets their strength.
+ *
+ * ## What is held
+ *
+ * At every overlay viewport — both phone layouts, upright and on its side,
+ * and the tablets: the panel offers one slider, which the accessibility tree
+ * names *Draft strength*; scrolled to, it is on the page whole, takes the
+ * pointer at its middle (nothing pinned is over it), is a 44 px target at
+ * least (SC 2.5.5) and the page does not scroll sideways for it; the keyboard
+ * alone moves it (an arrow a step, Home and End to its ends), with the figure
+ * beside it and what a screen reader says following; and *Ride in the room*
+ * then tells the room that strength, read off what the scripted room was
+ * sent. On the ride the HUD's slider stands at it where one is drawn, and on
+ * a phone none is displayed.
+ *
+ * ## The control
+ *
+ * The same page with the slider's floor stripped measures under 44 px, so the
+ * target size is a measurement that can fail here.
+ */
+const PANEL_ROOM = '?picker=chooser&room=panel';
+const PANEL_SLIDER_FLOOR = '.oyl-rooms__strength input[type="range"]';
+
+test.describe('a rider’s own draft strength on the room panel, before the ride — #4602', () => {
+  for (const viewport of OVERLAY_VIEWPORTS) {
+    test(`the panel’s slider is reachable, a 44 px target, worked from the keyboard, and the ride tells the room — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, PANEL_ROOM);
+      // The accessibility tree's own answer: one slider, by its name.
+      const slider = page.getByRole('slider', { name: 'Draft strength', exact: true });
+      await expect(slider).toHaveCount(1);
+      await expect(slider).toHaveValue('100');
+      await slider.scrollIntoViewIfNeeded();
+      const placed = await slider.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          left: box.left,
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+          width: box.width,
+          height: box.height,
+          // What a finger at its middle would land on.
+          takesThePointer:
+            document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) ===
+            element,
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(inside(placed, viewport), JSON.stringify(placed)).toBe(true);
+      expect(placed.takesThePointer).toBe(true);
+      expect(placed.sideways).toBeLessThanOrEqual(0);
+      expect(placed.height).toBeGreaterThanOrEqual(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+      expect(placed.width).toBeGreaterThanOrEqual(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+
+      // The keyboard alone: an arrow a step, Home and End to its ends.
+      await slider.focus();
+      await expect(slider).toBeFocused();
+      await page.keyboard.press('ArrowLeft');
+      await expect(slider).toHaveValue('95');
+      await expect(slider).toHaveAttribute('aria-valuetext', '95 %');
+      await page.keyboard.press('Home');
+      await expect(slider).toHaveValue('0');
+      await page.keyboard.press('End');
+      await expect(slider).toHaveValue('100');
+      for (let step = 0; step < 13; step += 1) await page.keyboard.press('ArrowLeft');
+      await expect(slider).toHaveValue('35');
+      await expect(slider).toHaveAttribute('aria-valuetext', '35 %');
+      // The same figure in text beside it.
+      await expect(page.locator('.oyl-rooms__strength .oyl-volume-row > span')).toHaveText('35 %');
+
+      // The ride started from the panel tells the room that strength, once.
+      await page.getByRole('button', { name: 'Ride in the room', exact: true }).click();
+      await page.waitForFunction(
+        () => document.documentElement.dataset.oylRoomStrengthSaid !== undefined,
+      );
+      expect(await page.evaluate(() => document.documentElement.dataset.oylRoomStrengthSaid)).toBe(
+        '35',
+      );
+      // On the ride: the HUD's slider at it where one is drawn, none on a phone.
+      const onTheHud = page.locator('.oyl-hud__draft-strength input[type="range"]');
+      await expect(onTheHud).toHaveCount(1);
+      if (draftSliderDrawn(viewport)) {
+        await expect(onTheHud).toHaveValue('35');
+        await expect(onTheHud).toBeVisible();
+      } else {
+        await expect(onTheHud).toBeHidden();
+      }
+    });
+  }
+
+  test('the control — with the slider’s floor stripped, it is under 44 px tall — 360×752', async ({
+    page,
+  }) => {
+    const viewport = OVERLAY_VIEWPORTS.find(
+      (each) => each.width === 360 && each.height === 752,
+    ) as Viewport;
+    await openRide(page, viewport, PANEL_ROOM);
+    await page.addStyleTag({ content: `${PANEL_SLIDER_FLOOR} { min-height: 0 !important; }` });
+    const slider = page.getByRole('slider', { name: 'Draft strength', exact: true });
+    await slider.scrollIntoViewIfNeeded();
+    const box = await slider.boundingBox();
+    expect(box?.height).toBeLessThan(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+  });
 });
