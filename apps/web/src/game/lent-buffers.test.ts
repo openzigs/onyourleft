@@ -31,7 +31,13 @@ import {
   type TerrainMesh,
 } from './landform';
 import type { SceneFrame } from './port';
-import { hillRoute, lakeValleyRoute, reversalRoute, rollingRoute } from './route-fixtures-testing';
+import {
+  hillRoute,
+  lakeValleyRoute,
+  outAndBackRoute,
+  reversalRoute,
+  rollingRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
@@ -211,6 +217,29 @@ describe('the index list of a frame that leaves quads out — #4599', () => {
     belt.update(back, 0x557744);
     expect(uploaded(belt, back.indices.length)).toEqual(Array.from(back.indices));
     expect(Array.from(back.indices)).not.toEqual(Array.from(whole.indices));
+  });
+
+  it('is said in full by the bytes the belt compares: the same bytes, the same list', () => {
+    // The belt uploads on the bytes alone, so a list that differed with the
+    // bytes the same — a riser drawn elsewhere — would never reach the GPU.
+    const lists = new Map<string, string>();
+    let seenAgain = 0;
+    const bytes = new Set<number>();
+    for (const route of [profile, reversalRoute(160, 'left'), outAndBackRoute({ offset: 1 })]) {
+      for (let from = -60; from <= -20; from += 1) {
+        const mesh = riding(route, route.totalDistance / 2 + from).terrain.mesh;
+        if (mesh.undrawn === undefined) continue;
+        for (const byte of mesh.undrawn) bytes.add(byte);
+        const said = mesh.undrawn.join();
+        const list = mesh.indices.join();
+        if (lists.has(said)) seenAgain += 1;
+        expect(lists.get(said) ?? list).toBe(list);
+        lists.set(said, list);
+      }
+    }
+    // Non-vacuity: some bytes came twice, and risers were among them.
+    expect(seenAgain).toBeGreaterThan(5);
+    expect(bytes.size).toBeGreaterThan(3);
   });
 
   it('is kept by a retained frame, with the pairs it leaves out', () => {

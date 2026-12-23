@@ -2233,7 +2233,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the array (`TerrainBelt.update`); and a reader that
                         walks the mesh's quads by row (`groundTop`,
                         `ground-blob.ts`) skips them, or it stands scenery
-                        on ground that is not drawn.
+                        on ground that is not drawn. ⚠️ Only a byte of 1
+                        there is a pair left out: a higher one draws its pair
+                        and says that a riser, an upright strip, stands in
+                        its unused slots and fills the step between the turned
+                        ground and its anchor's (§`undrawnPairs`). Left open,
+                        that step was a hole in the view 15 m ahead. Most of
+                        it is gone before that: §`meetAnchor` brings the
+                        turned ground to its anchor's height at both ends.
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

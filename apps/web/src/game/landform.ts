@@ -383,14 +383,18 @@ export interface TerrainMesh {
    * Triangles, innermost band first — both sides, every row — then the next
    * band out. @see TERRAIN_BANDS for why the order is load-bearing.
    * ⚠️ **Borrowed**: shared by every mesh of the same row count, except in a
-   * frame with {@link undrawn} rows, where it is lent with the vertices and
-   * the six indices of every quad not drawn are one vertex. Its length and
-   * its bands are the same either way.
+   * frame with {@link undrawn} rows, where it is lent with the vertices, the
+   * six indices of every quad not drawn are one vertex, and a turned row's
+   * step to its anchor is filled. Its length and its bands are the same
+   * either way. @see withoutPairs
    */
   readonly indices: Uint32Array;
   /**
-   * #4599: one byte a row, 1 where the quads between that row and the next
-   * are NOT drawn, both sides and every band — absent where every quad is.
+   * #4599: one byte a row, {@link LEFT_OUT} (1) where the quads between that
+   * row and the next are NOT drawn, both sides and every band. Any other
+   * byte that is not 0 is a pair that IS drawn and carries a riser. Absent
+   * where {@link indices} is the shared list. The bytes say everything the
+   * lent list holds, so two frames with the same bytes have the same list.
    * Lent with the rest of the mesh. @see undrawnPairs
    *
    * ⚠️ **Whoever walks the ground's quads by row reads it**, as
@@ -1372,12 +1376,140 @@ function retracedGround(
     fields.copyWithin(to * 2, from * 2, (from + COLUMNS) * 2);
     surfaces.copyWithin(to, from, from + COLUMNS);
   }
+  for (let first = 0; first < rows; first += 1) {
+    if (roles[first] !== CAP) continue;
+    const last = lastOfCap(roles, capAnchor, first);
+    meetAnchor(centre, normals2d, vertices, capAnchor, first, last);
+    first = last;
+  }
+}
+
+/** The last row of the cap that starts at row `first`: the rows turned round one anchor. */
+function lastOfCap(roles: Uint8Array, capAnchor: Int32Array, first: number): number {
+  let last = first;
+  while (
+    last + 1 < roles.length &&
+    roles[last + 1] === CAP &&
+    capAnchor[last + 1] === capAnchor[first]
+  ) {
+    last += 1;
+  }
+  return last;
 }
 
 /**
+ * Over how much of its sweep the ground turned round a turning point comes
+ * from its anchor's own height to its own, at each end: **60°** — #4599.
+ *
+ * Measured over the reversals of 150° to 179° each way and the returns 0 m to
+ * 12 m over, from the chase camera: at 40° and at 60° no opening within 150 m
+ * that the step left standing does not have. Wider, the ground is let down so
+ * far round that openings behind it come into view: at 120° on ten of the
+ * reversals of 153° to 161° (up to 58 pixels a fixture, of 256 × 160 over 73
+ * frames), and one pixel already at 90°. The wider of the two that open
+ * nothing, for the gentler slope.
+ */
+const CAP_MEETS_RADIANS = Math.PI / 3;
+
+/** {@link meetAnchor}'s two ends: how far each column of the cap is from its anchor's ground. */
+const CAP_GAPS = new Float64Array(COLUMNS * 2);
+
+/**
+ * Bring the ground of the cap of rows `first` to `last` to its anchor's own
+ * height at each end — #4599.
+ *
+ * The cap is built from the anchor's bare relief, and the anchor's ground is
+ * that relief held to its seams with the other pass, so the two stood apart
+ * at the cross-section they share: by 3 m at 40 m out and by up to 38 m at
+ * the far edge. That step is a cliff across the fields, 4 % of the view at
+ * 156°, with the ground's texture drawn out down it in stripes. Moved by the
+ * whole of it at the end and by less round the sweep, it is a slope. Water
+ * near the road is as it was: within 60° of an end the cap is shaped by the
+ * ceiling of that end's side, which is the anchor's own.
+ *
+ * ⚠️ **Only a cap with a row inside {@link CAP_MEETS_RADIANS} of its end.**
+ * One of three or four rows would be let down over a whole wedge of 60° or
+ * 90°, and the ground behind it has openings that it hides: at 151° and 152°
+ * they were seen. There the step stays, and its riser fills it
+ * (@see undrawnPairs).
+ */
+function meetAnchor(
+  centre: readonly CorridorPoint[],
+  normals2d: Float64Array,
+  vertices: Float32Array,
+  capAnchor: Int32Array,
+  first: number,
+  last: number,
+): void {
+  const turn = Math.PI / (last - first);
+  // By an epsilon, so a cap of four rows, exactly 60° apart, is out.
+  if (!(turn < CAP_MEETS_RADIANS - 1e-9)) return;
+  const perRow = COLUMNS * 2;
+  const anchor = capAnchor[first] as number;
+  const after = anchor < first;
+  const point = centre[anchor] as CorridorPoint;
+  const normalX = normals2d[anchor * 2] as number;
+  const normalZ = normals2d[anchor * 2 + 1] as number;
+  for (let side = 0; side < 2; side += 1) {
+    // The cap's first row is on the anchor's right and its last on the left.
+    const end = (side === 0) === after ? first : last;
+    // Outwards along both: the anchor's columns stand where its seam and its
+    // reach put them, the cap's at their offsets.
+    let next = 0;
+    let inner = 0;
+    let innerY = 0;
+    let outer = 0;
+    let outerY = 0;
+    for (let column = 1; column < COLUMNS; column += 1) {
+      const lateral = TERRAIN_COLUMN_OFFSETS[column] as number;
+      while (next < COLUMNS && outer < lateral) {
+        const at = (anchor * perRow + side * COLUMNS + next) * 3;
+        inner = outer;
+        innerY = outerY;
+        outer = Math.abs(
+          ((vertices[at] as number) - point.x) * normalX +
+            ((vertices[at + 2] as number) - point.z) * normalZ,
+        );
+        outerY = vertices[at + 1] as number;
+        next += 1;
+      }
+      const own = vertices[(end * perRow + column) * 3 + 1] as number;
+      CAP_GAPS[side * COLUMNS + column] =
+        outer >= lateral
+          ? innerY + ((outerY - innerY) * (lateral - inner)) / (outer - inner) - own
+          : // Past where the anchor's ground stops, less the further out.
+            ((outerY - own) * outer) / lateral;
+    }
+  }
+  for (let row = first; row <= last; row += 1) {
+    const angle = turn * (after ? row - first : last - row);
+    const right = 1 - smoothstep01(angle / CAP_MEETS_RADIANS);
+    const left = 1 - smoothstep01((Math.PI - angle) / CAP_MEETS_RADIANS);
+    for (let column = 1; column < COLUMNS; column += 1) {
+      const at = (row * perRow + column) * 3 + 1;
+      vertices[at] =
+        (vertices[at] as number) +
+        (CAP_GAPS[column] as number) * right +
+        (CAP_GAPS[COLUMNS + column] as number) * left;
+    }
+  }
+}
+
+/** {@link TerrainMesh.undrawn}: nothing is drawn between this row and the next. */
+const LEFT_OUT = 1;
+/** A riser from a pair's second row, a cap's last, up its own right side to its left. @see withoutPairs */
+const RISER_LAST_AFTER = 2;
+/** The same for a cap that ends at its anchor: from the pair's first row. */
+const RISER_LAST_BEFORE = 3;
+/** A riser from a cap's first row to its anchor, this many rows (added) before the pair. */
+const RISER_FIRST_AFTER = 16;
+/** The same to an anchor this many rows (added) after the pair. More than {@link BUNCHED_WALK_ROWS} on. */
+const RISER_FIRST_BEFORE = 32;
+
+/**
  * Which pairs of neighbouring rows have no ground drawn between them, by the
- * pair's first row, into the lent `undrawn` — #4599. `undefined` where every
- * pair is drawn.
+ * pair's first row, into the lent `undrawn` — #4599 — and which carry a
+ * riser. `undefined` where every pair is drawn and there is no cap.
  *
  * ⚠️ **The grid joins every row to the next, and where {@link retracedRoles}
  * took rows away the two are not always one sheet of ground.** A pair is
@@ -1387,7 +1519,9 @@ function retracedGround(
  * - two rows turned round the same anchor (`CAP`);
  * - a turned row and its own anchor, next to it: the cap's first row lies on
  *   its anchor's cross-section, so the quads between them have no area in
- *   plan, and the innermost is the verge's face under the end of the road.
+ *   plan. ⚠️ They are not nothing: they are upright faces as tall as the
+ *   step between the two sheets, and they are what fills it (the risers,
+ *   below). The innermost is the verge's face under the end of the road.
  *
  * Every other pair was drawn until #4599, and each was seen:
  *
@@ -1410,8 +1544,27 @@ function retracedGround(
  *   summed over those frames (`turnaround-sheets.test.ts`).
  * - **Two caps' last rows**, where a run has a turning point at each end.
  *
- * Nothing is moved: a row's vertices are what they were, so every reader of
- * a sunk row's point ({@link groundEdgeHeightNear}) finds it.
+ * ⚠️ **And a cap has a riser at each of its two ends.** Its first row lies on
+ * its anchor's right cross-section and its last on the left, and it is not
+ * at the anchor's height there: the anchor's own ground is held to its seams
+ * and its reach, and the cap's is not. {@link meetAnchor} takes most of the
+ * step away, but not from a cap of few rows, nor past where the anchor's
+ * ground stops. Only the quads of the third line above filled that step, at
+ * one end, and only where {@link unbunched} had sunk no row between. The
+ * quads left out used to stand behind the rest of it by accident; without them the camera saw through, from 15 m ahead: up
+ * to 2.4 % of the view on the reversals of 156° to 178° and on the returns
+ * 0.5 m to 2.5 m over. So the end that nothing joins is joined, across the
+ * step and nowhere else. Upright, it has no area in plan: it lies on no
+ * other ground, nothing stands on it, and readers that go by row need not
+ * know of it.
+ *
+ * The riser is carried in the left side of one of the cap's own pairs. Every
+ * row of a cap has its anchor's left side, so those quads drew nothing, and
+ * a cap has two pairs at least ({@link retracedRoles}) wherever it lies in
+ * the corridor, its ends included.
+ *
+ * Nothing is moved here: a sunk row's vertices are what they were, so every
+ * reader of its point ({@link groundEdgeHeightNear}) finds it.
  */
 function undrawnPairs(
   roles: Uint8Array,
@@ -1431,8 +1584,23 @@ function undrawnPairs(
           (next === CAP
             ? capAnchor[row + 1] === capAnchor[row]
             : next === KEPT && capAnchor[row] === row + 1);
-    undrawn[row] = drawn ? 0 : 1;
+    undrawn[row] = drawn ? 0 : LEFT_OUT;
     any ||= !drawn;
+  }
+  for (let first = 0; first < rows; first += 1) {
+    if (roles[first] !== CAP) continue;
+    const anchor = capAnchor[first] as number;
+    const last = lastOfCap(roles, capAnchor, first);
+    // The cap turns away from its anchor: the row nearest it is the cap's first.
+    const after = anchor < first;
+    undrawn[after ? last - 1 : first] = after ? RISER_LAST_AFTER : RISER_LAST_BEFORE;
+    const from = after ? first - anchor : anchor - last;
+    // Next to its anchor, the pair between them is the riser.
+    if (from > 1) {
+      undrawn[after ? first : last - 1] = (after ? RISER_FIRST_AFTER : RISER_FIRST_BEFORE) + from;
+    }
+    any = true;
+    first = last;
   }
   return any ? undrawn : undefined;
 }
@@ -1440,9 +1608,11 @@ function undrawnPairs(
 /**
  * `shared` — {@link terrainIndices}' list — into the lent `indices`, with the
  * six indices of every quad of an `undrawn` pair made one vertex: a triangle
- * with no area, which nothing rasterises — #4599. The list keeps its length
- * and its bands, so a quality rung's draw range (`three-renderer.ts`
- * §`TerrainBelt.setBands`) is what it was.
+ * with no area, which nothing rasterises — #4599. And the left side of a pair
+ * that carries a riser is that riser: a strip from one row's columns to
+ * another's, band by band. The list keeps its length and its bands, so a
+ * quality rung's draw range (`three-renderer.ts` §`TerrainBelt.setBands`) is
+ * what it was.
  */
 function withoutPairs(
   shared: Uint32Array,
@@ -1452,11 +1622,48 @@ function withoutPairs(
   const { indices } = lent;
   indices.set(shared);
   const pairs = undrawn.length - 1;
+  const perRow = COLUMNS * 2;
   for (let row = 0; row < pairs; row += 1) {
-    if (undrawn[row] !== 1) continue;
-    for (let strip = 0; strip < TERRAIN_BANDS * 2; strip += 1) {
-      const at = (strip * pairs + row) * 6;
-      indices.fill(indices[at] as number, at, at + 6);
+    const byte = undrawn[row] as number;
+    if (byte === 0) continue;
+    if (byte === LEFT_OUT) {
+      for (let strip = 0; strip < TERRAIN_BANDS * 2; strip += 1) {
+        const at = (strip * pairs + row) * 6;
+        indices.fill(indices[at] as number, at, at + 6);
+      }
+      continue;
+    }
+    // The riser's two edges, by their innermost vertices, in the order the
+    // cap sweeps. ⚠️ Wound as the grid's right side is, so its front is
+    // towards the lower of the two sheets whichever that is: the ground's
+    // material draws no back, and only from the lower one is the step seen.
+    const here = row * perRow;
+    const next = here + perRow;
+    let from: number;
+    let to: number;
+    if (byte === RISER_LAST_AFTER) {
+      from = next;
+      to = next + COLUMNS;
+    } else if (byte === RISER_LAST_BEFORE) {
+      from = here + COLUMNS;
+      to = here;
+    } else if (byte < RISER_FIRST_BEFORE) {
+      from = here - (byte - RISER_FIRST_AFTER) * perRow;
+      to = here;
+    } else {
+      from = next;
+      to = next + (byte - RISER_FIRST_BEFORE) * perRow;
+    }
+    for (let band = 0; band < TERRAIN_BANDS; band += 1) {
+      const at = ((band * 2 + 1) * pairs + row) * 6;
+      const a = from + band;
+      const c = to + band;
+      indices[at] = a;
+      indices[at + 1] = a + 1;
+      indices[at + 2] = c;
+      indices[at + 3] = a + 1;
+      indices[at + 4] = c + 1;
+      indices[at + 5] = c;
     }
   }
   return indices;
@@ -2320,6 +2527,7 @@ function groundTop(
   z: number,
 ): number {
   let top = Number.NaN;
+  const { undrawn } = mesh;
   const pairs = mesh.rows - 1;
   for (let first = 0; first < pairs; first += BLOCK_PAIRS) {
     const box = (first / BLOCK_PAIRS) * 4;
@@ -2332,7 +2540,6 @@ function groundTop(
       continue;
     }
     const last = Math.min(pairs, first + BLOCK_PAIRS);
-    const { undrawn } = mesh;
     // How far past a row's cross-section the point is along the road,
     // written out rather than a function called for each row (#1688).
     let behind =
@@ -2345,7 +2552,7 @@ function groundTop(
         (z - (across[next + 1] as number)) * (across[next + 3] as number);
       // #4599: a pair with nothing drawn between its rows is no ground.
       if (
-        undrawn?.[row] !== 1 &&
+        undrawn?.[row] !== LEFT_OUT &&
         ((behind >= -CROSSING_SLACK_METRES && ahead <= CROSSING_SLACK_METRES) || fanned[row] === 1)
       ) {
         top = topOfRowPair(mesh.vertices, row, x, z, top);

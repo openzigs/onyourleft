@@ -21,6 +21,11 @@
  *   turned rows take the whole of the run. It lay on the way out's own ground
  *   a few millimetres from it: the flicker.
  *
+ * Those quads also stood behind a step: the turned ground's two ends are on
+ * its anchor's cross-section, and not at its height. Left out with nothing in
+ * their place they opened the view through it, so the turned ground now comes
+ * to its anchor's height, and what step is left is filled.
+ *
  * Read off the frame the renderer is handed (`scene.ts` §`sceneFrame`), from
  * the undamped chase camera's eye over the owner's 16 : 10 view, the rider
  * 300 m before the turn to 100 m after it. Each oracle is written out here
@@ -142,12 +147,12 @@ function coastReversal(lane: number): Fixture {
 }
 
 /**
- * A road that turns back twice, 20 m apart: 600 m north, back through 178°
- * at one point for 20 m, and north again for 600 m, level, a point every
+ * A road that turns back twice, `apart` metres apart: 600 m north, back through 178°
+ * at one point for that far, and north again for 600 m, level, a point every
  * 10 m. The rows turned round the one turning point end against the rows
  * turned round the other.
  */
-function twiceBackRoute(): Fixture {
+function twiceBackRoute(apart = 20): Fixture {
   const metresPerDegreeLongitude =
     METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
   const points: RoutePoint[] = [];
@@ -162,9 +167,11 @@ function twiceBackRoute(): Fixture {
   };
   for (let north = 0; north <= 600; north += 10) push(0, north);
   const turn = (178 * Math.PI) / 180;
-  push(10 * Math.sin(turn), 600 + 10 * Math.cos(turn));
-  const east = 20 * Math.sin(turn);
-  const south = 600 + 20 * Math.cos(turn);
+  for (let back = 10; back < apart; back += 10) {
+    push(back * Math.sin(turn), 600 + back * Math.cos(turn));
+  }
+  const east = apart * Math.sin(turn);
+  const south = 600 + apart * Math.cos(turn);
   for (let north = 0; north <= 600; north += 10) push(east, south + north);
   return { profile: routeProfile(points, { loop: false }) };
 }
@@ -646,6 +653,123 @@ function oneSheet(mesh: TerrainMesh): (row: number) => boolean {
 }
 
 /**
+ * Whether a ground triangle joins only rows that may be joined: two
+ * neighbours that {@link oneSheet} says are one, or — the step between a
+ * turned row and its anchor, which has no area in plan — a turned row to
+ * itself or to its own anchor.
+ */
+function isOnOneSheet(
+  drawn: Drawn,
+  triangle: number,
+  mesh: TerrainMesh,
+  isOneSheet: (row: number) => boolean,
+): boolean {
+  const perRow = mesh.vertices.length / 3 / mesh.rows;
+  const rows = [0, 1, 2].map((k) =>
+    Math.floor((drawn.vertex[triangle * 3 + k] as number) / perRow),
+  );
+  const low = Math.min(...rows);
+  const high = Math.max(...rows);
+  if (high === low + 1 && isOneSheet(low)) return true;
+  const { turned } = mesh;
+  if (turned === undefined || isOnePoint(mesh, low) || isOnePoint(mesh, high)) return false;
+  const isTurned = (row: number): boolean => turned.roles[row] === TURNED_ROW;
+  if (low === high) return isTurned(low);
+  return (
+    (isTurned(low) && turned.anchor[low] === high) ||
+    (isTurned(high) && turned.anchor[high] === low)
+  );
+}
+
+/** The view {@link throughTheGround} looks through: cells across, and cells down. */
+const CELLS_ACROSS = 128;
+const CELLS_DOWN = 80;
+
+/**
+ * How many of a frame's rays from the eye go THROUGH the ground: one ray to
+ * the middle of each cell of the view, that meets no triangle the renderer
+ * draws while a ray above it in its own column does. What is below ground
+ * and shows sky is an opening; what is over the last ground is the horizon.
+ *
+ * ⚠️ From the eye, and not in plan as {@link bareInView} asks: two sheets
+ * that meet in plan at different heights have ground under every point, and
+ * the camera looks between them. That is how the first version of #4599's
+ * fix opened up to 2 % of the view and passed every test above.
+ *
+ * Read by projecting each triangle and marking the cells whose middle it
+ * covers, which is the same question and needs no search: nearest or not is
+ * no matter to whether a ray meets anything. A ground triangle seen from its
+ * back covers nothing, as the ground's material draws none.
+ */
+function throughTheGround(frame: Frame): { readonly met: number; readonly through: number } {
+  const drawn = drawnOf(frame);
+  const rig = cameraRig(frame.camera);
+  const met = new Uint8Array(CELLS_ACROSS * CELLS_DOWN);
+  for (let triangle = 0; triangle < drawn.count; triangle += 1) {
+    const corners: { right: number; up: number; depth: number }[] = [];
+    for (let k = 0; k < 3; k += 1) {
+      const at = triangle * 9 + k * 3;
+      const from = fromTheEye(rig, {
+        x: drawn.corners[at] as number,
+        y: drawn.corners[at + 1] as number,
+        z: drawn.corners[at + 2] as number,
+      });
+      if (from !== undefined) corners.push(from);
+    }
+    // What is left of it in front of the near plane.
+    const shown: { x: number; y: number }[] = [];
+    const show = (right: number, up: number, depth: number): void => {
+      shown.push({
+        x: ((right / depth / SPREAD + 1) / 2) * CELLS_ACROSS,
+        y: ((1 - up / depth / TILT) / 2) * CELLS_DOWN,
+      });
+    };
+    corners.forEach((here, k) => {
+      const next = corners[(k + 1) % corners.length] as typeof here;
+      const isShown = here.depth >= NEAR_PLANE_METRES;
+      if (isShown) show(here.right, here.up, here.depth);
+      if (isShown === next.depth >= NEAR_PLANE_METRES) return;
+      const t = (NEAR_PLANE_METRES - here.depth) / (next.depth - here.depth);
+      show(
+        here.right + (next.right - here.right) * t,
+        here.up + (next.up - here.up) * t,
+        NEAR_PLANE_METRES,
+      );
+    });
+    for (let k = 1; k + 1 < shown.length; k += 1) {
+      const [a, b, c] = [shown[0], shown[k], shown[k + 1]] as [
+        (typeof shown)[number],
+        (typeof shown)[number],
+        (typeof shown)[number],
+      ];
+      // Down the view is up here, so the front's corners run the other way.
+      const area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+      if (area === 0 || (area > 0 && drawn.row[triangle] !== -1)) continue;
+      const x1 = Math.min(CELLS_ACROSS, Math.max(a.x, b.x, c.x));
+      const y1 = Math.min(CELLS_DOWN, Math.max(a.y, b.y, c.y));
+      for (let y = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y))); y < y1; y += 1) {
+        for (let x = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x))); x < x1; x += 1) {
+          const px = x + 0.5;
+          const py = y + 0.5;
+          const u = ((b.x - px) * (c.y - py) - (c.x - px) * (b.y - py)) / area;
+          const v = ((c.x - px) * (a.y - py) - (a.x - px) * (c.y - py)) / area;
+          if (u >= 0 && v >= 0 && u + v <= 1) met[y * CELLS_ACROSS + x] = 1;
+        }
+      }
+    }
+  }
+  let through = 0;
+  for (let x = 0; x < CELLS_ACROSS; x += 1) {
+    let isUnderGround = false;
+    for (let y = 0; y < CELLS_DOWN; y += 1) {
+      if (met[y * CELLS_ACROSS + x] === 1) isUnderGround = true;
+      else if (isUnderGround) through += 1;
+    }
+  }
+  return { met: met.reduce((sum, each) => sum + each, 0), through };
+}
+
+/**
  * Turns back at one point. At 172° the turned rows end against a drawn row
  * of the way back that is not their anchor; at 160°, coming up to the turn,
  * they start against a drawn row of the way out that is not.
@@ -688,8 +812,9 @@ describe('no quad is drawn between two sheets of the ground — #4599', () => {
           if (!isOneSheet(row)) apart += 1;
         }
         for (let triangle = 0; triangle < drawn.count; triangle += 1) {
-          const row = drawn.row[triangle] as number;
-          if (row !== -1 && !isOneSheet(row)) joining += 1;
+          if (drawn.row[triangle] !== -1 && !isOnOneSheet(drawn, triangle, mesh, isOneSheet)) {
+            joining += 1;
+          }
         }
       }
       // Non-vacuity: the frames hold pairs of rows that are not one sheet.
@@ -771,6 +896,228 @@ describe('the ground coming up to a turnaround, from the chase camera — #4599'
       expect(joining).toBe(0);
     },
   );
+});
+
+describe('the step at each end of the turned ground is filled — #4599', () => {
+  // Each frame's bound is `origin/main`'s own count over the same rays, before
+  // any of #4599, by metres from the turn: openings of its own at 151°, 156°
+  // and 160° within 20 m of it (#4703), and none anywhere on the others.
+  // Leaving the quads out and filling nothing gave 1 024 rays in all at 160°
+  // against main's 290, and 704, 1 013 and 898 on the last three against none.
+  it.each([
+    [
+      'a 151° turn to the right at one point',
+      { profile: reversalRoute(151, 'right') },
+      { [-20]: 15, [-10]: 135, 0: 441 },
+    ],
+    [
+      'a 156° turn to the left at one point',
+      { profile: reversalRoute(156, 'left') },
+      // ⚠️ The one at −30 is not main's: a hole about a metre long and a hand
+      // high beside the tip, between the two passes' inside edges, that
+      // main's sheet stood behind. #4703 has it.
+      { [-30]: 1, [-20]: 10, [-10]: 55, 0: 1, 10: 69 },
+    ],
+    [
+      'a 160° turn to the right at one point',
+      { profile: reversalRoute(160, 'right') },
+      { [-20]: 5, [-10]: 36, 10: 249 },
+    ],
+    ['a 172° turn to the right at one point', { profile: reversalRoute(172, 'right') }, {}],
+    ['a 172° turn to the left at one point', { profile: reversalRoute(172, 'left') }, {}],
+    ['an out-and-back, the return 1 m over', { profile: outAndBackRoute({ offset: 1 }) }, {}],
+  ] as const)(
+    'shows no more through the ground than main did, 200 m before the turn to 100 m after it: %s',
+    (_name, fixture, onMain: Readonly<Record<number, number>>) => {
+      // ⚠️ 200 m before the turn and not 300: from further back the wedge
+      // beside the far end of the corridor is in view, 220 m ahead and more,
+      // which a sunk row's skirt used to stand in (#4703).
+      const turn = fixture.profile.totalDistance / 2;
+      const more: string[] = [];
+      for (let from = -200; from <= 100; from += 10) {
+        const frame = throughTheGround(frameAt(fixture, turn + from));
+        // Non-vacuity: a third of the view and more is ground and road.
+        expect(frame.met).toBeGreaterThan((CELLS_ACROSS * CELLS_DOWN) / 3);
+        const bound = onMain[from] ?? 0;
+        if (frame.through > bound) {
+          more.push(`${String(from)} m: ${String(frame.through)} against ${String(bound)}`);
+        }
+      }
+      expect(more).toEqual([]);
+    },
+  );
+
+  // `true` where the cap goes on past where its anchor’s ground stops.
+  it.each([
+    ['a 156° turn to the left at one point', { profile: reversalRoute(156, 'left') }, true],
+    ['a 160° turn to the left at one point', { profile: reversalRoute(160, 'left') }, true],
+    ['a 172° turn to the right at one point', { profile: reversalRoute(172, 'right') }, false],
+    ['an out-and-back, the return 1 m over', { profile: outAndBackRoute({ offset: 1 }) }, false],
+  ] as const)(
+    'brings the turned ground to its anchor’s own height at both ends: %s',
+    (_name, fixture, reaches) => {
+      // Filled and nothing else, the step was a striped cliff across the
+      // fields, up to 38 m tall and 4 % of the view at 156° to the left, where
+      // main drew an ordinary hill.
+      const turn = fixture.profile.totalDistance / 2;
+      let asked = 0;
+      let tallest = 0;
+      let past = 0;
+      for (const from of [-150, -110, -70, -40]) {
+        const frame = frameAt(fixture, turn + from);
+        const mesh = frame.terrain.mesh;
+        const { turned, vertices } = mesh;
+        if (turned === undefined) continue;
+        const columns = vertices.length / 3 / mesh.rows / 2;
+        const at = (row: number, side: number, column: number, k: number): number =>
+          vertices[((row * 2 + side) * columns + column) * 3 + k] as number;
+        for (let row = 0; row < mesh.rows; row += 1) {
+          if (turned.roles[row] !== TURNED_ROW) continue;
+          const anchor = turned.anchor[row] as number;
+          const angle = turned.angle[row] as number;
+          const side = angle === 0 ? 0 : Math.abs(angle - Math.PI) < 1e-9 ? 1 : undefined;
+          if (side === undefined) continue;
+          const centre = frame.corridor.centre[anchor] as {
+            readonly x: number;
+            readonly z: number;
+          };
+          const out = (which: number, on: number, column: number): number =>
+            Math.hypot(at(which, on, column, 0) - centre.x, at(which, on, column, 2) - centre.z);
+          // Past where the anchor's ground stops, the cap goes back to its own.
+          if (out(row, 0, columns - 1) > out(anchor, side, columns - 1) + 1) {
+            const stops = at(anchor, side, columns - 1, 1);
+            past = Math.max(past, Math.abs(at(row, 0, columns - 1, 1) - stops));
+          }
+          // The anchor's ground on that side, under each of the cap's columns it reaches.
+          for (let column = 1; column < columns; column += 1) {
+            const lateral = out(row, 0, column);
+            for (let inner = 0; inner + 1 < columns; inner += 1) {
+              const near = out(anchor, side, inner);
+              const far = out(anchor, side, inner + 1);
+              if (!(near < lateral - 0.01 && far >= lateral - 0.01)) continue;
+              const share = (lateral - near) / (far - near);
+              const height =
+                at(anchor, side, inner, 1) * (1 - share) + at(anchor, side, inner + 1, 1) * share;
+              tallest = Math.max(tallest, Math.abs(at(row, 0, column, 1) - height));
+              asked += 1;
+            }
+          }
+        }
+      }
+      // Non-vacuity: both ends, out across the fields.
+      expect(asked).toBeGreaterThan(30);
+      expect(tallest).toBeLessThan(0.05);
+      if (reaches) expect(past).toBeGreaterThan(5);
+    },
+  );
+
+  it('fills what step is left, its front to the lower ground, at both ends of every cap', () => {
+    // Off the index list and not from the eye: the ground's material draws
+    // no back, so which way the filling faces is half of what it does. The
+    // caps at 151° have three rows and stand as they did; those at 168° are
+    // cut short by the end of the corridor, or stand where the anchor's
+    // ground stops short of theirs.
+    const filled = new Map<string, number>();
+    const wrong: string[] = [];
+    for (const profile of [
+      reversalRoute(151, 'left'),
+      reversalRoute(168, 'right'),
+      reversalRoute(168, 'left'),
+      twiceBackRoute(40).profile,
+    ]) {
+      const turn = profile.totalDistance / 2;
+      for (let from = -300; from <= 60; from += 10) {
+        const frame = frameAt({ profile }, turn + from);
+        const mesh = frame.terrain.mesh;
+        const { turned, vertices } = mesh;
+        if (turned === undefined) continue;
+        const columns = vertices.length / 3 / mesh.rows / 2;
+        const drawn = drawnOf(frame);
+        for (let row = 0; row < mesh.rows; row += 1) {
+          if (turned.roles[row] !== TURNED_ROW) continue;
+          const angle = turned.angle[row] as number;
+          const side = angle === 0 ? 0 : Math.abs(angle - Math.PI) < 1e-9 ? 1 : undefined;
+          if (side === undefined) continue;
+          const anchor = turned.anchor[row] as number;
+          const way = turned.way[row] as number;
+          const onCap = row * 2 * columns;
+          const onAnchor = (anchor * 2 + side) * columns;
+          // The cap's left side is a copy of its anchor's.
+          const copy = onCap + columns;
+          const centre = frame.corridor.centre[anchor] as {
+            readonly x: number;
+            readonly z: number;
+          };
+          // Out along the cross-section the two edges share, from the cap's last column…
+          const far = (onCap + columns - 1) * 3;
+          const outX = (vertices[far] as number) - centre.x;
+          const outZ = (vertices[far + 2] as number) - centre.z;
+          const long = Math.hypot(outX, outZ);
+          const out = (vertex: number): number =>
+            (((vertices[vertex * 3] as number) - centre.x) * outX +
+              ((vertices[vertex * 3 + 2] as number) - centre.z) * outZ) /
+            long;
+          // …and square to it, to the side the cap lies on.
+          const right = side === 0 ? 1 : -1;
+          const capX = (outZ / long) * right * way;
+          const capZ = (-outX / long) * right * way;
+          // The face between the two edges, by the shoelace rule: above
+          // nought where the cap stands higher.
+          const edge = [
+            ...Array.from({ length: columns }, (_, column) => onAnchor + column),
+            ...Array.from({ length: columns }, (_, column) => onCap + columns - 1 - column),
+          ];
+          let step = 0;
+          edge.forEach((vertex, at) => {
+            const next = edge[(at + 1) % edge.length] as number;
+            step +=
+              (out(vertex) * (vertices[next * 3 + 1] as number) -
+                out(next) * (vertices[vertex * 3 + 1] as number)) /
+              2;
+          });
+          // And what is drawn between them, by which way its front is.
+          const isOn = (vertex: number, first: number): boolean =>
+            vertex >= first && vertex < first + columns;
+          let face = 0;
+          for (let triangle = 0; triangle < drawn.count; triangle += 1) {
+            if (drawn.row[triangle] === -1) continue;
+            const corners = [0, 1, 2].map((k) => drawn.vertex[triangle * 3 + k] as number);
+            if (
+              !corners.some((vertex) => isOn(vertex, onCap)) ||
+              !corners.every(
+                (vertex) =>
+                  isOn(vertex, onCap) ||
+                  isOn(vertex, onAnchor) ||
+                  (side === 1 && isOn(vertex, copy)),
+              ) ||
+              corners.every((vertex) => isOn(vertex, onCap))
+            ) {
+              continue;
+            }
+            const [nx, , nz] = normalOf(drawn, triangle);
+            face -= (nx * capX + nz * capZ) / 2;
+          }
+          if (Math.abs(face - step) > 0.5 + 0.01 * Math.abs(step)) {
+            wrong.push(
+              `${String(from)} m, row ${String(row)}: ${String(face)} for ${String(step)}`,
+            );
+          }
+          // Beside its anchor, a cap's row is joined to it by the grid.
+          if (Math.abs(step) < 5 || Math.abs(anchor - row) === 1) continue;
+          const which = `${side === 0 ? 'first' : 'last'} row, ${way === 1 ? 'after' : 'before'} its anchor`;
+          filled.set(which, (filled.get(which) ?? 0) + 1);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    // Non-vacuity: steps worth filling, at each of the four ends a cap can have.
+    expect([...filled.keys()].sort()).toEqual([
+      'first row, after its anchor',
+      'first row, before its anchor',
+      'last row, after its anchor',
+      'last row, before its anchor',
+    ]);
+  });
 });
 
 describe('the ground where the far pass’s road begins — #4599', () => {
@@ -889,6 +1236,7 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
     const fixture = { profile: reversalRoute(172, 'right') };
     const turn = fixture.profile.totalDistance / 2;
     let bare = 0;
+    let risers = 0;
     for (const from of FROM_THE_TURN) {
       const frame = frameAt(fixture, turn + from);
       const { points, top } = overUndrawnQuads(frame);
@@ -919,7 +1267,32 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
         );
         expect(laid, `rider ${String(from)} m, point ${String(point)}`).toBe(false);
       });
+      // A pair that carries a riser is drawn too: 1 is the one byte that is not.
+      const { mesh } = frame.terrain;
+      const { centre } = frame.corridor;
+      const perRow = mesh.vertices.length / 3 / mesh.rows;
+      mesh.undrawn?.forEach((byte, row) => {
+        if (byte < 2) return;
+        risers += 1;
+        // The middle of its quad between the seventh and eighth columns, out in the fields.
+        const middle = (k: number): number =>
+          [
+            row * perRow + 6,
+            row * perRow + 7,
+            (row + 1) * perRow + 6,
+            (row + 1) * perRow + 7,
+          ].reduce((sum, vertex) => sum + (mesh.vertices[vertex * 3 + k] as number) / 4, 0);
+        const x = middle(0);
+        const z = middle(2);
+        const where = `rider ${String(from)} m, pair ${String(row)}`;
+        expect(groundUnder(mesh, centre, x, z, into), where).toBe(true);
+        Object.assign(caster, { x, y: into.y, z });
+        const spot = { x, z, yaw: 0, halfAlong: 1, halfAcross: 1 };
+        expect(groundUnderBlob(mesh, centre, spot, caster, into), where).toBe(true);
+        expect(Math.abs(into.y - caster.y), where).toBeLessThan(1);
+      });
     }
     expect(bare).toBeGreaterThan(0);
+    expect(risers).toBeGreaterThan(0);
   });
 });
