@@ -111,7 +111,7 @@ import { athleteKeysFrom, syncWithInstance, type SyncTransport } from '../instan
 import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { createRideController } from '../ride/controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { exportActivity } from './export-activity';
 import { exportEverything } from './export-everything';
@@ -510,6 +510,9 @@ async function rideFor(signal: AbortSignal, course: Course): Promise<Ridden> {
     await Promise.resolve();
   });
   await settle();
+  // #4709: a level's town is planned on the loading screen a slice a task, so
+  // the loop's first frame is asked for some tasks after the press.
+  await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
   // #4362: a realistic ride waits for its first frame to be prepared, at the
   // press's instant, so the scripted frames below are the ride's own.
   for (
