@@ -50,6 +50,12 @@ import { deviceId } from '@onyourleft/sensors';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  changedBySyncEraser,
+  markChangedBySync,
+  SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
+import {
   ERASE_CANNOT_REACH,
   ERASE_CONFIRMATION,
   ERASE_REFUSAL_TEXT,
@@ -659,6 +665,29 @@ describe('erasing, against the real store', () => {
       }),
     );
     expect([...kept.keys()]).toStrictEqual(['oyl.units.other']);
+  });
+
+  it('forgets which workouts a sync changed, after the cascade, over real storage, and only that key', async () => {
+    await seedAthletes(harness);
+    await seed(ATHLETE_A, 1);
+    const rows = new Map<string, string>([['oyl.units.other', 'kept']]);
+    const storage = {
+      getItem: (key: string) => rows.get(key) ?? null,
+      setItem: (key: string, value: string) => void rows.set(key, value),
+      removeItem: (key: string) => void rows.delete(key),
+    };
+    // Written as a sync writes it, and there to be read before the erase.
+    markChangedBySync(storage, 'workout-a', 1);
+    expect([...workoutsChangedBySync(storage)]).toStrictEqual(['workout-a']);
+    expect(rows.has(SYNC_CHANGED_WORKOUTS_STORAGE_KEY)).toBe(true);
+
+    await harness.write(async (store) =>
+      eraseDevice(store, ATHLETE_A, { changedWorkouts: changedBySyncEraser(storage) }),
+    );
+
+    // Read back as the Ride screen reads it, and off the storage itself.
+    expect([...workoutsChangedBySync(storage)]).toStrictEqual([]);
+    expect([...rows.keys()]).toStrictEqual(['oyl.units.other']);
   });
 
   it('forgets every trainer’s acknowledged target, on the device and in the page, and only that key (#1305)', async () => {

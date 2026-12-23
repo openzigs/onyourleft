@@ -118,7 +118,7 @@ export const STREET_MAP_PAINTS = {
 } as const satisfies Record<string, StreetMapPaint>;
 
 export interface StreetMapProps {
-  /** The corridor this ride's world was given at the press (`GameView` §`worldCorridorRef`). */
+  /** The corridor this ride's world was given (`GameView` §`rideCorridor`). */
   readonly corridor: WorldCorridor;
   readonly profile: HudInput['profile'];
   /** The rider's own odometer, unwrapped. @see streetMapCentre */

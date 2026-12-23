@@ -323,6 +323,38 @@ for (const viewport of TABLETS) {
     });
 
     /**
+     * The same, with the saved workout marked as one a sync changed
+     * (`workouts/changed-by-sync.ts`): its row gains one line above its
+     * *Ride*, which stays on the screen (`data-oyl-kept-visible`), and no
+     * ride control leaves the screen for it.
+     */
+    test('a saved workout a sync changed says so on its row, and every ride control is still on screen', async ({
+      page,
+    }) => {
+      // The mark as a sync leaves it — the workout and the version the harness
+      // holds — in this device's storage, before the page reads it.
+      await page.addInitScript(() => {
+        localStorage.setItem('oyl.workouts.changedBySync.v1', JSON.stringify([['sweet-spot', 1]]));
+      });
+      await open(page, viewport);
+      const line = page.locator('[data-oyl-changed-by-sync]');
+      await expect(line).toHaveCount(1);
+      await expect(line).toBeVisible();
+      await expect(line).toHaveText(
+        /^A sync changed this workout: its hardest target is now \d+ W\.$/,
+      );
+      const box = await line.boundingBox();
+      if (box === null) throw new Error('the line has no box');
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height - insetsOf(viewport).bottom);
+
+      const seen = await measure(page);
+      expect(seen.scrollY).toBe(0);
+      const during = seen.controls.filter((each) => each.group !== 'sensors');
+      expect(during.map((each) => each.name)).toContain(STARTS_A_WORKOUT);
+      expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
+    });
+
+    /**
      * ⚠️ The case #436's review asked for. "On screen" above is a pass or a
      * fail; this is the NUMBER, published on every run, and a floor under it.
      * What binds today is Pause / Stop in the live group — the controls that

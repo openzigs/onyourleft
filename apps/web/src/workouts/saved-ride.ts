@@ -16,14 +16,21 @@
  * defect `SECURITY.md` names. So the Ride screen reads
  * `listWorkouts(athleteId, WORKOUT_LIST_LIMIT)`, as its chooser does, and an
  * id that is not in it is {@link NOT_SAVED_HERE}, whoever's it is.
+ *
+ * ⚠️ **That read follows a sync, as the chooser's does**
+ * (`use-changed-by-sync.ts`): a workout a sync replaced while the screen is
+ * open is read again, so what is offered is never an older record beside a
+ * newer mark.
  */
 
 import { workoutId, type WorkoutId, type WorkoutRecord } from '@onyourleft/store';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
+import { deviceStorage } from '../game/hud/announce-preference';
 import { hrefFor, routeById } from '../shell/routes';
 import type { OfferedWorkout } from './built-in-ride';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from './store-port';
+import { useChangedBySync } from './use-changed-by-sync';
 
 /**
  * What the query's `workout` starts with for a saved workout: never a
@@ -81,6 +88,11 @@ export function useSavedRide(
   id: WorkoutId | undefined,
 ): SavedRideOffer | undefined {
   const [read, setRead] = useState<{ id: WorkoutId; offer: SavedRideOffer } | undefined>(undefined);
+  // Read again when a sync replaces a workout, and while the record read is
+  // older than its mark.
+  const held = read?.offer.status === 'offered' ? read.offer.record : undefined;
+  const listed = useMemo(() => (held === undefined ? [] : [held]), [held]);
+  const { generation } = useChangedBySync(deviceStorage(), listed);
   useEffect(() => {
     if (port === undefined || id === undefined) return;
     let live = true;
@@ -103,6 +115,6 @@ export function useSavedRide(
     return () => {
       live = false;
     };
-  }, [port, id]);
+  }, [port, id, generation]);
   return id !== undefined && read?.id === id ? read.offer : undefined;
 }

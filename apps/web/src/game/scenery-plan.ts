@@ -23,7 +23,7 @@
  * (`scenery-plan.test.ts` holds that against `realistic-assets.ts`). No size
  * or shape there moved, so no figure the gate measures there did.
  *
- * ## ⚠️ No setting draws more shapes of a kind than `wild` does
+ * ## ⚠️ No setting draws more shapes of a tree or a bush than `wild` does
  *
  * A shape is a draw call a level (`realistic-budget.ts`
  * §`REALISTIC_WOODED_DRAW_CALLS`). The trees' full and middle levels are
@@ -33,6 +33,23 @@
  * among the nearest eight: each setting names at most two, as `wild` does,
  * and a frame that straddles two settings can draw one or two more.
  * `scenery-plan.test.ts` holds the per-setting count.
+ *
+ * ## More bushes and rocks, by the ground — #4669
+ *
+ * Four scanned bushes — a round one, an upright one, a fern and a flowering
+ * one — and five scanned rocks join the two shrubs and the boulder
+ * (`tools/realistic/sources.ts` §`SHRUB_SCANS`, §`ROCK_SCANS`). Each setting
+ * still names two bushes, so a frame draws the shrub calls it drew. A ROCK is
+ * now planned by its setting too ({@link ROCK_PLAN}): a wood's floor has
+ * mossy rocks, farmland grey field stones and groups of them, and each
+ * mapped setting names at most {@link ROCK_SHAPES_A_SETTING} — one call more
+ * than `wild`'s one boulder, among the nearest twelve, each rock lighter than
+ * the boulder. `wild` is still the boulder alone.
+ *
+ * A tender bush is not grown in the boreal belt ({@link regionalVariant}),
+ * a bush that sheds its leaves turns with the broadleaves in autumn
+ * ({@link turnsInAutumnShape}), and a tree or a bush away from a street or a
+ * garden leans a little ({@link instanceLean}).
  *
  * ## By region — #3321
  *
@@ -111,11 +128,24 @@ export interface ScenerySpecies {
   readonly making: 'committed' | 'grown';
   /** Its shapes, by `RealisticShape.name`. */
   readonly shapes: readonly string[];
+  /**
+   * #4669: a BUSH whose leaves turn in autumn, as every broadleaf tree's do
+   * (`three-renderer.ts` §`withAutumn`). Absent on the three bushes that
+   * came before it, which are drawn green all year as they were.
+   */
+  readonly turns?: true;
+  /**
+   * #4669: a bush that does not grow in the boreal belt — past
+   * {@link SPRUCE_LATITUDE_DEGREES} its slot is the setting's hardy bush.
+   * @see regionalVariant
+   */
+  readonly tender?: true;
 }
 
 /**
  * Every tree and bush species the realistic world draws: **seven trees** —
- * five broadleaves and two conifers — and **three bushes**.
+ * five broadleaves and two conifers — and **seven bushes**, four of them
+ * #4669's scans.
  *
  * ⚠️ **A grown species is named for its FORM.** It wears the scanned bark
  * and leaves of the committed tree it is hosted by (`grown-trees.ts`), which
@@ -195,9 +225,50 @@ export const SCENERY_SPECIES: readonly ScenerySpecies[] = [
     making: 'grown',
     shapes: ['grown_laurel'],
   },
+  // #4669: four scanned bushes, each named for its HABIT, as a grown species
+  // is named for its form: the scans are southern African plants and a fern,
+  // and what the plan wants of each is its shape. The round bush and the
+  // upright one are two objects of one scan, a low dome and a column.
+  {
+    id: 'round-bush',
+    kind: 'shrub',
+    words: 'a compact, rounded bush: open country and hedgerows',
+    making: 'committed',
+    shapes: ['othonna_cerarioides_g'],
+  },
+  {
+    id: 'upright-bush',
+    kind: 'shrub',
+    words: 'a dense, upright evergreen column: pasture',
+    making: 'committed',
+    shapes: ['othonna_cerarioides_d'],
+  },
+  {
+    id: 'fern',
+    kind: 'shrub',
+    words: 'a low, spreading rosette of fronds: a wood’s floor and its edge',
+    making: 'committed',
+    shapes: ['fern_02_b'],
+    turns: true,
+    tender: true,
+  },
+  {
+    id: 'flowering-bush',
+    kind: 'shrub',
+    words: 'broad leaves under yellow flower heads: a park',
+    making: 'committed',
+    shapes: ['didelta_spinosa_small'],
+    turns: true,
+    tender: true,
+  },
 ];
 
-const ROCK = ['boulder_01'] as const;
+const BOULDER = 'boulder_01';
+const MOSS_SLAB = 'rock_moss_slab';
+const MOSS_BLOCK = 'rock_moss_block';
+const FIELD_LOW = 'rock_field_low';
+const FIELD_BLOCK = 'rock_field_block';
+const STONE_GROUP = 'rock_stone_group';
 
 /** A table: the shape each of the {@link PLAN_SLOTS} variant slots is drawn as. */
 type Slots = readonly [string, string, string, string, string, string];
@@ -216,6 +287,10 @@ const SCRUB_A = 'shrub_02_a';
 const SCRUB_C = 'shrub_02_c';
 const THORN = 'grown_thorn';
 const LAUREL = 'grown_laurel';
+const ROUND = 'othonna_cerarioides_g';
+const UPRIGHT = 'othonna_cerarioides_d';
+const FERN = 'fern_02_b';
+const FLOWERING = 'didelta_spinosa_small';
 
 /** The forest, as `variant % 4`, `% 2` and `% 2` drew it before #3252. */
 const FOREST: Readonly<Record<Exclude<PlannedKind, 'rock'>, Slots>> = {
@@ -233,31 +308,32 @@ export const SCENERY_PLAN: Readonly<
 > = {
   wild: FOREST,
   // A mapped wood is the forest too: plantations and old woodland alike.
-  wood: FOREST,
+  // #4669: with ferns on its floor, among the scrub.
+  wood: { ...FOREST, shrub: [FERN, SCRUB_A, FERN, SCRUB_A, FERN, SCRUB_A] },
   open: {
     'tree-broadleaf': [OAK_A, MAPLE, HORNBEAM_C, OAK_C, MAPLE, OAK_A],
     'tree-conifer': [FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE],
-    shrub: [THORN, SCRUB_A, THORN, SCRUB_A, THORN, SCRUB_A],
+    shrub: [THORN, ROUND, THORN, ROUND, THORN, ROUND],
   },
   'wood-edge': {
     'tree-broadleaf': [MAPLE, OAK_A, HORNBEAM_A, MAPLE, OAK_C, MAPLE],
     'tree-conifer': [SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A],
-    shrub: [THORN, SCRUB_C, THORN, SCRUB_C, THORN, THORN],
+    shrub: [THORN, FERN, THORN, FERN, THORN, THORN],
   },
   hedgerow: {
     'tree-broadleaf': [MAPLE, OAK_A, MAPLE, MAPLE, OAK_C, MAPLE],
     'tree-conifer': [SPRUCE, FIR_B, SPRUCE, FIR_B, SPRUCE, FIR_B],
-    shrub: [THORN, THORN, SCRUB_A, THORN, THORN, SCRUB_A],
+    shrub: [THORN, THORN, ROUND, THORN, THORN, ROUND],
   },
   pasture: {
     'tree-broadleaf': [OAK_A, OAK_C, POPLAR, OAK_A, MAPLE, OAK_C],
     'tree-conifer': [SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A],
-    shrub: [THORN, SCRUB_A, THORN, SCRUB_A, THORN, SCRUB_A],
+    shrub: [THORN, UPRIGHT, THORN, UPRIGHT, THORN, UPRIGHT],
   },
   park: {
     'tree-broadleaf': [LIME, LIME, HORNBEAM_A, POPLAR, LIME, OAK_A],
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
-    shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
+    shrub: [LAUREL, FLOWERING, LAUREL, LAUREL, FLOWERING, LAUREL],
   },
   // #3319: a town's pavement — the lime, the avenue tree, and a hornbeam's
   // narrow crown among them. Only broadleaves are planted there
@@ -272,11 +348,52 @@ export const SCENERY_PLAN: Readonly<
   // the open countryside already draws. Only broadleaves are planted there
   // (`town-trees.ts`), and since #4385 a laurel or a thorn as its shrubs
   // (`town-trees.ts`, `lot-gardens.ts`); the conifers are the park's, for the type.
+  // ⚠️ #4669 left a street's and a garden's bushes as they were: #4385 sized a
+  // garden's bush to those two shapes — knee-high to shoulder-high at
+  // `town-trees.ts` §`GARDEN_SHRUB_SCALE` — and a scanned bush fitted to the
+  // same 1.6 m stands up to 2.4 m at the top of that scale.
   garden: {
     'tree-broadleaf': [MAPLE, LIME, HORNBEAM_A, MAPLE, OAK_A, LIME],
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
+};
+
+/**
+ * The most rock shapes a setting names: **2** — #4669. A rock is a call a
+ * shape among the nearest twelve (`realistic-budget.ts`
+ * §`REALISTIC_NEAR_MESHES`), so a mapped frame draws at most one rock call
+ * more than the one it drew, and `wild` none more.
+ *
+ * @test-facing the bound `scenery-plan.test.ts` §"#4669" holds
+ * {@link ROCK_PLAN}'s tables to; nothing in the product reads a count
+ */
+export const ROCK_SHAPES_A_SETTING = 2;
+
+/**
+ * Which rock each slot is drawn as in each setting — #4669's "matching the
+ * ground they stand on": mossy rocks on a wood's floor, grey field stones
+ * and groups of small stones on farmland, the lichened boulder and a grey
+ * block in open country and a park kept as a nature reserve. `wild` is the
+ * boulder in every slot, as every rock was before #4669. A street and a
+ * garden grow no rock (`scatter.ts`); theirs are the open country's, for
+ * the type.
+ *
+ * On mapped farmland and in a mapped wood a rock is a STONE, drawn at half
+ * its size and never in the nearest bands (`scatter.ts` §`STONE_SCALE`, the
+ * owner's ruling of 2026-10-24), so a wood's mossy block stands about half a
+ * metre to a metre tall and a field's group of stones is ankle-high.
+ */
+export const ROCK_PLAN: Readonly<Record<ScenerySetting, Slots>> = {
+  wild: [BOULDER, BOULDER, BOULDER, BOULDER, BOULDER, BOULDER],
+  open: [BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK],
+  wood: [MOSS_SLAB, MOSS_BLOCK, MOSS_SLAB, MOSS_BLOCK, MOSS_SLAB, MOSS_BLOCK],
+  'wood-edge': [MOSS_BLOCK, STONE_GROUP, MOSS_BLOCK, STONE_GROUP, MOSS_BLOCK, MOSS_BLOCK],
+  hedgerow: [STONE_GROUP, FIELD_LOW, STONE_GROUP, FIELD_LOW, STONE_GROUP, STONE_GROUP],
+  pasture: [FIELD_LOW, STONE_GROUP, FIELD_LOW, FIELD_LOW, STONE_GROUP, FIELD_LOW],
+  park: [BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK],
+  street: [BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK],
+  garden: [BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK, BOULDER, FIELD_BLOCK],
 };
 
 /** An item's variant folded into the slots, as `three-renderer.ts` §`variantOf` folds one. */
@@ -291,8 +408,19 @@ export function shapeNameFor(
   setting: ScenerySetting | undefined,
   variant: number,
 ): string {
-  if (kind === 'rock') return ROCK[0];
+  if (kind === 'rock') return ROCK_PLAN[setting ?? 'wild'][slotOf(variant)] as string;
   return SCENERY_PLAN[setting ?? 'wild'][kind][slotOf(variant)] as string;
+}
+
+/**
+ * Whether a bush's shape turns in autumn — #4669: a species marked
+ * {@link ScenerySpecies.turns}. `three-renderer.ts` teaches such a shape's
+ * materials the broadleaves' autumn; every tree is taught by its kind, and
+ * the three bushes that came before #4669 stay green.
+ */
+export function turnsInAutumnShape(shape: string): boolean {
+  const species = speciesOfShape(shape);
+  return species?.kind === 'shrub' && species.turns === true;
 }
 
 /** The species a shape is of, or `undefined` for a shape this file does not name. */
@@ -384,6 +512,7 @@ export const AGE_SCALE_HIGHEST = 1.5;
 const AGE_SEED = 0x3252_a6e5;
 const BUILD_SEED = 0x3252_b01d;
 const SEAT_SEED = 0x3252_5ea7;
+const LEAN_SEED = 0x4669_1ea2;
 
 /** Where an item stands, to a sixteenth of a metre: `instance-tint.ts`' key. */
 const KEY_STEPS_PER_METRE = 16;
@@ -592,6 +721,11 @@ export const SPRUCE_LATITUDE_DEGREES = 55;
  *
  * A variant, never a shape, so that the renderer and every guard read the
  * shape off the one item ({@link shapeNameFor}).
+ *
+ * #4669: and a BUSH past the same latitude is the nearest slot on from its
+ * own that grows a hardy one — a fern and a flowering bush are
+ * {@link ScenerySpecies.tender} and do not grow in the boreal belt. A
+ * setting whose bushes are all tender keeps its own.
  */
 export function regionalVariant(
   kind: PlannedKind,
@@ -599,13 +733,16 @@ export function regionalVariant(
   variant: number,
   latitude: number,
 ): number {
-  if (kind !== 'tree-conifer' || setting === undefined) return variant;
+  if ((kind !== 'tree-conifer' && kind !== 'shrub') || setting === undefined) return variant;
   if (Math.abs(latitude) < SPRUCE_LATITUDE_DEGREES) return variant;
   const table = SCENERY_PLAN[setting][kind];
   const own = slotOf(variant);
   for (let step = 0; step < PLAN_SLOTS; step += 1) {
     const slot = (own + step) % PLAN_SLOTS;
-    if (table[slot] === SPRUCE) return slot;
+    const shape = table[slot] as string;
+    if (kind === 'tree-conifer' ? shape === SPRUCE : speciesOfShape(shape)?.tender !== true) {
+      return slot;
+    }
   }
   return variant;
 }
@@ -636,6 +773,18 @@ export const ROCK_SEAT = {
   tiltRadians: (14 * Math.PI) / 180,
 } as const;
 
+/**
+ * The rocks that sit otherwise than {@link ROCK_SEAT} — #4669. A group of
+ * small stones sunk by a third of the tallest one's height would be one
+ * stone, and tipped 14° it would have its far stones in the air, so it is
+ * set barely into the ground and all but level; a low field stone is
+ * already flat and is sunk less.
+ */
+export const ROCK_SEATS: Readonly<Record<string, typeof ROCK_SEAT>> = {
+  [STONE_GROUP]: { sink: [0.03, 0.1], tiltRadians: (3 * Math.PI) / 180 },
+  [FIELD_LOW]: { sink: [0.1, 0.25], tiltRadians: (8 * Math.PI) / 180 },
+};
+
 /** One rock's seat. @see rockSeat */
 export interface RockSeat {
   /** The share of its drawn height that is below the ground. */
@@ -645,17 +794,105 @@ export interface RockSeat {
   readonly azimuth: number;
 }
 
-/** The seat of the rock standing at `(x, z)`, written into `out`, which is returned. */
+/**
+ * The seat of the rock standing at `(x, z)`, written into `out`, which is
+ * returned. `shape` is the rock it is drawn as (#4669, {@link ROCK_SEATS});
+ * without one, and for the boulder, it is {@link ROCK_SEAT}'s, as before.
+ */
 export function rockSeat(
   x: number,
   z: number,
   out: { sink: number; tilt: number; azimuth: number },
+  shape?: string,
 ): RockSeat {
+  const seat = (shape === undefined ? undefined : ROCK_SEATS[shape]) ?? ROCK_SEAT;
   const key = keyOf(SEAT_SEED, x, z);
-  out.sink = lerp(ROCK_SEAT.sink, uniformFrom(key, 0));
-  out.tilt = uniformFrom(key, 1) * ROCK_SEAT.tiltRadians;
+  out.sink = lerp(seat.sink, uniformFrom(key, 0));
+  out.tilt = uniformFrom(key, 1) * seat.tiltRadians;
   out.azimuth = uniformFrom(key, 2) * Math.PI * 2;
   return out;
+}
+
+/**
+ * The most a tree or a bush leans from the vertical, radians — #4669: a
+ * broadleaf **3°**, a conifer **2°** and a bush **5°**. This repository's
+ * own: enough that a row of trunks is not a row of plumb lines, and little
+ * enough that the top of the tallest tree drawn (a broadleaf, about 7.3 m)
+ * moves under 0.4 m.
+ */
+export const LEAN_BOUND_RADIANS: Readonly<Record<Exclude<PlannedKind, 'rock'>, number>> = {
+  'tree-broadleaf': (3 * Math.PI) / 180,
+  'tree-conifer': (2 * Math.PI) / 180,
+  shrub: (5 * Math.PI) / 180,
+};
+
+/**
+ * Where a tree or a bush leans: the countryside and a park. ⚠️ Not `wild`,
+ * which is drawn as it was; and not a `street` or a `garden`, where a tree
+ * is staked and a bush is kept, and where what stands beside it is a
+ * pavement, a drive and a door (#4631).
+ */
+export const LEANING_SETTINGS: ReadonlySet<ScenerySetting> = new Set<ScenerySetting>([
+  'open',
+  'wood',
+  'wood-edge',
+  'hedgerow',
+  'pasture',
+  'park',
+]);
+
+/** One instance's lean. @see instanceLean */
+export interface InstanceLean {
+  /** How far it leans from the vertical, radians. */
+  readonly tilt: number;
+  /** The horizontal direction of the axis it is tipped about, radians. */
+  readonly azimuth: number;
+}
+
+/** What {@link instanceLean} reads of an item. */
+export interface LeaningItem {
+  readonly kind: string;
+  readonly x: number;
+  readonly z: number;
+  readonly setting?: ScenerySetting;
+}
+
+/**
+ * The lean of the tree or bush `item`, written into `out`, which is
+ * returned — #4669: up to its kind's {@link LEAN_BOUND_RADIANS}, about a
+ * horizontal axis of its own, both hashed from where it stands on streams of
+ * their own. Nothing — a tilt of 0 — for a rock (which has its seat), a
+ * structure, a post, and any item outside {@link LEANING_SETTINGS}.
+ *
+ * It is tipped about its own foot, so its trunk stands where it stood, and
+ * {@link leanShift} is how far its top moves, which the guards add.
+ */
+export function instanceLean(
+  item: LeaningItem,
+  out: { tilt: number; azimuth: number },
+): InstanceLean {
+  const bound = (LEAN_BOUND_RADIANS as Readonly<Record<string, number>>)[item.kind];
+  if (bound === undefined || item.setting === undefined || !LEANING_SETTINGS.has(item.setting)) {
+    out.tilt = 0;
+    out.azimuth = 0;
+    return out;
+  }
+  const key = keyOf(LEAN_SEED, item.x, item.z);
+  out.tilt = uniformFrom(key, 0) * bound;
+  out.azimuth = uniformFrom(key, 1) * Math.PI * 2;
+  return out;
+}
+
+const LEAN_SCRATCH = { tilt: 0, azimuth: 0 };
+
+/**
+ * How far, in metres, the lean of `item` moves a point `height` metres up
+ * it — #4669: what a guard that clears the item adds to its reach
+ * (`scene.ts` §`sideRoadNaturalMargin`, `near-field.ts` §`intrudes`). 0 for
+ * an item that does not lean.
+ */
+export function leanShift(item: LeaningItem, height: number): number {
+  return Math.sin(instanceLean(item, LEAN_SCRATCH).tilt) * Math.max(0, height);
 }
 
 /**

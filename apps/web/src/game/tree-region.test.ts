@@ -200,6 +200,31 @@ describe('trees placed at synthetic places — #3321, through `scatterAt`', () =
     }
   });
 
+  /** Every bush `scatterAt` places from 600 m to 2 400 m of a place, as the shape it is drawn. */
+  const bushesAt = (where: ReturnType<typeof place>): readonly string[] =>
+    scatterAt(
+      where.profile,
+      corridorOrigin(where.profile),
+      scatterSeed(where.profile),
+      600,
+      2_400,
+      { maxItems: 100_000, riderMetres: 1_500 },
+      where.land,
+    )
+      .filter((item) => item.kind === 'shrub' && item.setting === 'park')
+      .map((item) => shapeNameFor('shrub', item.setting, item.variant));
+
+  it('grows no tender bush in a boreal park, where a lowland park flowers — #4669', () => {
+    const northern = bushesAt(north);
+    const southern = bushesAt(lowland);
+    expect(northern.length).toBeGreaterThan(10);
+    expect(southern.length).toBeGreaterThan(10);
+    // A lowland park's bushes are its laurels and its flowering bushes, both.
+    expect([...new Set(southern)].sort()).toEqual(['didelta_spinosa_small', 'grown_laurel']);
+    // Past the boreal edge every one of them is the hardy laurel.
+    expect([...new Set(northern)]).toEqual(['grown_laurel']);
+  });
+
   it('CONTROL: leaves the world with no map data as it was at the same high place', () => {
     const wild = treesAt(high.profile, NO_LAND_CLASS);
     expect(wild.length).toBeGreaterThan(20);

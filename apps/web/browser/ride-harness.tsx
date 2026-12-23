@@ -61,7 +61,8 @@
  * ## What this page does NOT prove
  *
  * That the ride screen **looks right** — there is no reference image and ADR
- * 0009 forbids deriving one from another product. It renders **no WebGL**: no
+ * 0009 forbids deriving one from another product. It renders **no WebGL**
+ * (but for `?corridor=late`): no
  * renderer is handed to the shell, so the canvas is the shipping element with
  * the shipping box and nothing drawn in it; `game.html` owns the scene. And it
  * says nothing about a real tablet: 1280×800 in a headless Chromium has no
@@ -601,7 +602,7 @@ function restoreTheList(): void {
 }
 
 /**
- * `ride.html?corridor=archive` / `?corridor=none` — #1552: the ride's route
+ * `ride.html?corridor=archive` / `?corridor=none` / `?corridor=late` — #1552, #4408: the ride's route
  * read through the product's corridor port, so its world has map data or has
  * none, and the ride screen credits OpenStreetMap or does not. @see ride-corridor.ts
  */
@@ -954,6 +955,17 @@ const BLANK_WORLD: GameRenderer = {
     destroy: () => undefined,
   }),
 };
+
+/**
+ * `?corridor=late`'s renderer: the product's own, loaded as `main.tsx` loads
+ * it — #4408. The one ride on this page that draws its world, because what it
+ * holds is that renderer being handed a corridor in the middle of a ride.
+ */
+async function productRenderer(): Promise<GameRenderer> {
+  const renderer = await import('../src/game/three-renderer');
+  await Promise.all([renderer.loadSceneryModels(), renderer.loadGameWordmark()]);
+  return renderer.threeGameRenderer;
+}
 
 const RIDE_TOTALS_NOW: RideTotals = NO_CALORIES
   ? {
@@ -1897,6 +1909,7 @@ async function run(): Promise<void> {
           game={GAME}
           gameTrainer={TRAINER}
           {...(DROPPED ? { gameRenderer: () => Promise.resolve(BLANK_WORLD) } : {})}
+          {...(CORRIDOR_KIND === 'late' ? { gameRenderer: productRenderer } : {})}
           {...(SIDE_PAIRING === undefined ? {} : { sidePairing: SIDE_PAIRING })}
           {...(TACTICS === undefined ? {} : { tactics: TACTICS })}
           {...RACE_PORTS}
@@ -1992,10 +2005,14 @@ async function run(): Promise<void> {
     );
     type(intensity, '1');
   }
-  // #1552: the corridor's read, settled on the picker before the press — the
-  // world is fixed at the press (ADR 0054 D-2.4), so a ride started mid-read
-  // is a ride with no map data.
-  if (CORRIDOR_KIND !== undefined) {
+  // #1552: the corridor's read, settled on the picker before the press — a
+  // ride started mid-read has no map data near the rider (ADR 0116 D-2).
+  // #4408: `late` is that ride — pressed once the read is running and unanswered.
+  if (CORRIDOR_KIND === 'late') {
+    await until('the archive to be asked for a tile', () =>
+      CORRIDOR?.asked() === true ? true : undefined,
+    );
+  } else if (CORRIDOR_KIND !== undefined) {
     const settled =
       CORRIDOR_KIND === 'archive' ? 'Towns from map data: ready' : 'Towns from map data: off';
     await until(`the picker to say "${settled}"`, () =>

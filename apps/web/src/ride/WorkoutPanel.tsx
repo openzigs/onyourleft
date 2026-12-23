@@ -125,7 +125,7 @@
  * reason. A progress bar may sit beside them later; it may not replace them.
  */
 
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 
 import { lowerStartingPoint, RAMP_TEST, watts, type Seconds, type Watts } from '@onyourleft/domain';
 import type { WorkoutRecord } from '@onyourleft/store';
@@ -181,8 +181,11 @@ import { hrefForRidingBuiltIn } from '../workouts/built-in-ride';
 import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
+import { clearChangedBySync } from '../workouts/changed-by-sync';
+import { changedBySyncSentence, hardestTargetWatts } from '../workouts/changed-by-sync-sentence';
 import { workoutRow } from '../workouts/library';
 import { NOT_SAVED_HERE, type RideOffer } from '../workouts/saved-ride';
+import { markedVersionOf, useChangedBySync } from '../workouts/use-changed-by-sync';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
@@ -434,6 +437,14 @@ const NO_THRESHOLD_SENTENCE =
 /** The id of a test's starting-point line, which describes its *Ride* — #3682. */
 const STARTING_POINT_LINE_ID = 'oyl-starting-point-line';
 
+/**
+ * The id of a row's changed-by-sync line, which describes its *Ride*: one per
+ * row, by the row's place in the list.
+ */
+/** One per workout: a workout is on the screen once, as a row or as the card. */
+const changedBySyncLineId = (id: string): string =>
+  `oyl-changed-by-sync-line-${encodeURIComponent(id)}`;
+
 /** The id of the ready-to-ride card's workout line, which describes its *Start* — #3836. */
 const READY_ROW_ID = 'oyl-ready-to-ride-row';
 
@@ -512,6 +523,39 @@ export function WorkoutPanel({
     setReplans(false);
   }, [rideInProgress]);
   const storage = announcements ?? deviceStorage();
+  /**
+   * The saved workouts a sync changed since the rider last started them
+   * (`workouts/changed-by-sync.ts`): each one's row, or the card, says so
+   * with its hardest target in watts, above every start it offers. ⚠️ Read
+   * for the sentence alone: what a press hands `onStart` is the record this
+   * panel LISTED, marked or not — the one its sentence was worked out from.
+   * The sentence is shown only on a record that IS the version marked
+   * (`use-changed-by-sync.ts` §`markedVersionOf`).
+   */
+  const offeredSaved =
+    offered?.status === 'offered' && offered.saved === true ? offered.record : undefined;
+  const listed = useMemo(
+    () => (offeredSaved === undefined ? saved : [...saved, offeredSaved]),
+    [saved, offeredSaved],
+  );
+  const { marks, generation, refresh } = useChangedBySync(storage, listed);
+  /**
+   * The workout the last press was on and the version whose sentence that
+   * press was described by, until a workout is loaded — ⚠️ `undefined` for a
+   * press on a row that showed none. A mark never shown stays.
+   */
+  const pressedWorkout = useRef<{ id: string; version: number } | undefined>(undefined);
+  // The mark goes once the workout the rider pressed is loaded — not on the
+  // press, so a start the trainer refused leaves the sentence where it was —
+  // and only if it still names the version shown: a workout replaced again
+  // since, in this tab or another, keeps its mark.
+  useEffect(() => {
+    const pressed = pressedWorkout.current;
+    if (!loaded || pressed === undefined) return;
+    clearChangedBySync(storage, pressed.id, pressed.version);
+    pressedWorkout.current = undefined;
+    refresh();
+  }, [loaded, storage, refresh]);
   const [sound, setSound] = useState<CuePreference>(() => readCuePreference(storage));
   /**
    * #4685: the header's *Mute all sound*, which silences the ride's sounds too.
@@ -596,11 +640,17 @@ export function WorkoutPanel({
    * which asks the trainer for control when it is not held, starts the
    * recording and starts the workout (`RideController.rideWorkout`).
    */
-  function ride(record: WorkoutRecord, choices: WorkoutChoices): void {
+  function ride(
+    record: WorkoutRecord,
+    choices: WorkoutChoices,
+    shownVersion: number | undefined,
+  ): void {
     if (pressing.current) {
       return;
     }
     pressing.current = true;
+    pressedWorkout.current =
+      shownVersion === undefined ? undefined : { id: record.id, version: shownVersion };
     // ⚠️ #400: inside the press and before anything else — the one place the
     // audio context may be resumed. The choice is re-read so one made on
     // Settings since this panel mounted is the one this workout sounds with.
@@ -652,7 +702,8 @@ export function WorkoutPanel({
     return () => {
       live = false;
     };
-  }, [port]);
+    // `generation`: a workout a sync replaced is listed as it now is.
+  }, [port, generation]);
 
   // #445: the ride's one region, in every state and always first. @see the
   // module note §"What is announced, and when".
@@ -1131,8 +1182,20 @@ export function WorkoutPanel({
         : withReplans
           ? { replans: true }
           : {};
+      // A saved workout a sync changed since it was last started: the row
+      // says so, with the hardest target it sets, before any press on it.
+      const changedVersion =
+        thresholdPower === undefined ? undefined : markedVersionOf(marks, record);
+      const changedLine =
+        thresholdPower === undefined || changedVersion === undefined
+          ? undefined
+          : changedBySyncSentence(
+              // The number the trainer is sent: its own minimum, where that is higher.
+              hardestTargetWatts(record.workout, thresholdPower, trainer.powerRange?.minimum),
+            );
+      const changedLineId = changedLine === undefined ? undefined : changedBySyncLineId(record.id);
       const rideFrom = (startAt: Seconds): void => {
-        ride(record, { ...replanChoice, startAt });
+        ride(record, { ...replanChoice, startAt }, changedVersion);
       };
       // #3677: a threshold test is ridden from its start or not at
       // all (`RideController.startWorkout` refuses any other), so
@@ -1174,10 +1237,15 @@ export function WorkoutPanel({
             startingPoint={
               point === undefined ? undefined : startingPointSentence(point.kind, point.watts)
             }
+            changed={
+              changedLine === undefined || changedLineId === undefined
+                ? undefined
+                : { id: changedLineId, line: changedLine }
+            }
             test={isTest}
             withReplans={withReplans && !fromStartingPoint}
             onStart={() => {
-              ride(record, replanChoice);
+              ride(record, replanChoice, changedVersion);
             }}
             later={
               <>
@@ -1186,6 +1254,7 @@ export function WorkoutPanel({
                     variant="secondary"
                     size="ride"
                     type="button"
+                    describedBy={changedLineId}
                     onClick={() => {
                       rideFrom(skip);
                     }}
@@ -1194,7 +1263,14 @@ export function WorkoutPanel({
                     <span className="oyl-visually-hidden">: {row.name}</span>
                   </Button>
                 )}
-                {isTest ? null : <StartLater record={record} name={row.name} onRide={rideFrom} />}
+                {isTest ? null : (
+                  <StartLater
+                    record={record}
+                    name={row.name}
+                    onRide={rideFrom}
+                    describedBy={changedLineId}
+                  />
+                )}
               </>
             }
           />
@@ -1219,14 +1295,21 @@ export function WorkoutPanel({
               {startingPointSentence(point.kind, point.watts)}
             </p>
           ) : null}
-          <RideDock primary={offered?.status === 'offered' && record === offered.record}>
+          <RideDock
+            primary={offered?.status === 'offered' && record === offered.record}
+            note={
+              changedLine === undefined || changedLineId === undefined ? undefined : (
+                <ChangedBySyncLine id={changedLineId} line={changedLine} />
+              )
+            }
+          >
             <Button
               variant="secondary"
               size="ride"
               type="button"
-              describedBy={fromStartingPoint ? STARTING_POINT_LINE_ID : undefined}
+              describedBy={fromStartingPoint ? STARTING_POINT_LINE_ID : changedLineId}
               onClick={() => {
-                ride(record, replanChoice);
+                ride(record, replanChoice, changedVersion);
               }}
             >
               {/*
@@ -1262,6 +1345,7 @@ export function WorkoutPanel({
                 variant="secondary"
                 size="ride"
                 type="button"
+                describedBy={changedLineId}
                 onClick={() => {
                   rideFrom(skip);
                 }}
@@ -1271,7 +1355,14 @@ export function WorkoutPanel({
               </Button>
             </>
           )}
-          {isTest ? null : <StartLater record={record} name={row.name} onRide={rideFrom} />}
+          {isTest ? null : (
+            <StartLater
+              record={record}
+              name={row.name}
+              onRide={rideFrom}
+              describedBy={changedLineId}
+            />
+          )}
         </li>
       );
     }
@@ -1445,12 +1536,55 @@ export function WorkoutPanel({
  */
 function RideDock({
   primary,
+  note,
   children,
 }: {
   readonly primary: boolean;
+  /**
+   * The sentence the start is described by ({@link ChangedBySyncLine}),
+   * directly above it. ⚠️ INSIDE the dock: where the start is drawn at the
+   * bottom of the screen, its sentence is drawn there with it, so a start is
+   * never on the screen without it. One element either way.
+   */
+  readonly note?: JSX.Element | undefined;
   readonly children: JSX.Element;
 }): JSX.Element {
-  return primary ? <FoldDock inline>{children}</FoldDock> : children;
+  return primary ? (
+    <FoldDock inline>
+      {note}
+      {children}
+    </FoldDock>
+  ) : (
+    <>
+      {note}
+      {children}
+    </>
+  );
+}
+
+/**
+ * The sentence of a saved workout a sync changed, above the start it
+ * describes. Kept: it says what the trainer will be sent, as the starting
+ * point's line does. A `span` drawn as a block (`theme.css`
+ * §`.oyl-changed-by-sync`), because its place may be a dock's, which is one.
+ */
+function ChangedBySyncLine({
+  id,
+  line,
+}: {
+  readonly id: string;
+  readonly line: string;
+}): JSX.Element {
+  return (
+    <span
+      id={id}
+      className="oyl-changed-by-sync"
+      data-oyl-kept-visible=""
+      data-oyl-changed-by-sync=""
+    >
+      {line}
+    </span>
+  );
 }
 
 /**
@@ -1484,6 +1618,7 @@ function RideDock({
 function ReadyCard({
   line,
   startingPoint,
+  changed,
   test,
   withReplans,
   onStart,
@@ -1493,6 +1628,8 @@ function ReadyCard({
   readonly line: string;
   /** #3682: the starting point the test is ridden from, in a sentence. */
   readonly startingPoint: string | undefined;
+  /** The sentence of a saved workout a sync changed, and the id its starts are described by. */
+  readonly changed: { readonly id: string; readonly line: string } | undefined;
   /** A threshold test, which carries its caution. */
   readonly test: boolean;
   /**
@@ -1515,6 +1652,7 @@ function ReadyCard({
   const describedBy = [
     READY_ROW_ID,
     ...(startingPoint === undefined ? [] : [STARTING_POINT_LINE_ID]),
+    ...(changed === undefined ? [] : [changed.id]),
     ...(test ? [READY_CAUTION_ID, READY_STOP_LINE_ID] : []),
   ].join(' ');
   return (
@@ -1528,7 +1666,14 @@ function ReadyCard({
           {startingPoint}
         </p>
       )}
-      <RideDock primary>
+      <RideDock
+        primary
+        note={
+          changed === undefined ? undefined : (
+            <ChangedBySyncLine id={changed.id} line={changed.line} />
+          )
+        }
+      >
         <Button
           ref={start}
           size="ride"
@@ -1647,10 +1792,13 @@ function StartLater({
   record,
   name,
   onRide,
+  describedBy,
 }: {
   readonly record: WorkoutRecord;
   readonly name: string;
   readonly onRide: (startAt: Seconds) => void;
+  /** The row's changed-by-sync line, where it shows one. */
+  readonly describedBy?: string | undefined;
 }): JSX.Element {
   const steps = startSteps(record.workout);
   const [open, setOpen] = useState(false);
@@ -1681,6 +1829,7 @@ function StartLater({
           lastMinute={lastMinute}
           name={name}
           onRide={onRide}
+          describedBy={describedBy}
         />
       ) : null}
     </details>
@@ -1698,7 +1847,9 @@ function StartLaterChoice({
   lastMinute,
   name,
   onRide,
+  describedBy,
 }: {
+  readonly describedBy: string | undefined;
   readonly steps: ReturnType<typeof startSteps>;
   readonly choice: string;
   readonly onChoice: (choice: string) => void;
@@ -1752,6 +1903,7 @@ function StartLaterChoice({
           variant="secondary"
           size="ride"
           type="button"
+          describedBy={describedBy}
           onClick={() => {
             onRide(at);
           }}

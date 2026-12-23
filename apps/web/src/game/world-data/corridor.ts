@@ -154,6 +154,13 @@ export interface WorldCorridor {
    * longitude alone and `z` the latitude alone.
    */
   readonly coveredBoxes: readonly Box[];
+  /**
+   * #4408: the box a ride that took this corridor up while it was riding keeps
+   * out of it (`corridor-outside.ts`, ADR 0116 D-2). Nothing in it is
+   * {@link covered}, so most rules need not know: read by `moving-cars.ts`
+   * alone, whose cars are placed wherever a corridor is given, covered or not.
+   */
+  readonly keptOut?: Box;
   readonly landUse: readonly LandUseFeature[];
   readonly buildings: readonly BuildingFeature[];
   readonly paths: readonly PathFeature[];
@@ -525,7 +532,11 @@ export interface CorridorReadOptions {
   readonly yieldToIdle?: (() => Promise<void>) | undefined;
   /** Where failures are said, in {@link describeCorridorFailure}'s words only. */
   readonly log?: ((line: string) => void) | undefined;
-  /** Checked before each request: `true` abandons the read (ADR 0054 D-2.4, never while recording). */
+  /**
+   * Checked before each request: `true` abandons the read. What a save's
+   * background read stops by while a ride records (ADR 0054 D-2.4); a chosen
+   * route's read has none (ADR 0116 D-3).
+   */
   readonly mustStop?: (() => boolean) | undefined;
   /**
    * #3052, ADR 0096: decode each street's mapped name onto it. The open

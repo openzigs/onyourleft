@@ -267,6 +267,7 @@ describe('the rider’s own music player keeps nothing of the track — #2073', 
         rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
+        storage: { getItem: () => null, setItem: () => undefined },
       }),
     );
     // Not vacuous: the ride was pushed.

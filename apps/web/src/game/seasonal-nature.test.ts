@@ -104,7 +104,7 @@ function aTree(): RealisticShape {
 }
 
 /** A shrub or a rock: one part, no impostor. */
-function aPlant(): RealisticShape {
+function aPlant(name = 'plant'): RealisticShape {
   const scene = {
     updateWorldMatrix: () => undefined,
     traverse: (visit: (node: unknown) => void) => {
@@ -118,7 +118,7 @@ function aPlant(): RealisticShape {
       });
     },
   } as unknown as Parameters<typeof prepareRealisticShape>[0];
-  return prepareRealisticShape(scene, 'plant');
+  return prepareRealisticShape(scene, name);
 }
 
 /** A broadleaf, a fir, a shrub and a rock, each its own shape, in one belt. */
@@ -271,6 +271,43 @@ function rgb(value: GlslValue): readonly [number, number, number] {
   if (typeof value === 'number') throw new Error('wanted a vec3');
   return value;
 }
+
+describe('a bush that sheds its leaves turns with the broadleaves — #4669', () => {
+  /** A belt of shrubs by the names the plan draws, each its own shape. */
+  const bushes = (names: readonly string[]): readonly RealisticShape[] => {
+    const shapes = names.map((name) => aPlant(name));
+    new RealisticVegetationBelt(new Map([['shrub', shapes]] as const));
+    return shapes;
+  };
+
+  it('teaches the fern and the flowering bush their autumn, after their tint', () => {
+    for (const shape of bushes(['fern_02_b', 'didelta_spinosa_small'])) {
+      for (const part of shape.parts) {
+        expect(turnsInAutumn(part.material), shape.name).toBe(true);
+        const { fragment, uniforms } = compiled(part.material);
+        expect(fragment, shape.name).toContain(
+          'diffuseColor.rgb = oylTinted(diffuseColor.rgb, vOylTint);\ndiffuseColor.rgb = oylAutumnOf(diffuseColor.rgb, oylAutumn);',
+        );
+        expect(uniforms['oylAutumn'], shape.name).toBeDefined();
+      }
+    }
+  });
+
+  it('CONTROL: leaves the evergreens — the upright bush, the scrub, the thorn and the laurel — green', () => {
+    for (const shape of bushes([
+      'othonna_cerarioides_d',
+      'shrub_02_a',
+      'shrub_02_c',
+      'grown_thorn',
+      'grown_laurel',
+    ])) {
+      for (const part of shape.parts) {
+        expect(turnsInAutumn(part.material), shape.name).toBe(false);
+        expect(compiled(part.material).fragment, shape.name).not.toContain('oylAutumn');
+      }
+    }
+  });
+});
 
 describe('autumn turns the broadleaves and leaves the firs green — #1623', () => {
   it('teaches a broadleaf its autumn at every level, and a fir, a shrub and a rock never', () => {

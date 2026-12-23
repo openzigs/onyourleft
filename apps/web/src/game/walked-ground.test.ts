@@ -32,7 +32,13 @@ import { pavementBands } from './people';
 import { nearestOnDrawnRoad } from './road-grid';
 import { lakeValleyRoute, northRoute, outAndBackRoute } from './route-fixtures-testing';
 import { SCATTER_VARIANT_SLOTS, scatterSeed, type ScatterItem } from './scatter';
-import { drawnScale, SCENERY_PLAN, shapeNameFor, type ScenerySetting } from './scenery-plan';
+import {
+  drawnScale,
+  leanShift,
+  SCENERY_PLAN,
+  shapeNameFor,
+  type ScenerySetting,
+} from './scenery-plan';
 import { plantedTree } from './street-trees';
 import type { VillageStreet } from './streets';
 import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
@@ -143,6 +149,46 @@ describe('lowFoliageReach and walkedGroundMargin — #4631', () => {
       5 * Math.max(stylised, realistic),
       9,
     );
+  });
+
+  it('adds how far a lean carries what is at head height, and nothing where a tree stands plumb — #4669', () => {
+    // Somewhere a park's tree leans by more than a degree: the lean is seeded by the place.
+    const park = (x: number): ScatterItem => ({
+      ...natural('tree-broadleaf', x, 40),
+      setting: 'park',
+    });
+    const leaning = Array.from({ length: 40 }, (_, at) => park(at * 7)).find(
+      (item) => leanShift(item, HEAD_HEIGHT_METRES) > HEAD_HEIGHT_METRES * Math.sin(Math.PI / 180),
+    );
+    if (leaning === undefined) throw new Error('no tree of forty leans a degree');
+    const plumb: ScatterItem = { ...leaning, setting: 'street' };
+    const withNoLean = (item: ScatterItem): number => {
+      const drawn = drawnScale(item);
+      const across = drawn.across;
+      const height = HEAD_HEIGHT_METRES / drawn.up;
+      const column = LOW_REACH_HEIGHTS.findIndex((each) => each >= height);
+      return (
+        across *
+        Math.max(
+          (
+            LOW_REACH_METRES[
+              shapeNameFor(item.kind as 'tree-broadleaf', item.setting, 0)
+            ] as readonly number[]
+          )[column] as number,
+          (LOW_REACH_METRES['stylised:tree-broadleaf'] as readonly number[])[column] as number,
+        )
+      );
+    };
+    expect(lowFoliageReach(leaning)).toBeCloseTo(
+      withNoLean(leaning) + leanShift(leaning, HEAD_HEIGHT_METRES),
+      9,
+    );
+    expect(lowFoliageReach(leaning) - withNoLean(leaning)).toBeGreaterThan(0.04);
+    // At most a tree's whole 3° at head height: 13 cm.
+    expect(lowFoliageReach(leaning) - withNoLean(leaning)).toBeLessThan(0.131);
+    // CONTROL: on a street the same tree stands plumb, and reaches what its shape does.
+    expect(leanShift(plumb, HEAD_HEIGHT_METRES)).toBe(0);
+    expect(lowFoliageReach(plumb)).toBeCloseTo(withNoLean(plumb), 9);
   });
 
   it('adds the foliage’s sway, and none for a rock', () => {

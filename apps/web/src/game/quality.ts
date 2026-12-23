@@ -529,6 +529,10 @@ export interface QualitySettings {
    * {@link sceneryAt}, so a belt added to {@link OPTIONAL_SCENERY} without a
    * stop is a type error rather than a belt that is always on.
    *
+   * #4668: `litter` is the street furniture's looks too (`three-renderer.ts`
+   * §`FurnitureBelt.setLooks`) — a street's dressing, both of them, and
+   * neither a call: a rung without it draws the four kinds a street always had.
+   *
    * **Every key `true` on every stylised rung.** All but the decorations are
    * the realistic world's alone, and the stylised decorations stay as they
    * were: the stylised ladder is not changed by #3282.

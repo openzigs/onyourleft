@@ -510,7 +510,7 @@ import {
 } from './mapped-landmarks';
 import {
   NEARBY_STREET_STRUCTURE_MARGIN_METRES,
-  nearbyStreets,
+  nearbyStreetsSteps,
   NO_NEARBY_STREETS,
   onNearbyStreet,
   type NearbyStreets,
@@ -550,6 +550,7 @@ import {
 } from './settlements';
 import { CITY_PAVEMENT_WIDTH_METRES, cityPavementOn, KERB_LATERAL_METRES } from './streets';
 import { slotHash, uniformFrom } from './seeded';
+import { finished, type Steps } from './steps';
 import {
   drawnRoadFrame,
   RETRACE_OVERLAP_METRES,
@@ -5423,7 +5424,9 @@ const PARTY_CELL_METRES = 16;
  * The edges are put in a grid of {@link PARTY_CELL_METRES} cells and each is
  * tested against those in its own cells only, never every pair.
  */
-function partyWallsOf(measured: readonly (Measured | undefined)[]): Map<number, PartyWall[]> {
+function* partyWallsOf(
+  measured: readonly (Measured | undefined)[],
+): Steps<Map<number, PartyWall[]>> {
   const walls = new Map<number, PartyWall[]>();
   // #1791: a footprint mapped as a terrace is a candidate whatever its class.
   const terraced = (each: Measured): boolean =>
@@ -5451,6 +5454,7 @@ function partyWallsOf(measured: readonly (Measured | undefined)[]): Map<number, 
   };
   for (const [owner, each] of measured.entries()) {
     if (each === undefined || each.part) continue;
+    yield undefined;
     const n = each.drawn.length / 2;
     for (let edge = 0; edge < n; edge += 1) {
       const index = owners.length;
@@ -5474,6 +5478,7 @@ function partyWallsOf(measured: readonly (Measured | undefined)[]): Map<number, 
     const owner = owners[index] as number;
     const a = measured[owner] as Measured;
     const edge = edges[index] as number;
+    if (edge === 0) yield undefined;
     const ring = a.drawn;
     const n = ring.length / 2;
     const j = (edge + 1) % n;
@@ -5621,6 +5626,19 @@ function partyFaceFrom(
  * budget's control can lift it.
  */
 export function footprintPlans(
+  ...asked: Parameters<typeof footprintPlansSteps>
+): PlannedFootprints {
+  return finished(footprintPlansSteps(...asked));
+}
+
+/** Every plan, and how many footprints came to each verdict. @see footprintPlans */
+export interface PlannedFootprints {
+  readonly plans: readonly FootprintPlan[];
+  readonly verdicts: FootprintVerdicts;
+}
+
+/** {@link footprintPlans}, put down between footprints — #4408. */
+export function* footprintPlansSteps(
   corridor: WorldCorridor,
   land: LandClassMask,
   profile: RouteProfile,
@@ -5628,14 +5646,16 @@ export function footprintPlans(
   maxVertices: number = FOOTPRINT_MAX_VERTICES,
   urban?: UrbanClassMap,
   options: FootprintPlanOptions = {},
-): { readonly plans: readonly FootprintPlan[]; readonly verdicts: FootprintVerdicts } {
+): Steps<PlannedFootprints> {
   // The ground's seed: the route's, as the scene draws the ground with (`scene.ts`).
   const seed = scatterSeed(profile);
   // #2902: and the seed each plan's own choices are drawn from, the ground's unless given.
   const draws = options.seed ?? seed;
   // #2973: the streets drawn beside the route, unless `-nearby-streets` is off.
   const streets =
-    options.nearbyStreets === false ? NO_NEARBY_STREETS : nearbyStreets(corridor, profile, origin);
+    options.nearbyStreets === false
+      ? NO_NEARBY_STREETS
+      : yield* nearbyStreetsSteps(corridor, profile, origin);
   // #1790: each footprint's mapped roof and storeys, unless `-mapped-roof-shape` is off.
   const mapped = options.mappedRoofShape ?? true;
   // #1792: and its mapped colours and materials, unless `-mapped-paint` is off.
@@ -5706,6 +5726,7 @@ export function footprintPlans(
       )
     : undefined;
   for (const [own, building] of corridor.buildings.entries()) {
+    yield undefined;
     const each = measureFootprint(
       building,
       corridor,
@@ -5732,10 +5753,11 @@ export function footprintPlans(
       measured.push(each);
     }
   }
-  const party = partyWallsOf(measured);
+  const party = yield* partyWallsOf(measured);
   const fronts: ShopFront[] = [];
   for (const [index, each] of measured.entries()) {
     if (each === undefined) continue;
+    yield undefined;
     counts.kept += 1;
     const plan = planFootprint(
       each,
@@ -5787,7 +5809,7 @@ export function footprintPlans(
   // #2848: an apron before each shop's front, off everything the loop above placed; before
   // the terraced blocks, which keep off them.
   if (options.shopAprons ?? true) {
-    layAprons(plans, fronts, corridor, land, urban, profile, origin, seed, {
+    yield* layAprons(plans, fronts, corridor, land, urban, profile, origin, seed, {
       grid: others,
       porches,
       driveways,
@@ -5797,7 +5819,7 @@ export function footprintPlans(
   // Not footprints of the corridor's, so no verdict counts them.
   if (urban !== undefined) {
     plans.push(
-      ...terracePlans(
+      ...(yield* terracePlans(
         corridor,
         land,
         urban,
@@ -5819,10 +5841,10 @@ export function footprintPlans(
         { split: options.splitRoofs ?? true, flat: false },
         // #3334: wrapped in the downtown kit's pieces as a mapped shop is, unless the lever is off.
         options.facadeKit ?? true,
-      ),
+      )),
     );
   }
-  return { plans: paintTown(plans, pinned), verdicts: counts };
+  return { plans: yield* paintTown(plans, pinned), verdicts: counts };
 }
 
 /**
@@ -5912,7 +5934,7 @@ function apronPaving(
  * front's ground reaches another's only through that front's own building,
  * which stops it.
  */
-function layAprons(
+function* layAprons(
   plans: FootprintPlan[],
   fronts: readonly ShopFront[],
   corridor: WorldCorridor,
@@ -5922,7 +5944,7 @@ function layAprons(
   origin: CorridorOrigin,
   seed: number,
   others: { readonly grid: RingGrid; readonly porches: RingGrid; readonly driveways: RingGrid },
-): void {
+): Steps<void> {
   if (fronts.length === 0) return;
   const sides = pavementSides(corridor, profile, origin);
   const ways = waterways(profile, seed, land);
@@ -5950,6 +5972,7 @@ function layAprons(
   if (obstacles.overflowed) return;
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
   for (const { at, each, own, party } of fronts) {
+    yield undefined;
     const { drawn, road, segments } = each;
     const front = doorEdgeOf(drawn, road, segments, party);
     if (front === undefined) continue;
@@ -6107,7 +6130,7 @@ const terraceScratch = new Float64Array(LOT_FLOATS);
  * shares a side wall with it is not an overlap. The way out's blocks come
  * first, so they are the ones that stand.
  */
-function terracePlans(
+function* terracePlans(
   corridor: WorldCorridor,
   land: LandClassMask,
   urban: UrbanClassMap,
@@ -6122,7 +6145,7 @@ function terracePlans(
   others: PlanNeighbours,
   roofing: RoofSplitting,
   facadeKit: boolean,
-): FootprintPlan[] {
+): Steps<FootprintPlan[]> {
   if (land.bytes === 0) return [];
   const index = footprintIndexOf(kept.flatMap(groundRingsOf));
   // #3055: `lotsAt`'s own grid, so on an open-world view a block is keyed on
@@ -6143,6 +6166,7 @@ function terracePlans(
     if (grid.anchored && (from < 0 || to > total)) continue;
     const along = (plot + 0.5) * span - shift;
     if (urban.classAt(along) !== 'city-centre') continue;
+    yield undefined;
     const middle = drawnRoadFrame(profile, origin, along);
     const start = drawnRoadFrame(profile, origin, from);
     const end = drawnRoadFrame(profile, origin, Math.min(total, to));
@@ -6219,23 +6243,28 @@ function terracePlans(
       placed.add(ring);
     }
   }
-  const party = partyWallsOf(blocks);
-  return blocks.map((measured, block) =>
-    planFootprint(
-      measured,
-      land,
-      profile,
-      origin,
-      seed,
-      maxVertices,
-      others,
-      party.get(block) ?? NO_PARTY_WALLS,
-      roofing,
-      // #3334, the maintainer's ruling on PR #3343: a city centre's own street front is
-      // wrapped too, by the mapped footprints' rule and nothing else of their choices.
-      { ...NO_ARCHETYPE, facadeKit },
-    ),
-  );
+  const party = yield* partyWallsOf(blocks);
+  const plans: FootprintPlan[] = [];
+  for (const [block, measured] of blocks.entries()) {
+    yield undefined;
+    plans.push(
+      planFootprint(
+        measured,
+        land,
+        profile,
+        origin,
+        seed,
+        maxVertices,
+        others,
+        party.get(block) ?? NO_PARTY_WALLS,
+        roofing,
+        // #3334, the maintainer's ruling on PR #3343: a city centre's own street front is
+        // wrapped too, by the mapped footprints' rule and nothing else of their choices.
+        { ...NO_ARCHETYPE, facadeKit },
+      ),
+    );
+  }
+  return plans;
 }
 
 /** The entry a seeded draw in `[0, 1)` comes to, of `count`. */
@@ -6359,10 +6388,10 @@ function nearestWearer(
  * (`pinned`) is kept wherever it is, so two tagged neighbours in one colour
  * wear it alike; only their trims and doors walk.
  */
-function paintTown(
+function* paintTown(
   plans: readonly FootprintPlan[],
   pinned: readonly PinnedPaint[],
-): FootprintPlan[] {
+): Steps<FootprintPlan[]> {
   const reach = PAINT_NEIGHBOUR_METRES;
   const cells = new Map<number, number[]>();
   const painted: FootprintPlan[] = [];
@@ -6381,6 +6410,7 @@ function paintTown(
   }
   const walled: Neighbour[] = [];
   for (const [index, plan] of plans.entries()) {
+    yield undefined;
     const fixed = pinned[index] ?? NOT_PINNED;
     const ix = Math.floor(plan.centroid.x / reach);
     const iz = Math.floor(plan.centroid.z / reach);
