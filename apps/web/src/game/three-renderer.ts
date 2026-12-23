@@ -834,6 +834,9 @@ import {
   TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SCALES,
+  SNOW_GRAIN_FADE_METRES,
+  SNOWED_TEXEL_GLSL,
+  SNOWED_TONE_GLSL,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
 } from './realistic-look';
@@ -861,6 +864,7 @@ import {
   type ShadeVector,
 } from './shade-window';
 import {
+  cutPhotographSkyline,
   directionalFogColour,
   drawnHorizonColour,
   environmentIntensity,
@@ -9415,6 +9419,10 @@ async function loadEveryRealisticFile(
       bicycle[each.map] = map;
     }
     skyTexture.mapping = EquirectangularReflectionMapping;
+    // #4710: the photograph's own trees cut out of it, before anything reads
+    // it: every band below, the environment a view prefilters from it and each
+    // weather graded from it are the cut sky's.
+    cutSkylineOf(skyTexture);
     const pixels = skyPixelsOf(skyTexture);
     const directions = skyHorizonTable(
       pixels,
@@ -9962,6 +9970,32 @@ function skyPixelsOf(texture: DataTexture): SkyPixels {
       return half ? halfToFloat(value) : value;
     },
   };
+}
+
+/**
+ * Cuts the photograph's own land out of a loaded sky's texels, in place —
+ * #4710, `realistic-light.ts` §`cutPhotographSkyline`: a few thousand texels
+ * of the committed sky's two million, once a load, and before the sky is first
+ * drawn, so what is sent to the GPU is the cut sky and nothing is sent twice.
+ */
+function cutSkylineOf(texture: DataTexture): void {
+  const data = (texture.image as { data: { [index: number]: number } }).data;
+  const half = texture.type === HalfFloatType;
+  cutPhotographSkyline(skyPixelsOf(texture), (index, value) => {
+    data[index] = half ? DataUtils.toHalfFloat(value) : value;
+  });
+}
+
+/**
+ * The loaded world's sky, as a view draws it and grades it, or `undefined`
+ * when no world is loaded.
+ *
+ * @test-facing `realistic-second-ride.test.tsx` reads a loaded sky back
+ * through it, and through {@link weatheredSkyOf} for each weather, to hold
+ * #4710's cut; a view reads the world's sky in `#applyWorld`
+ */
+export function realisticSkyOfLoadedWorld(): RealisticSky | undefined {
+  return realisticWorld?.sky;
 }
 
 /** Each loaded sky's weathers, each graded once, by {@link weatherKey}. @see weatheredSkyOf */
@@ -11284,6 +11318,8 @@ const SEASON = {
   oylRoofSnow: { value: 0 },
   /** #1692: how much of the verge is ploughed slush (`world.ts` §`vergeSlushIn`). */
   oylVergeSlush: { value: 0 },
+  /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
+  oylGroundSnow: { value: 0 },
   /** #1626: 1 while the ride's holiday is the winter lights — the mapped doors' wreath. */
   oylWreath: { value: 0 },
 };
@@ -21089,7 +21125,13 @@ const GROUND_VARIATION = /* glsl */ `
   if (oylToneNear > 0.0) {
     float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
       + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
+    // #4710: under snow the snow's tone, by the same noise. The grass's own
+    // line is the one it was, in a branch on a uniform.
+    if (oylGroundSnow > 0.0) {
+      diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylGroundSnow);
+    } else {
     diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));
+    }
   }
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
@@ -22596,6 +22638,13 @@ export function photographicGroundMaterial(
         '#include <uv_vertex>',
         `#include <uv_vertex>\n${PLANAR_UV}\n${blended ? GROUND_BLEND_VERTEX : ''}`,
       );
+    // #4710: the season's snow on the ground, shared by every ground as the
+    // slush is and written by the view that draws.
+    shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>\nuniform float oylGroundSnow;\n${SNOWED_TEXEL_GLSL}`,
+    );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
       shader.uniforms['vergeNormalMap'] = { value: blend.verge?.normal };
@@ -22617,7 +22666,7 @@ export function photographicGroundMaterial(
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <normalmap_pars_fragment>',
-          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${WORN_VERGE_GLSL}` : ''}`,
+          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}` : ''}`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -22645,6 +22694,14 @@ ${blended ? groundBlendShares(bounded) : ''}
   float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
   vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
+  // #4710: under snow the photograph's grain, whose one patch showed as a
+  // quilt, fades to its mean with distance. A branch on a uniform: the grass
+  // runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
+  // so its z is the depth in front of the camera as it stands.
+  if (oylGroundSnow > 0.0) {
+    float oylSnowFaded = smoothstep(${glslFloat(SNOW_GRAIN_FADE_METRES[0])}, ${glslFloat(SNOW_GRAIN_FADE_METRES[1])}, vViewPosition.z);
+    oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow);
+  }
   diffuseColor.rgb *= oylTexel / oylMean;
 }
 #endif
@@ -34751,8 +34808,11 @@ class ThreeGameView implements GameView {
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
     const ground = winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter);
+    const snowCover = snowCoverIn(frame.world, winter);
+    // #4710: and the ground's photograph under that snow. @see snowedTexel
+    SEASON.oylGroundSnow.value = snowCover;
     // #2700: the bare ground under the same snow as the rest of it.
-    this.#terrain.update(frame.terrain.mesh, ground, snowCoverIn(frame.world, winter));
+    this.#terrain.update(frame.terrain.mesh, ground, snowCover);
     // #2699: and the overpasses' embankments, in the ground's own material.
     this.#terrain.updateEmbankments(frame.terrain.embankments);
     // #2685: the golf courses' and cemeteries' ground and what stands on it —

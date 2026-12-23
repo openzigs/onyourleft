@@ -42,6 +42,7 @@ import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import { REALISTIC_LADDER, type QualitySettings } from './quality';
 import { REALISTIC_SKY, realisticUrl } from './realistic-assets';
+import { halfToFloat, photographSkyline, type SkyPixels } from './realistic-light';
 import type * as Renderer from './three-renderer';
 import { REALISTIC_WORLD_STORAGE_KEY } from './world-preference';
 import { endRideAnswer } from './end-ride-testing';
@@ -486,4 +487,107 @@ describe('two realistic rides in one mount — #475’s review', () => {
     expect(told[1]?.at(-1)).toEqual(REALISTIC_LADDER[0]);
     expect(mounted.container.textContent).not.toContain('not kept on this device');
   });
+});
+
+describe('the loaded sky is the photograph with its own trees cut out, in every weather — #4710', () => {
+  const WIDTH = 720;
+  const HEIGHT = 360;
+  /**
+   * The two texel types a sky is loaded in, by three's own numbers (only
+   * `three-renderer.ts` may import three): half floats, which `HDRLoader`
+   * hands, and floats. A clear sky of 1 and leaves a sixteenth of it, in each.
+   */
+  const KINDS = {
+    half: { type: 1016, sky: 0x3c00, leaves: 0x2c00, read: halfToFloat },
+    float: { type: 1015, sky: 1, leaves: 1 / 16, read: (value: number) => value },
+  } as const;
+  type Kind = keyof typeof KINDS;
+  /** The row whose centre is `degrees` up, in a picture half a degree a texel. */
+  const rowAt = (degrees: number): number => Math.round((90 - degrees) * 2 - 0.5);
+
+  /** A clear sky over a field, and one tree to 8.25° in columns 100 to 110. */
+  function photograph(kind: Kind): {
+    image: { width: number; height: number; data: Uint16Array | Float32Array };
+    type: number;
+    dispose: () => void;
+  } {
+    const { type, sky, leaves } = KINDS[kind];
+    const length = WIDTH * HEIGHT * 4;
+    const data = (kind === 'half' ? new Uint16Array(length) : new Float32Array(length)).fill(sky);
+    for (let row = rowAt(8.25); row < HEIGHT; row += 1) {
+      for (let column = 0; column < WIDTH; column += 1) {
+        const tree = column >= 100 && column <= 110;
+        if (!tree && row <= rowAt(3.25)) continue;
+        data.fill(leaves, (row * WIDTH + column) * 4, (row * WIDTH + column) * 4 + 3);
+      }
+    }
+    return { image: { width: WIDTH, height: HEIGHT, data }, type, dispose: () => undefined };
+  }
+
+  const landOver = (kind: Kind, texture: { image: unknown }): number => {
+    const { width, height, data } = texture.image as {
+      width: number;
+      height: number;
+      data: ArrayLike<number>;
+    };
+    const pixels: SkyPixels = {
+      width,
+      height,
+      channel: (index) => KINDS[kind].read(data[index] ?? 0),
+    };
+    return photographSkyline(pixels).filter((top) => top >= 0).length;
+  };
+
+  it.each(['half', 'float'] as const)(
+    'cuts a sky of %s texels before anything reads it, and grades each weather from the cut sky',
+    async (kind) => {
+      const renderer = await freshRenderer();
+      const handed = photograph(kind);
+      // Every other file from memory, as the rest of this file loads them.
+      const loaders: Renderer.RealisticLoaders = {
+        ...loadersFor(renderer),
+        sky: () => Promise.resolve(handed) as never,
+      };
+      // Non-vacuity: the photograph has a tree over the skyline, eleven columns of it.
+      expect(landOver(kind, photograph(kind))).toBe(11);
+
+      await expect(renderer.loadRealisticWorldOnce(loaders)).resolves.toEqual({ loaded: true });
+      const sky = renderer.realisticSkyOfLoadedWorld();
+      if (sky === undefined) throw new Error('no world was loaded');
+      // The texture a view draws and prefilters is the one handed, cut in place.
+      expect(sky.texture).toBe(handed);
+      expect(landOver(kind, sky.texture)).toBe(0);
+      // Written as the texels it is read as: where the tree stood is the sky's 1.
+      const at = (rowAt(6.25) * WIDTH + 105) * 4;
+      expect(Array.from(handed.image.data.subarray(at, at + 3))).toEqual(
+        Array.from({ length: 3 }, () => KINDS[kind].sky),
+      );
+      // Cut BEFORE the bands were read: the far end converges on a sky with no tree in it.
+      for (const channel of sky.skyline) expect(channel).toBe(1);
+      for (const direction of sky.directions) expect(direction).toEqual([1, 1, 1]);
+
+      // Every weather's sky is graded from the cut one. The control is the same
+      // grade of the photograph as it came, which keeps its tree.
+      const uncut = {
+        ...sky,
+        texture: photograph(kind),
+      } as unknown as Renderer.RealisticSky;
+      for (const weather of [
+        { dusk: true, rain: false },
+        { dusk: false, rain: true },
+        { dusk: false, rain: false, overcast: true },
+        { dusk: true, rain: true },
+      ]) {
+        expect(
+          landOver(kind, renderer.weatheredSkyOf(sky, weather).texture),
+          JSON.stringify(weather),
+        ).toBe(0);
+        expect(
+          landOver(kind, renderer.weatheredSkyOf(uncut, weather).texture),
+          JSON.stringify(weather),
+        ).toBe(11);
+      }
+      renderer.releaseWeatheredSkies(uncut);
+    },
+  );
 });
