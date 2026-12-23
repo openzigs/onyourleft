@@ -30,7 +30,7 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
 
 /**
  * What one held frame at `at=2550` makes, counted at the WebGL draw calls:
- * **35** since #2389, whose course dressing stands a station in view there
+ * **32** since #4640 (below), and **35** since #2389, whose course dressing stands a station in view there
  * (nine pieces, in the decoration belt's one call: 34 with `levers=-dressing`,
  * measured 2026-12-17 in the pinned Chromium). Before it **34**, with the generated firs and with the scanned ones alike (two shapes
  * stand where two stood, and they add no call), on a Mac, 2026-10-24 — 31,
@@ -39,13 +39,19 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
  * §`FRAME_DRAW_CALLS_WITHOUT_PREPASS`). Held at the measured figure, so one
  * added call is a red test.
  *
+ * ⚠️ **32 since #4640**, measured 2026-12-22 in the pinned Chromium: a
+ * species has one distant picture, where each of the six trees this frame
+ * draws had its own, so its far band is three instanced meshes (the oak's,
+ * the hornbeam's, the fir's) and not six (`realistic-assets.ts`
+ * §`RealisticModel.distantAs`).
+ *
  * ⚠️ **The page's mean read 32 to 35 for this frame until #1294**, because
  * its window also held the warm-up and the page's first render, which makes
  * 60 calls (`realistic-harness.ts` §`RealisticSample.drawCalls`). The window
  * now starts where the warm-up ends, so a held frame's mean IS its count, and
  * the tree levers' case holds the two equal.
  */
-export const FRAME_DRAW_CALLS_AT_2550 = 35;
+export const FRAME_DRAW_CALLS_AT_2550 = 32;
 
 /**
  * A sixteenth of the default 1280 × 720 page, and the same 16:9 shape — #1915,

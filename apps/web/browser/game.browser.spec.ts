@@ -67,8 +67,8 @@ import {
   REALISTIC_SURFACES,
   REALISTIC_VEGETATION,
   REALISTIC_VEGETATION_KINDS,
-  grownMapFiles,
 } from '../src/game/realistic-assets';
+import { plantedGrownMapFiles } from '../src/game/grown-maps-testing';
 import { modelFacts } from '../src/game/realistic-bytes-testing';
 import { readGlb } from '../src/game/model-bytes-testing';
 import { MIXED_TOWN_EDGE_RUNG } from '../src/game/footprint-fixtures-testing';
@@ -1418,8 +1418,9 @@ function realisticImageCount(): number {
     REALISTIC_RIDER_MAP_NAMES.length +
     // #966: the wordmark; #3279: the road signs' atlas.
     2 +
-    // #3322: the grown species' leaf atlas and barks, once an image.
-    grownMapFiles().length +
+    // #3322, #4640: the grown species' leaf atlas, and the bark of a species
+    // some setting plants — what a load asks for, not every file committed.
+    plantedGrownMapFiles().length +
     models.reduce(
       (sum, model) =>
         sum +

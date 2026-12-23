@@ -139,9 +139,10 @@ export const LOW_REACH_HEIGHTS: readonly number[] = [
  * (which of them a slot wears turns on the rung, `quality.ts`
  * §`sceneryVariants`).
  *
- * Read down a row: a lime is a clear stem to 1.5 m and its crown from 2 m, an
- * oak and a fir are in leaf from the ground, a bush is as wide at a walker's
- * knee as anywhere.
+ * Read down a row: a street tree (the plane) is a clear stem to 1.5 m and its
+ * crown from 2 m, a pine is bare to 2.5 m, an oak is in leaf from the ground
+ * and a fir from half a metre, a bush is as wide at a walker's knee as
+ * anywhere. #4640 measured every tree's row again: each was made again.
  *
  * ⚠️ **Measured, and held to the models**: `walked-ground.test.ts` reads
  * every shape's own corners (`tree-reach-testing.ts` §`reachBelow`) and holds
@@ -153,16 +154,27 @@ export const LOW_REACH_METRES: Readonly<Record<string, readonly number[]>> = {
   'stylised:tree-conifer': [0.85, 1.8, 1.85, 1.85, 1.85, 1.85, 1.85, 1.85],
   'stylised:shrub': [1, 1, 1, 1, 1, 1, 1, 1],
   'stylised:rock': [1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1],
-  generated_oak_a: [1.85, 2.05, 2.2, 2.25, 2.25, 2.25, 2.25, 2.25],
-  generated_oak_c: [1.65, 2, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25],
-  generated_hornbeam_a: [0.1, 1.1, 1.25, 1.35, 1.45, 1.45, 1.45, 1.45],
-  generated_hornbeam_c: [0.1, 0.25, 1.3, 1.45, 1.45, 1.45, 1.45, 1.45],
-  grown_lime: [0.1, 0.1, 0.1, 1.5, 1.6, 1.6, 1.6, 1.6],
-  grown_field_maple: [0.1, 1.95, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25],
-  grown_poplar: [0.1, 0.15, 0.55, 0.55, 0.55, 0.55, 0.6, 0.6],
-  generated_fir_a: [1.8, 2, 2.05, 2.05, 2.05, 2.05, 2.05, 2.05],
-  generated_fir_b: [0.15, 2, 2, 2, 2, 2, 2, 2],
-  grown_spruce: [1.65, 2.25, 2.3, 2.5, 2.5, 2.5, 2.5, 2.5],
+  generated_oak_a: [1.95, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25],
+  generated_oak_b: [1.5, 2.1, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25],
+  generated_oak_c: [1.8, 2.15, 2.15, 2.25, 2.25, 2.25, 2.25, 2.25],
+  generated_hornbeam_a: [0.1, 1.3, 1.55, 1.6, 1.6, 1.6, 1.6, 1.6],
+  generated_hornbeam_b: [0.1, 1.05, 1.25, 1.3, 1.35, 1.35, 1.4, 1.4],
+  generated_hornbeam_c: [0.1, 0.2, 1.15, 1.5, 1.55, 1.55, 1.55, 1.55],
+  generated_maple_a: [0.15, 1.65, 2.1, 2.25, 2.25, 2.25, 2.25, 2.25],
+  generated_maple_b: [0.15, 2, 2.05, 2.25, 2.25, 2.25, 2.25, 2.25],
+  generated_maple_c: [1.05, 1.55, 2.1, 2.1, 2.25, 2.25, 2.25, 2.25],
+  generated_birch_a: [0.1, 0.1, 1.55, 1.75, 2, 2.05, 2.05, 2.05],
+  generated_birch_b: [0.1, 0.1, 1.4, 1.7, 1.8, 1.9, 2, 2],
+  generated_birch_c: [0.1, 1.55, 1.6, 1.9, 1.95, 1.95, 1.95, 1.95],
+  generated_plane_a: [0.1, 0.1, 0.25, 1.35, 1.4, 1.4, 1.4, 1.4],
+  generated_plane_b: [0.1, 0.1, 0.15, 0.95, 1.2, 1.25, 1.25, 1.25],
+  generated_plane_c: [0.1, 0.1, 0.15, 1, 1.1, 1.1, 1.1, 1.1],
+  generated_fir_a: [0.15, 2.05, 2.05, 2.05, 2.05, 2.05, 2.05, 2.05],
+  generated_fir_b: [0.15, 1.9, 1.95, 1.95, 1.95, 1.95, 1.95, 1.95],
+  generated_fir_c: [0.15, 2, 2, 2, 2, 2, 2, 2],
+  generated_pine_a: [0.15, 0.15, 0.15, 0.15, 0.15, 1.4, 1.65, 1.65],
+  generated_pine_b: [0.15, 0.15, 0.15, 0.15, 0.15, 0.75, 1.55, 1.55],
+  generated_pine_c: [0.15, 0.15, 0.15, 0.15, 0.15, 1.3, 1.55, 1.55],
   shrub_02_a: [0.75, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9],
   shrub_02_c: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9],
   grown_thorn: [0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8],

@@ -286,6 +286,19 @@ export interface GeneratedTree {
   readonly seed: number;
   /** {@link geometryDigest} of each level, as committed. */
   readonly geometry: { readonly full: string; readonly middle: string };
+  /**
+   * The tree of the same species whose impostor draws this one far off —
+   * #4640. A tree that names one has no impostor strip of its own: its run
+   * renders none ({@link runNumbers}) and no file of one is committed.
+   *
+   * ⚠️ **One picture a species, and not one a tree, because a picture is a
+   * draw call**: the far band draws one instanced mesh a strip, and with a
+   * strip a tree the village frame that is frozen at 46 calls
+   * (`src/game/realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`) drew 48.
+   * So the first seed of each species is the picture of all three, each
+   * drawn at its own height; `GENERATED_TREES`' header says what that costs.
+   */
+  readonly distantAs?: string;
 }
 
 /** The two levels this file makes; the impostor is Blender's picture of `full`. */
@@ -358,22 +371,22 @@ export interface EzTree {
 const OAK: GeneratedSpecies = {
   id: 'oak',
   adoptedBy: '#1283',
-  words: 'a broad, spreading crown on a short trunk',
+  words: 'a broad, spreading crown on a short, stout trunk',
   parameters: {
     type: 'deciduous',
     levels: 3,
     angle: [0, 62, 52, 44],
-    children: [5, 4, 3, 0],
+    children: [5, 4, 4, 0],
     force: { x: 0, y: 1, z: 0, strength: 0.012 },
     gnarliness: [0.06, 0.16, 0.2, 0.06],
     length: [20, 20, 11, 4],
-    radius: [1.5, 0.62, 0.62, 0.6],
-    sections: [8, 7, 5, 2],
-    segments: [8, 6, 4, 3],
+    radius: [1.7, 0.6, 0.62, 0.6],
+    sections: [8, 6, 4, 1],
+    segments: [8, 5, 3, 3],
     start: [0, 0.5, 0.3, 0.2],
     taper: [0.6, 0.65, 0.7, 0.7],
     twist: [0, 0, 0, 0],
-    leaves: { billboard: 'double', angle: 35, count: 3, start: 0.1, size: 5, sizeVariance: 0.3 },
+    leaves: { billboard: 'double', angle: 35, count: 4, start: 0.1, size: 4.3, sizeVariance: 0.3 },
   },
   metresPerUnit: 0.065,
   bark: { source: 'Bark012', repeat: [2, 1], pixels: 256 },
@@ -384,38 +397,44 @@ const OAK: GeneratedSpecies = {
     tone: [0.62, 0.72, 0.5],
     leaves: sprigLeaves(
       [
-        { from: [0.5, 0.02], heading: 0, length: 0.66, leaves: 8, splay: 52, leafLength: 0.3 },
-        { from: [0.5, 0.2], heading: 48, length: 0.36, leaves: 3, splay: 48, leafLength: 0.27 },
-        { from: [0.5, 0.3], heading: -46, length: 0.36, leaves: 3, splay: 48, leafLength: 0.27 },
+        { from: [0.5, 0.02], heading: 0, length: 0.8, leaves: 12, splay: 56, leafLength: 0.17 },
+        { from: [0.5, 0.08], heading: 56, length: 0.46, leaves: 7, splay: 52, leafLength: 0.16 },
+        { from: [0.5, 0.1], heading: -54, length: 0.46, leaves: 7, splay: 52, leafLength: 0.16 },
+        { from: [0.5, 0.26], heading: 44, length: 0.42, leaves: 6, splay: 52, leafLength: 0.155 },
+        { from: [0.5, 0.3], heading: -46, length: 0.4, leaves: 6, splay: 52, leafLength: 0.155 },
+        { from: [0.5, 0.48], heading: 34, length: 0.34, leaves: 4, splay: 50, leafLength: 0.15 },
+        { from: [0.5, 0.52], heading: -36, length: 0.32, leaves: 4, splay: 50, leafLength: 0.15 },
+        { from: [0.5, 0.66], heading: 24, length: 0.22, leaves: 2, splay: 48, leafLength: 0.14 },
+        { from: [0.5, 0.68], heading: -26, length: 0.2, leaves: 2, splay: 48, leafLength: 0.14 },
       ],
       6,
     ),
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [6, 4, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
   impostor: { frame: [256, 256], normalFrame: [96, 96] },
 };
 
 const HORNBEAM: GeneratedSpecies = {
   id: 'hornbeam',
   adoptedBy: '#1283',
-  words: 'a tall, narrow crown of ascending limbs',
+  words: 'a tall, narrow crown of ascending limbs on a smooth grey stem',
   parameters: {
     type: 'deciduous',
     levels: 3,
     angle: [0, 38, 40, 42],
-    children: [6, 3, 3, 0],
+    children: [6, 4, 3, 0],
     force: { x: 0, y: 1, z: 0, strength: 0.02 },
     gnarliness: [0.03, 0.1, 0.16, 0.05],
     length: [30, 14, 8, 3.5],
     radius: [1.2, 0.5, 0.6, 0.6],
-    sections: [9, 6, 4, 2],
-    segments: [8, 5, 4, 3],
+    sections: [9, 5, 3, 1],
+    segments: [8, 5, 3, 3],
     start: [0, 0.3, 0.25, 0.2],
     taper: [0.65, 0.7, 0.7, 0.7],
     twist: [0, 0, 0, 0],
-    leaves: { billboard: 'double', angle: 30, count: 3, start: 0.1, size: 4.4, sizeVariance: 0.3 },
+    leaves: { billboard: 'double', angle: 30, count: 4, start: 0.1, size: 3.8, sizeVariance: 0.3 },
   },
   metresPerUnit: 0.065,
   bark: { source: 'Bark005', repeat: [2, 1], pixels: 256 },
@@ -426,16 +445,187 @@ const HORNBEAM: GeneratedSpecies = {
     tone: [0.62, 0.72, 0.5],
     leaves: sprigLeaves(
       [
-        { from: [0.5, 0.02], heading: 0, length: 0.7, leaves: 9, splay: 58, leafLength: 0.26 },
-        { from: [0.5, 0.16], heading: 40, length: 0.4, leaves: 4, splay: 55, leafLength: 0.24 },
-        { from: [0.5, 0.26], heading: -38, length: 0.4, leaves: 4, splay: 55, leafLength: 0.24 },
+        { from: [0.5, 0.02], heading: 0, length: 0.8, leaves: 12, splay: 60, leafLength: 0.162 },
+        { from: [0.5, 0.08], heading: 56, length: 0.46, leaves: 7, splay: 56, leafLength: 0.152 },
+        { from: [0.5, 0.1], heading: -54, length: 0.46, leaves: 7, splay: 56, leafLength: 0.152 },
+        { from: [0.5, 0.26], heading: 44, length: 0.42, leaves: 6, splay: 56, leafLength: 0.147 },
+        { from: [0.5, 0.3], heading: -46, length: 0.4, leaves: 6, splay: 56, leafLength: 0.147 },
+        { from: [0.5, 0.48], heading: 34, length: 0.34, leaves: 4, splay: 54, leafLength: 0.142 },
+        { from: [0.5, 0.52], heading: -36, length: 0.32, leaves: 4, splay: 54, leafLength: 0.142 },
+        { from: [0.5, 0.66], heading: 24, length: 0.22, leaves: 2, splay: 52, leafLength: 0.133 },
+        { from: [0.5, 0.68], heading: -26, length: 0.2, leaves: 2, splay: 52, leafLength: 0.133 },
       ],
       6,
     ),
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [6, 4, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
+  impostor: { frame: [160, 256], normalFrame: [80, 128] },
+};
+
+/**
+ * The maple — #4640: a rounded, dense crown on a clean trunk, the park and
+ * hedgerow tree. It wears ambientCG's `LeafSet021`, eight photographed maple
+ * leaves on long stalks, and `Bark015`'s fibrous brown bark. The atlas's
+ * leaves were photographed turning yellow; the tone brings them to the green
+ * of the other crowns, and autumn is the runtime's (`three-renderer.ts`
+ * §`withAutumn`), as every broadleaf's is.
+ */
+const MAPLE: GeneratedSpecies = {
+  id: 'maple',
+  adoptedBy: '#4640',
+  words: 'a rounded, dense crown on a clean trunk',
+  parameters: {
+    type: 'deciduous',
+    levels: 3,
+    angle: [0, 54, 48, 44],
+    children: [5, 4, 4, 0],
+    force: { x: 0, y: 1, z: 0, strength: 0.016 },
+    gnarliness: [0.04, 0.12, 0.16, 0.06],
+    length: [18, 17, 9.5, 4],
+    radius: [1.35, 0.58, 0.6, 0.6],
+    sections: [7, 5, 3, 1],
+    segments: [8, 4, 3, 3],
+    start: [0, 0.45, 0.28, 0.2],
+    taper: [0.6, 0.65, 0.7, 0.7],
+    twist: [0, 0, 0, 0],
+    leaves: { billboard: 'double', angle: 38, count: 4, start: 0.1, size: 4.4, sizeVariance: 0.3 },
+  },
+  metresPerUnit: 0.065,
+  bark: { source: 'Bark015', repeat: [2, 1], pixels: 256 },
+  sprig: {
+    source: 'LeafSet021',
+    grid: [4, 2],
+    atlasTurn: 0,
+    tone: [0.5, 0.74, 0.5],
+    leaves: sprigLeaves(
+      [
+        { from: [0.5, 0.02], heading: 0, length: 0.8, leaves: 12, splay: 62, leafLength: 0.255 },
+        { from: [0.5, 0.08], heading: 56, length: 0.46, leaves: 7, splay: 58, leafLength: 0.24 },
+        { from: [0.5, 0.1], heading: -54, length: 0.46, leaves: 7, splay: 58, leafLength: 0.24 },
+        { from: [0.5, 0.26], heading: 44, length: 0.42, leaves: 6, splay: 58, leafLength: 0.232 },
+        { from: [0.5, 0.3], heading: -46, length: 0.4, leaves: 6, splay: 58, leafLength: 0.232 },
+        { from: [0.5, 0.48], heading: 34, length: 0.34, leaves: 4, splay: 56, leafLength: 0.225 },
+        { from: [0.5, 0.52], heading: -36, length: 0.32, leaves: 4, splay: 56, leafLength: 0.225 },
+        { from: [0.5, 0.66], heading: 24, length: 0.22, leaves: 2, splay: 54, leafLength: 0.21 },
+        { from: [0.5, 0.68], heading: -26, length: 0.2, leaves: 2, splay: 54, leafLength: 0.21 },
+      ],
+      8,
+    ),
+    pixels: 256,
+    normalPixels: 128,
+  },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96] },
+};
+
+/**
+ * The birch — #4640: a slender pale stem under a light, open crown whose
+ * fine twigs hang. The growth force points DOWN, and the generator bends a
+ * branch by it in inverse proportion to its radius, so the stem stands and
+ * the twigs weep. It wears ambientCG's `LeafSet024`, small toothed leaves,
+ * and `Bark007`, the palest photographed bark the list has.
+ */
+const BIRCH: GeneratedSpecies = {
+  id: 'birch',
+  adoptedBy: '#4640',
+  words: 'a slender pale stem under a light, open crown of hanging twigs',
+  parameters: {
+    type: 'deciduous',
+    levels: 3,
+    angle: [0, 44, 50, 58],
+    children: [7, 3, 4, 0],
+    force: { x: 0, y: -1, z: 0, strength: 0.012 },
+    gnarliness: [0.02, 0.08, 0.12, 0.08],
+    length: [36, 11, 8, 5],
+    radius: [0.85, 0.42, 0.6, 0.6],
+    sections: [9, 5, 3, 1],
+    segments: [7, 4, 3, 3],
+    start: [0, 0.38, 0.25, 0.2],
+    taper: [0.7, 0.7, 0.7, 0.7],
+    twist: [0, 0, 0, 0],
+    leaves: { billboard: 'double', angle: 30, count: 4, start: 0.1, size: 3.6, sizeVariance: 0.3 },
+  },
+  metresPerUnit: 0.065,
+  bark: { source: 'Bark007', repeat: [2, 1], pixels: 256 },
+  sprig: {
+    source: 'LeafSet024',
+    grid: [3, 3],
+    atlasTurn: 0,
+    tone: [0.66, 0.8, 0.5],
+    leaves: sprigLeaves(
+      [
+        { from: [0.5, 0.02], heading: 0, length: 0.8, leaves: 12, splay: 62, leafLength: 0.145 },
+        { from: [0.5, 0.08], heading: 56, length: 0.46, leaves: 7, splay: 58, leafLength: 0.136 },
+        { from: [0.5, 0.1], heading: -54, length: 0.46, leaves: 7, splay: 58, leafLength: 0.136 },
+        { from: [0.5, 0.26], heading: 44, length: 0.42, leaves: 6, splay: 58, leafLength: 0.132 },
+        { from: [0.5, 0.3], heading: -46, length: 0.4, leaves: 6, splay: 58, leafLength: 0.132 },
+        { from: [0.5, 0.48], heading: 34, length: 0.34, leaves: 4, splay: 56, leafLength: 0.128 },
+        { from: [0.5, 0.52], heading: -36, length: 0.32, leaves: 4, splay: 56, leafLength: 0.128 },
+        { from: [0.5, 0.66], heading: 24, length: 0.22, leaves: 2, splay: 54, leafLength: 0.119 },
+        { from: [0.5, 0.68], heading: -26, length: 0.2, leaves: 2, splay: 54, leafLength: 0.119 },
+      ],
+      9,
+    ),
+    pixels: 256,
+    normalPixels: 128,
+  },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
+  impostor: { frame: [208, 256], normalFrame: [104, 128] },
+};
+
+/**
+ * The street tree — #4640's "tall narrow street tree": a clear stem to above
+ * head height and limbs held close and upswept, the shape a town prunes a
+ * plane to. It wears ambientCG's `Bark009`, a plane's flaking cream and olive
+ * bark, and `LeafSet022`'s plain oval leaves.
+ */
+const PLANE: GeneratedSpecies = {
+  id: 'plane',
+  adoptedBy: '#4640',
+  words: 'a tall, narrow crown of upswept limbs over a clear, pale mottled stem: a street tree',
+  parameters: {
+    type: 'deciduous',
+    levels: 3,
+    angle: [0, 30, 34, 40],
+    children: [6, 4, 3, 0],
+    force: { x: 0, y: 1, z: 0, strength: 0.03 },
+    gnarliness: [0.02, 0.08, 0.12, 0.05],
+    length: [36, 15, 8, 3.5],
+    radius: [1.25, 0.46, 0.6, 0.6],
+    sections: [9, 5, 3, 1],
+    segments: [8, 4, 3, 3],
+    start: [0, 0.48, 0.25, 0.2],
+    taper: [0.6, 0.7, 0.7, 0.7],
+    twist: [0, 0, 0, 0],
+    leaves: { billboard: 'double', angle: 30, count: 4, start: 0.1, size: 3.9, sizeVariance: 0.3 },
+  },
+  metresPerUnit: 0.065,
+  bark: { source: 'Bark009', repeat: [2, 1], pixels: 256 },
+  sprig: {
+    source: 'LeafSet022',
+    grid: [3, 2],
+    atlasTurn: 0,
+    tone: [0.6, 0.78, 0.5],
+    leaves: sprigLeaves(
+      [
+        { from: [0.5, 0.02], heading: 0, length: 0.8, leaves: 12, splay: 54, leafLength: 0.17 },
+        { from: [0.5, 0.08], heading: 56, length: 0.46, leaves: 7, splay: 50, leafLength: 0.16 },
+        { from: [0.5, 0.1], heading: -54, length: 0.46, leaves: 7, splay: 50, leafLength: 0.16 },
+        { from: [0.5, 0.26], heading: 44, length: 0.42, leaves: 6, splay: 50, leafLength: 0.155 },
+        { from: [0.5, 0.3], heading: -46, length: 0.4, leaves: 6, splay: 50, leafLength: 0.155 },
+        { from: [0.5, 0.48], heading: 34, length: 0.34, leaves: 4, splay: 48, leafLength: 0.15 },
+        { from: [0.5, 0.52], heading: -36, length: 0.32, leaves: 4, splay: 48, leafLength: 0.15 },
+        { from: [0.5, 0.66], heading: 24, length: 0.22, leaves: 2, splay: 46, leafLength: 0.14 },
+        { from: [0.5, 0.68], heading: -26, length: 0.2, leaves: 2, splay: 46, leafLength: 0.14 },
+      ],
+      6,
+    ),
+    pixels: 256,
+    normalPixels: 128,
+  },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
   impostor: { frame: [160, 256], normalFrame: [80, 128] },
 };
 
@@ -451,6 +641,21 @@ const HORNBEAM: GeneratedSpecies = {
  * sprigs of its twig atlas, each named by the rectangle it lies in.
  * `sources.ts` §`POLY_HAVEN_TREE_MAPS` says why that asset and not
  * `fir_sapling_medium`, and why four.
+ *
+ * #4640: more and smaller cards along each bough, and a bough's wood in three
+ * sections where it had four — the wood is behind its own needles.
+ *
+ * ⚠️ **A bough is 28.5 units long, where it was 30, and that is not taste.**
+ * A tree is fitted to its kind's height, and a smaller card at the tip made
+ * the fir 0.1 m to 0.2 m shorter with boughs as long, so it was drawn about
+ * 3 % wider: wide enough that the near plane cut the second fir while its
+ * near fade still drew 9 % of it, at the widest frame the stylesheet allows
+ * (`near-tree-fade.test.ts` §"the fade ends before the near plane's cull
+ * begins"). At 28.5 each fir is as wide for its height as it was, or a
+ * little narrower (reach over height 0.288, 0.279 and 0.279, against 0.292
+ * and 0.284 before), and the farthest trunk that cull drops is 4.42 m from
+ * the eye, inside the fade's 4.5 m. A bough's length is not read by the
+ * random stream, so the seeds' measure below stands.
  */
 const FIR: GeneratedSpecies = {
   id: 'fir',
@@ -463,14 +668,21 @@ const FIR: GeneratedSpecies = {
     children: [100, 0, 0, 0],
     force: { x: 0, y: 1, z: 0, strength: 0 },
     gnarliness: [0.01, 0.02, 0, 0],
-    length: [92, 30, 0, 0],
+    length: [92, 28.5, 0, 0],
     radius: [1.6, 0.3, 0, 0],
-    sections: [12, 4, 1, 1],
+    sections: [12, 3, 1, 1],
     segments: [8, 3, 3, 3],
     start: [0, 0.18, 0, 0],
     taper: [1, 1, 1, 1],
     twist: [0, 0, 0, 0],
-    leaves: { billboard: 'single', angle: 50, count: 11, start: 0.18, size: 6, sizeVariance: 0.2 },
+    leaves: {
+      billboard: 'single',
+      angle: 50,
+      count: 14,
+      start: 0.14,
+      size: 5.2,
+      sizeVariance: 0.2,
+    },
   },
   metresPerUnit: 0.07,
   bark: { source: 'fir_tree_01', repeat: [1, 1], pixels: 256 },
@@ -488,17 +700,82 @@ const FIR: GeneratedSpecies = {
       { cell: 1, at: [0.5, 0.06], turn: -62, length: 0.46 },
       { cell: 3, at: [0.2, 0.62], turn: 24, length: 0.3 },
       { cell: 3, at: [0.8, 0.6], turn: -28, length: 0.3 },
+      { cell: 1, at: [0.5, 0.34], turn: 44, length: 0.4 },
+      { cell: 2, at: [0.5, 0.38], turn: -46, length: 0.4 },
       { cell: 0, at: [0.5, 0.02], turn: 0, length: 0.96 },
     ],
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [6, 3, 3, 3], deepestWood: 0, leafEvery: 3, leafGrowth: 1.4 },
+  middle: { segments: [6, 3, 3, 3], deepestWood: 0, leafEvery: 4, leafGrowth: 1.6 },
+  impostor: { frame: [128, 256], normalFrame: [64, 128] },
+};
+
+/**
+ * The pine — #4640: a bare stem to half its height under a high crown of
+ * upswept boughs, each side branch ending in brushes of long needles. The
+ * generator's `evergreen` again, so the crown narrows to its top, but with
+ * TWO branch levels and the boughs starting half-way up: a fir is skirted to
+ * the ground and a pine stands on its trunk.
+ *
+ * It wears Poly Haven's `pine_tree_01`: its bark, and the two photographed
+ * needle sprigs of its twig atlas, fanned from the card's foot into a brush.
+ * `sources.ts` §`POLY_HAVEN_TREE_MAPS` says where each lies and what else the
+ * atlas holds.
+ */
+const PINE: GeneratedSpecies = {
+  id: 'pine',
+  adoptedBy: '#4640',
+  words: 'a bare stem under a high crown of upswept boughs and brushes of long needles',
+  parameters: {
+    type: 'evergreen',
+    levels: 2,
+    angle: [0, 76, 46, 0],
+    children: [30, 4, 0, 0],
+    force: { x: 0, y: 1, z: 0, strength: 0.012 },
+    gnarliness: [0.02, 0.06, 0.08, 0],
+    length: [86, 30, 11, 0],
+    radius: [1.5, 0.36, 0.6, 0],
+    sections: [12, 3, 1, 1],
+    segments: [8, 4, 3, 3],
+    start: [0, 0.5, 0.3, 0],
+    taper: [1, 1, 1, 1],
+    twist: [0, 0, 0, 0],
+    leaves: { billboard: 'double', angle: 38, count: 3, start: 0.3, size: 7, sizeVariance: 0.2 },
+  },
+  metresPerUnit: 0.07,
+  bark: { source: 'pine_tree_01', repeat: [1, 1], pixels: 256 },
+  sprig: {
+    source: 'pine_tree_01',
+    rects: [
+      { x: 36, y: 45, width: 189, height: 407, turn: 0 },
+      { x: 667, y: 350, width: 291, height: 180, turn: -62 },
+    ],
+    tone: [0.82, 1.22, 0.78],
+    leaves: [
+      { cell: 1, at: [0.5, 0.05], turn: 64, length: 0.62 },
+      { cell: 1, at: [0.5, 0.05], turn: -62, length: 0.62 },
+      { cell: 0, at: [0.5, 0.04], turn: 30, length: 0.84 },
+      { cell: 0, at: [0.5, 0.04], turn: -32, length: 0.84 },
+      { cell: 0, at: [0.5, 0.03], turn: 0, length: 0.95 },
+    ],
+    pixels: 256,
+    normalPixels: 128,
+  },
+  middle: { segments: [6, 3, 3, 3], deepestWood: 1, leafEvery: 3, leafGrowth: 1.6 },
   impostor: { frame: [128, 256], normalFrame: [64, 128] },
 };
 
 /** Every species, in a fixed order. */
-export const GENERATED_SPECIES: readonly GeneratedSpecies[] = [OAK, HORNBEAM, FIR];
+export const GENERATED_SPECIES: readonly GeneratedSpecies[] = [
+  OAK,
+  HORNBEAM,
+  FIR,
+  MAPLE,
+  BIRCH,
+  PLANE,
+  PINE,
+];
 
 /** The species a generated tree is of. */
 export function speciesOf(tree: GeneratedTree): GeneratedSpecies {
@@ -508,41 +785,63 @@ export function speciesOf(tree: GeneratedTree): GeneratedSpecies {
 }
 
 /**
- * Every generated tree, in the order the pipeline makes them. Two seeds a
- * species, so the trees along a road differ in SHAPE (#621 already varies
- * their size and tint): the seed is the only number that differs between two
- * trees of a species, and it moves every limb.
+ * Every generated tree, in the order the pipeline makes them. **Three seeds a
+ * species** since #4640, so the trees along a road differ in SHAPE (#621
+ * already varies their size and tint): the seed is the only number that
+ * differs between two trees of a species, and it moves every limb.
  *
- * ⚠️ **Two, not three, and the names skip `_b` on purpose.** A tree is a draw
- * call a level a SHAPE, and three seeds a species put the owner's page at
- * `REALISTIC_WOODED_DRAW_CALLS` exactly (#1289's review). Three were made and
- * the two of each species that differ most in silhouette were kept: each
- * full level drawn from eight sides onto a 0.125 m grid, and two seeds
- * compared by the share of covered cells they have in common, the same side
- * to the same side —
+ * ⚠️ **Until #4640 there were two of each, named `_a` and `_c`** (and the
+ * fir's `_a` and `_b`), because a tree is a draw call a level a SHAPE and
+ * three seeds a species put the page at `REALISTIC_WOODED_DRAW_CALLS`
+ * exactly (#1289's review). That is still so, and it is now held where the
+ * shapes are PLANTED and not by how many exist: `src/game/scenery-plan.ts`
+ * names no more shapes in any setting than the world with no map draws, and
+ * the world with no map draws the same six names it did. So the first six
+ * rows keep their names, their seeds and their place in this list, and the
+ * third seed of each — 2566 and 621, which #1289 generated and did not keep —
+ * comes after them.
  *
- * | Species | a and b | a and c | b and c |
- * |---|--:|--:|--:|
- * | oak (seeds 1283, 2566, 3849) | 0.701 | **0.689** | 0.727 |
- * | hornbeam (seeds 617, 621, 639) | 0.766 | **0.699** | 0.763 |
+ * ## One distant picture a species — #4640
  *
- * — so `a` and `c` of both, the pair with least in common, and averaged over
- * the eight turns one may stand at to the other it is the same pair (0.696
- * and 0.699). They keep their names and their seeds, so the files kept are
- * byte for byte the ones first committed; seeds 2566 and 621 make no tree.
+ * ⚠️ **Only the first tree of each species has an impostor strip**; the
+ * other two name it ({@link GeneratedTree.distantAs}) and are drawn far off
+ * as its eight views, each at its own height. Until #4640 every tree had its
+ * own, and `generated_oak_c`, `generated_hornbeam_c` and `generated_fir_b`
+ * did. With a strip a tree a mapped frame drew eight to ten more calls than
+ * it does on `main` and the frozen village frame two more than its 46; with
+ * a strip a species the world with no map draws three FEWER than it did.
+ * What is given up is the limbs' own outline beyond the middle level: a
+ * tree hands over to a picture of its species' crown, in its own bark and
+ * leaves, and not of its own seed's. One far draw call for every tree would
+ * make a strip a tree free again; that is not this change.
  *
- * ## The fir's two seeds — #1294
+ * ⚠️ **Every tree was made again by #4640**, the first six included: the
+ * species' numbers changed (smaller leaves in denser sprigs, a crown lit as
+ * one, {@link CROWN_LIGHT}), so no file is byte for byte the one #1283 or
+ * #1294 committed, and every digest below is #4640's.
  *
- * Two, for the same draw-call reason, and the scanned firs they stand in for
- * are two shapes as well. ⚠️ **Chosen, and by a measure**: the generator
- * starts each of a fir's hundred boughs at a random height, and its random
- * stream leaves gaps — with the issue's own number as the seed, 1294, one
- * half-metre of the trunk between 4.5 m and 5 m carried a single bough, and
- * the tree was drawn with a bare waist. The forty seeds 1294 to 1333 were
- * generated and the boughs starting in each half metre of the trunk from 1 m
- * to 6.5 m counted; eight seeds had at least six in every one, the most any
- * had, and 1313 and 1324 are two of those. Nothing else was looked at to
- * choose them.
+ * ## The conifers' seeds — #1294, #4640
+ *
+ * ⚠️ **Chosen, and by a measure**: the generator starts each of a conifer's
+ * boughs at a random height, and its random stream leaves gaps — with #1294's
+ * own number as the fir's seed, one half-metre of the trunk between 4.5 m and
+ * 5 m carried a single bough, and the tree was drawn with a bare waist. For
+ * the fir the forty seeds 1294 to 1333 were generated and the boughs starting
+ * in each half metre of the trunk from 1 m to 6.5 m counted; eight seeds had
+ * at least six in every one, the most any had, and 1313, 1324 and 1330 are
+ * three of those. #4640 changed the fir's boughs from four sections to three,
+ * which the random stream reads, and measured the forty again: the same count
+ * of eight, with these three still among them.
+ *
+ * The pine carries thirty boughs on the top half of its stem, so the same
+ * count is over the half metres from 3 m to 6 m, on the twenty-four seeds
+ * 4649 to 4672: 4663 has at least four in every one, the only seed that has,
+ * and 4656 and 4659 are the first two of the five others with at least
+ * three.
+ * Nothing else was looked at to choose them.
+ *
+ * The broadleaves new with #4640 take the issue's number and the nine after
+ * it as their seeds, in order; none was chosen.
  */
 export const GENERATED_TREES: readonly GeneratedTree[] = [
   {
@@ -550,17 +849,18 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'oak',
     seed: 1283,
     geometry: {
-      full: 'fbfb235a6127720c1862f52dddd1b038664da820546c9385d5238f6ad9f95d12',
-      middle: 'a289191e6c64d96c0d1148377e619d5c6e1669c6363e6c6c7ddd8d3b80965b01',
+      full: '2713e7040d3511052c035b0d88575c8939d7bcf8c52de6f49549e02dbcf0d90f',
+      middle: '04cea33e55991f2b1f49ecfb258ce5d2fc9dfac08781f0242e0a9db318652b61',
     },
   },
   {
     name: 'generated_oak_c',
     species: 'oak',
     seed: 3849,
+    distantAs: 'generated_oak_a',
     geometry: {
-      full: '9bd296b18f269e522c08dab66e3222504187f6d221abc0ecea2b6cc0e8a1d912',
-      middle: '487c0877fea5007c6abf3394e0cc5b3bf561fe7dbbbe2bde4b344945aa6ebc3a',
+      full: '90e790fc4dd2002d839bbbc0d8cdbdbcb0447e202a35e6cd1cdadbec9c33fd4d',
+      middle: '201ba57e619078337ec620fee7e7e8c4002904a614225e428d61810a6966151b',
     },
   },
   {
@@ -568,17 +868,18 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'hornbeam',
     seed: 617,
     geometry: {
-      full: '6eafa3703a8a3229b8fc2be1cebb108536ea3abb24b6957b3e3be750dbde6062',
-      middle: 'c746479543729d4a231a45423c685d6017694e0778fb008b0519af1f7c64a854',
+      full: 'f23c946b46a54a3360c4e1fabc8576e6d01bef18caa6d87681a89ce1de9c94fa',
+      middle: '25bbe2524da86ae9f553bf494fe981f2309caeb54e1d03d6f29bd9712720d770',
     },
   },
   {
     name: 'generated_hornbeam_c',
     species: 'hornbeam',
     seed: 639,
+    distantAs: 'generated_hornbeam_a',
     geometry: {
-      full: '4d8a7275c0ca642beb0d1ad0afd60432fd99210bec10661ffe7f2f25bfdc50a3',
-      middle: 'bf2c4837ec166573a967b4659d590e6215f0d33b390014af108a012164af0f08',
+      full: 'e5dc0125c6ea3057ac510091d2ef22d61fc9600638c229d0ac0fd42c076ce460',
+      middle: 'a81c445a1488290e110560a86778d51f72d58e49aa9fcbc688a7bf8b964e3032',
     },
   },
   {
@@ -586,17 +887,164 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     species: 'fir',
     seed: 1313,
     geometry: {
-      full: '59c9e8f5bf2995b51c1c8b88b4bbf33750c0b8053339981340be4057aa6d068e',
-      middle: '09270a644896f387d4c8f3b25aeaf96b46a4cfa4f47f2e691940a5bdf4470ef4',
+      full: 'cae5c165c44def3ec5217302426a2cced0efa6e9ccd54b044cd34d9425b77811',
+      middle: 'cbd5038990c5b7c301bf3cfcb8fe23d25e833a6fb076397d8f006aa00ecd115b',
     },
   },
   {
     name: 'generated_fir_b',
     species: 'fir',
     seed: 1324,
+    distantAs: 'generated_fir_a',
     geometry: {
-      full: '63a7a4cd3cbf401561af898f6230466cba22ed0c215f8996a140145486310667',
-      middle: '5f2c7dd6cdd3b42295c67c2a4712a22644820cb07b1ce7a5b864e401eca88d0b',
+      full: '5f617d9a7eba5edf88269eafd249e679add6a0b0ba0f1c03c43fc94614c0767c',
+      middle: 'd9b006573d4ec7c8d3ae5dc665dd9762c76d7a2af22d99c98fd44d42fe68491b',
+    },
+  },
+  {
+    name: 'generated_oak_b',
+    species: 'oak',
+    seed: 2566,
+    distantAs: 'generated_oak_a',
+    geometry: {
+      full: 'b935881465ba4e2490b75d7b9d28fe9e3d8f1da7b119ab3a65a407e35ccbff08',
+      middle: '8cc6c098abdf33bc4d73528bd45c43d729a93575380f7ad2a9ccb8afb33e5f26',
+    },
+  },
+  {
+    name: 'generated_hornbeam_b',
+    species: 'hornbeam',
+    seed: 621,
+    distantAs: 'generated_hornbeam_a',
+    geometry: {
+      full: 'baf7906f122bf3d8563b34003cd93dc3c4829990f0dfd5fc4156ccad5402fc9c',
+      middle: '03b1768c9c882635b61f080bd45e6da2677cdf911bdab77b5acdb327b6793e4c',
+    },
+  },
+  {
+    name: 'generated_fir_c',
+    species: 'fir',
+    seed: 1330,
+    distantAs: 'generated_fir_a',
+    geometry: {
+      full: 'ebadb45e182cbf974ff861b71bdfd3578a64760d6d7befac8311c352f78ab8b5',
+      middle: 'd5bf75339da91ee37d5a2674fa8944e78502b572c4277c73f5fa6cb7a57957db',
+    },
+  },
+  {
+    name: 'generated_maple_a',
+    species: 'maple',
+    seed: 4640,
+    geometry: {
+      full: '1b66b2a2cea438cc38b81c6d7882b0fddd764debae5bc0a5cd8eb79b155b2290',
+      middle: '18ae44b1f119c83af34fe11b937d144bdccb806482bcd027760c491fbd87468a',
+    },
+  },
+  {
+    name: 'generated_maple_b',
+    species: 'maple',
+    seed: 4641,
+    distantAs: 'generated_maple_a',
+    geometry: {
+      full: '47d6ca805045f5c0979cea8606750fe4753a7005fa461dd69aec15d74b82fb83',
+      middle: '2a04365ee017b269b57d3b3b23055d4c1defcd9d3ba3f17ce4f73f91a4cb6dab',
+    },
+  },
+  {
+    name: 'generated_maple_c',
+    species: 'maple',
+    seed: 4642,
+    distantAs: 'generated_maple_a',
+    geometry: {
+      full: 'b1e64794bc400f20693d156b00b7d5e27f70eae541f2dea833cbbdcfc0c001a0',
+      middle: 'b431c9631251b479e40a09ce4b8701776659360a62dab25428a0ced47da2a01e',
+    },
+  },
+  {
+    name: 'generated_birch_a',
+    species: 'birch',
+    seed: 4643,
+    geometry: {
+      full: '8d77bd84adde98b5694986b31c28b073a888642d7d031feaef9e31d816faf1c4',
+      middle: '40fffe52ef2e74dbc09aee1eb2201d18060cf01821183424e159267f0db40e2f',
+    },
+  },
+  {
+    name: 'generated_birch_b',
+    species: 'birch',
+    seed: 4644,
+    distantAs: 'generated_birch_a',
+    geometry: {
+      full: 'bb0494a06027ca9a999476fc12e099bb545245ae198c53ab228584498a7eaf4a',
+      middle: '7a3f4b22a3544307ef8c134d11920d3a9188160dcc182706b67c299aca431279',
+    },
+  },
+  {
+    name: 'generated_birch_c',
+    species: 'birch',
+    seed: 4645,
+    distantAs: 'generated_birch_a',
+    geometry: {
+      full: '0ba8c94c306c00e694a2369a59c08d829d77032a78ecff852af06b5c8ff15616',
+      middle: '7e816e0038dc46764d5cebf6122fd4938cc8a033b19842c5dae1ec1c7467319f',
+    },
+  },
+  {
+    name: 'generated_plane_a',
+    species: 'plane',
+    seed: 4646,
+    geometry: {
+      full: 'd18e68621f453263e2d928edc4720e5757221e00ffc7b56fc1efc94714c4ffa7',
+      middle: '7f41577770d6ac570b8b4ce45f65360c0c6a64cc11bee7317199051d26206d69',
+    },
+  },
+  {
+    name: 'generated_plane_b',
+    species: 'plane',
+    seed: 4647,
+    distantAs: 'generated_plane_a',
+    geometry: {
+      full: '5e967d83dff332ce5975c987e750d89922c6a7dff0712706bc9df15b24b3ea7b',
+      middle: '1a53a55b52ae9529eb67eda900f2b69a51eb344b16575fbe5d8d17deff3dc855',
+    },
+  },
+  {
+    name: 'generated_plane_c',
+    species: 'plane',
+    seed: 4648,
+    distantAs: 'generated_plane_a',
+    geometry: {
+      full: 'd5e12bb957fb24853b5646bb727adf93dbbf818459f4b8b8baf06c6595a5d253',
+      middle: '5f3d540621de5fd785d6469abfbb65b4f4e69e41e19a23233830912294fe8014',
+    },
+  },
+  {
+    name: 'generated_pine_a',
+    species: 'pine',
+    seed: 4656,
+    geometry: {
+      full: 'bd6b51ae4931a05e71ad647134d260f674b9837f96c958b3ac522aeb032701b4',
+      middle: 'e660f5f3f99a841e4040bffd75a2d0f280efb98d77384d8eae5f4446ea9acf5d',
+    },
+  },
+  {
+    name: 'generated_pine_b',
+    species: 'pine',
+    seed: 4659,
+    distantAs: 'generated_pine_a',
+    geometry: {
+      full: 'f8d720704167ff841a3afc28a710191a36195cbfb09d1f727452a8b6d2156557',
+      middle: 'fee5fda79b15e74835a8ea5efbb35eb7694d651e885dde0ea791be0ea2379189',
+    },
+  },
+  {
+    name: 'generated_pine_c',
+    species: 'pine',
+    seed: 4663,
+    distantAs: 'generated_pine_a',
+    geometry: {
+      full: 'eb88b4a3de26ef794f13075f43a5971b382d647403720ce9b8241fe9dd5c23bc',
+      middle: '5bfaf484501d4f06a2289f638e10f266fa80a763e8d1420182a8f3fe3986aa1c',
     },
   },
 ];
@@ -650,6 +1098,30 @@ function configure(tree: EzTree, parameters: TreeParameters, seed: number, plan:
   options.leaves.sizeVariance = parameters.leaves.sizeVariance;
 }
 
+/**
+ * Below this, a position (in metres) or a normal's component is the rounding
+ * left over from a sine or cosine that should have come to zero, and it is
+ * stored as zero — #4640.
+ *
+ * ⚠️ **Which side of zero that rounding lands on is the processor's.** The
+ * generator turns a ring of bark about its branch with `Math.sin` and
+ * `Math.cos`, and where the answer should be 0 an arm64 build of Node gives
+ * 4.2e-17 where an x64 build gives 0, or 9.7e-17 against 5.6e-17. Everywhere
+ * else two such answers differ in a double's last place and round to one
+ * float32; next to zero a float32 holds both exactly, so the level's digest
+ * moved between the machine the trees are made on and CI's: five of
+ * #4640's forty-two, in fifteen numbers, every one a bark normal. The twelve
+ * digests before #4640 held such numbers too and happened to agree.
+ *
+ * Measured over the forty-two levels: no such number is over 5.6e-16, and the
+ * smallest number that is a real coordinate is 6.8e-9, so this sits where
+ * there is nothing on either side of it for a rounding to move across.
+ */
+export const ROUNDING_RESIDUE = 1e-12;
+
+/** A coordinate as it is stored: {@link ROUNDING_RESIDUE}. */
+const settled = (value: number): number => (Math.abs(value) < ROUNDING_RESIDUE ? 0 : value);
+
 /** The vertices one leaf card holds: a quad, or two crossed. */
 function cardVertices(parameters: TreeParameters): number {
   return parameters.leaves.billboard === 'double' ? 8 : 4;
@@ -665,10 +1137,10 @@ function cardVertices(parameters: TreeParameters): number {
  * left out, and the leaf cards the plan does not keep left out with the rest
  * enlarged about the point each grows from.
  *
- * A leaf card's normal is its own face's, as the generator's
- * `computeVertexNormals` would give two triangles sharing an edge: computed
- * here from the card's first three corners so that it is these numbers and not
- * a three.js release's. Its coordinates are turned for glTF.
+ * A leaf card's normal is the CROWN's, not its own face's — #4640,
+ * {@link crownNormal}: computed here from the card's corners and the middle
+ * of the whole crown, so that it is these numbers and not a three.js
+ * release's. Its coordinates are turned for glTF.
  */
 export function treeLevel(
   tree: EzTree,
@@ -703,8 +1175,8 @@ export function treeLevel(
   const barkUvs = new Float32Array(remap.size * 2);
   for (const [from, to] of remap) {
     for (let axis = 0; axis < 3; axis += 1) {
-      barkPositions[to * 3 + axis] = (wood.verts[from * 3 + axis] as number) * scale;
-      barkNormals[to * 3 + axis] = wood.normals[from * 3 + axis] as number;
+      barkPositions[to * 3 + axis] = settled((wood.verts[from * 3 + axis] as number) * scale);
+      barkNormals[to * 3 + axis] = settled(wood.normals[from * 3 + axis] as number);
     }
     barkUvs[to * 2] = (wood.uvs[from * 2] as number) * species.bark.repeat[0];
     barkUvs[to * 2 + 1] = (wood.uvs[from * 2 + 1] as number) * species.bark.repeat[1];
@@ -718,6 +1190,9 @@ export function treeLevel(
 
   const perCard = cardVertices(parameters);
   const cards = tree.leaves.verts.length / 3 / perCard;
+  // The crown, from EVERY card the generator made, so that a level which
+  // keeps one card in three is lit as the same crown the full level is.
+  const crown = crownMiddle(tree.leaves.verts, scale);
   const kept: number[] = [];
   for (let card = 0; card < cards; card += 1) if (card % plan.leafEvery === 0) kept.push(card);
   const leafPositions = new Float32Array(kept.length * perCard * 3);
@@ -741,7 +1216,7 @@ export function treeLevel(
           (root[axis] as number) +
           ((tree.leaves.verts[from * 3 + axis] as number) - (root[axis] as number)) *
             plan.leafGrowth;
-        leafPositions[to * 3 + axis] = grown * scale;
+        leafPositions[to * 3 + axis] = settled(grown * scale);
       }
       leafUvs[to * 2] = tree.leaves.uvs[from * 2] as number;
       // glTF's v runs DOWN a picture and the generator's runs up it: turned
@@ -758,13 +1233,24 @@ export function treeLevel(
       const [bx, by, bz] = edge(2) as [number, number, number];
       const cross = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx] as const;
       const length = Math.hypot(cross[0], cross[1], cross[2]) || 1;
+      const face: Vector = [cross[0] / length, cross[1] / length, cross[2] / length];
+      const middle = [0, 1, 2].map(
+        (axis) => (corner(0, axis) + corner(1, axis) + corner(2, axis) + corner(3, axis)) / 4,
+      ) as unknown as Vector;
+      const normal = crownNormal(face, middle, crown);
       for (let which = 0; which < 4; which += 1) {
         for (let axis = 0; axis < 3; axis += 1) {
-          leafNormals[(base + which) * 3 + axis] = (cross[axis] as number) / length;
+          leafNormals[(base + which) * 3 + axis] = settled(normal[axis] as number);
         }
       }
+      // ⚠️ The side the normal is on is the card's FRONT. The runtime draws a
+      // card on both sides and turns a back face's normal over, so a card
+      // wound against its normal would be lit as the far side of the crown.
+      const front = face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2] >= 0;
       leafIndices.set(
-        [base, base + 1, base + 2, base, base + 2, base + 3],
+        front
+          ? [base, base + 1, base + 2, base, base + 2, base + 3]
+          : [base, base + 2, base + 1, base, base + 3, base + 2],
         (slot * (perCard / 4) + quad) * 6,
       );
     }
@@ -773,6 +1259,79 @@ export function treeLevel(
     bark,
     leaves: { positions: leafPositions, normals: leafNormals, uvs: leafUvs, indices: leafIndices },
   };
+}
+
+type Vector = readonly [number, number, number];
+
+/**
+ * How a leaf card is lit: as part of ONE crown — #4640's "softer crown
+ * light".
+ *
+ * Until #4640 a card's normal was its own face's. A crown is some hundreds of
+ * cards at every angle, so half of them faced away from the sun and each was
+ * lit by its own tilt: the canopy read as flat cut-outs, light and dark by
+ * turns, and its impostor — Blender's picture of the same cards under one
+ * sun — was speckled the same way.
+ *
+ * - `outward` — the share of a card's normal that is the crown's own way out
+ *   at the card, from the crown's middle ({@link crownMiddle}); the rest is
+ *   the card's own face, turned to the side that looks out. So the lit side
+ *   of a tree is light and its far side is shaded, and a card still differs a
+ *   little from its neighbour.
+ * - `up`, `down` — how far the result may lean off level, as its rise over
+ *   its run. ⚠️ **Kept near the horizontal, for `src/game/grown-trees.ts`
+ *   §`GROWN_NORMAL_LEAN`'s reason and with its numbers**: the runtime turns a
+ *   card's normal over for whoever sees its back, and this world has next to
+ *   no light from below the horizon, so a normal that points up from one side
+ *   is a black card from the other.
+ */
+export const CROWN_LIGHT = { outward: 0.55, up: 0.4, down: 0.2 } as const;
+
+/** The middle of a crown: the mean of every leaf card's corners, in metres. */
+export function crownMiddle(verts: readonly number[], metresPerUnit: number): Vector {
+  let [x, y, z] = [0, 0, 0];
+  for (let at = 0; at + 2 < verts.length; at += 3) {
+    x += verts[at] as number;
+    y += verts[at + 1] as number;
+    z += verts[at + 2] as number;
+  }
+  const count = Math.max(1, verts.length / 3);
+  return [(x / count) * metresPerUnit, (y / count) * metresPerUnit, (z / count) * metresPerUnit];
+}
+
+/**
+ * The normal a leaf card is lit by: `face`, the card's own unit normal,
+ * turned to the side that looks out of the crown and mixed with the way out
+ * of the crown at `middle`, the card's own middle; then held near the
+ * horizontal. @see CROWN_LIGHT
+ */
+export function crownNormal(face: Vector, middle: Vector, crown: Vector): Vector {
+  const away: Vector = [middle[0] - crown[0], middle[1] - crown[1], middle[2] - crown[2]];
+  const far = Math.hypot(away[0], away[1], away[2]);
+  // A card at the very middle of the crown has no way out: its own face is all it has.
+  const out: Vector = far > 1e-6 ? [away[0] / far, away[1] / far, away[2] / far] : face;
+  const side = face[0] * out[0] + face[1] * out[1] + face[2] * out[2] < 0 ? -1 : 1;
+  const own = 1 - CROWN_LIGHT.outward;
+  const mixed: Vector = [
+    face[0] * side * own + out[0] * CROWN_LIGHT.outward,
+    face[1] * side * own + out[1] * CROWN_LIGHT.outward,
+    face[2] * side * own + out[2] * CROWN_LIGHT.outward,
+  ];
+  const level = Math.hypot(mixed[0], mixed[2]);
+  // Straight up or down: the way out from the trunk's axis, or along x on it.
+  const fromAxis = Math.hypot(middle[0], middle[2]);
+  const flat: readonly [number, number] =
+    level > 1e-3
+      ? [mixed[0] / level, mixed[2] / level]
+      : fromAxis > 1e-6
+        ? [middle[0] / fromAxis, middle[2] / fromAxis]
+        : [1, 0];
+  const rise = Math.min(
+    CROWN_LIGHT.up,
+    Math.max(-CROWN_LIGHT.down, level > 1e-3 ? mixed[1] / level : Math.sign(mixed[1])),
+  );
+  const length = Math.hypot(1, rise);
+  return [flat[0] / length, rise / length, flat[1] / length];
 }
 
 /** How many triangles a level holds. */
@@ -954,7 +1513,8 @@ export function runNumbers(
     name: tree.name,
     level,
     maps: level === 'full',
-    impostor: level === 'full' ? species.impostor : null,
+    // #4640: and only of a tree that is its species' distant picture.
+    impostor: level === 'full' && tree.distantAs === undefined ? species.impostor : null,
     bark: { pixels: species.bark.pixels },
     sprig: {
       // The cells first, and a grid's two numbers in the order #1283 wrote

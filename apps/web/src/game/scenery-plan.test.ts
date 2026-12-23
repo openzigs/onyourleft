@@ -32,6 +32,7 @@ import {
   fenceVariantOf,
   instanceBuild,
   instanceLean,
+  isPlantedShape,
   LEAN_BOUND_RADIANS,
   LEANING_SETTINGS,
   leanShift,
@@ -49,7 +50,7 @@ import {
   slotTable,
   speciesIn,
   speciesOfShape,
-  SPRUCE_LATITUDE_DEGREES,
+  BOREAL_LATITUDE_DEGREES,
   turnsInAutumnShape,
   type PlannedKind,
   type ScenerySetting,
@@ -75,14 +76,16 @@ function grownIn(
 
 describe('what a setting grows — #3252', () => {
   it('draws at least six kinds of tree and three kinds of bush over the settings', () => {
+    // #4640: seven, every one a committed tree — a maple, a birch, a pine and
+    // a street tree beside the oak, the hornbeam and the fir.
     expect(grownIn(SCENERY_SETTINGS, TREES)).toEqual([
-      'field-maple',
+      'birch',
       'fir',
       'hornbeam',
-      'lime',
+      'maple',
       'oak',
-      'poplar',
-      'spruce',
+      'pine',
+      'plane',
     ]);
     // #4669: and four more bushes, one of each habit.
     expect(grownIn(SCENERY_SETTINGS, ['shrub'])).toEqual([
@@ -100,10 +103,12 @@ describe('what a setting grows — #3252', () => {
     const trees = (setting: ScenerySetting): readonly string[] => grownIn([setting], TREES);
     expect(trees('wild')).toEqual(['fir', 'hornbeam', 'oak']);
     expect(trees('wood')).toEqual(trees('wild'));
-    expect(trees('park')).toEqual(['fir', 'hornbeam', 'lime', 'oak', 'poplar', 'spruce']);
-    expect(trees('hedgerow')).toEqual(['field-maple', 'fir', 'oak', 'spruce']);
-    expect(trees('pasture')).toEqual(['field-maple', 'fir', 'oak', 'poplar', 'spruce']);
-    expect(trees('wood-edge')).toEqual(['field-maple', 'fir', 'hornbeam', 'oak', 'spruce']);
+    expect(trees('park')).toEqual(['maple', 'oak', 'pine', 'plane']);
+    expect(trees('hedgerow')).toEqual(['fir', 'maple', 'oak', 'pine']);
+    expect(trees('pasture')).toEqual(['birch', 'oak', 'pine']);
+    expect(trees('wood-edge')).toEqual(['birch', 'fir', 'hornbeam', 'pine']);
+    expect(trees('open')).toEqual(['birch', 'fir', 'maple', 'oak', 'pine']);
+    expect(trees('garden')).toEqual(['birch', 'hornbeam', 'maple', 'oak', 'pine']);
     // What stands most in each: a slot in two or more is its setting's tree.
     const most = (setting: ScenerySetting, kind: (typeof PLANTED)[number]): string => {
       const counts = new Map<string, number>();
@@ -113,9 +118,12 @@ describe('what a setting grows — #3252', () => {
       }
       return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
     };
-    expect(most('park', 'tree-broadleaf')).toBe('lime');
-    expect(most('hedgerow', 'tree-broadleaf')).toBe('field-maple');
+    expect(most('park', 'tree-broadleaf')).toBe('maple');
+    expect(most('hedgerow', 'tree-broadleaf')).toBe('maple');
     expect(most('pasture', 'tree-broadleaf')).toBe('oak');
+    expect(most('wood-edge', 'tree-broadleaf')).toBe('birch');
+    // #4640, the owner's ruling: the street tree on streets, and nothing else there.
+    expect(trees('street').filter((id) => id !== 'pine')).toEqual(['plane']);
     expect(most('park', 'shrub')).toBe('laurel');
     expect(most('hedgerow', 'shrub')).toBe('thorn');
     expect(most('wild', 'shrub')).toBe('scrub');
@@ -125,12 +133,24 @@ describe('what a setting grows — #3252', () => {
     const committed = realisticVegetation('generated');
     // #4669: the shrubs and the rock that were all there was until then —
     // the first two and the first of what is committed now.
+    // #4640: and the four broadleaves and two firs that were all there were
+    // until then — the same names, in the same slots, the first committed.
     const before = {
-      'tree-broadleaf': committed['tree-broadleaf'].map((model) => model.name),
-      'tree-conifer': committed['tree-conifer'].map((model) => model.name),
+      'tree-broadleaf': [
+        'generated_oak_a',
+        'generated_hornbeam_a',
+        'generated_oak_c',
+        'generated_hornbeam_c',
+      ],
+      'tree-conifer': ['generated_fir_a', 'generated_fir_b'],
       shrub: ['shrub_02_a', 'shrub_02_c'],
       rock: ['boulder_01'],
     };
+    for (const kind of TREES) {
+      expect(committed[kind].slice(0, before[kind].length).map((model) => model.name)).toEqual(
+        before[kind],
+      );
+    }
     expect(committed.shrub.slice(0, 2).map((model) => model.name)).toEqual(before.shrub);
     expect(committed.rock.slice(0, 1).map((model) => model.name)).toEqual(before.rock);
     for (const kind of [...PLANTED, 'rock'] as const) {
@@ -175,11 +195,21 @@ describe('what a setting grows — #3252', () => {
         }
       }
     }
-    // And nothing is grown or listed that no setting draws.
-    for (const shape of grown) expect(named.has(shape), shape).toBe(true);
+    // And nothing is listed that no setting draws.
     for (const species of SCENERY_SPECIES) {
       for (const shape of species.shapes) expect(named.has(shape), shape).toBe(true);
     }
+    // #4640: the four grown TREES are planted nowhere, which is what keeps a
+    // load from growing them; the two grown bushes are planted still.
+    expect([...grown].filter((shape) => !isPlantedShape(shape)).sort()).toEqual([
+      'grown_field_maple',
+      'grown_lime',
+      'grown_poplar',
+      'grown_spruce',
+    ]);
+    for (const shape of named) expect(isPlantedShape(shape), shape).toBe(true);
+    expect(isPlantedShape('boulder_01')).toBe(true);
+    expect(isPlantedShape('generated_oak_z')).toBe(false);
     // A grown TREE is hosted by a committed tree of its own kind: its far band is that tree's mesh.
     for (const species of GROWN_SPECIES) {
       if (species.kind === 'shrub') continue;
@@ -204,6 +234,92 @@ describe('what a setting grows — #3252', () => {
     expect(shapeNameFor('rock', 'park', 3)).toBe('rock_field_block');
     expect(shapeNameFor('rock', 'park', 9)).toBe(shapeNameFor('rock', 'park', 3));
     expect(shapeNameFor('rock', undefined, 3)).toBe('boulder_01');
+  });
+});
+
+describe('seven kinds of committed tree, three shapes of each — #4640', () => {
+  const trees = SCENERY_SPECIES.filter((species) => species.kind !== 'shrub');
+  const shapesOf = (setting: ScenerySetting, kind: (typeof TREES)[number]): readonly string[] => [
+    ...new Set(SCENERY_PLAN[setting][kind]),
+  ];
+
+  it('lists a maple, a birch, a pine and a street tree beside the three there were, every one committed', () => {
+    expect(trees.map((species) => species.id).sort()).toEqual([
+      'birch',
+      'fir',
+      'hornbeam',
+      'maple',
+      'oak',
+      'pine',
+      'plane',
+    ]);
+    for (const species of trees) expect(species.making, species.id).toBe('committed');
+    expect(
+      trees.filter((species) => species.kind === 'tree-conifer').map((each) => each.id),
+    ).toEqual(['fir', 'pine']);
+  });
+
+  it('has three shapes of each kind, and each is a committed model of that kind', () => {
+    const committed = realisticVegetation('generated');
+    for (const species of trees) {
+      expect(species.shapes, species.id).toHaveLength(3);
+      expect(new Set(species.shapes).size, species.id).toBe(3);
+      const models = committed[species.kind].map((model) => model.name);
+      for (const shape of species.shapes) expect(models, shape).toContain(shape);
+    }
+    // And no committed tree is one the plan does not know.
+    for (const kind of TREES) {
+      for (const model of committed[kind]) {
+        expect(speciesOfShape(model.name)?.kind, model.name).toBe(kind);
+      }
+    }
+  });
+
+  it('plants every one of the twenty-one shapes in some mapped setting', () => {
+    const mapped = SCENERY_SETTINGS.filter((setting) => setting !== 'wild');
+    const named = new Set(
+      mapped.flatMap((setting) => TREES.flatMap((kind) => shapesOf(setting, kind))),
+    );
+    const all = trees.flatMap((species) => species.shapes);
+    expect(all).toHaveLength(21);
+    for (const shape of all) expect(named.has(shape), shape).toBe(true);
+  });
+
+  it('stands a kind’s three shapes together where the kind is the setting’s own, so neighbours differ', () => {
+    const own = [
+      ['hedgerow', 'maple'],
+      ['pasture', 'oak'],
+      ['wood-edge', 'birch'],
+      ['street', 'plane'],
+    ] as const;
+    for (const [setting, id] of own) {
+      const species = trees.find((each) => each.id === id);
+      const there = shapesOf(setting, 'tree-broadleaf');
+      for (const shape of species?.shapes ?? ['none']) {
+        expect(there, `${setting} ${shape}`).toContain(shape);
+      }
+    }
+    // And no setting plants one shape in two slots running: two trees side by
+    // side with neighbouring variants are two shapes.
+    for (const setting of SCENERY_SETTINGS) {
+      for (const kind of TREES) {
+        const table = SCENERY_PLAN[setting][kind];
+        for (let slot = 0; slot < PLAN_SLOTS; slot += 1) {
+          expect(table[slot], `${setting} ${kind} ${String(slot)}`).not.toBe(
+            table[(slot + 1) % PLAN_SLOTS],
+          );
+        }
+      }
+    }
+  });
+
+  it('draws no more shapes in any setting than the world with no map: four broadleaves, two conifers', () => {
+    expect(shapesOf('wild', 'tree-broadleaf')).toHaveLength(4);
+    expect(shapesOf('wild', 'tree-conifer')).toHaveLength(2);
+    for (const setting of SCENERY_SETTINGS) {
+      expect(shapesOf(setting, 'tree-broadleaf').length, setting).toBeLessThanOrEqual(4);
+      expect(shapesOf(setting, 'tree-conifer').length, setting).toBe(2);
+    }
   });
 });
 
@@ -280,7 +396,7 @@ describe('more bushes and rocks, by the ground they stand on — #4669', () => {
   });
 
   it('grows no tender bush in the boreal belt: a wood’s fern is its scrub and a park’s flowering bush its laurel', () => {
-    const north = SPRUCE_LATITUDE_DEGREES + 1;
+    const north = BOREAL_LATITUDE_DEGREES + 1;
     const tender = (shape: string): boolean => speciesOfShape(shape)?.tender === true;
     expect(tender('fern_02_b') && tender('didelta_spinosa_small')).toBe(true);
     expect(tender('othonna_cerarioides_g') || tender('othonna_cerarioides_d')).toBe(false);
@@ -442,7 +558,9 @@ describe('a setting’s table over the shapes a world holds — #3252', () => {
     for (const setting of SCENERY_SETTINGS) {
       expect(slotTable('tree-conifer', setting, scans), setting).toBeUndefined();
     }
-    const without = names('tree-broadleaf', 'generated').filter((name) => name !== 'grown_lime');
+    const without = names('tree-broadleaf', 'generated').filter(
+      (name) => name !== 'generated_plane_b',
+    );
     expect(slotTable('tree-broadleaf', 'park', without)).toBeUndefined();
     expect(slotTable('tree-broadleaf', 'hedgerow', without)).toBeDefined();
   });
@@ -454,8 +572,8 @@ describe('seeded size and build: the same seed is the same scene — #3252, #621
 
   it('gives the same place the same size, build and tint every time it is asked', () => {
     for (const { x, z } of row) {
-      const again = ageScale('park', 'grown_lime', x, z);
-      expect(ageScale('park', 'grown_lime', x, z)).toBe(again);
+      const again = ageScale('park', 'generated_maple_b', x, z);
+      expect(ageScale('park', 'generated_maple_b', x, z)).toBe(again);
       expect(instanceBuild('park', x, z, { height: 0, girth: 0 })).toEqual(
         instanceBuild('park', x, z, { height: 0, girth: 0 }),
       );
@@ -468,7 +586,7 @@ describe('seeded size and build: the same seed is the same scene — #3252, #621
       const build = instanceBuild('park', x, z, { height: 0, girth: 0 });
       const tint = instanceTint(x, z, FOLIAGE_TINT);
       return [
-        ageScale('park', 'grown_lime', x, z).toFixed(4),
+        ageScale('park', 'generated_maple_b', x, z).toFixed(4),
         build.height.toFixed(4),
         build.girth.toFixed(4),
         tint.hueDegrees.toFixed(3),
@@ -483,16 +601,16 @@ describe('seeded size and build: the same seed is the same scene — #3252, #621
   });
 
   it('keeps a size inside its species’ range for the setting, and uses the range', () => {
-    const range = AGE_SCALE.park?.['lime'] ?? [0, 0];
+    const range = AGE_SCALE.park?.['maple'] ?? [0, 0];
     const sizes = Array.from({ length: 400 }, (_, index) =>
-      ageScale('park', 'grown_lime', index * 3.7, index * 11.3),
+      ageScale('park', 'generated_maple_b', index * 3.7, index * 11.3),
     );
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(range[0]);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(range[1]);
     expect(Math.max(...sizes) - Math.min(...sizes)).toBeGreaterThan(0.9 * (range[1] - range[0]));
     // A lone field oak is bigger than a hedgerow's maple, whatever the place.
     expect(AGE_SCALE.pasture?.['oak']?.[0]).toBeGreaterThan(
-      AGE_SCALE.hedgerow?.['field-maple']?.[1] ?? 9,
+      AGE_SCALE.hedgerow?.['maple']?.[1] ?? 9,
     );
   });
 
@@ -656,7 +774,16 @@ describe('the setting a frame’s items carry, read off synthetic land — #3252
             speciesOfShape(shapeNameFor(item.kind as PlannedKind, item.setting, item.variant))?.id,
         ),
     );
-    for (const species of ['oak', 'hornbeam', 'lime', 'field-maple', 'poplar', 'thorn', 'laurel']) {
+    for (const species of [
+      'oak',
+      'hornbeam',
+      'maple',
+      'birch',
+      'plane',
+      'pine',
+      'thorn',
+      'laurel',
+    ]) {
       expect(drawn.has(species), species).toBe(true);
     }
   });
@@ -691,17 +818,18 @@ describe('the ONE drawn size every guard and the renderer read — #3252’s rev
   it('is the scale, the species’ age there and the instance’s build, across and up', () => {
     const tree = at(6.5, 132, { setting: 'park' as const });
     const { across, up } = drawnScale(tree);
-    const age = ageScale('park', 'grown_lime', 6.5, 132);
+    const age = ageScale('park', 'generated_maple_b', 6.5, 132);
     const build = instanceBuild('park', 6.5, 132, { height: 0, girth: 0 });
     expect(across).toBeCloseTo(1.2 * age * build.girth, 12);
     expect(up).toBeCloseTo(1.2 * age * build.height, 12);
     expect(across).not.toBeCloseTo(up, 3);
-    // The species is the slot's own: a park's fourth slot is a poplar, older still.
-    const poplar = drawnScale(at(6.5, 132, { setting: 'park' as const, variant: 3 }));
-    expect(poplar.up).toBeCloseTo(
-      1.2 * ageScale('park', 'grown_poplar', 6.5, 132) * build.height,
+    // The species is the slot's own: a park's second slot is a plane, older still.
+    const plane = drawnScale(at(6.5, 132, { setting: 'park' as const, variant: 1 }));
+    expect(plane.up).toBeCloseTo(
+      1.2 * ageScale('park', 'generated_plane_b', 6.5, 132) * build.height,
       12,
     );
+    expect(plane.up).toBeGreaterThan(up);
   });
 
   it('is the scale alone for an item with no setting, a structure and a post', () => {

@@ -51,15 +51,36 @@
  * ({@link turnsInAutumnShape}), and a tree or a bush away from a street or a
  * garden leans a little ({@link instanceLean}).
  *
+ * ## Seven kinds of committed tree, three shapes of each — #4640
+ *
+ * The owner's complaint was large, flat, cut-out leaves, and the trees that
+ * had them were the four GROWN ones — a lime, a field maple, a poplar and a
+ * spruce, each a few hundred cards of five or six drawn leaves. No setting
+ * plants one now. Every tree a setting names is a committed one
+ * (`tools/realistic/generated-trees.ts`): the oak, the hornbeam and the fir
+ * made again with small leaves in dense sprigs and lit as one crown, and a
+ * maple, a birch, a pine and a tall narrow street tree beside them, three
+ * seeds of each.
+ *
+ * ⚠️ **A distant picture is a draw call, and there is one a SPECIES**: the
+ * first seed's, which the other two are drawn far off as, each at its own
+ * height (`realistic-assets.ts` §`RealisticModel.distantAs`). So the far
+ * band draws at most seven meshes however many settings a frame crosses —
+ * it drew six, one a tree, when the grown trees borrowed a committed tree's
+ * picture — and the world with no map draws three fewer than it did. A
+ * setting still names no more shapes than `wild` does, four broadleaves and
+ * two conifers, so the three shapes of a kind are shared out over the
+ * settings rather than all planted in each.
+ *
  * ## By region — #3321
  *
  * A planted item carries how exposed its place is ({@link exposureOf}): the
  * last stretch below the tree line, and the far north. {@link drawnScale}
  * draws a tree or a bush there smaller and wind-cut ({@link REGION_SHRINK}),
- * and past {@link SPRUCE_LATITUDE_DEGREES} a setting's conifers are its spruce
- * where it grows one ({@link regionalVariant}). Neither touches `wild`, and
- * every place the browser gate draws is lowland, below 55°, where both are
- * nothing.
+ * and past {@link BOREAL_LATITUDE_DEGREES} a setting's conifers are its pine
+ * where it grows one ({@link regionalVariant}; its spruce until #4640).
+ * Neither touches `wild`, and every place the browser gate draws is lowland,
+ * below 55°, where both are nothing.
  *
  * ## Seeded, by where an item stands
  *
@@ -136,7 +157,7 @@ export interface ScenerySpecies {
   readonly turns?: true;
   /**
    * #4669: a bush that does not grow in the boreal belt — past
-   * {@link SPRUCE_LATITUDE_DEGREES} its slot is the setting's hardy bush.
+   * {@link BOREAL_LATITUDE_DEGREES} its slot is the setting's hardy bush.
    * @see regionalVariant
    */
   readonly tender?: true;
@@ -144,65 +165,64 @@ export interface ScenerySpecies {
 
 /**
  * Every tree and bush species the realistic world draws: **seven trees** —
- * five broadleaves and two conifers — and **seven bushes**, four of them
- * #4669's scans.
+ * five broadleaves and two conifers, every one committed, three shapes each
+ * (#4640) — and **seven bushes**, four of them #4669's scans.
  *
- * ⚠️ **A grown species is named for its FORM.** It wears the scanned bark
- * and leaves of the committed tree it is hosted by (`grown-trees.ts`), which
- * is all the build's ceiling has room for (`realistic-budget.ts`
- * §`REALISTIC_BUILD_BYTES`, 231 387 bytes under on 2026-11-26): a lime here
- * is a clear stem under a dense ovoid crown in a hornbeam's leaves, not a
- * botanist's lime.
+ * ⚠️ **Until #4640 four of the trees were GROWN in code** — a lime, a field
+ * maple, a poplar and a spruce (`grown-trees.ts`) — and a reviewer who
+ * remembers `grown_lime` on a street is reading the old file. They are still
+ * in `grown-trees.ts` §`GROWN_SPECIES`, and no setting plants one: the two
+ * grown BUSHES are the only grown shapes a frame draws.
  */
 export const SCENERY_SPECIES: readonly ScenerySpecies[] = [
   {
     id: 'oak',
     kind: 'tree-broadleaf',
-    words: 'a broad, spreading crown on a short trunk',
+    words: 'a broad, spreading crown on a short, stout trunk',
     making: 'committed',
-    shapes: ['generated_oak_a', 'generated_oak_c'],
+    shapes: ['generated_oak_a', 'generated_oak_b', 'generated_oak_c'],
   },
   {
     id: 'hornbeam',
     kind: 'tree-broadleaf',
-    words: 'a tall, narrow crown of ascending limbs',
+    words: 'a tall, narrow crown of ascending limbs on a smooth grey stem',
     making: 'committed',
-    shapes: ['generated_hornbeam_a', 'generated_hornbeam_c'],
+    shapes: ['generated_hornbeam_a', 'generated_hornbeam_b', 'generated_hornbeam_c'],
   },
   {
-    id: 'lime',
+    id: 'maple',
     kind: 'tree-broadleaf',
-    words: 'a clear stem under a dense ovoid crown: a park and avenue tree',
-    making: 'grown',
-    shapes: ['grown_lime'],
+    words: 'a rounded, dense crown on a clean trunk: a park and hedgerow tree',
+    making: 'committed',
+    shapes: ['generated_maple_a', 'generated_maple_b', 'generated_maple_c'],
   },
   {
-    id: 'field-maple',
+    id: 'birch',
     kind: 'tree-broadleaf',
-    words: 'a short trunk under a low, wide, rounded crown: a hedgerow tree',
-    making: 'grown',
-    shapes: ['grown_field_maple'],
+    words: 'a slender pale stem under a light, open crown of hanging twigs',
+    making: 'committed',
+    shapes: ['generated_birch_a', 'generated_birch_b', 'generated_birch_c'],
   },
   {
-    id: 'poplar',
+    id: 'plane',
     kind: 'tree-broadleaf',
-    words: 'a tall column of limbs held close to the stem: a windbreak tree',
-    making: 'grown',
-    shapes: ['grown_poplar'],
+    words: 'a tall, narrow crown of upswept limbs over a clear, pale mottled stem: a street tree',
+    making: 'committed',
+    shapes: ['generated_plane_a', 'generated_plane_b', 'generated_plane_c'],
   },
   {
     id: 'fir',
     kind: 'tree-conifer',
     words: 'a narrow cone of drooping boughs on one straight stem',
     making: 'committed',
-    shapes: ['generated_fir_a', 'generated_fir_b'],
+    shapes: ['generated_fir_a', 'generated_fir_b', 'generated_fir_c'],
   },
   {
-    id: 'spruce',
+    id: 'pine',
     kind: 'tree-conifer',
-    words: 'a broad, skirted cone whose boughs sweep down and lift at their tips',
-    making: 'grown',
-    shapes: ['grown_spruce'],
+    words: 'a bare stem under a high crown of upswept boughs and brushes of long needles',
+    making: 'committed',
+    shapes: ['generated_pine_a', 'generated_pine_b', 'generated_pine_c'],
   },
   {
     id: 'scrub',
@@ -274,15 +294,26 @@ const STONE_GROUP = 'rock_stone_group';
 type Slots = readonly [string, string, string, string, string, string];
 
 const OAK_A = 'generated_oak_a';
+const OAK_B = 'generated_oak_b';
 const OAK_C = 'generated_oak_c';
 const HORNBEAM_A = 'generated_hornbeam_a';
+const HORNBEAM_B = 'generated_hornbeam_b';
 const HORNBEAM_C = 'generated_hornbeam_c';
+const MAPLE_A = 'generated_maple_a';
+const MAPLE_B = 'generated_maple_b';
+const MAPLE_C = 'generated_maple_c';
+const BIRCH_A = 'generated_birch_a';
+const BIRCH_B = 'generated_birch_b';
+const BIRCH_C = 'generated_birch_c';
+const PLANE_A = 'generated_plane_a';
+const PLANE_B = 'generated_plane_b';
+const PLANE_C = 'generated_plane_c';
 const FIR_A = 'generated_fir_a';
 const FIR_B = 'generated_fir_b';
-const LIME = 'grown_lime';
-const MAPLE = 'grown_field_maple';
-const POPLAR = 'grown_poplar';
-const SPRUCE = 'grown_spruce';
+const FIR_C = 'generated_fir_c';
+const PINE_A = 'generated_pine_a';
+const PINE_B = 'generated_pine_b';
+const PINE_C = 'generated_pine_c';
 const SCRUB_A = 'shrub_02_a';
 const SCRUB_C = 'shrub_02_c';
 const THORN = 'grown_thorn';
@@ -302,49 +333,61 @@ const FOREST: Readonly<Record<Exclude<PlannedKind, 'rock'>, Slots>> = {
 /**
  * What each slot of each kind is drawn as in each setting. A table and not a
  * rule, so that what a hedgerow is can be read here and changed here.
+ *
+ * #4640: every tree named is a committed one, and each setting names at most
+ * four broadleaf shapes and two conifer shapes, as `wild` does. The three
+ * shapes of a kind stand together where the kind is the setting's own — a
+ * hedgerow's maples, a pasture's oaks, a wood's edge of birches, a street's
+ * planes — so that neighbours of one kind differ; `scenery-plan.test.ts`
+ * holds that every one of the twenty-one shapes is planted somewhere.
  */
 export const SCENERY_PLAN: Readonly<
   Record<ScenerySetting, Readonly<Record<Exclude<PlannedKind, 'rock'>, Slots>>>
 > = {
   wild: FOREST,
-  // A mapped wood is the forest too: plantations and old woodland alike.
+  // A mapped wood is the forest too: plantations and old woodland alike, in
+  // the third oak and hornbeam and the third fir, which `wild` does not draw.
   // #4669: with ferns on its floor, among the scrub.
-  wood: { ...FOREST, shrub: [FERN, SCRUB_A, FERN, SCRUB_A, FERN, SCRUB_A] },
+  wood: {
+    'tree-broadleaf': [OAK_B, HORNBEAM_B, OAK_C, HORNBEAM_C, OAK_B, HORNBEAM_B],
+    'tree-conifer': [FIR_A, FIR_C, FIR_A, FIR_C, FIR_A, FIR_C],
+    shrub: [FERN, SCRUB_A, FERN, SCRUB_A, FERN, SCRUB_A],
+  },
   open: {
-    'tree-broadleaf': [OAK_A, MAPLE, HORNBEAM_C, OAK_C, MAPLE, OAK_A],
-    'tree-conifer': [FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE],
+    'tree-broadleaf': [OAK_A, MAPLE_A, BIRCH_A, OAK_B, MAPLE_A, BIRCH_A],
+    'tree-conifer': [FIR_A, PINE_A, FIR_A, PINE_A, FIR_A, PINE_A],
     shrub: [THORN, ROUND, THORN, ROUND, THORN, ROUND],
   },
   'wood-edge': {
-    'tree-broadleaf': [MAPLE, OAK_A, HORNBEAM_A, MAPLE, OAK_C, MAPLE],
-    'tree-conifer': [SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A],
+    'tree-broadleaf': [BIRCH_A, BIRCH_B, HORNBEAM_B, BIRCH_C, BIRCH_A, BIRCH_B],
+    'tree-conifer': [PINE_B, FIR_C, PINE_B, FIR_C, PINE_B, FIR_C],
     shrub: [THORN, FERN, THORN, FERN, THORN, THORN],
   },
   hedgerow: {
-    'tree-broadleaf': [MAPLE, OAK_A, MAPLE, MAPLE, OAK_C, MAPLE],
-    'tree-conifer': [SPRUCE, FIR_B, SPRUCE, FIR_B, SPRUCE, FIR_B],
+    'tree-broadleaf': [MAPLE_A, OAK_C, MAPLE_B, MAPLE_C, OAK_C, MAPLE_B],
+    'tree-conifer': [PINE_C, FIR_B, PINE_C, FIR_B, PINE_C, FIR_B],
     shrub: [THORN, THORN, ROUND, THORN, THORN, ROUND],
   },
   pasture: {
-    'tree-broadleaf': [OAK_A, OAK_C, POPLAR, OAK_A, MAPLE, OAK_C],
-    'tree-conifer': [SPRUCE, FIR_A, SPRUCE, FIR_A, SPRUCE, FIR_A],
+    'tree-broadleaf': [OAK_A, OAK_B, OAK_C, OAK_A, BIRCH_C, OAK_B],
+    'tree-conifer': [PINE_A, PINE_C, PINE_A, PINE_C, PINE_A, PINE_C],
     shrub: [THORN, UPRIGHT, THORN, UPRIGHT, THORN, UPRIGHT],
   },
   park: {
-    'tree-broadleaf': [LIME, LIME, HORNBEAM_A, POPLAR, LIME, OAK_A],
-    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    'tree-broadleaf': [MAPLE_B, PLANE_B, MAPLE_C, OAK_B, MAPLE_B, PLANE_B],
+    'tree-conifer': [PINE_B, PINE_C, PINE_B, PINE_C, PINE_B, PINE_C],
     shrub: [LAUREL, FLOWERING, LAUREL, LAUREL, FLOWERING, LAUREL],
   },
-  // #3319: a town's pavement — the lime, the avenue tree, and a hornbeam's
-  // narrow crown among them. Only broadleaves are planted there
-  // (`street-trees.ts`); the other two kinds are the park's, for the type.
+  // #3319, #4640: a town's pavement — the street tree, its three shapes in
+  // turn. Only broadleaves are planted there (`street-trees.ts`); the other
+  // two kinds are the park's, for the type.
   street: {
-    'tree-broadleaf': [LIME, LIME, HORNBEAM_A, LIME, LIME, HORNBEAM_A],
-    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    'tree-broadleaf': [PLANE_A, PLANE_B, PLANE_C, PLANE_A, PLANE_B, PLANE_C],
+    'tree-conifer': [PINE_B, PINE_C, PINE_B, PINE_C, PINE_B, PINE_C],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
   // The owner's ruling of 2026-12-02 on PR #3578: a house's garden — a maple,
-  // a lime, a hornbeam and now and then an oak, every one a shape a park or
+  // a birch, a hornbeam and now and then an oak, every one a shape a park or
   // the open countryside already draws. Only broadleaves are planted there
   // (`town-trees.ts`), and since #4385 a laurel or a thorn as its shrubs
   // (`town-trees.ts`, `lot-gardens.ts`); the conifers are the park's, for the type.
@@ -353,8 +396,8 @@ export const SCENERY_PLAN: Readonly<
   // `town-trees.ts` §`GARDEN_SHRUB_SCALE` — and a scanned bush fitted to the
   // same 1.6 m stands up to 2.4 m at the top of that scale.
   garden: {
-    'tree-broadleaf': [MAPLE, LIME, HORNBEAM_A, MAPLE, OAK_A, LIME],
-    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    'tree-broadleaf': [MAPLE_C, BIRCH_A, HORNBEAM_A, MAPLE_C, OAK_A, BIRCH_A],
+    'tree-conifer': [PINE_B, PINE_C, PINE_B, PINE_C, PINE_B, PINE_C],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
 };
@@ -428,10 +471,26 @@ export function speciesOfShape(shape: string): ScenerySpecies | undefined {
   return SPECIES_OF_SHAPE.get(shape);
 }
 
+/**
+ * Whether any setting plants `shape` — #4640. A species grown in code that
+ * no setting plants is not grown at load, and its maps are not fetched
+ * (`three-renderer.ts`): the lime, the field maple, the poplar and the
+ * spruce, since the committed kinds took their places.
+ */
+export function isPlantedShape(shape: string): boolean {
+  return PLANTED_SHAPES.has(shape);
+}
+
 /** Each shape's species, looked up and not searched for: a frame asks for every item. */
 const SPECIES_OF_SHAPE: ReadonlyMap<string, ScenerySpecies> = new Map(
   SCENERY_SPECIES.flatMap((species) => species.shapes.map((shape) => [shape, species] as const)),
 );
+
+/** Every shape some setting plants: {@link isPlantedShape}'s. */
+const PLANTED_SHAPES: ReadonlySet<string> = new Set([
+  ...Object.values(SCENERY_PLAN).flatMap((kinds) => Object.values(kinds).flat()),
+  ...Object.values(ROCK_PLAN).flat(),
+]);
 
 /**
  * The species a setting grows of one kind, each once, in slot order.
@@ -478,7 +537,7 @@ export type Range = readonly [number, number];
 /**
  * How much bigger than its kind's fitted size a species stands in a setting —
  * its AGE there: a lone field oak is old and big, a hedgerow maple is cut
- * back, a park's lime is a specimen. Multiplies `ScatterItem.scale`, which
+ * back, a park's plane is a specimen. Multiplies `ScatterItem.scale`, which
  * already spreads every item 0.7 to 1.4 (`scatter.ts`).
  *
  * ⚠️ `wild` and `wood` have no entry and are 1, exactly: the forest is the
@@ -486,17 +545,17 @@ export type Range = readonly [number, number];
  */
 export const AGE_SCALE: Readonly<Partial<Record<ScenerySetting, Readonly<Record<string, Range>>>>> =
   {
-    open: { oak: [1, 1.35], 'field-maple': [0.85, 1.15], spruce: [0.9, 1.25] },
-    'wood-edge': { 'field-maple': [0.8, 1.1], thorn: [0.9, 1.3], spruce: [0.8, 1.1] },
-    hedgerow: { 'field-maple': [0.8, 1.15], oak: [1.05, 1.4], thorn: [0.9, 1.35] },
-    pasture: { oak: [1.2, 1.5], poplar: [1.3, 1.5], 'field-maple': [0.9, 1.2] },
-    park: { lime: [1.15, 1.5], poplar: [1.3, 1.5], hornbeam: [1, 1.3], oak: [1.1, 1.4] },
+    open: { oak: [1, 1.35], maple: [0.85, 1.15], pine: [0.9, 1.25] },
+    'wood-edge': { birch: [0.8, 1.1], thorn: [0.9, 1.3], pine: [0.8, 1.1] },
+    hedgerow: { maple: [0.8, 1.15], oak: [1.05, 1.4], thorn: [0.9, 1.35] },
+    pasture: { oak: [1.2, 1.5], birch: [0.9, 1.2] },
+    park: { maple: [1.15, 1.5], plane: [1.3, 1.5], oak: [1.1, 1.4] },
     // #3319: a street tree is planted young and kept in bounds.
-    street: { lime: [0.85, 1.1], hornbeam: [0.85, 1.05] },
+    street: { plane: [0.85, 1.1] },
     // A garden tree is kept in bounds as a street tree is, a little bigger.
     garden: {
-      'field-maple': [0.9, 1.15],
-      lime: [0.9, 1.15],
+      maple: [0.9, 1.15],
+      birch: [0.9, 1.15],
       hornbeam: [0.9, 1.1],
       oak: [0.9, 1.2],
     },
@@ -706,18 +765,22 @@ const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
 /**
  * The latitude, either side of the equator, from which a setting's conifers
- * are all spruce where it grows any: **55°**, {@link EXPOSURE_LATITUDE_DEGREES}'
- * start — #3321's "spruce over fir in the boreal belt". This repository's own.
+ * are all pine where it grows any: **55°**, {@link EXPOSURE_LATITUDE_DEGREES}'
+ * start — #3321's boreal belt. This repository's own.
+ *
+ * ⚠️ **`SPRUCE_LATITUDE_DEGREES` until #4640**, when the belt's conifer was
+ * the grown spruce; the pine is the committed conifer that is not a fir.
  */
-export const SPRUCE_LATITUDE_DEGREES = 55;
+export const BOREAL_LATITUDE_DEGREES = 55;
 
 /**
  * The variant a conifer standing at `latitude` is drawn at in `setting` —
- * #3321: past {@link SPRUCE_LATITUDE_DEGREES}, the nearest slot on from its
- * own that the plan grows a spruce in, where the setting has one to offer;
- * its own variant everywhere else. A setting with no spruce (a wood, which is
- * the forest) and an item with no setting (`wild`, the world with no map) keep
- * theirs, so the world with no map data is unmoved.
+ * #3321: past {@link BOREAL_LATITUDE_DEGREES}, the nearest slot on from its
+ * own that the plan grows a pine in (#4640; a spruce before), where the
+ * setting has one to offer; its own variant everywhere else. A setting with
+ * no pine (a wood, which is the forest) and an item with no setting (`wild`,
+ * the world with no map) keep theirs, so the world with no map data is
+ * unmoved.
  *
  * A variant, never a shape, so that the renderer and every guard read the
  * shape off the one item ({@link shapeNameFor}).
@@ -734,13 +797,14 @@ export function regionalVariant(
   latitude: number,
 ): number {
   if ((kind !== 'tree-conifer' && kind !== 'shrub') || setting === undefined) return variant;
-  if (Math.abs(latitude) < SPRUCE_LATITUDE_DEGREES) return variant;
+  if (Math.abs(latitude) < BOREAL_LATITUDE_DEGREES) return variant;
   const table = SCENERY_PLAN[setting][kind];
   const own = slotOf(variant);
   for (let step = 0; step < PLAN_SLOTS; step += 1) {
     const slot = (own + step) % PLAN_SLOTS;
     const shape = table[slot] as string;
-    if (kind === 'tree-conifer' ? shape === SPRUCE : speciesOfShape(shape)?.tender !== true) {
+    const species = speciesOfShape(shape);
+    if (kind === 'tree-conifer' ? species?.id === 'pine' : species?.tender !== true) {
       return slot;
     }
   }

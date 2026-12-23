@@ -195,14 +195,15 @@ describe('the bounds — every shape a kind is drawn as fits inside its reach', 
     expect(REALISTIC_VEGETATION['tree-conifer']).toBe(REALISTIC_CONIFERS.generated);
     // Every committed natural model, so a table that forgot one is a red count
     // rather than a shape nobody checked: the stylised kit's, and the realistic
-    // world's four generated broadleaves, two generated firs, six shrubs and
-    // six rocks, with the two scanned firs — 20: 11 until #4669's four shrubs
-    // and five rocks, where it was 13 with the two scanned broadleaves #1293
-    // deleted.
+    // world's fifteen generated broadleaves, six generated conifers, six
+    // shrubs and six rocks, with the two scanned firs — 35: 20 until #4640's
+    // eleven more broadleaves and four more conifers, 11 until #4669's four
+    // shrubs and five rocks, where it was 13 with the two scanned broadleaves
+    // #1293 deleted.
     const stylisedFiles = readdirSync(STYLISED_MODELS).filter(
       (file) => file.endsWith('.glb') && !file.startsWith('building-'),
     ).length;
-    expect(checked).toBe(stylisedFiles + 20);
+    expect(checked).toBe(stylisedFiles + 35);
   });
 
   it('holds the stylised house, fitted and centred, as a box turned with the item', () => {

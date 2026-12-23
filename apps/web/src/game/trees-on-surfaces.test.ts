@@ -228,21 +228,30 @@ describe('the suburb with sidewalks, with #4631’s rule left off — the contro
   });
 
   it('had foliage at head height over its footways, its cycleway and a park’s path, in both worlds', () => {
+    // ⚠️ #4640: the realistic world's were 26 and 18 until its trees were
+    // made again. A count is of the SHAPES — a street's tree and a garden's
+    // maple and birch stand on clearer stems than the grown lime and field
+    // maple did — and the stylised world's shapes are the ones they were.
+    const counted = { stylised: [26, 18, 2], realistic: [25, 17, 2] } as const;
     for (const world of ['stylised', 'realistic'] as const) {
       const low = lowBranchesOver(censusFor(SUBURB, true), world);
-      expect(low.get('footway')?.trees, world).toBe(26);
-      expect(low.get('cycleway')?.trees, world).toBe(18);
-      expect(low.get('park-path')?.trees, world).toBe(2);
+      expect(low.get('footway')?.trees, world).toBe(counted[world][0]);
+      expect(low.get('cycleway')?.trees, world).toBe(counted[world][1]);
+      expect(low.get('park-path')?.trees, world).toBe(counted[world][2]);
     }
   });
 });
 
 describe('moved or left out, and the street not bare — #4631', () => {
-  it('keeps the suburb its trees: 891 of 918, its planted ones 118 of 140', () => {
+  it('keeps the suburb its trees: 892 of 918, its planted ones 118 of 140', () => {
     const before = censusFor(SUBURB, true);
     const after = censusFor(SUBURB);
     expect(before.trees.size).toBe(918);
-    expect(after.trees.size).toBe(891);
+    // ⚠️ 891 until #4640, whose trees have other outlines below head height
+    // (`walked-ground.ts` §`LOW_REACH_METRES`, measured again): one tree of
+    // the woods and hedgerows that was in leaf over a path is not. The rule
+    // is #4631's, unmoved.
+    expect(after.trees.size).toBe(892);
     const was = bySource(before);
     const is = bySource(after);
     // The street's verge trees: 41 stood on or at a footway, and 23 of those
@@ -252,8 +261,8 @@ describe('moved or left out, and the street not bare — #4631', () => {
     expect(is['town-trees.ts']).toBe(102);
     expect(was['lot-gardens.ts']).toBe(20);
     expect(is['lot-gardens.ts']).toBe(16);
-    // The woods and hedgerows: 5 of 778, in leaf over a path or the road.
-    expect(was['scatter.ts'] - is['scatter.ts']).toBe(5);
+    // The woods and hedgerows: 4 of 778, in leaf over a path or the road (5 until #4640).
+    expect(was['scatter.ts'] - is['scatter.ts']).toBe(4);
   });
 
   it('moves trees rather than only dropping them: some stand where none stood with the rule off', () => {
