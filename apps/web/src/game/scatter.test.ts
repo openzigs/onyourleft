@@ -1222,7 +1222,7 @@ describe('a degenerate profile does not stop the ride', () => {
         { position: here, elevation: altitudeMetres(0) },
         { position: here, elevation: altitudeMetres(0) },
       ]),
-    ).toThrow(/no length/);
+    ).toThrow(/less than a metre long/);
     expect(cellSpanMetres(eastRoute({ latitude: 45, altitude: 0 }))).toBeGreaterThan(0);
   });
 

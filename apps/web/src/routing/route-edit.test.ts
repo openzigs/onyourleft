@@ -255,6 +255,41 @@ describe('redrawing a stretch', () => {
   });
 });
 
+/**
+ * The most a sample of a straight line is out from where `index * resolution`
+ * puts it, in metres.
+ */
+function worstDrift({ profile }: EditedLine): number {
+  const start = profile.positions[0]!;
+  return Math.max(
+    ...profile.positions.map((position, index) =>
+      Math.abs(distanceBetween(start, position) - index * profile.resolution),
+    ),
+  );
+}
+
+describe('how far out a distance along an edited line can be', () => {
+  it.each([
+    ['more than half a sample, where it is shorter than that', 1.1, 0.8, 1],
+    ['up to half a sample, just under one and a half', 14.9, 0.4, 0.5],
+    ['up to half a sample, just over one and a half', 15.1, 0.4, 0.5],
+  ])('a new end puts it out by %s', (_what, further, least, most) => {
+    const line = lineOf(savedRoute());
+    const last = lastSample(line);
+    const edited = replaceStretch(
+      line,
+      last,
+      'new-end',
+      straightStretch(line.profile.positions[last]!, at(2_000 + further, 0), {
+        from: heightAt(line, last),
+      }),
+    );
+    const drift = worstDrift(edited) / edited.profile.resolution;
+    expect(drift).toBeGreaterThan(least);
+    expect(drift).toBeLessThan(most);
+  });
+});
+
 describe('a route spaced under a metre, saved before a line that short was refused', () => {
   /** `count` samples due north, `spacing` metres apart, climbing 1 in 10. */
   function finelySpaced(count: number, spacing: number): EditedLine {
@@ -357,6 +392,59 @@ describe('a route spaced under a metre, saved before a line that short was refus
     kept(9, 2_210);
     kept(10, 2_500);
     expect(edited.profile.positions).toHaveLength(11);
+  });
+
+  it.each([
+    // 1 cm, a 1.5 m stretch, then the rest: two pieces under a sample, together.
+    ['a short piece and a short stretch at its start', 0.01, 100_001, 1, 151, 1.5],
+    ['a short stretch and a short piece at its end', 0.01, 100_001, 99_849, 99_999, 1.5],
+    ['a stretch of a sample and a half, beside a short piece', 0.01, 100_001, 1, 1_511, 1.25],
+    // 0.95 m does not go into 10 m: every 11th sample is 10.45 m on.
+    ['10 km of it, and 10 km more', 0.95, 10_527, 5_263, 'new-end', 0],
+  ] as const)(
+    'puts a distance along it out by less than two samples: %s',
+    (_what, spacing, count, from, to, atLeast) => {
+      const line = finelySpaced(count, spacing);
+      const start = line.profile.positions[from]!;
+      const end = to === 'new-end' ? at(15_000, 0) : line.profile.positions[to]!;
+      const edited = replaceStretch(
+        line,
+        from,
+        to,
+        straightStretch(start, end, { from: heightAt(line, from) }),
+      );
+      const drift = worstDrift(edited) / edited.profile.resolution;
+      expect(drift).toBeLessThan(2);
+      // The bound is the real one: it is come near, not merely kept under.
+      expect(drift).toBeGreaterThan(atLeast);
+    },
+  );
+
+  it('may be a route barely over a metre long, once it is edited', () => {
+    const line = lineOf(
+      savedRoute({
+        profile: routeProfile([
+          { position: at(0, 0), elevation: altitudeMetres(100) },
+          { position: at(1.002, 0), elevation: altitudeMetres(100) },
+        ]),
+      }),
+    );
+    const longer = replaceStretch(
+      line,
+      1,
+      'new-end',
+      straightStretch(line.profile.positions[1]!, at(2.6, 0), { from: heightAt(line, 1) }),
+    );
+    expect(longer.profile.resolution).toBeCloseTo(0.867, 2);
+    const again = replaceStretch(
+      longer,
+      lastSample(longer),
+      'new-end',
+      straightStretch(longer.profile.positions[lastSample(longer)]!, at(500, 0), {
+        from: heightAt(longer, lastSample(longer)),
+      }),
+    );
+    expect(again.profile.resolution).toBeGreaterThan(9);
   });
 
   it('leaves the spacing of a route of a metre or more alone, and every sample of it', () => {

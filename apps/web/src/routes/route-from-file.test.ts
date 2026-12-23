@@ -311,7 +311,7 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
       expect(outcome.status === 'refused' ? outcome.refusal : undefined).toMatchObject({
         code: 'not-a-route',
         message: `${fileName} has no route in it that this app can follow.`,
-        detail: expect.stringContaining('no length') as string,
+        detail: expect.stringContaining('less than a metre long') as string,
       });
     }
   });

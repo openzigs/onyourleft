@@ -630,7 +630,7 @@ export function routeProfile(
   if ((cumulative[given.length - 1] as number) < MINIMUM_ROUTE_METRES) {
     throw new RouteError(
       'no-distance',
-      'every point of this route is in the same place, so the route has no length',
+      'this route is less than a metre long, which is too short to follow',
     );
   }
   // Both bounds are checked here, before the first array is sized from the

@@ -346,7 +346,9 @@ describe('what it refuses, and what it says', () => {
       position: ORIGIN,
       elevation: altitudeMetres(10),
     }));
-    expect(() => routeProfile(stationary)).toThrow(/no length/);
+    expect(refusalOf(() => routeProfile(stationary)).message).toBe(
+      'this route is less than a metre long, which is too short to follow',
+    );
   });
 
   it('a route with no elevation anywhere', () => {
