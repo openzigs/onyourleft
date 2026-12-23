@@ -6286,6 +6286,15 @@ export class TerrainBelt {
    * second for nothing, which #468's review noted.
    */
   #uploadedIndices: Uint32Array | undefined;
+  /**
+   * #4599: which row pairs the index list last uploaded left out
+   * (`landform.ts` §`TerrainMesh.undrawn`), copied: a frame that leaves quads
+   * out is handed one lent list, the same array rewritten, so the array alone
+   * cannot say whether it changed. The pairs move a row at a time as the
+   * rider does, so the list goes to the GPU a few times a second near a
+   * turnaround, not every frame.
+   */
+  #uploadedUndrawn = new Uint8Array(0);
 
   /** The overpasses' embankments — #2699, in {@link #mesh}'s material. */
   readonly #embankments: Mesh;
@@ -6442,9 +6451,16 @@ export class TerrainBelt {
     upload(colour, ground.colours);
     bareGroundTints(colour.array as Float32Array, ground.surfaces, groundColour, snowCover);
     upload(this.#geometry.getAttribute('fields') as BufferAttribute, ground.fields);
-    if (ground.indices !== this.#uploadedIndices) {
+    if (ground.indices !== this.#uploadedIndices || !this.#leavesOutTheSame(ground.undrawn)) {
       upload(this.#geometry.getIndex() as BufferAttribute, ground.indices);
       this.#uploadedIndices = ground.indices;
+      const undrawn = ground.undrawn;
+      if (undrawn !== undefined) {
+        if (this.#uploadedUndrawn.length !== undrawn.length) {
+          this.#uploadedUndrawn = new Uint8Array(undrawn.length);
+        }
+        this.#uploadedUndrawn.set(undrawn);
+      }
     }
     this.#fieldSpan.value = ground.fieldSpan;
     this.#fieldCount.value = ground.fieldCount;
@@ -6452,6 +6468,20 @@ export class TerrainBelt {
     this.#indicesPerBand = ground.indicesPerBand;
     this.#indexCount = ground.indices.length;
     this.#applyRange();
+  }
+
+  /**
+   * Whether the lent index list `undrawn` describes is the one uploaded, the
+   * array being the same — #4599. `undefined` is the shared list, which is
+   * never rewritten: its identity said it all.
+   */
+  #leavesOutTheSame(undrawn: Uint8Array | undefined): boolean {
+    if (undrawn === undefined) return true;
+    const held = this.#uploadedUndrawn;
+    for (let row = 0; row < undrawn.length; row += 1) {
+      if (held[row] !== undrawn[row]) return false;
+    }
+    return true;
   }
 
   dispose(): void {
