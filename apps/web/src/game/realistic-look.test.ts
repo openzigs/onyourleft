@@ -587,6 +587,15 @@ describe('the ground’s program — #4639', () => {
     );
   });
 
+  it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {
+    for (const { fragment } of [ground(ALL_SURFACES), ground({ treeLine: { value: 123 } })]) {
+      // Every read of `map`, however it is spelt: the near one and the mean.
+      expect(fragment.match(/\btexture(?:2D|Lod)?\(\s*map\s*,/g)).toHaveLength(2);
+      expect(fragment).toContain('vec3 oylTexel = oylNear;');
+      expect(fragment).not.toContain('oylFar');
+    }
+  });
+
   it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
     const { fragment } = ground(ALL_SURFACES);
     const varied = fragment.indexOf('diffuseColor.rgb *= oylGrassTone(');
@@ -715,8 +724,8 @@ describe('the ground under snow — #4710', () => {
       expect(fade).toBeGreaterThan(branch);
       expect(cut).toBeGreaterThan(fade);
       expect(multiplied).toBeGreaterThan(cut);
-      // No texture is read for it: the ground's own three reads of its map, as before.
-      expect(fragment.split('texture2D(map,')).toHaveLength(3);
+      // No texture is read for it: the ground's own two reads of its map.
+      expect(fragment.split('texture2D(map,')).toHaveLength(2);
       expect(fragment.split('textureLod(map,')).toHaveLength(2);
     }
     expect(SNOW_GRAIN_FADE_METRES[1]).toBeGreaterThan(SNOW_GRAIN_FADE_METRES[0]);

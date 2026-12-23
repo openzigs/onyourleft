@@ -22597,10 +22597,15 @@ const NO_MOVING_CARS: readonly MovingCar[] = [];
  * `world.ts`'s ground colour, chosen per route, and the landform's own vertex
  * colours. Every grass on Poly Haven is the colour of the field it was
  * photographed in, and unmodified it made #457's world look dead — so the map
- * is divided by its own mean and multiplied by the world's colour. It is
- * sampled at two scales and blended by distance, which is the cheapest cure
- * for a tiling that reads as a grid at 150 m, and it keeps #460's field
- * patchwork (`withSurfaceDetail`) on top.
+ * is divided by its own mean and multiplied by the world's colour. It keeps
+ * #460's field patchwork (`withSurfaceDetail`) on top.
+ *
+ * ⚠️ It is read at ONE scale. #425 read it at a second, nine times as large,
+ * to blend in with distance against a tiling that reads as a grid at 150 m.
+ * That blend read the fragment's depth negated, so its share was nought at
+ * every distance and the second read was paid for and never drawn. #4723
+ * took the read out: the picture is the same to the pixel. What breaks the
+ * tiling up is `GROUND_DETAIL`'s mottle and the grass's tone (#4639).
  */
 export function photographicGroundMaterial(
   colour: Texture,
@@ -22694,9 +22699,7 @@ export function photographicGroundMaterial(
 {
 ${blended ? groundBlendShares(bounded) : ''}
   vec3 oylNear = texture2D(map, vMapUv).rgb;
-  vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
-  float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
-  vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
+  vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a
   // quilt, fades to its mean with distance. A branch on a uniform: the grass
