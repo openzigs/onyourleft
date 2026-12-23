@@ -40,20 +40,24 @@ import {
 } from './decorations';
 import { GlslProgram } from './glsl-program-testing';
 import { LITTER_CAPACITY, LITTER_KINDS } from './litter';
+import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { REALISTIC_ROADSIDE_MODELS } from './realistic-assets';
 import { REALISTIC_STREET_TRIANGLES } from './realistic-budget';
 import { roadsideFacts, type RoadsideFacts } from './realistic-bytes-testing';
+import { nearestOnDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import {
   BENCH_SEAT_TOP_METRES,
   BIN_BESIDE_METRES,
+  CITY_PAVEMENT_WIDTH_METRES,
   DOOR_PATH_TRIANGLES_PER_VILLAGE,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
   FURNITURE_LOOK_KIND,
   FURNITURE_LOOKS,
   FURNITURE_SURFACES,
+  KERB_LATERAL_METRES,
   LAMP_SETBACK_METRES,
   PAVEMENT_TRIANGLES_PER_VILLAGE,
   PAVEMENT_WIDTH_METRES,
@@ -983,6 +987,47 @@ describe('the street furniture’s looks, in the painted mesh — #4668', () => 
     expect(trianglesOf(belt.meshOf('planks').geometry)).toBe(
       plain * trianglesOf(belt.shapeOf('bench')),
     );
+    expect(trianglesOf(belt.meshOf('painted').geometry)).toBe(
+      paintedTrianglesOf(belt) +
+        LITTER_KINDS.reduce(
+          (sum, kind) =>
+            sum + belt.litterDrawnOf(kind) * trianglesOf(belt.litterShapeOf(kind) as never),
+          0,
+        ),
+    );
+    belt.dispose();
+  });
+
+  it('draws a city centre’s bike racks, and a park’s lamps and marker post, from the street a ride lays', () => {
+    const origin = corridorOrigin(farmland);
+    // The ground to the right of the road, past the pavement's back edge, is a park's.
+    const park: LandClassMask = {
+      ...NO_LAND_CLASS,
+      classAt: (x, z) => {
+        const at = nearestOnDrawnRoad(farmland, origin, x, z, 60);
+        return at !== undefined && at.lateral >= KERB_LATERAL_METRES + CITY_PAVEMENT_WIDTH_METRES
+          ? 'park'
+          : 'unknown';
+      },
+    };
+    const laid = streetsAt(farmland, origin, scatterSeed(farmland), 0, 300, undefined, park, {
+      classAt: () => 'city-centre',
+    });
+    const pieces = laid.flatMap((street) => street.furniture);
+    // The camera at the route's start, where the pavements have an end.
+    const post = pieces.find((item) => item.look === 'marker-post');
+    if (post === undefined) throw new Error('no marker post was laid');
+    const belt = withLooks();
+    belt.update(laid, post);
+    for (const look of ['bike-rack', 'park-lamp', 'marker-post'] as const) {
+      const wearing = pieces.filter(
+        (item) =>
+          item.look === look &&
+          Math.hypot(item.x - post.x, item.z - post.z) <= FURNITURE_DRAW_METRES,
+      ).length;
+      expect(wearing, look).toBeGreaterThan(0);
+      expect(belt.lookDrawnOf(look), look).toBe(wearing);
+    }
     expect(trianglesOf(belt.meshOf('painted').geometry)).toBe(
       paintedTrianglesOf(belt) +
         LITTER_KINDS.reduce(

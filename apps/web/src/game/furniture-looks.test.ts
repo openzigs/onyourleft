@@ -26,10 +26,14 @@ import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import {
   BOLLARD_ENDS_METRES,
+  CITY_BENCH_SPACING_METRES,
+  CITY_PAVEMENT_WIDTH_METRES,
   FURNITURE_KINDS,
   FURNITURE_LOOK_KIND,
   FURNITURE_LOOKS,
   furnitureLookAt,
+  KERB_LATERAL_METRES,
+  PARK_BEHIND_METRES,
   streetsAt,
   type FurnitureItem,
   type FurnitureKind,
@@ -37,6 +41,7 @@ import {
   type VillageStreet,
 } from './streets';
 import { corridorOrigin } from './terrain';
+import type { UrbanClassMap } from './urban-class';
 
 const STREET = { park: false, city: false } as const;
 const CITY = { park: false, city: true } as const;
@@ -229,5 +234,158 @@ describe('a village’s street, furnished with looks — #4668', () => {
     expect(pieces.some((item) => item.look === 'park-lamp' || item.look === 'marker-post')).toBe(
       false,
     );
+  });
+});
+
+/** A piece of furniture, where along the road it stands and on which side. */
+interface Stood {
+  readonly item: FurnitureItem;
+  readonly along: number;
+  readonly side: 1 | -1;
+}
+
+describe('a city centre’s street and a cut village’s, as a ride lays them — #4668', () => {
+  const profile = northRoute(6_000, () => 40);
+  const origin = corridorOrigin(profile);
+  const seed = scatterSeed(profile);
+  /** Where the city centre ends: short of the route's end, so each pavement has a turn at a sign. */
+  const CITY_END = 5_910;
+  const CENTRE: UrbanClassMap = {
+    classAt: (along) => (along < CITY_END ? 'city-centre' : 'unknown'),
+  };
+  const stood = (streets: readonly VillageStreet[]): Stood[] =>
+    streets
+      .flatMap((street) => street.furniture)
+      .map((item) => {
+        const near = nearestOnDrawnRoad(profile, origin, item.x, item.z, 40);
+        if (near === undefined) throw new Error('a piece of furniture 40 m from the road');
+        return { item, along: near.along, side: near.lateral > 0 ? (1 as const) : (-1 as const) };
+      });
+  /** The city's own pieces, in the order a ride meets them. */
+  const city = (land: LandClassMask = NO_LAND_CLASS): Stood[] =>
+    stood(
+      streetsAt(profile, origin, seed, 0, 6_000, undefined, land, CENTRE).filter(
+        (street) => street.wrappedSite < 0,
+      ),
+    );
+  const row = (pieces: readonly Stood[], kind: FurnitureKind, side: 1 | -1): Stood[] =>
+    pieces
+      .filter((each) => each.item.kind === kind && each.side === side)
+      .sort((a, b) => a.along - b.along);
+  /** Every two neighbours of a kind along one pavement that look alike. */
+  const repeats = (pieces: readonly Stood[], kind: FurnitureKind): number[] =>
+    ([1, -1] as const).flatMap((side) => {
+      const along = row(pieces, kind, side);
+      return along
+        .filter((each, at) => at > 0 && each.item.look === (along[at - 1] as Stood).item.look)
+        .map((each) => Math.round(each.along));
+    });
+
+  it('stands a bike rack beside one city bench in three, and no two neighbours or facing benches alike', () => {
+    const pieces = city();
+    for (const side of [1, -1] as const) {
+      const bins = row(pieces, 'bin', side);
+      // Non-vacuity: a bench every 48 m of the city, across every piece's end.
+      expect(bins.length).toBeGreaterThanOrEqual(CITY_END / CITY_BENCH_SPACING_METRES - 1);
+      for (const look of [undefined, 'metal-can', 'bike-rack'] as const) {
+        const share = bins.filter((each) => each.item.look === look).length;
+        expect(Math.abs(share - bins.length / 3), String(look)).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(repeats(pieces, 'bench')).toEqual([]);
+    expect(repeats(pieces, 'bin')).toEqual([]);
+    for (const kind of ['bench', 'bin'] as const) {
+      const other = row(pieces, kind, -1);
+      row(pieces, kind, 1).forEach((here, at) => {
+        expect(other[at]?.along).toBeCloseTo(here.along, 1);
+        expect(other[at]?.item.look, String(here.along)).not.toBe(here.item.look);
+      });
+    }
+  });
+
+  it('starts a city piece’s turns where it stands, whichever piece a ride builds first', () => {
+    const late = northRoute(6_000, () => 40);
+    const looksOf = (from: number, to: number): string[] =>
+      streetsAt(late, origin, seed, from, to, undefined, NO_LAND_CLASS, CENTRE)
+        .filter((street) => street.wrappedSite < 0)
+        .flatMap((street) => street.furniture)
+        .map((item) => `${item.z.toFixed(2)} ${item.x.toFixed(2)} ${item.look ?? '-'}`);
+    const first = looksOf(3_000, 3_100);
+    const all = new Set(
+      city().map(({ item }) => `${item.z.toFixed(2)} ${item.x.toFixed(2)} ${item.look ?? '-'}`),
+    );
+    expect(first.length).toBeGreaterThan(10);
+    expect(first.filter((each) => !all.has(each))).toEqual([]);
+  });
+
+  it('gives two benches next to each other different looks however a village’s street is cut', () => {
+    const whole = streetsAt(profile, origin, seed, 0, 1_500)[0] as VillageStreet;
+    const middle = (whole.from + whole.to) / 2;
+    // At its crossroads, as an open-world ride cuts it: there and 20 m short; and elsewhere, unevenly.
+    for (const cuts of [
+      [middle],
+      [middle - 20, middle],
+      [whole.from + 30, middle],
+      [whole.from + 25, whole.from + 45, middle + 30, middle + 50],
+    ]) {
+      const laid = streetsAt(
+        profile,
+        origin,
+        seed,
+        whole.from,
+        whole.to,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        cuts,
+      );
+      const name = cuts.map((cut) => cut.toFixed(0)).join();
+      expect(laid.length, name).toBe(cuts.length + 1);
+      const pieces = stood(laid);
+      expect(row(pieces, 'bench', 1).length, name).toBeGreaterThan(1);
+      expect(repeats(pieces, 'bench'), name).toEqual([]);
+      expect(repeats(pieces, 'bin'), name).toEqual([]);
+      for (const here of row(pieces, 'bench', 1)) {
+        const facing = row(pieces, 'bench', -1).find(
+          (each) => Math.abs(each.along - here.along) < 6,
+        );
+        expect(facing, name).toBeDefined();
+        expect(facing?.item.look, name).not.toBe(here.item.look);
+      }
+    }
+  });
+
+  /** Ground that is a park's from `out` metres off the road's middle, on its right side only. */
+  const parkFrom = (out: number): LandClassMask => ({
+    ...NO_LAND_CLASS,
+    classAt: (x, z) => {
+      const near = nearestOnDrawnRoad(profile, origin, x, z, 60);
+      return near !== undefined && near.lateral >= out ? 'park' : 'unknown';
+    },
+  });
+  const BACK_EDGE = KERB_LATERAL_METRES + CITY_PAVEMENT_WIDTH_METRES;
+
+  it('reads a park 2 m behind the pavement, on the pavement’s own side: its pieces there, the street’s across the road', () => {
+    // The park begins at the pavement's back edge, and again just inside the 2 m.
+    for (const out of [BACK_EDGE, BACK_EDGE + PARK_BEHIND_METRES - 0.1]) {
+      const pieces = city(parkFrom(out));
+      const beside = row(pieces, 'lamp-post', 1);
+      const across = row(pieces, 'lamp-post', -1);
+      expect(beside.length).toBeGreaterThan(100);
+      expect(across.length).toBe(beside.length);
+      expect(beside.filter((each) => each.item.look !== 'park-lamp')).toEqual([]);
+      expect(across.filter((each) => each.item.look !== undefined)).toEqual([]);
+      // And at the pavements' real ends, the park's post on its side and the street's sign on the other.
+      const ends = (side: 1 | -1): FurnitureLook[] =>
+        row(pieces, 'bollard', side).flatMap((each) => each.item.look ?? []);
+      expect(ends(1)).toEqual(['marker-post']);
+      expect(ends(-1)).toEqual(['blank-sign']);
+    }
+    // CONTROL: a park that begins further behind is not the pavement's.
+    const far = city(parkFrom(BACK_EDGE + PARK_BEHIND_METRES + 0.1));
+    expect(
+      far.filter(({ item }) => item.look === 'park-lamp' || item.look === 'marker-post'),
+    ).toEqual([]);
   });
 });
