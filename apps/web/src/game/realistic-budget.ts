@@ -255,7 +255,8 @@ export const REALISTIC_TEXTURE_PIXELS = {
  * frame 48**, which is why a species has one. The load holds 36 497 600
  * bytes of texture where it held 32 771 512, and the committed tree files
  * are 13 669 654 bytes in 56 files where they were 4 119 354 in 24: the
- * realistic set is 54 181 905 bytes of {@link REALISTIC_BUILD_BYTES}.
+ * realistic set is 54 193 141 bytes of {@link REALISTIC_BUILD_BYTES}, in 161
+ * files, once #4668's two are beside them.
  *
  * ## The generated firs, measured — #1294
  *
