@@ -68,6 +68,7 @@ import {
   MINIMUM_ROUTE_METRES,
   PROFILE_RESOLUTION_METRES,
   recordedAscent,
+  routeLengthMetres,
   routeProfile,
   RouteError,
   unixSeconds,
@@ -357,7 +358,9 @@ function indicesTowards(from: number, to: number, step: number): number[] {
  *
  * @param loop whether the result is a loop. Kept from the line by default
  * when both ends are kept, and `false` when either end is new.
- * @throws {RouteError} `no-distance` when the result would have no length.
+ * @throws {RouteError} `no-distance` when the stretch is under
+ * {@link MINIMUM_ROUTE_METRES} long. Its message says it is the new part that is
+ * too short, or the route where the whole result would be under that too.
  */
 export function replaceStretch(
   line: EditedLine,
@@ -386,6 +389,17 @@ export function replaceStretch(
   const before = from === 'new-start' ? [] : indicesTowards(from, 0, every).reverse();
   const after = to === 'new-end' ? [] : indicesTowards(to, last, every);
 
+  const keptLength =
+    (from === 'new-start' ? 0 : from * profile.resolution) +
+    (to === 'new-end' ? 0 : (last - to) * profile.resolution);
+  const newLength = routeLengthMetres(stretch.points);
+  // A whole route that short is `routeProfile`'s to refuse, in its own words (#4731).
+  if (newLength < MINIMUM_ROUTE_METRES && keptLength + newLength >= MINIMUM_ROUTE_METRES) {
+    throw new RouteError(
+      'no-distance',
+      'the new part is less than a metre long, which is too short to follow',
+    );
+  }
   const drawn = routeProfile(stretch.points, { resolutionMetres: spacing });
   // The stretch's own first and last samples are the kept ones at either end.
   const inner = {
@@ -412,9 +426,6 @@ export function replaceStretch(
     drawn.positions.map(() => !stretch.measured),
   );
 
-  const keptLength =
-    (from === 'new-start' ? 0 : from * profile.resolution) +
-    (to === 'new-end' ? 0 : (last - to) * profile.resolution);
   const total = keptLength + drawn.totalDistance;
   if (positions.length < 2 || total <= 0) {
     throw new RouteError('no-distance', 'the edited route would have no length');

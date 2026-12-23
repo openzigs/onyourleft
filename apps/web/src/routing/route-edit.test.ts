@@ -255,6 +255,67 @@ describe('redrawing a stretch', () => {
   });
 });
 
+describe('a new stretch under a metre long', () => {
+  const NEW_PART = 'the new part is less than a metre long, which is too short to follow';
+  const WHOLE_ROUTE = 'this route is less than a metre long, which is too short to follow';
+  /** 2 km out and the same back, so every place but the turn is on it twice. */
+  const thereAndBack = outAndBack(lineOf(savedRoute()));
+  const end = lastSample(thereAndBack);
+
+  /** Replace `from` to `to` with a straight stretch `length` metres long. */
+  function shortened(
+    line: EditedLine,
+    from: number | 'new-start',
+    to: number | 'new-end',
+    length: number,
+  ): EditedLine {
+    const flat = altitudeMetres(100);
+    const stretch = straightStretch(at(0, 0), at(length, 0), { from: flat, to: flat });
+    return replaceStretch(line, from, to, stretch);
+  }
+
+  it.each([
+    ['in the middle', 40, end - 40],
+    ['at a new start', 'new-start', 40],
+    ['at a new end', 40, 'new-end'],
+  ] as const)('is what is refused on a longer route: %s', (_where, from, to) => {
+    for (const length of [0, 0.9]) {
+      expect(() => shortened(thereAndBack, from, to, length)).toThrow(
+        expect.objectContaining({ name: 'RouteError', code: 'no-distance', message: NEW_PART }),
+      );
+    }
+    expect(() => shortened(thereAndBack, from, to, 1.1)).not.toThrow();
+  });
+
+  it.each([
+    ['drawn again from end to end', 0, end],
+    ['given a new start where it ends', 'new-start', end],
+    ['given a new end where it starts', 0, 'new-end'],
+  ] as const)('is the whole route, and is refused as one: %s', (_how, from, to) => {
+    expect(() => shortened(thereAndBack, from, to, 0.9)).toThrow(
+      expect.objectContaining({ name: 'RouteError', code: 'no-distance', message: WHOLE_ROUTE }),
+    );
+  });
+
+  it('is told from a whole route by the length of the two together', () => {
+    // 0.5 m, as a route could be saved once: kept whole, and given a new end.
+    const line = lineOf(
+      savedRoute({
+        profile: {
+          ...savedProfile(),
+          resolution: metres(0.5),
+          totalDistance: metres(0.5),
+          elevations: [altitudeMetres(100), altitudeMetres(100)],
+          grades: [gradePercent(0), gradePercent(0)],
+          positions: [at(0, 0), at(0.5, 0)],
+        },
+      }),
+    );
+    expect(() => shortened(line, 1, 'new-end', 0.4)).toThrow(WHOLE_ROUTE);
+    expect(() => shortened(line, 1, 'new-end', 0.7)).toThrow(NEW_PART);
+  });
+});
+
 /**
  * The most a sample of a straight line is out from where `index * resolution`
  * puts it, in metres.
