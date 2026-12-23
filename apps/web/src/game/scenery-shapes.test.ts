@@ -45,6 +45,7 @@ import {
   fenceFoldOf,
   instanceBuild,
   instanceLean,
+  isPlantedShape,
   LEAN_BOUND_RADIANS,
   leanShift,
   rockSeat,
@@ -59,6 +60,7 @@ import {
   CHAIN_LINK_SHAPE_ATTRIBUTE,
   chainLinkFenceGeometry,
   GROWN_HOST_MATERIALS,
+  drawnFarAs,
   grownShapeOf,
   IMPOSTOR_CORNER_GLSL,
   NOISE_BARRIER_METRES,
@@ -137,15 +139,23 @@ const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 /** The size a loaded host records: 8 units tall and 4 across. */
 const HOST = { height: 8, width: 4 };
 
-/** A loaded shape: a tree of two materials with its impostor's strip, or a plant of one. */
-function aShape(name: string, materials: readonly string[], tree: boolean): RealisticShape {
+/**
+ * A loaded shape: a tree of two materials with its impostor's strip, or a
+ * plant of one. `height` is what its file records, in its own units.
+ */
+function aShape(
+  name: string,
+  materials: readonly string[],
+  tree: boolean,
+  height = HOST.height,
+): RealisticShape {
   const scene = {
     updateWorldMatrix: () => undefined,
     traverse: (visit: (node: unknown) => void) => {
       visit({
         isMesh: false,
         userData: {
-          oyl_scan_height: HOST.height,
+          oyl_scan_height: height,
           oyl_scan_width: HOST.width,
           oyl_impostor_scale: 8.2,
           oyl_impostor_frames: 8,
@@ -173,6 +183,9 @@ function aShape(name: string, materials: readonly string[], tree: boolean): Real
   );
 }
 
+/** What a tree that is not its species' distant picture records as its height: not its host's. */
+const SEED_HEIGHT = 6;
+
 /** A world's vegetation as a load leaves it: the committed shapes, then every grown species. */
 function aWorld(): Map<'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'rock', RealisticShape[]> {
   const committed = realisticVegetation('generated');
@@ -183,13 +196,24 @@ function aWorld(): Map<'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'rock', Rea
     world.set(
       kind,
       committed[kind].map((model) => {
-        const shape = aShape(model.name, tree ? ['bark', 'leaves'] : ['plant'], tree);
+        // #4640: a strip only where the model names one, and a tree without
+        // one drawn far off as the tree it names — as a load does.
+        const shape = drawnFarAs(
+          aShape(
+            model.name,
+            tree ? ['bark', 'leaves'] : ['plant'],
+            model.impostor !== undefined,
+            model.distantAs === undefined ? HOST.height : SEED_HEIGHT,
+          ),
+          model.distantAs === undefined ? undefined : hosts.get(model.distantAs),
+        );
         hosts.set(model.name, shape);
         return shape;
       }),
     );
   }
-  for (const species of GROWN_SPECIES) {
+  // #4640: only the species a setting plants, as a load grows them.
+  for (const species of GROWN_SPECIES.filter((each) => isPlantedShape(each.id))) {
     const host = hosts.get(species.host);
     const grown = host === undefined ? undefined : grownShapeOf(species, host, GROWN_MAPS);
     if (grown === undefined) throw new Error(`${species.id}: not grown`);
@@ -429,14 +453,14 @@ describe('a species grown in code, in bark and leaves of its own — #3322', () 
 });
 
 describe('which shape a setting’s item is drawn as — #3252', () => {
-  it('draws a park’s tree as the lime and the same slot with no setting as the oak it was', () => {
+  it('draws a park’s tree as its maple (#4640; the grown lime before) and the same slot with no setting as the oak it was', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
     belt.update([item('tree-broadleaf', { setting: 'park' })], POSE);
-    expect(nearMeshOf(belt, shapeOf(world, 'grown_lime')).count).toBe(1);
+    expect(nearMeshOf(belt, shapeOf(world, 'generated_maple_b')).count).toBe(1);
     expect(nearMeshOf(belt, shapeOf(world, 'generated_oak_a')).count).toBe(0);
     belt.update([item('tree-broadleaf')], POSE);
-    expect(nearMeshOf(belt, shapeOf(world, 'grown_lime')).count).toBe(0);
+    expect(nearMeshOf(belt, shapeOf(world, 'generated_maple_b')).count).toBe(0);
     expect(nearMeshOf(belt, shapeOf(world, 'generated_oak_a')).count).toBe(1);
     belt.dispose();
   });
@@ -490,35 +514,43 @@ describe('which shape a setting’s item is drawn as — #3252', () => {
     belt.dispose();
   });
 
-  it('CONTROL: a world without the grown species folds the variant into what it has, whatever the setting', () => {
+  it('CONTROL: a world without a shape the setting names folds the variant into what it has', () => {
+    // #4640: a park names no grown tree now, so the shape left out is one of
+    // its committed ones — its plane.
     const world = aWorld();
     for (const [kind, shapes] of world) {
       world.set(
         kind,
-        shapes.filter((shape) => !shape.name.startsWith('grown_')),
+        shapes.filter((shape) => shape.name !== 'generated_plane_b'),
       );
     }
+    const broadleaves = world.get('tree-broadleaf') ?? [];
+    expect(broadleaves).toHaveLength(14);
     const belt = new RealisticVegetationBelt(world);
     belt.update([item('tree-broadleaf', { setting: 'park', variant: 5 })], POSE);
-    // 5 % 4: the second shape, as before #3252.
-    expect(nearMeshOf(belt, shapeOf(world, 'generated_hornbeam_a')).count).toBe(1);
+    // 5 % 14: the sixth shape there is, as every world drew before #3252 —
+    // and not the plane's neighbour in the park's own table.
+    expect(broadleaves[5]?.name).toBe('generated_hornbeam_b');
+    expect(nearMeshOf(belt, shapeOf(world, 'generated_hornbeam_b')).count).toBe(1);
     belt.dispose();
   });
 });
 
 describe('how big and how built an instance is drawn — #3252', () => {
-  it('sizes a park’s lime by its age there and builds it taller or stouter by where it stands', () => {
+  it('sizes a park’s maple by its age there and builds it taller or stouter by where it stands', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
-    const lime = shapeOf(world, 'grown_lime');
+    const maple = shapeOf(world, 'generated_maple_b');
     const tree = item('tree-broadleaf', { setting: 'park', scale: 1.2 });
     belt.update([tree], POSE);
-    const drawn = placed(nearMeshOf(belt, lime));
+    const drawn = placed(nearMeshOf(belt, maple));
     const size =
-      (sceneryFitMetres('tree-broadleaf') * 1.2 * ageScale('park', 'grown_lime', tree.x, tree.z)) /
-      lime.extent;
+      (sceneryFitMetres('tree-broadleaf') *
+        1.2 *
+        ageScale('park', 'generated_maple_b', tree.x, tree.z)) /
+      maple.extent;
     const build = instanceBuild('park', tree.x, tree.z, { height: 0, girth: 0 });
-    expect(ageScale('park', 'grown_lime', tree.x, tree.z)).toBeGreaterThan(1.1);
+    expect(ageScale('park', 'generated_maple_b', tree.x, tree.z)).toBeGreaterThan(1.1);
     expect(drawn.up).toBeCloseTo(size * build.height, 5);
     expect(drawn.across).toBeCloseTo(size * build.girth, 5);
     expect(drawn.up).not.toBeCloseTo(drawn.across, 3);
@@ -542,11 +574,11 @@ describe('how big and how built an instance is drawn — #3252', () => {
 describe('a tree is ranked by the size it is drawn at — #3252’s review', () => {
   it('ranks, and so draws, a tree whose DRAWN crown reaches the view where its scale alone does not', () => {
     const world = aWorld();
-    const lime = shapeOf(world, 'grown_lime');
+    const maple = shapeOf(world, 'generated_maple_b');
     // How far the shape reaches from its trunk and above its base, in its own units.
     let reach = 0;
     let top = 0;
-    for (const part of lime.parts) {
+    for (const part of maple.parts) {
       part.geometry.computeBoundingBox();
       const box = part.geometry.boundingBox;
       if (box === null) continue;
@@ -559,7 +591,7 @@ describe('a tree is ranked by the size it is drawn at — #3252’s review', () 
       );
       top = Math.max(top, box.max.y);
     }
-    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const fit = sceneryFitMetres('tree-broadleaf') / maple.extent;
     // Walk the edge of the view for a place where the rule itself says so.
     const found = (() => {
       for (let x = 6; x < 90; x += 0.25) {
@@ -580,15 +612,83 @@ describe('a tree is ranked by the size it is drawn at — #3252’s review', () 
     const belt = new RealisticVegetationBelt(world);
     belt.update([found], POSE);
     // In the frame at all, and then seen because of its drawn size: its full level is drawn.
-    expect(nearMeshOf(belt, lime).count).toBe(1);
+    expect(nearMeshOf(belt, maple).count).toBe(1);
+    belt.dispose();
+  });
+});
+
+describe('a seed is drawn far off as the first of its species — #4640', () => {
+  const FAR_ONLY = { ...HARD_SWAP_TREE_LEVELS, near: 0 };
+
+  it('names the host and scales its picture to the seed’s own height', () => {
+    const host = aShape('generated_maple_a', ['bark', 'leaves'], true);
+    const seed = aShape('generated_maple_b', ['bark', 'leaves'], false, 6);
+    expect(seed.impostor).toBeUndefined();
+    const drawn = drawnFarAs(seed, host);
+    expect(drawn.far).toEqual({ host: 'generated_maple_a', scale: 6 / HOST.height });
+    // Everything else of it is its own.
+    expect({ ...drawn, far: undefined }).toEqual({ ...seed, far: undefined });
+  });
+
+  it('is itself where there is no host, or the host has no picture or records no height', () => {
+    const seed = aShape('generated_maple_b', ['bark', 'leaves'], false, 6);
+    expect(drawnFarAs(seed, undefined)).toBe(seed);
+    const bare = aShape('generated_maple_a', ['bark', 'leaves'], false);
+    expect(drawnFarAs(seed, bare)).toBe(seed);
+    const host = aShape('generated_maple_a', ['bark', 'leaves'], true);
+    const unsized = { ...host, height: undefined };
+    expect(drawnFarAs(seed, unsized)).toBe(seed);
+    const flat = { ...seed, height: undefined };
+    expect(drawnFarAs(flat, host)).toBe(flat);
+  });
+
+  it('draws a far park maple in the first maple’s impostor mesh, beside one, at its own height', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world, FAR_ONLY);
+    const second = shapeOf(world, 'generated_maple_b');
+    const first = shapeOf(world, 'generated_maple_a');
+    expect(second.impostor).toBeUndefined();
+    expect(second.far?.host).toBe('generated_maple_a');
+    // A park's first slot is the second maple; a hedgerow's is the first.
+    const parkTree = item('tree-broadleaf', { setting: 'park', z: 40 });
+    const hedgeTree = item('tree-broadleaf', { setting: 'hedgerow', z: 60 });
+    belt.update([parkTree, hedgeTree], POSE);
+    const far = farMeshOf(belt, first);
+    expect(far.count).toBe(2);
+    expect(nearMeshOf(belt, second).count).toBe(0);
+    const fit = sceneryFitMetres('tree-broadleaf');
+    const size =
+      (fit * ageScale('park', 'generated_maple_b', parkTree.x, parkTree.z)) / second.extent;
+    const build = instanceBuild('park', parkTree.x, parkTree.z, { height: 0, girth: 0 });
+    // The host's picture is HOST.height units tall: scaled, it stands as tall as the seed.
+    expect(second.height).toBe(SEED_HEIGHT);
+    expect(placed(far, 0).up * HOST.height).toBeCloseTo(size * build.height * SEED_HEIGHT, 4);
+    // And the first maple beside it is drawn at its own size.
+    const own =
+      (fit * ageScale('hedgerow', 'generated_maple_a', hedgeTree.x, hedgeTree.z)) / first.extent;
+    const ownBuild = instanceBuild('hedgerow', hedgeTree.x, hedgeTree.z, { height: 0, girth: 0 });
+    expect(placed(far, 1).up).toBeCloseTo(own * ownBuild.height, 5);
+    belt.dispose();
+  });
+
+  it('draws every committed tree far off in some mesh: none is left without a far band', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world, FAR_ONLY);
+    for (const kind of ['tree-broadleaf', 'tree-conifer'] as const) {
+      for (const shape of world.get(kind) ?? []) {
+        if (shape.name.startsWith('grown_')) continue;
+        const host = shape.far === undefined ? shape : shapeOf(world, shape.far.host);
+        expect(host.impostor, shape.name).toBeDefined();
+        expect(() => farMeshOf(belt, host), shape.name).not.toThrow();
+        // Of its own species: its name but for the seed's letter.
+        expect(host.name.slice(0, -1), shape.name).toBe(shape.name.slice(0, -1));
+      }
+    }
     belt.dispose();
   });
 });
 
 describe('a grown tree’s far band is its host’s own mesh — #3252', () => {
-  /** Every tree an impostor: no full and no middle slot. */
-  const FAR_ONLY = { ...HARD_SWAP_TREE_LEVELS, near: 0 };
-
   it('adds no far mesh: as many impostor meshes with the grown species as without', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
@@ -596,32 +696,10 @@ describe('a grown tree’s far band is its host’s own mesh — #3252', () => {
       each.meshes.filter((mesh) =>
         [...world.values()].flat().some((shape) => shape.impostor?.material === mesh.material),
       ).length;
-    // Four broadleaves and two firs are committed; four more trees are grown.
-    expect(impostors(belt)).toBe(6);
+    // #4640: one a SPECIES — five broadleaves and two conifers — for the
+    // twenty-one committed trees; six until then, one a tree.
+    expect(impostors(belt)).toBe(7);
     expect(new Set(belt.meshes).size).toBe(belt.meshes.length);
-    belt.dispose();
-  });
-
-  it('draws a far lime in the hornbeam’s impostor mesh, beside a hornbeam, at the lime’s own height', () => {
-    const world = aWorld();
-    const belt = new RealisticVegetationBelt(world, FAR_ONLY);
-    const lime = shapeOf(world, 'grown_lime');
-    const hornbeam = shapeOf(world, 'generated_hornbeam_a');
-    const parkTree = item('tree-broadleaf', { setting: 'park', z: 40 });
-    belt.update([parkTree, item('tree-broadleaf', { variant: 1, z: 60 })], POSE);
-    const far = farMeshOf(belt, hornbeam);
-    expect(far.count).toBe(2);
-    expect(nearMeshOf(belt, lime).count).toBe(0);
-    const fit = sceneryFitMetres('tree-broadleaf');
-    const limeSize = (fit * ageScale('park', 'grown_lime', parkTree.x, parkTree.z)) / lime.extent;
-    const build = instanceBuild('park', parkTree.x, parkTree.z, { height: 0, girth: 0 });
-    // The host's picture is HOST.height units tall: scaled, it stands as tall as the lime.
-    expect(placed(far, 0).up * HOST.height).toBeCloseTo(
-      limeSize * build.height * (lime.height ?? 0),
-      4,
-    );
-    // And the hornbeam beside it is drawn at its own size, as it was.
-    expect(placed(far, 1).up).toBeCloseTo(fit / hornbeam.extent, 6);
     belt.dispose();
   });
 });
@@ -697,7 +775,7 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
     ];
     return { across: column(0), up: column(4), along: column(8), centre: column(12) };
   };
-  /** A park's lime that leans by most of its bound: found by asking place after place. */
+  /** A park's maple that leans by most of its bound: found by asking place after place. */
   const leaning = (() => {
     for (let place = 0; place < 4_000; place += 1) {
       const tree = item('tree-broadleaf', { setting: 'park', x: 3 + place * 0.01, z: 40 });
@@ -711,9 +789,9 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
   it('tips a park’s tree about its own foot by its lean, toward its own azimuth, and no bigger', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
-    const lime = shapeOf(world, 'grown_lime');
+    const maple = shapeOf(world, 'generated_maple_b');
     belt.update([leaning], POSE);
-    const near = nearMeshOf(belt, lime);
+    const near = nearMeshOf(belt, maple);
     expect(near.count).toBe(1);
     const drawn = placed(near);
     expect(lean.tilt).toBeGreaterThan(0.04);
@@ -722,7 +800,7 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
     expect(drawn.x).toBeCloseTo(leaning.x, 5);
     expect([drawn.y, drawn.z]).toEqual([leaning.y, leaning.z]);
     const scaled = drawnScale(leaning);
-    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const fit = sceneryFitMetres('tree-broadleaf') / maple.extent;
     expect(drawn.up).toBeCloseTo(fit * scaled.up, 5);
     expect(drawn.across).toBeCloseTo(fit * scaled.across, 5);
     // Tipped about the horizontal axis (cos a, 0, sin a): straight up goes to
@@ -739,13 +817,13 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
     // of its own; this holds it to the matrix the belt writes for the same tree.
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
-    const lime = shapeOf(world, 'grown_lime');
+    const maple = shapeOf(world, 'generated_maple_b');
     const tree = { ...leaning, rotation: 0.7 };
     belt.update([tree], POSE);
-    const m = Array.from(nearMeshOf(belt, lime).instanceMatrix.array).slice(0, 16);
+    const m = Array.from(nearMeshOf(belt, maple).instanceMatrix.array).slice(0, 16);
     // A leaf near the top of the crown, in the item's own frame at a scale of 1 — metres.
     const leafAt = [0.3, 4.2, 0.2] as const;
-    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const fit = sceneryFitMetres('tree-broadleaf') / maple.extent;
     const model = leafAt.map((value) => value / fit);
     const drawnAt = [0, 1, 2].map(
       (row) =>
@@ -808,12 +886,15 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
 
   it('writes its far band the SAME matrix, so its impostor leans and stands as tall as its mesh', () => {
     const world = aWorld();
-    const hornbeam = shapeOf(world, 'generated_hornbeam_a');
-    // The hornbeam itself, so near and far are one shape and one size: a park's fourth slot… is
-    // a poplar, so ask the plan's own table for a slot that is the hornbeam.
-    const slot = SCENERY_PLAN.park['tree-broadleaf'].indexOf('generated_hornbeam_a');
+    const hornbeam = shapeOf(world, 'generated_maple_a');
+    // A tree that is its species' own distant picture, so near and far are one
+    // shape and one size: a hedgerow's first maple (#4640 — every tree of a
+    // park's is drawn far off as another seed's). The lean is by where it
+    // stands, so it is the park tree's.
+    const slot = SCENERY_PLAN.hedgerow['tree-broadleaf'].indexOf('generated_maple_a');
     expect(slot).toBeGreaterThanOrEqual(0);
-    const tree = { ...leaning, variant: slot };
+    expect(hornbeam.far).toBeUndefined();
+    const tree = { ...leaning, setting: 'hedgerow' as const, variant: slot };
     const nearBelt = new RealisticVegetationBelt(world);
     nearBelt.update([tree], POSE);
     const near = axes(nearMeshOf(nearBelt, hornbeam));
@@ -909,10 +990,10 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
 
   it('ranks, and so draws, a tree whose LEANING crown reaches the view where it would not standing plumb', () => {
     const world = aWorld();
-    const lime = shapeOf(world, 'grown_lime');
+    const maple = shapeOf(world, 'generated_maple_b');
     let reach = 0;
     let top = 0;
-    for (const part of lime.parts) {
+    for (const part of maple.parts) {
       part.geometry.computeBoundingBox();
       const box = part.geometry.boundingBox;
       if (box === null) continue;
@@ -925,7 +1006,7 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
       );
       top = Math.max(top, box.max.y);
     }
-    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const fit = sceneryFitMetres('tree-broadleaf') / maple.extent;
     const found = (() => {
       for (let x = 6; x < 90; x += 0.05) {
         for (let z = -30; z < 60; z += 0.25) {
@@ -945,7 +1026,7 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
     })();
     const belt = new RealisticVegetationBelt(world);
     belt.update([found], POSE);
-    expect(nearMeshOf(belt, lime).count).toBe(1);
+    expect(nearMeshOf(belt, maple).count).toBe(1);
     belt.dispose();
   });
 });

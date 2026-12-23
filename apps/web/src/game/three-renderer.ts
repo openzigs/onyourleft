@@ -789,6 +789,7 @@ import { GROWN_BARK_NAMES, GROWN_WEAR, leafCellTransform, type GrownBark } from 
 import {
   drawnScale,
   instanceLean,
+  isPlantedShape,
   leanShift,
   turnsInAutumnShape,
   fenceFoldOf,
@@ -8158,6 +8159,9 @@ export interface RealisticShape {
    * instanced mesh, `scale` times the size its own levels are drawn at, which
    * makes the host's picture as tall as this tree. So it adds no far draw
    * call, no texture and no instance buffer. @see grownShapeOf
+   *
+   * #4640: and so has a committed tree that is not its species' first seed —
+   * its host is that seed. @see drawnFarAs
    */
   readonly far?: { readonly host: string; readonly scale: number };
 }
@@ -9116,9 +9120,12 @@ async function loadEveryRealisticFile(
         realisticVegetation(realisticTrees)[kind].map((each) => each.name),
       ),
     );
-    const grownWorn = GROWN_SPECIES.filter((species) => grownHosts.has(species.host)).map(
-      (species) => GROWN_WEAR[species.id],
-    );
+    // #4640: and only a species some setting plants. The four grown trees are
+    // planted nowhere now, so no load fetches their barks.
+    const grownPlanted = GROWN_SPECIES.filter((species) => isPlantedShape(species.id));
+    const grownWorn = grownPlanted
+      .filter((species) => grownHosts.has(species.host))
+      .map((species) => GROWN_WEAR[species.id]);
     const grownLeaves = grownWorn.length === 0 ? undefined : grownPair(REALISTIC_GROWN_LEAVES);
     const grownBarks = GROWN_BARK_NAMES.filter((bark) =>
       grownWorn.some((wear) => wear?.bark === bark),
@@ -9188,8 +9195,9 @@ async function loadEveryRealisticFile(
       // page — the generated broadleaves beside the scanned firs.
       // @see setRealisticTrees
       models: realisticVegetation(realisticTrees)[kind].map(
-        ({ name, file, impostor, impostorNormals, middle }) => ({
+        ({ name, file, impostor, impostorNormals, middle, distantAs }) => ({
           name,
+          distantAs,
           scene: model(() => loaders.model(realisticUrl(file))),
           // #617: the tree's middle level, loaded and settled with everything else.
           middle:
@@ -9270,8 +9278,12 @@ async function loadEveryRealisticFile(
         );
         loaded.shapes.push(near);
         const middleScene = await one.middle;
-        const levelled =
-          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name);
+        // #4640: a seed with no strip of its own is drawn far off as the
+        // first seed of its species, which is loaded before it.
+        const levelled = drawnFarAs(
+          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name),
+          one.distantAs === undefined ? undefined : hosts.get(one.distantAs),
+        );
         loaded.shapes[loaded.shapes.length - 1] = levelled;
         hosts.set(one.name, levelled);
         // #639: one material a level, so one draw call a level — unless this
@@ -9299,7 +9311,7 @@ async function loadEveryRealisticFile(
             leaves: grownMapsOf(await grownLeaves.colour, await grownLeaves.normal, false),
             bark: grownBark,
           };
-    for (const species of grownMaps === undefined ? [] : GROWN_SPECIES) {
+    for (const species of grownMaps === undefined ? [] : grownPlanted) {
       const host = hosts.get(species.host);
       const grown =
         host === undefined || grownMaps === undefined
@@ -10173,6 +10185,26 @@ function materialWearing(host: MeshStandardMaterial, own?: GrownMapPair): MeshSt
   withTextureLodBias(material);
   withAtmosphere(material);
   return material;
+}
+
+/**
+ * `shape` drawn far off as `host`'s impostor — #4640: a committed tree that
+ * has no strip of its own (`realistic-assets.ts` §`RealisticModel.distantAs`)
+ * beside the first seed of its species, which has. The host's picture is
+ * scaled to stand as tall as this tree ({@link RealisticShape.far}).
+ *
+ * `shape` itself where there is no host, where the host has no impostor, or
+ * where either file records no height: such a tree has no far band, and is
+ * drawn as far as its middle level reaches.
+ */
+export function drawnFarAs(
+  shape: RealisticShape,
+  host: RealisticShape | undefined,
+): RealisticShape {
+  if (host?.impostor === undefined || host.height === undefined || shape.height === undefined) {
+    return shape;
+  }
+  return { ...shape, far: { host: host.name, scale: shape.height / host.height } };
 }
 
 /**
@@ -18117,7 +18149,7 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Built by the view only on the first frame that carries a Delivery
  * round** (`SceneFrame.delivery`), so an ordinary ride has no mesh, no
  * program and no buffer of it, and `realistic-town.browser.spec.ts` reads
- * the village frame's 46 calls unchanged.
+ * the village frame's 45 calls unchanged.
  *
  * What it adds to a frame: no shadow caster (`castShadow` is three's default
  * `false`), no shadow lookup, nothing transparent, no new pass. It wears the

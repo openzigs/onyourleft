@@ -256,7 +256,8 @@ A bump is not a reversal of the ADR, but each one is its own lane and owes: `tes
 `basis_transcoder.wasm` retaken from the installed tree; a check that `PMREMGenerator`, the HDR
 loader, `GLTFLoader` and `KTX2Loader` still resolve out of `examples/jsm/`; the generated trees'
 digests (`generated-trees.test.ts` lets a later `three` run them only while every digest matches,
-and the trees stay recorded as made on `sources.ts` §`EZ_TREE_THREE`, 0.185.1); and the owner's
+and the trees stay recorded as made on `sources.ts` §`EZ_TREE_THREE`: 0.187.0 since #4640 made
+every tree again, 0.185.1 until then); and the owner's
 moving-ride tablet frame check before merge. Many comments under `src/game/` still say what was
 read on 0.185.1, and they are dated by that. pnpm's `minimumReleaseAge` (§8) refuses a release
 under a day old: pin an older one, never add a `minimumReleaseAgeExclude`.

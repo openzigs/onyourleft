@@ -410,6 +410,13 @@ export interface RealisticModel {
    * or a rock, which have no far band to hand over to.
    */
   readonly middle?: string;
+  /**
+   * The tree of the same species whose impostor draws this one far off —
+   * #4640 (`tools/realistic/generated-trees.ts` §`GeneratedTree.distantAs`).
+   * Present exactly when {@link impostor} is absent on a tree: a species has
+   * one distant picture, its first seed's, because a picture is a draw call.
+   */
+  readonly distantAs?: string;
 }
 
 /** How a tree was made: generated to its size (ADR 0049 D-1), or a photoscan cut down to it. */
@@ -487,11 +494,13 @@ export const REALISTIC_TREE_MAKING: Readonly<
  */
 export const REALISTIC_TREES_DEFAULT: RealisticTrees = 'generated';
 
-const tree = (name: string): RealisticModel => ({
+/** A tree's files: both levels and, unless it is drawn far off as `distantAs`, its two strips. */
+const tree = (name: string, distantAs?: string): RealisticModel => ({
   name,
   file: `${name}.glb`,
-  impostor: `${name}-impostor.ktx2`,
-  impostorNormals: `${name}-impostor-normals.ktx2`,
+  ...(distantAs === undefined
+    ? { impostor: `${name}-impostor.ktx2`, impostorNormals: `${name}-impostor-normals.ktx2` }
+    : { distantAs }),
   middle: `${name}-middle.glb`,
 });
 
@@ -499,10 +508,12 @@ const tree = (name: string): RealisticModel => ({
  * The broadleaf trees, in variant order.
  *
  * - `generated` — #1283: two oaks and two hornbeams, each a seed of its
- *   species (`tools/realistic/generated-trees.ts` §`GENERATED_TREES`, which
- *   says why two and why there is no `_b`), interleaved so that two
- *   neighbouring variant slots are different species as well as different
- *   seeds.
+ *   species (`tools/realistic/generated-trees.ts` §`GENERATED_TREES`),
+ *   interleaved so that two neighbouring variant slots are different species
+ *   as well as different seeds. ⚠️ **Those four stay first, in that order**:
+ *   they are the world with no map (`scenery-plan.ts` §`SCENERY_PLAN.wild`).
+ *   #4640: then the third oak and hornbeam, and three seeds each of a maple,
+ *   a birch and a street tree, which only a mapped setting plants.
  *
  * One making and still a table: until #1293 it had a `scanned` row beside
  * this one, the two Poly Haven photoscans every realistic world drew until
@@ -512,18 +523,32 @@ export const REALISTIC_BROADLEAVES: Readonly<Record<'generated', readonly Realis
   generated: [
     tree('generated_oak_a'),
     tree('generated_hornbeam_a'),
-    tree('generated_oak_c'),
-    tree('generated_hornbeam_c'),
+    tree('generated_oak_c', 'generated_oak_a'),
+    tree('generated_hornbeam_c', 'generated_hornbeam_a'),
+    tree('generated_oak_b', 'generated_oak_a'),
+    tree('generated_hornbeam_b', 'generated_hornbeam_a'),
+    tree('generated_maple_a'),
+    tree('generated_maple_b', 'generated_maple_a'),
+    tree('generated_maple_c', 'generated_maple_a'),
+    tree('generated_birch_a'),
+    tree('generated_birch_b', 'generated_birch_a'),
+    tree('generated_birch_c', 'generated_birch_a'),
+    tree('generated_plane_a'),
+    tree('generated_plane_b', 'generated_plane_a'),
+    tree('generated_plane_c', 'generated_plane_a'),
   ],
 };
 
 /**
  * The conifers of each making, in variant order — #1294.
  *
- * - `generated` — two firs, two seeds of one species
+ * - `generated` — first two firs, two seeds of one species
  *   (`tools/realistic/generated-trees.ts` §`GENERATED_TREES`): the pinned
  *   generator's evergreen, each bough carrying cards of Poly Haven's
  *   photographed fir sprigs (ADR 0049 D-1 and its amendment of 2026-10-12).
+ *   ⚠️ **Those two stay first**, as the broadleaves' four do. #4640: then
+ *   the third fir and three seeds of a pine, in Poly Haven's photographed
+ *   pine sprigs, which only a mapped setting plants.
  * - `scanned` — the two Poly Haven fir photoscans every realistic world drew
  *   until #1294, decimated to their budget.
  *
@@ -532,8 +557,8 @@ export const REALISTIC_BROADLEAVES: Readonly<Record<'generated', readonly Realis
  * A scanned fir's needles are each an eight-triangle prism: the source tree
  * has about 84 000 of them and a 24 000-triangle budget keeps about 1 900, so
  * the scan is drawn nearly bare, and the owner's route is mostly conifers. A
- * generated fir carries 1 100 sprig cards in 4 792 triangles, a fifth of the
- * scan's, and 878 at its middle level against 5 998;
+ * generated fir carries 1 400 sprig cards in 4 792 triangles (1 100 until
+ * #4640), a fifth of the scan's, and 844 at its middle level against 5 998;
  * `realistic-budget.ts` §`REALISTIC_TRIANGLES`, "The generated firs,
  * measured", has the frame's figures. That it reads as a fir in needle is
  * this change's author looking at screenshots, and nothing here was measured
@@ -550,7 +575,14 @@ export const REALISTIC_BROADLEAVES: Readonly<Record<'generated', readonly Realis
  * GPU is not measured by anything in this repository.
  */
 export const REALISTIC_CONIFERS: Readonly<Record<TreeMaking, readonly RealisticModel[]>> = {
-  generated: [tree('generated_fir_a'), tree('generated_fir_b')],
+  generated: [
+    tree('generated_fir_a'),
+    tree('generated_fir_b', 'generated_fir_a'),
+    tree('generated_fir_c', 'generated_fir_a'),
+    tree('generated_pine_a'),
+    tree('generated_pine_b', 'generated_pine_a'),
+    tree('generated_pine_c', 'generated_pine_a'),
+  ],
   scanned: [tree('fir_sapling_medium_a'), tree('fir_sapling_medium_b')],
 };
 

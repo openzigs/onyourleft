@@ -61,10 +61,11 @@ describe('the far band’s light and the breeze — #630', () => {
         }
       }
     }
-    // Non-vacuity: two sets — six generated trees, and four generated
-    // broadleaves beside two scanned firs. (Three, with four scans, until
-    // #1293 deleted the scanned broadleaves.)
-    expect(strips).toBe(6 + 6);
+    // Non-vacuity: two sets — the seven generated species' one strip each
+    // (#4640: a strip a species, where each of six trees had its own), and
+    // the five broadleaf species' beside two scanned firs. (Three, with four
+    // scans, until #1293 deleted the scanned broadleaves.)
+    expect(strips).toBe(7 + 7);
   });
 
   it('sways with the ride’s clock, is still when the clock is, and no two phases move alike', () => {

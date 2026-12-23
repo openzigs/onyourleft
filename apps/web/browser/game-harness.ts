@@ -12676,7 +12676,7 @@ export interface TintMeasurement {
  * - **Two broadleaf trees** of one variant, 20 m up a level road, turned
  *   alike, drawn at the middle level (two trees level with the rider and off
  *   the frame take the first two ranks, as #617's probe places them) — ONE AT
- *   A TIME, the second under a metre from where the first stood, so the two
+ *   A TIME, the second under half a metre from where the first stood, so the two
  *   are seen from one angle in one light and differ only in which item they
  *   are. Side by side in one frame they read 9 % apart with no tint at all.
  * - **Two houses** of one shape, 40 m ahead either side of the road, turned
@@ -12739,15 +12739,17 @@ function tintProbe(
   const tintsOf = (items: readonly ScatterItem[], bound: TintBound): InstanceTint[] =>
     items.map((item) => instanceTint(item.x, item.z, bound));
 
-  // The trees: ONE at a time, 20 m ahead, and the second a few centimetres
+  // The trees: ONE at a time, 20 m ahead, and the second under half a metre
   // from where the first stood — another item with its own tint, seen from
-  // the same angle in the same light. Two trees side by side are seen from
+  // the same angle in the same light. Up to a metre apart, as they were until
+  // #4640, that angle showed: untinted, the remade oak read 2.2 % apart under
+  // #4639's grade, over the control's 2 %, and 1.4 % this close. Two trees side by side are seen from
   // either side and lit at different angles to the canopy, and read 9 %
   // apart UNTINTED on the pinned Chromium, which buries the tint. Two fillers
   // off the frame take ranks 0 and 1, so the tree is rank 2: the middle level.
   const fillers = [fromRider(0, -12), fromRider(0, -13)];
   const trees = widestPair(
-    (nudge) => [fromRider(20, nudge / 2), fromRider(20, -nudge / 2)] as const,
+    (nudge) => [fromRider(20, nudge / 4), fromRider(20, -nudge / 4)] as const,
     FOLIAGE_TINT,
   );
   const settle = (scene: SceneFrame): void => {

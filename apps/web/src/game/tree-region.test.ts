@@ -27,7 +27,7 @@ import {
   regionScale,
   SCENERY_PLAN,
   shapeNameFor,
-  SPRUCE_LATITUDE_DEGREES,
+  BOREAL_LATITUDE_DEGREES,
 } from './scenery-plan';
 import { corridorOrigin } from './terrain';
 import { treeLineMetres } from './world';
@@ -95,19 +95,28 @@ describe('the size drawn by region, through `drawnScale` — #3321', () => {
   });
 });
 
-describe('spruce over fir in the boreal belt — #3321', () => {
-  it('turns a planted fir into the nearest spruce the setting grows, past the belt’s edge', () => {
+describe('pine over fir in the boreal belt — #3321, #4640', () => {
+  it('turns a planted fir into the nearest pine the setting grows, past the belt’s edge', () => {
     const table = SCENERY_PLAN.hedgerow['tree-conifer'];
-    const fir = table.findIndex((shape) => shape !== 'grown_spruce');
+    const fir = table.findIndex((shape) => shape.startsWith('generated_fir_'));
     expect(fir).toBeGreaterThanOrEqual(0);
-    const north = regionalVariant('tree-conifer', 'hedgerow', fir, SPRUCE_LATITUDE_DEGREES + 1);
-    expect(shapeNameFor('tree-conifer', 'hedgerow', north)).toBe('grown_spruce');
+    const north = regionalVariant('tree-conifer', 'hedgerow', fir, BOREAL_LATITUDE_DEGREES + 1);
+    expect(shapeNameFor('tree-conifer', 'hedgerow', north)).toBe('generated_pine_c');
     // South of it, and for a broadleaf, the variant is its own.
-    expect(regionalVariant('tree-conifer', 'hedgerow', fir, SPRUCE_LATITUDE_DEGREES - 1)).toBe(fir);
+    expect(regionalVariant('tree-conifer', 'hedgerow', fir, BOREAL_LATITUDE_DEGREES - 1)).toBe(fir);
     expect(regionalVariant('tree-broadleaf', 'hedgerow', fir, 65)).toBe(fir);
-    // A spruce already is one.
-    const spruce = table.indexOf('grown_spruce');
-    expect(regionalVariant('tree-conifer', 'hedgerow', spruce, 65)).toBe(spruce);
+    // A pine already is one.
+    const pine = table.indexOf('generated_pine_c');
+    expect(regionalVariant('tree-conifer', 'hedgerow', pine, 65)).toBe(pine);
+  });
+
+  it('turns every setting’s firs that grows a pine, whichever of the pine’s shapes it grows — #4640', () => {
+    for (const setting of ['open', 'wood-edge', 'hedgerow'] as const) {
+      for (let variant = 0; variant < 6; variant += 1) {
+        const there = regionalVariant('tree-conifer', setting, variant, 65);
+        expect(shapeNameFor('tree-conifer', setting, there), setting).toMatch(/^generated_pine_/u);
+      }
+    }
   });
 
   it('CONTROL: keeps the forest’s firs, and the world with no map’s', () => {
@@ -190,13 +199,13 @@ describe('trees placed at synthetic places — #3321, through `scatterAt`', () =
     }
   });
 
-  it('grows spruce and no fir on a boreal field and in its park', () => {
+  it('grows pine and no fir on a boreal field and in its park', () => {
     const conifers = treesAt(north.profile, north.land).filter(
       (tree) => tree.kind === 'tree-conifer',
     );
     expect(conifers.length).toBeGreaterThan(10);
     for (const tree of conifers) {
-      expect(shapeNameFor('tree-conifer', tree.setting, tree.variant)).toBe('grown_spruce');
+      expect(shapeNameFor('tree-conifer', tree.setting, tree.variant)).toMatch(/^generated_pine_/u);
     }
   });
 

@@ -268,10 +268,10 @@ const STYLISED_LAMP_TRIANGLES = ((): number => {
 
 describe('each committed file inside its class’s budget — ADR 0026 D-6', () => {
   it('keeps every model at or under its kind’s triangles', () => {
-    // Non-vacuity for #1283: every broadleaf is read — the four generated,
-    // and since #1293 no scan beside them.
+    // Non-vacuity for #1283: every broadleaf is read — the fifteen generated
+    // (four until #4640), and since #1293 no scan beside them.
     expect(everyModel('tree-broadleaf')).toEqual(REALISTIC_BROADLEAVES.generated);
-    expect(everyModel('tree-broadleaf')).toHaveLength(4);
+    expect(everyModel('tree-broadleaf')).toHaveLength(15);
     // And for #1294: both makings' conifers, four files.
     expect(everyModel('tree-conifer')).toHaveLength(
       REALISTIC_CONIFERS.generated.length + REALISTIC_CONIFERS.scanned.length,
@@ -873,7 +873,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -942,7 +942,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1012,7 +1012,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1087,7 +1087,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1629,17 +1629,22 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         0,
       );
     expect(scannedFirs - buildingAtlases).toBeLessThan(SCANNED_SET_BYTES);
-    // Non-vacuity: every generated fir is read, each with four maps and two
+    // Non-vacuity: every generated conifer is read, each with four maps and
+    // — the one of each species that is its distant picture (#4640) — two
     // strips, against every map and both strips of each scanned one.
+    const strips = (model: RealisticModel): number => (model.impostor === undefined ? 0 : 2);
     const treeTextures = (models: readonly RealisticModel[]): number =>
-      models.reduce((sum, model) => sum + modelFacts(at(model.file)).ktx2.length + 2, 0);
+      models.reduce(
+        (sum, model) => sum + modelFacts(at(model.file)).ktx2.length + strips(model),
+        0,
+      );
+    // Six conifers of two species: 6 × 4 maps and 2 × 2 strips.
+    expect(treeTextures(REALISTIC_CONIFERS.generated)).toBe(6 * 4 + 2 * 2);
     expect(textures('generated').length - textures('scanned-conifers').length).toBe(
-      REALISTIC_CONIFERS.generated.length * 6 - treeTextures(REALISTIC_CONIFERS.scanned),
+      treeTextures(REALISTIC_CONIFERS.generated) - treeTextures(REALISTIC_CONIFERS.scanned),
     );
-    // And every generated broadleaf, the same six, which both sets hold.
-    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(
-      REALISTIC_BROADLEAVES.generated.length * 6,
-    );
+    // And every generated broadleaf, which both sets hold: fifteen of five species.
+    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(15 * 4 + 5 * 2);
   });
 
   it('holds the estimated texture memory under its ceiling, as the tablet is handed it — #618', () => {

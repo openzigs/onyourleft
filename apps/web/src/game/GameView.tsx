@@ -958,7 +958,7 @@ export interface GameViewProps {
    * a race rides the world Settings chose, as Delivery does (ADR 0060 D-10,
    * ADR 0059 D-3): stylised first (D-14 Q5), and now the realistic world
    * too, held there to `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-   * and never to the village's frozen 46 (D-10.3). A race rides without the
+   * and never to the village's frozen 45 (D-10.3). A race rides without the
    * pacer a rider chose. Absent — the product — the chooser's *Ride a lap
    * race* decides (#1907), offered on a loop only. A test sets it.
    *

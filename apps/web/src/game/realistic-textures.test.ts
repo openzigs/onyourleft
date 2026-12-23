@@ -153,8 +153,10 @@ import {
   REALISTIC_GROWN_LEAVES,
   type RealisticTrees,
 } from './realistic-assets';
-import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
-import { GROWN_SPECIES, growTree } from './grown-trees';
+import { GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
+import { PLANTED_GROWN_SPECIES as GROWN_SPECIES, plantedGrownMapFiles } from './grown-maps-testing';
+import { growTree } from './grown-trees';
+import { SCENERY_SETTINGS, shapeNameFor } from './scenery-plan';
 import {
   accessorValues,
   chainLinkFacts,
@@ -441,9 +443,10 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       REALISTIC_RIDER_MAP_NAMES.length +
       // #966: the wordmark; #3279: the road signs' atlas.
       2 +
-      // #3322: the grown species' leaf atlas and barks, each ONCE: six species
-      // read the one atlas through six textures over one image.
-      grownMapFiles().length +
+      // #3322: the grown species' leaf atlas, ONCE: every species reads the
+      // one atlas through a texture of its own over one image. #4640: and no
+      // bark, since no setting plants a tree grown in code.
+      plantedGrownMapFiles().length +
       REALISTIC_VEGETATION_KINDS.flatMap((kind) => REALISTIC_VEGETATION[kind]).reduce(
         (sum, model) =>
           sum +
@@ -4148,9 +4151,10 @@ describe('the generated trees, loaded and drawn through the product’s own path
       expect([...asked].sort(), String(set)).toEqual(
         [...Object.values(REALISTIC_GROWN_LEAVES), ...worn].sort(),
       );
-      expect(asked.includes(REALISTIC_GROWN_BARK.spruce.colour), String(set)).toBe(
-        set !== 'scanned-conifers',
-      );
+      // #4640: no setting plants a tree grown in code, so no bark is asked
+      // for with either set — the spruce's was, with the generated firs.
+      expect(plantedGrownMapFiles()).toEqual(Object.values(REALISTIC_GROWN_LEAVES));
+      expect(asked.includes(REALISTIC_GROWN_BARK.spruce.colour), String(set)).toBe(false);
       const barks = new Set<object>();
       for (const kind of REALISTIC_VEGETATION_KINDS) {
         const grown = GROWN_SPECIES.filter(
@@ -4224,10 +4228,11 @@ describe('the generated trees, loaded and drawn through the product’s own path
         });
       }
       if (set === undefined || set === 'generated') {
-        // #3322: four grown trees, four barks.
-        expect(barks.size).toBe(GROWN_BARK_NAMES.length);
-        expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(7);
-        expect(belt.levelsOf('tree-conifer').full).toHaveLength(3);
+        // #3322: four grown trees, four barks — until #4640, which plants
+        // none of them: fifteen committed broadleaves and six conifers.
+        expect(barks.size).toBe(0);
+        expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(15);
+        expect(belt.levelsOf('tree-conifer').full).toHaveLength(6);
         // #4669: six scanned shrubs and the two grown, and six rocks.
         expect(belt.levelsOf('shrub').full).toHaveLength(8);
         expect(belt.levelsOf('rock').full).toHaveLength(6);
@@ -4248,10 +4253,14 @@ describe('the generated trees, loaded and drawn through the product’s own path
         });
       }
       // Only the one set's textures are held: the other's are never fetched.
+      // #4640: one strip a tree that has one — the first of a species.
       const models = renderer.realisticTextureReport().filter((each) => each.role === 'impostor');
       expect(models).toHaveLength(
-        expected['tree-broadleaf'].length + expected['tree-conifer'].length,
+        [...expected['tree-broadleaf'], ...expected['tree-conifer']].filter(
+          (model) => model.impostor !== undefined,
+        ).length,
       );
+      expect(models.length).toBe(set === 'scanned-conifers' ? 5 + 2 : 7);
     }
   }, 120_000);
 
@@ -4290,7 +4299,11 @@ describe('the generated trees, loaded and drawn through the product’s own path
         // #639: bark and leaves are one material's two layers, so one call a level.
         expect(full, model.name).toHaveLength(1);
         expect(middle, model.name).toHaveLength(1);
-        expect(levels.impostor[variant], model.name).toBeDefined();
+        // #4640: a strip of its own only where it is its species' distant
+        // picture; the others are drawn far off in that one's mesh, below.
+        expect(levels.impostor[variant] !== undefined, model.name).toBe(
+          model.distantAs === undefined,
+        );
         const [near] = full;
         const [mid] = middle;
         if (near === undefined || mid === undefined) throw new Error(`${model.name}: no mesh`);
@@ -4320,9 +4333,24 @@ describe('the generated trees, loaded and drawn through the product’s own path
       expect(middle).toHaveLength(slots.middle);
       // And every tree from the far band's edge outward is its impostor.
       expect(impostor.sort((a, b) => a - b)).toEqual([65, 75, 85, 95]);
-      // Each in the mesh of ITS variant: the tree at 10 m is the tenth, variant 3.
-      const nearest = DISTANCES.indexOf(10) % variants;
+      // Each in the mesh of ITS shape: the tree at 10 m is the tenth, and
+      // with no setting it is the wild's shape for its variant (#4640: which
+      // is no longer the variant itself, there being more shapes than the
+      // wild draws).
+      const shape = shapeNameFor(kind, undefined, DISTANCES.indexOf(10) % variants);
+      const nearest = generated.findIndex((model) => model.name === shape);
+      expect(nearest).toBeGreaterThanOrEqual(0);
       expect(drawnAt(levels.full[nearest]?.[0])).toContain(10);
+      // #4640: and far off each is in the mesh of its species' one picture —
+      // none in a mesh of its own unless it IS that picture, and none lost.
+      DISTANCES.filter((z) => z >= 65).forEach((z) => {
+        const name = shapeNameFor(kind, undefined, DISTANCES.indexOf(z) % variants);
+        const model = generated.find((each) => each.name === name);
+        const picture = generated.findIndex(
+          (each) => each.name === (model?.distantAs ?? model?.name),
+        );
+        expect(drawnAt(levels.impostor[picture]), `${name} at ${String(z)} m`).toContain(z);
+      });
     },
     120_000,
   );
@@ -4345,8 +4373,12 @@ describe('the generated trees, loaded and drawn through the product’s own path
 
       generated.forEach((model, variant) => {
         const near = levels.full[variant]?.[0];
-        const strip = levels.impostor[variant];
+        // #4640: read against the strip it is drawn far off in — its own, or
+        // the first of its species'.
+        const pictured = model.distantAs ?? model.name;
+        const strip = levels.impostor[generated.findIndex((each) => each.name === pictured)];
         if (near === undefined || strip === undefined) throw new Error(`${model.name}: no mesh`);
+        expect(levels.impostor[variant] === strip, model.name).toBe(model.distantAs === undefined);
 
         // #630, the breeze: the meshes sway, the leaves by all of it and the
         // wood by its small share — bark is layer 0, as the file orders them.
@@ -4377,14 +4409,16 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(strip.material.uniforms?.['stripNormals']?.value, model.name).toBeTruthy();
         expect(strip.material.uniforms?.['strip']?.value, model.name).toBeTruthy();
         expect(Number(strip.material.defines?.['FRAMES']), model.name).toBe(8);
-        // The quad is as tall as the strip's frame, in the tree's own units.
+        // The quad is as tall as the strip's frame, in the units of the tree
+        // the strip is a picture of.
         const facts = modelFacts(join(PUBLIC, 'realistic', model.file));
+        const picture = modelFacts(join(PUBLIC, 'realistic', `${pictured}.glb`));
         expect(Number(strip.material.defines?.['QUAD_H']), model.name).toBeCloseTo(
-          Number(facts.extras['oyl_impostor_scale']),
+          Number(picture.extras['oyl_impostor_scale']),
           4,
         );
         expect(Number(strip.material.defines?.['TREE_HEIGHT']), model.name).toBeCloseTo(
-          Number(facts.extras['oyl_scan_height']),
+          Number(picture.extras['oyl_scan_height']),
           4,
         );
 
@@ -4436,6 +4470,40 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(blob.halfAcross).toBeLessThan(2.5);
         expect(blob.height).toBeGreaterThan(2);
       }
+
+      // #4640, for #4682's shade: every committed tree lists itself in the
+      // frame as the wild's do. Stood near, in a setting that plants it, it
+      // is drawn in its OWN mesh and is the frame's one ground caster, where
+      // it stands and as wide and tall as a tree.
+      for (const [variant, model] of generated.entries()) {
+        const planted = SCENERY_SETTINGS.flatMap((setting) =>
+          [0, 1, 2, 3, 4, 5].map((slot) => ({ setting, slot })),
+        ).find(({ setting, slot }) => shapeNameFor(kind, setting, slot) === model.name);
+        if (planted === undefined) throw new Error(`${model.name}: no setting plants it`);
+        belt.update(
+          [
+            {
+              kind,
+              x: X,
+              y: 0,
+              z: 10,
+              rotation: 0,
+              scale: 1,
+              variant: planted.slot,
+              setting: planted.setting,
+            },
+          ],
+          POSE,
+        );
+        expect(drawnAt(levels.full[variant]?.[0]), model.name).toEqual([10]);
+        const listed = belt.grounded.casters.slice(0, belt.grounded.count);
+        expect(listed, model.name).toHaveLength(1);
+        expect(listed[0]?.x, model.name).toBe(X);
+        expect(listed[0]?.z, model.name).toBe(10);
+        expect(listed[0]?.round, model.name).toBe(true);
+        expect(listed[0]?.halfAcross ?? 0, model.name).toBeGreaterThan(0.5);
+        expect(listed[0]?.height ?? 0, model.name).toBeGreaterThan(2);
+      }
     },
     120_000,
   );
@@ -4478,9 +4546,9 @@ describe('the generated trees, loaded and drawn through the product’s own path
       readonly full: PrepassedMesh;
       readonly prepass: PrepassedMesh;
     }[];
-    // One pre-pass for every fir mesh at the full and the middle level — two
-    // shapes, two levels — and none for a broadleaf.
-    // (#3252: and the spruce grown in code, which is a conifer too.)
+    // One pre-pass for every conifer mesh at the full and the middle level —
+    // six shapes since #4640, the pine among them, two levels — and none for
+    // a broadleaf. (#3252: and a conifer grown in code, where one is planted.)
     const grownConifers = GROWN_SPECIES.filter((species) => species.kind === 'tree-conifer');
     expect(firs).toHaveLength(2 * (REALISTIC_CONIFERS.generated.length + grownConifers.length));
     expect(prepasses).toHaveLength(firs.length);

@@ -400,12 +400,36 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
   const rowOf = (file: string): Readonly<Record<string, string | undefined>> =>
     (manifest.entries.find((each) => each.path === `${OUTPUT_DIRECTORY}/${file}`) ??
       {}) as Readonly<Record<string, string | undefined>>;
+  /** A tree's rows: its two levels and, where it is its species' distant picture (#4640), its two strips. */
   const filesOf = (name: string): readonly string[] => [
     `${name}.glb`,
     `${name}-middle.glb`,
-    `${name}-impostor.ktx2`,
-    `${name}-impostor-normals.ktx2`,
+    ...(GENERATED_TREES.find((tree) => tree.name === name)?.distantAs === undefined
+      ? [`${name}-impostor.ktx2`, `${name}-impostor-normals.ktx2`]
+      : []),
   ];
+
+  it('records no strip of a tree that is drawn far off as another, and says whose it is drawn as — #4640', () => {
+    let hosted = 0;
+    for (const tree of GENERATED_TREES) {
+      const strips = [`${tree.name}-impostor.ktx2`, `${tree.name}-impostor-normals.ktx2`];
+      const full = rowOf(`${tree.name}.glb`);
+      if (tree.distantAs === undefined) {
+        for (const strip of strips) expect(rowOf(strip)['path'], strip).toBeDefined();
+        expect(full['modified'], tree.name).not.toContain('drawn far off as');
+        continue;
+      }
+      hosted += 1;
+      for (const strip of strips) {
+        expect(rowOf(strip)['path'], strip).toBeUndefined();
+        expect(committed, strip).not.toContain(strip);
+      }
+      expect(full['modified'], tree.name).toContain(
+        `it has no impostor strip of its own and is drawn far off as ${tree.distantAs}'s`,
+      );
+    }
+    expect(hosted).toBe(14);
+  });
 
   it('records each as this repository’s own work, CC0-1.0, naming the generator and its version', () => {
     expect(GENERATED_TREES.length).toBeGreaterThan(0);
@@ -413,9 +437,10 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
       for (const file of filesOf(tree.name)) {
         const row = rowOf(file);
         expect(row['licence'], file).toBe('CC0-1.0');
-        // The issue that adopted its species (ADR 0049 D-11): #1294 for the fir.
+        // The issue that adopted its species (ADR 0049 D-11): #1294 for the
+        // fir, #4640 for the maple, the birch, the street tree and the pine.
         expect(row['source'], file).toContain(`This repository, ${speciesOf(tree).adoptedBy} —`);
-        expect(['#1283', '#1294']).toContain(speciesOf(tree).adoptedBy);
+        expect(['#1283', '#1294', '#4640']).toContain(speciesOf(tree).adoptedBy);
         expect(row['source'], file).toContain(PINNED_EZ_TREE);
         expect(row['source'], file).toContain('MIT, https://github.com/dgreenheck/ez-tree');
         expect(row['source'], file).toContain(GENERATED_TREES_PATH);
@@ -466,8 +491,10 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
         }
       }
     }
-    // Non-vacuity: the fir's eight rows, its bark and its sprigs in each.
-    expect(fromPolyHaven).toBe(2 * 4 * 2);
+    // Non-vacuity: the three firs' and the three pines' sixteen rows — four
+    // of the first of each and two of the others (eight, for two firs, until
+    // #4640) — its bark and its sprigs in each.
+    expect(fromPolyHaven).toBe(2 * (4 + 2 + 2) * 2);
   });
 
   it('records, as each row’s input, the digest of its committed numbers and its locked downloads', () => {
@@ -480,8 +507,10 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
 
   it('names the encoder in exactly the rows that passed through it', () => {
     for (const tree of GENERATED_TREES) {
-      const [full, middle, strip, normals] = filesOf(tree.name).map(rowOf);
-      for (const row of [full, strip, normals]) {
+      // A tree drawn far off as another's has no strip rows (#4640).
+      const [full, middle, ...strips] = filesOf(tree.name).map(rowOf);
+      expect(strips).toHaveLength(tree.distantAs === undefined ? 2 : 0);
+      for (const row of [full, ...strips]) {
         expect(row?.['tool']).toBe(`${GENERATED_TOOL}, then ${PINNED_KTX}`);
         expect(row?.['modified']).toContain(KTX2_SCRIPT_PATH);
       }
@@ -497,7 +526,10 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
   });
 
   it('commits each strip at the frames its species asks for, the normals smaller, each with its mipmaps', () => {
-    for (const tree of GENERATED_TREES) {
+    // #4640: the one tree of each species that is its distant picture.
+    const pictures = GENERATED_TREES.filter((tree) => tree.distantAs === undefined);
+    expect(pictures).toHaveLength(7);
+    for (const tree of pictures) {
       const { frame, normalFrame } = speciesOf(tree).impostor;
       const colour = fileKtx2Facts(
         join(REPOSITORY, OUTPUT_DIRECTORY, `${tree.name}-impostor.ktx2`),

@@ -158,11 +158,11 @@ describe('the placer: a town street’s trees — #3319', () => {
           ] as (typeof SCENERY_PLAN.street)['tree-broadleaf'][number],
       ),
     );
-    expect(species).toEqual(new Set(['grown_lime', 'generated_hornbeam_a']));
-    expect(speciesIn('street', 'tree-broadleaf').map((each) => each.id)).toEqual([
-      'lime',
-      'hornbeam',
-    ]);
+    // #4640: the street tree and nothing else, its three shapes in turn.
+    expect(species).toEqual(
+      new Set(['generated_plane_a', 'generated_plane_b', 'generated_plane_c']),
+    );
+    expect(speciesIn('street', 'tree-broadleaf').map((each) => each.id)).toEqual(['plane']);
   });
 
   it('stands none in a side road’s mouth: the pavement is broken there, and a tree a spacing in from it', () => {
