@@ -208,7 +208,7 @@ and routing it through `web-crypto.ts` would destroy the independence it exists 
     the naive single-form version froze a coasting rider at 0.00027 m/s and never let a stationary
     one roll down a hill, and both failures are now tests.
 **And the dependencies that exist.** The toolchain,
-React 19, React DOM, Vite, — since #26 — `dexie` 4.4.5 and `fake-indexeddb` 6.2.5 (both
+React 19, React DOM, Vite, — since #26 — `dexie` 4.4.5 and `fake-indexeddb` 6.2.9 (both
 Apache-2.0, both zero-dependency, both under `packages/store`) and — since #40 —
 `@types/web-bluetooth` 0.0.21 (MIT, zero-dependency, types only, a devDependency of
 `packages/sensors`) and — since #31 — `fit-file-parser` **6.1.2** (MIT, a devDependency of

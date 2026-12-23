@@ -135,6 +135,14 @@ interface GameHarnessResult {
   readonly roadFarPixel: Pixel;
   readonly roadProbeRows: readonly [number, number];
   readonly riderFrame: { readonly landscape: RiderExtent; readonly portrait: RiderExtent };
+  /** #4638. @see game-harness.ts §`smoothedFrames` */
+  readonly edgeSmoothing: readonly {
+    readonly mode: 'none' | 'fxaa' | 'msaa';
+    readonly pixels: number;
+    readonly changed: number;
+    readonly meanLevel: readonly [number, number];
+    readonly skyDifference: number;
+  }[];
   /** #783. @see game-harness.ts §`nameTagProbe` */
   readonly nameTag: {
     readonly landscape: NameTagMeasurement;
@@ -902,6 +910,14 @@ async function harness(
  * load took 169 s on the 7763 after it (41158480746), 61 % of this budget.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
+
+/**
+ * How far any band of a smoothed realistic frame may sit from the unsmoothed
+ * one's level — #4638: **1** of 255. Measured in the pinned Chromium on a Mac:
+ * 0.18 under `fxaa`, 0.07 under `msaa`.
+ */
+const SMOOTHED_BAND_LEVELS = 1;
+
 /**
  * `?realistic&trees` — 79 s to 80 s alone on the last three of #651's runs, so
  * 120 s was 1.5 times. ⚠️ **160 s since #682**: on 36405580515 it took 105 s,
@@ -3560,6 +3576,41 @@ test.describe('the rider is prominent — #424', () => {
 });
 
 /**
+ * #4638 — **a frame drawn through an edge smoothing's target is the canvas's
+ * own picture with its edges smoothed.** `edge-smoothing.test.ts` holds that
+ * the target carries the mark; only a real context can say that three still
+ * honours it, and three's handling of that mark is not a public contract.
+ * `game-harness.ts` §`smoothedFrames` draws one frame straight to the canvas
+ * and through each smoothing, and counts what moved.
+ *
+ * ⚠️ What this cannot say: what either costs on a tablet. That is validation
+ * 0002 Part AH §"#4638's rows".
+ */
+test.describe('an edge smoothing keeps the picture and moves only its edges — #4638', () => {
+  paysForTheLoad('', PLAIN_LOAD_BUDGET_MS);
+
+  test('each smoothing changes some pixels and few, and leaves the sky and the frame’s brightness alone', async ({
+    harnessRun,
+  }) => {
+    const { edgeSmoothing } = await harness(harnessRun);
+    expect(edgeSmoothing.map((frame) => frame.mode)).toEqual(['fxaa', 'msaa']);
+    for (const frame of edgeSmoothing) {
+      expect(frame.pixels, frame.mode).toBe(640 * 360);
+      // Non-vacuity: a pass that never ran changes nothing.
+      expect(frame.changed, frame.mode).toBeGreaterThan(0);
+      // Its edges and no more: 2.4 % of the frame under `fxaa` and 1.8 % under
+      // `msaa` in the pinned Chromium on a Mac. A target three drew into as a
+      // target, and not as the canvas, moves every pixel.
+      expect(frame.changed / frame.pixels, frame.mode).toBeLessThan(0.1);
+      // The sky has no edge in it, so it is the canvas's own bytes: 0 measured.
+      expect(frame.skyDifference, frame.mode).toBeLessThanOrEqual(1);
+      // And the frame is as bright as it was: 0.06 and 0.02 of 255 measured.
+      expect(Math.abs(frame.meanLevel[1] - frame.meanLevel[0]), frame.mode).toBeLessThan(0.5);
+    }
+  });
+});
+
+/**
  * #783 — another rider's name lands over the rider the RENDERER drew.
  *
  * A name is DOM laid over the world (`name-tags.ts`), placed by `camera.ts`
@@ -3960,6 +4011,29 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
         `realistic frame (${String(room.without)} without); every one drawn would add ` +
         `${String(room.withoutTheRule - room.without)}, against ${String(REALISTIC_REMOTE_TRIANGLES)}`,
     );
+  });
+
+  /**
+   * **A smoothed REALISTIC frame keeps its tone and its haze — #4638.** The
+   * required case above draws the stylised world, which three neither tones
+   * nor fogs from #703's table, and which no device smooths. This is the
+   * picture a rider is shown: the wooded frame at the top rung, straight to
+   * the canvas and through each smoothing. Every leaf is an edge, so how many
+   * pixels moved says little here; what must hold is the level of every band
+   * of the frame, from the sky through the haze to the near road.
+   */
+  test('keeps the realistic world’s tone and haze through each edge smoothing — #4638', async ({
+    harnessRun,
+  }) => {
+    const { edgeSmoothing } = await realistic(harnessRun);
+    console.log(`#4638 realistic, smoothed against plain: ${JSON.stringify(edgeSmoothing)}`);
+    expect(edgeSmoothing.map((frame) => frame.mode)).toEqual(['fxaa', 'msaa']);
+    for (const frame of edgeSmoothing) {
+      expect(frame.pixels, frame.mode).toBe(640 * 360);
+      // Non-vacuity: a pass that never ran changes nothing.
+      expect(frame.changed, frame.mode).toBeGreaterThan(0);
+      expect(frame.bandDifference, frame.mode).toBeLessThan(SMOOTHED_BAND_LEVELS);
+    }
   });
 
   test('draws none of a lap race’s five bots near the rider unlit — #3176', async ({

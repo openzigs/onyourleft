@@ -8,8 +8,9 @@
  * stall at the start of a long imported ride. The real `GameView`'s chooser
  * builds the chosen route's path a moment after the choice settles
  * (`GameView.tsx` §`DRAWN_LINE_WARM_DELAY_MS`), and only that route's — and
- * since #2470 only for a ride drawn along it (§`drawnAlongPath`): not for a
- * lap race or a Delivery round, whose riders are drawn beside the road.
+ * since #2470 only for a ride that reads it (§`readsDrawnPath`): not for a lap
+ * race, whose riders are drawn beside the road. A Delivery round's are too,
+ * but since #4554 its traffic is planned on it.
  */
 
 import { act } from 'react';
@@ -29,7 +30,7 @@ import { mount, settle, type Mounted } from '../testing/mount';
 
 import { drawnLineBuilt } from './drawn-line';
 import { DRAWN_LINE_WARM_DELAY_MS, GameView, type GamePort, type RidableRoute } from './GameView';
-import { DELIVERY_CHOICE_TEXT, DELIVERY_SETUP_TEXT, LAP_RACE_CHOICE_TEXT } from './StageChooser';
+import { DELIVERY_SETUP_TEXT, LAP_RACE_CHOICE_TEXT } from './StageChooser';
 import { writeRealisticWorldChoice } from './world-preference';
 
 function ridableRoute(id: string, name: string): RidableRoute {
@@ -155,7 +156,7 @@ describe('the drawn path is built while the rider chooses — #2422’s review',
   });
 });
 
-describe('the drawn path is built only for a ride drawn along it — #2470', () => {
+describe('the drawn path is built only for a ride that reads it — #2470', () => {
   it('builds none for a lap race, and builds it once the race is switched off', async () => {
     // A lap race draws its racers beside the road at their race places
     // (`scene.ts` §`easingLine`), so the path would be built for nothing:
@@ -173,22 +174,17 @@ describe('the drawn path is built only for a ride drawn along it — #2470', () 
     expect(drawnLineBuilt(loop.profile)).toBe(true);
   });
 
-  it('builds none for a Delivery round, and builds it once the round is switched off', async () => {
-    // A round's riders are drawn where its obstacles meet them, beside the
-    // road. Offered only with the realistic world chosen (DL6).
+  it('builds it for a Delivery round, whose traffic is planned on it — #4554', async () => {
+    // Built at the press or, where the town loads late, mid-ride if not here.
+    // Offered only with the realistic world chosen (DL6).
     writeRealisticWorldChoice(localStorage, true);
     globalThis.location.hash = '#/game?play=delivery';
     const route = ridableRoute('a', 'Quarry climb');
     mounted = await mount(<GameView port={portWith([route])} />);
     await settle();
-    // #2579: Delivery's own setup, which has no switch, builds none either.
-    await pastTheDelay();
+    // Delivery's own setup, so it is a round the chooser would start.
+    expect(buttonNamed(DELIVERY_SETUP_TEXT.allOptions)).toBeDefined();
     expect(drawnLineBuilt(route.profile)).toBe(false);
-    await clickThrough(buttonNamed(DELIVERY_SETUP_TEXT.allOptions));
-    expect(switchLabelled(DELIVERY_CHOICE_TEXT.label)?.checked).toBe(true);
-    await pastTheDelay();
-    expect(drawnLineBuilt(route.profile)).toBe(false);
-    await clickThrough(switchLabelled(DELIVERY_CHOICE_TEXT.label));
     await pastTheDelay();
     expect(drawnLineBuilt(route.profile)).toBe(true);
   });

@@ -45,6 +45,8 @@ import {
   BOLLARD_INSET_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOK_KIND,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   LAMP_SETBACK_METRES,
   DOOR_PATH_TRIANGLES_PER_VILLAGE,
@@ -3461,12 +3463,20 @@ describe('the realistic world breathes one air, and the stylised world none of i
     // renderer never binds or builds one — so the first that does (#629's
     // reflections, #701's post pass) is a red build here, not a fog that
     // quietly stops matching its own flat table.
+    //
+    // ⚠️ Since #4638 it builds ONE and binds it in one place: §`EdgeSmoother`'s
+    // target for an edge smoothing, then the canvas again. That target is
+    // marked so that three converts `fogColor` to the output space for it, as
+    // for the canvas (`edge-smoothing.test.ts` holds the mark), so the table
+    // is still right. Exactly those three, in the order written: any other
+    // target, or a bind anywhere else, is still a red build here.
     const renderer = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
     expect(
       renderTargetsIn(renderer),
-      'a render target in three-renderer.ts: convert #622’s fog table with the space three ' +
-        'converts fogColor with (getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
-    ).toEqual([]);
+      'a render target in three-renderer.ts beyond §EdgeSmoother’s: convert #622’s fog table ' +
+        'with the space three converts fogColor with (getUnlitUniformColorSpace), per pass — ' +
+        'see §ATMOSPHERE',
+    ).toEqual(['new WebGLRenderTarget', '.setRenderTarget', '.setRenderTarget']);
   });
 
   it('reads the tripwire above off the parsed code: a comment is not a target, and transmission is — #708', () => {
@@ -3781,8 +3791,20 @@ describe('the street furniture — #1536', () => {
           expect(belt.drawnOf(kind), kind).toBe(expected);
           // Non-vacuity: every kind in a village's worth.
           expect(expected, kind).toBeGreaterThan(0);
-          triangles += expected * trianglesOf({ geometry: belt.shapeOf(kind) });
+          // #4668: but for those drawn as a look, which are painted and counted below.
+          const looked = FURNITURE_LOOKS.filter(
+            (look) => FURNITURE_LOOK_KIND[look] === kind,
+          ).reduce((sum, look) => sum + belt.lookDrawnOf(look), 0);
+          triangles += (expected - looked) * trianglesOf({ geometry: belt.shapeOf(kind) });
           drawn += expected;
+        }
+        if (surface === 'painted') {
+          for (const look of FURNITURE_LOOKS) {
+            const shape = belt.lookShapeOf(look);
+            // The stylised world draws no look, and nor does a belt with no scan of one.
+            if (shape === undefined) expect(belt.lookDrawnOf(look), look).toBe(0);
+            else triangles += belt.lookDrawnOf(look) * trianglesOf({ geometry: shape });
+          }
         }
         const mesh = belt.meshOf(surface);
         expect(trianglesOf(mesh), surface).toBe(triangles);

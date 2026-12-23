@@ -25,6 +25,8 @@ import {
 } from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
+import { RIDE_SIZE_CLASS } from '../design/Button';
 import {
   activateWithKeyboard,
   chooseOption,
@@ -37,6 +39,12 @@ import {
 } from '../testing/mount';
 import { liveRegionsSaying, timesSaid } from '../testing/said-once';
 import type { DownloadableFile } from '../transfer/store-port';
+import {
+  markChangedBySync,
+  SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
+  workoutsChangedBySync,
+} from '../workouts/changed-by-sync';
+import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
 import { WorkoutsView } from './WorkoutsView';
@@ -485,6 +493,26 @@ describe('deleting a workout asks first', () => {
     await settle();
     expect(view.container.textContent).toContain('Deleted “Sweet spot”');
   });
+
+  it('takes the workout’s changed-by-sync mark with it, and leaves another workout’s', async () => {
+    // Marked as a sync marks them, in this device's own storage.
+    markChangedBySync(localStorage, 'workout-1', 1);
+    markChangedBySync(localStorage, 'workout-other', 1);
+    try {
+      const stub = workoutStub(ATHLETE, [workout()]);
+      const view = await render(stub, undefined, 'workout-1');
+      // Asking is not deleting: the mark is still there at the question.
+      await activateWithKeyboard(buttonSaying(view.container, 'Delete: Sweet spot') as HTMLElement);
+      expect(workoutsChangedBySync(localStorage).has('workout-1')).toBe(true);
+      await activateWithKeyboard(buttonSaying(document.body, 'Delete “Sweet spot”') as HTMLElement);
+      await settle();
+      expect(stub.rows()).toEqual([]);
+      // Read back as the Ride screen reads it.
+      expect([...workoutsChangedBySync(localStorage)]).toStrictEqual(['workout-other']);
+    } finally {
+      localStorage.removeItem(SYNC_CHANGED_WORKOUTS_STORAGE_KEY);
+    }
+  });
 });
 
 describe('#3671 — the builder on a grid, its profile always there', () => {
@@ -846,6 +874,19 @@ describe('#3666 — Export and Delete, short and on one row', () => {
     }
     // Delete last, and both in the one row after the table.
     expect(buttons[1]?.className).toContain('oyl-workout-actions__delete');
+  });
+
+  it('leaves Ride it the detail’s one primary, first and 48 px tall — #3667', async () => {
+    const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), []);
+    const actions = queryAll<HTMLElement>(view.container, '.oyl-selected .oyl-button');
+    expect(actions.map((each) => each.textContent)).toEqual([
+      'Ride it: Sweet spot',
+      'Export: Sweet spot',
+      'Delete: Sweet spot',
+    ]);
+    expect(actions.filter((each) => each.matches(PRIMARY_BUTTON_SELECTOR))).toEqual([actions[0]]);
+    expect(actions[0]?.className).toContain(RIDE_SIZE_CLASS);
+    expect(actions[0]?.getAttribute('href')).toBe(hrefForRidingSaved(workout().id));
   });
 });
 

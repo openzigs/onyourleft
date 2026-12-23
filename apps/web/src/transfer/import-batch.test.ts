@@ -35,7 +35,9 @@ import { bestLapIndex } from '../recording/laps';
 
 import { webCryptoDigest } from './browser';
 import { corpusSource } from './corpus';
+import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import {
+  FAILURE_SENTENCE,
   FAULT_SENTENCE,
   faultSentenceKind,
   faultSentences,
@@ -204,6 +206,34 @@ describe('importActivityFiles — a bulk archive', () => {
 
     expect(named(report.outcomes, 'removed-drive/ride.fit').code).toBe('unreadable');
     expect(named(report.outcomes, 'fine.gpx').kind).toBe('imported');
+  });
+
+  it('refuses a file larger than any it reads by its size, without reading it, and carries on', async () => {
+    const open = await openSeeded();
+    let read = 0;
+    const large: ImportSource = {
+      fileName: 'export/everything.tcx',
+      byteLength: MAXIMUM_IMPORT_FILE_BYTES + 1,
+      bytes: async () => {
+        read += 1;
+        return Promise.resolve(new Uint8Array(0));
+      },
+    };
+    // A file exactly at the size is read, and judged by what is in it.
+    const atTheSize: ImportSource = {
+      ...bytesSource('at-the-size.gpx', syntheticRide(4)),
+      byteLength: MAXIMUM_IMPORT_FILE_BYTES,
+    };
+
+    const report = await run(open, [large, atTheSize]);
+
+    const outcome = named(report.outcomes, 'export/everything.tcx');
+    expect(outcome.kind).toBe('failed');
+    expect(outcome.code).toBe('too-large');
+    expect(outcome.reason).toBe(fileTooLargeDetail(MAXIMUM_IMPORT_FILE_BYTES + 1, undefined));
+    expect(read).toBe(0);
+    expect(FAILURE_SENTENCE['too-large']).toBe('This file is larger than this app can import.');
+    expect(named(report.outcomes, 'at-the-size.gpx').kind).toBe('imported');
   });
 
   it('records the archive’s filename as the original-file key, not the ride’s name', async () => {
@@ -912,6 +942,14 @@ describe('a fault on an imported file, said plainly — #4082', () => {
     expect(faultSentences([])).toEqual([]);
   });
 
+  it('says developer field values left out as extra readings, and that the ride is complete', () => {
+    expect(
+      faultSentences([{ code: 'too-many-developer-fields', message: 'the file holds more' }]),
+    ).toEqual([
+      'This file has more extra readings than this app keeps, so some were left out. The ride itself is complete.',
+    ]);
+  });
+
   it('names no number in any sentence, so no coordinate’s value can be in one', () => {
     // CLAUDE.md §6, ADR 0004 decision D: a fault about a coordinate names the
     // field and the constraint. These sentences name neither a value nor an offset.
@@ -931,7 +969,11 @@ describe('a fault on an imported file, said plainly — #4082', () => {
     ['invalid-value', 'readings-left-out'],
     ['duplicate-file-id', 'device-named-twice'],
     ['laps-past-limit', 'laps-past-limit'],
+    ['too-many-laps', 'laps-past-limit'],
     ['broken-lap-mark', 'lap-marks-damaged'],
+    ['too-many-developer-fields', 'extra-readings-left-out'],
+    ['too-many-messages', 'part-unreadable'],
+    ['empty-definition', 'part-unreadable'],
   ] as const)('says a collected %s as %s', (code, kind) => {
     expect(faultSentenceKind(code)).toBe(kind);
   });

@@ -204,4 +204,16 @@ describe('a route that came from the room — #784', () => {
       await roomRouteFrom('not a route', await routeDigest('not a route'), false),
     ).toBeUndefined();
   });
+
+  it('does not ride a route whose line is longer than a route can be, though its digest is the room’s', async () => {
+    // Two points on the equator 91 degrees of longitude apart: about 10 100 km.
+    const long =
+      '<gpx version="1.1"><trk><trkseg>' +
+      '<trkpt lat="0" lon="0.25"><ele>1</ele></trkpt>' +
+      '<trkpt lat="0" lon="91.25"><ele>1</ele></trkpt>' +
+      '</trkseg></trk></gpx>';
+    const sha = await routeDigest(long);
+    expect(await roomRouteFrom(long, sha, false)).toBeUndefined();
+    expect(await roomRouteFrom(long, sha, true)).toBeUndefined();
+  });
 });

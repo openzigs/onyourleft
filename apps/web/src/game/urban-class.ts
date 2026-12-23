@@ -83,6 +83,7 @@ import {
   roadSegmentsNear,
   type BesideTheRoad,
 } from './road-grid';
+import { finished, type Steps } from './steps';
 import { corridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
 
@@ -271,11 +272,16 @@ function boxOf(ring: Float32Array): Box {
  * The urban class of every window of the route, from its corridor and mask.
  * Built once, at the press.
  */
-export function urbanClassMap(
+export function urbanClassMap(...asked: Parameters<typeof urbanClassMapSteps>): UrbanClassMap {
+  return finished(urbanClassMapSteps(...asked));
+}
+
+/** {@link urbanClassMap}, put down between the points of its sweep and its footprints — #4408. */
+export function* urbanClassMapSteps(
   corridor: WorldCorridor,
   mask: LandClassMask,
   profile: RouteProfile,
-): UrbanClassMap {
+): Steps<UrbanClassMap> {
   const total = profile.totalDistance;
   if (!(total > 0)) return NO_URBAN_CLASS;
   const origin = corridorOrigin(profile);
@@ -308,6 +314,7 @@ export function urbanClassMap(
   const alongTolerance = stride * road.step;
   const reach = Math.floor(CORRIDOR_HALF_WIDTH_METRES / URBAN_SAMPLE_METRES);
   for (let point = 0; point < count; point += stride) {
+    yield undefined;
     const along = Math.min(total, point * road.step);
     const ownWindow = Math.min(windows - 1, Math.floor(along / URBAN_WINDOW_METRES));
     // The road's heading here: forward, or backward at its last point.
@@ -390,6 +397,7 @@ export function urbanClassMap(
   for (const building of corridor.buildings) {
     const outer = building.rings[0];
     if (building.kind !== 'building' || outer === undefined || outer.length < 6) continue;
+    yield undefined;
     let cx = 0;
     let cz = 0;
     const vertices = outer.length / 2;

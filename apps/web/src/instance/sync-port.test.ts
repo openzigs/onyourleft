@@ -18,6 +18,7 @@ import {
 } from '@onyourleft/store';
 import {
   createStoreHarness,
+  workoutFor,
   type PersistentStore,
   type StoreHarness,
 } from '@onyourleft/store/testing';
@@ -27,6 +28,7 @@ import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { raceRouteOf } from '../detail/race-consent';
 import { importActivityFiles } from '../transfer/import-batch';
+import { workoutsChangedBySync } from '../workouts/changed-by-sync';
 import { WEB_BUILD_TEXT, type LoadedFrom } from './instance-pin';
 import {
   createInstancePort,
@@ -528,6 +530,41 @@ describe('a sync that fails part-way (#1195)', () => {
       body: { error: { code: 'no-answer' } },
     });
     expect((await failing.bytes('/v1/sync/files/x')).status).toBe(0);
+  });
+});
+
+describe('a saved workout a sync replaces', () => {
+  it('is marked in the storage the port was given, which the Ride screen reads', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await on.harness.write((store) => ensureLocalAthlete(store, NOW));
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const first = workoutFor(LOCAL_ATHLETE, { name: 'First' });
+    const second = { ...first, name: 'Second', workout: { ...first.workout, name: 'Second' } };
+    await on.harness.write((store) => store.putWorkout(first));
+    expect(await on.sync.sync()).toMatchObject({ report: { workoutsPushed: 1, failures: [] } });
+    const base = (await on.harness.write((store) => store.listSyncBase(LOCAL_ATHLETE))).find(
+      (row) => row.kind === 'workout' && row.key === first.id,
+    );
+    if (base === undefined) throw new Error('the first sync left no base row');
+    await on.harness.write((store) => store.putWorkout(second));
+    expect(await on.sync.sync()).toMatchObject({ report: { workoutsPushed: 1, failures: [] } });
+    expect([...workoutsChangedBySync(on.storage)]).toStrictEqual([]);
+
+    // The device as one that last synced before that change: its first
+    // workout, and the base row of its first sync.
+    await on.harness.write(async (store) => {
+      await store.putWorkout(first);
+      await store.putSyncBase(base);
+    });
+    expect(await on.sync.sync()).toMatchObject({
+      kind: 'synced',
+      report: { workoutsPulled: 1, workoutsPushed: 0, failures: [] },
+    });
+    const held = await on.harness.write((store) => store.listWorkouts(LOCAL_ATHLETE));
+    expect(held.map((row) => row.name)).toStrictEqual(['Second']);
+    expect([...workoutsChangedBySync(on.storage)]).toStrictEqual([first.id]);
   });
 });
 

@@ -1240,16 +1240,14 @@ describe('another rider body is fetched when a ride first draws it, and once —
 
     const failed = renderer.riderBodyOfWorld(world, 'female', loaders);
     // Joined while it is in flight, failed or not: one ask.
-    expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).toBe(failed);
+    expect(renderer.riderBodyOfWorld(world, 'female', loaders)).toBe(failed);
     await expect(failed).rejects.toThrow('offline');
     expect(asks).toBe(1);
     expect(world.otherBodies.size).toBe(0);
 
     // PR #2845's review: kept, the failure drew her as the default rider on
     // every later ride of the visit. The next ask is a new load.
-    await expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).rejects.toThrow(
-      'offline',
-    );
+    await expect(renderer.riderBodyOfWorld(world, 'female', loaders)).rejects.toThrow('offline');
     expect(asks).toBe(2);
   });
 
@@ -5605,6 +5603,37 @@ describe('the roadside models, loaded by the product’s own loader — #1274', 
       // shaft, under its ladder bar — not the stylised post's 4.6 m.
       const corner = plannerCornerRoute(150);
       const streets = streetsAt(corner, corridorOrigin(corner), 2, 0, corner.totalDistance);
+      // #4668: and the two scanned looks, read by the same loader and handed
+      // to the same belt — the street seat and the metal can, as their bytes say.
+      for (const [look, model] of [
+        ['street-seat', 'bench'],
+        ['metal-can', 'can'],
+      ] as const) {
+        const facts = roadsideFacts(join(shipped, REALISTIC_ROADSIDE_MODELS[model]));
+        const worn = drawing.furniture.lookShapeOf(look);
+        if (worn === undefined) throw new Error(`${look}: the drawing has no shape for it`);
+        expect(worn.getAttribute('position').count, look).toBe(facts.triangles * 3);
+        expect(worn.getAttribute('position').getY(0), look).toBeCloseTo(
+          facts.position[1] as number,
+          5,
+        );
+      }
+      // ...drawn on the top rung, and as the four kinds on the rung without the litter.
+      const seated = streets
+        .flatMap((street) => street.furniture)
+        .find((item) => item.look === 'street-seat');
+      if (seated === undefined) throw new Error('the fixture seats no street seat');
+      const [top, noLitter] = REALISTIC_LADDER;
+      if (top === undefined || noLitter === undefined) throw new Error('no realistic rungs');
+      expect([top.scenery.litter, noLitter.scenery.litter]).toEqual([true, false]);
+      drawing.setRung(top);
+      drawing.furniture.update(streets, seated);
+      expect(drawing.furniture.lookDrawnOf('street-seat')).toBeGreaterThan(0);
+      drawing.setRung(noLitter);
+      drawing.furniture.update(streets, seated);
+      expect(drawing.furniture.lookDrawnOf('street-seat')).toBe(0);
+      expect(drawing.furniture.drawnOf('bench')).toBeGreaterThan(0);
+      drawing.setRung(top);
       const lit = decorationsFor(
         streets,
         'winter-lights',

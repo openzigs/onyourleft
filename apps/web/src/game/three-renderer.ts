@@ -152,6 +152,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  type Camera,
   CanvasTexture,
   CircleGeometry,
   Color,
@@ -188,6 +189,7 @@ import {
   NearestFilter,
   NoToneMapping,
   OctahedronGeometry,
+  OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
   PMREMGenerator,
@@ -223,6 +225,7 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
+  WebGLRenderTarget,
   Bone,
   type DepthModes,
   type Material,
@@ -243,6 +246,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // D-2: *"three 0.185.1 already ships PMREMGenerator, the HDR loader, GLTFLoader
 // and KTX2Loader"*), so this adds no dependency and `DEP001` is not engaged.
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+// #4638: three's own FXAA shader, in the same package, for {@link EdgeSmoother}.
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 // ⚠️ **#618: the realistic textures are KTX2**, and three 0.185.1 ships this
 // loader too (ADR 0026 D-2, D-8). Its transcoder is Binomial's Apache-2.0 Basis
 // Universal, vendored inside `three`, which `DEP001` cannot see — so it is
@@ -497,7 +502,7 @@ import {
   type HorizonRelief,
   type TerrainMesh,
 } from './landform';
-import type { QualitySettings } from './quality';
+import type { EdgeSmoothing, QualitySettings } from './quality';
 import { MOTIONS, motionPose } from './gait';
 import {
   ANIMATION_BYTES_PER_TEXEL,
@@ -631,9 +636,11 @@ import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   type FurnitureItem,
   type FurnitureKind,
+  type FurnitureLook,
   type FurnitureSurface,
   type PavementMesh,
   type VillageStreet,
@@ -748,6 +755,7 @@ import {
   MAPPED_KIT_NEAR_MAX,
   MAPPED_KIT_STRIDE_METRES,
   COURSE_DRESSING_TRIANGLES,
+  DELIVERY_OBSTACLE_INSTANCES_MAX,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
@@ -2718,6 +2726,100 @@ const FURNITURE_STYLE: Readonly<
       },
     ],
   },
+};
+
+/** A bike rack's and a sign's pole's metal: a galvanised grey. This repository's own. */
+const GALVANISED = 0x8d9296;
+
+/** A blank sign's plate: a muted blue, with nothing on it. This repository's own. */
+const SIGN_BLUE = 0x2c5a8c;
+
+/** A marker post's timber: a weathered brown. This repository's own. */
+const POST_TIMBER = 0x7a5c3e;
+
+/** The looks that are a scan — #4668 — and the roadside model each is. @see REALISTIC_ROADSIDE_MODELS */
+export const FURNITURE_LOOK_MODEL = {
+  'street-seat': 'bench',
+  'metal-can': 'can',
+} as const satisfies Partial<Record<FurnitureLook, StreetModel>>;
+
+/** A look that is a scan. @see FURNITURE_LOOK_MODEL */
+type ScannedLook = keyof typeof FURNITURE_LOOK_MODEL;
+
+/**
+ * The looks built from numbers — #4668 (`streets.ts` §`FurnitureLook`), as
+ * {@link FURNITURE_STYLE}'s kinds are, each standing on its base at y = 0 with
+ * its front (+z) to the road and `x` along it. No source this world admits
+ * publishes a park lamp on a post, a bike rack or a sign with nothing on it
+ * (Poly Haven's API, read 2026-12-22: its `street_lamp_02` is a lantern on a
+ * wall bracket), and each is a few tubes and boxes; so they are this
+ * repository's own, drawn only by the realistic world, in its painted mesh.
+ *
+ * ⚠️ **No look is more triangles than the shape of its kind**
+ * (`streets.ts` §`FURNITURE_LOOK_KIND`), which is what keeps
+ * `realistic-budget.ts` §`REALISTIC_STREET_TRIANGLES` where it was:
+ *
+ * | look | triangles | its kind's | what it is |
+ * |---|--:|--:|---|
+ * | `park-lamp` | 208 | 223 | 3.6 m: a globe on a slim post, its globe lit at dusk |
+ * | `bike-rack` | 56 | 64 | two hoops 0.8 m tall, across the pavement, 0.6 m apart |
+ * | `blank-sign` | 60 | 64 | a round plate 0.6 m across at 2.05 m, facing along the street |
+ * | `marker-post` | 24 | 64 | a timber post 1.05 m tall with a pale band |
+ *
+ * `realistic-renderer.test.ts` §"the street furniture's looks" re-counts them
+ * off the belt's own shapes.
+ */
+const FURNITURE_LOOK_PARTS: Readonly<
+  Record<Exclude<FurnitureLook, ScannedLook>, readonly FurniturePart[]>
+> = {
+  'park-lamp': [
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.09, 0.11, 0.3, 8).translate(0, 0.15, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.045, 0.055, 2.75, 8).translate(0, 1.675, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.1, 0.05, 0.1, 8).translate(0, 3.1, 0),
+    },
+    {
+      colour: STREET_CREAM,
+      geometry: () => new SphereGeometry(0.2, 8, 6).translate(0, 3.33, 0),
+      lantern: true,
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.03, 0.12, 0.07, 8).translate(0, 3.55, 0),
+    },
+  ],
+  'bike-rack': [-0.3, 0.3].flatMap((x) => [
+    // Two legs, open tubes whose ends the ground and the top bar cover...
+    ...[-0.3, 0.3].map((z) => ({
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.025, 0.025, 0.8, 4, 1, true).translate(x, 0.4, z),
+    })),
+    // ...and the bar across them.
+    { colour: GALVANISED, geometry: () => block(0.05, 0.05, 0.65, x, 0.775, 0) },
+  ]),
+  'blank-sign': [
+    {
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.03, 0.03, 2.3, 6, 1, true).translate(0, 1.15, 0),
+    },
+    {
+      colour: SIGN_BLUE,
+      // Its faces along the street, to whoever rides up it.
+      geometry: () =>
+        new CylinderGeometry(0.3, 0.3, 0.02, 12).rotateZ(Math.PI / 2).translate(0.045, 2.05, 0),
+    },
+  ],
+  'marker-post': [
+    { colour: POST_TIMBER, geometry: () => block(0.14, 1.05, 0.14) },
+    { colour: STREET_CREAM, geometry: () => block(0.15, 0.09, 0.15, 0, 0.82, 0) },
+  ],
 };
 
 /**
@@ -10817,6 +10919,12 @@ export function readsTextureLodBias(material: Material): boolean {
  *   its own that it cannot see — `PMREMGenerator` (which draws only the
  *   equirectangular sky, never a fogged material) and the shadow map (drawn
  *   with three's depth materials, which take no fog).
+ *   ⚠️ **Since #4638 this file does bind one**: {@link EdgeSmoother} draws
+ *   the fogged world into a target when a rung asks for an edge smoothing
+ *   (none does). That target is marked so that three converts `fogColor` to
+ *   the OUTPUT space for it, as for the canvas, which is what keeps this
+ *   table right; `edge-smoothing.test.ts` holds the mark, and the tripwire
+ *   names that one target and its two binds and still fails on any other.
  * - `oylFogShare`: `realistic-light.ts` §`REALISTIC_FOG_DIRECTION_SHARE`, or 0
  *   where the horizon is not the photographed sky's (#544's control).
  * - `oylSkyTurn`: `realistic-light.ts` §`skyRotation`, so a direction in the
@@ -14026,14 +14134,23 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       ['color', DUSK_LIT_ATTRIBUTE],
     );
   }
-  const tile = style.surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
-  const parts = style.parts.map((part) => {
+  return realisticPartsGeometry(style.parts, style.surface, kind);
+}
+
+/** `parts` as one geometry the realistic world's `surface` wears. @see furnitureGeometry */
+function realisticPartsGeometry(
+  from: readonly FurniturePart[],
+  surface: FurnitureSurface,
+  name: string,
+): BufferGeometry {
+  const tile = surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
+  const parts = from.map((part) => {
     const projected = projectedInMetres(part.geometry(), { across: tile, up: tile }, 1, false);
     // The photographed slats wear the photograph's own colour; every other
     // part its paint, which the planks' map darkens to a frame on a bench.
     paintGrounded(
       projected,
-      style.surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
+      surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
       1,
       false,
     );
@@ -14042,7 +14159,7 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
   });
   const joined = mergeGeometries(parts);
   for (const part of parts) part.dispose();
-  if (joined === null) throw new Error(`${kind}: its parts could not be merged`);
+  if (joined === null) throw new Error(`${name}: its parts could not be merged`);
   return joined;
 }
 
@@ -14150,8 +14267,16 @@ interface LitterPiece {
   readonly rotation: number;
 }
 
-/** What a street piece is drawn as: a furniture kind, or a kind of litter. */
-type StreetShape = StreetPiece['kind'];
+/** Whether a street piece is a piece of litter. */
+function isLitterPiece(piece: StreetPiece): piece is LitterPiece {
+  return piece.kind === 'litter-bag' || piece.kind === 'litter-tyre';
+}
+
+/** What a street piece is drawn as: a furniture kind, one of its looks (#4668), or a kind of litter. */
+type StreetShape = StreetPiece['kind'] | `look-${FurnitureLook}`;
+
+/** A piece no frame holds: what a mesh is said to hold when it must be built again. @see FurnitureBelt.setLooks */
+const NO_PIECE: StreetPiece = Object.freeze({ kind: 'litter-bag', x: 0, y: 0, z: 0, rotation: 0 });
 
 /**
  * Every piece in `items` as one geometry: `shapes`' own, each piece's turned
@@ -14162,12 +14287,14 @@ type StreetShape = StreetPiece['kind'];
 function furnitureSurfaceGeometry(
   items: readonly StreetPiece[],
   shapes: ReadonlyMap<StreetShape, BufferGeometry>,
+  /** #4668: which of `shapes` a piece is drawn as — its kind's, unless it wears a look. */
+  shapeOf: (item: StreetPiece) => StreetShape = (item) => item.kind,
 ): BufferGeometry {
   const [first] = shapes.values();
   const names = first === undefined ? [] : Object.keys(first.attributes);
   let vertices = 0;
   for (const item of items) {
-    vertices += (shapes.get(item.kind) as BufferGeometry).getAttribute('position').count;
+    vertices += (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute('position').count;
   }
   const geometry = new BufferGeometry();
   for (const name of names) {
@@ -14175,7 +14302,7 @@ function furnitureSurfaceGeometry(
     const out = new Float32Array(vertices * size);
     let at = 0;
     for (const item of items) {
-      const source = (shapes.get(item.kind) as BufferGeometry).getAttribute(name);
+      const source = (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute(name);
       const values = source.array as Float32Array;
       if (name === 'position' || name === 'normal') {
         const cos = Math.cos(item.rotation);
@@ -14242,6 +14369,19 @@ function furnitureSurfaceGeometry(
  * painted — so the painted mesh is drawn on every frame a piece is: no call
  * of its own, and none on an open verge or in the wooded hold, which have no
  * street. At most `litter.ts` §`LITTER_CAPACITY` a frame.
+ *
+ * ⚠️ **Since #4668 a piece may be drawn as a LOOK** (`streets.ts`
+ * §`FurnitureLook`): the realistic belt's painted mesh holds a second shape
+ * for some pieces — a street seat for a bench, a metal can or a bike rack
+ * for a bin, a blank sign or a marker post for a bollard, a park's lamp for
+ * a lamp post — two of them Poly Haven's scans ({@link FURNITURE_LOOK_MODEL})
+ * and four from numbers ({@link FURNITURE_LOOK_PARTS}). A piece wearing one
+ * is merged into the painted mesh whatever its kind's own shape wears, so a
+ * street seat leaves the planks' mesh; it is still counted as its kind
+ * ({@link FURNITURE_CAPACITY}), and no look is heavier than its kind's shape,
+ * so the street's calls and its triangle ceiling are where they were. The
+ * stylised belt has no look and draws every piece as its kind, and so does a
+ * realistic one loaded without the roadside models (`setRealisticRoadside`).
  */
 export class FurnitureBelt {
   readonly #meshes = new Map<FurnitureSurface, Mesh>();
@@ -14261,6 +14401,10 @@ export class FurnitureBelt {
   readonly #litters: boolean;
   /** #3282: whether this rung draws the litter it has. @see setLitter */
   #litterOn = true;
+  /** #4668: whether this rung draws a piece as its look. @see setLooks */
+  #looksOn = true;
+  /** How many pieces the last frame drew as each look. @see lookDrawnOf */
+  readonly #lookDrawn = new Map<FurnitureLook, number>();
   /** How many pieces of litter of each kind the last frame drew. @see litterDrawnOf */
   readonly #litterDrawn = new Map<LitterKind, number>();
   /** This frame's anchors drawn — reused. @see update */
@@ -14281,6 +14425,8 @@ export class FurnitureBelt {
     lamp?: RoadsideGeometry,
     /** #1274: the litter the realistic world lays on a village's pavements. */
     litter?: RealisticLitter,
+    /** #4668: the scanned looks' models; the looks from numbers need none. @see FURNITURE_LOOK_MODEL */
+    scans?: Readonly<Partial<Record<ScannedLook, RoadsideGeometry>>>,
   ) {
     this.#litters = world === 'realistic' && litter !== undefined;
     for (const surface of FURNITURE_SURFACES) {
@@ -14333,6 +14479,27 @@ export class FurnitureBelt {
         shapes.set('litter-bag', roadsideFurnitureGeometry(litter.bag));
         shapes.set('litter-tyre', roadsideFurnitureGeometry(laidFlat(litter.tyre)));
       }
+      // #4668: the looks, every one painted in its own vertices: a scan where
+      // its model was loaded, and the rest from numbers. With the roadside
+      // models or not at all (`scans`): a load without them draws the street
+      // as it was before #1274, and a park's lamp is held under the scanned
+      // lamp post's triangles, not the 88 of the one before it.
+      if (surface === 'painted' && world === 'realistic' && scans !== undefined) {
+        for (const look of FURNITURE_LOOKS) {
+          if (look in FURNITURE_LOOK_MODEL) {
+            const scan = scans?.[look as ScannedLook];
+            if (scan !== undefined) shapes.set(`look-${look}`, roadsideFurnitureGeometry(scan));
+            continue;
+          }
+          const built = realisticPartsGeometry(
+            FURNITURE_LOOK_PARTS[look as Exclude<FurnitureLook, ScannedLook>],
+            'painted',
+            look,
+          );
+          shapes.set(`look-${look}`, built.index === null ? built : built.toNonIndexed());
+          if (built.index !== null) built.dispose();
+        }
+      }
       this.#shapes.set(surface, shapes);
       this.#held.set(surface, []);
       this.#inReach.set(surface, []);
@@ -14345,11 +14512,36 @@ export class FurnitureBelt {
     }
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
   }
 
   addTo(scene: Scene): void {
     for (const mesh of this.#meshes.values()) scene.add(mesh);
   }
+
+  /** One piece drawn as `look`, in its own frame, or none: this belt draws it as its kind — #4668. */
+  lookShapeOf(look: FurnitureLook): BufferGeometry | undefined {
+    return this.#shapes.get('painted')?.get(`look-${look}`);
+  }
+
+  /** How many pieces the last frame drew as `look` — #4668. */
+  lookDrawnOf(look: FurnitureLook): number {
+    return this.#lookDrawn.get(look) ?? 0;
+  }
+
+  /** The look `item` is drawn as this frame, or none: its kind's own shape. */
+  #lookOf(item: FurnitureItem): FurnitureLook | undefined {
+    return this.#looksOn && item.look !== undefined && this.lookShapeOf(item.look) !== undefined
+      ? item.look
+      : undefined;
+  }
+
+  /** The shape a piece is drawn as. @see furnitureSurfaceGeometry */
+  readonly #shapeOf = (piece: StreetPiece): StreetShape => {
+    if (isLitterPiece(piece)) return piece.kind;
+    const look = this.#lookOf(piece);
+    return look === undefined ? piece.kind : `look-${look}`;
+  };
 
   /** One piece of litter of `kind`, in its own frame, or none: the belt draws no litter. */
   litterShapeOf(kind: LitterKind): BufferGeometry | undefined {
@@ -14416,6 +14608,19 @@ export class FurnitureBelt {
     this.#litterOn = on;
   }
 
+  /**
+   * Whether this rung draws a piece as its look — #4668, from the next frame:
+   * off, every piece is its kind's own shape, the four a street always had.
+   * The same switch as the litter's (`QualitySettings.scenery.litter`): both
+   * are a street's dressing, and neither is a call.
+   */
+  setLooks(on: boolean): void {
+    if (on === this.#looksOn) return;
+    this.#looksOn = on;
+    // The same pieces, drawn as other shapes: every mesh is built again.
+    for (const surface of FURNITURE_SURFACES) this.#held.set(surface, [NO_PIECE]);
+  }
+
   /** Shades the furniture, or stops shading it — #286. @see QualitySettings.shading */
   setShading(shading: QualitySettings['shading']): void {
     for (const [surface, mesh] of this.#meshes) {
@@ -14430,6 +14635,7 @@ export class FurnitureBelt {
   ): void {
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
     if (this.#shown && this.#switchedOn) {
@@ -14439,7 +14645,12 @@ export class FurnitureBelt {
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
           this.#drawn.set(item.kind, drawn + 1);
-          this.#inReach.get(FURNITURE_STYLE[item.kind].surface)?.push(item);
+          // #4668: a look is painted, whatever its kind's own shape wears.
+          const look = this.#lookOf(item);
+          if (look !== undefined) this.#lookDrawn.set(look, (this.#lookDrawn.get(look) ?? 0) + 1);
+          this.#inReach
+            .get(look === undefined ? FURNITURE_STYLE[item.kind].surface : 'painted')
+            ?.push(item);
           this.#anchors.add(item);
         }
       }
@@ -14467,6 +14678,7 @@ export class FurnitureBelt {
         mesh.geometry = furnitureSurfaceGeometry(
           reach,
           this.#shapes.get(surface) as ReadonlyMap<StreetShape, BufferGeometry>,
+          this.#shapeOf,
         );
       }
       mesh.visible = this.#shown && reach.length > 0;
@@ -17845,6 +18057,9 @@ export const DELIVERY_REALISTIC_OBSTACLE_TRIANGLES = 1_637;
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no matrix. */
 const DELIVERY_MATRIX = new Matrix4();
 
+/** Reused by {@link DeliveryBelt.update}: a moving car tipped up its road (#4554). */
+const DELIVERY_TIP = new Matrix4();
+
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no colour. */
 const DELIVERY_PAINT_COLOUR = new Color();
 
@@ -17873,6 +18088,9 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Not frustum-culled**: three works an instanced mesh's bounding sphere
  * out once and keeps it, and these move every frame. Three calls are all a
  * cull could save.
+ *
+ * #4554: a round's moving cars (`port.ts` §`SceneFrame.movingCars`) are more
+ * instances of the obstacles' mesh, so they add no call ({@link DeliveryBelt.update}).
  *
  * Instances are rewritten every frame that carries a round, a matrix each:
  * at most {@link DELIVERY_PIECE_CAPACITY} of each, 16 floats an instance.
@@ -18053,13 +18271,15 @@ export class DeliveryBelt {
    * {@link MARKER_TRUE_SIZE_WITHIN_METRES} is drawn larger
    * ({@link markerScaleAt}). Without one, every marker is its true size.
    * `rain` is whether the frame is in rain: its round's, or since PR #3409
-   * an ordinary ride's look, which has no round and still rains.
+   * an ordinary ride's look, which has no round and still rains. `moving` is
+   * the round's traffic (#4554), drawn only on a frame that carries a round.
    */
   update(
     view: DeliveryInView | undefined,
     eye?: { readonly x: number; readonly y?: number; readonly z: number },
     seconds = 0,
     rain = view?.weather?.rain === true,
+    moving: readonly MovingCar[] = NO_MOVING_CARS,
   ): void {
     // #2366: rain round the eye, falling with the ride's clock, unless the
     // rider asked for reduced motion; no frame that is not in rain draws it.
@@ -18084,6 +18304,7 @@ export class DeliveryBelt {
     const obstacles = view?.obstacles ?? NO_DELIVERY_OBSTACLES;
     this.#place(this.#meshes.obstacles, obstacles);
     const count = this.#meshes.obstacles.count;
+    const driving = this.#drive(count, view === undefined ? NO_MOVING_CARS : moving);
     const packed = this.#obstacles.array as Float32Array;
     for (let at = 0; at < count; at += 1) {
       const piece = obstacles[at] as DeliveryObstaclePiece;
@@ -18119,13 +18340,56 @@ export class DeliveryBelt {
         lamps[at * 3 + 2] = body;
       }
     }
-    if (count > 0) {
+    if (count + driving > 0) {
       this.#obstacles.needsUpdate = true;
       if (this.#car !== undefined) {
         this.#poses.needsUpdate = true;
         this.#lamps.needsUpdate = true;
       }
     }
+  }
+
+  /**
+   * A round's moving cars into the obstacles' instances from `from` on, and
+   * how many — #4554, ADR 0114 D-4: no call of their own, and no more than
+   * {@link DELIVERY_OBSTACLE_INSTANCES_MAX} with the obstacles. Each is a
+   * parked car's shape in its own body and paint, tipped up its road, its
+   * wheels rolled and steered as the car pulling out's are
+   * ({@link deliveryCarPose}) and no indicator lit: only a hazard shows
+   * lights (D-1.2). None where the realistic cars are not loaded.
+   */
+  #drive(from: number, moving: readonly MovingCar[]): number {
+    const car = this.#car;
+    if (car === undefined) return 0;
+    const count = Math.min(moving.length, Math.max(0, DELIVERY_OBSTACLE_INSTANCES_MAX - from));
+    if (count === 0) return 0;
+    const mesh = this.#meshes.obstacles;
+    const packed = this.#obstacles.array as Float32Array;
+    const poses = this.#poses.array as Float32Array;
+    const lamps = this.#lamps.array as Float32Array;
+    for (let each = 0; each < count; each += 1) {
+      const at = from + each;
+      const driven = moving[each] as MovingCar;
+      const body = parkedCarBody(driven, car.bodies.length);
+      const { wheelbase, wheelRadius } = car.bodies[body] as DeliveryCarBody;
+      const pose = deliveryCarPose(movingCarMotion(driven, wheelbase), { wheelbase, wheelRadius });
+      DELIVERY_MATRIX.makeRotationY(driven.heading).multiply(
+        DELIVERY_TIP.makeRotationX(-driven.pitch),
+      );
+      DELIVERY_MATRIX.setPosition(driven.x, driven.y, driven.z);
+      mesh.setMatrixAt(at, DELIVERY_MATRIX);
+      const paint = parkedCarPaintOf(driven, PARKED_CAR_PAINTS.length);
+      this.#paintOf[at] = paint;
+      DELIVERY_PAINT_COLOUR.set(PARKED_CAR_PAINTS[paint] as number);
+      DELIVERY_PAINT_COLOUR.toArray(packed, at * 4);
+      packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf('parked-car');
+      poses.set([pose.roll, pose.steer, pose.pitch, pose.lean], at * 4);
+      lamps.set([pose.left, pose.right, body], at * 3);
+    }
+    mesh.count = from + count;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = this.#shown;
+    return count;
   }
 
   /** `pieces` into `mesh`'s instances, scaled by their distance from `eye` when one is given (#2453). */
@@ -21130,6 +21394,20 @@ const POSE_PART: Readonly<Record<DeliveryCarRole, number>> = {
   'indicator-right': 1,
 };
 
+/**
+ * How a moving car's wheels and body move, as {@link deliveryCarPose} takes
+ * it — #3283, and a round's since #4554: rolled by how far it has driven, its
+ * front wheels steered into its road's bend. No indicator, in either belt.
+ */
+function movingCarMotion(car: MovingCar, wheelbase: number): DeliveryCarMotion {
+  return {
+    travelledMetres: car.travelled,
+    speedMetresPerSecond: car.speed,
+    steerRadians: Math.atan(wheelbase * car.curvature),
+    braking: 0,
+  };
+}
+
 /** `body` of `car` with its wheels, each corner's part and pivot beside it. */
 function movingCarShapeOf(car: DeliveryCarGeometry, body: number): MovingCarShape {
   const shape = parkedCarShapeOf(car, body, 'near');
@@ -21397,15 +21675,7 @@ export class ParkedCarBelt {
       const body = this.#bodies[parkedCarBody(car, this.#bodies.length)] as DeliveryCarBody;
       // The Delivery car's pose: its wheels rolled by how far it has driven,
       // its front ones steered into its road's bend.
-      const pose = deliveryCarPose(
-        {
-          travelledMetres: car.travelled,
-          speedMetresPerSecond: car.speed,
-          steerRadians: Math.atan(body.wheelbase * car.curvature),
-          braking: 0,
-        },
-        body,
-      );
+      const pose = deliveryCarPose(movingCarMotion(car, body.wheelbase), body);
       this.#place(car);
       for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
         const to = (at + corner) * 3;
@@ -31020,6 +31290,10 @@ class RealisticDrawing {
       world.structures.get('planks'),
       world.roadside?.lamp,
       world.litter,
+      // #4668: the scanned looks, with the lamp's models or not at all.
+      world.roadside === undefined
+        ? undefined
+        : { 'street-seat': world.roadside.bench, 'metal-can': world.roadside.can },
     );
     this.lampModelled = world.roadside !== undefined;
     // #2722: the scenery cyclists' bodies seated by the riders' own pose.
@@ -31225,6 +31499,7 @@ class RealisticDrawing {
    */
   setRung(settings: QualitySettings): void {
     this.furniture.setLitter(settings.scenery.litter);
+    this.furniture.setLooks(settings.scenery.litter);
     this.people.setFarBand(settings.scenery.farPeople);
     this.vegetation.setNearestTrees(settings.nearestTrees);
     this.#mappedReach = settings.mappedBuildingReach;
@@ -32713,6 +32988,219 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
   return view instanceof ThreeGameView ? view.sceneMaterials() : [];
 }
 
+/*
+ * Smoother edges for the drawn world, as a pass after it — #4638.
+ *
+ * The world is drawn with no antialiasing (the canvas is made
+ * `antialias: false`), so a leaf card, a lane line and a kerb are stepped.
+ * #4618's spike smoothed them with four samples a pixel in a half-float
+ * target, which halved the test tablet's frame rate. #4638 asks which
+ * smoothing that tablet can afford, so this section holds the two candidates
+ * that need a pass of their own, behind one setting
+ * (`quality.ts` §`QualitySettings.edgeSmoothing`). What the tablet could
+ * afford, and so what a ride there starts with, is `fxaa` at 0.83 of the
+ * pixels (`quality.ts` §`smoothedRung` has the measurement):
+ *
+ * | Mode | What is drawn |
+ * |---|---|
+ * | `none` | the world straight to the canvas, as before. No target, no pass |
+ * | `fxaa` | the world into a target the size of the drawing buffer, then one pass over it: three's own FXAA shader |
+ * | `msaa` | the world into a target of {@link MSAA_SAMPLES} samples a pixel, resolved, then one pass that copies it |
+ *
+ * The third candidate, drawing slightly below full resolution, needs none of
+ * this: it is the ladder's own `renderScale`.
+ *
+ * ## ⚠️ The target is drawn into exactly as the canvas is
+ *
+ * three treats a render target differently from the canvas in three ways:
+ * no tone mapping, the linear working colour space out of every program, and
+ * `fogColor` and every other unlit uniform colour converted to that linear
+ * space. The third is #703's hazard: {@link ATMOSPHERE} hands
+ * every program a fog table converted ONCE, to the output space.
+ *
+ * {@link smoothingTarget} therefore marks its target the way three marks a
+ * WebXR layer's (`isXRRenderTarget`), with the output colour space on its
+ * texture. For such a target three keeps the tone mapping
+ * (`WebGLRenderer.js` §`setProgram`, `WebGLPrograms.js` §`getParameters`),
+ * writes the output space, and converts unlit colours to it
+ * (`UniformsUtils.js` §`getUnlitUniformColorSpace`). So the bytes in the
+ * target are the bytes the canvas would have held, the fog table is still the
+ * fog it was blended from, and the pass after it copies or filters display
+ * values, which is what FXAA is written for. `edge-smoothing.test.ts` holds
+ * the mark.
+ *
+ * ⚠️ That flag is three's internal contract, read at the pinned version
+ * (0.187.0). A three upgrade that changes any of those three sites changes
+ * the picture with a smoothing on, and no jsdom test can see it. The browser
+ * gate does: `game.browser.spec.ts` §"#4638" draws one frame straight to the
+ * canvas and through each smoothing, and fails if more than the edges moved
+ * (with the mark taken off, every pixel does). That frame is the stylised
+ * world's, which is neither toned nor fogged from #703's table; the nightly
+ * realistic case beside it holds those two.
+ */
+
+/**
+ * Samples a pixel in `msaa`: **2**, the issue's own figure. Four is what
+ * #4618 measured and the tablet could not afford.
+ */
+export const MSAA_SAMPLES = 2;
+
+/**
+ * The target a smoothed frame is drawn into: the drawing buffer's size, eight
+ * bits a channel as the canvas is, a depth buffer, and {@link MSAA_SAMPLES}
+ * samples for `msaa`. Drawn into exactly as the canvas is: the section above
+ * {@link MSAA_SAMPLES} says how, and why it must be.
+ *
+ * ⚠️ `internalFormat` is named so that the multisampled buffer and the
+ * texture it resolves into are the same format. Left to three, an sRGB
+ * texture is `SRGB8_ALPHA8` and an XR target's buffer `RGBA8`, and WebGL 2
+ * refuses to resolve one into the other.
+ */
+export function smoothingTarget(
+  mode: Exclude<EdgeSmoothing, 'none'>,
+  width: number,
+  height: number,
+): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(width, height, {
+    samples: mode === 'msaa' ? MSAA_SAMPLES : 0,
+    type: UnsignedByteType,
+    colorSpace: SRGBColorSpace,
+    internalFormat: 'RGBA8',
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+  });
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return target;
+}
+
+/** The pass that copies a resolved frame to the canvas, value for value. */
+const COPY_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = vec4( texture2D( tDiffuse, vUv ).rgb, 1.0 );
+  }`;
+
+/**
+ * Draws a frame with a rung's edge smoothing — #4638. One a view; it holds a
+ * target only while a smoothing is on, sized to the drawing buffer it was
+ * last asked to draw.
+ */
+export class EdgeSmoother {
+  #target: WebGLRenderTarget | undefined;
+  #targetMode: EdgeSmoothing = 'none';
+  readonly #scene = new Scene();
+  readonly #camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #fxaa = new ShaderMaterial({
+    name: 'oyl-edge-fxaa',
+    uniforms: { tDiffuse: { value: null }, resolution: { value: new Vector2(1, 1) } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FXAAShader.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #copy = new ShaderMaterial({
+    name: 'oyl-edge-copy',
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: COPY_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #quad = new Mesh(new PlaneGeometry(2, 2), this.#copy);
+  readonly #size = new Vector2();
+
+  constructor() {
+    this.#quad.frustumCulled = false;
+    this.#scene.add(this.#quad);
+  }
+
+  /**
+   * Draws `scene` to the canvas with `mode`. `none` is `renderer.render` and
+   * nothing else, and lets go of a target a smoothed frame left.
+   *
+   * three's own counters (`renderer.info.render`) hold the world AND the pass
+   * after a smoothed frame: one call and two triangles more than the world.
+   */
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, mode: EdgeSmoothing): void {
+    if (mode === 'none') {
+      this.#release();
+      renderer.render(scene, camera);
+      return;
+    }
+    renderer.getDrawingBufferSize(this.#size);
+    const width = Math.max(1, Math.floor(this.#size.x));
+    const height = Math.max(1, Math.floor(this.#size.y));
+    const target = this.#targetFor(mode, width, height);
+    const material = mode === 'fxaa' ? this.#fxaa : this.#copy;
+    (material.uniforms.tDiffuse as { value: unknown }).value = target.texture;
+    if (mode === 'fxaa') {
+      (this.#fxaa.uniforms.resolution as { value: Vector2 }).value.set(1 / width, 1 / height);
+    }
+    this.#quad.material = material;
+    const counting = renderer.info.autoReset;
+    renderer.info.reset();
+    renderer.info.autoReset = false;
+    try {
+      renderer.setRenderTarget(target);
+      try {
+        renderer.render(scene, camera);
+      } finally {
+        // A frame that throws (`ride-fault.ts`) must not leave the next one
+        // drawing into the target.
+        renderer.setRenderTarget(null);
+      }
+      renderer.render(this.#scene, this.#camera);
+    } finally {
+      renderer.info.autoReset = counting;
+    }
+  }
+
+  /** The target a smoothed frame is being drawn into, or `undefined` with none on. For the tests. */
+  get target(): WebGLRenderTarget | undefined {
+    return this.#target;
+  }
+
+  dispose(): void {
+    this.#release();
+    this.#fxaa.dispose();
+    this.#copy.dispose();
+    this.#quad.geometry.dispose();
+  }
+
+  #targetFor(
+    mode: Exclude<EdgeSmoothing, 'none'>,
+    width: number,
+    height: number,
+  ): WebGLRenderTarget {
+    let target = this.#target;
+    if (target !== undefined && this.#targetMode !== mode) {
+      // Samples are fixed when a target's buffers are made.
+      this.#release();
+      target = undefined;
+    }
+    if (target === undefined) {
+      target = smoothingTarget(mode, width, height);
+      this.#target = target;
+      this.#targetMode = mode;
+    } else if (target.width !== width || target.height !== height) {
+      target.setSize(width, height);
+    }
+    return target;
+  }
+
+  #release(): void {
+    this.#target?.dispose();
+    this.#target = undefined;
+    this.#targetMode = 'none';
+  }
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -32933,6 +33421,8 @@ class ThreeGameView implements GameView {
   /** PR #2522: this frame's shade of the scenery and share of the route's light. @see WeatherShading */
   readonly #weatherShading = new WeatherShading();
   #quality: QualitySettings;
+  /** #4638: draws the frame with the rung's edge smoothing. @see QualitySettings.edgeSmoothing */
+  readonly #edges = new EdgeSmoother();
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -33104,7 +33594,9 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
     }
-    this.#renderer.render(this.#scene, this.#camera);
+    // #4638: with the edge smoothing this device started the ride with, which
+    // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
+    this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
   }
 
   /** Everything {@link render} does to the scene before it draws it. */
@@ -33133,13 +33625,11 @@ class ThreeGameView implements GameView {
     // ground is painted on every rung.
     this.#updateParkDressing(this.#quality.scenery.parkDressing ? park : undefined);
     // #3278: the parked cars in reach, the realistic world's alone.
+    const cars = this.#drawing === 'realistic' && this.#quality.scenery.parkedCars;
+    // #4554: a Delivery round's moving cars are the Delivery belt's.
     this.#updateParkedCars(
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.parkedCars
-        : undefined,
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.movingCars
-        : undefined,
+      cars ? frame.parkedCars : undefined,
+      cars && frame.delivery === undefined ? frame.movingCars : undefined,
     );
     // #3286: and the life in the fields, its bales by the season the view was
     // told, on a rung that draws it (#3282).
@@ -33301,7 +33791,12 @@ class ThreeGameView implements GameView {
     this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);
     // #1814: and a Delivery round's pieces, on a frame that carries one;
     // #2453: its far markers enlarged by their distance from the eye.
-    this.#updateDelivery(frame.delivery, rig.eye, frame.water.seconds);
+    this.#updateDelivery(
+      frame.delivery,
+      rig.eye,
+      frame.water.seconds,
+      cars ? frame.movingCars : undefined,
+    );
     // #1902: and a lap race's pieces and its racers' hit effects, likewise.
     this.#updateLapRace(frame.lapRace, frame.markers);
     this.#updateMarkers(
@@ -33425,6 +33920,7 @@ class ThreeGameView implements GameView {
     view: DeliveryInView | undefined,
     eye: { readonly x: number; readonly y: number; readonly z: number },
     seconds: number,
+    moving: readonly MovingCar[] | undefined,
   ): void {
     // PR #3409: an ordinary ride's rain falls too, drawn by the belt's one
     // rain call, so the belt is built for a frame in rain with no round.
@@ -33439,7 +33935,7 @@ class ThreeGameView implements GameView {
       this.#delivery.addTo(this.#scene);
     }
     this.#delivery?.setRainShare(this.#weatherShading.share);
-    this.#delivery?.update(view, eye, seconds, raining);
+    this.#delivery?.update(view, eye, seconds, raining, moving);
     // #2366: a level at dusk is drawn dimmer, in the realistic world's exposure: no call.
     // #3281: and an ordinary ride's dusk alike (this frame's weather, the round's first).
     // PR #3409: and its rain and overcast, a little dimmer, as under cloud.
@@ -34374,6 +34870,7 @@ class ThreeGameView implements GameView {
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
     this.#renderer?.forceContextLoss();
+    this.#edges.dispose();
     this.#renderer?.dispose();
   }
 

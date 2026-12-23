@@ -73,7 +73,9 @@
 
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
+import { MOVING_CARS_MAX } from '../src/game/moving-cars';
 import {
+  DELIVERY_OBSTACLE_INSTANCES_MAX,
   DELIVERY_VILLAGE_DRAW_CALLS,
   DELIVERY_VILLAGE_FRAME_TRIANGLES,
   REALISTIC_VILLAGE_DRAW_CALLS,
@@ -230,6 +232,46 @@ async function seenFromAfar(page: Page, testInfo: TestInfo, world: string): Prom
   }
 }
 
+/** The most obstacles a level's frame holds (`delivery/levels/level-frame-obstacles.test.ts`, #2576). */
+const LEVEL_FRAME_OBSTACLES = 5;
+
+/**
+ * #4554, ADR 0114 D-4: a round's moving cars are instances of the obstacles'
+ * one call. Drawn on the held level frame with a level's most obstacles, and
+ * with the twenty the triangle ceiling was measured with: the calls are the
+ * same with cars as without, the triangles inside the ceiling, and the
+ * instances never past {@link DELIVERY_OBSTACLE_INSTANCES_MAX}. Read off a
+ * load another case pays for, at the sixteenth of the page the looks left it.
+ */
+async function trafficOnThePage(page: Page): Promise<void> {
+  const read = await page.evaluate(
+    (counts) => {
+      const traffic = window.__oylRealisticTraffic;
+      if (traffic === undefined) throw new Error('the page published no traffic');
+      const read = traffic(counts);
+      return counts.map((obstacles, index) => ({ obstacles, ...read[index]! }));
+    },
+    [LEVEL_FRAME_OBSTACLES, DELIVERY_OBSTACLE_INSTANCES_MAX],
+  );
+  console.log(`#4554 town=level, a round's moving cars: ${JSON.stringify(read)}`);
+  for (const { obstacles, without, with: cars, roster } of read) {
+    const where = `${String(obstacles)} obstacles`;
+    expect(without.instances, `${where}, no car`).toBe(obstacles);
+    expect(cars.instances, `${where}, and cars`).toBe(
+      Math.min(obstacles + MOVING_CARS_MAX, DELIVERY_OBSTACLE_INSTANCES_MAX),
+    );
+    expect(cars.calls, `${where}: the calls`).toBe(without.calls);
+    expect(cars.calls, `${where}: the calls`).toBeLessThanOrEqual(DELIVERY_VILLAGE_DRAW_CALLS);
+    // Each car submits the roster an obstacle does, and nothing else.
+    expect(cars.triangles - without.triangles, `${where}: the cars' triangles`).toBe(
+      (cars.instances - without.instances) * roster,
+    );
+    expect(cars.triangles, `${where}: the triangles`).toBeLessThanOrEqual(
+      DELIVERY_VILLAGE_FRAME_TRIANGLES,
+    );
+  }
+}
+
 /** #1814's worst case, as its own gate counts it: twenty of each piece. */
 const PIECES = 20;
 
@@ -369,6 +411,8 @@ test.describe('the realistic page’s village frame, delivering — #1815', { ta
     }
     // #3281: the same load, its frame drawn as an ordinary ride in each look.
     await looksOnThePage(page);
+    // #4554: and a round's frame, with no moving car and with the most one may carry.
+    await trafficOnThePage(page);
   });
 });
 

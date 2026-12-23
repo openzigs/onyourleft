@@ -963,6 +963,11 @@ export const REALISTIC_ROADSIDE_MODELS = {
   // furniture's painted mesh as the lamp is (`litter.ts`).
   bag: 'trashbag.glb',
   tyre: 'old_tyre.glb',
+  // #4668: a second bench and a second bin, Poly Haven's CC0 `modular_street_seating`
+  // and `metal_trash_can`, each a look of a piece the street already has
+  // (`streets.ts` §`FurnitureLook`), merged into the painted mesh as the lamp is.
+  bench: 'modular_street_seating.glb',
+  can: 'metal_trash_can.glb',
 } as const;
 
 /** One of {@link REALISTIC_ROADSIDE_MODELS}. */
@@ -974,6 +979,8 @@ export const REALISTIC_ROADSIDE_MODEL_NAMES: readonly RoadsideModel[] = [
   'barrier',
   'bag',
   'tyre',
+  'bench',
+  'can',
 ];
 
 /**

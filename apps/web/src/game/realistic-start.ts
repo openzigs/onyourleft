@@ -14,10 +14,10 @@
  * 1. **The files, and the route's map data.** Between the press on *Ride* and
  *    anything the ride starts, `begin` loads the renderer and the realistic
  *    world and waits. Once the world has loaded it also waits for the route's
- *    corridor read, which the chooser began, to answer (#4367): the world is
- *    fixed at the start (ADR 0054 D-2.4), so a ride started before it had no
- *    corridor for its whole length. Nothing is built, recorded or asked of
- *    the trainer meanwhile.
+ *    corridor read, which the chooser began, to answer (#4367): a ride starts
+ *    with the map data that is ready (ADR 0054 D-2.4), and one started before
+ *    it has none where it starts. Nothing is built, recorded or asked of the
+ *    trainer meanwhile.
  * 2. **The first frame.** The world is loaded before the view exists, so the
  *    view's first `prepare` (#547) is the realistic world's and no stylised
  *    frame is drawn. The loop builds that frame with the ride not yet started
@@ -29,7 +29,8 @@
  * {@link START_SIMPLE_TEXT}, so a rider is never held for ever; and where the
  * world has loaded and only the corridor read is still running, it also offers
  * {@link START_WITHOUT_SCENERY_TEXT} (the owner's ruling of 2026-12-14 on PR
- * #4402), which starts the realistic world at once with no corridor. A load that
+ * #4402), which starts the realistic world at once with no corridor, and
+ * the ride takes the corridor up further on if it arrives (#4408). A load that
  * fails or rejects starts the ride in the stylised world at once, with ADR
  * 0026 D-7's notice (`realistic-assets.ts` §`realisticWorldNotice`), as it did.
  */
@@ -47,9 +48,9 @@ export const START_SIMPLE_TEXT = 'Start in the simple world';
  * 2026-12-14 on PR #4402. Offered beside {@link START_SIMPLE_TEXT} only where
  * the realistic world has loaded and the route's corridor read has not yet
  * answered: it starts the ride at once in the realistic world, without the
- * corridor. ADR 0054 D-2.4 still holds: the world is fixed at the start, so
- * that ride has no corridor for its length, as a ride started before its read
- * answered had until #4367.
+ * corridor. Since #4408 (ADR 0116) the read runs on, and the ride takes its
+ * answer up past what the rider can see (`late-scenery.ts`); until then that
+ * ride had no corridor for its length.
  */
 export const START_WITHOUT_SCENERY_TEXT = 'Start without scenery';
 
@@ -110,9 +111,9 @@ export function worldWait(): WorldWait {
 
 /**
  * The chosen route's corridor read, as the loading screen waits on it —
- * #4367. A ride pressed before its map data arrived had no corridor for its
- * whole length (ADR 0054 D-2.4 fixes the world at the start), so a realistic
- * ride's first stage waits for the files **and** this read's answer. A read
+ * #4367. A ride pressed before its map data arrived starts without it (ADR
+ * 0054 D-2.4), so a realistic ride's first stage waits for the files **and**
+ * this read's answer. A read
  * that ends with no corridor (offline, outside the archive, off) ends the wait
  * as one that ends with one does: the ride starts without it, at once.
  */

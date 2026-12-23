@@ -28,6 +28,11 @@ import {
 } from '@onyourleft/store/testing';
 
 import { routeFromImportedFile } from '../transfer/route-from-import';
+import {
+  fileTooLargeDetail,
+  MAXIMUM_IMPORT_FILE_BYTES,
+  maximumFileBytes,
+} from '../transfer/file-format';
 import { bytesSource } from '../transfer/testing';
 
 import { LOOP_FIELD, routeFromImportForm } from './import-form';
@@ -107,6 +112,55 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
     expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
       notARouteFileText('notes.txt'),
     );
+  });
+
+  it.each(['fit', 'gpx', 'tcx'] as const)(
+    'refuses a %s file a byte over the largest it reads, by its size',
+    (format) => {
+      const most = maximumFileBytes(format);
+      const sized = (size: number): Uint8Array => {
+        const bytes = new Uint8Array(size).fill(0xff);
+        if (format === 'fit') bytes.set([14, 0x20, 0, 0, 0, 0, 0, 0, 0x2e, 0x46, 0x49, 0x54]);
+        else
+          bytes.set(
+            new TextEncoder().encode(format === 'gpx' ? '<gpx>' : '<TrainingCenterDatabase>'),
+          );
+        return bytes;
+      };
+      const options = { id: NEW_ROUTE, owner: ATHLETE_A, fileName: `long.${format}`, now: NOW };
+      const over = routeFromFileBytes(sized(most + 1), options);
+      expect(over.status === 'refused' ? over.refusal : undefined).toEqual({
+        code: 'unreadable-file',
+        message: `long.${format} is too large for this app to read as a route.`,
+        detail: fileTooLargeDetail(most + 1, format),
+      });
+      // At the size it is decoded, and refused for what is in it.
+      const at = routeFromFileBytes(sized(most), options);
+      expect(at.status === 'refused' ? at.refusal.message : '').toBe(
+        `long.${format} isn’t a route this app can read.`,
+      );
+    },
+  );
+
+  it('refuses a file larger than any it reads before reading it off the disk', async () => {
+    const file = new File(['<gpx/>'], 'atlas.gpx');
+    let read = 0;
+    Object.defineProperty(file, 'size', { value: MAXIMUM_IMPORT_FILE_BYTES + 1 });
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => {
+        read += 1;
+        return Promise.resolve(new ArrayBuffer(0));
+      },
+    });
+    const form = new FormData();
+    form.set('file', file);
+    const outcome = await routeFromImportForm(form, { id: NEW_ROUTE, owner: ATHLETE_A, now: NOW });
+    expect(outcome.status === 'refused' ? outcome.refusal : undefined).toEqual({
+      code: 'unreadable-file',
+      message: 'atlas.gpx is too large for this app to read as a route.',
+      detail: fileTooLargeDetail(MAXIMUM_IMPORT_FILE_BYTES + 1, undefined),
+    });
+    expect(read).toBe(0);
   });
 
   it('refuses a damaged FIT course, naming FIT and no coordinate', async () => {

@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { decodeGpxRoute, encodeGpxRoute } from '@onyourleft/fit';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 
 import {
@@ -96,6 +97,111 @@ describe('making a room — #784', () => {
       ).toBe(field);
       expect(JSON.stringify(answer.body)).not.toContain('51.5');
     }
+  });
+
+  it('refuses a route whose line is longer than a course may be, whatever length the body gave', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // Two points 10 degrees of longitude apart on the equator: about 1 100 km.
+    const long =
+      '<gpx version="1.1"><trk><trkseg>' +
+      '<trkpt lat="0" lon="170.25"><ele>1</ele></trkpt>' +
+      '<trkpt lat="0" lon="-179.75"><ele>1</ele></trkpt>' +
+      '</trkseg></trk></gpx>';
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx: long }),
+    });
+    expect(answer.status).toBe(400);
+    const { fields } = (answer.body as { error: { fields: { field: string; problem?: string }[] } })
+      .error;
+    expect(fields[0]?.field).toBe('gpx');
+    expect(JSON.stringify(answer.body)).toContain('1 000 km');
+    // The answer names the field and the bound, and no part of either point.
+    expect(JSON.stringify(answer.body)).not.toMatch(/170\.25|179\.75/);
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('takes a route just inside that length, and relays it as it was sent', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // 8.9 degrees of longitude on the equator: about 990 km.
+    const inside =
+      '<gpx version="1.1"><trk><trkseg>' +
+      '<trkpt lat="0" lon="171.25"><ele>1</ele></trkpt>' +
+      '<trkpt lat="0" lon="-179.85"><ele>1</ele></trkpt>' +
+      '</trkseg></trk></gpx>';
+    const made = await madeRoom(w, anna.token, { gpx: inside, lengthMetres: 990_000 });
+    const got = await w.call('GET', `/v1/rooms/${made.roomId}/route`, { token: anna.token });
+    expect(got.status).toBe(200);
+    expect((got.body as { gpx: string }).gpx).toBe(inside);
+  });
+
+  it.each([
+    ['text that is not XML', 'the creator’s own route for a room'],
+    ['a document cut short', ROOM_GPX.slice(0, ROOM_GPX.length - 20)],
+    ['a document of another kind', '<kml><Placemark/></kml>'],
+    ['a document that declares a DOCTYPE', `<!DOCTYPE gpx>${ROOM_GPX}`],
+    ['text that is not well-formed Unicode', ROOM_GPX.replace('On Your Left', 'On\uD800')],
+  ])('refuses a route that is %s, and keeps nothing of it', async (_what, gpx) => {
+    const w = await open();
+    const anna = await rider(w);
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx }),
+    });
+    expect(answer.status).toBe(400);
+    const { fields } = (answer.body as { error: { fields: { field: string; problem?: string }[] } })
+      .error;
+    expect(fields).toEqual([{ field: 'gpx', problem: 'must be a GPX route' }]);
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('takes the route the app writes for a route of any shape it shares', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // The app's own writer, on a profile it built: what `rooms/share.ts` sends.
+    const { profile } = decodeGpxRoute(ROOM_GPX);
+    const written = encodeGpxRoute({ name: undefined, profile }).text;
+    const made = await madeRoom(w, anna.token, { gpx: written });
+    const got = await w.call('GET', `/v1/rooms/${made.roomId}/route`, { token: anna.token });
+    expect((got.body as { gpx: string }).gpx).toBe(written);
+  });
+
+  it('reads a route only after the caller has spent a try on it', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const { limit } = DEFAULT_ROOM_LIMITS.createsPerAthlete;
+    for (let attempt = 0; attempt < limit; attempt += 1) {
+      const refused = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ gpx: 'not a route' }),
+      });
+      expect(refused.status).toBe(400);
+    }
+    // Every one of those was a try, so the next is refused by the limit: a
+    // route that would be taken, and one that would not, alike.
+    for (const gpx of [ROOM_GPX, 'not a route']) {
+      const late = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ gpx }),
+      });
+      expect(late.status).toBe(429);
+    }
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('does not read a route for an athlete who already holds every room they may', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    for (let i = 0; i < MAXIMUM_OPEN_ROOMS_PER_ATHLETE; i += 1) {
+      await madeRoom(w, anna.token, { lengthMetres: 100 + i });
+    }
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx: 'not a route' }),
+    });
+    expect(answer.status).toBe(429);
   });
 
   it('makes a group ride that starts on its first rider, and a race that counts down', async () => {

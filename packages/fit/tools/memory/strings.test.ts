@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What the text a decoded activity keeps costs, measured as
+ * `retention.test.ts` measures a decode: in a child process whose old space is
+ * capped, so the number is a peak and V8 is the judge.
+ *
+ * The decoder makes a field's string from its code units in one piece
+ * (`decode/utf8.ts`), so a kept string costs about its own length. The cap
+ * here is {@link BYTES_PER_CHARACTER} bytes for every character the file
+ * holds as text.
+ */
+
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import type { StringsReport } from './strings-contract';
+import { FIELD_BYTES, FIELDS_PER_RECORD } from './strings-contract';
+
+/** 8 000 strings of 255 characters: a 1.9 MiB file. */
+const RECORDS = 40;
+
+/**
+ * The cap, in bytes of old space for each character of text in the file.
+ *
+ * Measured, Node 26, on this file: the decode fits in 16 MiB, the
+ * interpreter's own baseline included, and 12 bytes a character is 25 MiB.
+ */
+const BYTES_PER_CHARACTER = 12;
+
+const MIB = 1024 * 1024;
+const CHILD = join(import.meta.dirname, 'decode-strings-under-a-heap-cap.ts');
+const TYPE_RESOLVER = join(import.meta.dirname, '..', 'ts-extensionless-resolve.mjs');
+
+describe('the text a decoded FIT activity keeps', () => {
+  it('fits in a few bytes for each character of it', () => {
+    const characters = RECORDS * FIELDS_PER_RECORD * FIELD_BYTES;
+    const cap = Math.ceil((BYTES_PER_CHARACTER * characters) / MIB);
+    const child = spawnSync(
+      process.execPath,
+      [`--max-old-space-size=${String(cap)}`, '--import', TYPE_RESOLVER, CHILD, String(RECORDS)],
+      { encoding: 'utf8', timeout: 120_000 },
+    );
+    const detail = `status ${String(child.status)} signal ${String(child.signal)}\n${child.stderr.slice(-800)}`;
+    expect(child.status, detail).toBe(0);
+    const report = JSON.parse(child.stdout.trim()) as StringsReport;
+    // Every string came back whole, so the decode that fitted is the real one.
+    expect(report.strings).toBe(RECORDS * FIELDS_PER_RECORD);
+    expect(report.characters).toBe(characters);
+  });
+});

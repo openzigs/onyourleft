@@ -118,7 +118,7 @@ import {
   type StoreHarness,
 } from '@onyourleft/store/testing';
 import type { LapRecord, NewActivity, NewStreamSet } from '@onyourleft/store';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 /**
  * How often a lap's figures were worked out — #1318's review: the tick keeps
@@ -161,6 +161,25 @@ vi.mock('../recording/totals', async (importOriginal) => {
         super(...args);
         runningFolds.zoneTime += 1;
       }
+    },
+  };
+});
+
+/**
+ * The log's closing of a workout's blocks, counted, and failing when a test
+ * says so. Through the real `logEnd`, so every other test reads what it did.
+ */
+const blockLogEnds = vi.hoisted(() => ({ calls: 0, fail: false }));
+vi.mock('../recording/workout-blocks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../recording/workout-blocks')>();
+  return {
+    ...actual,
+    logEnd: (...args: Parameters<typeof actual.logEnd>) => {
+      blockLogEnds.calls += 1;
+      if (blockLogEnds.fail) {
+        throw new RangeError('at 12.345678');
+      }
+      return actual.logEnd(...args);
     },
   };
 });
@@ -3427,6 +3446,330 @@ describe('forgetting the trainer lets it go first — #659’s review', () => {
     // #695: and no "may still be holding resistance" about a machine this app
     // never drove — a release attempted without control is refused as one.
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+});
+
+describe('a listener’s fault does not interrupt an ending', () => {
+  // The controller publishes from the middle of every ending. Every case here
+  // is run twice, the second time with a listener that throws on every publish
+  // from the ending on, and the control-point writes of the two are compared.
+  const THRESHOLD = watts(250);
+  const steady = (id: string, share: number): WorkoutRecord => ({
+    id: workoutId(id),
+    createdBy: ATHLETE_A,
+    name: id,
+    workout: {
+      name: id,
+      blocks: [{ kind: 'steady', seconds: seconds(600), target: thresholdShare(share) }],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  let logged: MockInstance<typeof console.error>;
+  beforeEach(() => {
+    logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    blockLogEnds.calls = 0;
+    blockLogEnds.fail = false;
+  });
+  afterEach(() => {
+    blockLogEnds.fail = false;
+    logged.mockRestore();
+  });
+
+  const controlled = async (): Promise<Bench> => {
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true },
+      rideSave: savePort().port,
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    return rig;
+  };
+  const onAWorkout = async (): Promise<Bench> => {
+    const rig = await controlled();
+    expect(rig.controller.startWorkout(steady('first', 0.8), THRESHOLD)).toBe(true);
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    return rig;
+  };
+  const onATarget = async (): Promise<Bench> => {
+    const rig = await controlled();
+    await rig.controller.setTargetPower(watts(210));
+    return rig;
+  };
+  const onAClimb = async (): Promise<Bench> => {
+    const rig = await controlled();
+    await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(9) });
+    return rig;
+  };
+  const save = async (rig: Bench): Promise<void> => {
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+  };
+  const discard = async (rig: Bench): Promise<void> => {
+    rig.controller.armStop();
+    rig.controller.armDiscard();
+    await rig.controller.confirmDiscard();
+  };
+  const lost = (rig: Bench): Promise<void> => {
+    rig.permissionLost();
+    return Promise.resolve();
+  };
+  const pause = async (rig: Bench): Promise<void> => {
+    await rig.controller.pause();
+    await ride(rig, 2);
+  };
+  const forget = (rig: Bench): Promise<void> => rig.controller.unpair(TRAINER);
+  const dispose = (rig: Bench): Promise<void> => {
+    rig.controller.dispose();
+    return Promise.resolve();
+  };
+
+  const FLOOR_THEN_STOP = [STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]];
+  type Case = [
+    string,
+    () => Promise<Bench>,
+    (rig: Bench) => Promise<void>,
+    /** What the ending writes; `flat` is a flat road then the Stop. */
+    readonly number[][] | 'flat',
+  ];
+  const ENDINGS: Case[] = [
+    ['Save ride under a workout', onAWorkout, save, FLOOR_THEN_STOP],
+    ['Discard ride under a workout', onAWorkout, discard, FLOOR_THEN_STOP],
+    ['Finish and save ride', onAWorkout, (rig) => rig.controller.finishAndSave(), FLOOR_THEN_STOP],
+    [
+      'End workout',
+      onAWorkout,
+      (rig) => {
+        rig.controller.endWorkout();
+        return Promise.resolve();
+      },
+      FLOOR_THEN_STOP,
+    ],
+    [
+      'End ERG under a workout',
+      onAWorkout,
+      (rig) => rig.controller.clearTargetPower(),
+      FLOOR_THEN_STOP,
+    ],
+    ['Forget under a workout', onAWorkout, forget, FLOOR_THEN_STOP],
+    ['dispose under a workout', onAWorkout, dispose, FLOOR_THEN_STOP],
+    ['a pause under a workout', onAWorkout, pause, [STEP_DOWN_TO_ZERO]],
+    ['control lost under a workout', onAWorkout, lost, []],
+    ['Save ride on a hand-set target', onATarget, save, FLOOR_THEN_STOP],
+    ['Discard ride on a hand-set target', onATarget, discard, FLOOR_THEN_STOP],
+    [
+      'End ERG on a hand-set target',
+      onATarget,
+      (rig) => rig.controller.clearTargetPower(),
+      FLOOR_THEN_STOP,
+    ],
+    ['Forget on a hand-set target', onATarget, forget, FLOOR_THEN_STOP],
+    ['dispose on a hand-set target', onATarget, dispose, FLOOR_THEN_STOP],
+    ['Save ride on a climb', onAClimb, save, 'flat'],
+    ['Discard ride on a climb', onAClimb, discard, 'flat'],
+    ['Forget on a climb', onAClimb, forget, 'flat'],
+    ['dispose on a climb', onAClimb, dispose, 'flat'],
+  ];
+
+  async function endOf(
+    begin: () => Promise<Bench>,
+    end: (rig: Bench) => Promise<void>,
+    listener?: (rig: Bench) => () => void,
+  ) {
+    const rig = await begin();
+    const before = rig.written.length;
+    if (listener !== undefined) {
+      rig.controller.subscribe(listener(rig));
+    }
+    // Subscribed after it, so it hears nothing unless the first is isolated.
+    let heard = 0;
+    rig.controller.subscribe(() => {
+      heard += 1;
+    });
+    await end(rig);
+    await flushMicrotasks(40);
+    const { phase, saveState, stopping, trainer, workout } = rig.controller.getSnapshot();
+    const wrote = rig.written.slice(before);
+    return { rig, wrote, heard, state: { phase, saveState, stopping, trainer, workout } };
+  }
+
+  it.each(ENDINGS)('%s: the same writes and the same state', async (_, begin, end, writes) => {
+    const quiet = await endOf(begin, end);
+    if (writes === 'flat') {
+      expect(quiet.wrote.map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
+    } else {
+      expect(quiet.wrote).toStrictEqual(writes);
+    }
+    expect(logged).not.toHaveBeenCalled();
+
+    const faulty = await endOf(begin, end, () => () => {
+      throw new TypeError('at 12.345678');
+    });
+
+    expect(faulty.wrote).toStrictEqual(quiet.wrote);
+    expect(faulty.state).toStrictEqual(quiet.state);
+    expect(faulty.heard).toBe(quiet.heard);
+    // Reported once for the listener, however often it threw, by its class and
+    // never its message.
+    expect(logged.mock.calls).toStrictEqual(
+      faulty.heard === 0
+        ? []
+        : [['On Your Left: a fault in a listener to the ride (TypeError) was caught.']],
+    );
+    quiet.rig.controller.dispose();
+    faulty.rig.controller.dispose();
+  });
+
+  it('a workout replaced by another goes on to the second one’s target', async () => {
+    const replace = async (rig: Bench): Promise<void> => {
+      expect(rig.controller.startWorkout(steady('second', 0.6), THRESHOLD)).toBe(true);
+      await ride(rig, 2);
+    };
+    const quiet = await endOf(onAWorkout, replace);
+    const faulty = await endOf(onAWorkout, replace, () => () => {
+      throw new TypeError('no');
+    });
+
+    expect(faulty.wrote).toStrictEqual(quiet.wrote);
+    expect(faulty.wrote.at(-1)).toStrictEqual([0x05, 150, 0]);
+    expect(faulty.state.workout?.name).toBe('second');
+    quiet.rig.controller.dispose();
+    faulty.rig.controller.dispose();
+  });
+
+  it('a listener that ends the workout again as it ends: one ending, one Stop', async () => {
+    let pressedAgain = false;
+    const { rig, wrote, state } = await endOf(
+      onAWorkout,
+      (each) => {
+        each.controller.endWorkout();
+        return Promise.resolve();
+      },
+      (each) => () => {
+        if (!pressedAgain) {
+          pressedAgain = true;
+          each.controller.endWorkout();
+        }
+      },
+    );
+
+    expect(wrote).toStrictEqual(FLOOR_THEN_STOP);
+    expect(blockLogEnds.calls).toBe(1);
+    expect(state.workout).toBeUndefined();
+    expect(logged).not.toHaveBeenCalled();
+    rig.controller.dispose();
+  });
+
+  it('a block log that fails costs the log, not the release or the save', async () => {
+    const { rig, wrote, state } = await endOf(onAWorkout, (each) => {
+      blockLogEnds.fail = true;
+      return save(each);
+    });
+
+    expect(wrote).toStrictEqual(FLOOR_THEN_STOP);
+    expect(state).toMatchObject({ phase: 'stopped', saveState: 'saved', workout: undefined });
+    expect(logged.mock.calls).toStrictEqual([
+      ["On Your Left: a fault in the workout's block log (RangeError) was caught."],
+    ]);
+    rig.controller.dispose();
+  });
+
+  it('a session that fails as it ends: the same floor and Stop', async () => {
+    const { rig, wrote, state } = await endOf(onAWorkout, (each) => {
+      const client = each.trainerControl();
+      if (client === undefined) {
+        throw new Error('no client');
+      }
+      // The session's own read, before it asks for the release.
+      vi.spyOn(client, 'targetPower').mockImplementationOnce(() => {
+        throw new RangeError('no');
+      });
+      each.controller.endWorkout();
+      return Promise.resolve();
+    });
+
+    expect(wrote).toStrictEqual(FLOOR_THEN_STOP);
+    expect(state.workout).toBeUndefined();
+    expect(logged.mock.calls).toStrictEqual([
+      ['On Your Left: a fault in the end of a workout (RangeError) was caught.'],
+    ]);
+    rig.controller.dispose();
+  });
+
+  it('a hand-over that fails clears the workout and lets the trainer go', async () => {
+    const rig = await onAWorkout();
+    const client = rig.trainerControl();
+    if (client === undefined) {
+      throw new Error('no client');
+    }
+    vi.spyOn(client, 'stop').mockImplementationOnce(() => {
+      throw new RangeError('no');
+    });
+    const before = rig.written.length;
+
+    expect(() => rig.controller.startWorkout(steady('second', 0.6), THRESHOLD)).toThrow(RangeError);
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    await flushMicrotasks(40);
+    expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
+
+    // And nothing is left loaded to refuse the rider's own target.
+    await rig.controller.setTargetPower(watts(120));
+    expect(rig.targetOnTheTrainer()).toBe(120);
+    rig.controller.dispose();
+  });
+
+  it('a session that fails as it ends with control already gone: no release is tried', async () => {
+    const { rig, wrote, state } = await endOf(onAWorkout, async (each) => {
+      each.permissionLost();
+      await flushMicrotasks(20);
+      const client = each.trainerControl();
+      if (client === undefined) {
+        throw new Error('no client');
+      }
+      expect(client.hasControl()).toBe(false);
+      vi.spyOn(client, 'targetPower').mockImplementationOnce(() => {
+        throw new RangeError('no');
+      });
+      each.controller.endWorkout();
+    });
+
+    expect(logged.mock.calls).toStrictEqual([
+      ['On Your Left: a fault in the end of a workout (RangeError) was caught.'],
+    ]);
+    expect(wrote).toStrictEqual([]);
+    expect(state.workout).toBeUndefined();
+    // No release was begun, so none is said to have failed.
+    expect(state.trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a workout a listener starts as another ends is kept, and writes after the release', async () => {
+    let started = false;
+    const { rig, wrote, state } = await endOf(
+      onAWorkout,
+      async (each) => {
+        each.controller.endWorkout();
+        await flushMicrotasks(40);
+        await ride(each, 2);
+      },
+      (each) => () => {
+        if (!started) {
+          started = true;
+          expect(each.controller.startWorkout(steady('second', 0.6), THRESHOLD)).toBe(true);
+        }
+      },
+    );
+
+    expect(logged).not.toHaveBeenCalled();
+    expect(state.workout?.name).toBe('second');
+    expect(wrote.slice(0, 2)).toStrictEqual(FLOOR_THEN_STOP);
+    expect(wrote.at(-1)).toStrictEqual([0x05, 150, 0]);
+    expect(wrote.filter((write) => write[0] === STOP_OR_PAUSE)).toHaveLength(1);
     rig.controller.dispose();
   });
 });
@@ -13926,6 +14269,60 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     rig.controller.dispose();
   });
 
+  // The owner's ruling of 2026-12-19 on #4580: the way back to the block's
+  // target after a Resume is like the way up to it at the block's start.
+  it('does not mark the way back to the block’s target after a Resume mid-block — #4580', async () => {
+    const rig = await riding({ machine: { minTargetPower: watts(50) } });
+    rig.controller.startWorkout(
+      savedWorkout([
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(1) },
+      ]),
+      watts(250),
+    );
+    const rideFlushed = async (ticks: number): Promise<void> => {
+      for (let tick = 0; tick < ticks; tick += 1) {
+        await ride(rig, 1);
+        await flushMicrotasks(20);
+      }
+    };
+    await rideFlushed(24);
+    const settled = said(rig).workout;
+    expect(settled.holdingWatts).toBe(250);
+    // Well past the wait at the block's own start, so that is not what hides it.
+    expect(settled.elapsedSeconds).toBeGreaterThanOrEqual(6 + BLOCK_START_GRACE_SECONDS);
+
+    await rig.controller.pause();
+    await flushMicrotasks(20);
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(50);
+
+    // ⚠️ EVERY snapshot from the press on: the first is the floor the pause
+    // eased to, before anything has been written.
+    const seen: { status: string; holding: number | undefined; marked: boolean; name: string }[] =
+      [];
+    const stop = rig.controller.subscribe(() => {
+      const { workout, marked, name } = said(rig);
+      seen.push({
+        status: workout.status,
+        holding: workout.holdingWatts,
+        marked: marked !== undefined,
+        name,
+      });
+    });
+    await rig.controller.resume();
+    await rideFlushed(8);
+    stop();
+
+    // The apparatus: the floor and every step of the ramp were seen running.
+    const running = seen.filter((each) => each.status === 'running');
+    expect([...new Set(running.map((each) => each.holding))]).toEqual([50, 90, 130, 170, 210, 250]);
+    expect(running.filter((each) => each.marked)).toEqual([]);
+    expect(running.filter((each) => each.name.includes('where the plan asks'))).toEqual([]);
+    rig.controller.dispose();
+  });
+
   it('after control is lost the workout holds its place, short of the block change: no mark, no sentence, no write — #1307’s third review, #3616', async () => {
     // ⚠️ #3616 changed this case's premise. It rode on PAST the block change
     // and its grace with control lost, because the next tick used to resume a
@@ -16701,6 +17098,84 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     rig.controller.dispose();
   });
 
+  it('#3669: what is written to the trainer up to and through the finish, byte for byte', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    // On past the end: nothing is written after the release.
+    await ride(rig, 5);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.status).toBe('finished');
+    // Recorded on `main` before #3669, whose card only reads.
+    expect(rig.written).toEqual([
+      [0x00],
+      [0x05, 150, 0],
+      [0x05, 170, 0],
+      [0x05, 125, 0],
+      [0x05, 0, 0],
+      [0x08, 0x01],
+    ]);
+    rig.controller.dispose();
+  });
+
+  it('#3669: says what became of the blocks once finished, from the log, and nothing before that', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    const said: (readonly [string, RideWorkoutSnapshot['done']])[] = [];
+    rig.controller.subscribe(() => {
+      const workout = rig.controller.getSnapshot().workout;
+      if (workout !== undefined) said.push([workout.status, workout.done]);
+    });
+    await riding(rig);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    const done = { ridden: 3, cutShort: 0, skipped: 0, eased: 0, of: 3 };
+    expect(rig.controller.getSnapshot().workout?.done).toEqual(done);
+    // Every snapshot on the way: none while running, and none that says the
+    // last block was cut short because its log had not closed yet.
+    expect(said.filter(([status]) => status === 'running').length).toBeGreaterThan(5);
+    for (const [status, each] of said) {
+      if (status === 'finished' && each !== undefined) expect(each).toEqual(done);
+      if (status !== 'finished') expect(each).toBeUndefined();
+    }
+    rig.controller.dispose();
+  });
+
+  it.each<readonly [string, (rig: Bench) => unknown]>([
+    ['End workout and save', (rig) => rig.controller.finishAndSave()],
+    ['Keep riding without the workout', (rig) => rig.controller.endWorkout()],
+    ['End ERG', (rig) => rig.controller.clearTargetPower()],
+    ['another workout in its place', (rig) => rig.controller.startWorkout(threeBlocks, THRESHOLD)],
+  ])('#3669: ended part way by %s, no snapshot says it finished', async (_name, end) => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await riding(rig);
+    await rideUntil(rig, 6);
+    const said: (string | undefined)[] = [];
+    rig.controller.subscribe(() => said.push(rig.controller.getSnapshot().workout?.status));
+    await end(rig);
+    await flushMicrotasks();
+    expect(said.length).toBeGreaterThan(0);
+    expect(said).not.toContain('finished');
+    rig.controller.dispose();
+  });
+
+  it('#3669: a workout started after its warm-up counts the warm-up as skipped', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(threeBlocks, THRESHOLD, undefined, { startAt: seconds(4) }),
+    ).toBe(true);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    expect(rig.controller.getSnapshot().workout?.done).toEqual({
+      ridden: 2,
+      cutShort: 0,
+      skipped: 1,
+      eased: 0,
+      of: 3,
+    });
+    rig.controller.dispose();
+  });
+
   it('#3616: started at a step, the blocks before it are skipped and the one it starts in carries the offset', async () => {
     const rig = benchWith({ rideSave: storeSavePort() });
     await rig.controller.pair('trainer');
@@ -16892,12 +17367,15 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
       expect(await savedThreshold()).toBe(250);
       // The wire traffic is the plan's shares of 250 W, as on main: noting the
       // threshold is a write to the recording, never to the trainer.
-      // The 0 is the workout's end letting the trainer go, as on main.
+      // ⚠️ #4615: EVERY write, in order, repeats and all. This read a set, so a
+      // stray write of a number the trainer was sent anyway could not be seen.
+      // The two 0s are the machine's floor, once as the workout ends and once
+      // as the ride does, each letting the trainer go.
       // #4425: the 100 W rise from 150 toward 250 is written as a ramp, and
       // this 6 s block ends before the ramp does, so what lies between is a
       // rising run above 150 that never passes 250.
-      const written = [...new Set(targetsWritten(rig))];
-      const rise = written.slice(1, -2);
+      const written = targetsWritten(rig);
+      const rise = written.slice(1, -3);
       expect(written[0]).toBe(150);
       expect(rise.length).toBeGreaterThan(0);
       // Each step is the ramp's own: 150 plus k/N of the 100 W rise, rising.
@@ -16906,7 +17384,7 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
         (_, k) => 150 + ((k + 1) * 100) / ERG_STEP_RAMP_SECONDS,
       );
       expect(rise).toEqual(steps.slice(0, rise.length));
-      expect(written.slice(-2)).toEqual([125, 0]);
+      expect(written.slice(-3)).toEqual([125, 0, 0]);
       rig.controller.dispose();
     });
 

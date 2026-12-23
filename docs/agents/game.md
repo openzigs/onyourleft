@@ -1677,18 +1677,29 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         same channels
     src/game/delivery/traffic.ts
                         which of `moving-cars.ts`' cars a round has, and where
-                        its rider is drawn while one passes (#4553, ADR 0114
-                        phase 1): SCENERY, read by nothing that decides the
+                        its rider is drawn while one passes (#4553, #4554,
+                        ADR 0114): SCENERY, read by nothing that decides the
                         round. ⚠️ **It only drops the model's cars**, never
                         adds or moves one: off every obstacle's stretch
                         (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
                         obstacle must state), off an oncoming-side house's
-                        window and 40 m lead, and wherever the ease or a tight
-                        bend would bring the rider and a car or an obstacle
-                        together. §`clearOfTraffic` is the ease, left lane to
-                        middle, a function of the drawn distance. ⚠️ **Nothing
-                        draws it yet**: #4554 does, and takes the `@unwired`
-                        off
+                        window and 40 m lead (one that must NOT get a parcel
+                        too), wherever the ease or a tight bend would bring the
+                        rider and a car or an obstacle together, and at a
+                        route's own ends (ADR 0114's Amendments).
+                        §`clearOfTraffic` is the ease, left lane to middle, a
+                        function of the drawn distance; §`trafficSway` leans
+                        the bicycle by what of a lane change is drawn. `GameView`
+                        plans it once a round and hands each frame its oncoming
+                        cars (`scene.ts` §`SceneInput.roundTraffic`; crossing
+                        ones are #4555), on a rung that draws them, or the
+                        rider is not eased. Drawn by `DeliveryBelt` as
+                        instances of the obstacles' call, no call of their own,
+                        obstacles and cars together ≤
+                        `DELIVERY_OBSTACLE_INSTANCES_MAX` (20);
+                        `camera-clear.ts` holds the eye off them. ⚠️ **Nothing
+                        flows back**: `delivery-wiring.test.tsx` rides one
+                        round with and without them, step for step the same
     src/game/delivery/in-view.ts
                         what a Delivery frame draws (#1814): a marker on each
                         house still EXPECTING a parcel, a parcel only while it
@@ -2414,6 +2425,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore
+    src/game/late-scenery.ts
+                        a corridor that arrives after the ride has started
+                        (#4408, ADR 0116): planned in idle time, four
+                        milliseconds at a time, through the planners the press
+                        runs in one go, and taken up once, less a box round the
+                        rider (`world-data/corridor-outside.ts`,
+                        `LATE_SCENERY_CLEAR_METRES` past the road ridden
+                        meanwhile), so that no frame changes. ⚠️ **A planner the
+                        press runs is written as `…Steps`** (`steps.ts`) with
+                        its old name over it: a new one with a long loop needs
+                        the same, or a late corridor holds a frame. A cache the
+                        first frame would fill is filled in `lateScenerySteps`,
+                        and so is the street map's, which a render would
     src/game/land-class.ts
                         what the ground is where map data was read (#1546) — a
                         sparse 5 m mask built ONCE at the press from the ride's
@@ -2681,9 +2705,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         gap along the road, or where the rider's own line comes
                         within it at an apex; the cyclists are never moved.
                         Only on a route ride with map data, at a rung that
-                        draws people, and never in a lap race, a room, a
-                        Delivery round, beside a ghost, or on an open-world
-                        ride (#2916). #4363: beside the pacer and in a group
+                        draws people, and never in a lap race, a room, beside
+                        a ghost, or on an open-world ride (#2916); a Delivery
+                        round has its own pick of them
+                        (`delivery/traffic.ts`, #4554). #4363: beside the pacer and in a group
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
@@ -2699,7 +2724,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         frame (`realistic-budget.ts`
                         §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
                         said by `SceneInput.movingCars` (`GameView`: a free ride,
-                        a workout, the pacer, a group ride — `groupRide`).
+                        a workout, the pacer, a group ride — `groupRide` — and
+                        a Delivery round).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -3237,13 +3263,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sidewalk is mapped on (3–12 m out, within 20°), which
                         `streets.ts` lays a village's pavement on where read
                         (`unknown`, and #1535's own rule, where not); and
-                        `footwayNetwork`, 2 m polylines off the carriageway
+                        `footwayNetworkSteps`, 2 m polylines off the carriageway
                         and inside the corridor, which #1541's people walk
                         (`people.ts`). No crossing is either. It still
                         draws nothing: since #2972 `footway-surfaces.ts` does
     src/game/footway-surfaces.ts
                         the mapped footways DRAWN (#2972, the owner's ruling
-                        of 2026-11-15) — `footwayNetwork`'s lines as ribbons
+                        of 2026-11-15) — `footwayNetworkSteps`'s lines as ribbons
                         on the ground by kind (paved footway, cycleway, park
                         path, steps in treads), and a zebra wherever a mapped
                         `crossing` crosses the drawn road. ⚠️ A ribbon is kept
@@ -3298,6 +3324,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mesh and admitted only beside an anchor the frame
                         draws, so 0 calls; ≤ `LITTER_CAPACITY` a frame,
                         inside `REALISTIC_STREET_TRIANGLES`. Lever `-litter`
+    src/game/streets.ts §`FurnitureLook`
+                        a street's furniture drawn as a second shape (#4668):
+                        a street seat, a metal can, a bike rack, a blank sign,
+                        and beside a park its lamp and a marker post. A look
+                        is never a piece more: the kinds, their places and the
+                        stylised world are unmoved. Realistic only, in
+                        `FurnitureBelt`'s painted mesh, counted as its kind
+                        and no heavier, so 0 calls and no ceiling moved; off
+                        with the litter's rung (`FurnitureBelt.setLooks`)
     src/game/chain-link.ts
                         the chain-link fence (#1274, owner ruling 2026-11-05)
                         — along mapped `industrial`, `school` and `pitch`

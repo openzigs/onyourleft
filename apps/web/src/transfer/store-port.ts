@@ -345,6 +345,12 @@ export interface TransferPort {
    */
   readonly rememberedSensors: DraftStore;
   /**
+   * Which saved workouts a sync changed since they were last started, by id
+   * — `workouts/changed-by-sync.ts` §`changedBySyncEraser`. Required for
+   * `theme`'s reason: the workouts go in the erase, and so do their marks.
+   */
+  readonly changedWorkouts: DraftStore;
+  /**
    * The row to recreate after an erase.
    *
    * Erasing removes the athlete row every write path checks, and

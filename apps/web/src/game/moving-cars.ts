@@ -7,7 +7,8 @@
  * its wheels have rolled and how hard its front wheels are turned. Draws
  * nothing: `three-renderer.ts` §`ParkedCarBelt` draws what `scene.ts`
  * §`placedMovingCars` places from here, in the parked cars' own call and
- * inside their caps.
+ * inside their caps, and in a Delivery round §`DeliveryBelt` does, in its
+ * obstacles' (below).
  *
  * ## Scenery, never a hazard
  *
@@ -15,10 +16,10 @@
  * trainer, and no game event follows from a car: a car is a place, a heading
  * and a look, handed to the view (`port.ts` §`SceneFrame.movingCars`). It
  * makes no sound. `scene.ts` places them only where `GameView` says so — a
- * free ride, a workout, beside the pacer or in a group ride (#4363), on a
- * route ride with map data — and never in a lap race, a room, a Delivery
- * round, beside a ghost, or on an open-world ride (#2916 decides what one of
- * those carries).
+ * free ride, a workout, beside the pacer or in a group ride (#4363), or in a
+ * Delivery round (#4554), on a route ride with map data — and never in a lap
+ * race, a room, beside a ghost, or on an open-world ride (#2916 decides what
+ * one of those carries).
  *
  * ## ⚠️ A function of where the rider is drawn, never of a clock
  *
@@ -45,6 +46,7 @@
  * a mapped footway, cycleway, path or track the route runs along is a
  * `path`, and has no car; a mapped major road is `major`; any other road in a
  * town (`scenery-cyclists.ts` §`townAt`) is `town`, and out of one a `lane`.
+ * The stretch a ride rode before it took its map up (#4408) is a `path` too.
  *
  * - **Oncoming** ({@link oncomingCarOf}): the route is cut into cells of
  *   {@link MOVING_CAR_CELL_METRES}, and each holds a car by a seeded draw at
@@ -111,6 +113,18 @@
  *   loses one would move every crossing car's `front` at a stroke;
  *   `scene.ts` §`crossingCarsHeld` keeps each car on its path placed by what
  *   placed it, and never brings one into view part way along its path.
+ *
+ * ## In a Delivery round — #4553, #4554, ADR 0114
+ *
+ * A Delivery rider steers over the whole road, so this module's rule for the
+ * rider's own line does not keep a car off them there. `delivery/traffic.ts`
+ * does: it takes the oncoming cars planned here and drops, for the whole
+ * round, each that would be on an obstacle's stretch, across a parcel stop or
+ * in the drawn rider's way, and a rider steered into the oncoming half is
+ * drawn in the middle while one passes. It adds no car and moves none
+ * (D-2.6), so everything above holds of what is left, and it needs no memory
+ * between frames (D-3.4). No crossing car yet (#4555). Still scenery: no
+ * module that decides a round reads one.
  *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  *
@@ -277,13 +291,23 @@ function lerp(range: readonly [number, number], share: number): number {
 export interface TrafficWays {
   readonly streets: readonly StreetFeature[];
   readonly paths: readonly PathFeature[];
+  /**
+   * #4408: where the ride began without its map (`WorldCorridor.keptOut`). No
+   * car drives there, so none appears beside a rider as the map is taken up.
+   */
+  readonly keptOut?: TrafficBox;
+}
+
+/** A box in plan. */
+interface TrafficBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
 }
 
 /** A mapped line's box in plan, found once. */
-const lineBoxes = new WeakMap<
-  Float32Array,
-  { minX: number; maxX: number; minZ: number; maxZ: number }
->();
+const lineBoxes = new WeakMap<Float32Array, TrafficBox>();
 
 function boxOf(line: Float32Array): { minX: number; maxX: number; minZ: number; maxZ: number } {
   const known = lineBoxes.get(line);
@@ -366,6 +390,17 @@ function settingOf(
     // The road's forward direction is its normal turned back a quarter (`terrain.ts`).
     const fx = frame.normalZ;
     const fz = -frame.normalX;
+    const out = ways.keptOut;
+    // A path is the one setting with no car of either kind.
+    if (
+      out !== undefined &&
+      frame.x > out.minX &&
+      frame.x < out.maxX &&
+      frame.z > out.minZ &&
+      frame.z < out.maxZ
+    ) {
+      return 'path';
+    }
     let street = Infinity;
     let major = false;
     for (const each of ways.streets) {

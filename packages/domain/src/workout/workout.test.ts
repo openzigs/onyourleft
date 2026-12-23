@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { seconds, type Seconds } from '../quantities';
 
 import { WorkoutError } from './errors';
+import { expandWorkout } from './timeline';
 import {
+  MAXIMUM_BLOCK_DURATION_SECONDS,
   MAXIMUM_REPEATS,
   MAXIMUM_SEGMENTS,
   MAXIMUM_SHARE,
@@ -224,6 +226,60 @@ describe('a target that reached the brand past a cast is still refused', () => {
     expect(() =>
       validateWorkout(workout([{ kind: 'free-ride', seconds: seconds(60) }])),
     ).not.toThrow();
+  });
+});
+
+describe('a block’s length is bounded, so a workout’s total time is', () => {
+  const longIntervals = (length: number): WorkoutBlock => ({
+    kind: 'intervals',
+    repeats: 1,
+    hardSeconds: seconds(length),
+    hardTarget: thresholdShare(1.05),
+    easySeconds: seconds(length),
+    easyTarget: thresholdShare(0.6),
+  });
+
+  it('accepts a block that lasts exactly the longest a block may', () => {
+    expect(() =>
+      validateWorkout(workout([steady(MAXIMUM_BLOCK_DURATION_SECONDS, 0.6)])),
+    ).not.toThrow();
+  });
+
+  it.each([MAXIMUM_BLOCK_DURATION_SECONDS + 1, 1e12, 1e308])(
+    'refuses a block lasting %s seconds, naming the block and the most it may last',
+    (length) => {
+      const error = refusal(() =>
+        validateWorkout(workout([steady(600, 0.6), steady(length, 0.6)])),
+      );
+      expect(error.code).toBe('invalid-duration');
+      expect(error.message).toContain('block 2');
+      expect(error.message).toContain('48 hours');
+    },
+  );
+
+  it('refuses either interval of a repeat that lasts longer', () => {
+    const tooLong = longIntervals(MAXIMUM_BLOCK_DURATION_SECONDS + 1);
+    const hardOnly = { ...tooLong, easySeconds: seconds(30) };
+    const easyOnly = { ...tooLong, hardSeconds: seconds(30) };
+    for (const block of [hardOnly, easyOnly]) {
+      expect(refusal(() => validateWorkout(workout([block]))).code).toBe('invalid-duration');
+    }
+  });
+
+  it('expands the longest workout validation accepts to a whole number of seconds', () => {
+    // Every segment the bound allows, each as long as a block may be.
+    const blocks = Array.from({ length: MAXIMUM_SEGMENTS / 2 }, () =>
+      longIntervals(MAXIMUM_BLOCK_DURATION_SECONDS),
+    );
+    const timeline = expandWorkout(workout(blocks));
+    expect(timeline.segments).toHaveLength(MAXIMUM_SEGMENTS);
+    expect(timeline.totalSeconds).toBe(MAXIMUM_SEGMENTS * MAXIMUM_BLOCK_DURATION_SECONDS);
+    expect(Number.isSafeInteger(timeline.totalSeconds)).toBe(true);
+  });
+
+  it('refuses a block longer than a block may last in expansion too', () => {
+    const blocks = [steady(1e308, 0.6), steady(1e308, 0.6)];
+    expect(refusal(() => expandWorkout(workout(blocks))).code).toBe('invalid-duration');
   });
 });
 

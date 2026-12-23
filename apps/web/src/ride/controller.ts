@@ -170,10 +170,12 @@ import {
   type RideSaveStore,
 } from '../recording/finish';
 import {
+  blockCounts,
   blockLogFrom,
   logEnd,
   logTick,
   NO_BLOCKS,
+  type BlockCounts,
   type BlockLog,
 } from '../recording/workout-blocks';
 import {
@@ -537,7 +539,8 @@ export interface RideWorkoutSnapshot {
   readonly raisedFromWatts?: number | undefined;
   /**
    * Whether {@link holdingWatts} is a step of a ramp up to the block's target
-   * (#4552), so the graph does not call it a different target. The session's
+   * (#4552), or the floor a pause left and the way back up has yet to begin
+   * (#4580), so the graph does not call it a different target. The session's
    * `ramping`, unchanged. Optional, for a fixture with no ramp in it.
    */
   readonly ramping?: boolean | undefined;
@@ -692,6 +695,11 @@ export interface RideWorkoutSnapshot {
    * switched off. {@link holdingWatts} is `undefined` while it does.
    */
   readonly flatRoad?: boolean | undefined;
+  /**
+   * What became of the blocks, from the block log this ride saves (#1319) —
+   * #3669. Only once {@link status} is `finished` and the log has closed.
+   */
+  readonly done?: BlockCounts | undefined;
 }
 
 /**
@@ -2116,6 +2124,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   const presence = port === undefined ? undefined : (): RiderPresence => port.riderPresence();
 
   const listeners = new Set<() => void>();
+  /** The listeners whose fault has been logged, so one that always throws does not flood the log. */
+  const faultReported = new WeakSet<() => void>();
   const sensors = new Map<DeviceId, SensorEntry>();
   /** How many entries {@link attach} has listed this session. @see SensorEntry.pairing */
   let pairingsMade = 0;
@@ -3072,6 +3082,12 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
   };
 
+  /**
+   * Tell every listener the snapshot moved. ⚠️ **Never throws**: this is called
+   * from the middle of every ending, so each listener is called on its own. A
+   * fault stops neither the caller nor the listeners after it, and is reported
+   * ({@link reportFault}), the first time for each listener.
+   */
   const changed = (): void => {
     syncKeepAlive();
     // The cache is dropped rather than recomputed: nothing has asked for a
@@ -3079,7 +3095,14 @@ export function createRideController(options: RideControllerOptions): RideContro
     // a second for four hours with nobody reading three of them.
     snapshot = undefined;
     for (const listener of [...listeners]) {
-      listener();
+      try {
+        listener();
+      } catch (error) {
+        if (!faultReported.has(listener)) {
+          faultReported.add(listener);
+          reportFault('a listener to the ride', error);
+        }
+      }
     }
   };
 
@@ -4815,6 +4838,13 @@ export function createRideController(options: RideControllerOptions): RideContro
      * is back and the workout carries on (@see carryOnWorkout).
      */
     readonly trainer: { current: TrainerConnection | undefined };
+    /**
+     * Set as {@link endWorkoutSession} ends it, and never cleared: no snapshot
+     * shows the workout from then on. Ending its session makes the player
+     * `finished` and publishes, as riding to the last second does, so without
+     * this a workout the rider ended early was drawn and said as complete — #3669.
+     */
+    ending?: true;
     /** @see RideWorkoutSnapshot.carryOn. `at` is when it carried on. */
     carryOn:
       | { readonly stage: 'reconnecting' | 'pedal' | 'asking' | 'refused' }
@@ -4946,9 +4976,9 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const EMPTY_BLOCK: WorkoutBlock = { kind: 'free-ride', seconds: seconds(1) };
 
-  /** What the screen reads about the workout, or `undefined` when none is loaded. */
+  /** What the screen reads about the workout, or `undefined` when none is loaded or it is being ended. */
   const workoutSnapshot = (): RideWorkoutSnapshot | undefined => {
-    if (workout === undefined) {
+    if (workout === undefined || workout.ending) {
       return undefined;
     }
     const state = workout.session.state();
@@ -4995,6 +5025,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? undefined
           : blockText(shown.workout.blocks[segment.block] ?? EMPTY_BLOCK),
       cadence: segment?.cadence,
+      done: state.player.status === 'finished' ? blockCounts(workout.blocks) : undefined,
       fault: state.lastFault,
       // #1305's second pass: the session's, which words a relief that lowers
       // nothing as such.
@@ -5373,39 +5404,70 @@ export function createRideController(options: RideControllerOptions): RideContro
    * release would mark a trainer the next workout is about to drive.
    */
   const endWorkoutSession = (handover: 'release' | 'replace' = 'release'): void => {
-    if (workout === undefined) {
+    // Held here, and an ending already under way left to finish: ending the
+    // session publishes, and a listener may answer that by ending it again.
+    const current = workout;
+    if (current === undefined || current.ending) {
       return;
     }
     // #947: read before the session ends, which forgets the player's state.
-    if (workout.session.state().player.status === 'finished') {
+    if (current.session.state().player.status === 'finished') {
       workoutFinishedInRide = true;
     }
     // #1319: before the session ends too. The block being ridden is cut short
     // and the rest of the plan skipped — as the screen showed it, a revision
     // waiting for the next boundary included.
+    // ⚠️ Caught: this is bookkeeping, and it stands before the release.
     if (recorder !== undefined) {
-      const plan = workout.session.plan();
-      noteWorkoutBlocks(
-        workout,
-        logEnd(workout.blocks, plan.waiting ?? plan.riding, markOf(recorder)),
-      );
+      try {
+        const plan = current.session.plan();
+        noteWorkoutBlocks(
+          current,
+          logEnd(current.blocks, plan.waiting ?? plan.riding, markOf(recorder)),
+        );
+      } catch (error) {
+        reportFault("the workout's block log", error);
+      }
     }
-    if (handover === 'replace') {
-      workout.session.supersede();
-    } else {
-      workout.session.stop();
+    // Before the session ends, which publishes. `workout` itself stays until the
+    // release is on its way: the guards on other writers read it.
+    current.ending = true;
+    try {
+      if (handover === 'replace') {
+        current.session.supersede();
+      } else {
+        current.session.stop();
+      }
+      // #1244: AFTER the session has ended, so the release is already on its
+      // way and nothing here stands between a Stop and the trainer. A job in
+      // flight is cancelled, a waiting move is dropped, and what was decided is
+      // kept for the ride (P9).
+      if (current.replan !== undefined) {
+        current.replan.stop();
+        replanRecords = [...replanRecords, ...current.replan.records()].slice(
+          -RIDE_REPLAN_RECORDS_LIMIT,
+        );
+      }
+    } catch (error) {
+      // The trainer is let go here if the session did not get that far, on a
+      // hand-over too: the same one release, joined if it is on its way.
+      reportFault('the end of a workout', error);
+      const client = current.trainer.current?.control;
+      if (client?.hasControl() === true) {
+        // Recorded on `releaseFault` by `releaseTrainer`.
+        void releaseTrainer(client).catch(() => undefined);
+      }
+      if (handover === 'replace') {
+        throw error;
+      }
+    } finally {
+      // Whatever happened above: a workout left loaded would go on being
+      // treated as loaded. Only this one — a listener may have started another
+      // while this one ended.
+      if (workout === current) {
+        workout = undefined;
+      }
     }
-    // #1244: AFTER the session has ended, so the release is already on its
-    // way and nothing here stands between a Stop and the trainer. A job in
-    // flight is cancelled, a waiting move is dropped, and what was decided is
-    // kept for the ride (P9).
-    if (workout.replan !== undefined) {
-      workout.replan.stop();
-      replanRecords = [...replanRecords, ...workout.replan.records()].slice(
-        -RIDE_REPLAN_RECORDS_LIMIT,
-      );
-    }
-    workout = undefined;
     noteReplans();
   };
 
@@ -7246,6 +7308,16 @@ function pacerModelToSave(
     position: ride.position,
     ...(ride.wind === undefined ? {} : { wind: ride.wind }),
   };
+}
+
+/**
+ * Log a fault the controller caught and went on from. The error's class and
+ * never its message, which can carry any number the code was handed — a
+ * coordinate among them (ADR 0004 D; `game/ride-fault.ts` §`rideFaultLog`).
+ */
+function reportFault(where: string, error: unknown): void {
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.error(`On Your Left: a fault in ${where} (${kind}) was caught.`);
 }
 
 /** The number a measurement carries, whichever capability it is. */

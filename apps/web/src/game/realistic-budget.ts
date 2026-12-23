@@ -845,6 +845,17 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 48;
 export const DELIVERY_VILLAGE_FRAME_TRIANGLES = 205_000;
 
 /**
+ * The most instances the Delivery belt's obstacle call draws once a round's
+ * moving cars are in it — #4554, ADR 0114 D-4.2: **20**, the obstacles
+ * {@link DELIVERY_VILLAGE_FRAME_TRIANGLES} was measured with. Every instance
+ * submits the whole roster, a moving car's as an obstacle's, so the ceiling
+ * holds whatever mixture they are. The obstacles come first and the cars take
+ * what is left (`three-renderer.ts` §`DeliveryBelt`). A level frame has at
+ * most five obstacles and `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, eight.
+ */
+export const DELIVERY_OBSTACLE_INSTANCES_MAX = 20;
+
+/**
  * The most triangles Delivery's car may be in the realistic world — #2540,
  * the owner's ruling of 2026-11-12 on it: **about 1 450 a car**, "trim to
  * fit, not raise the limit". Every obstacle instance submits the whole
@@ -1801,6 +1812,15 @@ export const REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS = 1;
  * Since #1637 a city centre's street is laid in pieces instead
  * (`streets.ts` §`CITY_PAVEMENT_TRIANGLES_PER_PIECE`, 584 each), six at most
  * in a frame: 3 504, inside the two rows above. Not raised.
+ *
+ * ⚠️ **#4668's looks are inside the furniture's row, and it did not move**
+ * (`streets.ts` §`FurnitureLook`): a look is a second shape for a piece of a
+ * kind, counted in that kind's capacity, and none is more triangles than the
+ * figure its kind has above — the street seat 108 for a bench's 108, the
+ * metal can 56 and the bike rack 56 for a bin's 64, the blank sign 60 and the
+ * marker post 24 for a bollard's 64, the park's lamp 208 for a lamp post's
+ * 223 (`realistic-roadside.test.ts` §"the street furniture's looks"). All are
+ * in the painted mesh, so the street's calls did not move either.
  *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, by that constant's own
  * rule, all but the lamps' 8 640 and the litter's 640**: what a street is in BOTH worlds — the

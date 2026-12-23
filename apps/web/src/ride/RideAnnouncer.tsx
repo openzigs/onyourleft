@@ -29,6 +29,7 @@
  * | `TrainerSnapshot.ergRescue`, when it appears or its reason changes (#598) | `workout-fault` | "Eased: …", the words `TrainerPanel` shows |
  * | `RideWorkoutSnapshot.test.over`, when a stall or *Stop the test* ended a test's effort and the trainer confirmed its release (#3677, #3832) | `workout-fault` | `TEST_OVER_REASON`, the words `TrainerPanel` shows in its target sentence's place |
  * | `RideWorkoutSnapshot.nowRiding`, when it changes | `interval-now` | "Now: …" (#394) |
+ * | a workout ridden to its end (#3669) | `interval-now` | {@link WORKOUT_COMPLETE_SPOKEN}, once, in the place of the next block's "Now: …" |
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
  * | `RideSnapshot.keepAliveFailed`, when it appears (#647) | `screen-off-risk` | `controller.ts` §`RIDE_MAY_STOP_SPOKEN` |
@@ -114,6 +115,7 @@ import {
 
 import { planChangeAnnouncement, planDiscardedAnnouncement } from '../workout/replan-text';
 import { carryOnSentence } from '../workout/carry-on-text';
+import { WORKOUT_COMPLETE } from '../workout/workout-done-text';
 import { WORKOUT_CONTROL_SPOKEN, workoutInControl } from '../workout/workout-control-text';
 
 import { RIDE_MAY_STOP_SPOKEN, type RideWorkoutSnapshot, type TrainerSnapshot } from './controller';
@@ -202,6 +204,9 @@ export interface RideAnnouncerProps {
 /** #647's one sentence, as an event. */
 const SCREEN_OFF_RISK: AnnouncementEvent = { kind: 'screen-off-risk', text: RIDE_MAY_STOP_SPOKEN };
 
+/** #3669: a workout ridden to its end. The card's own words (`workout/workout-done-text.ts`). */
+export const WORKOUT_COMPLETE_SPOKEN = `${WORKOUT_COMPLETE}.`;
+
 /** What each watched value last was, so a change is told from a first render. */
 interface Seen {
   readonly lost: TrainerSnapshot['lost'];
@@ -222,6 +227,8 @@ interface Seen {
   readonly manualReason: string | undefined;
   readonly manualEased: string | undefined;
   readonly nowRiding: string | undefined;
+  /** #3669: the workout's status, so that it finishing is told from a screen that mounts on one finished. */
+  readonly status: RideWorkoutSnapshot['status'] | undefined;
   /** #3677: the sentence saying a test's effort is over, once it ended early. */
   readonly testOver: string | undefined;
   readonly sideCamera: SideControlState | undefined;
@@ -264,6 +271,7 @@ function seenIn(
     manualReason: trainer.ergRescue?.reason,
     manualEased: trainer.ergRescue === undefined ? undefined : rescueSentence(trainer.ergRescue),
     nowRiding: workout?.nowRiding,
+    status: workout?.status,
     testOver: workout?.test?.over,
     sideCamera,
     keepAliveFailed,
@@ -305,6 +313,11 @@ function changes(before: Seen, now: Seen): AnnouncementEvent[] {
     before.nowRiding !== undefined
   ) {
     events.push({ kind: 'interval-now', text: `Now: ${now.nowRiding}` });
+  }
+  // #3669: the end of the plan, where the next block's sentence would be.
+  // Never for a workout the rider ended, which unloads it.
+  if (now.status === 'finished' && before.status !== undefined && before.status !== 'finished') {
+    events.push({ kind: 'interval-now', text: WORKOUT_COMPLETE_SPOKEN });
   }
   if (now.fault !== before.fault && now.fault !== undefined) {
     events.push({ kind: 'workout-fault', text: `Heads up: ${now.fault}` });
@@ -555,6 +568,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      status,
       testOver,
       sideCamera,
       keepAliveFailed,
@@ -621,6 +635,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      status,
       testOver,
       sideCamera,
       keepAliveFailed,

@@ -57,6 +57,7 @@ import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
 import { createRideController, type RideController } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
+import { WORKOUT_COMPLETE } from '../workout/workout-done-text';
 import { END_AND_SAVE, FINISH_AND_SAVE, KEEP_RIDING_WITHOUT } from './WorkoutPanel';
 
 const SET_TARGET_POWER = 0x05;
@@ -238,6 +239,28 @@ async function landed(on: Rig): Promise<void> {
 
 /** Whether the ride's end question (#2349) is open, at either step. */
 const asked = (): boolean => document.querySelector('[data-oyl-end-ride]') !== null;
+
+/**
+ * Every state of the document that says {@link WORKOUT_COMPLETE}, on the card or
+ * in a live region, from now on: one that is drawn while the trainer is let go
+ * is gone again by the time the ride is saved.
+ */
+function completions(): { readonly seen: string[]; readonly stop: () => void } {
+  const seen: string[] = [];
+  const look = (): void => {
+    const text = document.body.textContent;
+    if (text.includes(WORKOUT_COMPLETE)) seen.push(text);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  return {
+    seen,
+    stop: () => {
+      look();
+      observer.disconnect();
+    },
+  };
+}
 
 /** Whether `octets` is a target the trainer must hold: ERG above its floor. */
 const aboveTheFloor = (octets: readonly number[]): boolean =>
@@ -514,6 +537,58 @@ describe('an ordinary workout: End workout and save — D1, #3833', () => {
     // And the controller's one-press save is refused without a workout.
     await on.controller.finishAndSave();
     expect(on.controller.getSnapshot().phase).toBe('recording');
+    on.controller.dispose();
+  });
+});
+
+describe('only a workout ridden to its end is complete — #3669', () => {
+  /** Press `name` in the ride's end question, which has buttons the page also has. */
+  const answer = async (name: string): Promise<void> => {
+    const found = queryAll<HTMLButtonElement>(
+      document.querySelector('[data-oyl-end-ride]') ?? document,
+      'button',
+    ).find((each) => each.textContent === name);
+    if (found === undefined) throw new Error(`the question has no “${name}”`);
+    await activateWithKeyboard(found);
+  };
+
+  it.each([
+    ['End workout and save', async () => activateWithKeyboard(button(END_AND_SAVE))],
+    [
+      'Stop, then Save ride',
+      async () => {
+        await activateWithKeyboard(button('Stop'));
+        await settle();
+        await answer('Save ride');
+      },
+    ],
+  ])('%s, part way through: never drawn or said as complete', async (_name, press) => {
+    const on = await riding('sweet-spot-3x12');
+    await rideTo(on, 30);
+    await rideScreen(on);
+    const watched = completions();
+    await press();
+    await landed(on);
+    await settle();
+    watched.stop();
+    expect(watched.seen).toEqual([]);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', saveState: 'saved' });
+    on.controller.dispose();
+  });
+
+  it('ridden to its last second on the same screen, it is both drawn and said', async () => {
+    const on = await riding('sweet-spot-3x12', { checkpoints: false });
+    const total = on.controller.getSnapshot().workout?.totalSeconds ?? 0;
+    await rideTo(on, total - 2);
+    await rideScreen(on);
+    const watched = completions();
+    await on.ride(4);
+    await settle();
+    watched.stop();
+    expect(watched.seen.length).toBeGreaterThan(0);
+    expect(document.querySelector('[data-oyl-announcer="ride"]')?.textContent).toContain(
+      WORKOUT_COMPLETE,
+    );
     on.controller.dispose();
   });
 });

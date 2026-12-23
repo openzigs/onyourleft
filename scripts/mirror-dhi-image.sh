@@ -20,7 +20,7 @@
 #   mirror-dhi-image.sh <name>:<tag>@sha256:<digest>...
 #     The same, for a digest already known: nothing is resolved.
 #
-#   mirror-dhi-image.sh                   (every push to main)
+#   mirror-dhi-image.sh                   (a push to main, and every week: #4272)
 #     Every ghcr.io/openzigs/dhi/<name>:<tag>@<digest> that apps/instance/Dockerfile
 #     and apps/instance/deploy/vps/ name, so a pin that landed is mirrored.
 #
