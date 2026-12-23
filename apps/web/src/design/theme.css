@@ -5108,7 +5108,20 @@ a.oyl-button {
     line-height: inherit;
   }
 
-  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > section:has(> .oyl-status) {
+  /*
+   * #4715: and the control sentence, four lines while control is lost, is as
+   * close-set as the ERG line it stands for there; and the card under a notice
+   * of the Trainer group's is set as under one of the workout's own. A workout
+   * whose name took a second line pushed the card's *Next* line 18 px under
+   * the fold at 1024×720 on a wide font.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer:has(> .oyl-status) > .oyl-trainer__state {
+    line-height: 1.35;
+  }
+
+  .oyl-ride[data-oyl-workout]
+    > .oyl-ride__group--trainer
+    > :is(section:has(> .oyl-status), .oyl-status ~ section) {
     > .oyl-status {
       gap: var(--oyl-space-xs);
       line-height: 1.35;
@@ -5424,6 +5437,16 @@ a.oyl-button {
 
 .oyl-ride__group--trainer .oyl-trainer__erg {
   margin-bottom: var(--oyl-space-sm);
+}
+
+/*
+ * #4715: with control lost on a trainer that takes no power target, the *No
+ * ERG* notice stands straight under *Ask the trainer for control*
+ * (`ride/TrainerPanel.tsx`) and touched it: a notice has space under it and
+ * none above. #669's 8 px, at every size.
+ */
+.oyl-ride__group--trainer > .oyl-button + .oyl-status {
+  margin-block-start: var(--oyl-space-sm);
 }
 
 /*
