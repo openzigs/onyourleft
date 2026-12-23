@@ -10694,9 +10694,7 @@ function surfaceLookProbe(
     ) as unknown as LinearColour;
   const mean = (pixels: Uint8Array, places: readonly number[]): LinearColour =>
     channels.map(
-      (channel) =>
-        places.reduce((sum, at) => sum + (colour(pixels, at)[channel] as number), 0) /
-        places.length,
+      (channel) => places.reduce((sum, at) => sum + colour(pixels, at)[channel], 0) / places.length,
     ) as unknown as LinearColour;
   const luma = (each: LinearColour): number =>
     0.2126 * each[0] + 0.7152 * each[1] + 0.0722 * each[2];
