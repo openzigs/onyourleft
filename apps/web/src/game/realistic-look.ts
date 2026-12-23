@@ -542,8 +542,12 @@ export const SNOW_TONE_CREST: LinearColour = [1.1, 1.07, 1.03];
  * The ground's tone under `snow` of snow cover: `grass`, the grass's own tone
  * ({@link grassTone}), gives way to the snow's at the same noise value
  * `macro`. So the patches are the ones the grass has, at
- * {@link GRASS_TONE_SCALES} and fading over {@link GRASS_TONE_FADE_METRES}, and
- * the snow costs no noise read of its own. At no snow it is `grass`, exactly.
+ * {@link GRASS_TONE_SCALES} and fading as the grass's do, and the snow costs
+ * no noise read of its own. At no snow it is `grass`, exactly.
+ *
+ * ⚠️ The grass's fade over {@link GRASS_TONE_FADE_METRES} never begins as it is
+ * written today (#4723), so the snow's patches reach the haze as the grass's
+ * do. That is the picture the snow's two colours were chosen against.
  *
  * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link SNOWED_TONE_GLSL} to it; the product runs the GLSL.
  */

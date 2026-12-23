@@ -73,7 +73,9 @@ export function hdrSize(bytes: Uint8Array): ImageSize {
  * renderer. Only what the committed sky is: the standard orientation and
  * run-length encoded scanlines (a scanline that opens `2 2`, then each of its
  * four channels in runs); anything else is refused. A texel is its mantissa
- * times `2^(exponent − 128) / 255`, as three's `HDRLoader` scales it.
+ * times `2^(exponent − 128) / 255`, as three's `HDRLoader` scales it, and
+ * black at an exponent of 0, as the format says (three's 2^−128 is black in a
+ * half float too).
  */
 export function hdrPixels(bytes: Uint8Array): ImageSize & { readonly data: Float32Array } {
   const { width, height } = hdrSize(bytes);
