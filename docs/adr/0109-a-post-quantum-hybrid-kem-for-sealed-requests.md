@@ -567,7 +567,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   it, and it was never in what X-Wing loads, so its pin was removed. D-2 condition 1 now binds
   **three packages** (`@noble/post-quantum`, `@noble/curves`, `@noble/hashes`): pinned exactly, and
   every bump still a security change with the source difference read. The Context's "four
-  packages, not one" reads the same way, and the removal issue
+  packages, not one" and the Consequences' "The program's first cryptography dependency, four
+  packages" read the same way, as three, and the removal issue
   ([#3916](https://github.com/openzigs/onyourleft/issues/3916)) lists three. Conditions 2 to 6 are
   as written. **The size:** the chunk loaded on the first sealed request measured 20.3 KB gzipped
   at 0.8.1 (58,405 bytes; 20,289 with `gzip -9`, product build), where the Context says 16.8 KB,

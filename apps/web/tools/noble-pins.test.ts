@@ -46,14 +46,39 @@ function nobleDependenciesOf(name: string): Record<string, string> {
   );
 }
 
-/** Every `@noble/*` module specifier the port file imports, statically, dynamically or as a type. */
-const IMPORTED = [
-  ...new Set(
-    [...PORT_FILE.matchAll(/(?:from\s+|import\(\s*)'(@noble\/[^']+)'/g)].flatMap(([, specifier]) =>
-      specifier === undefined ? [] : [specifier],
-    ),
+/**
+ * The port file's code, comments removed: its header quotes specifiers in
+ * backticks, which are prose and not imports.
+ */
+const CODE = PORT_FILE.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+/**
+ * Every `@noble/*` import in the port file's code, one entry per occurrence:
+ * `from '…'`, a bare `import '…'`, `import('…')` and the type `import('…')`,
+ * in single quotes, double quotes or a template literal.
+ */
+const IMPORTS = [
+  ...CODE.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])(@noble\/[^'"`]+)\1/g),
+].flatMap(([, , specifier]) => (specifier === undefined ? [] : [specifier]));
+
+/** The specifiers among them, each once. */
+const IMPORTED = [...new Set(IMPORTS)];
+
+/**
+ * The names read off the imported module, one per import that has one of the
+ * two shapes the port file uses: `(typeof import('…'))['name']` and
+ * `import('…').then((module) => module.name)`. An import of any other shape
+ * (a static one, a destructuring, the module kept whole) has no entry here,
+ * so the test below counts them against {@link IMPORTS}.
+ */
+const NAMES_READ = [
+  ...CODE.matchAll(
+    /\bimport\s*\(\s*(['"`])@noble\/[^'"`]+\1\s*\)\s*(?:\)\s*\[\s*'(\w+)'\s*\]|\.then\(\s*\((\w+)\)\s*=>\s*\3\.(\w+)\s*,?\s*\))/g,
   ),
-];
+].flatMap(([, , indexed, , member]) => {
+  const name = indexed ?? member;
+  return name === undefined ? [] : [name];
+});
 
 /** `@noble/post-quantum/hybrid.js` → `@noble/post-quantum`. */
 const packageOf = (specifier: string): string => specifier.split('/').slice(0, 2).join('/');
@@ -66,6 +91,14 @@ const HEADER = PORT_FILE.slice(0, PORT_FILE.indexOf('*/'))
 describe('the device’s X-Wing library, as pinned — #4735, ADR 0109 D-2 condition 1', () => {
   it('imports one module of it, so a second is a deliberate change with its own reading', () => {
     expect(IMPORTED).toEqual(['@noble/post-quantum/hybrid.js']);
+  });
+
+  it('reads one name off that module, so another export of it is a deliberate change too', () => {
+    // The module also exports presets X-Wing does not use, over SHA-256 and
+    // the NIST curves: reading one changes no specifier. What this cannot see
+    // is a name reached some other way once the value is in hand.
+    expect(NAMES_READ).toHaveLength(IMPORTS.length);
+    expect([...new Set(NAMES_READ)]).toEqual(['ml_kem768_x25519']);
   });
 
   it('pins the imported package and what it depends on, and nothing else', () => {
@@ -125,15 +158,15 @@ describe('.github/dependabot.yml — #4735', () => {
       .split('\n')
       .filter((line) => !line.trimStart().startsWith('#'))
       .join('\n');
-    const npm = dependabot.slice(
-      dependabot.indexOf('- package-ecosystem: npm\n'),
-      dependabot.indexOf('- package-ecosystem: docker-compose\n'),
-    );
+    // The npm entry, to the next ecosystem's entry or the end of the file.
+    const entries = dependabot.split(/^(?= *- package-ecosystem:)/m);
+    const npm = entries.find((entry) => /^ *- package-ecosystem:\s*(['"]?)npm\1\s*\n/.test(entry));
+    if (npm === undefined) throw new Error('no npm entry found in .github/dependabot.yml');
 
     expect(npm).toMatch(
-      /\n {4}groups:\n(?:.*\n)*? {6}noble:\n {8}patterns:\n {10}- '@noble\/\*'\n/,
+      /\n {4}groups:\n(?:.*\n)*? {6}noble:\n {8}patterns:\n {10}- (['"]?)@noble\/\*\1\n/,
     );
     // An `ignore` entry for the same names would silence the group.
-    expect(npm).not.toMatch(/dependency-name: '@noble/);
+    expect(npm).not.toMatch(/dependency-name:\s*['"]?@noble\//);
   });
 });
