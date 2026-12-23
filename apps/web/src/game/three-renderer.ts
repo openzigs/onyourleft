@@ -158,6 +158,7 @@ import {
   Color,
   type CompressedTexture,
   ConeGeometry,
+  CustomToneMapping,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
@@ -819,6 +820,19 @@ import {
 } from './rider-fade';
 import { riderBodyFor, riderSkinFor } from './rider-body';
 import {
+  GRASS_TONE_FADE_METRES,
+  GRASS_TONE_GLSL,
+  GRASS_TONE_SCALES,
+  gradedToneMapping,
+  realisticSharesIn,
+  TARMAC_GLSL,
+  TARMAC_TONE_FADE_METRES,
+  TARMAC_TONE_GLSL,
+  TARMAC_TONE_SCALES,
+  WORN_VERGE_GLSL,
+  WORN_VERGE_METRES,
+} from './realistic-look';
+import {
   directionalFogColour,
   drawnHorizonColour,
   environmentIntensity,
@@ -953,6 +967,7 @@ import {
   groundColourIn,
   roofSnowIn,
   snowCoverIn,
+  thinnedFogDensity,
   vergeSlushIn,
   type SunStyle,
   type WorldStyle,
@@ -1209,7 +1224,9 @@ const SCATTER_BAND_REACH_METRES =
  * {@link VIEW_AHEAD_METRES} — 0.75, binding only on the thinnest air a route
  * can be ridden in — and `FogExp2`'s occlusion rises with depth at every
  * density. So nothing beyond this depth is less than 75 % faded into the
- * horizon, on any route, whatever the altitude. `three-renderer.test.ts`
+ * horizon, on any route, whatever the altitude — and on a realistic clear day,
+ * whose thinner haze stops at the same floor (#4639, `world.ts`
+ * §`thinnedFogDensity`). `three-renderer.test.ts`
  * §"rests the far cap on a premise `world.ts` still holds" asserts that floor
  * through the real `worldStyle` rather than trusting this paragraph, because
  * the day somebody lowers it this bound starts hiding scenery a rider could
@@ -2986,6 +3003,30 @@ interface ShadedMaterials {
 }
 
 /**
+ * #4639: three's hook for an application's own tone mapping, written as three's
+ * AgX with the realistic world's grade in its look's place
+ * (`realistic-look.ts` §`gradedToneMapping`). Once, as this module loads and
+ * before any program is compiled: a chunk is read when a program is built.
+ * `AgXToneMapping` itself is not touched, and only a renderer whose
+ * `toneMapping` is `CustomToneMapping` runs the grade, which is the realistic
+ * world's alone ({@link ThreeGameView}).
+ */
+const TONE_MAPPING_AS_SHIPPED = ShaderChunk.tonemapping_pars_fragment;
+ShaderChunk.tonemapping_pars_fragment = gradedToneMapping(TONE_MAPPING_AS_SHIPPED);
+
+/**
+ * three's tone mapping chunk as three ships it, and as a program compiled now
+ * would read it — #4639.
+ *
+ * @test-facing `realistic-look.test.ts`, which may not import three
+ * (`three-seam.test.ts`) and holds `realistic-look.ts` §`AGX` and the grade's
+ * place to the shipped text; the product reads neither.
+ */
+export function toneMappingChunks(): { readonly shipped: string; readonly installed: string } {
+  return { shipped: TONE_MAPPING_AS_SHIPPED, installed: ShaderChunk.tonemapping_pars_fragment };
+}
+
+/**
  * The world's one light direction, as the two lamps that carry it — #286.
  *
  * ## Why two lamps and not one
@@ -3046,7 +3087,7 @@ export class WorldLamps {
    * the shadow MAP's frame, on the one rung that has one, and
    * {@link aimShadowAt} moves both ends for that rung after this has run.
    */
-  apply(sun: SunStyle, ambientShare = 1, colour = 0xffffff): void {
+  apply(sun: SunStyle, ambientShare = 1, colour = 0xffffff, sunShare = 1): void {
     this.#sun.target.position.set(0, 0, 0);
     // #2508: warm at a Delivery level's dusk (`weather-look.ts` §`sunColourIn`), white otherwise.
     this.#sun.color.setHex(colour);
@@ -3055,7 +3096,8 @@ export class WorldLamps {
     // surface exactly `sun.ambient` (`realistic-light.ts`), and an ambient lamp
     // on top of it would light every surface twice.
     this.#ambient.intensity = sun.ambient * LAMBERT_IRRADIANCE_SCALE * ambientShare;
-    this.#sun.intensity = sun.direct * LAMBERT_IRRADIANCE_SCALE;
+    // #4639: a clear day's stronger sun, in the realistic world (`realistic-look.ts`).
+    this.#sun.intensity = sun.direct * LAMBERT_IRRADIANCE_SCALE * sunShare;
     this.#sun.position.set(sun.x, sun.y, sun.z);
     // #1588: the facade's inset reveal reads the same direction.
     FACADE_SUN.oylSunWorld.value.set(sun.x, sun.y, sun.z).normalize();
@@ -20336,6 +20378,10 @@ export function photographicRoadMaterial(
   normal: Texture,
   worn = true,
   bounded = true,
+  /** #4639: the tint in the photograph's own hue. @see RealisticSurfaces.tarmacHue */
+  tarmacHue = true,
+  /** #4639: the tarmac's tone, one more term of the wear. @see RealisticSurfaces.variation */
+  varied = true,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -20386,11 +20432,14 @@ export function photographicRoadMaterial(
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${worn ? `${DETAIL_COMMON}\n${roadWearFragmentPars(bounded)}` : ''}`,
+        `#include <common>\n${tarmacHue ? `${TARMAC_GLSL}\nvec3 oylRoadMean = vec3(1.0);\n` : ''}${worn ? `${DETAIL_COMMON}\n${varied ? `${TARMAC_TONE_GLSL}\n` : ''}${roadWearFragmentPars(bounded)}` : ''}`,
       )
+      // #4639: after `color_fragment`, where the vertex tint is in, and before
+      // the wear, which lightens and darkens whatever colour the road has. The
+      // paint keeps its own colour: it is no tarmac.
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>\n${worn ? roadWearFragment(bounded) : ''}`,
+        `#include <color_fragment>\n${tarmacHue ? ROAD_TARMAC_HUE : ''}${worn ? roadWearFragment(bounded, varied) : ''}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -20428,19 +20477,23 @@ material.specularF90 *= ${ROAD_SHEEN.toFixed(3)};`,
 {
   const vec3 oylLuma = vec3(0.2126, 0.7152, 0.0722);
   float oylTexel = dot(texture2D(map, vMapUv).rgb, oylLuma);
-  float oylMean = max(dot(textureLod(map, vec2(0.5), 16.0).rgb, oylLuma), 1e-3);
+  vec3 oylMeanTexel = textureLod(map, vec2(0.5), 16.0).rgb;
+  float oylMean = max(dot(oylMeanTexel, oylLuma), 1e-3);
   diffuseColor.rgb *= clamp(oylTexel / oylMean, ${String(1 - PHOTOGRAPHIC_ROAD_GRAIN)}, ${String(1 + PHOTOGRAPHIC_ROAD_GRAIN)});
+${tarmacHue ? '  oylRoadMean = oylMeanTexel;' : ''}
 }
 #endif
 `,
       );
   };
   material.customProgramCacheKey = () =>
-    worn
-      ? bounded
-        ? 'oyl-photographic-road-worn'
-        : 'oyl-photographic-road-worn-unbounded'
-      : 'oyl-photographic-road';
+    `${
+      worn
+        ? bounded
+          ? 'oyl-photographic-road-worn'
+          : 'oyl-photographic-road-worn-unbounded'
+        : 'oyl-photographic-road'
+    }${tarmacHue ? '|tarmac-hue' : ''}${worn && varied ? '|tone' : ''}`;
   // #619 lever 2 and #622's air, chained after the assignment above.
   return withAtmosphere(withTextureLodBias(material));
 }
@@ -20467,6 +20520,19 @@ const ROAD_ACROSS_ATTRIBUTE = 'oylAcross';
 
 /** Which patches can reach a vertex's triangles — #1523. @see writeRoadPatchReach */
 const ROAD_REACH_ATTRIBUTE = 'oylPatchReach';
+
+/**
+ * The road's tint in the asphalt photograph's own hue: #4639,
+ * `realistic-look.ts` §`tarmacColour`. `oylRoadMean` is the photograph's mean
+ * texel, which the map block above it has already read for the grain, so this
+ * reads no texture. A fragment whose vertex colour is paint keeps it.
+ */
+const ROAD_TARMAC_HUE = /* glsl */ `
+{
+  float oylPainted = smoothstep(0.35, 0.55, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+  diffuseColor.rgb = mix(oylTarmac(diffuseColor.rgb, oylRoadMean), diffuseColor.rgb, oylPainted);
+}
+`;
 
 function roadWearVertexPars(bounded: boolean): string {
   return /* glsl */ `
@@ -20504,7 +20570,21 @@ ${bounded ? 'flat varying float vRoadReach;' : ''}
  * §`MAXIMUM_WEAR_SHARE` — the arithmetic that keeps the gradient cue.
  * `oylTrackShare` is read again by the roughness and the normal below it.
  */
-function roadWearFragment(bounded: boolean): string {
+function roadWearFragment(bounded: boolean, varied = false): string {
+  // #4639: the tarmac's tone, added to the wear BEFORE its clamp, so the
+  // carriageway still moves by no more than `MAXIMUM_WEAR_SHARE`.
+  const tone = varied
+    ? /* glsl */ `
+  {
+    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, -vViewPosition.z);
+    if (oylToneNear > 0.0) {
+      oylWorn += oylTarmacTone(
+        oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
+          + oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[1])} + 3.7) * 0.3,
+        oylToneNear) * roadWear;
+    }
+  }`
+    : '';
   // One patch's term — the same text bounded or not, so a patch the bound
   // keeps is added exactly as it was.
   const patch = /* glsl */ `
@@ -20550,7 +20630,7 @@ ${WHEEL_TRACK_OFFSETS_METRES.map(
   float oylWorn = ${glslFloat(WHEEL_TRACK_LIGHTEN)} * oylTrack;
   oylWorn += ${glslFloat(DUST_LIGHTEN)} * roadWear
     * smoothstep(${glslFloat(CARRIAGEWAY_HALF_METRES - DUST_BAND_METRES)}, ${glslFloat(CARRIAGEWAY_HALF_METRES)}, abs(vRoadAcross));
-${loop}
+${loop}${tone}
   float oylCarriageway = 1.0 + roadWearColour * clamp(oylWorn, ${glslFloat(-MAXIMUM_WEAR_SHARE)}, ${glslFloat(MAXIMUM_WEAR_SHARE)});
   float oylPaint = smoothstep(0.35, 0.55, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
   ${fading}
@@ -20812,6 +20892,32 @@ const GROUND_BLEND_MIX = /* glsl */ `
       + oylGroundWorld * (oylRockTexel * (oylRockShare - oylCragShare)
         + oylCragTexel * oylCragShare));
   diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;
+}
+`;
+
+/**
+ * The grass's tone and the worn verge: #4639, `realistic-look.ts`
+ * §`grassTone` and §`wornVerge`. Before {@link GROUND_BLEND_MIX}, so it is the
+ * GRASS that varies and wears: the verge's gravel, the rock and the parks'
+ * paint are mixed in over it as they were. Two noise reads a fragment, a third
+ * only inside the worn band, and no texture.
+ *
+ * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
+ * reason: noise at a grazing angle aliases.
+ */
+const GROUND_VARIATION = /* glsl */ `
+{
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, -vViewPosition.z);
+  if (oylToneNear > 0.0) {
+    float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
+      + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
+    diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));
+  }
+  float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
+  if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, -vViewPosition.z));
+    diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
+  }
 }
 `;
 
@@ -22116,6 +22222,8 @@ export function photographicGroundMaterial(
   blend: GroundBlendMaps = { treeLine: { value: NO_TREE_LINE } },
   /** #1523: the derivatives once (the product) or as before. @see groundBlendFragmentPars */
   bounded = true,
+  /** #4639: the grass's tone and the worn verge. @see RealisticSurfaces.variation */
+  varied = true,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -22165,7 +22273,7 @@ export function photographicGroundMaterial(
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <normalmap_pars_fragment>',
-          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}`,
+          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${WORN_VERGE_GLSL}` : ''}`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -22179,7 +22287,7 @@ export function photographicGroundMaterial(
         // over the patchwork, so the field pattern shows where the grass does.
         .replace(
           '#include <alphamap_fragment>',
-          `${GROUND_BLEND_MIX}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
+          `${varied ? GROUND_VARIATION : ''}${GROUND_BLEND_MIX}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
         );
     }
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -22201,9 +22309,9 @@ ${blended ? groundBlendShares(bounded) : ''}
   };
   material.customProgramCacheKey = () =>
     blended
-      ? bounded
-        ? 'oyl-photographic-ground-blended'
-        : 'oyl-photographic-ground-blended-unbounded'
+      ? `${
+          bounded ? 'oyl-photographic-ground-blended' : 'oyl-photographic-ground-blended-unbounded'
+        }${varied ? '|varied' : ''}`
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
   // and #619 lever 2's bias after both.
@@ -31325,11 +31433,17 @@ class RealisticDrawing {
     const was = this.#surfaces;
     this.#surfaces = surfaces;
     const rebound = surfaces.bounded !== was.bounded;
-    if (surfaces.roadWear !== was.roadWear || rebound) {
+    const revaried = surfaces.variation !== was.variation;
+    if (
+      surfaces.roadWear !== was.roadWear ||
+      surfaces.tarmacHue !== was.tarmacHue ||
+      revaried ||
+      rebound
+    ) {
       this.#road.dispose();
       this.#road = wettened(this.#roadMaterial(), this.#wet);
     }
-    if (surfaces.groundBlend !== was.groundBlend || rebound) {
+    if (surfaces.groundBlend !== was.groundBlend || revaried || rebound) {
       this.#ground.dispose();
       this.#ground = this.#groundMaterial();
     }
@@ -31342,6 +31456,8 @@ class RealisticDrawing {
       road.normal,
       this.#surfaces.roadWear,
       this.#surfaces.bounded,
+      this.#surfaces.tarmacHue,
+      this.#surfaces.variation,
     );
   }
 
@@ -31368,6 +31484,7 @@ class RealisticDrawing {
           }
         : { treeLine: fields.treeLine },
       this.#surfaces.bounded,
+      this.#surfaces.variation,
     );
   }
 
@@ -32592,13 +32709,29 @@ export interface RealisticSurfaces {
   readonly groundBlend: boolean;
   readonly roadWear: boolean;
   readonly bounded: boolean;
+  /**
+   * #4639: the road's tint drawn in the asphalt photograph's own hue
+   * (`realistic-look.ts` §`tarmacColour`). `false` is the tint's slate blue,
+   * the road before it.
+   */
+  readonly tarmacHue: boolean;
+  /**
+   * #4639: the tarmac's tone, the grass's tone and the worn verge. The tone
+   * is a term of the road's wear and the other two are in the ground's blend,
+   * so each is drawn only where that shader is. ⚠️ The view draws it only on a
+   * rung with `QualitySettings.surfaceDetail`: the realistic ladder's last
+   * rung gives it up with the rest of the surface detail.
+   */
+  readonly variation: boolean;
 }
 
-/** What the product draws: both, bounded. */
+/** What the product draws: all of it, bounded. */
 const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
   groundBlend: true,
   roadWear: true,
   bounded: true,
+  tarmacHue: true,
+  variation: true,
 };
 
 /**
@@ -32617,6 +32750,36 @@ const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
  */
 export function realisticSurfacesOf(view: GameView, surfaces: RealisticSurfaces): void {
   if (view instanceof ThreeGameView) view.realisticSurfaces(surfaces);
+}
+
+/**
+ * Draws the realistic world in its look, or without it — #4639: the clear
+ * day's light and the grade inside AgX (`realistic-look.ts`). `false` is the
+ * world before it: ADR 0026 D-9's solved light under three's own AgX. A
+ * setting of the view's, so it survives a rung change.
+ *
+ * ⚠️ The grade is the renderer's tone mapping, so switching it compiles every
+ * program again. The product never switches it.
+ *
+ * @test-facing the owner's page's `-clear-light` lever (`realistic-harness.ts`),
+ * for the before and after pictures and the tablet's cost pair; the product
+ * always draws the look.
+ */
+export function realisticLookOf(view: GameView, on: boolean): void {
+  if (view instanceof ThreeGameView) view.realisticLook(on);
+}
+
+/**
+ * The cache keys of the photographic road's and ground's programs as the
+ * scene holds them — #4639: read off the meshes the frame draws, not off the
+ * settings the view was handed, so it is red when a rung or a lever builds a
+ * surface and the mesh is left wearing the old one. Sorted; none in the
+ * stylised world.
+ *
+ * @test-facing the browser gate's rung walk (`browser/realistic-rungs.ts`).
+ */
+export function realisticSurfaceKeysOf(view: GameView): readonly string[] {
+  return view instanceof ThreeGameView ? view.realisticSurfaceKeys() : [];
 }
 
 /**
@@ -32794,6 +32957,21 @@ export function deliveryWeatherOf(view: GameView): {
  * rain's light and its clearance; the product never asks
  */
 export interface DeliveryWeatherReadback {
+  /**
+   * #4639: what a realistic frame was lit and toned with, read off the scene:
+   * the sun's lamp's intensity, the environment's, the two uniforms the
+   * foliage reads, and whether the renderer's tone mapping is the graded AgX.
+   * `undefined` in the stylised world.
+   */
+  readonly lit?:
+    | {
+        readonly sun: number;
+        readonly sky: number;
+        readonly leafSun: number;
+        readonly leafSky: number;
+        readonly graded: boolean;
+      }
+    | undefined;
   /** The ground's colour, the terrain's lit material's. */
   readonly ground: readonly [number, number, number];
   /** The stylised scenery's shade, its belt's materials' colour. */
@@ -33227,6 +33405,8 @@ class ThreeGameView implements GameView {
   #decorationKinds: ItemTable = HOLIDAY_DECORATIONS;
   /** Which surfaces' shaders the realistic road and ground are built with. @see realisticSurfacesOf */
   #surfaces: RealisticSurfaces = REALISTIC_SURFACES_DRAWN;
+  /** #4639: whether the realistic world is drawn in its look. @see realisticLookOf */
+  #look = true;
   /** The riders' contact shadows — #426. One draw for all of them. */
   readonly #contactShadows = new ContactShadowBelt();
   /**
@@ -33549,8 +33729,10 @@ class ThreeGameView implements GameView {
       FOLIAGE.oylSunToward.value
         .set(frame.world.sun.x, frame.world.sun.y, frame.world.sun.z)
         .normalize();
-      FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient;
-      FOLIAGE.oylSunDirect.value = frame.world.sun.direct;
+      // #4639: with the clear day's shares, as the lamps have them.
+      const light = realisticSharesIn(this.#weather, this.#look);
+      FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient * light.leafSky;
+      FOLIAGE.oylSunDirect.value = frame.world.sun.direct * light.leafSun;
       // PR #2522: and the weather's shade and light, for the plants and the hedges.
       FOLIAGE.oylWeatherShade.value.set(shade[0], shade[1], shade[2]);
       FOLIAGE.oylImpostorSun.value.set(share[0], share[1], share[2]);
@@ -33909,7 +34091,10 @@ class ThreeGameView implements GameView {
     // PR #3409: and its rain and overcast, a little dimmer, as under cloud.
     if (this.#renderer !== undefined && this.#drawing === 'realistic') {
       this.#renderer.toneMappingExposure =
-        REALISTIC_EXPOSURE * realisticExposureShareIn(this.#weather);
+        REALISTIC_EXPOSURE *
+        realisticExposureShareIn(this.#weather) *
+        // #4639: and the look's own share. @see realisticSharesIn
+        realisticSharesIn(this.#weather, this.#look).exposure;
     }
   }
 
@@ -33965,9 +34150,21 @@ class ThreeGameView implements GameView {
       blobShadow: this.#contactShadows.share(),
       silhouetteShadow: this.#realistic?.shadows.darkness(),
       sceneryShadow: this.#realistic?.grounding.share(),
+      lit:
+        this.#drawing === 'realistic'
+          ? {
+              sun: this.#lighting.lamps[1].intensity,
+              sky: this.#scene.environmentIntensity,
+              leafSun: FOLIAGE.oylSunDirect.value,
+              leafSky: FOLIAGE.oylSunAmbient.value,
+              graded: this.#renderer?.toneMapping === CustomToneMapping,
+            }
+          : undefined,
       skyShare:
         this.#drawing === 'realistic'
-          ? this.#scene.backgroundIntensity / this.#scene.environmentIntensity
+          ? // #4639: over the sky's SOLVED fill, which the clear day's share scales.
+            (this.#scene.backgroundIntensity * realisticSharesIn(this.#weather, this.#look).sky) /
+            this.#scene.environmentIntensity
           : undefined,
     };
   }
@@ -34099,6 +34296,8 @@ class ThreeGameView implements GameView {
     );
     // #3282: what the rung sheds inside the realistic belts.
     this.#realistic?.setRung(settings);
+    // #4639: and the surfaces' variation, which goes with the surface detail.
+    this.#applySurfaces();
     // #367, and the same argument one line up: a rung is a property of the belt
     // between frames, so the render loop takes no decision about how many
     // distinct shapes it may draw. @see ScatterBelt.setVariants
@@ -34157,7 +34356,7 @@ class ThreeGameView implements GameView {
           prefilteredSky(this.#renderer, loaded.sky.texture),
           this.#terrain.fields,
           this.#riderKit,
-          this.#surfaces,
+          this.#surfacesDrawn(),
         );
         this.#realistic.addTo(this.#scene);
         this.#realistic.mappedBlobsShown(this.#mappedBlobsShown);
@@ -34194,7 +34393,7 @@ class ThreeGameView implements GameView {
     this.#scene.environment = drawing?.environment ?? null;
     this.#water.setEnvironment(drawing?.environment);
     if (this.#renderer !== undefined) {
-      this.#renderer.toneMapping = realistic ? AgXToneMapping : NoToneMapping;
+      this.#renderer.toneMapping = realistic ? this.#realisticToneMapping() : NoToneMapping;
       this.#renderer.toneMappingExposure = REALISTIC_EXPOSURE;
     }
     if (!realistic && this.#realistic !== undefined) {
@@ -34506,13 +34705,66 @@ class ThreeGameView implements GameView {
   /** @see realisticSurfacesOf */
   realisticSurfaces(surfaces: RealisticSurfaces): void {
     this.#surfaces = surfaces;
+    this.#applySurfaces();
+  }
+
+  /**
+   * The surfaces this view's rung draws — #4639: the view's own
+   * ({@link realisticSurfacesOf}), with the variation only on a rung that has
+   * the surface detail. So the realistic ladder's last rung builds the road
+   * and the ground without the variation's code, as it gives up the rest of
+   * the detail, and a rung above it builds them with it again.
+   */
+  #surfacesDrawn(): RealisticSurfaces {
+    const surfaces = this.#surfaces;
+    return surfaces.variation && !this.#quality.surfaceDetail
+      ? { ...surfaces, variation: false }
+      : surfaces;
+  }
+
+  /** Builds again whichever of the road and the ground {@link #surfacesDrawn} changed, and wears them. */
+  #applySurfaces(): void {
     const drawing = this.#realistic;
     if (drawing === undefined) return;
-    drawing.setSurfaces(surfaces);
+    drawing.setSurfaces(this.#surfacesDrawn());
     if (this.#drawing === 'realistic') {
       this.#road.material = drawing.road;
       this.#terrain.setPhotographic(drawing.ground);
     }
+  }
+
+  /** @see realisticSurfaceKeysOf */
+  realisticSurfaceKeys(): readonly string[] {
+    const keys = new Set<string>();
+    this.#scene.traverse((node) => {
+      const { material } = node as { material?: Material | Material[] };
+      for (const each of Array.isArray(material)
+        ? material
+        : material === undefined
+          ? []
+          : [material]) {
+        const key = each.customProgramCacheKey();
+        if (key.startsWith('oyl-photographic-')) keys.add(key);
+      }
+    });
+    return [...keys].sort();
+  }
+
+  /** @see realisticLookOf */
+  realisticLook(on: boolean): void {
+    this.#look = on;
+    if (this.#renderer !== undefined && this.#drawing === 'realistic') {
+      this.#renderer.toneMapping = this.#realisticToneMapping();
+    }
+  }
+
+  /**
+   * The realistic world's tone mapping — #4639: three's AgX with the grade in
+   * it (the hook the module wrote as it loaded), or with the look off three's
+   * own AgX, the world before it.
+   */
+  #realisticToneMapping(): typeof AgXToneMapping | typeof CustomToneMapping {
+    return this.#look ? CustomToneMapping : AgXToneMapping;
   }
 
   /** @see windowRevealsOf, overhangShadowsOf — every facade material in the scene, compiled again. */
@@ -34898,7 +35150,11 @@ class ThreeGameView implements GameView {
     this.#horizonColour.setHex(world.horizonColour);
     this.#horizonIsSky = false;
     this.#air = undefined;
-    this.#fog.density = world.fogDensity;
+    // #4639: thinner on a realistic clear day, and never under `world.ts`'s
+    // floor, which FOGGED_OUT_METRES rests on. @see realisticSharesIn
+    const light =
+      this.#drawing === 'realistic' ? realisticSharesIn(this.#weather, this.#look) : undefined;
+    this.#fog.density = thinnedFogDensity(world.fogDensity, light?.fog ?? 1);
     // ⚠️ Every frame, like the fog and for the same reason: the world is a
     // function of the route and a renderer is handed a frame, not a route. A
     // sun pointed once in the constructor would be the previous route's sun
@@ -34908,9 +35164,18 @@ class ThreeGameView implements GameView {
       // ADR 0026 D-9: the sky is the ambient term, solved to give a horizontal
       // surface exactly `world.ts`'s ambient share, and turned so its sun
       // stands where `world.ts`'s does. `realistic-light.ts` has the arithmetic.
-      this.#lighting.apply(world.sun, 0, sunColourIn(this.#weather));
+      // #4639: and on a clear day a stronger, warmer sun against a weaker sky
+      // (`realistic-look.ts` §`CLEAR_DAY_LIGHT`); under any weather, as solved.
+      this.#lighting.apply(
+        world.sun,
+        0,
+        light?.sunColour ?? sunColourIn(this.#weather),
+        light?.sun ?? 1,
+      );
       const intensity = environmentIntensity(world.sun.ambient, loaded.sky.upward);
-      this.#scene.environmentIntensity = intensity;
+      // The fill is the sky's share; the sky DRAWN behind the world, and the
+      // haze that converges on it, stay as bright as the photograph was.
+      this.#scene.environmentIntensity = intensity * (light?.sky ?? 1);
       // #2508: in a level's dusk or rain the photograph graded to it, and in its rain darker.
       const sky = this.#drawnSky() ?? loaded.sky;
       // PR #3409: darker in rain than under an overcast.

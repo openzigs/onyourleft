@@ -4270,6 +4270,96 @@ What the rows say:
   it holds with the ladder held.
 - Every run ended at thermal status 0.
 
+### #4639's rows — the clear day's light, the grade, the road's hue and the surfaces' variation
+
+[#4639](https://github.com/openzigs/onyourleft/issues/4639): a moving realistic ride on the
+tablet, read with this part's instrument for **240 s** a run, each from a cool-down toward
+26.5 °C skin, every run with what the Android app starts a ride at since #4638
+(`scale=0.83&smooth=fxaa`). The build is commit `e115f64b7` of #4639's branch, which is `main` at
+`fe74b9a52` with #4638 merged in, as a test package of its own beside the owner's app.
+
+**Before and after are one build.** *Before* adds
+`levers=-clear-light,-tarmac-hue,-surface-variation` (`realistic/config.ts`), which draws ADR 0026
+D-9's solved light under three's own AgX, the road in its tint and neither surface varied, as
+`main` with #4638 draws it. `Bs1` and `Bs2` read 740.9 and 735.8 MHz where #4638's own rows on
+this road (`Astreets83fxaa`, `Astreets83fxaa2` above) read 740.7 and 737.0, so the levers do put
+the cost back. `Axs` takes out the variation alone.
+
+⚠️ **These rows were read with the clear day's haze at 0.62 of its density.** Review raised it to
+`world.ts`'s floor, 0.68 at sea level (ADR 0117 D-1.5). It is one number handed to the same shader,
+so no work was added or taken away; the rows were not read again.
+
+`script / frame` is the page's script time over 90 s of the run divided by the frames its own
+`requestAnimationFrame` turned **in the same 90 s** (`Performance.getMetrics` over the devtools
+socket). ‡ marks a run whose frames were counted over 5 s after the window instead, before the
+counter was moved. `script / s` is the same script time by the clock, whatever was drawn.
+
+| Step | What to do |
+|---|---|
+| AH-4639-1 | **Before**: the build with #4639, AH1–AH7 for 240 s on `&town=streets`, AH4's URL with `&ladder=0&scale=0.83&smooth=fxaa&levers=-clear-light,-tarmac-hue,-surface-variation`. `RUN=Bs1`, `Bs2` |
+| AH-4639-2 | **Cool again (AH3)**, the same without `levers=`. `RUN=As1`, `As2` |
+| AH-4639-3 | **Cool again**, both sides on the valley road (no `town=`). `RUN=Bv1`, `Bv2`, `Av1`, `Av2` |
+| AH-4639-4 | **Cool again**, both sides on `&town=streets` **with the ladder free** (`ladder=0` left out). `RUN=Bsf`, `Asf` |
+| AH-4639-5 | **Cool again**, `&town=streets`, the ladder held, `&levers=-surface-variation` alone. `RUN=Axs` |
+
+| run | frame | road | ladder | presents / s | present p50 / p90 / p95 / p99 ms | > 20 ms % | GPU mean MHz | script ms / frame | script ms / s | skin start / end °C | CPU app / WebView % | Graphics MiB | triangles / draw calls |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | held | 56.71 | 16.63 / 16.66 / 16.71 / 49.9 | 3.6 | 740.9 | 11.28 ‡ | 675.9 | 24.0 / 30.8 | 79.2 / 84 | 361.8 | 101 419 / 38 |
+| Bs2 | before | `town=streets` | held | 56.86 | 16.63 / 16.66 / 16.71 / 49.89 | 3.74 | 735.8 | 11.34 | 675.3 | 26.2 / 34.4 | 70.5 / 104.3 | 348 | 101 417 / 38 |
+| As1 | with #4639 | `town=streets` | held | 56.18 | 16.63 / 16.66 / 16.75 / 49.9 | 4.54 | 782.6 | 11.43 ‡ | 673.6 | 26.2 / 32.8 | 59.5 / 85.5 | 356 | 101 425 / 38 |
+| As2 | with #4639 | `town=streets` | held | 56.28 | 16.63 / 16.66 / 16.75 / 49.9 | 4.38 | 779.7 | 11.42 | 673.7 | 26.0 / 34.1 | 60.9 / 82.2 | 347.4 | 101 419 / 38 |
+| Axs | without the variation | `town=streets` | held | 57.15 | 16.63 / 16.66 / 16.71 / 33.46 | 3.61 | 748.9 | 11.39 | 675.7 | 26.3 / 34.2 | 57.9 / 85.3 | 357.8 | 101 424 / 38 |
+| Bsf | before | `town=streets` | free | 57.08 | 16.63 / 16.66 / 16.7 / 49.89 | 3.46 | 739 | 11.42 | 680.7 | 26.4 / 34.1 | 63.5 / 94.1 | 358.4 | 101 417 / 38 |
+| Asf | with #4639 | `town=streets` | free | 56.05 | 16.63 / 16.66 / 16.75 / 49.91 | 4.62 | 767.2 | 11.43 | 669.7 | 26.3 / 34.5 | 66.9 / 81.2 | 346.4 | 101 415 / 38 |
+| Bv1 | before | the valley road | held | 59.53 | 16.63 / 16.66 / 16.67 / 16.75 | 0.59 | 719.6 | 10.09 ‡ | 606.7 | 26.5 / 31.1 | 82.4 / 80.6 | 320.8 | 136 360 / 35 |
+| Bv2 | before | the valley road | held | 59.21 | 16.63 / 16.66 / 16.67 / 16.82 | 0.83 | 725.3 | 10.25 | 611.0 | 26.3 / 31.8 | 84.3 / 82 | 332 | 136 318 / 35 |
+| Av1 | with #4639 | the valley road | held | 58.51 | 16.63 / 16.66 / 16.68 / 33.27 | 1.75 | 764.4 | 10.24 ‡ | 606.0 | 26.4 / 31.5 | 77.9 / 82.4 | 331.9 | 136 324 / 35 |
+| Av2 | with #4639 | the valley road | held | 58.34 | 16.63 / 16.66 / 16.68 / 33.27 | 1.82 | 765.4 | 10.37 | 611.0 | 26.3 / 32.5 | 84.5 / 82.1 | 342.4 | 136 298 / 35 |
+
+**The long intervals**, counted from the same presents, the rungs the page drew, and the thermal
+status the run ended at:
+
+| run | frame | road | over 34 ms % | over 51 ms | over 67 ms | rungs drawn | thermal status |
+|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | 1.33 | 79 | 23 | realistic | 0 |
+| Bs2 | before | `town=streets` | 1.18 | 58 | 20 | realistic | 0 |
+| As1 | with #4639 | `town=streets` | 1.46 | 83 | 15 | realistic | 0 |
+| As2 | with #4639 | `town=streets` | 1.46 | 94 | 16 | realistic | 0 |
+| Axs | without the variation | `town=streets` | 1.00 | 51 | 11 | realistic | 0 |
+| Bsf | before | `town=streets` | 1.19 | 56 | 15 | realistic | 0 |
+| Asf | with #4639 | `town=streets` | 1.65 | 98 | 14 | realistic | 0 |
+| Bv1 | before | the valley road | 0.15 | 7 | 5 | realistic | 0 |
+| Bv2 | before | the valley road | 0.20 | 10 | 7 | realistic | 0 |
+| Av1 | with #4639 | the valley road | 0.44 | 24 | 10 | realistic | 0 |
+| Av2 | with #4639 | the valley road | 0.56 | 36 | 11 | realistic | 0 |
+
+⚠️ `Bs1` began at 24.0 °C, below AH3's band: the tablet had been idle. Every other run began at
+26.0 to 26.5 °C.
+
+What the rows say:
+
+- **The GPU's clock rises by 5.8 % on `town=streets` and 5.9 % on the valley road**, the ladder
+  held: 738.4 to 781.2 MHz and 722.5 to 764.9 MHz, the means of two runs a side. With the ladder
+  free it is 739.0 to 767.2 MHz, 3.8 %. #4639's limit is 10 %.
+- **Against `main` as it stood before #4638** (`Bstreets`, `Bstreets2` above: 779.3 and 786.1 MHz
+  unsmoothed at full resolution), the frame with #4638 and #4639 together reads 781.2 MHz: level.
+- **Most of it is the surfaces' variation.** With the variation alone taken out (`Axs`, one run)
+  the clock is 748.9 MHz, 1.4 % over *before*, and the frame rate is *before*'s. The light, the
+  grade and the road's hue are that 1.4 %; the tarmac's tone, the grass's tone and the worn verge
+  are the other 32 MHz.
+- **The frame rate falls by 0.6 a second on `town=streets` and 0.9 on the valley road**: 56.8 to
+  56.2 and 59.4 to 58.4. Presents over 20 ms go from 3.7 % to 4.5 % and from 0.7 % to 1.8 %. On
+  the valley road, where *before* missed almost nothing, intervals over 34 ms go from 0.15–0.20 %
+  to 0.44–0.56 %.
+- **The page's script time by the clock does not move**: 675.3 and 673.7 ms a second on
+  `town=streets`, 611.0 and 611.0 on the valley road. **Per frame it reads 0.08 to 0.12 ms more**
+  (11.34 to 11.42, 10.25 to 10.37), because the same script time is divided by fewer frames. The
+  ‡ runs say the same with the weaker count. Against `main` before #4638 (11.82 and 11.89) it is
+  0.4 ms less.
+- **With the ladder free the ride stays at the top rung** for all of both sides' runs.
+- Every run ended at thermal status 0. Graphics memory does not move (346 to 362 MiB on
+  `town=streets` on both sides): nothing here adds a texture.
+
 ## Part AI — the side camera's picture rate, on the owner's phone ([#1112](https://github.com/openzigs/onyourleft/issues/1112))
 
 **Added 2026-10-04** by #1112. Checked with `grep '^## Part'` for a duplicate letter first — AH was

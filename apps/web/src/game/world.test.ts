@@ -32,8 +32,10 @@ import {
 
 import { relativeLuminance } from '../design/contrast';
 import { CAMERA_BEHIND_METRES } from './camera';
+import { CLEAR_DAY_LIGHT } from './realistic-look';
 import { VIEW_AHEAD_METRES, localGroundPosition } from './terrain';
 import {
+  CLEAREST_FOG_SHARE,
   FOG_OCCLUSION_AT_VIEW_END,
   HORIZON_HAZE,
   MINIMUM_VIEW_END_OCCLUSION,
@@ -54,6 +56,7 @@ import {
   routeHemisphere,
   routeLatitudeMagnitude,
   snowCoverIn,
+  thinnedFogDensity,
   treeLineMetres,
   worldStyle,
 } from './world';
@@ -282,6 +285,33 @@ describe('the fog is derived, and is bounded at both ends', () => {
     expect(fogFactor(style.fogDensity, VIEW_AHEAD_METRES)).toBeGreaterThanOrEqual(
       MINIMUM_VIEW_END_OCCLUSION,
     );
+  });
+
+  it.each([-430, 0, 1000, 2500, 4000, WORLD_HIGHEST_LAND_METRES])(
+    'thins a realistic clear day’s haze at %s m, and still hides the cut end by the floor — #4639',
+    (altitude) => {
+      const { fogDensity } = worldStyle(routeAt({ latitude: 46, altitude }));
+      const drawn = thinnedFogDensity(fogDensity, CLEAR_DAY_LIGHT.fog);
+
+      expect(drawn).toBeLessThanOrEqual(fogDensity);
+      expect(fogFactor(drawn, VIEW_AHEAD_METRES)).toBeGreaterThanOrEqual(
+        MINIMUM_VIEW_END_OCCLUSION - 1e-9,
+      );
+    },
+  );
+
+  it('thins the haze to its floor at sea level, never thickens a thinner one, and leaves a whole share alone — #4639', () => {
+    const { fogDensity } = worldStyle(routeAt({ latitude: 46, altitude: 0 }));
+    // The share is the floor's own: derived from the two occlusions, so the
+    // cut end at sea level is exactly as faded as the floor asks.
+    expect(CLEAREST_FOG_SHARE).toBeCloseTo(0.6803, 4);
+    expect(CLEAR_DAY_LIGHT.fog).toBe(CLEAREST_FOG_SHARE);
+    expect(
+      fogFactor(thinnedFogDensity(fogDensity, CLEAREST_FOG_SHARE), VIEW_AHEAD_METRES),
+    ).toBeCloseTo(MINIMUM_VIEW_END_OCCLUSION, 9);
+    // The weather's frames, whose share is 1, are drawn in the route's own haze.
+    expect(thinnedFogDensity(fogDensity, 1)).toBe(fogDensity);
+    expect(thinnedFogDensity(0.001, 0.5)).toBe(0.001);
   });
 
   it('never thickens the fog as a route climbs', () => {
