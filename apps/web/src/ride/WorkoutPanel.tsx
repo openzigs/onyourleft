@@ -184,7 +184,12 @@ import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { clearChangedBySync } from '../workouts/changed-by-sync';
 import { changedBySyncSentence, hardestTargetWatts } from '../workouts/changed-by-sync-sentence';
 import { workoutRow } from '../workouts/library';
-import { NOT_AMONG_SAVED, SAVED_NOT_READ, type RideOffer } from '../workouts/saved-ride';
+import {
+  CHOSEN_NOT_READ,
+  NOT_AMONG_SAVED,
+  SAVED_NOT_READ,
+  type RideOffer,
+} from '../workouts/saved-ride';
 import { markedVersionOf, useChangedBySync } from '../workouts/use-changed-by-sync';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
@@ -741,8 +746,14 @@ export function WorkoutPanel({
     if (offered.status === 'missing') {
       return <StatusMessage tone="warning">{NOT_AMONG_SAVED}</StatusMessage>;
     }
-    // The chooser's own `loadFault` says it, and it is this panel's own read.
-    if (offered.status === 'unread') return null;
+    if (offered.status === 'unread') {
+      // The Ride screen's read failed. The chooser reads the list too, and says
+      // its own failure (`loadFault`); where that read did not fail, nothing
+      // else says why the workout sent here is not offered (#4699).
+      return loadFault === undefined ? (
+        <StatusMessage tone="warning">{CHOSEN_NOT_READ}</StatusMessage>
+      ) : null;
+    }
     if (offered.status === 'refused') {
       return (
         <StatusMessage tone="warning">
@@ -1721,7 +1732,8 @@ function ReadyCard({
  *   muted, here or by the header's *Mute all sound*, the closed line says so
  *   (#4685): a silent workout otherwise has nothing on the screen to say why.
  *   Closed only: open, *Mute sounds* shows it, and a line that grew under the
- *   press would move the button.
+ *   press would move the button. ⚠️ A ride volume of 0 is silent too and is
+ *   NOT said here: the line says a mute, and the slider at 0 is under *More*.
  * - *Keep riding without the workout* — Owner decision D1 (#3833): the workout
  *   ends, the trainer is released, and the ride records on, as *End workout*
  *   did before D1. Last, so that opening *More* never puts it where a rider

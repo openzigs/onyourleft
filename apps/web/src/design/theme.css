@@ -1287,8 +1287,8 @@ ul.oyl-sections.oyl-game-courses__list {
   /*
    * #4685: six items fit the bar at any text size. At 200 % text on a 390 px
    * phone they were 546 px wide, with *Routes* cut and *More* off the screen.
-   * Each cap is wider than the value it caps from 320 px up at the default
-   * text size, so nothing changes there; past it a label grows with the
+   * Each cap is at least as wide as the value it caps from 320 px up at the
+   * default text size, so nothing changes there; past it a label grows with the
    * text as far as its sixth of the bar lets it. The rest is the browser's own
    * zoom, which reflows the page and is not capped (WCAG 2.2 SC 1.4.4). Not
    * two rows of items: the bar is fixed, and a second would take a fifth
@@ -3911,6 +3911,10 @@ a.oyl-button {
  * The focus ring is the message's own ink, not `--oyl-color-focus`: the ring
  * lands on the tone's surface, and ink-on-surface is the pair
  * `contrast.a11y.test.ts` already checks for every tone.
+ *
+ * #4699: and it is drawn INSIDE the disclosure's own 44 px, wherever a message
+ * has one. Outside them it ran over the last line of the sentence above. The
+ * space at each side keeps it off the marker, and moves nothing.
  */
 .oyl-status__sentence {
   margin: 0;
@@ -3921,6 +3925,8 @@ a.oyl-button {
   align-items: center;
   gap: var(--oyl-space-xs);
   min-height: 2.75rem;
+  margin-inline: calc(-1 * var(--oyl-space-xs));
+  padding-inline: var(--oyl-space-xs);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.15em;
@@ -3940,6 +3946,7 @@ a.oyl-button {
 
 .oyl-status__more > summary:focus-visible {
   outline-color: currentColor;
+  outline-offset: -3px;
 }
 
 .oyl-status__more > p {
@@ -5084,6 +5091,23 @@ a.oyl-button {
  * *End workout and save*, on the platform's font and on a wide one.
  */
 @media (min-width: 60rem) and (orientation: landscape) {
+  /*
+   * #4699: a notice of the Trainer group's own too, above the workout's
+   * section. *Control lost* is up to four lines, over *Ask the trainer for
+   * control* and a heading that keeps its distance from it, and the card then
+   * has its *Paused* line: its last lines were under the fold at 1024×720.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status {
+    gap: var(--oyl-space-xs);
+    line-height: 1.35;
+    margin-block-end: var(--oyl-space-sm);
+    padding: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status > .oyl-status__glyph {
+    line-height: inherit;
+  }
+
   .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > section:has(> .oyl-status) {
     > .oyl-status {
       gap: var(--oyl-space-xs);
@@ -5098,6 +5122,17 @@ a.oyl-button {
 
     .oyl-workout-now__reading > .oyl-metric__label {
       line-height: 1.2;
+    }
+
+    /* #4699: figures and "W" have nothing under the baseline, so the room for
+       it goes: 11 px a row. On a wide font at 1024 px there are two rows, and
+       the 4 px between them goes too. */
+    .oyl-workout-now__readings {
+      row-gap: 0;
+    }
+
+    .oyl-workout-now__value .oyl-reading__value {
+      line-height: 0.9;
     }
 
     /* A word's space between "Holding … W." and "Riding — …", so that on a wide
@@ -5584,14 +5619,37 @@ select.oyl-ride-picker {
 /*
  * The summary keeps `.oyl-details`' 44 px floor (SC 2.5.5) and takes no more
  * of the line than the heading does: the difference between the floor and
- * the heading's line (1.25rem × 1.2) hangs over, half above and half below.
- * So the line is as tall as the heading alone, and nothing under it moves —
- * #692's fold margins are measured with every notice standing. Closed only:
+ * the heading's line (1.25rem × 1.2) hangs over, all of it ABOVE. So the line
+ * is as tall as the heading alone, and nothing under it moves — #692's fold
+ * margins are measured with every notice standing. ⚠️ Not half below, as it
+ * was until #4699: under the heading, where a long name or "More · Sounds
+ * muted" puts it, that half ran 2 px into *End workout and save*. Above it
+ * there is only text, but for the one button the rule after these is about,
+ * and the row below is #669's 8 px away.
+ * `rideview.browser.spec.ts` §"#4685" measures it. Closed only:
  * open, *Keep riding without the workout* is under the summary, and the line
- * takes its full height so the button keeps #669's 8 px from the row below.
+ * takes its full height so the button keeps those 8 px from the row below.
  */
 .oyl-workout-head > .oyl-details:not([open]) {
-  margin-block: calc((1.5rem - 2.75rem) / 2);
+  margin-block-start: calc(1.5rem - 2.75rem);
+}
+
+.oyl-workout-head > .oyl-details:not([open]) > summary {
+  line-height: 1.5rem;
+  padding-block: calc(2.75rem - 1.5rem) 0;
+}
+
+/*
+ * #4699: with the trainer's control lost, *Ask the trainer for control* stands
+ * straight above the heading (`ride/TrainerPanel.tsx`), and what hangs over
+ * covered 20 px of it: the button that gets the trainer back. So there the row
+ * has the overhang's own height above it, and #669's 8 px; open too, so that
+ * the heading does not move under the press. Between the two is only the ride's
+ * announcer, which takes no room. With the ERG sentence between them that
+ * sentence is under the overhang, and the button is clear of it.
+ */
+.oyl-button + [data-oyl-announcer] + section > .oyl-workout-head {
+  margin-block-start: calc(2.75rem - 1.5rem + var(--oyl-space-sm));
 }
 
 /*

@@ -407,8 +407,8 @@ function SoundsPanel({
         Ride sounds
       </SectionHeading>
       <p className="oyl-muted">
-        Off unless you turn it on; a ride has Mute sounds and a volume slider, which a workout keeps
-        under More.
+        Off unless you turn it on; Mute sounds and the volume are in the trainer game, and under a
+        workout&rsquo;s More.
       </p>
       <p>
         <label className="oyl-announce__switch">

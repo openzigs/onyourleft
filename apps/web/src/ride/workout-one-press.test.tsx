@@ -615,6 +615,25 @@ describe('the last ride’s card, over an address with no workout to offer — #
     expect(document.body.textContent).toContain(RESULT_CARD);
   });
 
+  it('is put away each time the same screen comes back to the workout’s address — #4699', async () => {
+    const ADDRESS = 'workout=saved-w-steps';
+    const screen = await onTheScreen({ query: ADDRESS });
+    await until(() => document.querySelector('[data-oyl-ready-to-ride]') !== null, 'the card');
+    // The SAME screen, never mounted again: the address without the workout, a
+    // ride there, and the workout's address again.
+    await screen.withAthlete(undefined, undefined);
+    await activateWithKeyboard(button('Start recording'));
+    await until(() => screen.controller.getSnapshot().phase === 'recording', 'recording');
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    await settle();
+    expect(document.body.textContent).toContain(RESULT_CARD);
+    await screen.withAthlete(undefined, ADDRESS);
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'that ride put away');
+    expect(document.body.textContent).not.toContain(RESULT_CARD);
+  });
+
   it('a ride ridden there is an ordinary one: the next workout’s address puts its card away', async () => {
     const screen = await onTheScreen({ query: 'workout=saved-gone' });
     await activateWithKeyboard(button('Start recording'));

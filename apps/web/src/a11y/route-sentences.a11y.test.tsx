@@ -423,6 +423,10 @@
  * Settings on both walks: one line REWORDED, because it had become false. Since
  * #4589 a running workout's *Mute sounds* and volume are under its *More* and
  * not on the ride screen. Named in {@link REWORDED_SINCE_3642}.
+ *
+ * ⚠️ **Edited by #4699, with the wording the owner approved**: the same
+ * line on both walks, which said that every ride has the two. A ride with no
+ * workout on the Ride screen has neither, and none of these sounds.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -943,8 +947,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       'It fades out when you leave Home and never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.',
     'Play music in the menus': 'Play music on the Home screen',
     // #4685: with a workout running the two are under its *More* (#4589).
+    // #4699: and a ride with no workout on the Ride screen has neither.
     'Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the ride screen.':
-      'Off unless you turn it on; a ride has Mute sounds and a volume slider, which a workout keeps under More.',
+      'Off unless you turn it on; Mute sounds and the volume are in the trainer game, and under a workout’s More.',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,
