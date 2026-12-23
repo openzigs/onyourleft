@@ -1366,8 +1366,17 @@ describe('the generated trees in the pipeline’s table — #1283, ADR 0049 D-1'
       expect([...bark].sort(), each.id).toEqual([...fetched(each.bark.source)].sort());
       expect([...leaf].sort(), each.id).toEqual([...fetched(each.sprig.source)].sort());
     }
-    // The fir's five maps, by the names Poly Haven gives them.
-    expect(fromPolyHaven).toBe(1);
+    // The fir's five maps and, since #4640, the pine's, by the names Poly Haven gives them.
+    expect(fromPolyHaven).toBe(2);
+    const pine = GENERATED_SPECIES.find((each) => each.id === 'pine');
+    if (pine === undefined) throw new Error('there is a pine');
+    expect(generatedTreeMaps(pine)).toEqual({
+      barkColour: 'pine_tree_01/pine_tree_01_bark_diff_1k.jpg',
+      barkNormal: 'pine_tree_01/pine_tree_01_bark_nor_gl_1k.jpg',
+      leafColour: 'pine_tree_01/pine_tree_01_twig_diff_1k.jpg',
+      leafOpacity: 'pine_tree_01/pine_tree_01_twig_alpha_1k.jpg',
+      leafNormal: 'pine_tree_01/pine_tree_01_twig_nor_gl_1k.jpg',
+    });
     const fir = GENERATED_SPECIES.find((each) => each.id === 'fir');
     if (fir === undefined) throw new Error('there is a fir');
     expect(POLY_HAVEN_TREE_RESOLUTION).toBe('1k');
@@ -1394,15 +1403,21 @@ describe('the generated trees in the pipeline’s table — #1283, ADR 0049 D-1'
       expect(full?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'full' });
       expect(middle?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'middle' });
       if (full === undefined || middle === undefined) throw new Error(`${each.name}: no output`);
-      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual([
-        `${each.name}-impostor.ktx2`,
-        `${each.name}-impostor-normals.ktx2`,
-      ]);
+      // #4640: only of the tree that is its species' distant picture.
+      const strips = each.distantAs === undefined;
+      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual(
+        strips ? [`${each.name}-impostor.ktx2`, `${each.name}-impostor-normals.ktx2`] : [],
+      );
       // A strip is a cut-out read as `TextureLoader` read it; its normals are data.
-      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual([
-        { encoding: 'colour-alpha', origin: 'bottom-left' },
-        { encoding: 'normal', origin: 'bottom-left' },
-      ]);
+      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual(
+        strips
+          ? [
+              { encoding: 'colour-alpha', origin: 'bottom-left' },
+              { encoding: 'normal', origin: 'bottom-left' },
+            ]
+          : [],
+      );
+      expect(shippedFiles().includes(`${each.name}-impostor.ktx2`), each.name).toBe(strips);
       expect(alsoWritten(middle.recipe)).toEqual([]);
       // A full level's maps are encoded; a middle level has none to encode.
       expect(full.recipe).toMatchObject({ images: 'ktx2' });

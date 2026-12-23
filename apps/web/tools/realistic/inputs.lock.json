@@ -818,6 +818,93 @@
       ]
     },
     {
+      "id": "Bark015",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=Bark015",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Surface Photogrammetry",
+      "files": [
+        {
+          "path": "Bark015_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=Bark015_1K-JPG.zip",
+          "bytes": 9728825,
+          "sha256": "234724bfe0d842daf53bf0a480d14a2e76c1c107f3369ab6d956b32bb4f87e87"
+        },
+        {
+          "path": "Bark015_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=Bark015_1K-JPG.zip#Bark015_1K-JPG_Color.jpg",
+          "bytes": 1772314,
+          "sha256": "53017d41e31312612a0f21e5573995a501ac151464b50725a499b947c4b28f94"
+        },
+        {
+          "path": "Bark015_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=Bark015_1K-JPG.zip#Bark015_1K-JPG_NormalGL.jpg",
+          "bytes": 2174017,
+          "sha256": "0e31a6df287933022ec6e0ee83d19acf9a8de0192a7531d258a9853f1db05db3"
+        }
+      ]
+    },
+    {
+      "id": "Bark007",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=Bark007",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Surface Photogrammetry",
+      "files": [
+        {
+          "path": "Bark007_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=Bark007_1K-JPG.zip",
+          "bytes": 10003533,
+          "sha256": "a376a5208e7e9cb20475805042aee6c7d9fd1d5bcd8f80f38f75bea6e063c6f4"
+        },
+        {
+          "path": "Bark007_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=Bark007_1K-JPG.zip#Bark007_1K-JPG_Color.jpg",
+          "bytes": 1756785,
+          "sha256": "8dc5c5ac6366c8030c96da04d77d3a42dfd52d9c806b44630618b7db97c907b5"
+        },
+        {
+          "path": "Bark007_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=Bark007_1K-JPG.zip#Bark007_1K-JPG_NormalGL.jpg",
+          "bytes": 2468851,
+          "sha256": "0526a8635bab206965df578110366277e0d1e49ecde1be311c73c6d2bacbecdc"
+        }
+      ]
+    },
+    {
+      "id": "Bark009",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=Bark009",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Surface Photogrammetry",
+      "files": [
+        {
+          "path": "Bark009_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=Bark009_1K-JPG.zip",
+          "bytes": 8749639,
+          "sha256": "cda06f2bf1d92a5d51806ed9128a6adbf0022e9af8dda397dd2952d920fddb11"
+        },
+        {
+          "path": "Bark009_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=Bark009_1K-JPG.zip#Bark009_1K-JPG_Color.jpg",
+          "bytes": 1277301,
+          "sha256": "6fde1cecb7c179116af60dcc297ab22a6a74e3ff83de9e608bf253e18d415755"
+        },
+        {
+          "path": "Bark009_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=Bark009_1K-JPG.zip#Bark009_1K-JPG_NormalGL.jpg",
+          "bytes": 2416255,
+          "sha256": "9c7a85b333ad321f775914f1bcea125bb9cf028e341be944580b1c9dc61868ea"
+        }
+      ]
+    },
+    {
       "id": "LeafSet016",
       "licence": "CC0-1.0",
       "licencePage": "https://ambientcg.com/view?id=LeafSet016",
@@ -888,6 +975,111 @@
       ]
     },
     {
+      "id": "LeafSet021",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=LeafSet021",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Surface Photogrammetry",
+      "files": [
+        {
+          "path": "LeafSet021_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=LeafSet021_1K-JPG.zip",
+          "bytes": 2765137,
+          "sha256": "2ef0246ecedafaf072b32adf66966e21e60f48f247abf60c6906ab544b4ebd1e"
+        },
+        {
+          "path": "LeafSet021_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet021_1K-JPG.zip#LeafSet021_1K-JPG_Color.jpg",
+          "bytes": 308668,
+          "sha256": "9e2332289187dae1c32ac0ccb3154cc85cf690c7bdec884b623cf6354b7d6024"
+        },
+        {
+          "path": "LeafSet021_1K-JPG_Opacity.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet021_1K-JPG.zip#LeafSet021_1K-JPG_Opacity.jpg",
+          "bytes": 91718,
+          "sha256": "ead49424fd444d0f9f2e7482b931eaa21b0e303752485ab695d75160fc8f6367"
+        },
+        {
+          "path": "LeafSet021_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet021_1K-JPG.zip#LeafSet021_1K-JPG_NormalGL.jpg",
+          "bytes": 466470,
+          "sha256": "686a5d3feb0761bd6f65f4a08c12ae93099df1e3b05e63c6347b65415ea5fdac"
+        }
+      ]
+    },
+    {
+      "id": "LeafSet024",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=LeafSet024",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Surface Photogrammetry",
+      "files": [
+        {
+          "path": "LeafSet024_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=LeafSet024_1K-JPG.zip",
+          "bytes": 4744373,
+          "sha256": "5038f0dfb53647b2eed16adb9043f530f82a4fde3321f91ae59df74ba2f7ace1"
+        },
+        {
+          "path": "LeafSet024_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet024_1K-JPG.zip#LeafSet024_1K-JPG_Color.jpg",
+          "bytes": 873195,
+          "sha256": "f5c6cbf36de217af8ae06cf5d7badd035e04c341594aa618abacc2a9d8dbb8c8"
+        },
+        {
+          "path": "LeafSet024_1K-JPG_Opacity.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet024_1K-JPG.zip#LeafSet024_1K-JPG_Opacity.jpg",
+          "bytes": 88675,
+          "sha256": "1b8e15edfc3b28f7f7607097499768cc7110345a3611d9b75d4bf70c54faef0b"
+        },
+        {
+          "path": "LeafSet024_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet024_1K-JPG.zip#LeafSet024_1K-JPG_NormalGL.jpg",
+          "bytes": 958983,
+          "sha256": "b184bc151c22381c1b9e377de496fd4e55bd1dcfbbe5717cbbdb0fc7456add12"
+        }
+      ]
+    },
+    {
+      "id": "LeafSet022",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=LeafSet022",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-22",
+      "authors": "ambientCG",
+      "technique": "Photometric Stereo",
+      "files": [
+        {
+          "path": "LeafSet022_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=LeafSet022_1K-JPG.zip",
+          "bytes": 4312892,
+          "sha256": "b2bb1712d006c88272d7b588fa5b2c9a0a4ddf2f00bd1e1ff9703fd23c2e0eea"
+        },
+        {
+          "path": "LeafSet022_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet022_1K-JPG.zip#LeafSet022_1K-JPG_Color.jpg",
+          "bytes": 697622,
+          "sha256": "3c94a2c73cd798e4a8f81d51ccff549a643c08b9365f0a22bb7aed10d65d379e"
+        },
+        {
+          "path": "LeafSet022_1K-JPG_Opacity.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet022_1K-JPG.zip#LeafSet022_1K-JPG_Opacity.jpg",
+          "bytes": 64324,
+          "sha256": "9f6c3d6a02f2c949b332a46e76e9b6449a29982ea067784ea86bae48a70b103d"
+        },
+        {
+          "path": "LeafSet022_1K-JPG_NormalGL.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet022_1K-JPG.zip#LeafSet022_1K-JPG_NormalGL.jpg",
+          "bytes": 597568,
+          "sha256": "3a8e3b2bf9656317c5ac5882fa4bec7ada1c2f62548d80406e2c3f2567a8b59a"
+        }
+      ]
+    },
+    {
       "id": "fir_tree_01",
       "licence": "CC0-1.0",
       "licencePage": "https://polyhaven.com/a/fir_tree_01",
@@ -924,6 +1116,46 @@
           "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_twig_nor_gl_1k.jpg",
           "bytes": 472604,
           "sha256": "d470dc39b1d02bbeba06feb0ad818680ef3c24623b4db597270301a5fb8c9369"
+        }
+      ]
+    },
+    {
+      "id": "pine_tree_01",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/pine_tree_01",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-22",
+      "authors": "Rob Tuytel (photography); Rico Cilliers (modeling)",
+      "files": [
+        {
+          "path": "pine_tree_01_bark_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/pine_tree_01/pine_tree_01_bark_diff_1k.jpg",
+          "bytes": 725265,
+          "sha256": "5c76836b01c3536fa0e24207b67bf4f3315b53ebe2b4ecc6f08dfcf3f8d74929"
+        },
+        {
+          "path": "pine_tree_01_bark_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/pine_tree_01/pine_tree_01_bark_nor_gl_1k.jpg",
+          "bytes": 1016849,
+          "sha256": "05c46455531781b6cf18cae0648cf627f60ee942adaa8bcbfd1592fc2506a9e0"
+        },
+        {
+          "path": "pine_tree_01_twig_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/pine_tree_01/pine_tree_01_twig_diff_1k.jpg",
+          "bytes": 510932,
+          "sha256": "e649f0f9bc74d1af5f1a45eaf2fe7a29adaaddfab251f746b983da301e4b80e1"
+        },
+        {
+          "path": "pine_tree_01_twig_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/pine_tree_01/pine_tree_01_twig_alpha_1k.jpg",
+          "bytes": 195206,
+          "sha256": "bee10734c529a874570da6e4091758de5cc7dee17a359eeacd9c67fde1cb0947"
+        },
+        {
+          "path": "pine_tree_01_twig_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/pine_tree_01/pine_tree_01_twig_nor_gl_1k.jpg",
+          "bytes": 797935,
+          "sha256": "2a02a482a18d20255c800845902d5e0061d2a2d14107d7c4ed0b789414153141"
         }
       ]
     },

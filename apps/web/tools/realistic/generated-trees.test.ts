@@ -51,6 +51,24 @@
  * As float32, like the broadleaves'; whether the doubles agree was not looked
  * at again.
  *
+ * ## Every tree again, on three 0.187.0 — #4640
+ *
+ * #4640 changed every species' numbers and added four species, so all of the
+ * above is history: none of those digests is recorded now. Measured on
+ * 2026-12-22, EZ-Tree 1.1.0 on three 0.187.0 (the app's pin since #3559),
+ * twenty-one trees at both levels, forty-two digests:
+ *
+ * | Machine | Node | Result |
+ * |---|---|---|
+ * | macOS, Darwin 25.6.0, arm64 (where the committed files were made) | 26.13.0 | the committed digests, all forty-two |
+ * | the same | 24.24.0 | the same forty-two |
+ * | the same | 22.22.3 | the same forty-two |
+ * | CI, `ubuntu-latest`, x64 | the workflow's | this file, wherever the test shard runs: a different digest is a red build |
+ *
+ * As float32, as before. The pine is the evergreen branch with two branch
+ * levels where the fir has one, and the birch is the first species with a
+ * growth force pointing down; both are in the forty-two.
+ *
  * Blender does not run in CI, so the half that dresses a tree and renders its
  * impostor is `realistic:process --check`, run by hand, as for every other
  * derived file. What these tests hold beyond the digests is that the committed
@@ -81,6 +99,9 @@ import {
 } from './ez-tree';
 import {
   cellCount,
+  CROWN_LIGHT,
+  crownMiddle,
+  crownNormal,
   fullPlan,
   GENERATED_MATERIALS,
   GENERATED_SPECIES,
@@ -96,6 +117,8 @@ import {
   treeLevel,
   treeSize,
   trianglesOf,
+  type AtlasRect,
+  type EzTree,
   type GeneratedTree,
   type MeshPart,
   type RunPaths,
@@ -184,14 +207,15 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
 
   /**
    * three computes every limb, so it is part of the pin — and the trees were
-   * made on {@link EZ_TREE_THREE}, which 24 rows of `ASSETS.toml` record. The
+   * made on {@link EZ_TREE_THREE}, which 56 rows of `ASSETS.toml` record. The
    * app may run a later three only while that three makes every committed tree
    * to its recorded digest (the owner's ruling on #3559, 2026-12-09): then the
    * rows are still true and are not rewritten.
    */
   it('runs on the three the trees were made with, or a later one that makes every tree to its digest', () => {
-    // What the rows record does not move with the runtime.
-    expect(EZ_TREE_THREE).toBe('0.185.1');
+    // What the rows record does not move with the runtime. #4640 made every
+    // tree again on 0.187.0, and moved it with them.
+    expect(EZ_TREE_THREE).toBe('0.187.0');
     const moved = GENERATED_TREES.flatMap((tree) =>
       (['full', 'middle'] as const)
         .filter((which) => geometryDigest(level(tree, which)) !== tree.geometry[which])
@@ -210,7 +234,9 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
    * `sources.ts` §`EZ_TREE_VERSION` states: make it on {@link EZ_TREE_THREE},
    * or move the constant and rewrite every row that names it.
    */
-  it('records exactly these trees as made on three 0.185.1, so a new tree is a decision — #4060', () => {
+  it('records exactly these trees as made on three 0.187.0, so a new tree is a decision — #4060', () => {
+    // #4640 took the second choice for all of them: every tree was made
+    // again on 0.187.0, the constant moved, and every row was rewritten.
     const recorded = [
       'generated_oak_a',
       'generated_oak_c',
@@ -218,29 +244,45 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
       'generated_hornbeam_c',
       'generated_fir_a',
       'generated_fir_b',
+      'generated_oak_b',
+      'generated_hornbeam_b',
+      'generated_fir_c',
+      'generated_maple_a',
+      'generated_maple_b',
+      'generated_maple_c',
+      'generated_birch_a',
+      'generated_birch_b',
+      'generated_birch_c',
+      'generated_plane_a',
+      'generated_plane_b',
+      'generated_plane_c',
+      'generated_pine_a',
+      'generated_pine_b',
+      'generated_pine_c',
     ];
-    expect(EZ_TREE_THREE).toBe('0.185.1');
+    expect(EZ_TREE_THREE).toBe('0.187.0');
     expect(GENERATED_TREES.map((tree) => tree.name)).toEqual(recorded);
-    // And the rows that say so: four files a tree (two levels, an impostor
-    // strip and its normals), each naming the three it was made on.
+    // And the rows that say so: two levels a tree, and an impostor strip and
+    // its normals for the one tree of each species that is its distant
+    // picture (#4640), each naming the three it was made on.
     const rows = readFileSync(join(REPOSITORY, 'ASSETS.toml'), 'utf8').split(
       `on three ${EZ_TREE_THREE} `,
     );
-    expect(rows.length - 1).toBe(recorded.length * 4);
+    expect(rows.length - 1).toBe(recorded.length * 2 + GENERATED_SPECIES.length * 2);
   });
 
   it('refuses an older or inexact three, and a later one that moves any tree', () => {
     expect(ezTreeThreeFault(EZ_TREE_THREE, [])).toBeUndefined();
     expect(ezTreeThreeFault('0.187.0', [])).toBeUndefined();
     expect(ezTreeThreeFault('1.0.0', [])).toBeUndefined();
-    expect(ezTreeThreeFault('0.187.0', ['fir-a middle'])).toMatch(
-      /three 0\.187\.0 does not make the committed trees: fir-a middle moved from the digest made on three 0\.185\.1/,
+    expect(ezTreeThreeFault('0.188.0', ['fir-a middle'])).toMatch(
+      /three 0\.188\.0 does not make the committed trees: fir-a middle moved from the digest made on three 0\.187\.0/,
     );
     // The release the trees were made on is refused too once a digest moved.
     expect(ezTreeThreeFault(EZ_TREE_THREE, ['fir-a full'])).toMatch(/fir-a full moved/);
-    expect(ezTreeThreeFault('0.185.0', [])).toMatch(/0\.185\.0 is older than 0\.185\.1/);
+    expect(ezTreeThreeFault('0.186.9', [])).toMatch(/0\.186\.9 is older than 0\.187\.0/);
     expect(ezTreeThreeFault('0.184.9', [])).toMatch(/is older than/);
-    for (const inexact of ['^0.187.0', '~0.185.1', '>=0.185.1', 'latest', '0.187', '']) {
+    for (const inexact of ['^0.187.0', '~0.187.0', '>=0.187.0', 'latest', '0.187', '']) {
       expect(ezTreeThreeFault(inexact, []), inexact).toMatch(/one exact release/);
     }
   });
@@ -406,8 +448,9 @@ describe('two species, each several seeded shapes — #1283, #621', () => {
     expect(GENERATED_SPECIES.length).toBeGreaterThanOrEqual(2);
     for (const species of GENERATED_SPECIES) {
       const trees = GENERATED_TREES.filter((tree) => tree.species === species.id);
-      // Two, exactly: a third seed is three more draw calls a wood (#1289's review).
-      expect(trees.length, species.id).toBe(2);
+      // Three, exactly (#4640; two until then). What a wood draws is held by
+      // where they are planted: `src/game/scenery-plan.test.ts`.
+      expect(trees.length, species.id).toBe(3);
       expect(new Set(trees.map((tree) => tree.seed)).size, species.id).toBe(trees.length);
     }
     expect(new Set(GENERATED_TREES.map((tree) => tree.name)).size).toBe(GENERATED_TREES.length);
@@ -458,7 +501,14 @@ describe('two species, each several seeded shapes — #1283, #621', () => {
     );
     expect(new Set(drawn.map((model) => model.name)).size).toBe(drawn.length);
     // A fir stands where a conifer is placed, and nothing else does.
-    expect(GENERATED_TREES.filter(isConifer).map((tree) => tree.species)).toEqual(['fir', 'fir']);
+    expect(GENERATED_TREES.filter(isConifer).map((tree) => tree.species)).toEqual([
+      'fir',
+      'fir',
+      'fir',
+      'pine',
+      'pine',
+      'pine',
+    ]);
   });
 });
 
@@ -471,7 +521,8 @@ describe('the fir is the generator’s evergreen — #1294', () => {
     expect(species.parameters.type).toBe('evergreen');
     expect(species.parameters.levels).toBe(1);
     // The broadleaves are not: the type is a species' own, never a default.
-    for (const each of GENERATED_SPECIES.filter((other) => other.id !== 'fir')) {
+    // (#4640's pine is the other evergreen, and has a test of its own below.)
+    for (const each of GENERATED_SPECIES.filter((other) => !['fir', 'pine'].includes(other.id))) {
       expect(each.parameters.type, each.id).toBe('deciduous');
     }
     for (const tree of firs()) {
@@ -486,7 +537,7 @@ describe('the fir is the generator’s evergreen — #1294', () => {
   });
 
   it('is a cone: much taller than wide, and its boughs shorten up the trunk', () => {
-    expect(firs()).toHaveLength(2);
+    expect(firs()).toHaveLength(3);
     for (const tree of firs()) {
       const full = level(tree, 'full');
       const size = treeSize(full);
@@ -621,25 +672,11 @@ describe('each level is made to its budget, not cut down to it — #1283, #617',
     expect(Math.max(...limbs.bark.indices)).toBe(limbs.bark.positions.length / 3 - 1);
   });
 
-  it('gives a leaf card its own face’s normal, and coordinates turned for glTF', () => {
+  it('turns a leaf card’s coordinates for glTF: its root is the foot of the picture', () => {
     const [tree] = GENERATED_TREES;
     if (tree === undefined) throw new Error('no generated tree');
     const { leaves } = level(tree, 'full');
-    const at = (vertex: number): readonly number[] =>
-      [0, 1, 2].map((axis) => leaves.positions[vertex * 3 + axis] ?? NaN);
     for (const quad of [0, 1, 7, 100]) {
-      const [a, b, c, d] = [0, 1, 2, 3].map((corner) => at(quad * 4 + corner));
-      if (a === undefined || b === undefined || c === undefined || d === undefined) {
-        throw new Error('a quad with fewer than four corners');
-      }
-      const normal = [0, 1, 2].map((axis) => leaves.normals[quad * 4 * 3 + axis] ?? NaN);
-      expect(Math.hypot(...normal)).toBeCloseTo(1, 5);
-      // Perpendicular to both of the quad's edges.
-      for (const corner of [b, c, d]) {
-        const edge = corner.map((value, axis) => value - (a[axis] ?? NaN));
-        const dot = edge.reduce((sum, value, axis) => sum + value * (normal[axis] ?? NaN), 0);
-        expect(Math.abs(dot)).toBeLessThan(1e-3);
-      }
       // Corner 1 is the card's root: the FOOT of the picture, v = 1 in glTF.
       expect(leaves.uvs[(quad * 4 + 1) * 2 + 1]).toBe(1);
       expect(leaves.uvs[quad * 4 * 2 + 1]).toBe(0);
@@ -656,6 +693,354 @@ describe('each level is made to its budget, not cut down to it — #1283, #617',
       for (let at = 0; at < bark.uvs.length; at += 2) most = Math.max(most, bark.uvs[at] ?? 0);
       // The seam's duplicated vertex is at the repeat itself.
       expect(most, species.id).toBe(species.bark.repeat[0]);
+    }
+  });
+});
+
+describe('a leaf card is lit as part of one crown — #4640', () => {
+  type V3 = readonly [number, number, number];
+  const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const riseOverRun = (normal: V3): number => normal[1] / Math.hypot(normal[0], normal[2]);
+  const CROWN: V3 = [0, 3, 0];
+
+  /** Each quad of a level's leaf cards: its corners, its face's unit normal, its middle and its stored normals. */
+  function quadsOf(leaves: MeshPart): {
+    readonly face: V3;
+    readonly middle: V3;
+    readonly stored: readonly V3[];
+    readonly wound: V3;
+  }[] {
+    const at = (array: Float32Array, vertex: number): V3 => [
+      array[vertex * 3] ?? NaN,
+      array[vertex * 3 + 1] ?? NaN,
+      array[vertex * 3 + 2] ?? NaN,
+    ];
+    const cross = (a: V3, b: V3): V3 => [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+    const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const unit = (a: V3): V3 => {
+      const length = Math.hypot(...a);
+      return [a[0] / length, a[1] / length, a[2] / length];
+    };
+    const quads = [];
+    for (let quad = 0; quad < leaves.positions.length / 12; quad += 1) {
+      const corners = [0, 1, 2, 3].map((corner) => at(leaves.positions, quad * 4 + corner));
+      const [a, b, c, d] = corners as [V3, V3, V3, V3];
+      // The triangle the indices wind first, as a renderer reads its front.
+      const [i0, i1, i2] = [0, 1, 2].map((corner) => leaves.indices[quad * 6 + corner] ?? 0);
+      quads.push({
+        face: unit(cross(minus(b, a), minus(c, a))),
+        middle: [
+          (a[0] + b[0] + c[0] + d[0]) / 4,
+          (a[1] + b[1] + c[1] + d[1]) / 4,
+          (a[2] + b[2] + c[2] + d[2]) / 4,
+        ] as V3,
+        stored: [0, 1, 2, 3].map((corner) => at(leaves.normals, quad * 4 + corner)),
+        wound: unit(
+          cross(
+            minus(at(leaves.positions, i1 ?? 0), at(leaves.positions, i0 ?? 0)),
+            minus(at(leaves.positions, i2 ?? 0), at(leaves.positions, i0 ?? 0)),
+          ),
+        ),
+      });
+    }
+    return quads;
+  }
+
+  /** The middle of a level's crown: the mean of its leaf cards' corners. */
+  function middleOf(leaves: MeshPart): V3 {
+    const sum = [0, 0, 0];
+    leaves.positions.forEach((value, at) => {
+      sum[at % 3] = (sum[at % 3] ?? 0) + value;
+    });
+    const count = leaves.positions.length / 3;
+    return [(sum[0] ?? 0) / count, (sum[1] ?? 0) / count, (sum[2] ?? 0) / count];
+  }
+
+  it('mixes a card’s own face with the way out of the crown, by CROWN_LIGHT.outward', () => {
+    expect(CROWN_LIGHT.outward).toBe(0.55);
+    // A card out along x whose face looks along z: 0.55 of x and 0.45 of z.
+    const mixed = crownNormal([0, 0, 1], [2, 3, 0], CROWN);
+    expect(Math.hypot(...mixed)).toBeCloseTo(1, 12);
+    expect(mixed[0] / mixed[2]).toBeCloseTo(0.55 / 0.45, 9);
+    expect(mixed[1]).toBeCloseTo(0, 12);
+    // A card that already looks out is unmoved.
+    crownNormal([1, 0, 0], [2, 3, 0], CROWN).forEach((value, axis) => {
+      expect(value).toBeCloseTo(axis === 0 ? 1 : 0, 12);
+    });
+  });
+
+  it('turns a face that looks into the crown to the side that looks out', () => {
+    const inward = crownNormal([-1, 0, 0], [2, 3, 0], CROWN);
+    expect(inward[0]).toBeCloseTo(1, 12);
+    // Either side of a card gives the one normal: the generator winds them at random.
+    expect(crownNormal([-0.6, 0, 0.8], [2, 3, 1], CROWN)).toEqual(
+      crownNormal([0.6, 0, -0.8], [2, 3, 1], CROWN),
+    );
+  });
+
+  it('holds the normal near level: 0.4 up and 0.2 down, as rise over run', () => {
+    expect(CROWN_LIGHT.up).toBe(0.4);
+    expect(CROWN_LIGHT.down).toBe(0.2);
+    // The top of the crown, a card lying flat: straight up before it is held.
+    const top = crownNormal([0, 1, 0], [0.5, 5, 0], CROWN);
+    expect(riseOverRun(top)).toBeCloseTo(0.4, 9);
+    // Leaning out the way its place is from the axis, since up has no run of its own.
+    expect(top[0]).toBeGreaterThan(0.9);
+    const under = crownNormal([0, -1, 0], [0, 1, -0.5], CROWN);
+    expect(riseOverRun(under)).toBeCloseTo(-0.2, 9);
+    expect(under[2]).toBeLessThan(-0.9);
+    // On the axis itself there is no way out either: along x, and not NaN.
+    const onAxis = crownNormal([0, 1, 0], [0, 5, 0], CROWN);
+    expect(onAxis.every((value) => Number.isFinite(value))).toBe(true);
+    expect(Math.hypot(...onAxis)).toBeCloseTo(1, 12);
+    // A gentle lean is left alone.
+    expect(riseOverRun(crownNormal([1, 0.1, 0], [2, 3, 0], CROWN))).toBeCloseTo(0.045, 3);
+  });
+
+  it('lights a card at the very middle of the crown by its own face: there is no way out of there', () => {
+    crownNormal([0, 0, 1], CROWN, CROWN).forEach((value, axis) => {
+      expect(value).toBeCloseTo(axis === 2 ? 1 : 0, 12);
+    });
+  });
+
+  it('finds a crown’s middle as the mean of its cards’ corners, in metres', () => {
+    expect(crownMiddle([0, 0, 0, 2, 4, 6, 4, 8, 12], 0.5)).toEqual([1, 2, 3]);
+    expect(crownMiddle([], 1)).toEqual([0, 0, 0]);
+  });
+
+  it('gives every card of every tree that normal, at all four corners, near level and looking out', () => {
+    for (const tree of GENERATED_TREES) {
+      const { leaves } = level(tree, 'full');
+      const crown = middleOf(leaves);
+      const quads = quadsOf(leaves);
+      expect(quads.length, tree.name).toBeGreaterThan(300);
+      // One expectation a tree and not one a number: a crown is some
+      // thousands of cards, and an `expect` each made this the slowest case
+      // in the file.
+      let out = 0;
+      let furthest = 0;
+      let [highest, lowest] = [-Infinity, Infinity];
+      for (const quad of quads) {
+        const wanted = crownNormal(quad.face, quad.middle, crown);
+        for (const stored of quad.stored) {
+          stored.forEach((value, axis) => {
+            furthest = Math.max(furthest, Math.abs(value - (wanted[axis] ?? NaN)));
+          });
+        }
+        const [first] = quad.stored as [V3];
+        highest = Math.max(highest, riseOverRun(first));
+        lowest = Math.min(lowest, riseOverRun(first));
+        const away: V3 = [
+          quad.middle[0] - crown[0],
+          quad.middle[1] - crown[1],
+          quad.middle[2] - crown[2],
+        ];
+        if (dot(first, away) > 0) out += 1;
+      }
+      // float32 corners in, float32 normals out: every stored number within
+      // half a thousandth of the one the rule gives.
+      expect(furthest, tree.name).toBeLessThan(5e-4);
+      expect(highest, tree.name).toBeLessThanOrEqual(CROWN_LIGHT.up + 1e-4);
+      expect(lowest, tree.name).toBeGreaterThanOrEqual(-CROWN_LIGHT.down - 1e-4);
+      // Held near level, a card high over the middle can look a little inward
+      // in plan; nearly all look out, where by their own faces half would.
+      expect(out / quads.length, tree.name).toBeGreaterThan(0.9);
+    }
+  });
+
+  it('winds each card so that its front is the side its normal is on', () => {
+    for (const tree of GENERATED_TREES) {
+      for (const which of ['full', 'middle'] as const) {
+        const quads = quadsOf(level(tree, which).leaves);
+        expect(quads.length, `${tree.name} ${which}`).toBeGreaterThan(100);
+        const least = Math.min(...quads.map((quad) => dot(quad.wound, quad.stored[0] as V3)));
+        expect(least, `${tree.name} ${which}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('lights a level that keeps one card in three by the crown of ALL the cards, so two levels hand over in one light', () => {
+    // Three cards the generator "made", far apart, and a plan that keeps the
+    // first: a stand-in for the generator, because a real tree's kept cards
+    // have nearly the mean the whole crown has (5 mm apart on one of them),
+    // and that would hide which mean was used.
+    const card = (x: number): number[] => [x, 1, 0, x, 0, 0, x, 0, 1, x, 1, 1];
+    const verts = [...card(2), ...card(-5), ...card(-6)];
+    const perLevel = (): Record<number, number> => ({});
+    const standIn: EzTree = {
+      options: {
+        seed: 0,
+        type: '',
+        bark: { textured: true },
+        branch: {
+          levels: 0,
+          angle: perLevel(),
+          children: perLevel(),
+          force: { direction: { x: 0, y: 0, z: 0 }, strength: 0 },
+          gnarliness: perLevel(),
+          length: perLevel(),
+          radius: perLevel(),
+          sections: perLevel(),
+          segments: perLevel(),
+          start: perLevel(),
+          taper: perLevel(),
+          twist: perLevel(),
+        },
+        leaves: { billboard: '', angle: 0, count: 0, start: 0, size: 0, sizeVariance: 0 },
+        trellis: { enabled: true },
+      },
+      generate: () => undefined,
+      generateBranchIndices: () => undefined,
+      branches: { verts: [], normals: [], uvs: [], indices: [] },
+      leaves: { verts, uvs: new Array<number>(24).fill(0), indices: [] },
+    };
+    const [oak] = GENERATED_SPECIES;
+    if (oak === undefined) throw new Error('there is a species');
+    const species = {
+      ...oak,
+      metresPerUnit: 1,
+      parameters: { ...oak.parameters, leaves: { ...oak.parameters.leaves, billboard: 'single' } },
+    } as const;
+    const plan = { segments: [3, 3, 3, 3], deepestWood: 3, leafEvery: 3, leafGrowth: 1 } as const;
+    const { leaves } = treeLevel(standIn, species, 1, plan);
+    expect(leaves.positions.length / 12).toBe(1);
+    const stored = [leaves.normals[0], leaves.normals[1], leaves.normals[2]];
+    // The crown's middle is at x = -3, so the kept card at x = 2 looks out along +x …
+    const whole = crownNormal([1, 0, 0], [2, 0.5, 0.5], crownMiddle(verts, 1));
+    stored.forEach((value, axis) => {
+      expect(value).toBeCloseTo(whole[axis] ?? NaN, 6);
+    });
+    expect(stored[0]).toBeCloseTo(1, 6);
+    // … whichever way its own face was wound: by its own middle it would have no way out.
+    const [quad] = quadsOf(leaves);
+    expect(dot(quad?.wound ?? [0, 0, 0], [1, 0, 0])).toBeCloseTo(1, 6);
+    const back = treeLevel(
+      { ...standIn, leaves: { ...standIn.leaves, verts: [...card(-9), ...card(2), ...card(3)] } },
+      species,
+      1,
+      plan,
+    ).leaves;
+    // The same card shape at x = -9, with the crown's middle at -4/3: it looks out along -x.
+    expect(back.normals[0]).toBeCloseTo(-1, 6);
+  });
+});
+
+describe('the pine is the generator’s evergreen with two branch levels — #4640', () => {
+  const pines = (): GeneratedTree[] => GENERATED_TREES.filter((tree) => tree.species === 'pine');
+  const species = GENERATED_SPECIES.find((each) => each.id === 'pine');
+
+  it('is an evergreen whose side branches carry the needle cards, two crossed quads each', () => {
+    if (species === undefined) throw new Error('there is a pine');
+    expect(species.parameters.type).toBe('evergreen');
+    expect(species.parameters.levels).toBe(2);
+    expect(species.parameters.leaves.billboard).toBe('double');
+    expect(pines()).toHaveLength(3);
+    for (const tree of pines()) {
+      const { leaves } = level(tree, 'full');
+      const cards = leaves.positions.length / 3 / 8;
+      // `count` cards to each side branch of each bough.
+      const [boughs, sides] = species.parameters.children;
+      expect(cards, tree.name).toBe(boughs * sides * species.parameters.leaves.count);
+      expect(leaves.indices.length / 3, tree.name).toBe(cards * 4);
+    }
+  });
+
+  it('stands on a bare stem: no needle below 2.5 m, and taller than twice its width', () => {
+    for (const tree of pines()) {
+      const full = level(tree, 'full');
+      const size = treeSize(full);
+      expect(size.heightMetres / size.widthMetres, tree.name).toBeGreaterThan(2);
+      let lowest = Number.POSITIVE_INFINITY;
+      for (let at = 1; at < full.leaves.positions.length; at += 3) {
+        lowest = Math.min(lowest, full.leaves.positions[at] ?? 0);
+      }
+      expect(lowest, tree.name).toBeGreaterThan(2.5);
+      // Where a fir is skirted to the ground.
+      const fir = GENERATED_TREES.find((each) => each.species === 'fir');
+      if (fir === undefined) throw new Error('there is a fir');
+      const skirt = level(fir, 'full').leaves.positions;
+      let firLowest = Number.POSITIVE_INFINITY;
+      for (let at = 1; at < skirt.length; at += 3) firLowest = Math.min(firLowest, skirt[at] ?? 0);
+      expect(firLowest).toBeLessThan(1);
+    }
+  });
+
+  it('names each of the pine’s two sprigs by a rectangle inside the 1K atlas, neither over the other', () => {
+    if (species === undefined || !('rects' in species.sprig))
+      throw new Error('the pine’s atlas is rectangles');
+    const { rects } = species.sprig;
+    expect(rects).toHaveLength(2);
+    for (const rect of rects) {
+      expect(rect.x).toBeGreaterThanOrEqual(0);
+      expect(rect.y).toBeGreaterThanOrEqual(0);
+      expect(rect.x + rect.width).toBeLessThanOrEqual(1024);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(1024);
+    }
+    const [a, b] = rects as [AtlasRect, AtlasRect];
+    expect(
+      a.x + a.width <= b.x ||
+        b.x + b.width <= a.x ||
+        a.y + a.height <= b.y ||
+        b.y + b.height <= a.y,
+    ).toBe(true);
+    // And every placement on the card names one of the two.
+    for (const leaf of species.sprig.leaves) expect([0, 1]).toContain(leaf.cell);
+  });
+});
+
+describe('four more kinds, by their own build — #4640', () => {
+  const sizes = (id: string): { heightMetres: number; widthMetres: number }[] =>
+    GENERATED_TREES.filter((tree) => tree.species === id).map((tree) =>
+      treeSize(level(tree, 'full')),
+    );
+  const slenderness = (id: string): number[] =>
+    sizes(id).map((size) => size.heightMetres / size.widthMetres);
+  /** The lowest leaf-card corner of each tree of a species, in metres. */
+  const lowestLeaf = (id: string): number[] =>
+    GENERATED_TREES.filter((tree) => tree.species === id).map((tree) => {
+      const { positions } = level(tree, 'full').leaves;
+      let lowest = Number.POSITIVE_INFINITY;
+      for (let at = 1; at < positions.length; at += 3)
+        lowest = Math.min(lowest, positions[at] ?? 0);
+      return lowest;
+    });
+
+  it('names a maple, a birch, a street tree and a pine, each adopted by #4640', () => {
+    const adopted = GENERATED_SPECIES.filter((species) => species.adoptedBy === '#4640');
+    expect(adopted.map((species) => species.id).sort()).toEqual([
+      'birch',
+      'maple',
+      'pine',
+      'plane',
+    ]);
+    // Each in bark and leaves of its own: no two species wear one atlas.
+    const sprigs = GENERATED_SPECIES.map((species) => species.sprig.source);
+    expect(new Set(sprigs).size).toBe(sprigs.length);
+    const barks = GENERATED_SPECIES.map((species) => species.bark.source);
+    expect(new Set(barks).size).toBe(barks.length);
+  });
+
+  it('makes the street tree tall and narrow on a clear stem, and the maple round', () => {
+    // Every street tree is more slender than any maple or oak.
+    expect(Math.min(...slenderness('plane'))).toBeGreaterThan(Math.max(...slenderness('maple')));
+    expect(Math.min(...slenderness('plane'))).toBeGreaterThan(Math.max(...slenderness('oak')));
+    expect(Math.min(...slenderness('plane'))).toBeGreaterThan(1.5);
+    expect(Math.max(...slenderness('maple'))).toBeLessThan(1.05);
+    // A clear stem: no leaf in the lowest third of a street tree.
+    for (const [index, lowest] of lowestLeaf('plane').entries()) {
+      expect(lowest).toBeGreaterThan((sizes('plane')[index]?.heightMetres ?? 0) / 3);
+    }
+  });
+
+  it('hangs the birch’s twigs: its growth force points down, where every other species’ points up', () => {
+    for (const species of GENERATED_SPECIES) {
+      expect(Math.sign(species.parameters.force.y), species.id).toBe(
+        species.id === 'birch' ? -1 : 1,
+      );
     }
   });
 });
@@ -732,13 +1117,18 @@ describe('what Blender baked into a committed tree, read back off its bytes', ()
         const bark = parts.get('bark')?.occlusion ?? [];
         const leaves = parts.get('leaves')?.occlusion ?? [];
         // The wood is shaded by the leaves about it: darkened, and not to nothing.
+        // #4640: 0.06 where it was 0.08 — most of a pine's wood is its side
+        // branches, each inside its own brush of needles (0.078, the least).
         expect(mean(bark), `${file} bark`).toBeLessThan(0.8);
-        expect(mean(bark), `${file} bark`).toBeGreaterThan(0.08);
+        expect(mean(bark), `${file} bark`).toBeGreaterThan(0.06);
         // ⚠️ A bake samples a card AT its corners, where the sprig is cut away,
         // and with the cut-out in place every leaf vertex read 0 — a canopy
         // drawn black. The script bakes the cards whole and scales what they
         // hide by the sprig's cover, so no card is darker than that leaves it.
-        expect(Math.min(...leaves), `${file} leaves`).toBeGreaterThan(0.5);
+        // #4640: 0.45 where it was 0.5 — a sprig of many small leaves covers
+        // more of its card (the maple's 0.51 of it, the most), so a card
+        // buried in the crown is hidden by that much more.
+        expect(Math.min(...leaves), `${file} leaves`).toBeGreaterThan(0.45);
         expect(mean(leaves), `${file} leaves`).toBeGreaterThan(0.6);
         // And it IS shaded: an inner card is darker than an outer one.
         expect(mean(leaves), `${file} leaves`).toBeLessThan(0.9);
@@ -931,8 +1321,9 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
   });
 
   it('writes a grid’s numbers into a run’s digested JSON as #1283 wrote them — #1294', () => {
-    // Sixteen committed rows record a digest of this JSON. Adding rectangles
-    // must not move a byte of what a grid's species digests.
+    // Every committed row records a digest of this JSON. Adding rectangles
+    // did not move a byte of what a grid's species digests; #4640 changed the
+    // oak's own numbers, so the digest below is of those.
     const [oak] = GENERATED_TREES;
     if (oak === undefined) throw new Error('there are generated trees');
     const species = speciesOf(oak);
@@ -948,8 +1339,34 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
       }),
     );
     expect(runNumbersDigest(oak, 'full')).toBe(
-      'e614b8f694b20d934879f4a1d508181e0f4b205fc08f3de3aab17d7b47d672c3',
+      '76392e31678d72fb6b4a083240bfe06ac9ce4d39e9f0d88fa8e0ced7b0fa27ca',
     );
+  });
+
+  it('renders one distant picture a species: its first tree’s, which the other two name — #4640', () => {
+    for (const species of GENERATED_SPECIES) {
+      const [first, ...rest] = GENERATED_TREES.filter((tree) => tree.species === species.id);
+      if (first === undefined) throw new Error(`${species.id}: no tree`);
+      expect(first.distantAs, first.name).toBeUndefined();
+      expect(runNumbers(first, 'full').impostor, first.name).toEqual(species.impostor);
+      expect(rest).toHaveLength(2);
+      for (const tree of rest) {
+        expect(tree.distantAs, tree.name).toBe(first.name);
+        expect(runNumbers(tree, 'full').impostor, tree.name).toBeNull();
+        // Its maps are still its own: only the picture is another's.
+        expect(runNumbers(tree, 'full').maps, tree.name).toBe(true);
+      }
+    }
+    // The six that were all there were until #4640 still come first, the
+    // picture of each species among them.
+    expect(GENERATED_TREES.slice(0, 6).map((tree) => tree.distantAs ?? tree.name)).toEqual([
+      'generated_oak_a',
+      'generated_oak_a',
+      'generated_hornbeam_a',
+      'generated_hornbeam_a',
+      'generated_fir_a',
+      'generated_fir_a',
+    ]);
   });
 
   it('asks a full level for its maps and its impostor, and a middle level for neither', () => {
@@ -963,7 +1380,8 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
         level: 'full',
         maps: true,
         triangles: trianglesOf(level(tree, 'full')),
-        impostor: species.impostor,
+        // #4640: its impostor only of a tree that is its species' distant picture.
+        impostor: tree.distantAs === undefined ? species.impostor : null,
         ...size,
       });
       expect(middle).toMatchObject({

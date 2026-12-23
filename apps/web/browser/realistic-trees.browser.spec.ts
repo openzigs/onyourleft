@@ -52,15 +52,22 @@ import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from '
  * `levers=-fir-prepass` the frame makes the 31 it made before. It is the
  * page's own `drawCalls`, a mean over its window, and is asserted, as is the
  * frame's own count below.
+ *
+ * ⚠️ **32 since #4640**, three under `REALISTIC_WOODED_DRAW_CALLS`: a
+ * species has one distant picture, so this frame's far band is three
+ * instanced meshes and not six (`realistic-ride.ts`
+ * §`FRAME_DRAW_CALLS_AT_2550`). Held at what was measured, as before.
  */
-const PAGE_DRAW_CALLS_AT_2550 = 35;
+const PAGE_DRAW_CALLS_AT_2550 = 32;
 
 /**
  * #1523: the same held frame with `levers=-fir-prepass`: **32**, the figure
  * #1294 measured (31) and #2389's course dressing's one call — so the three
- * calls above are the pre-passes and nothing else.
+ * calls above are the pre-passes and nothing else. **29 since #4640**, the
+ * far band's three fewer (measured 2026-12-22 in the pinned Chromium: 32
+ * calls and 153 966 triangles with the pre-pass, 29 and 140 162 without).
  */
-const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 32;
+const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 29;
 
 test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGHTLY }, () => {
   test('loads the generated trees, or with the fir’s lever off the scanned firs, and never both', async ({

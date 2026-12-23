@@ -97,6 +97,8 @@ import {
   REALISTIC_BICYCLE_MAP_NAMES,
   REALISTIC_BROADLEAVES,
   REALISTIC_CONIFERS,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_SKY,
   REALISTIC_BOUNDARY_PARTS,
   REALISTIC_CHAIN_LINK,
@@ -111,6 +113,7 @@ import {
   type RealisticModel,
   type StructureSurface,
 } from './realistic-assets';
+import { GROWN_BARK_NAMES } from './grown-maps';
 import { FOOTPRINT_SURFACES } from './footprint-buildings';
 import { HORIZON_AZIMUTH_BINS } from './realistic-light';
 import type { CameraPose } from './port';
@@ -1706,9 +1709,11 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     // files had, since no table lists them to be asked.
     const deleted = (asked: readonly string[]): string[] =>
       asked.filter((url) => /\/(island_tree_02|tree_small_02)/.test(url));
-    // Non-vacuity: four files a tree, four broadleaves; two firs of each making.
-    expect(broadleaves).toHaveLength(16);
-    expect(firsOf('generated')).toHaveLength(8);
+    // Non-vacuity: two levels a tree and two strips a SPECIES (#4640) —
+    // fifteen broadleaves of five, six generated conifers of two — and four
+    // files each of the two scanned firs.
+    expect(broadleaves).toHaveLength(15 * 2 + 5 * 2);
+    expect(firsOf('generated')).toHaveLength(6 * 2 + 2 * 2);
     expect(firsOf('scanned')).toHaveLength(8);
     expect(firsOf('generated').some((url) => firsOf('scanned').includes(url))).toBe(false);
     expect(deleted([realisticUrl('island_tree_02-middle.glb'), ...broadleaves])).toHaveLength(1);
@@ -1720,6 +1725,26 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     for (const url of firsOf('generated')) expect(product.asked, url).toContain(url);
     for (const url of firsOf('scanned')) expect(product.asked, url).not.toContain(url);
     expect(deleted(product.asked)).toEqual([]);
+    // #4640: one distant picture a species — seven strips and their normals,
+    // and none of a tree that is drawn far off as another's.
+    const strips = product.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url));
+    expect(strips.sort()).toEqual(
+      ['birch', 'fir', 'hornbeam', 'maple', 'oak', 'pine', 'plane']
+        .flatMap((species) => [
+          `generated_${species}_a-impostor-normals.ktx2`,
+          `generated_${species}_a-impostor.ktx2`,
+        ])
+        .map(realisticUrl)
+        .sort(),
+    );
+    // #4640: and no bark of a tree grown in code, since no setting plants one
+    // (`scenery-plan.ts` §`isPlantedShape`) — while the two grown bushes'
+    // leaves are still asked for.
+    for (const bark of GROWN_BARK_NAMES) {
+      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].colour));
+      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].normal));
+    }
+    expect(product.asked).toContain(realisticUrl(REALISTIC_GROWN_LEAVES.colour));
 
     try {
       // #1294's own lever: the scanned firs beside the GENERATED broadleaves.
@@ -1743,7 +1768,8 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
 
     // A generated tree's file is as load-bearing as any other: without one
     // strip's normals there is no world, never one with a tree missing.
-    for (const strip of ['generated_oak_c-impostor-normals', 'generated_fir_b-impostor-normals']) {
+    // (#4640: of the trees that have strips — the first seed of a species.)
+    for (const strip of ['generated_oak_a-impostor-normals', 'generated_pine_a-impostor-normals']) {
       const outcome = await loadRealisticWorld(loaders(strip));
       expect(outcome).toMatchObject({ loaded: false });
       expect(outcome.loaded ? '' : outcome.detail).toMatch(new RegExp(strip));

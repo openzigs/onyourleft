@@ -18,7 +18,8 @@
  * owner's ruling of 2026-12-01 on PR #3578, a procedural village's too. That
  * ruling moved the browser gate's village hold, whose draw calls are held
  * exactly (`realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`): the lime
- * and the hornbeam are shapes that frame did not draw before.
+ * and the hornbeam were shapes that frame did not draw before. Since #4640
+ * a street's tree is the plane, in its three shapes (`scenery-plan.ts`).
  *
  * ## Where along one
  *
@@ -74,7 +75,8 @@
  * ## What it is
  *
  * A `tree-broadleaf` in the `street` setting (`scenery-plan.ts`
- * §`SCENERY_PLAN`): the lime, the avenue tree, and a hornbeam among them, at
+ * §`SCENERY_PLAN`): since #4640 the plane, the tall narrow street tree, in
+ * its three shapes (the lime, and a hornbeam among them, until then), at
  * {@link STREET_TREE_SCALE} and its age there (`scenery-plan.ts`
  * §`AGE_SCALE`). Its variant and turn are hashed from where it stands, on
  * streams of their own, so it is the same tree on every frame and every lap.

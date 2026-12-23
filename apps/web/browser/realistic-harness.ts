@@ -481,7 +481,7 @@ declare global {
        * `realistic-budget.ts` §`villageDrawCallCeiling` of the frame the page
        * drew — the Delivery one while it carries a round, since #1971 the
        * lap race's while it carries a race in the realistic world, the
-       * frozen 46 otherwise. Absent with the result, and on a stylised race.
+       * frozen 45 otherwise. Absent with the result, and on a stylised race.
        */
       readonly villageCeiling?: number;
       /**
