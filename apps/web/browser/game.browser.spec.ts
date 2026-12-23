@@ -1265,6 +1265,13 @@ const GROUND_BLOB_STATED = 0.3;
 const GROUND_BLOB_WINDOW = [GROUND_BLOB_STATED - 0.05, GROUND_BLOB_STATED + 0.05] as const;
 
 /**
+ * How far any channel may range over the two strips the control is read from,
+ * in bytes, for the ground there to count as evened — #4702. Measured on the
+ * pinned Chromium on 2026-12-23: 1 evened, 16 on the product's ground.
+ */
+const EVENED_RANGE_MAXIMUM = 4;
+
+/**
  * #621's margins, read back off the drawing buffer. The control's is the
  * issue's own: two instances of one shape drawn untinted differ by under 2 %
  * in their widest channel. The product's is set under what the pinned Chromium
@@ -4900,8 +4907,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     harnessRun,
   }) => {
     // A tree 7 m ahead: the ground in its blob's core against the ground 5 m
-    // away, drawn and hidden; and a tree whose blob reaches the road's edge,
-    // read on the verge beside it. @see groundBlobProbe
+    // away, drawn and hidden, both on evened ground; and a tree whose blob
+    // reaches the road's edge, read on the verge beside it. @see groundBlobProbe
     const { grounding } = await realistic(harnessRun);
     const mean = (rgb: readonly number[]): number =>
       ((rgb[0] ?? 0) + (rgb[1] ?? 0) + (rgb[2] ?? 0)) / 3;
@@ -4925,7 +4932,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       `#620: probe ${JSON.stringify(grounding.probe.map(Math.round))} against ` +
         `${JSON.stringify(grounding.reference.map(Math.round))} ${grounding.referenceMetres.toFixed(1)} m ` +
         `away (rims ${grounding.probeRim.toFixed(2)}, ${grounding.referenceRim.toFixed(2)}); luminance ratio ${ratio.toFixed(3)}, ` +
-        `control ${controlRatio.toFixed(3)}; encoded darkening ${darkening.toFixed(3)} against ` +
+        `control ${controlRatio.toFixed(3)} (evened to ${String(grounding.evenedRange)} bytes); encoded darkening ${darkening.toFixed(3)} against ` +
         `${String(GROUND_BLOB_DARKNESS)} stated, window [${GROUND_BLOB_WINDOW[0].toFixed(2)}, ` +
         `${GROUND_BLOB_WINDOW[1].toFixed(2)}] → ratio [${ratioAt(GROUND_BLOB_WINDOW[1]).toFixed(3)}, ` +
         `${ratioAt(GROUND_BLOB_WINDOW[0]).toFixed(3)}]; verge ${mean(grounding.verge).toFixed(1)} ` +
@@ -4944,6 +4951,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // THE CONTROL: with the blobs hidden the two points read alike, so what
     // separates them below is the blob, not the ground's texture or light.
     expect(Math.abs(controlRatio - 1)).toBeLessThan(0.03);
+    // And not by luck (#4702): on the product's ground each strip reads
+    // whichever part of a photograph it falls on, and the two can agree or not.
+    // So the ground is evened for these reads, and here is that it was.
+    expect(grounding.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
     // The strength, BOTH sides: the encoded darkening at the middle within
     // the window about the stated 0.3 — neither a blob too faint to read nor
     // one darker than it says.

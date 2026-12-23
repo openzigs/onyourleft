@@ -9007,12 +9007,18 @@ function foliageOrderOf(pieces: readonly DrawnPiece[]): FoliageOrder {
 
 /** What {@link groundBlobProbe} measures — #620. Every colour is a mean of sRGB bytes. */
 export interface GroundBlobMeasurement {
-  /** The ground at the tree's blob's middle, and 5 m from it, with the blobs drawn. */
+  /** The ground at the tree's blob's middle, and 5 m from it, with the blobs drawn, on evened ground. */
   readonly probe: readonly number[];
   readonly reference: readonly number[];
   /** The same two points with the blobs hidden — the control. */
   readonly probeHidden: readonly number[];
   readonly referenceHidden: readonly number[];
+  /**
+   * The widest any channel ranges over the two strips the control is read
+   * from, in bytes: that the ground WAS evened, and that nothing stands in
+   * front of it — #4702.
+   */
+  readonly evenedRange: number;
   /** How far the probe is from the blob's middle as a share of its rim, and whether no tree covers it. */
   readonly probeRim: number;
   readonly probeClear: boolean;
@@ -9094,6 +9100,7 @@ const NO_GROUNDING: GroundBlobMeasurement = {
   reference: [],
   probeHidden: [],
   referenceHidden: [],
+  evenedRange: 255,
   probeRim: 0,
   probeClear: false,
   referenceRim: 0,
@@ -13345,9 +13352,20 @@ function tintProbe(
  *   read off the blob's own instance matrix, so the probe is where the product
  *   put it — at the point nearest the middle no tree covers; and the reference
  *   the ground 5 m from it, outside both blobs, off the road, clear of the
- *   trees and at nearly the probe's depth. Both read with the blobs drawn,
- *   and — **the control** — hidden, where the two must agree to 3 %: what is
- *   measured with them drawn is the blob, not the ground.
+ *   trees, lying as the probe's ground does and seen from nearest its side.
+ *   Both read with the blobs drawn, and — **the control** — hidden, where the
+ *   two must agree to 3 %: what is measured with them drawn is the blob, not
+ *   the ground.
+ * - ⚠️ **Those four are read on EVENED ground** (#4702): the ladder's top with
+ *   every photograph at its mean (`textureLodBias`) and the surface detail
+ *   off, which takes the grass's tone and the device-made shade with it. On
+ *   the product's ground the control passed by luck. Two terms partly
+ *   cancelled: about −7 % from which texels of the grass's photograph each
+ *   strip fell on, and +4 % from the grass's tone, the bank the reference
+ *   stood on and the side each was seen from. #4639's light and grade
+ *   stretched the sum, and the photograph itself is BC7 on CI's Linux and ASTC
+ *   on a Mac, so the same frame read 0.968 there and 0.973 here. Evened, both
+ *   draw the same bytes.
  * - **The road's edge**: a point on the verge 0.5 m off it, abreast of B's
  *   blob, drawn and hidden, which must darken: a blob reaches the road's edge.
  *   ⚠️ **Nothing here asserts that it stops there, and that is measured**: on
@@ -13365,6 +13383,7 @@ function groundBlobProbe(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
+  top: QualitySettings,
 ): Omit<GroundBlobMeasurement, 'woodedBlobs' | 'woodedTriangles'> {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -13404,22 +13423,36 @@ function groundBlobProbe(
     scatter: [tree(7, -9, 1.4), tree(18, -6, 1.4)],
     streets: [],
   };
-  // A strip 21 pixels wide and 3 tall on the ground — wide, because the
-  // ground's photograph varies pixel to pixel and a mean over 63 of them is
-  // what lets the control hold to 3 % (over 27 it read 3.4 % apart); short, because ground is foreshortened
-  // up the screen. The road-edge points are read 3 × 3: they are 0.5 m either
-  // side of an edge.
-  const meanAround = (point: { x: number; y: number; z: number }, halfWidth = STRIP): number[] => {
+  // A strip 21 pixels wide and 3 tall on the ground: short, because ground is
+  // foreshortened up the screen. The road-edge points are read 3 × 3: they are
+  // 0.5 m either side of an edge.
+  const stripAround = (
+    point: { x: number; y: number; z: number },
+    halfWidth: number,
+  ): Uint8Array => {
     const at = pixelFor(scene, canvas, point);
     const width = halfWidth * 2 + 1;
-    const pixels = readRegion(gl, Math.round(at.x) - halfWidth, Math.round(at.y) - 1, width, 3);
+    return readRegion(gl, Math.round(at.x) - halfWidth, Math.round(at.y) - 1, width, 3);
+  };
+  const meanAround = (point: { x: number; y: number; z: number }, halfWidth = STRIP): number[] => {
+    const pixels = stripAround(point, halfWidth);
     const sum = [0, 0, 0];
     for (let index = 0; index < pixels.length; index += 4) {
       for (let channel = 0; channel < 3; channel += 1) {
         (sum[channel] as number) += pixels[index + channel] ?? 0;
       }
     }
-    return sum.map((channel) => channel / (width * 3));
+    return sum.map((channel) => channel / (pixels.length / 4));
+  };
+  /** The widest any one channel ranges over the strip at `point`, in bytes. */
+  const rangeAround = (point: { x: number; y: number; z: number }): number => {
+    const pixels = stripAround(point, STRIP);
+    return Math.max(
+      ...[0, 1, 2].map((channel) => {
+        const bytes = pixels.filter((_, index) => index % 4 === channel);
+        return Math.max(...bytes) - Math.min(...bytes);
+      }),
+    );
   };
   const settle = (): void => {
     for (let at = 0; at < 4; at += 1) view.render(scene);
@@ -13504,27 +13537,40 @@ function groundBlobProbe(
   // trees, and off the road and its verge.
   const lateralOf = (point: { x: number; z: number }): number =>
     Math.abs((point.x - pose.x) * right.x + (point.z - pose.z) * right.z);
-  // Straight across the view first — the same row of ground, so the same
-  // mottle and the same depth — then eight directions between.
-  const directions = [
-    right,
-    { x: -right.x, z: -right.z },
-    ...Array.from({ length: 8 }, (_, step) => ({
-      x: Math.cos(((step + 0.5) / 8) * 2 * Math.PI),
-      z: Math.sin(((step + 0.5) / 8) * 2 * Math.PI),
-    })),
-  ];
-  const candidates = directions
-    .map((direction) =>
-      grounded({ x: probePoint.x + 5 * direction.x, z: probePoint.z + 5 * direction.z }),
+  // The one seen from most nearly the probe's own side: nearest its column of
+  // the screen, because even flat, even ground is drawn about a byte brighter
+  // every 100 pixels across this frame (#4702), and a byte here is 2 % of the
+  // luminance. And on ground that lies as the probe's does, not on the bank
+  // past 13 m.
+  const column = pixelFor(scene, canvas, probePoint).x;
+  const offColumn = (point: { x: number; y: number; z: number }): number =>
+    Math.abs(pixelFor(scene, canvas, point).x - column);
+  const lie = (point: { x: number; z: number }): { nx: number; ny: number; nz: number } => {
+    const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+    groundUnder(frame.terrain.mesh, frame.corridor.centre, point.x, point.z, under);
+    return under;
+  };
+  const probeLie = lie(probePoint);
+  const liesAsTheProbe = (point: { x: number; z: number }): boolean => {
+    const { nx, ny, nz } = lie(point);
+    return nx * probeLie.nx + ny * probeLie.ny + nz * probeLie.nz > 0.9999;
+  };
+  const candidates = Array.from({ length: 72 }, (_, step) => (step / 72) * 2 * Math.PI)
+    .map((angle) =>
+      grounded({
+        x: probePoint.x + 5 * Math.cos(angle),
+        z: probePoint.z + 5 * Math.sin(angle),
+      }),
     )
     .filter(
       (point) =>
         a.rim(point.x, point.z) >= 1.2 &&
         b.rim(point.x, point.z) >= 1.2 &&
         lateralOf(point) >= 6.5 &&
+        liesAsTheProbe(point) &&
         clearOfTrees(point),
-    );
+    )
+    .sort((p, q) => offColumn(p) - offColumn(q));
   const reference = candidates[0] ?? grounded({ x: probePoint.x, z: probePoint.z + 5 });
   // The road's edge abreast of B's middle: its distance up the road from the
   // centreline point abreast of the camera.
@@ -13533,12 +13579,7 @@ function groundBlobProbe(
   const vergeAt = onTheRoad(scene, aheadOfB, -(3.5 + 0.5));
   const verge = { ...vergeAt, y: groundAt(vergeAt.x, vergeAt.z, vergeAt.y) };
 
-  const read = (): number[][] => [
-    meanAround(probePoint),
-    meanAround(reference),
-    meanAround(verge, 1),
-  ];
-  const [probe, referenceShown, vergeShown] = read();
+  const vergeShown = meanAround(verge, 1);
   let drawCalls = 0;
   let drawCallsHidden = 0;
   countingNonEmptyDrawCalls((calls) => {
@@ -13553,22 +13594,38 @@ function groundBlobProbe(
     drawCallsHidden = calls() - middle;
   });
   settle();
-  const [probeHidden, referenceHidden, vergeHidden] = read();
+  const vergeHidden = meanAround(verge, 1);
   showGroundBlobsOf(view, true);
   view.render(scene);
   const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded);
+
+  // The probe and the reference, last, on evened ground. 16 is past every
+  // map's smallest mip, so each photograph is drawn as its mean.
+  view.setQuality({ ...top, surfaceDetail: false, textureLodBias: 16 });
+  settle();
+  const probe = meanAround(probePoint);
+  const referenceShown = meanAround(reference);
+  showGroundBlobsOf(view, false);
+  settle();
+  const probeHidden = meanAround(probePoint);
+  const referenceHidden = meanAround(reference);
+  const evenedRange = Math.max(rangeAround(probePoint), rangeAround(reference));
+  showGroundBlobsOf(view, true);
+  view.setQuality(top);
+  view.render(scene);
   return {
-    probe: probe ?? [],
-    reference: referenceShown ?? [],
-    probeHidden: probeHidden ?? [],
-    referenceHidden: referenceHidden ?? [],
+    probe,
+    reference: referenceShown,
+    probeHidden,
+    referenceHidden,
+    evenedRange,
     probeRim: a.rim(probePoint.x, probePoint.z),
     probeClear: clearOfTrees(probePoint),
     referenceRim: a.rim(reference.x, reference.z),
     referenceClear: clearOfTrees(reference),
     referenceMetres: Math.hypot(reference.x - probePoint.x, reference.z - probePoint.z),
-    verge: vergeShown ?? [],
-    vergeHidden: vergeHidden ?? [],
+    verge: vergeShown,
+    vergeHidden,
     vergeRim: b.rim(verge.x, verge.z),
     edgeClear: clearOfTrees(verge, 1),
     clip,
@@ -14318,7 +14375,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400));
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top);
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
