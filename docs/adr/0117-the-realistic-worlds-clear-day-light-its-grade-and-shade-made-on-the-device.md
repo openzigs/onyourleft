@@ -1,12 +1,15 @@
 # ADR 0117: The realistic world's clear-day light, a grade inside AgX, the road in its photograph's hue, and shade made on the device
 
-- **Status**: **Proposed**, 2026-12-22, for the owner's acceptance on
-  [#4639](https://github.com/openzigs/onyourleft/issues/4639)'s pull request. D-1 to D-4 are built
-  in that pull request, which must not merge before this ADR is accepted. D-5 is decided here and
-  built by [#4682](https://github.com/openzigs/onyourleft/issues/4682). D-7 holds the questions for
-  the owner, each with a recommendation
+- **Status**: **Accepted, 2026-12-22**, with each of D-7's eight questions answered as recommended
+  ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470)). It
+  was taken in the maintainer's session, which the owner has let accept ordinary ADRs; the owner
+  did not answer the eight one by one and can reverse any of them. **One figure changed after it**,
+  in review: the haze is as thin as `world.ts` allows (0.68 at sea level) and not the 0.62 the
+  ruling read, which left the end of the road showing (D-1.5). D-1 to D-4 are built in
+  [#4639](https://github.com/openzigs/onyourleft/issues/4639)'s pull request. D-5 is decided here
+  and built by [#4682](https://github.com/openzigs/onyourleft/issues/4682)
 - **Date**: 2026-12-22
-- **Deciders**: **the owner**, who accepts it and answers D-7. **The author** wrote the wording and
+- **Deciders**: **the owner**, through the maintainer's session named above. **The author** wrote the wording and
   chose every figure marked *this project's own number*
 - **Issue**: [#4639](https://github.com/openzigs/onyourleft/issues/4639), of the epic
   [#4637](https://github.com/openzigs/onyourleft/issues/4637). The measurements behind it are
@@ -55,7 +58,7 @@ to spare, and that its first three steps together raised the graphics chip's clo
 realistic world keeps AgX alone … Reopen if a tablet ride shows the world's colour is off."* The
 pictures the owner chose on 2026-12-22 were drawn with a grade (spike 0051's step S2), and #4639
 asks for the *"colour changes"* of that showcase. This ADR reads the later request as reopening
-that ruling, and asks the owner to say so (D-7 question 1). `realistic-light.ts` gave three
+that ruling, and its acceptance says so (D-7 question 1). `realistic-light.ts` gave three
 reasons for no grade; D-2.4 answers each.
 
 Three things in ADR 0026 stand in the way of building those steps as product code:
@@ -86,10 +89,10 @@ solved one by these shares (`realistic-look.ts` §`CLEAR_DAY_LIGHT`):
 | The sun's lamp | 1.5, and a warm white (`0xfffcf6`) |
 | The sky's fill (the environment map's intensity) | 0.78 |
 | The leaves' sun and sky (the foliage's own two uniforms) | 1.35 and 0.8 |
-| The haze (fog density) | 0.62 |
+| The haze (fog density) | 0.68 at sea level, and never under `world.ts`'s floor (D-1.5) |
 | The exposure | 1.06 |
 
-They are spike 0051's step S2, the figures the owner saw. They are *this project's own numbers*
+They are spike 0051's step S2, the figures the owner saw, but for the haze's. They are *this project's own numbers*
 and not a measurement of a sky.
 
 1. **A horizontal surface now receives 1.212** of light where D-9 solved 1
@@ -102,6 +105,13 @@ and not a measurement of a sky.
    on it. Only the sky's share of the *light* is less.
 4. **Dusk, rain and an overcast keep the solved light.** The owner ruled on each of those looks
    by number (`realistic-light.ts`, `weather-look.ts`); none of those numbers changes.
+5. **The haze still hides the end of the road.** `world.ts` builds 400 m of road ahead and says the
+   cut end is never less than 0.75 faded (`MINIMUM_VIEW_END_OCCLUSION`), however thin the air is.
+   Spike 0051's 0.62 of the density would have left it 0.68 faded at sea level, and 0.41 on the
+   highest land there is, where the solved light has 0.95 and 0.75: a straight edge in the
+   distance. So the clear day's haze is the thinnest that floor allows and no thinner, at every
+   altitude: 0.68 of the density at sea level, and the whole of it above about 3 300 m, where the
+   floor already binds (`world.ts` §`CLEAREST_FOG_SHARE`, §`thinnedFogDensity`).
 
 ### D-2 — A colour grade inside AgX, through three's own hook
 
@@ -205,9 +215,11 @@ off the page draws the world as it was before #4639. The product reads none of t
 part for good, its constant is set to the solved value (`SOLVED_LIGHT`) or its flag's default to
 `false`, in one file.
 
-### D-7 — The questions for the owner
+### D-7 — The questions for the owner, and their answers
 
-Each has the pictures named in #4639's pull request beside it.
+Each has the pictures named in #4639's pull request beside it. **All eight were answered as
+recommended on 2026-12-22** ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470));
+the questions stand below as they were asked.
 
 1. **Does the request of 2026-12-22 reopen the ruling of 2026-12-10 on #701, *"no grade"*?**
    *Recommendation: yes.* The pictures chosen were graded, and without the grade the stronger sun
@@ -251,8 +263,10 @@ Each has the pictures named in #4639's pull request beside it.
 - **The realistic world is no longer as bright as the stylised one by construction.** D-9's
   property, that a horizontal surface receives the same light in both worlds, is given up on a
   clear day. A rider who switches worlds mid-comparison sees a brighter, more contrasted one.
-- **Thinner haze shows more of the far end of the world.** Where the corridor ends, less of it is
-  hidden. The horizon ring and the far ground are drawn as they were.
+- **Thinner haze shows more of the far end of the world.** At sea level the corridor's cut end is
+  0.75 faded on a clear day where it was 0.95. That is `world.ts`'s floor, which high routes
+  already had, and it is not lowered (D-1.5). The horizon ring and the far ground are drawn as
+  they were.
 - **The exposure is no longer 1.** It is 1.06 on a clear day and about 1.40 times the weather's
   own share otherwise. `realistic-light.ts` §`REALISTIC_EXPOSURE` stays 1 as the base both
   multiply.

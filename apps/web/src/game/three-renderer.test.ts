@@ -175,8 +175,18 @@ import {
   irradianceOn,
   MINIMUM_VIEW_END_OCCLUSION,
   PEAK_IRRADIANCE,
+  thinnedFogDensity,
   worldStyle,
 } from './world';
+import { realisticSharesIn } from './realistic-look';
+
+/**
+ * The haze a realistic clear day draws a world of `density` in, the thinnest
+ * any world draws: the renderer's own two calls (`#updateWorld`), which
+ * `realistic-delivery.browser.spec.ts` §`lookAgainstSolved` reads off its fog.
+ */
+const clearDayFogDensity = (density: number): number =>
+  thinnedFogDensity(density, realisticSharesIn(undefined).fog);
 
 /** A rider at the origin, facing +z, so `along` is `z` and `across` is `x`. */
 const POSE: CameraPose = {
@@ -679,6 +689,15 @@ describe('the cull, which is the thing this renderer has never had to do', () =>
     // reach, because that is the one case where the floor is what binds.
     const thinnest = worldStyle(routeProfile(flatRouteAt(5000)));
     expect(fogFactor(thinnest.fogDensity, FOGGED_OUT_METRES)).toBeGreaterThanOrEqual(0.75);
+    // #4639: and as a realistic clear day draws it, thinner than the world
+    // hands it, at sea level and in thin air alike.
+    for (const altitude of [0, 1000, 5000]) {
+      const drawn = clearDayFogDensity(worldStyle(routeProfile(flatRouteAt(altitude))).fogDensity);
+      // Nine decimals: at the floor itself the curve comes back a rounding under it.
+      expect(fogFactor(drawn, FOGGED_OUT_METRES) + 1e-9, String(altitude)).toBeGreaterThanOrEqual(
+        MINIMUM_VIEW_END_OCCLUSION,
+      );
+    }
   });
 
   it('keeps everything the placement band can actually reach', () => {
@@ -937,7 +956,10 @@ describe('the cull against what `scene.ts` actually hands it', () => {
         if (!seen.insideHorizontally) {
           continue;
         }
-        if (fogFactor(frame.world.fogDensity, seen.depth) >= MINIMUM_VIEW_END_OCCLUSION) {
+        // #4639: through the thinnest haze any world draws, a realistic clear
+        // day's, in which strictly more is still to be made out.
+        const drawn = clearDayFogDensity(frame.world.fogDensity);
+        if (fogFactor(drawn, seen.depth) >= MINIMUM_VIEW_END_OCCLUSION) {
           continue;
         }
         onScreenAndClear += 1;

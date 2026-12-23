@@ -962,6 +962,7 @@ import {
   groundColourIn,
   roofSnowIn,
   snowCoverIn,
+  thinnedFogDensity,
   vergeSlushIn,
   type SunStyle,
   type WorldStyle,
@@ -1218,7 +1219,9 @@ const SCATTER_BAND_REACH_METRES =
  * {@link VIEW_AHEAD_METRES} — 0.75, binding only on the thinnest air a route
  * can be ridden in — and `FogExp2`'s occlusion rises with depth at every
  * density. So nothing beyond this depth is less than 75 % faded into the
- * horizon, on any route, whatever the altitude. `three-renderer.test.ts`
+ * horizon, on any route, whatever the altitude — and on a realistic clear day,
+ * whose thinner haze stops at the same floor (#4639, `world.ts`
+ * §`thinnedFogDensity`). `three-renderer.test.ts`
  * §"rests the far cap on a premise `world.ts` still holds" asserts that floor
  * through the real `worldStyle` rather than trusting this paragraph, because
  * the day somebody lowers it this bound starts hiding scenery a rider could
@@ -34897,10 +34900,11 @@ class ThreeGameView implements GameView {
     this.#horizonColour.setHex(world.horizonColour);
     this.#horizonIsSky = false;
     this.#air = undefined;
-    // #4639: thinner on a realistic clear day. @see realisticSharesIn
+    // #4639: thinner on a realistic clear day, and never under `world.ts`'s
+    // floor, which FOGGED_OUT_METRES rests on. @see realisticSharesIn
     const light =
       this.#drawing === 'realistic' ? realisticSharesIn(this.#weather, this.#look) : undefined;
-    this.#fog.density = world.fogDensity * (light?.fog ?? 1);
+    this.#fog.density = thinnedFogDensity(world.fogDensity, light?.fog ?? 1);
     // ⚠️ Every frame, like the fog and for the same reason: the world is a
     // function of the route and a renderer is handed a frame, not a route. A
     // sun pointed once in the constructor would be the previous route's sun

@@ -16,7 +16,8 @@ It has the same authority as the root file. Where the text below says "this file
   taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
   realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's
   hue at the gradient tint's luminance, and soft shade worked out on the device (#4682).
-  **Proposed**, for the owner's acceptance on #4639's pull request. It supersedes in part ADR 0026
+  **Accepted** the same day in the maintainer's session, on the owner's standing permission
+  ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470)). It supersedes in part ADR 0026
   D-9 and one sentence of its *What does not change*; ADR 0026 gained one dated `## Amendments`
   pointer. It followed **0116**, which #4408's pull request #4636 claimed while open and has since
   written. The next free number is **0118**.

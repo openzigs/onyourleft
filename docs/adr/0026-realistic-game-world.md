@@ -688,10 +688,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   screen, its waits and its two buttons are as that entry has them.
 - **2026-12-22** — **D-9's light on a clear day, the road's colour and where baked light comes
   from are changed in part by
-  [ADR 0117](0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md),
-  Proposed.** It is **Proposed** for the owner's acceptance on
-  [#4639](https://github.com/openzigs/onyourleft/issues/4639)'s pull request, and changes nothing
-  here until it is accepted. It supersedes in part: D-9's light as solved to the stylised world's
+  [ADR 0117](0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md).**
+  **Accepted** the same day
+  ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470)),
+  in [#4639](https://github.com/openzigs/onyourleft/issues/4639)'s pull request. It supersedes in
+  part: D-9's light as solved to the stylised world's
   at an exposure of 1, on a clear day only; D-9's second bullet, that baked lighting is produced
   by D-5's pipeline, which may also be worked out on the device
   ([#4682](https://github.com/openzigs/onyourleft/issues/4682)); and *What does not change*'s

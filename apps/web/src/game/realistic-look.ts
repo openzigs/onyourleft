@@ -3,7 +3,7 @@
 /**
  * The realistic world's look on a clear day, as arithmetic: #4639,
  * [ADR 0117](../../../../docs/adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
- * (Proposed). Spike 0051 measured each part on the tablet; this is those parts
+ * (Accepted). Spike 0051 measured each part on the tablet; this is those parts
  * written for every realistic ride.
  *
  * ## Three things, and where each number comes from
@@ -12,8 +12,9 @@
  *    solved the sun and the sky so that a horizontal surface receives what the
  *    stylised world gives it. That is an even light: the sky fills every shadow
  *    to 40 %. A clear day has a stronger sun against a weaker sky. The shares
- *    are spike 0051's, the ones the owner saw, and they are this project's own
- *    numbers and not a measurement of a sky.
+ *    are spike 0051's, the ones the owner saw, but for the haze's, which is as
+ *    thin as `world.ts` allows. They are this project's own numbers and not a
+ *    measurement of a sky.
  * 2. **A colour grade inside AgX** ({@link REALISTIC_GRADE}). AgX leaves a place
  *    for a look between its contrast curve and its outset matrix, and writes
  *    its own two looks there as a slope, a power and a saturation. The grade is
@@ -46,6 +47,7 @@
 
 import type { DeliveryWeatherFrame } from './port';
 import type { LinearColour } from './realistic-light';
+import { CLEAREST_FOG_SHARE } from './world';
 
 /** Rec. 709 luminance of linear RGB, the weights `design/contrast.ts` uses. */
 function luminance(colour: LinearColour): number {
@@ -65,7 +67,7 @@ export interface RealisticShares {
   /** The same two for the foliage, which the lamps do not reach. */
   readonly leafSun: number;
   readonly leafSky: number;
-  /** The haze, as a share of `world.ts`'s fog density. */
+  /** The haze, as a share of `world.ts`'s fog density, over its floor. @see thinnedFogDensity */
   readonly fog: number;
   /** The exposure, as a share of `realistic-light.ts` §`REALISTIC_EXPOSURE`. */
   readonly exposure: number;
@@ -76,9 +78,14 @@ export interface RealisticShares {
 /**
  * The light of a clear day: the sun at **1.5** of its solved intensity and a
  * warm white, the sky's fill at **0.78**, leaves lit **1.35** by the sun and
- * **0.8** by the sky, the haze at **0.62** of its density and the exposure up
- * **6 %**. Spike 0051's step S2, as the owner saw it on 2026-12-22. This
- * project's own numbers, for the owner's approval in ADR 0117.
+ * **0.8** by the sky, the haze at **0.68** of its density and the exposure up
+ * **6 %**. Spike 0051's step S2, as the owner saw it on 2026-12-22, but for
+ * the haze. This project's own numbers, ADR 0117 D-1.
+ *
+ * ⚠️ **The haze is not the spike's 0.62**, which left the corridor's cut end
+ * 0.68 faded at sea level and 0.41 on the highest land, a visible edge. It is
+ * the thinnest `world.ts` allows, {@link CLEAREST_FOG_SHARE}, and
+ * `world.ts` §`thinnedFogDensity` holds the floor at every altitude.
  *
  * A horizontal surface now receives `0.78 · 0.4 + 1.5 · 0.6 = 1.212` where D-9
  * solved 1. {@link peakLitInput} is what the brightest face comes to.
@@ -88,7 +95,7 @@ export const CLEAR_DAY_LIGHT: RealisticShares = {
   sky: 0.78,
   leafSun: 1.35,
   leafSky: 0.8,
-  fog: 0.62,
+  fog: CLEAREST_FOG_SHARE,
   exposure: 1.06,
   sunColour: 0xfffcf6,
 };

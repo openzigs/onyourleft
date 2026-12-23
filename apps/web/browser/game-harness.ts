@@ -111,6 +111,8 @@ import {
 } from './rider-fade-probe';
 import { retainedFrame } from '../src/game/frame-testing';
 import {
+  EDGE_LINE_WIDTH_METRES,
+  ROAD_COLOUR,
   ROAD_WIDTH_METRES,
   corridorOrigin,
   drawnRoadFrame,
@@ -219,7 +221,7 @@ import {
   valleyHazeFactor,
   type LinearColour,
 } from '../src/game/realistic-light';
-import { CLEAR_DAY_LIGHT } from '../src/game/realistic-look';
+import { agxToneMapped, CLEAR_DAY_LIGHT, tarmacColour } from '../src/game/realistic-look';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -375,7 +377,12 @@ import {
   trianglesInMultiDraw,
   watchMultiDraws,
 } from './realistic/draws';
-import { FRESNEL_CONTROL, FRESNEL_REFERENCE, WATER_BAND_ROWS } from './realistic-surfaces-fixture';
+import {
+  ASPHALT_MEAN,
+  FRESNEL_CONTROL,
+  FRESNEL_REFERENCE,
+  WATER_BAND_ROWS,
+} from './realistic-surfaces-fixture';
 import {
   scatterSeed,
   STRUCTURE_KINDS,
@@ -9631,6 +9638,8 @@ export interface RealisticMeasurement {
   readonly surfacePrograms: SurfaceProgramMeasurement;
   /** #1523: the bounded surfaces against the unbounded, read back. @see surfaceBoundsProbe */
   readonly surfaceBounds: SurfaceBoundsMeasurement;
+  /** #4639: the road's hue, the tarmac's tone and the grass, read off the buffer. @see surfaceLookProbe */
+  readonly surfaceLook: SurfaceLookMeasurement;
   /** #1523: the wooded frame with the firs' depth pre-pass and without, read back. @see firPrepassProbe */
   readonly firPrepass: FirPrepassMeasurement;
   /** #1534: the vegetation drawn on a village's ground, cleared and not. @see settlementClearingProbe */
@@ -10586,6 +10595,155 @@ function surfaceBoundsProbe(
   const road = read({ ...riding(route, distance), markers: [], scatter: [] });
   const bank = read(steepBankFrame(riding));
   return { measured: true, distance, patchAhead, road, bank };
+}
+
+/**
+ * #4639 — one level road frame drawn three ways and read back whole: as the
+ * product draws it, with the photograph's hue out (`tarmacHue: false`) and
+ * with the surfaces' variation out (`variation: false`). Everything else in
+ * the three frames is the same, so what differs between two of them is what
+ * that part DREW, which a program's key and its uniforms cannot say.
+ */
+export interface SurfaceLookMeasurement {
+  readonly measured: boolean;
+  /**
+   * The carriageway's albedo with the hue over without it, a channel each: the
+   * light, the exposure and the grain are the same in both and cancel.
+   */
+  readonly hue: LinearColour;
+  /** The same ratio by `tarmacColour`, from the level tint and {@link ASPHALT_MEAN}. */
+  readonly huePredicted: LinearColour;
+  /** Paint: how many samples were read, and the most any channel of any moved with the hue. */
+  readonly paintSamples: number;
+  readonly paintLargest: number;
+  /** Of the carriageway's samples, the share the variation moved in any channel. */
+  readonly tarmacToned: number;
+  /**
+   * What the variation does to the ground's blue over its red, as a share of
+   * what it was, in the worn band and past it: earth is far less blue.
+   */
+  readonly wornBlue: number;
+  readonly grassBlue: number;
+  /** The most it moved any grass sample past the worn band, as a share of its luminance. */
+  readonly grassLargest: number;
+}
+
+const NO_SURFACE_LOOK: SurfaceLookMeasurement = {
+  measured: false,
+  hue: [0, 0, 0],
+  huePredicted: [0, 0, 0],
+  paintSamples: 0,
+  paintLargest: 0,
+  tarmacToned: 0,
+  wornBlue: 0,
+  grassBlue: 0,
+  grassLargest: 0,
+};
+
+/** How bright a drawn sample is for {@link surfaceLookProbe} to call it paint: tarmac reads about 0.08. */
+const PAINT_LUMINANCE = 0.45;
+
+/** The scene colour that the graded AgX draws as `drawn`, by a damped fixed point in log space. */
+function beforeToneMapping(drawn: LinearColour): LinearColour {
+  let scene: LinearColour = [0.1, 0.1, 0.1];
+  for (let step = 0; step < 80; step += 1) {
+    const at = agxToneMapped(scene, 1, true);
+    scene = [0, 1, 2].map(
+      (channel) =>
+        (scene[channel] as number) *
+        Math.sqrt(Math.max(1e-6, drawn[channel] as number) / Math.max(1e-6, at[channel] as number)),
+    ) as unknown as LinearColour;
+  }
+  return scene;
+}
+
+/** @see SurfaceLookMeasurement */
+function surfaceLookProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  riding: (profile: ReturnType<typeof northRoute>, distance: number) => SceneFrame,
+): SurfaceLookMeasurement {
+  const frame: SceneFrame = { ...riding(slantedLevelRoute(), 400), markers: [], scatter: [] };
+  const whole = (surfaces: RealisticSurfaces): Uint8Array => {
+    realisticSurfacesOf(view, surfaces);
+    view.render(frame);
+    view.render(frame);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  // The street's pavements lie over the band the grass is worn in.
+  pavementsShownOf(view, false);
+  const noHue = whole({ ...SURFACES_DRAWN, tarmacHue: false });
+  const noVariation = whole({ ...SURFACES_DRAWN, variation: false });
+  // Last, so every probe after this one draws the product's surfaces.
+  const product = whole(SURFACES_DRAWN);
+  pavementsShownOf(view, true);
+
+  const byteAt = (ahead: number, across: number): number => {
+    const { x, y } = pixelFor(frame, canvas, onTheRoad(frame, ahead, across));
+    return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+  };
+  const range = (from: number, to: number, step: number): number[] =>
+    Array.from({ length: Math.round((to - from) / step) + 1 }, (_, index) => from + index * step);
+  const samples = (aheads: readonly number[], acrosses: readonly number[]): number[] =>
+    aheads.flatMap((ahead) => acrosses.map((across) => byteAt(ahead, across)));
+  const channels = [0, 1, 2] as const;
+  const colour = (pixels: Uint8Array, at: number): LinearColour =>
+    channels.map((channel) =>
+      srgbByteToLinear(pixels[at + channel] ?? 0),
+    ) as unknown as LinearColour;
+  const mean = (pixels: Uint8Array, places: readonly number[]): LinearColour =>
+    channels.map(
+      (channel) =>
+        places.reduce((sum, at) => sum + (colour(pixels, at)[channel] as number), 0) /
+        places.length,
+    ) as unknown as LinearColour;
+  const luma = (each: LinearColour): number =>
+    0.2126 * each[0] + 0.7152 * each[1] + 0.0722 * each[2];
+  const step = (a: Uint8Array, b: Uint8Array, at: number): number =>
+    Math.max(
+      ...channels.map((channel) => Math.abs((a[at + channel] ?? 0) - (b[at + channel] ?? 0))),
+    );
+  const shareMoved = (at: number): number =>
+    Math.abs(luma(colour(product, at)) / luma(colour(noVariation, at)) - 1);
+
+  // The left lane between its paint, the lane the rider is not in.
+  const lane = samples(range(8, 40, 0.5), range(-2.6, -0.8, 0.2));
+  const drawn = beforeToneMapping(mean(product, lane));
+  const plain = beforeToneMapping(mean(noHue, lane));
+  const tint = channels.map((channel) =>
+    srgbByteToLinear((ROAD_COLOUR >> (16 - channel * 8)) & 0xff),
+  ) as unknown as LinearColour;
+  const predicted = tarmacColour(tint, ASPHALT_MEAN);
+  // Both edge lines, and of what stands there only what is white: no grass is.
+  const line = (ROAD_WIDTH_METRES - EDGE_LINE_WIDTH_METRES) / 2;
+  const edgeLine = samples(range(8, 30, 0.25), [-line, line]).filter(
+    (at) => luma(colour(noHue, at)) > PAINT_LUMINANCE,
+  );
+
+  const blueOverRed = (each: LinearColour): number => each[2] / each[0];
+  const blueMoved = (places: readonly number[]): number =>
+    blueOverRed(beforeToneMapping(mean(product, places))) /
+    blueOverRed(beforeToneMapping(mean(noVariation, places)));
+  const edge = ROAD_WIDTH_METRES / 2;
+  const ground = range(8, 30, 1);
+  // In the worn band, and in the grass well past it. ⚠️ Beside the EDGE: a band
+  // measured from the road's centre line lies wholly under the tarmac.
+  const worn = samples(ground, [-(edge + 0.6), -(edge + 1)]);
+  const grass = samples(ground, [-(edge + 6), -(edge + 7)]);
+  return {
+    measured: true,
+    hue: channels.map((channel) => drawn[channel] / plain[channel]) as unknown as LinearColour,
+    huePredicted: channels.map(
+      (channel) => predicted[channel] / tint[channel],
+    ) as unknown as LinearColour,
+    paintSamples: edgeLine.length,
+    paintLargest: Math.max(...edgeLine.map((at) => step(product, noHue, at))),
+    tarmacToned: lane.filter((at) => step(product, noVariation, at) > 0).length / lane.length,
+    wornBlue: blueMoved(worn),
+    grassBlue: blueMoved(grass),
+    grassLargest: Math.max(...grass.map(shareMoved)),
+  };
 }
 
 /**
@@ -11942,6 +12100,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   groundBlend: NO_GROUND_BLEND,
   surfacePrograms: NO_SURFACE_PROGRAMS,
   surfaceBounds: NO_SURFACE_BOUNDS,
+  surfaceLook: NO_SURFACE_LOOK,
   firPrepass: NO_FIR_PREPASS,
   settlementClearing: NO_SETTLEMENT_CLEARING,
   gantry: NO_GANTRY,
@@ -12268,12 +12427,12 @@ const AIR_RIDER_ALONG_METRES = 520;
  * Where on the valley's floor the air is read: the road's middle, this far
  * along the route. 240 m ahead of the rider in the haze #622 was written in,
  * and — #4639 — as much further as a clear day's haze is thinner
- * (`realistic-look.ts` §`CLEAR_DAY_LIGHT.fog`): about 387 m ahead, still on
+ * (`realistic-look.ts` §`CLEAR_DAY_LIGHT.fog`): about 353 m ahead, still on
  * the floor, which runs to 1 300 m. So the fog has taken what it had taken of
  * the road there, and the lean the probe predicts is still several bytes: at
- * 240 m in the thinner haze the fog had taken 38 % and the away probe's
- * largest predicted shift was 3.4 bytes, under the 4 the
- * spec asks of it (`game.browser.spec.ts` §`AIR_SHIFT_FLOOR`).
+ * 240 m in a haze of 0.62, a little thinner than today's, the fog had taken
+ * 38 % and the away probe's largest predicted shift was 3.4 bytes, under the 4
+ * the spec asks of it (`game.browser.spec.ts` §`AIR_SHIFT_FLOOR`).
  */
 const AIR_PROBE_ALONG_METRES = AIR_RIDER_ALONG_METRES + 240 / CLEAR_DAY_LIGHT.fog;
 
@@ -13285,6 +13444,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const surfaceBounds = surfaceBoundsProbe(view, gl, canvas, riding);
   phaseEnds('realistic: surface bounds — #1523');
 
+  // #4639: the same road with the hue out and with the variation out.
+  const surfaceLook = surfaceLookProbe(view, gl, canvas, riding);
+  phaseEnds('realistic: surface look — #4639');
+
   // #1523: the firs' depth pre-pass draws the picture the firs drew without it.
   const firPrepass = firPrepassProbe(view, gl, canvas, wooded);
   phaseEnds('realistic: fir depth pre-pass — #1523');
@@ -13877,6 +14040,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     groundBlend,
     surfacePrograms,
     surfaceBounds,
+    surfaceLook,
     firPrepass,
     settlementClearing,
     gantry,

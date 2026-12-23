@@ -100,6 +100,8 @@ import {
   WET_ROAD_ROUGHNESS,
   WET_ROAD_SHADE,
 } from '../src/game/weather-look';
+import { VIEW_AHEAD_METRES } from '../src/game/terrain';
+import { fogFactor, MINIMUM_VIEW_END_OCCLUSION, thinnedFogDensity } from '../src/game/world';
 
 import { NIGHTLY } from './nightly';
 import { REALISTIC_LOAD_BUDGET_MS, ride, SIXTEENTH_PAGE } from './realistic-ride';
@@ -159,12 +161,13 @@ async function looksOnThePage(page: Page): Promise<void> {
     else expect(look.triangles, `${name}: triangles`).toBe(clear.triangles);
     expect(look.weather.rain, `${name}: falling rain`).toBe(raining);
     const weather = rideWeatherOf(name as RideLook);
-    // #4639: the route's own haze under every look, but thinner on a clear day.
+    // #4639: the route's own haze under every look, but thinner on a clear
+    // day. The overcast's is the route's, whole.
     const shares = realisticSharesIn(weather);
-    expect(
-      (look.weather.readback?.fogDensity ?? Number.NaN) / shares.fog,
-      `${name}: the haze`,
-    ).toBeCloseTo((clear.weather.readback?.fogDensity ?? Number.NaN) / CLEAR_DAY_LIGHT.fog, 9);
+    expect(look.weather.readback?.fogDensity, `${name}: the haze`).toBeCloseTo(
+      thinnedFogDensity(looks.overcast.weather.readback?.fogDensity ?? Number.NaN, shares.fog),
+      9,
+    );
     expect(look.weather.exposure, `${name}: exposure`).toBeCloseTo(
       REALISTIC_EXPOSURE * realisticExposureShareIn(weather) * shares.exposure,
       6,
@@ -236,11 +239,16 @@ async function lookAgainstSolved(
     expect(lit.sky / was.sky, `${name}: the sky's fill`).toBeCloseTo(shares.sky, 6);
     expect(lit.leafSun / was.leafSun, `${name}: the leaves' sun`).toBeCloseTo(shares.leafSun, 6);
     expect(lit.leafSky / was.leafSky, `${name}: the leaves' sky`).toBeCloseTo(shares.leafSky, 6);
-    expect(
-      (look.weather.readback?.fogDensity ?? Number.NaN) /
-        (before.weather.readback?.fogDensity ?? Number.NaN),
-      `${name}: the haze`,
-    ).toBeCloseTo(shares.fog, 6);
+    const haze = look.weather.readback?.fogDensity ?? Number.NaN;
+    const solvedHaze = before.weather.readback?.fogDensity ?? Number.NaN;
+    expect(haze / solvedHaze, `${name}: the haze`).toBeCloseTo(
+      thinnedFogDensity(solvedHaze, shares.fog) / solvedHaze,
+      6,
+    );
+    // However thin, it still hides the corridor's cut end by `world.ts`'s floor.
+    expect(fogFactor(haze, VIEW_AHEAD_METRES), `${name}: the cut end`).toBeGreaterThanOrEqual(
+      MINIMUM_VIEW_END_OCCLUSION - 1e-6,
+    );
     // The sky drawn behind the world is as bright as it was: only its fill is less.
     expect(look.weather.readback?.skyShare, `${name}: the drawn sky`).toBeCloseTo(
       before.weather.readback?.skyShare ?? Number.NaN,
@@ -250,6 +258,9 @@ async function lookAgainstSolved(
   // Non-vacuity: a clear day's shares are not the solved ones, and the weather's are.
   expect(realisticSharesIn(rideWeatherOf('clear'))).toBe(CLEAR_DAY_LIGHT);
   expect(CLEAR_DAY_LIGHT.sun).not.toBe(1);
+  expect(looks.clear.weather.readback?.fogDensity).toBeLessThan(
+    (solved.clear.weather.readback?.fogDensity ?? 0) * 0.99,
+  );
   expect(realisticSharesIn(rideWeatherOf('dusk')).sun).toBe(1);
   // And the page is back in its look for whatever reads it next.
   const again = await page.evaluate(() => window.__oylRealisticLooks?.());

@@ -4285,6 +4285,10 @@ D-9's solved light under three's own AgX, the road in its tint and neither surfa
 this road (`Astreets83fxaa`, `Astreets83fxaa2` above) read 740.7 and 737.0, so the levers do put
 the cost back. `Axs` takes out the variation alone.
 
+⚠️ **These rows were read with the clear day's haze at 0.62 of its density.** Review raised it to
+`world.ts`'s floor, 0.68 at sea level (ADR 0117 D-1.5). It is one number handed to the same shader,
+so no work was added or taken away; the rows were not read again.
+
 `script / frame` is the page's script time over 90 s of the run divided by the frames its own
 `requestAnimationFrame` turned **in the same 90 s** (`Performance.getMetrics` over the devtools
 socket). ‡ marks a run whose frames were counted over 5 s after the window instead, before the
