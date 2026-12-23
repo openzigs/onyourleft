@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import { AA_LARGE_TEXT_OR_NON_TEXT, relativeLuminance } from '../design/contrast';
+import { REALISTIC_SKY } from './realistic-assets';
+import { hdrPixels } from './realistic-bytes-testing';
 import {
   AGX_WHITE_INPUT,
+  cutPhotographSkyline,
   directionalFogColour,
   drawnHorizonColour,
   DUSK_CLOUD_KNEE,
@@ -30,6 +36,7 @@ import {
   halfToFloat,
   HORIZON_AZIMUTH_BINS,
   PHOTOGRAPHIC_ROAD_GRAIN,
+  photographSkyline,
   REALISTIC_FOG_DIRECTION_SHARE,
   REALISTIC_HORIZON_BAND,
   REALISTIC_SKYLINE_DEGREES,
@@ -40,6 +47,9 @@ import {
   skyHorizonTable,
   ridgeLift,
   skylineCrestFloor,
+  SKYLINE_CUT_MARGIN_DEGREES,
+  SKYLINE_CUT_TOP_DEGREES,
+  SKYLINE_LAND_SHARE,
   skyRotation,
   skySunU,
   tableColourAt,
@@ -47,6 +57,7 @@ import {
   WATER_HORIZON_BAND,
   WATER_ZENITH_BAND,
   upwardRadiance,
+  type LinearColour,
   type SkyPixels,
 } from './realistic-light';
 import { GRADIENT_TINT_FULL_SCALE_PERCENT, MINIMUM_TINT_CONTRAST_RATIO, roadTint } from './terrain';
@@ -590,5 +601,272 @@ describe('the photographed sky in a Delivery level’s rain — #2508', () => {
         12,
       ),
     );
+  });
+});
+
+/* ----------------------------------------------------------------------------
+ * #4710. A picture half a degree a texel, 720 by 360, so a row and a column
+ * are named by their degrees: one degree of margin is two texels each way.
+ * -------------------------------------------------------------------------- */
+
+const PICTURE = { width: 720, height: 360 } as const;
+
+/** The row whose centre is `degrees` above the eye, for a centre on a quarter degree. */
+const rowAt = (degrees: number): number => Math.round((90 - degrees) * 2 - 0.5);
+
+/** A picture that can be painted: its texels, and every index a cut wrote. */
+function painted(radiance: (row: number, column: number) => LinearColour): {
+  readonly sky: SkyPixels;
+  readonly written: number[];
+  readonly write: (index: number, value: number) => void;
+  readonly at: (row: number, column: number) => LinearColour;
+} {
+  const { width, height } = PICTURE;
+  const data = new Float32Array(width * height * 4);
+  for (let row = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      data.set([...radiance(row, column), 1], (row * width + column) * 4);
+    }
+  }
+  const written: number[] = [];
+  return {
+    sky: { width, height, channel: (index) => data[index] as number },
+    written,
+    write: (index, value) => {
+      written.push(index);
+      data[index] = value;
+    },
+    at: (row, column) => {
+      const from = (row * width + column) * 4;
+      return [data[from] as number, data[from + 1] as number, data[from + 2] as number];
+    },
+  };
+}
+
+/** A sky that brightens toward the horizon, the same all the way round: its value by row. */
+const risingSky = (row: number): number => 0.5 + row / 200;
+const grey = (value: number): LinearColour => [value, value * 1.05, value * 1.1];
+
+/** The photograph's own ground: dark, under 3°, which the horizon ring covers. */
+const FIELD: LinearColour = [0.04, 0.05, 0.02];
+/** A tree: leaves, about a tenth of the sky behind them. */
+const LEAVES: LinearColour = [0.05, 0.07, 0.03];
+
+/** {@link risingSky} over {@link FIELD}, with a tree in `columns` standing to `topDegrees`. */
+function fieldWithTree(
+  columns: (column: number) => boolean,
+  topDegrees: number,
+  skyAt: (row: number, column: number) => LinearColour = (row) => grey(risingSky(row)),
+): ReturnType<typeof painted> {
+  return painted((row, column) => {
+    if (row > rowAt(3.25)) return FIELD;
+    if (columns(column) && row >= rowAt(topDegrees)) return LEAVES;
+    return skyAt(row, column);
+  });
+}
+
+describe('the photograph’s own skyline, cut out of the sky — #4710', () => {
+  const inTree = (column: number): boolean => column >= 100 && column <= 110;
+
+  it('finds land only where a column is dark against its own sky above, over the ring’s lowest crest', () => {
+    // A tree to 8.25°, and a cloud half as bright as the sky round it: a cloud
+    // is not land, and neither is the field, which lies under the search.
+    const cloudy = fieldWithTree(inTree, 8.25, (row, column) =>
+      column >= 300 && column <= 320 && row >= rowAt(10.75) && row <= rowAt(9.25)
+        ? grey(risingSky(row) * 0.5)
+        : grey(risingSky(row)),
+    );
+    const tops = photographSkyline(cloudy.sky);
+    expect(tops).toHaveLength(PICTURE.width);
+    tops.forEach((top, column) => expect(top).toBe(inTree(column) ? rowAt(8.25) : -1));
+    // Non-vacuity: the cloud is darker than the land share of a brighter sky would be.
+    expect(0.5).toBeGreaterThan(SKYLINE_LAND_SHARE);
+    // A tree that stands under the skyline's margin is the ring's to cover.
+    const low = fieldWithTree(
+      inTree,
+      REALISTIC_SKYLINE_DEGREES - SKYLINE_CUT_MARGIN_DEGREES - 0.25,
+    );
+    expect(photographSkyline(low.sky).every((top) => top === -1)).toBe(true);
+    // And one over the search's top is found at the search's first row.
+    const tall = fieldWithTree(inTree, 14.25);
+    expect(photographSkyline(tall.sky)[105]).toBe(rowAt(SKYLINE_CUT_TOP_DEGREES - 0.25));
+  });
+
+  it('paints the tree, a margin above it and either side of it, with the sky of each row', () => {
+    const picture = fieldWithTree(inTree, 8.25);
+    const count = cutPhotographSkyline(picture.sky, picture.write);
+    // Two texels of margin: columns 98 to 112, from 9.25° down to 4.25°.
+    const first = rowAt(8.25) - 2;
+    const last = rowAt(4.25);
+    expect(count).toBe(15 * (last - first + 1));
+    for (let row = first; row <= last; row += 1) {
+      for (let column = 98; column <= 112; column += 1) {
+        const [r, g, b] = picture.at(row, column);
+        const [skyR, skyG, skyB] = grey(risingSky(row));
+        // The sky's own change with height is kept: each row is its own sky.
+        expect(r).toBeCloseTo(skyR, 6);
+        expect(g).toBeCloseTo(skyG, 6);
+        expect(b).toBeCloseTo(skyB, 6);
+      }
+    }
+    // Nothing above the margin, beside it or under the skyline's own margin.
+    const rows = new Set(picture.written.map((index) => Math.floor(index / 4 / PICTURE.width)));
+    const columns = new Set(picture.written.map((index) => Math.floor(index / 4) % PICTURE.width));
+    expect(Math.min(...rows)).toBe(first);
+    expect(Math.max(...rows)).toBe(last);
+    expect(Math.min(...columns)).toBe(98);
+    expect(Math.max(...columns)).toBe(112);
+    expect(picture.at(last + 1, 105)).toEqual(Array.from(new Float32Array(LEAVES)));
+    // The fourth channel is never written.
+    expect(picture.written.every((index) => index % 4 !== 3)).toBe(true);
+  });
+
+  it('leaves no land over the skyline, and a second cut paints nothing', () => {
+    const picture = fieldWithTree(inTree, 8.25);
+    expect(photographSkyline(picture.sky).some((top) => top >= 0)).toBe(true);
+    expect(cutPhotographSkyline(picture.sky, picture.write)).toBeGreaterThan(0);
+    expect(photographSkyline(picture.sky).every((top) => top === -1)).toBe(true);
+    const before = picture.written.length;
+    expect(cutPhotographSkyline(picture.sky, picture.write)).toBe(0);
+    expect(picture.written).toHaveLength(before);
+  });
+
+  it('blends across a tree from the sky left of it to the sky right of it', () => {
+    // A sky that brightens to the right: the cut is the straight line between
+    // the two texels either side of it, so a sky that is one keeps its slope.
+    const slope = (column: number): number => 1 + column / 360;
+    const picture = fieldWithTree(inTree, 8.25, (_, column) => grey(slope(column)));
+    cutPhotographSkyline(picture.sky, picture.write);
+    for (const column of [98, 101, 105, 112]) {
+      expect(picture.at(rowAt(6.25), column)[0]).toBeCloseTo(slope(column), 6);
+    }
+    // Brighter toward the brighter side: the two ends were not swapped.
+    expect(picture.at(rowAt(6.25), 110)[0]).toBeGreaterThan(picture.at(rowAt(6.25), 100)[0]);
+  });
+
+  it('blends round the picture’s seam, and takes its margin round it', () => {
+    // A tree in the picture's first two columns, in a sky that is one colour
+    // west of the middle and another east of it: with its margin, columns 718
+    // to 3 are cut, between 717 and 4.
+    const west: LinearColour = [2, 2, 2];
+    const east: LinearColour = [1, 1, 1];
+    const picture = fieldWithTree(
+      (column) => column <= 1,
+      8.25,
+      (_, column) => (column >= 360 ? west : east),
+    );
+    const count = cutPhotographSkyline(picture.sky, picture.write);
+    expect(count).toBe(6 * (rowAt(4.25) - (rowAt(8.25) - 2) + 1));
+    const row = rowAt(6.25);
+    // Seven steps from column 717 to column 4: 718 is the first, 3 the sixth.
+    expect(picture.at(row, 718)[0]).toBeCloseTo(2 - 1 / 7, 6);
+    expect(picture.at(row, 719)[0]).toBeCloseTo(2 - 2 / 7, 6);
+    expect(picture.at(row, 0)[0]).toBeCloseTo(2 - 3 / 7, 6);
+    expect(picture.at(row, 3)[0]).toBeCloseTo(2 - 6 / 7, 6);
+    expect(picture.at(row, 717)).toEqual(west);
+    expect(picture.at(row, 4)).toEqual(east);
+  });
+
+  it('gives a row that is land all the way round the sky of the row above it', () => {
+    // A treeline to 4.75° in every direction: with its margin, four rows.
+    const ringed = painted((row, column) =>
+      row >= rowAt(4.75) ? LEAVES : grey(risingSky(row) + column / 720),
+    );
+    const count = cutPhotographSkyline(ringed.sky, ringed.write);
+    const first = rowAt(4.75) - 2;
+    const last = rowAt(4.25);
+    expect(count).toBe(PICTURE.width * (last - first + 1));
+    for (let row = first; row <= last; row += 1) {
+      for (const column of [0, 123, 719]) {
+        expect(ringed.at(row, column)).toEqual(ringed.at(first - 1, column));
+      }
+    }
+    expect(photographSkyline(ringed.sky).every((top) => top === -1)).toBe(true);
+  });
+
+  it('cuts nothing out of a clear sky, or one too coarse to hold the bands', () => {
+    const clear = painted((row) => grey(risingSky(row)));
+    expect(cutPhotographSkyline(clear.sky, clear.write)).toBe(0);
+    expect(clear.written).toHaveLength(0);
+    // 16 by 8: one row in the search and none in the sky above it.
+    const coarse: SkyPixels = {
+      width: 16,
+      height: 8,
+      channel: (index) => (index % 7 === 0 ? 0 : 1),
+    };
+    expect(photographSkyline(coarse).every((top) => top === -1)).toBe(true);
+    expect(cutPhotographSkyline(coarse, () => expect.unreachable('a coarse sky is not cut'))).toBe(
+      0,
+    );
+  });
+});
+
+describe('the committed photograph’s own trees — #4710', () => {
+  /** The committed sky's texels, read from the file by `realistic-bytes-testing.ts`, and paintable. */
+  function committedSky(): {
+    readonly sky: SkyPixels;
+    readonly data: Float32Array;
+    readonly write: (index: number, value: number) => void;
+  } {
+    const file = fileURLToPath(new URL(`../../public/realistic/${REALISTIC_SKY}`, import.meta.url));
+    const { width, height, data } = hdrPixels(new Uint8Array(readFileSync(file)));
+    return {
+      sky: { width, height, channel: (index) => data[index] as number },
+      data,
+      write: (index, value) => {
+        data[index] = value;
+      },
+    };
+  }
+  const degreesOf = (row: number, height: number): number => 90 - ((row + 0.5) / height) * 180;
+
+  it('stand over the ring’s lowest crest in the photograph, and in the cut sky nowhere', () => {
+    const { sky, data, write } = committedSky();
+    const photograph = data.slice();
+    const tops = photographSkyline(sky);
+    // What the tablet's pictures showed: land over the skyline's 5°. One tree
+    // alone stands to 7.5°, in the columns the valley road looks at with the
+    // sun ahead; `SKYLINE_CUT_TOP_DEGREES` says what was read.
+    const over = tops.filter(
+      (top) => top >= 0 && degreesOf(top, sky.height) >= REALISTIC_SKYLINE_DEGREES,
+    );
+    expect(over.length).toBe(160);
+    const tallest = Math.min(...tops.filter((top) => top >= 0));
+    expect(degreesOf(tallest, sky.height)).toBeCloseTo(7.47, 2);
+    const tallestColumn = tops.indexOf(tallest);
+    expect(tallestColumn).toBeGreaterThanOrEqual(1207);
+    expect(tallestColumn).toBeLessThanOrEqual(1263);
+
+    const count = cutPhotographSkyline(sky, write);
+    expect(photographSkyline(sky).every((top) => top === -1)).toBe(true);
+    // A few thousand texels of two million, every one of them in the band
+    // between the tallest tree's margin and the skyline's: no cloud is cut.
+    expect(count).toBe(7228);
+    let changed = 0;
+    for (let texel = 0; texel < sky.width * sky.height; texel += 1) {
+      const same = [0, 1, 2].every((c) => data[texel * 4 + c] === photograph[texel * 4 + c]);
+      if (same) continue;
+      changed += 1;
+      const degrees = degreesOf(Math.floor(texel / sky.width), sky.height);
+      expect(degrees).toBeLessThan(7.47 + SKYLINE_CUT_MARGIN_DEGREES + 0.2);
+      expect(degrees).toBeGreaterThan(REALISTIC_SKYLINE_DEGREES - SKYLINE_CUT_MARGIN_DEGREES);
+    }
+    expect(changed).toBeGreaterThan(0);
+    expect(changed).toBeLessThanOrEqual(count);
+    // Where the tree's top was, 7° up in its own column, is sky as bright as
+    // the sky either side of it; it was a seventh of that.
+    const row = Math.round(((90 - 7) / 180) * sky.height - 0.5);
+    const lightAt = (from: Float32Array, column: number): number => {
+      const at = (row * sky.width + column) * 4;
+      return (
+        0.2126 * (from[at] as number) +
+        0.7152 * (from[at + 1] as number) +
+        0.0722 * (from[at + 2] as number)
+      );
+    };
+    const beside = (lightAt(photograph, 1190) + lightAt(photograph, 1280)) / 2;
+    expect(lightAt(photograph, 1232) / beside).toBeLessThan(0.15);
+    expect(lightAt(data, 1232) / beside).toBeGreaterThan(0.6);
+    expect(lightAt(data, 1232) / beside).toBeLessThan(1.4);
   });
 });

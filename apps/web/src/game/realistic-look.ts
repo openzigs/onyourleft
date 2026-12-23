@@ -469,3 +469,94 @@ export const WORN_VERGE_GLSL = `float oylWornVerge( float fromEdge, float breaku
 vec3 oylWornGround( vec3 grass, float worn ) {
 	return mix( grass, grass * vec3( ${WORN_VERGE_TINT.map(glsl).join(', ')} ) + vec3( ${WORN_VERGE_EARTH.map(glsl).join(', ')} ), worn );
 }`;
+
+/* ----------------------------------------------------------------------------
+ * The ground under snow: #4710
+ * -------------------------------------------------------------------------- */
+
+/**
+ * The ground's photograph under `snow` of snow cover (`world.ts`
+ * §`snowCoverIn`, 0 to 1): `texel`, what the grass is drawn with, gives way to
+ * the photograph's `near` sample fading to its `mean` by `faded`, which is how
+ * far from the camera the fragment is over {@link SNOW_GRAIN_FADE_METRES}.
+ * (`flat` would say it better and is a reserved word in GLSL ES 3.)
+ *
+ * ⚠️ **Why the grain goes.** The photograph is one patch of grass, 4 m across,
+ * laid edge to edge. On grass its clumps are green on green and the tone's
+ * patches lie over them (#4639). Under snow the ground's colour is white, and
+ * the same clumps are grey on white all the way to the haze: the same patch
+ * over and over, like a quilt (#4710). Snow covers what makes those clumps,
+ * so past a few metres the snow is the photograph's mean, which has nothing in
+ * it to repeat, and {@link snowedTone} gives it its form from noise instead.
+ * Beside the camera the grain stays, where a patch's repeat is too large to
+ * be seen as one and a ground with no grain would look painted.
+ *
+ * ⚠️ **It was found by taking parts out, not by reading.** The far sample was
+ * the first suspect and the normal map the second; a picture with each removed
+ * still showed the quilt, and one with the texel replaced by the mean did not.
+ *
+ * At no snow it is `texel`, exactly: the grass as it was.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link SNOWED_TEXEL_GLSL} to it; the product runs the GLSL.
+ */
+export function snowedTexel(
+  texel: LinearColour,
+  near: LinearColour,
+  mean: LinearColour,
+  faded: number,
+  snow: number,
+): LinearColour {
+  return [0, 1, 2].map((channel) => {
+    const lying = (near[channel] as number) * (1 - faded) + (mean[channel] as number) * faded;
+    return (texel[channel] as number) * (1 - snow) + lying * snow;
+  }) as unknown as LinearColour;
+}
+
+/**
+ * Where the photograph's grain fades out of the snow: whole to the first,
+ * gone by the second, metres in front of the camera. Six metres is a patch and
+ * a half, so the ground under the wheel keeps its grain; by thirty a patch is
+ * under a degree and a half tall on the screen, where the picture showed the
+ * rows of it. This project's own numbers, for the owner's pictures to settle.
+ *
+ * @see snowedTexel
+ */
+export const SNOW_GRAIN_FADE_METRES: readonly [number, number] = [6, 30];
+
+/** {@link snowedTexel} in GLSL. */
+export const SNOWED_TEXEL_GLSL = `vec3 oylSnowedTexel( vec3 texel, vec3 near, vec3 mean, float faded, float snow ) {
+	return mix( texel, mix( near, mean, faded ), snow );
+}`;
+
+/**
+ * The snow where it lies in a hollow and where it stands on a crest, as what
+ * the ground's colour is multiplied by: a hollow a little darker and bluer, a
+ * crest a little brighter and warmer. Their midpoint is exactly 1 in every
+ * channel, as the grass's is, so the snow's colour stays `world.ts`'s. This
+ * project's own numbers, for the owner's pictures to settle.
+ */
+export const SNOW_TONE_HOLLOW: LinearColour = [0.9, 0.93, 0.97];
+export const SNOW_TONE_CREST: LinearColour = [1.1, 1.07, 1.03];
+
+/**
+ * The ground's tone under `snow` of snow cover: `grass`, the grass's own tone
+ * ({@link grassTone}), gives way to the snow's at the same noise value
+ * `macro`. So the patches are the ones the grass has, at
+ * {@link GRASS_TONE_SCALES} and fading over {@link GRASS_TONE_FADE_METRES}, and
+ * the snow costs no noise read of its own. At no snow it is `grass`, exactly.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link SNOWED_TONE_GLSL} to it; the product runs the GLSL.
+ */
+export function snowedTone(grass: LinearColour, macro: number, snow: number): LinearColour {
+  return [0, 1, 2].map((channel) => {
+    const lying =
+      (SNOW_TONE_HOLLOW[channel] as number) * (1 - macro) +
+      (SNOW_TONE_CREST[channel] as number) * macro;
+    return (grass[channel] as number) * (1 - snow) + lying * snow;
+  }) as unknown as LinearColour;
+}
+
+/** {@link snowedTone} in GLSL. */
+export const SNOWED_TONE_GLSL = `vec3 oylSnowedTone( vec3 grass, float macro, float snow ) {
+	return mix( grass, mix( vec3( ${SNOW_TONE_HOLLOW.map(glsl).join(', ')} ), vec3( ${SNOW_TONE_CREST.map(glsl).join(', ')} ), macro ), snow );
+}`;

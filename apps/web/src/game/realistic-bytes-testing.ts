@@ -67,6 +67,63 @@ export function hdrSize(bytes: Uint8Array): ImageSize {
   return { height: Number(matched[1]), width: Number(matched[2]) };
 }
 
+/**
+ * A Radiance HDR's texels, as linear RGBA floats, row 0 at the top — #4710:
+ * what `realistic-light.ts` §`SkyPixels` reads, from the file and not from the
+ * renderer. Only what the committed sky is: the standard orientation and
+ * run-length encoded scanlines (a scanline that opens `2 2`, then each of its
+ * four channels in runs); anything else is refused. A texel is its mantissa
+ * times `2^(exponent − 128) / 255`, as three's `HDRLoader` scales it.
+ */
+export function hdrPixels(bytes: Uint8Array): ImageSize & { readonly data: Float32Array } {
+  const { width, height } = hdrSize(bytes);
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
+  const resolution = /\n\n-Y \d+ \+X \d+\n/.exec(head);
+  if (resolution === null) throw new Error('HDR: no resolution string');
+  let at = resolution.index + resolution[0].length;
+  const data = new Float32Array(width * height * 4);
+  const scanline = new Uint8Array(width * 4);
+  for (let row = 0; row < height; row += 1) {
+    if (
+      bytes[at] !== 2 ||
+      bytes[at + 1] !== 2 ||
+      ((bytes[at + 2] ?? 0) << 8) + (bytes[at + 3] ?? 0) !== width
+    ) {
+      throw new Error(`HDR: row ${String(row)} is not a run-length encoded scanline`);
+    }
+    at += 4;
+    for (let channel = 0; channel < 4; channel += 1) {
+      for (let column = 0; column < width;) {
+        let count = bytes[at] ?? 0;
+        at += 1;
+        if (count > 128) {
+          // A run: one value, `count − 128` times.
+          count -= 128;
+          for (let step = 0; step < count; step += 1)
+            scanline[(column + step) * 4 + channel] = bytes[at] ?? 0;
+          at += 1;
+        } else {
+          for (let step = 0; step < count; step += 1)
+            scanline[(column + step) * 4 + channel] = bytes[at + step] ?? 0;
+          at += count;
+        }
+        if (count === 0) throw new Error(`HDR: row ${String(row)} holds an empty run`);
+        column += count;
+      }
+    }
+    for (let column = 0; column < width; column += 1) {
+      const exponent = scanline[column * 4 + 3] ?? 0;
+      const scale = exponent === 0 ? 0 : 2 ** (exponent - 128) / 255;
+      const to = (row * width + column) * 4;
+      data[to] = (scanline[column * 4] ?? 0) * scale;
+      data[to + 1] = (scanline[column * 4 + 1] ?? 0) * scale;
+      data[to + 2] = (scanline[column * 4 + 2] ?? 0) * scale;
+      data[to + 3] = 1;
+    }
+  }
+  return { width, height, data };
+}
+
 /** The twelve bytes a KTX 2.0 file opens with — `«KTX 20»\r\n\x1A\n`. */
 const KTX2_IDENTIFIER = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a];
 
