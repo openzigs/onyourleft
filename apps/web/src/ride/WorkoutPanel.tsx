@@ -181,7 +181,7 @@ import { selfPacedRideable } from '../workouts/find-threshold/recommend';
 import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
-import { NOT_SAVED_HERE, type RideOffer } from '../workouts/saved-ride';
+import { NOT_AMONG_SAVED, SAVED_NOT_READ, type RideOffer } from '../workouts/saved-ride';
 import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
@@ -627,10 +627,7 @@ export function WorkoutPanel({
       })
       .catch(() => {
         if (live) {
-          setLoadFault(
-            'Your saved workouts could not be read on this device. You can still ride without ' +
-              'one.',
-          );
+          setLoadFault(SAVED_NOT_READ);
         }
       });
     return () => {
@@ -675,8 +672,10 @@ export function WorkoutPanel({
   function offeredLine(): JSX.Element | null {
     if (offered === undefined) return null;
     if (offered.status === 'missing') {
-      return <StatusMessage tone="warning">{NOT_SAVED_HERE}</StatusMessage>;
+      return <StatusMessage tone="warning">{NOT_AMONG_SAVED}</StatusMessage>;
     }
+    // The chooser's own `loadFault` says it, and it is this panel's own read.
+    if (offered.status === 'unread') return null;
     if (offered.status === 'refused') {
       return (
         <StatusMessage tone="warning">
@@ -699,7 +698,12 @@ export function WorkoutPanel({
     return (
       <section>
         <h3>Ride a workout</h3>
-        {offeredLine()}
+        {offered.status === 'unread' ? (
+          // #4663: no chooser is drawn here, so nothing else would say it.
+          <StatusMessage tone="warning">{SAVED_NOT_READ}</StatusMessage>
+        ) : (
+          offeredLine()
+        )}
         {offered.status === 'offered' ? (
           <p>Pair a trainer that can be controlled to ride it.</p>
         ) : null}

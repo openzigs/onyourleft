@@ -19,6 +19,7 @@ import {
 } from '@onyourleft/store/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { accessibleName } from '../a11y/audit';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { WorkoutsView } from '../views/WorkoutsView';
 
@@ -41,7 +42,7 @@ function freshStore(harness: StoreHarness): ActivityStore {
 
 function button(root: ParentNode, text: string): HTMLElement {
   const found = queryAll<HTMLButtonElement>(root, 'button').find(
-    (each) => (each.textContent ?? '') === text,
+    (each) => accessibleName(each) === text,
   );
   if (found === undefined) throw new Error(`no button saying ${text}`);
   return found;

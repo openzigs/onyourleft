@@ -412,6 +412,12 @@
  * profile and its block list now follow the form that adds a block. The six
  * sentences from "This workout" to it are collected after that form's, so the
  * record was re-recorded: those twelve lines moved, and nothing else changed.
+ *
+ * ⚠️ **Edited by #4663**, three lines, on the selected workout's walk: "Ride it",
+ * "Export" and "Delete" are each followed by their whole name ("Ride itRide it:
+ * …"), as a metric is by its reading. The word on the button is hidden from a
+ * screen reader and the name is one hidden string, so no word a rider reads or
+ * hears is gone; the collection takes both.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

@@ -98,7 +98,12 @@ import {
   startingPointBy,
   THRESHOLD_UNREADABLE,
 } from '../workouts/built-in-ride';
-import { savedRideFromQuery, useSavedRide } from '../workouts/saved-ride';
+import {
+  NOT_AMONG_SAVED,
+  SAVED_NOT_READ,
+  savedRideFromQuery,
+  useSavedRide,
+} from '../workouts/saved-ride';
 import type { RecoverableRide } from '../recording/recovery';
 import type { RecordingSessionId } from '@onyourleft/store';
 import {
@@ -286,8 +291,6 @@ function LiveRide({
   // #3667: or the saved workout the address names. Never both: one key, two prefixes.
   const savedId = useMemo(() => savedRideFromQuery(query), [query]);
   const savedOffer = useSavedRide(workouts, savedId);
-  /** What the address asks for, built-in or saved: the screen was opened for a workout. */
-  const openedFor = ride ?? savedId;
   const builtInOffer = useMemo(
     () =>
       ride === undefined
@@ -321,6 +324,15 @@ function LiveRide({
     ],
   );
   const offered = builtInOffer ?? savedOffer;
+  /** #4663: the address's workout is known, and is not one to offer. */
+  const turnedDown = offered !== undefined && offered.status !== 'offered';
+  /** What the address asks for, built-in or saved, or `undefined` for none. */
+  const asked = ride ?? savedId;
+  /**
+   * The workout this screen was opened for. ⚠️ Not one the address was turned
+   * down for (#4663): that screen is an ordinary Ride screen with a warning.
+   */
+  const openedFor = turnedDown ? undefined : asked;
   /*
    * The owner's tablet check of 2026-12-02: *"When going into a workout not
    * sure why I see my previous ride."* Opening the Ride screen with a workout
@@ -333,6 +345,14 @@ function LiveRide({
    * allows: a ride in progress is left alone, and a save that failed or is
    * still going stays on the screen, because there the recorder is the only
    * copy.
+   *
+   * ⚠️ Only for a workout that IS offered (#4663). An address that names no
+   * saved workout, or asks a built-in for what it cannot be, leaves the card
+   * alone: there is no workout for the screen to be about, and the ride just
+   * saved would go for a warning. So this waits for the address's answer, and
+   * takes the FIRST one ({@link putAwayFor}): a threshold set from the card's own
+   * offer can turn a refused built-in into an offered one, and must not take
+   * the card from under the rider.
    *
    * It runs each time the screen mounts with a workout in its address, and
    * two saved rides are left where they are, because neither is "the previous
@@ -359,8 +379,13 @@ function LiveRide({
       riddenForWorkout.delete(controller);
     }
   }, [controller, openedFor, snapshot.phase, snapshot.savedRide, snapshot.stopping]);
+  const answered = offered !== undefined;
+  const putAwayFor = useRef<typeof asked>(undefined);
   useEffect(() => {
-    if (openedFor === undefined) return;
+    if (asked === undefined) putAwayFor.current = undefined;
+    if (asked === undefined || !answered || putAwayFor.current === asked) return;
+    putAwayFor.current = asked;
+    if (turnedDown) return;
     const now = controller.getSnapshot();
     const saved = now.savedRide?.activityId;
     if (
@@ -371,7 +396,7 @@ function LiveRide({
       return;
     }
     void controller.startNewRide();
-  }, [controller, openedFor]);
+  }, [controller, asked, answered, turnedDown]);
   /*
    * The owner's ruling of 2026-12-02 on #3626: a workout's *Ride* pressed
    * over a saved ride whose threshold estimate is unanswered starts a new
@@ -458,6 +483,22 @@ function LiveRide({
     snapshot.phase === 'idle' &&
     readyToRide(snapshot.trainer, snapshot.workout, offered, thresholdPower) !== undefined;
 
+  /*
+   * #4663: why the address's saved workout is not here, FIRST in the Live
+   * group. In the trainer group it began at y 830 on a phone with nothing
+   * paired, under the tab bar, so a rider who pressed *Ride it* was told
+   * nothing. Only with no ride in progress, so it never sits above *Pause* and
+   * *Stop* (#692); mid-ride `WorkoutPanel` says it. A list that could not be
+   * read is said here only where the panel draws no chooser, which says it.
+   */
+  const notHere = rideInProgress(snapshot.phase)
+    ? undefined
+    : offered?.status === 'missing'
+      ? NOT_AMONG_SAVED
+      : offered?.status === 'unread' && !snapshot.trainer.controllable
+        ? SAVED_NOT_READ
+        : undefined;
+
   // ⚠️ On mount, because #212's whole point is that a rider who lost a tab is
   // *told* — the recording was always on the device and nothing looked for it.
   useEffect(() => {
@@ -521,6 +562,7 @@ function LiveRide({
             </StatusMessage>
           ) : null}
         </div>
+        {notHere === undefined ? null : <StatusMessage tone="warning">{notHere}</StatusMessage>}
         {/*
           ⚠️ **The controls come FIRST — before the metrics since #692, and
           before the clock since #436's review.** A reviewer who remembers
@@ -700,7 +742,8 @@ function LiveRide({
           port={workouts}
           thresholdPower={thresholdPower}
           // #2306: a tailored built-in from the Workouts screen, or its refusal.
-          offered={offered}
+          // #4663: or `undefined` where the Live group has said why it is not here.
+          offered={notHere === undefined ? offered : undefined}
           // #551: the ride's one region says the side camera's link going.
           sideCamera={sideCamera.state}
           // #647: …and, once, that the ride may stop if the screen goes off.

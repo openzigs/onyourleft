@@ -25,7 +25,7 @@ import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testin
 import { FROM_WORKOUTS, START } from '../ride/WorkoutPanel';
 import { matchHash } from '../shell/routes';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
-import { hrefForRidingSaved, NOT_SAVED_HERE } from '../workouts/saved-ride';
+import { hrefForRidingSaved, NOT_AMONG_SAVED, SAVED_NOT_READ } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
 import { RideView } from './RideView';
@@ -112,6 +112,30 @@ const card = (): Element | null => document.querySelector('[data-oyl-ready-to-ri
 const rows = (): string[] => queryAll(panel(), 'li').map((row) => row.textContent ?? '');
 const times = (part: string): number => (panel().textContent ?? '').split(part).length - 1;
 
+/** How often the whole screen says `sentence`: once, wherever it is drawn. */
+const said = (sentence: string): number =>
+  (document.body.textContent ?? '').split(sentence).length - 1;
+/** Whether the Live group says it, before its first control. */
+const saidFirst = (sentence: string): boolean => {
+  const live = document.querySelector('.oyl-ride__group--live');
+  const notice = queryAll(live ?? document, '.oyl-status').find((each) =>
+    (each.textContent ?? '').includes(sentence),
+  );
+  const control = live?.querySelector('button, a, summary');
+  return (
+    notice !== undefined &&
+    control != null &&
+    (notice.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  );
+};
+const unreadable = (): WorkoutStub => {
+  const base = workoutStub(ATHLETE_A, ALL);
+  return {
+    ...base,
+    store: { ...base.store, listWorkouts: () => Promise.reject(new Error('unavailable')) },
+  };
+};
+
 describe('Ride it on a saved workout — #3667, #4588', () => {
   it('goes from its detail to the Ride screen with it first, marked, and once; Start rides it', async () => {
     mounted = await mount(
@@ -130,7 +154,7 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
     expect(rows()).toHaveLength(2);
     expect(rows()[0]).toContain('Long one');
     expect(rows()[1]).toContain('Openers');
-    expect(document.body.textContent).not.toContain(NOT_SAVED_HERE);
+    expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
     // The one primary, as for a built-in (D4, #3836).
     const primaries = queryAll<HTMLButtonElement>(document, PRIMARY_BUTTON_SELECTOR);
     expect(primaries.map((each) => accessibleName(each))).toEqual([START]);
@@ -159,14 +183,19 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
     ['a deleted one’s', workoutId('workout-gone')],
   ])('%s id shows the normal list and the warning, and nothing else', async (_, id) => {
     await rideScreen(hrefForRidingSaved(id));
-    expect(times(NOT_SAVED_HERE)).toBe(1);
+    expect(said(NOT_AMONG_SAVED)).toBe(1);
+    // #4663: before everything else the screen asks of the rider.
+    expect(saidFirst(NOT_AMONG_SAVED)).toBe(true);
     expect(document.body.textContent).not.toContain('Theirs only');
     expect(card()).toBeNull();
     expect(rows()).toHaveLength(3);
     expect(rows()[0]).toContain('Long one');
     expect(times(FROM_WORKOUTS)).toBe(0);
     // Not live: it is there on arrival, not an answer to a press.
-    const warning = queryAll(panel(), '*').filter((each) => each.textContent === NOT_SAVED_HERE);
+    const warning = queryAll(document, '.oyl-status').filter((each) =>
+      (each.textContent ?? '').includes(NOT_AMONG_SAVED),
+    );
+    expect(warning).toHaveLength(1);
     expect(warning.some((each) => each.closest('[role="status"], [aria-live]') !== null)).toBe(
       false,
     );
@@ -187,19 +216,96 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
       },
     };
     await rideScreen(hrefForRidingSaved(OLDEST.id), { workouts: limited });
-    expect(times(NOT_SAVED_HERE)).toBe(1);
+    expect(said(NOT_AMONG_SAVED)).toBe(1);
     expect(rows()).toHaveLength(WORKOUT_LIST_LIMIT);
   });
 
-  it('a list that could not be read is not “not saved on this device”', async () => {
+  it('a list that could not be read is not “not found”, and is said once, by the chooser', async () => {
+    await rideScreen(hrefForRidingSaved(OLDEST.id), { workouts: unreadable() });
+    expect(times(SAVED_NOT_READ)).toBe(1);
+    expect(said(SAVED_NOT_READ)).toBe(1);
+    expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
+  });
+
+  it.each([
+    ['idle', idleSnapshot()],
+    ['mid-ride', { ...ridingSnapshot(), trainer: idleSnapshot().trainer }],
+  ])(
+    'a list that could not be read is said with no trainer to control too, %s — #4663',
+    async (phase, snapshot) => {
+      expect(snapshot.trainer.controllable).toBe(false);
+      await rideScreen(hrefForRidingSaved(OLDEST.id), { workouts: unreadable(), snapshot });
+      expect(said(SAVED_NOT_READ)).toBe(1);
+      expect(saidFirst(SAVED_NOT_READ)).toBe(phase === 'idle');
+      expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
+    },
+  );
+
+  it('mid-ride, the warning is in the trainer group and never above Pause and Stop — #4663', async () => {
+    await rideScreen(hrefForRidingSaved(THEIRS.id), { snapshot: ridingSnapshot() });
+    expect(times(NOT_AMONG_SAVED)).toBe(1);
+    expect(said(NOT_AMONG_SAVED)).toBe(1);
+  });
+
+  it.each([
+    ['answer', false],
+    ['failure', true],
+  ])('an earlier address’s %s that comes late changes nothing — #4663', async (_, fails) => {
     const base = workoutStub(ATHLETE_A, ALL);
-    const failing: WorkoutStub = {
+    // Each address's read of the list, answered by hand. The chooser's own read
+    // is the same call, so each address is told apart by its count.
+    const waiting: {
+      readonly answer: (list: readonly WorkoutRecord[]) => void;
+      readonly fail: () => void;
+    }[] = [];
+    const port: WorkoutStub = {
       ...base,
-      store: { ...base.store, listWorkouts: () => Promise.reject(new Error('unavailable')) },
+      store: {
+        ...base.store,
+        listWorkouts: () =>
+          new Promise((resolve, reject) => {
+            waiting.push({
+              answer: resolve,
+              fail: () => {
+                reject(new Error('unavailable'));
+              },
+            });
+          }),
+      },
     };
-    await rideScreen(hrefForRidingSaved(OLDEST.id), { workouts: failing });
-    expect(document.body.textContent).toContain('Your saved workouts could not be read');
-    expect(document.body.textContent).not.toContain(NOT_SAVED_HERE);
+    const stub = stubRideController(readyScreen());
+    const analysis = stubAnalysis(ATHLETE_A, [], {
+      id: ATHLETE_A,
+      displayName: 'A',
+      createdAt: unixSeconds(1),
+      thresholdPower: watts(250),
+    });
+    const at = (record: WorkoutRecord) => (
+      <RideView
+        controller={stub.controller}
+        workouts={port}
+        analysis={analysis}
+        query={matchHash(hrefForRidingSaved(record.id)).query}
+      />
+    );
+    mounted = await mount(at(OLDEST));
+    await settle();
+    const forOldest = [...waiting];
+    await mounted.rerender(at(MIDDLE));
+    await settle();
+    const forMiddle = waiting.slice(forOldest.length);
+    expect(forOldest.length).toBeGreaterThan(0);
+    expect(forMiddle).toHaveLength(1);
+
+    forMiddle[0]?.answer([OLDEST, MIDDLE]);
+    await settle();
+    expect(card()?.textContent).toContain(`${FROM_WORKOUTS}Openers`);
+    for (const read of forOldest) {
+      if (fails) read.fail();
+      else read.answer([OLDEST, MIDDLE]);
+    }
+    await settle();
+    expect(card()?.textContent).toContain(`${FROM_WORKOUTS}Openers`);
   });
 
   it('with no trainer that can be controlled, names it and says to pair one, as a built-in does', async () => {
@@ -211,7 +317,8 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
     expect(stub.calls.startWorkout).toEqual([]);
 
     await rideScreen(hrefForRidingSaved(THEIRS.id), { snapshot: idleSnapshot() });
-    expect(times(NOT_SAVED_HERE)).toBe(1);
+    expect(said(NOT_AMONG_SAVED)).toBe(1);
+    expect(saidFirst(NOT_AMONG_SAVED)).toBe(true);
     expect(panel().textContent).not.toContain('Pair a trainer that can be controlled');
   });
 
