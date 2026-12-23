@@ -1656,7 +1656,7 @@
     "Choose file Or drop a workout file here",
     "Import workout",
     "All workouts",
-    "Ride it: Sweet spot over-unders with a very long name for a small screen",
+    "Ride itRide it: Sweet spot over-unders with a very long name for a small screen",
     "Length",
     "Hardest",
     "90% of threshold",
@@ -1674,8 +1674,8 @@
     "10 min",
     "60% of threshold",
     "20 min",
-    "Export: Sweet spot over-unders with a very long name for a small screen",
-    "Delete: Sweet spot over-unders with a very long name for a small screen"
+    "ExportExport: Sweet spot over-unders with a very long name for a small screen",
+    "DeleteDelete: Sweet spot over-unders with a very long name for a small screen"
   ],
   "games populated": [
     "Games",

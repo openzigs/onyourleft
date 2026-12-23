@@ -25,6 +25,7 @@ import {
 } from '@onyourleft/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { accessibleName } from '../a11y/audit';
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { RIDE_SIZE_CLASS } from '../design/Button';
 import {
@@ -853,12 +854,12 @@ describe('#3666 — a saved workout’s blocks as a table', () => {
 });
 
 describe('#3666 — Export and Delete, short and on one row', () => {
-  it('says one word each, and keeps the workout’s name in the accessible name after it', async () => {
+  it('says one word each, and is named with the workout after it, with no space before the colon', async () => {
     const saved: DownloadableFile[] = [];
     const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), saved);
     const row = view.container.querySelector('.oyl-workout-actions');
     const buttons = queryAll<HTMLButtonElement>(row ?? view.container, 'button');
-    expect(buttons.map((button) => button.textContent)).toEqual([
+    expect(buttons.map((button) => accessibleName(button))).toEqual([
       'Export: Sweet spot',
       'Delete: Sweet spot',
     ]);
@@ -866,10 +867,10 @@ describe('#3666 — Export and Delete, short and on one row', () => {
       [buttons[0], 'Export'],
       [buttons[1], 'Delete'],
     ] as const) {
+      // #4663: the name is ONE string. Split over a visible part and a hidden
+      // one, the browser reads a space between them: "Export : Sweet spot".
       const hidden = button?.querySelector('.oyl-visually-hidden');
-      expect(hidden?.textContent).toBe(': Sweet spot');
-      // The visible label starts the name (SC 2.5.3): only the hidden part follows it.
-      expect(button?.textContent?.startsWith(word)).toBe(true);
+      expect(hidden?.textContent).toBe(`${word}: Sweet spot`);
       expect(button?.firstChild?.textContent).toBe(word);
     }
     // Delete last, and both in the one row after the table.
@@ -879,7 +880,7 @@ describe('#3666 — Export and Delete, short and on one row', () => {
   it('leaves Ride it the detail’s one primary, first and 48 px tall — #3667', async () => {
     const view = await renderWithSave(workoutStub(ATHLETE, [workout()]), []);
     const actions = queryAll<HTMLElement>(view.container, '.oyl-selected .oyl-button');
-    expect(actions.map((each) => each.textContent)).toEqual([
+    expect(actions.map((each) => accessibleName(each))).toEqual([
       'Ride it: Sweet spot',
       'Export: Sweet spot',
       'Delete: Sweet spot',

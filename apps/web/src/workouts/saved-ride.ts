@@ -15,7 +15,7 @@
  * address is any link, and a read by id without the owner is the cross-athlete
  * defect `SECURITY.md` names. So the Ride screen reads
  * `listWorkouts(athleteId, WORKOUT_LIST_LIMIT)`, as its chooser does, and an
- * id that is not in it is {@link NOT_SAVED_HERE}, whoever's it is.
+ * id that is not in it is {@link NOT_AMONG_SAVED}, whoever's it is.
  *
  * ⚠️ **That read follows a sync, as the chooser's does**
  * (`use-changed-by-sync.ts`): a workout a sync replaced while the screen is
@@ -70,18 +70,29 @@ export type SavedRideOffer =
       /** Never: only a threshold test is ridden from one (`built-in-ride.ts`). */
       readonly startingPoint?: undefined;
     }
-  | { readonly status: 'missing' };
+  | { readonly status: 'missing' }
+  /** The list could not be read, so whether it holds the workout is not known. */
+  | { readonly status: 'unread' };
 
 /** What an address can ask the Ride screen to offer: a built-in or a saved workout. */
 export type RideOffer = OfferedWorkout | SavedRideOffer;
 
-/** Said when the address's workout is not among the rider's own. ⚠️ DRAFT wording. */
-export const NOT_SAVED_HERE = 'That workout is not saved on this device.';
+/**
+ * Said when the address's workout is not in the list the Ride screen reads.
+ * True of every case (#4663): a deleted workout, another athlete's, and one
+ * past the newest {@link WORKOUT_LIST_LIMIT}, which IS saved on this device and
+ * whose own page still opens. ⚠️ DRAFT wording.
+ */
+export const NOT_AMONG_SAVED = 'That workout was not found among your saved workouts.';
+
+/** Said when the saved workouts could not be read. */
+export const SAVED_NOT_READ =
+  'Your saved workouts could not be read on this device. You can still ride without one.';
 
 /**
  * The saved workout `id` names, found in the rider's own list. `undefined`
- * while it is read, with no id or no store, and when the read failed: that is
- * not "not saved", and the chooser says so itself.
+ * while it is read, and with no id or no store. A read that failed is
+ * `unread`, which is not "missing" (#4663).
  */
 export function useSavedRide(
   port: WorkoutPort | undefined,
@@ -109,7 +120,7 @@ export function useSavedRide(
         });
       },
       () => {
-        if (live) setRead(undefined);
+        if (live) setRead({ id, offer: { status: 'unread' } });
       },
     );
     return () => {

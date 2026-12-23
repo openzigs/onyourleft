@@ -160,13 +160,14 @@ const PRIMARY_ON_ARRIVAL: Readonly<Record<string, readonly string[]>> = {
  * three. On one pane the list is hidden with an item chosen, so Routes has
  * NO primary on screen: the item's own actions — download,
  * change, delete — are all secondary (#668), and the way back to the
- * form is the one-pane back link to the list. ⚠️ **Workouts has one since
- * #3667**: the chosen workout's *Ride it*, held upright and on a phone too. That is published as "no
+ * form is the one-pane back link to the list. That is published as "no
  * primary on screen", not held. ⚠️ **So is Activities on one pane since
  * #1439**, and a reviewer who remembers it held upright and on a phone is
  * reading the old file: the chosen ride's pane was a summary whose primary was
  * *Open ride details*, and it is the ride's page now, whose controls are
- * toggles and secondaries.
+ * toggles and secondaries. ⚠️ **Workouts has a primary on one pane since
+ * #3667**, the chosen workout's *Ride it*, so it is held upright and on a
+ * phone too.
  */
 const PRIMARY_WHEN_SELECTED: Readonly<Record<string, readonly string[]>> = {
   activities: [TABLET_IN_THE_SHELL.name],
@@ -508,6 +509,56 @@ test.describe('#3667 — a saved workout’s Ride it is on the first screen', ()
       expect(box.y + box.height).toBeLessThanOrEqual(line);
     });
   }
+
+  /**
+   * #4663: the names as the browser computes them, which is what a screen
+   * reader says. Read here because jsdom has no layout: the space Chromium put
+   * before the colon came from the hidden part being positioned.
+   */
+  test('Ride it, Export and Delete are read with no space before the colon', async ({ page }) => {
+    const workouts = routeById('workouts');
+    await open(page, PHONE);
+    await visit(page, workouts, hrefForSelection(workouts, await selectionOf(page, workouts)));
+    const name = await page.locator('main .oyl-workout-lead h2').textContent();
+    const detail = page.locator('.oyl-selected');
+    for (const [role, action] of [
+      ['link', 'Ride it'],
+      ['button', 'Export'],
+      ['button', 'Delete'],
+    ] as const) {
+      await expect(
+        detail.getByRole(role, { name: `${action}: ${name ?? ''}`, exact: true }),
+      ).toHaveCount(1);
+    }
+  });
+
+  /**
+   * #4663: an address that names no saved workout, on a phone with nothing
+   * paired. The warning began at y 830 of 844, under the tab bar, so a rider
+   * was told nothing. The control is the Ride screen with no workout in its
+   * address, which says no such thing.
+   */
+  test('a workout that is not found is said on the phone’s first screen, with nothing paired', async ({
+    page,
+  }) => {
+    const ride = routeById('ride');
+    await open(page, PHONE, 'data=empty');
+    const warning = page.getByText('That workout was not found among your saved workouts.');
+    await visit(page, ride, hrefFor(ride));
+    await expect(warning).toHaveCount(0);
+
+    const seen = await visit(page, ride, `${hrefFor(ride)}?workout=saved-gone`);
+    await expect(warning).toHaveCount(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const box = await warning.boundingBox();
+    if (box === null) throw new Error('the warning is not laid out');
+    console.log(
+      `[#4663] 390x844: the warning is y ${box.y.toFixed(0)} to ${(box.y + box.height).toFixed(0)}, ` +
+        `the first screen ends at ${seen.fold.toFixed(0)}`,
+    );
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(seen.fold);
+  });
 
   for (const viewport of [TABLET_IN_THE_SHELL, PHONE]) {
     test(`at ${viewport.name} a long name with no space in it stays clear of the button`, async ({
@@ -3235,7 +3286,9 @@ async function workoutDetail(page: Page) {
       ...(detail?.querySelectorAll<HTMLElement>('.oyl-workout-actions button') ?? []),
     ].map((button) => {
       const box = button.getBoundingClientRect();
-      return { text: button.textContent ?? '', top: box.top, width: box.width, height: box.height };
+      // The word drawn on it; its hidden name repeats that word (#4663).
+      const text = button.querySelector('[aria-hidden="true"]')?.textContent ?? '';
+      return { text, top: box.top, width: box.width, height: box.height };
     });
     const boxes = (selector: string) =>
       [...(detail?.querySelectorAll<HTMLElement>(selector) ?? [])].map((label) => {
@@ -3281,7 +3334,7 @@ test.describe('#3666 — a saved workout’s detail', () => {
     );
     expect(read.plotHeight).toBeGreaterThanOrEqual(160);
     expect(read.plotTop).toBeLessThan(400);
-    expect(read.buttons.map(({ text }) => text.split(':')[0])).toEqual(['Export', 'Delete']);
+    expect(read.buttons.map(({ text }) => text)).toEqual(['Export', 'Delete']);
     expect(
       Math.abs((read.buttons[0]?.top ?? 0) - (read.buttons[1]?.top ?? Number.NaN)),
     ).toBeLessThanOrEqual(1);

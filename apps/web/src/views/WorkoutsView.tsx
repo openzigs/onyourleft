@@ -759,7 +759,7 @@ export function WorkoutsView({
             {shown.entry.row.name}
           </h2>
           <ButtonLink href={hrefForRidingSaved(shown.entry.record.id)} size="ride">
-            Ride it<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+            <ActionOn action="Ride it" name={shown.entry.row.name} />
           </ButtonLink>
         </div>
         {/*
@@ -810,7 +810,7 @@ export function WorkoutsView({
                 onExport(shown.entry.record);
               }}
             >
-              Export<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+              <ActionOn action="Export" name={shown.entry.row.name} />
             </Button>
           )}
           {/* #3666: the destructive one last, two spacing steps after the other. */}
@@ -822,7 +822,7 @@ export function WorkoutsView({
               setPendingDelete(shown.entry.row);
             }}
           >
-            Delete<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+            <ActionOn action="Delete" name={shown.entry.row.name} />
           </Button>
         </p>
         {exported === undefined ? null : (
@@ -1339,6 +1339,28 @@ function ListSwitch({ shown }: { readonly shown: WorkoutsList }): JSX.Element {
         </li>
       </ul>
     </nav>
+  );
+}
+
+/**
+ * A button's one word, named with the workout it acts on: *Ride it* reads as
+ * "Ride it: Tempo". ⚠️ The whole name is one hidden string (#4663): with only
+ * its end hidden, the browser puts a space between the two parts, because the
+ * hidden one is positioned, and it was read as "Ride it : Tempo". It still
+ * begins with the word on the button (WCAG 2.2 SC 2.5.3).
+ */
+function ActionOn({
+  action,
+  name,
+}: {
+  readonly action: string;
+  readonly name: string;
+}): JSX.Element {
+  return (
+    <>
+      <span aria-hidden="true">{action}</span>
+      <span className="oyl-visually-hidden">{`${action}: ${name}`}</span>
+    </>
   );
 }
 

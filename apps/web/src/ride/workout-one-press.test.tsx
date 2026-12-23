@@ -19,6 +19,7 @@ import {
   lapId,
   recordingSessionId,
   workoutId,
+  type AthleteRecord,
   type WorkoutRecord,
 } from '@onyourleft/store';
 import {
@@ -27,6 +28,7 @@ import {
   seedAthletes,
   type StoreHarness,
 } from '@onyourleft/store/testing';
+import type { JSX } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
@@ -110,6 +112,8 @@ async function onTheScreen(
     readonly savedRideFirst?: number;
     /** The address's query, as the Workouts screen's *Ride it* sends it. */
     readonly query?: string;
+    /** The rider's threshold; 250 W when absent. */
+    readonly athlete?: Pick<AthleteRecord, 'thresholdPower'>;
     /** The least the trainer says it accepts, in watts. */
     readonly minTargetPower?: number;
     /** A ride being recorded when the screen opens, with no workout in it. */
@@ -166,22 +170,32 @@ async function onTheScreen(
   expect(controller.getSnapshot().trainer.hasControl).toBe(false);
   /** This device's saved workouts, the same store on every opening. */
   const workouts = workoutStub(ATHLETE_A, [STEPS]);
+  const view = (query: string | undefined, athlete: typeof options.athlete): JSX.Element => (
+    <RideView
+      controller={controller}
+      workouts={workouts}
+      analysis={stubAnalysis(ATHLETE_A, [], {
+        id: ATHLETE_A,
+        displayName: 'A',
+        createdAt: unixSeconds(1),
+        thresholdPower: watts(250),
+        ...athlete,
+      })}
+      query={query}
+    />
+  );
   /** The Ride screen mounted again at `query`, as Back or a link to it mounts it. */
   const open = async (query: string | undefined): Promise<void> => {
     mounted?.unmount();
-    mounted = await mount(
-      <RideView
-        controller={controller}
-        workouts={workouts}
-        analysis={stubAnalysis(ATHLETE_A, [], {
-          id: ATHLETE_A,
-          displayName: 'A',
-          createdAt: unixSeconds(1),
-          thresholdPower: watts(250),
-        })}
-        query={query}
-      />,
-    );
+    mounted = await mount(view(query, options.athlete));
+    await settle();
+  };
+  /** The SAME screen, with another threshold read for the rider. */
+  const withAthlete = async (
+    athlete: typeof options.athlete,
+    query: string | undefined,
+  ): Promise<void> => {
+    await mounted?.rerender(view(query, athlete));
     await settle();
   };
   await open(options.query);
@@ -213,7 +227,7 @@ async function onTheScreen(
       release();
     };
   };
-  return { controller, written, ride, targets, open, workouts, holdLists };
+  return { controller, written, ride, targets, open, withAthlete, workouts, holdLists };
 }
 
 /**
@@ -534,6 +548,83 @@ describe('a saved workout sent from Workouts — #3667', () => {
     await settle();
     expect(screen.controller.getSnapshot().phase).toBe('stopped');
     expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+});
+
+describe('the last ride’s card, over an address with no workout to offer — #4663', () => {
+  it.each([
+    ['names no saved workout', 'workout=saved-gone', 'was not found among your saved workouts'],
+    [
+      'asks for a built-in it cannot be',
+      'workout=built-in%3Asweet-spot-3x12&intensity=40',
+      'cannot be ridden as it was asked for',
+    ],
+  ])('stays where the address %s', async (_, query, warning) => {
+    const screen = await onTheScreen({ savedRideFirst: 5, query });
+    await until(() => (document.body.textContent ?? '').includes(warning), 'the warning');
+    await screen.ride(0);
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+
+  it('stays when a threshold set since turns the refused built-in into an offered one', async () => {
+    const query = 'workout=built-in%3Aramp-test&from=190';
+    const screen = await onTheScreen({
+      savedRideFirst: 5,
+      query,
+      athlete: { thresholdPower: watts(150) },
+    });
+    await until(
+      () => (document.body.textContent ?? '').includes('cannot be ridden as it was asked for'),
+      'the refusal',
+    );
+    // The same screen, not a new one: only the rider's threshold is another.
+    await screen.withAthlete({ thresholdPower: watts(250) }, query);
+    await until(
+      () => !(document.body.textContent ?? '').includes('cannot be ridden as it was asked for'),
+      'the workout offered',
+    );
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+
+  it('stays for a workout that a sync took away while it was ridden, once it is back', async () => {
+    const ADDRESS = 'workout=saved-w-steps';
+    const screen = await onTheScreen({ query: ADDRESS });
+    await activateWithKeyboard(start());
+    await until(
+      () => screen.controller.getSnapshot().workout?.status === 'running',
+      'the workout running',
+    );
+    await screen.workouts.store.deleteWorkout(ATHLETE_A, STEPS.id);
+    announceChangedBySync();
+    // The rider keeps riding without it, so the panel says what became of it.
+    screen.controller.endWorkout();
+    await until(
+      () => (document.body.textContent ?? '').includes('was not found among your saved workouts'),
+      'the warning',
+    );
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    await screen.workouts.store.putWorkout(STEPS);
+    // *Open this ride*, and Back to the same address.
+    await screen.open(ADDRESS);
+    await settle();
+    expect(screen.controller.getSnapshot().phase).toBe('stopped');
+    expect(document.body.textContent).toContain(RESULT_CARD);
+  });
+
+  it('a ride ridden there is an ordinary one: the next workout’s address puts its card away', async () => {
+    const screen = await onTheScreen({ query: 'workout=saved-gone' });
+    await activateWithKeyboard(button('Start recording'));
+    await until(() => screen.controller.getSnapshot().phase === 'recording', 'recording');
+    await screen.ride(3);
+    screen.controller.armStop();
+    await screen.controller.confirmStop();
+    await screen.open('workout=saved-w-steps');
+    await until(() => screen.controller.getSnapshot().phase === 'idle', 'that ride put away');
+    expect(document.body.textContent).not.toContain(RESULT_CARD);
   });
 });
 

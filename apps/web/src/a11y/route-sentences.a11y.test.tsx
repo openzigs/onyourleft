@@ -413,6 +413,12 @@
  * sentences from "This workout" to it are collected after that form's, so the
  * record was re-recorded: those twelve lines moved, and nothing else changed.
  *
+ * ⚠️ **Edited by #4663**, three lines, on the selected workout's walk: "Ride it",
+ * "Export" and "Delete" are each followed by their whole name ("Ride itRide it:
+ * …"), as a metric is by its reading. The word on the button is hidden from a
+ * screen reader and the name is one hidden string, so no word a rider reads or
+ * hears is gone; the collection takes both.
+ *
  * ⚠️ **Edited by #4685, awaiting the owner's approval of its wording**, on
  * Settings on both walks: one line REWORDED, because it had become false. Since
  * #4589 a running workout's *Mute sounds* and volume are under its *More* and
