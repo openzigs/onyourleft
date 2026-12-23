@@ -845,6 +845,51 @@ describe('a workout — #400', () => {
     });
   });
 
+  describe('the closed More says that the sounds are muted — #4685', () => {
+    const closedLine = (): string =>
+      document.querySelector('[data-oyl-workout-more] > summary')?.textContent ?? '';
+
+    async function closeMore(): Promise<void> {
+      const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+      if (more === null) throw new Error('no More on the running workout');
+      more.open = false;
+      more.dispatchEvent(new Event('toggle'));
+      await settle();
+    }
+
+    it('for a mute set in the menus, until Mute sounds clears it', async () => {
+      chooseSounds();
+      writeMasterMuted(deviceStorage(), true);
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More · Sounds muted');
+      await openMore();
+      // Open, *Mute sounds* shows it and the line stays as it was.
+      expect(closedLine()).toBe('More');
+      await press(button('Mute sounds'));
+      await closeMore();
+      expect(closedLine()).toBe('More');
+    });
+
+    it('for the ride’s own mute, as it is pressed', async () => {
+      chooseSounds();
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More');
+      await openMore();
+      await press(button('Mute sounds'));
+      await closeMore();
+      expect(closedLine()).toBe('More · Sounds muted');
+    });
+
+    it('for a mute set since this screen was drawn, from the press that starts the workout', async () => {
+      chooseSounds();
+      await show(undefined, 150);
+      writeMasterMuted(deviceStorage(), true);
+      await press(button('Ride Sweet spot'));
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More · Sounds muted');
+    });
+  });
+
   it('plays the block notes and no tone with only the master on — #3663', async () => {
     // What an older build stored for a rider who turned sounds on: no tone and
     // no block-notes field, which read as their defaults.

@@ -1284,6 +1284,27 @@ ul.oyl-sections.oyl-game-courses__list {
     justify-content: space-around;
   }
 
+  /*
+   * #4685: six items fit the bar at any text size. At 200 % text on a 390 px
+   * phone they were 546 px wide, with *Routes* cut and *More* off the screen.
+   * Each cap is wider than the value it caps from 320 px up at the default
+   * text size, so nothing changes there; past it a label grows with the
+   * text as far as its sixth of the bar lets it. The rest is the browser's own
+   * zoom, which reflows the page and is not capped (WCAG 2.2 SC 1.4.4). Not
+   * two rows of items: the bar is fixed, and a second would take a fifth
+   * of that phone's screen from the page. 44 px is the target's floor
+   * (SC 2.5.5), the 2.75rem it is at the default size.
+   */
+  .oyl-nav-link {
+    min-width: min(2.75rem, 44px);
+    font-size: min(var(--oyl-font-size-sm), 4.2vw);
+  }
+
+  .oyl-nav-link > .oyl-nav-indicator {
+    min-width: min(2.75rem, 44px);
+    padding-inline: min(var(--oyl-space-xs), 1.25vw);
+  }
+
   /* Room under the last of the content, so the bar never covers it. */
   .oyl-shell:has(.oyl-nav) {
     padding-bottom: 4.5rem;
@@ -4366,7 +4387,11 @@ a.oyl-button {
  *
  * Two columns, the seconds recorded on a row of their own under them: a menu
  * fact's `xxl` tabular `10:23:45` is about 8.5rem on a Mac and 9.6rem on
- * Linux (`.oyl-home__facts`), inside half of a 360 px phone's Live group. On a landscape tablet — the Live group
+ * Linux (`.oyl-home__facts`), inside half of a 360 px phone's Live group. A
+ * column is never under 8rem, so where the text is large enough that half the
+ * group is narrower than a time, the two are one under the other: at 200 %
+ * text on a 390 px phone they overlapped, and the second left the screen
+ * (#4685). On a landscape tablet — the Live group
  * four readings wide, #1012's container step — the two take the live
  * readings' metric size and display face, because there they stand under
  * those readings and are read from as far away, and the seconds recorded go
@@ -4376,7 +4401,11 @@ a.oyl-button {
  */
 .oyl-ride__clock {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns at most: a third would need more than the whole width. */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(8rem, 50% - var(--oyl-space-md))), 1fr)
+  );
   gap: var(--oyl-space-sm) var(--oyl-space-md);
   margin: var(--oyl-space-md) 0 0;
 }
@@ -5480,7 +5509,7 @@ select.oyl-ride-picker {
    #669's stripped-floor check reads that control and not its neighbour. */
 /*
  * D1, #3833: the running workout's heading, with *More* on its line
- * (`ride/WorkoutPanel.tsx` §`KeepRidingWithout`). The line keeps the heading's
+ * (`ride/WorkoutPanel.tsx` §`WorkoutMore`). The line keeps the heading's
  * own margin under it; *More* goes to the end of the line, and under the
  * heading only where the line has no room for both.
  */
