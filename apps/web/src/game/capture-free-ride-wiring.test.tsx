@@ -66,6 +66,13 @@ const START = ((position) => `${String(position.latitude)},${String(position.lon
  */
 const STEP_MS = 1000;
 
+/**
+ * #4701: the step of the one ride that goes on to the second junction, half as
+ * long again, so a third fewer frames. ⚠️ No longer: the script's first press
+ * is two seconds in, and the frame before it is read.
+ */
+const LONG_RIDE_STEP_MS = 1500;
+
 /** Every name the renderer was handed to paint on the road, over the ride. */
 const painted = new Set<string>();
 /** How many times the archive was read. */
@@ -218,15 +225,16 @@ function ways(): string[] {
 /**
  * Open `hash` as the capture tool does, press *Ride Open world* on held
  * clocks, then step up to `steps` frames, telling `onFrame` after each: it
- * returning `true` ends the ride at that frame.
+ * returning `true` ends the ride at that frame. The steps are `stepMs` long.
  */
 function ride(
   hash: string,
   steps: number,
   onFrame?: (frame: number) => boolean | void,
   handed?: OpenWorldStart,
+  stepMs = STEP_MS,
 ): Promise<readonly CaptureEvent[]> {
-  const run = rideFor(running.signal, hash, steps, onFrame, handed);
+  const run = rideFor(running.signal, hash, steps, onFrame, handed, stepMs);
   inFlight.push(run.catch(() => undefined));
   return run;
 }
@@ -237,6 +245,7 @@ async function rideFor(
   steps: number,
   onFrame: ((frame: number) => boolean | void) | undefined,
   handed: OpenWorldStart | undefined,
+  stepMs: number,
 ): Promise<readonly CaptureEvent[]> {
   const on = stage();
   globalThis.location.hash = hash;
@@ -276,7 +285,7 @@ async function rideFor(
   }
   for (let frame = 1; frame <= steps; frame += 1) {
     await act(async () => {
-      on.clock.step(STEP_MS);
+      on.clock.step(stepMs);
       await Promise.resolve();
     });
     await settle();
@@ -291,14 +300,20 @@ describe('a free-ride capture — #3154', () => {
     const shown: string[][] = [];
     const chosen: string[] = [];
     // Ridden to the frame the second turn is pressed on, not on to a fixed count.
-    const events = await ride(captureHash('free-ride', START), 100, () => {
-      if (ways().length > 0) shown.push(ways());
-      chosen.push(
-        mounted?.container.querySelector('.oyl-hud__junction-way--chosen .oyl-hud__junction-word')
-          ?.textContent ?? '-',
-      );
-      return (published()?.events ?? []).filter((event) => event.kind === 'cue').length >= 2;
-    });
+    const events = await ride(
+      captureHash('free-ride', START),
+      100,
+      () => {
+        if (ways().length > 0) shown.push(ways());
+        chosen.push(
+          mounted?.container.querySelector('.oyl-hud__junction-way--chosen .oyl-hud__junction-word')
+            ?.textContent ?? '-',
+        );
+        return (published()?.events ?? []).filter((event) => event.kind === 'cue').length >= 2;
+      },
+      undefined,
+      LONG_RIDE_STEP_MS,
+    );
     expect(reads).toBeGreaterThan(0);
     // The junction prompt came up, and the scripted left was pressed in it.
     expect(shown.length).toBeGreaterThan(0);

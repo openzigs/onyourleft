@@ -933,6 +933,7 @@ function hold(
   from: GroupRideSession,
   seconds: number,
   each: (session: GroupRideSession, atMs: number) => GroupRideSession = (session) => session,
+  until: (session: GroupRideSession) => boolean = () => false,
 ): GroupRideSession[] {
   const frames: GroupRideSession[] = [];
   const dt = FRAME_MS / 1_000;
@@ -959,16 +960,19 @@ function hold(
       riderStopped: false,
     });
     frames.push(session);
+    if (until(session)) break;
   }
   return frames;
 }
 
 /** The first frame at which the rider is on the front of a steady line, or a failure. */
 function toTheFront(from: GroupRideSession, most = 400): GroupRideSession {
-  const front = hold(from, most).find(
-    (frame) => frame.role === 'on-front' && frame.phase === 'steady',
-  );
-  if (front === undefined) throw new Error('the rider never reached the front');
+  // #4701: ridden no further than the frame it returns, where it rode all of
+  // `most` and then looked for it.
+  const steadyOnFront = (frame: GroupRideSession): boolean =>
+    frame.role === 'on-front' && frame.phase === 'steady';
+  const front = last(hold(from, most, undefined, steadyOnFront));
+  if (!steadyOnFront(front)) throw new Error('the rider never reached the front');
   return front;
 }
 
@@ -1253,8 +1257,8 @@ describe('the sit-in choice — #3307, ADR 0101 D-3.7', () => {
   it('never gives a rider who sits in the front through three rotations, and gives it back at the next turn once off', () => {
     const from = started({ bots: 3 });
     // The same line without the choice: the rider is on the front inside the first rotation.
-    const taking = hold(from, 200);
-    expect(taking.some((frame) => frame.role === 'on-front')).toBe(true);
+    const onFront = (frame: GroupRideSession): boolean => frame.role === 'on-front';
+    expect(onFront(last(hold(from, 200, undefined, onFront)))).toBe(true);
 
     const sitting = setGroupSitIn(from, true);
     expect(setGroupSitIn(sitting, true)).toBe(sitting);
@@ -1272,10 +1276,9 @@ describe('the sit-in choice — #3307, ADR 0101 D-3.7', () => {
     // Off again: the rider is back in the order and takes the front within one rotation.
     const off = setGroupSitIn(last(sat), false);
     expect(off.state.rotation.order).toContain(GROUP_RIDE_RIDER_ID);
-    const back = hold(off, 200);
-    const turn = back.findIndex((frame) => frame.role === 'on-front');
-    expect(turn).toBeGreaterThanOrEqual(0);
-    expect(pullers(back.slice(0, turn + 1)).length).toBeLessThanOrEqual(from.botIds.length + 1);
+    const back = hold(off, 200, undefined, onFront);
+    expect(onFront(last(back))).toBe(true);
+    expect(pullers(back).length).toBeLessThanOrEqual(from.botIds.length + 1);
   });
 });
 

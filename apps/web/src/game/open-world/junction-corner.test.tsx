@@ -479,13 +479,13 @@ interface TurnRide {
 }
 
 /**
- * Rides the real game screen to the junction, presses `key` there, and rides
- * on to `until`, watching at {@link WATCH_FPS} every frame from `watch.from`:
- * the first stretch of a {@link TurnRide}.
+ * Rides the real game screen to its press, presses `key` there, and rides on
+ * to where the watch starts, from where every frame is drawn at
+ * {@link WATCH_FPS}: a {@link TurnRide}'s set-up, ridden in its describe's
+ * hook (#4701).
  */
-async function rideTheTurnTo(
+async function rideToTheTurnsWatch(
   key: 'ArrowLeft' | 'ArrowRight' | 'ArrowDown',
-  until: number,
   written: { grade: number; frame: number }[] = [],
   watch: { readonly from: number; readonly to: number } = {
     from: WATCH_FROM_METRES,
@@ -519,8 +519,7 @@ async function rideTheTurnTo(
     window.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true }));
     await Promise.resolve();
   });
-  await rideTheTurnOn(ride, until);
-  ride.ridden = 1;
+  await rideTheTurnOn(ride, watch.from);
   return ride;
 }
 
@@ -541,29 +540,31 @@ async function rideTheTurnOn(ride: TurnRide, until: number): Promise<void> {
 }
 
 /**
- * The last stretch of `ride`, on to the end of its watch. A case that finds
- * the ride elsewhere says so, rather than read another stretch's frames: the
- * case before it failed.
+ * The `stretch`th of the three stretches of `ride`'s watch, from 0: on to the
+ * first or second of {@link TURN_SPLITS_METRES}, or to the watch's end. A case
+ * that finds the ride elsewhere says so, rather than read another stretch's
+ * frames: the case before it failed.
  */
-async function rideRoundTheTurn(ride: TurnRide | undefined): Promise<TurnRide> {
-  if (ride?.ridden !== 1) {
-    throw new Error('the case before this one did not ride up to the junction');
+async function rideTheTurnsStretch(
+  ride: TurnRide | undefined,
+  stretch: 0 | 1 | 2,
+): Promise<TurnRide> {
+  if (ride?.ridden !== stretch) {
+    throw new Error('the case before this one did not ride its stretch of the shared ride');
   }
-  await rideTheTurnOn(ride, ride.watch.to);
-  ride.ridden = 2;
+  await rideTheTurnOn(ride, TURN_SPLITS_METRES[stretch] ?? ride.watch.to);
+  ride.ridden = stretch + 1;
   return ride;
 }
 
-/** {@link rideTheTurnTo} and {@link rideRoundTheTurn} in one, for a case that rides it all. */
+/** A ride of the whole of `watch`, for a case that rides it all. */
 async function rideTheTurn(
   key: 'ArrowLeft' | 'ArrowRight' | 'ArrowDown',
-  written: { grade: number; frame: number }[] = [],
-  watch: { readonly from: number; readonly to: number } = {
-    from: WATCH_FROM_METRES,
-    to: WATCH_TO_METRES,
-  },
+  watch: { readonly from: number; readonly to: number },
 ): Promise<readonly Watched[]> {
-  return turnWatched(await rideRoundTheTurn(await rideTheTurnTo(key, watch.to, written, watch)));
+  const ride = await rideToTheTurnsWatch(key, [], watch);
+  await rideTheTurnOn(ride, watch.to);
+  return turnWatched(ride);
 }
 
 /** The frames of `ride`'s watch so far, in the first watched frame's local metres. */
@@ -585,10 +586,12 @@ function turnWatched(ride: TurnRide): readonly Watched[] {
 }
 
 /**
- * Where a {@link TurnRide}'s first stretch ends: **10 m short of the
- * junction**, about half of the watch either side.
+ * Where a {@link TurnRide}'s first two stretches end: **15 m short of the
+ * junction and 8 m past it**, about a third of the watch each — #4701, where
+ * two stretches and the ride there took 4.3 s of a test's 5 s under coverage
+ * on CI.
  */
-const UP_TO_THE_TURN_METRES = JUNCTION_METRES - 10;
+const TURN_SPLITS_METRES: readonly number[] = [JUNCTION_METRES - 15, JUNCTION_METRES + 8];
 
 /** What the turn did, frame to frame. */
 interface Turned {
@@ -711,9 +714,9 @@ function expectNoJump(
 }
 
 describe('an open-world ride turns round the corner at a junction, frame by frame — #3051', () => {
-  // #3161: each turn is one ride its two cases share, in order: up to
-  // {@link UP_TO_THE_TURN_METRES}, then round the corner, which holds the
-  // whole turn's bounds over every frame of the watch.
+  // #3161: each turn is one ride its three cases share, in order: to each of
+  // {@link TURN_SPLITS_METRES}, then round the corner, which holds the whole
+  // turn's bounds over every frame of the watch.
   for (const [name, key, side, cap, reduced] of [
     ['turns left', 'ArrowLeft', 'left', CAMERA_MAXIMUM_YAW_RATE, false],
     ['turns right', 'ArrowRight', 'right', CAMERA_MAXIMUM_YAW_RATE, false],
@@ -721,20 +724,25 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
   ] as const) {
     describe(name, () => {
       let ride: TurnRide | undefined;
-      beforeAll(() => {
+      beforeAll(async () => {
         freshRide();
-        if (!reduced) return;
-        vi.stubGlobal('matchMedia', (query: string) => ({
-          matches: query === '(prefers-reduced-motion: reduce)',
-          addEventListener: () => undefined,
-          removeEventListener: () => undefined,
-        }));
+        if (reduced) {
+          vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query === '(prefers-reduced-motion: reduce)',
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          }));
+        }
+        ride = await rideToTheTurnsWatch(key);
       });
       afterAll(endRide);
 
-      it(`${name}: up to 10 m short of the junction, the drawn rider and the camera with no jump`, async () => {
-        ride = await rideTheTurnTo(key, UP_TO_THE_TURN_METRES);
-        expectNoJump(turned(turnWatched(ride)), cap);
+      it(`${name}: up to 15 m short of the junction, the drawn rider and the camera with no jump`, async () => {
+        expectNoJump(turned(turnWatched(await rideTheTurnsStretch(ride, 0))), cap);
+      });
+
+      it(`${name}: into the corner, the drawn rider and the camera with no jump`, async () => {
+        expectNoJump(turned(turnWatched(await rideTheTurnsStretch(ride, 1))), cap);
       });
 
       it(
@@ -742,7 +750,7 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
           ? 'turns under reduced motion at the gentler cap, and the drawn path still rides the corner'
           : `${name}: the drawn rider and the camera ride round the corner, with no jump`,
         async () => {
-          expectRoundTheCorner(turned(turnWatched(await rideRoundTheTurn(ride))), side, cap);
+          expectRoundTheCorner(turned(turnWatched(await rideTheTurnsStretch(ride, 2))), side, cap);
         },
       );
     });
@@ -762,7 +770,7 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
       // measure, not the jump, as the 2026-11-22 note here asked of it. The
       // control is now a mutation: with `road.ts` §`drawnPath` drawing the
       // press's line at once, this case goes red at metres.
-      const frames = await rideTheTurn('ArrowDown', [], {
+      const frames = await rideTheTurn('ArrowDown', {
         from: PRESS_AT_METRES - 5,
         to: PRESS_AT_METRES + 5,
       });
@@ -776,7 +784,10 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
     const written: { grade: number; frame: number }[] = [];
     let ride: TurnRide | undefined;
     let checked = 0;
-    beforeAll(freshRide);
+    beforeAll(async () => {
+      freshRide();
+      ride = await rideToTheTurnsWatch('ArrowRight', written);
+    });
     afterAll(endRide);
 
     /**
@@ -810,14 +821,21 @@ describe('an open-world ride turns round the corner at a junction, frame by fram
     }
 
     it('asks the trainer for the road’s own grade at the odometer up to the junction', async () => {
-      ride = await rideTheTurnTo('ArrowRight', UP_TO_THE_TURN_METRES, written);
+      await rideTheTurnsStretch(ride, 0);
       // The trainer was written to before the turn.
       expect(written.length).toBeGreaterThan(3);
       expectDrawnOnly();
     });
 
+    it('asks the trainer for the road’s own grade at the odometer into the turn', async () => {
+      const before = written.length;
+      await rideTheTurnsStretch(ride, 1);
+      expect(written.length).toBeGreaterThan(before);
+      expectDrawnOnly();
+    });
+
     it('asks the trainer for the road’s own grade at the odometer through the turn: the corner is drawn only', async () => {
-      await rideRoundTheTurn(ride);
+      await rideTheTurnsStretch(ride, 2);
       // The ride went round: the trainer was written to before and after the turn.
       const atTurn = inputs.findIndex(
         (input) => (input.state.ride.distance as number) >= JUNCTION_METRES,
@@ -1506,6 +1524,9 @@ describe('the owner’s ruling of 2026-11-23: three turns through the real sessi
   beforeAll(async () => {
     freshRide();
     ride = await startTheGridRide();
+    // #4701: and rides it to where the first press's fine frames start, which
+    // the first case read none of and paid for.
+    await rideTheGridOn(ride, pressAtMetres(ride.distances[0] as number) - 15);
   });
   afterAll(endRide);
 
@@ -1594,14 +1615,15 @@ function villageCrossroads(frame: SceneFrame): Plan[] {
 
 /**
  * The frames the lowland ride takes most of the way to its junction on,
- * milliseconds apart: **3000** — #3161. Each frame builds every village along
- * every way out in view, and on 1 s frames the ride to the seventh junction ran
- * past a test's 5 s under coverage on CI. The simulation steps at its own
+ * milliseconds apart: **5000** — #3161, and #4701 (3000 until then). Each frame
+ * builds every village along every way out in view, and on 1 s frames the ride
+ * to the seventh junction ran past a test's 5 s under coverage on CI, and on
+ * 3 s ones near it. The simulation steps at its own
  * rate whatever the frame's (`simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE` is
  * 10 s), so the ride reaches the press where and when it did: only fewer
  * frames are drawn on the way.
  */
-const LOWLAND_APPROACH_FRAME_MS = 3000;
+const LOWLAND_APPROACH_FRAME_MS = 5000;
 
 /**
  * Rides the real game screen over the lowland grid to 110 m short of the
@@ -1630,13 +1652,17 @@ async function rideTheLowlandTo(column: number, realistic = false, east = 0, bac
   });
   await settle();
   const pressAt = junctionAt - back;
-  // #3161: the long way there on frames three times as long, which draw a
-  // third as many of its village-lined frames, then the last 45 m on 1 s
-  // frames as before, so the fine frames start where they did.
+  // #3161: the long way there on frames five times as long, which draw a
+  // fifth as many of its village-lined frames, then the last 45 m on 1 s
+  // frames. #4701: and the last 15 m on quarter-second frames to 3 m short,
+  // where the fine frames start: only the press and the frames either side of
+  // it are read, and the fine frames from 15 m were half of the case's time.
   frameMs = LOWLAND_APPROACH_FRAME_MS;
   for (let frame = 0; frame < 400 && odometer() < pressAt - 60; frame += 1) await pump();
   frameMs = 1000;
   for (let frame = 0; frame < 400 && odometer() < pressAt - 15; frame += 1) await pump();
+  frameMs = 250;
+  for (let frame = 0; frame < 400 && odometer() < pressAt - 3; frame += 1) await pump();
   frameMs = 1000 / 30;
   for (let frame = 0; frame < 400 && odometer() < pressAt; frame += 1) await pump();
   // Inside the prompt, short of the lock, as a rider's press would be.
@@ -1738,62 +1764,93 @@ const MOVED_IN_A_FRAME_METRES = 1;
  */
 const PEOPLE_COMPARED_METRES = PEOPLE_FAR_METRES - 20;
 
-describe('#3095: a village and its billboards past the junction stay through the press, on the real game screen', () => {
-  beforeEach(freshRide);
-  afterEach(endRide);
+/**
+ * One press over the lowland grid, ridden in the hook of the describe that
+ * calls this rather than in the case that reads it — #4701: riding there is
+ * all but a few milliseconds of the case, which took 3.7 s of a test's 5 s
+ * under coverage on CI.
+ */
+function lowlandRide(
+  ...to: Parameters<typeof rideTheLowlandTo>
+): () => Awaited<ReturnType<typeof rideTheLowlandTo>> {
+  let ridden: Awaited<ReturnType<typeof rideTheLowlandTo>> | undefined;
+  beforeAll(async () => {
+    freshRide();
+    ridden = await rideTheLowlandTo(...to);
+  });
+  afterAll(endRide);
+  return () => {
+    if (ridden === undefined) throw new Error('the hook did not ride to the press');
+    return ridden;
+  };
+}
 
-  it('lays the village’s pavements and its crossroads past the fourth junction where they were', async () => {
-    const ridden = await rideTheLowlandTo(4);
-    for (const [what, read] of [
-      ['pavements', villagePavements],
-      ['crossroads', villageCrossroads],
-    ] as const) {
-      const held = heldThroughThePress(ridden, read);
-      expect(held.was, what).toBeGreaterThan(10);
-      expect({ what, kept: held.kept, added: held.added }).toStrictEqual({
-        what,
-        kept: 1,
-        added: 0,
-      });
-    }
+describe('#3095: a village and its billboards past the junction stay through the press, on the real game screen', () => {
+  describe('past the fourth junction', () => {
+    const ride = lowlandRide(4);
+
+    it('lays the village’s pavements and its crossroads past it where they were', () => {
+      const ridden = ride();
+      for (const [what, read] of [
+        ['pavements', villagePavements],
+        ['crossroads', villageCrossroads],
+      ] as const) {
+        const held = heldThroughThePress(ridden, read);
+        expect(held.was, what).toBeGreaterThan(10);
+        expect({ what, kept: held.kept, added: held.added }).toStrictEqual({
+          what,
+          kept: 1,
+          added: 0,
+        });
+      }
+    });
   });
 
-  it('stands the billboards past the sixth junction where they were', async () => {
-    const held = heldThroughThePress(await rideTheLowlandTo(6), (frame) => frame.billboards);
-    expect(held.was).toBeGreaterThanOrEqual(1);
-    expect({ kept: held.kept, added: held.added }).toStrictEqual({ kept: 1, added: 0 });
+  describe('past the seventh junction', () => {
+    const ride = lowlandRide(6);
+
+    it('stands the billboards past it where they were', () => {
+      const held = heldThroughThePress(ride(), (frame) => frame.billboards);
+      expect(held.was).toBeGreaterThanOrEqual(1);
+      expect({ kept: held.kept, added: held.added }).toStrictEqual({ kept: 1, added: 0 });
+    });
   });
 });
 
 describe('#3095: the people and the other cyclists past the junction stay through the press, on the real game screen in the realistic world', () => {
-  beforeEach(freshRide);
-  afterEach(endRide);
-
   // Both are drawn only on the realistic world's top rung (`scene.ts`
   // §`SceneInput.people`), which this ride loads and keeps.
-  it('walks the village’s people past the sixth junction where they walked', async () => {
-    const ridden = await rideTheLowlandTo(5, true);
-    expect(ridden.before.input.people).toBeGreaterThan(0);
-    const held = movingThroughThePress(
-      ridden,
-      (frame) => [...(frame.people?.near ?? []), ...(frame.people?.far ?? [])],
-      MOVED_IN_A_FRAME_METRES,
-      PEOPLE_COMPARED_METRES,
-    );
-    expect({ moved: held.moved, added: held.added }).toStrictEqual({ moved: 0, added: 0 });
-    expect(held.was).toBeGreaterThan(10);
+  describe('the people', () => {
+    const ride = lowlandRide(5, true);
+
+    it('walks the village’s people past the sixth junction where they walked', () => {
+      const ridden = ride();
+      expect(ridden.before.input.people).toBeGreaterThan(0);
+      const held = movingThroughThePress(
+        ridden,
+        (frame) => [...(frame.people?.near ?? []), ...(frame.people?.far ?? [])],
+        MOVED_IN_A_FRAME_METRES,
+        PEOPLE_COMPARED_METRES,
+      );
+      expect({ moved: held.moved, added: held.added }).toStrictEqual({ moved: 0, added: 0 });
+      expect(held.was).toBeGreaterThan(10);
+    });
   });
 
-  it('rides the other cyclists past the seventh junction where they rode', async () => {
+  describe('the other cyclists', () => {
     // A grid moved 14 m east, whose encounters put cyclists past the junction at the press.
-    const ridden = await rideTheLowlandTo(6, true, 14, 104);
-    expect(ridden.before.input.sceneryCyclists).toBe(true);
-    const held = movingThroughThePress(
-      ridden,
-      (frame) => frame.cyclists ?? [],
-      MOVED_IN_A_FRAME_METRES,
-    );
-    expect({ moved: held.moved, added: held.added }).toStrictEqual({ moved: 0, added: 0 });
-    expect(held.was).toBeGreaterThanOrEqual(2);
+    const ride = lowlandRide(6, true, 14, 104);
+
+    it('rides the other cyclists past the seventh junction where they rode', () => {
+      const ridden = ride();
+      expect(ridden.before.input.sceneryCyclists).toBe(true);
+      const held = movingThroughThePress(
+        ridden,
+        (frame) => frame.cyclists ?? [],
+        MOVED_IN_A_FRAME_METRES,
+      );
+      expect({ moved: held.moved, added: held.added }).toStrictEqual({ moved: 0, added: 0 });
+      expect(held.was).toBeGreaterThanOrEqual(2);
+    });
   });
 });

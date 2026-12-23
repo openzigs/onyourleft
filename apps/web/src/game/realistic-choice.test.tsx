@@ -520,9 +520,11 @@ describe('which world a ride draws — #475', () => {
     await frames(hot, SUSTAINED_SAMPLES + 2);
     expect(told).toEqual([...REALISTIC_LADDER.slice(1), qualitySettings(0)]);
     expect(mounted?.container.textContent).toContain(REALISTIC_WORLD_LEFT_NOTICE);
-    // Cool for a long time: the stylised ladder climbs nowhere above its top,
-    // and nothing hands the ride back to the realistic world.
-    await frames(1000 / 60, 3 * (SUSTAINED_SAMPLES + 2));
+    // Cool for a whole decision window, which is all a step up needs: the
+    // stylised ladder climbs nowhere above its top, and nothing hands the ride
+    // back to the realistic world. (Three windows until #4701, and this case
+    // near a test's 5 s under coverage on CI.)
+    await frames(1000 / 60, SUSTAINED_SAMPLES + 2);
     expect(
       told.every((each) => each.world === 'stylised' || REALISTIC_LADDER.slice(1).includes(each)),
     ).toBe(true);

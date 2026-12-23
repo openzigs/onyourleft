@@ -118,12 +118,19 @@ function levelRoute(): RidableRoute {
 
 /**
  * An attempt that rides away from the line as a rider does, then holds about
- * 9.5 m/s for a minute: close enough ahead to sit in.
+ * 9.5 m/s for half a minute: close enough ahead to sit in.
  */
 const STEADY_GHOST: GhostTrack = buildGhostTrack({
-  elapsedSeconds: [0, 4, 8, 68],
-  distanceMetres: [0, 10, 40, 610],
+  elapsedSeconds: [0, 4, 8, 38],
+  distanceMetres: [0, 10, 40, 325],
 });
+
+/**
+ * The frames a ride past the end of {@link STEADY_GHOST} takes: **180**, 45 s.
+ * The attempt held its pace for a minute and the rides were 300 frames until
+ * #4701, 4.8 s of a test's 5 s under coverage on CI.
+ */
+const PAST_THE_GHOST_FRAMES = 180;
 
 /** An attempt that stopped forty metres up the road after four seconds. */
 const SHORT_GHOST: GhostTrack = buildGhostTrack({
@@ -576,7 +583,7 @@ describe('the solo draft in a lap race — #2425 ADR 0066 D-2, restated by #2461
 
 describe('“Your best” after a drafted attempt — #2425, ADR 0066 D-5.1, D-5.6', () => {
   it('says “with its draft” on the settled field, and hands the recording that it was drafted', async () => {
-    const { draft } = await rideSolo({ ownGhost: true, frames: 300 });
+    const { draft } = await rideSolo({ ownGhost: true, frames: PAST_THE_GHOST_FRAMES });
     expect(Math.max(...draft.map((text) => percentOf(text) ?? 0))).toBeGreaterThanOrEqual(10);
     const best = field('Your best') ?? '';
     expect(best).toMatch(/^(Beaten|Matched|Finished)/);
@@ -588,7 +595,7 @@ describe('“Your best” after a drafted attempt — #2425, ADR 0066 D-5.1, D-5
   });
 
   it('hands the recording the in-draft state and the road behind it, frame by frame — #2451, D-5.3', async () => {
-    const { draft } = await rideSolo({ ownGhost: true, frames: 300 });
+    const { draft } = await rideSolo({ ownGhost: true, frames: PAST_THE_GHOST_FRAMES });
     expect(Math.max(...draft.map((text) => percentOf(text) ?? 0))).toBeGreaterThanOrEqual(10);
     expect(stepped.length).toBeGreaterThan(100);
     // The simulation's own counts, never falling within one ride: what the
@@ -633,7 +640,7 @@ describe('“Your best” after a drafted attempt — #2425, ADR 0066 D-5.1, D-5
     // The owner's ruling R-13: the display preference hides the Draft field,
     // and the draft is ridden and the attempt marked exactly as with it on.
     localStorage.setItem(DRAFT_READING_STORAGE_KEY, 'off');
-    const { draft } = await rideSolo({ ownGhost: true, frames: 300 });
+    const { draft } = await rideSolo({ ownGhost: true, frames: PAST_THE_GHOST_FRAMES });
     expect(draft.every((text) => text === undefined)).toBe(true);
     const best = field('Your best') ?? '';
     expect(best).toMatch(/^(Beaten|Matched|Finished)/);
@@ -646,7 +653,7 @@ describe('“Your best” after a drafted attempt — #2425, ADR 0066 D-5.1, D-5
 
   it('reads as before with the switch off', async () => {
     localStorage.setItem(SOLO_DRAFT_STORAGE_KEY, 'off');
-    await rideSolo({ ownGhost: true, frames: 300 });
+    await rideSolo({ ownGhost: true, frames: PAST_THE_GHOST_FRAMES });
     const best = field('Your best') ?? '';
     expect(best).toMatch(/^(Beaten|Matched|Finished)/);
     expect(best).not.toContain('draft');

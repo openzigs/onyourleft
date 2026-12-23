@@ -609,7 +609,11 @@ const STRETCHES = {
 } as const;
 
 describe('the chase camera through a one-point turnaround on the coast — #3122', () => {
-  it.each([
+  // #4701: each ride is two cases, a half of its stretch each, in order. The
+  // second rides on from the first's last frame, with the camera as damped
+  // there; ridden whole, the turn took 5.6 s of a test's 5 s under coverage on
+  // CI.
+  describe.each([
     [3, 30, 60, 'easedIn', 1],
     [3, 30, 60, 'turn', 1],
     [3, 30, 60, 'handedBack', 1],
@@ -619,7 +623,7 @@ describe('the chase camera through a one-point turnaround on the coast — #3122
     // ridden in laps, and the second lap's odometer is a lap past the turn.
     [3, 30, 60, 'turn', 2],
   ] as const)(
-    'stays behind and above the rider and never jumps, the way back %d m over at %d km/h, %d fps: %s, lap %d',
+    'the way back %d m over at %d km/h, %d fps: %s, lap %d',
     (lane, kmh, fps, stretch, lap) => {
       const profile = coastReversal(lane, lap > 1);
       const land = coast(profile);
@@ -643,64 +647,85 @@ describe('the chase camera through a one-point turnaround on the coast — #3122
       let lastYaw: number | undefined;
       let turned = 0;
       let frames = 0;
-      for (let along = turn + from; along <= turn + to; along += speed * seconds) {
-        // As `GameView` composes it: the frame's pose, its heading and
-        // look-ahead damped by the clock, turned to that heading.
-        const frame = sceneFrame({
-          profile,
-          origin,
-          landClass: land,
-          state: {
-            ...start,
-            ride: { ...start.ride, distance: metres(along), speed: speed as never },
-          },
-        });
-        heading = dampedHeading(heading, frame.camera, seconds, false);
-        lookAhead = dampedLookAhead(lookAhead, frame.camera.targetAheadMetres, seconds);
-        const { eye } = cameraRig(turnedPose(frame.camera, heading, lookAhead));
-        const rider = frame.markers.find((marker) => marker.kind === 'rider');
-        if (rider === undefined) throw new Error('no rider drawn');
-        const at = `${(along - turn).toFixed(1)} m from the turn`;
-        const behind = (rider.x - eye.x) * heading.headingX + (rider.z - eye.z) * heading.headingZ;
-        const aside = Math.abs(
-          (rider.x - eye.x) * heading.headingZ - (rider.z - eye.z) * heading.headingX,
-        );
-        const off = Math.abs(eye.y - rider.y - CAMERA_ABOVE_METRES);
-        if (behind < nearest.value) Object.assign(nearest, { value: behind, at });
-        if (behind > farthest.value) Object.assign(farthest, { value: behind, at });
-        if (aside > across.value) Object.assign(across, { value: aside, at });
-        if (off > above.value) Object.assign(above, { value: off, at });
-        if (lastEye !== undefined) {
-          const step = { x: eye.x - lastEye.x, z: eye.z - lastEye.z };
-          if (lastStep !== undefined) {
-            const change = Math.hypot(step.x - lastStep.x, step.z - lastStep.z);
-            if (change > jerk.value) Object.assign(jerk, { value: change, at });
+      let along = turn + from;
+      /** Rides on to `until` metres from the turn, and holds the camera over every frame ridden so far. */
+      const rideOnTo = (until: number): void => {
+        for (; along <= turn + until; along += speed * seconds) {
+          // As `GameView` composes it: the frame's pose, its heading and
+          // look-ahead damped by the clock, turned to that heading.
+          const frame = sceneFrame({
+            profile,
+            origin,
+            landClass: land,
+            state: {
+              ...start,
+              ride: { ...start.ride, distance: metres(along), speed: speed as never },
+            },
+          });
+          heading = dampedHeading(heading, frame.camera, seconds, false);
+          lookAhead = dampedLookAhead(lookAhead, frame.camera.targetAheadMetres, seconds);
+          const { eye } = cameraRig(turnedPose(frame.camera, heading, lookAhead));
+          const rider = frame.markers.find((marker) => marker.kind === 'rider');
+          if (rider === undefined) throw new Error('no rider drawn');
+          const at = `${(along - turn).toFixed(1)} m from the turn`;
+          const behind =
+            (rider.x - eye.x) * heading.headingX + (rider.z - eye.z) * heading.headingZ;
+          const aside = Math.abs(
+            (rider.x - eye.x) * heading.headingZ - (rider.z - eye.z) * heading.headingX,
+          );
+          const off = Math.abs(eye.y - rider.y - CAMERA_ABOVE_METRES);
+          if (behind < nearest.value) Object.assign(nearest, { value: behind, at });
+          if (behind > farthest.value) Object.assign(farthest, { value: behind, at });
+          if (aside > across.value) Object.assign(across, { value: aside, at });
+          if (off > above.value) Object.assign(above, { value: off, at });
+          if (lastEye !== undefined) {
+            const step = { x: eye.x - lastEye.x, z: eye.z - lastEye.z };
+            if (lastStep !== undefined) {
+              const change = Math.hypot(step.x - lastStep.x, step.z - lastStep.z);
+              if (change > jerk.value) Object.assign(jerk, { value: change, at });
+            }
+            lastStep = step;
           }
-          lastStep = step;
+          lastEye = eye;
+          const yaw = Math.atan2(heading.headingX, heading.headingZ);
+          if (lastYaw !== undefined) {
+            turned += Math.abs(Math.atan2(Math.sin(yaw - lastYaw), Math.cos(yaw - lastYaw)));
+          }
+          lastYaw = yaw;
+          frames += 1;
         }
-        lastEye = eye;
-        const yaw = Math.atan2(heading.headingX, heading.headingZ);
-        if (lastYaw !== undefined) {
-          turned += Math.abs(Math.atan2(Math.sin(yaw - lastYaw), Math.cos(yaw - lastYaw)));
+        expect(nearest.value, `behind, ${nearest.at}`).toBeGreaterThanOrEqual(
+          CHASE_BEHIND_METRES[0],
+        );
+        expect(farthest.value, `behind, ${farthest.at}`).toBeLessThanOrEqual(
+          CHASE_BEHIND_METRES[1],
+        );
+        expect(across.value, `across, ${across.at}`).toBeLessThanOrEqual(CHASE_ACROSS_METRES);
+        expect(above.value, `above the rider's road, ${above.at}`).toBeLessThanOrEqual(
+          CHASE_ABOVE_SLACK_METRES,
+        );
+        expect(jerk.value, `the eye's step changed, ${jerk.at}`).toBeLessThanOrEqual(
+          MOST_EYE_JERK_METRES * (60 / fps) ** 2,
+        );
+      };
+
+      it('stays behind and above the rider and never jumps, over the first half', () => {
+        rideOnTo((from + to) / 2);
+        // Non-vacuity: it rode the half.
+        expect(frames).toBeGreaterThan(60);
+      });
+
+      it('stays behind and above the rider and never jumps, over the second half', () => {
+        const before = frames;
+        if (before === 0) throw new Error('the case before this one did not ride the first half');
+        rideOnTo(to);
+        // Non-vacuity: it rode the half, and through the turn the camera
+        // turned round.
+        expect(frames - before).toBeGreaterThan(60);
+        if (stretch === 'turn' || stretch === 'whole') {
+          expect(turned).toBeGreaterThan((160 * Math.PI) / 180);
         }
-        lastYaw = yaw;
-        frames += 1;
-      }
-      expect(nearest.value, `behind, ${nearest.at}`).toBeGreaterThanOrEqual(CHASE_BEHIND_METRES[0]);
-      expect(farthest.value, `behind, ${farthest.at}`).toBeLessThanOrEqual(CHASE_BEHIND_METRES[1]);
-      expect(across.value, `across, ${across.at}`).toBeLessThanOrEqual(CHASE_ACROSS_METRES);
-      expect(above.value, `above the rider's road, ${above.at}`).toBeLessThanOrEqual(
-        CHASE_ABOVE_SLACK_METRES,
-      );
-      expect(jerk.value, `the eye's step changed, ${jerk.at}`).toBeLessThanOrEqual(
-        MOST_EYE_JERK_METRES * (60 / fps) ** 2,
-      );
-      // Non-vacuity: it rode the stretch, and through the turn the camera
-      // turned round.
-      expect(frames).toBeGreaterThan(60);
-      if (stretch === 'turn' || stretch === 'whole') {
-        expect(turned).toBeGreaterThan((160 * Math.PI) / 180);
-      }
+      });
     },
   );
 });

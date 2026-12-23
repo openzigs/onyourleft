@@ -2162,10 +2162,9 @@ export function standingOnGround<
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
-  const quads = claimQuadBoxes(mesh);
   const kept: T[] = [];
   for (const item of items) {
-    const y = groundTop(mesh, across, fanned, bounds, quads, item.x, item.z);
+    const y = groundTop(mesh, across, fanned, bounds, item.x, item.z);
     if (Number.isNaN(y)) continue;
     if (onItsOwn?.(item) === true) {
       kept.push(item);
@@ -2175,8 +2174,7 @@ export function standingOnGround<
     const footprint = footprintOf?.(item);
     if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
-      const fall =
-        y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, quads, item, footprint);
+      const fall = y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, item, footprint);
       if (fall > footprint.depth) continue;
       if (fall > 0) stands = y - fall;
     }
@@ -2210,7 +2208,6 @@ export function groundHeightsUnder(
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
-  const quads = claimQuadBoxes(mesh);
   const count = Math.min(into.length, Math.floor(points.length / 2));
   for (let point = 0; point < count; point += 1) {
     into[point] = groundTop(
@@ -2218,7 +2215,6 @@ export function groundHeightsUnder(
       across,
       fanned,
       bounds,
-      quads,
       points[point * 2] as number,
       points[point * 2 + 1] as number,
     );
@@ -2249,11 +2245,7 @@ export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) =>
   const across = Float64Array.from(rowCrossings(mesh));
   const fanned = Uint8Array.from(fannedPairs(mesh));
   const bounds = Float64Array.from(blockBounds(mesh));
-  // #4709: its own claim on the quads' boxes, kept through the frame: a pair
-  // of rows another reading of the ground has boxed since is boxed again.
-  const quads = claimQuadBoxes(mesh);
-  const reader = (x: number, z: number): number =>
-    groundTop(mesh, across, fanned, bounds, quads, x, z);
+  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
   readers.set(mesh, reader);
   return reader;
 }
@@ -2349,7 +2341,6 @@ function lowestUnder(
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
-  quads: number,
   item: { readonly x: number; readonly z: number; readonly rotation?: number },
   footprint: GroundedFootprint,
 ): number {
@@ -2361,7 +2352,7 @@ function lowestUnder(
     for (const sideways of [-footprint.x, footprint.x]) {
       const x = item.x + sideways * cos + ahead * sin;
       const z = item.z - sideways * sin + ahead * cos;
-      const ground = groundTop(mesh, across, fanned, bounds, quads, x, z);
+      const ground = groundTop(mesh, across, fanned, bounds, x, z);
       if (ground < lowest) lowest = ground;
     }
   }
@@ -2478,53 +2469,93 @@ const BLOCK_PAIRS = 8;
 const BLOCK_SLACK_METRES = 1;
 
 /**
- * Each run of {@link BLOCK_PAIRS} row pairs' box in plan, four numbers a box:
- * the least and most `x`, and the least and most `z`, of every vertex of
- * their rows — both sides, every column — widened by
- * {@link BLOCK_SLACK_METRES}. Lent, like {@link crossings}.
+ * Two sets of boxes in plan, four numbers a box — the least and most `x`, and
+ * the least and most `z`, of every vertex of its rows, both sides, every
+ * column, widened by {@link BLOCK_SLACK_METRES}: first one for each run of
+ * {@link BLOCK_PAIRS} row pairs, then one for each pair (#4701). Lent, like
+ * {@link crossings}.
  *
- * ⚠️ **What lets {@link groundTop} skip a run of pairs without changing its
- * answer** (#1688): an item outside a box is in none of its pairs'
- * triangles, so {@link topOfRowPair} would hand back the height it was given.
- * A coordinate that is not a number is left out of a box, as
- * {@link heightIn} leaves out every triangle with one (its area is not a
- * number); an infinite one makes the box infinite, and its pairs are asked.
+ * ⚠️ **What lets {@link groundTop} skip a run of pairs, or a pair, without
+ * changing its answer** (#1688): an item outside a box is in none of its
+ * pairs' triangles, so {@link topOfRowPair} would hand back the height it was
+ * given. A box with a coordinate in it that is not a number is not one either,
+ * and nothing is outside it: its pairs are asked, and {@link heightIn} leaves
+ * out every triangle with such a corner; an infinite coordinate makes the box
+ * infinite, and its pairs are asked too.
  * Before the boxes every item was measured against every row of the frame,
  * which under the nightly coverage run was the largest share of every test
  * that draws frames (`people.test.ts`, `simulated-rider-wiring.test.tsx`,
  * `corridor-wiring.test.tsx`), past their 5 s timeout on the slower runners.
+ *
+ * ⚠️ **`Math.min` and `Math.max`, not a branch a coordinate, here and in
+ * {@link topOfRowPair}** (#4701): V8's block coverage counts every branch
+ * taken, and these loops are most of a frame drawn under it.
  */
 let blocks = new Float64Array(0);
 
 function blockBounds(mesh: TerrainMesh): Float64Array {
   const { vertices, rows } = mesh;
-  const count = Math.ceil(Math.max(0, rows - 1) / BLOCK_PAIRS);
-  if (blocks.length !== count * 4) {
-    blocks = new Float64Array(count * 4);
+  const pairs = Math.max(0, rows - 1);
+  const count = Math.ceil(pairs / BLOCK_PAIRS);
+  if (blocks.length !== (count + pairs) * 4) {
+    blocks = new Float64Array((count + pairs) * 4);
+  }
+  for (let block = 0; block < count; block += 1) {
+    blocks[block * 4] = Number.POSITIVE_INFINITY;
+    blocks[block * 4 + 1] = Number.NEGATIVE_INFINITY;
+    blocks[block * 4 + 2] = Number.POSITIVE_INFINITY;
+    blocks[block * 4 + 3] = Number.NEGATIVE_INFINITY;
   }
   const perRow = COLUMNS * 2 * 3;
-  for (let block = 0; block < count; block += 1) {
+  // The row before's own box, for the pair the two make.
+  let lastLeastX = Number.NaN;
+  let lastMostX = Number.NaN;
+  let lastLeastZ = Number.NaN;
+  let lastMostZ = Number.NaN;
+  for (let row = 0; row < rows; row += 1) {
     let leastX = Number.POSITIVE_INFINITY;
     let mostX = Number.NEGATIVE_INFINITY;
     let leastZ = Number.POSITIVE_INFINITY;
     let mostZ = Number.NEGATIVE_INFINITY;
-    // Rows `block · 8` to `block · 8 + 8`: the last pair's second row too.
-    const end = (Math.min(rows - 1, (block + 1) * BLOCK_PAIRS) + 1) * perRow;
-    for (let at = block * BLOCK_PAIRS * perRow; at < end; at += 3) {
+    for (let at = row * perRow; at < (row + 1) * perRow; at += 3) {
       const x = vertices[at] as number;
       const z = vertices[at + 2] as number;
-      if (x < leastX) leastX = x;
-      if (x > mostX) mostX = x;
-      if (z < leastZ) leastZ = z;
-      if (z > mostZ) mostZ = z;
+      leastX = Math.min(leastX, x);
+      mostX = Math.max(mostX, x);
+      leastZ = Math.min(leastZ, z);
+      mostZ = Math.max(mostZ, z);
     }
-    blocks[block * 4] = leastX - BLOCK_SLACK_METRES;
-    blocks[block * 4 + 1] = mostX + BLOCK_SLACK_METRES;
-    blocks[block * 4 + 2] = leastZ - BLOCK_SLACK_METRES;
-    blocks[block * 4 + 3] = mostZ + BLOCK_SLACK_METRES;
+    leastX -= BLOCK_SLACK_METRES;
+    mostX += BLOCK_SLACK_METRES;
+    leastZ -= BLOCK_SLACK_METRES;
+    mostZ += BLOCK_SLACK_METRES;
+    if (row > 0) {
+      const pair = (count + row - 1) * 4;
+      const block = Math.floor((row - 1) / BLOCK_PAIRS) * 4;
+      blocks[pair] = Math.min(lastLeastX, leastX);
+      blocks[pair + 1] = Math.max(lastMostX, mostX);
+      blocks[pair + 2] = Math.min(lastLeastZ, leastZ);
+      blocks[pair + 3] = Math.max(lastMostZ, mostZ);
+      blocks[block] = Math.min(blocks[block] as number, blocks[pair]);
+      blocks[block + 1] = Math.max(blocks[block + 1] as number, blocks[pair + 1] as number);
+      blocks[block + 2] = Math.min(blocks[block + 2] as number, blocks[pair + 2] as number);
+      blocks[block + 3] = Math.max(blocks[block + 3] as number, blocks[pair + 3] as number);
+    }
+    lastLeastX = leastX;
+    lastMostX = mostX;
+    lastLeastZ = leastZ;
+    lastMostZ = mostZ;
   }
   return blocks;
 }
+
+/**
+ * How far outside the box of a quad's four corners a point may lie and its two
+ * triangles still be asked, in metres: **0.01** — #4701. {@link heightIn}
+ * takes a point up to a millionth of a triangle's size outside it, and no
+ * triangle a corridor draws is a kilometre across: two millimetres at most.
+ */
+const QUAD_SLACK_METRES = 1e-2;
 
 /** The highest ground triangle's height over a point in plan, or `NaN` where there is none. */
 function groundTop(
@@ -2532,23 +2563,22 @@ function groundTop(
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
-  quads: number,
   x: number,
   z: number,
 ): number {
   let top = Number.NaN;
   const { undrawn } = mesh;
   const pairs = mesh.rows - 1;
+  const blockCount = Math.ceil(pairs / BLOCK_PAIRS);
   for (let first = 0; first < pairs; first += BLOCK_PAIRS) {
     const box = (first / BLOCK_PAIRS) * 4;
-    if (
-      x < (bounds[box] as number) ||
-      x > (bounds[box + 1] as number) ||
-      z < (bounds[box + 2] as number) ||
-      z > (bounds[box + 3] as number)
-    ) {
-      continue;
-    }
+    const outside = Math.max(
+      (bounds[box] as number) - x,
+      x - (bounds[box + 1] as number),
+      (bounds[box + 2] as number) - z,
+      z - (bounds[box + 3] as number),
+    );
+    if (outside > 0) continue;
     const last = Math.min(pairs, first + BLOCK_PAIRS);
     // How far past a row's cross-section the point is along the road,
     // written out rather than a function called for each row (#1688).
@@ -2565,7 +2595,14 @@ function groundTop(
         undrawn?.[row] !== LEFT_OUT &&
         ((behind >= -CROSSING_SLACK_METRES && ahead <= CROSSING_SLACK_METRES) || fanned[row] === 1)
       ) {
-        top = topOfRowPair(mesh.vertices, row, quads, x, z, top);
+        const pair = (blockCount + row) * 4;
+        const beyond = Math.max(
+          (bounds[pair] as number) - x,
+          x - (bounds[pair + 1] as number),
+          (bounds[pair + 2] as number) - z,
+          z - (bounds[pair + 3] as number),
+        );
+        if (!(beyond > 0)) top = topOfRowPair(mesh.vertices, row, x, z, top);
       }
       behind = ahead;
     }
@@ -2573,136 +2610,62 @@ function groundTop(
   return top;
 }
 
-/** The quads between two rows: both sides, every band. */
-const QUADS_PER_PAIR = 2 * TERRAIN_BANDS;
-
-/**
- * How far outside a quad's box in plan a point may lie and its two triangles
- * still be asked, in metres: **1 cm**, and {@link QUAD_SLACK_SHARE} of the
- * box's own size — #4709. {@link heightIn} takes a point up to a millionth of
- * a triangle's own size outside it, which is two millionths of the box's at
- * most; the centimetre is for a sliver, whose test's rounding reaches a few
- * micrometres. Only which triangles are asked depends on it; the triangles
- * decide.
- */
-const QUAD_SLACK_METRES = 1e-2;
-
-/** The share of a quad's box — its width and its depth together — it is widened by: a hundred-thousandth. */
-const QUAD_SLACK_SHARE = 1e-5;
-
-/**
- * Each quad's box in plan, four numbers a quad — its least and most `x`, its
- * least and most `z`, widened by {@link QUAD_SLACK_METRES} — for the pairs of
- * rows {@link quadClaims} says are boxed. Lent, like {@link crossings}, and
- * only ever grown: a pair's place in it does not depend on the mesh.
- *
- * ⚠️ **What lets {@link topOfRowPair} pass over a quad without changing its
- * answer** (#4709): a point outside a quad's box is in neither of its
- * triangles, so {@link heightIn} would hand back the height it was given. A
- * pair of rows holds 48 triangles and a point is in one of them, or two on
- * an edge; until the boxes all 48 were measured for every point, which with
- * a town's side streets laid on every frame's ground (`nearby-streets.ts`
- * §`layOnDrawnGround`, 4 600 vertices in a grid of streets) was a quarter of
- * the work of building the frame's scene. A coordinate that is not a number
- * is left out of a box, as {@link blockBounds} leaves it out.
- */
-let quadBoxes = new Float64Array(0);
-
-/**
- * Which reading of the ground each pair of rows' boxes in {@link quadBoxes}
- * were made for: the number {@link claimQuadBoxes} handed that reading. A
- * pair is boxed the first time a reading asks it, so a reading of a few
- * points boxes a few pairs.
- */
-let quadClaims = new Float64Array(0);
-
-/** The last claim handed out. @see claimQuadBoxes */
-let quadClaim = 0;
-
-/**
- * A claim on {@link quadBoxes} for one reading of `mesh`: a number no other
- * reading has, so no box made for another mesh — or for this one before its
- * vertices were written again — is ever read as this reading's. A reading
- * that outlives others ({@link groundHeightReader}) keeps its claim, and
- * boxes again any pair a later reading has boxed since.
- */
-function claimQuadBoxes(mesh: TerrainMesh): number {
-  const pairs = Math.max(0, mesh.rows - 1);
-  if (quadClaims.length < pairs) {
-    quadClaims = new Float64Array(pairs);
-    quadBoxes = new Float64Array(pairs * QUADS_PER_PAIR * 4);
-  }
-  quadClaim += 1;
-  return quadClaim;
-}
-
-/** Writes the boxes of the quads between `row` and the next into {@link quadBoxes}. */
-function boxQuads(vertices: Float32Array, row: number): void {
-  const perRow = COLUMNS * 2;
-  let box = row * QUADS_PER_PAIR * 4;
-  for (let side = 0; side < 2; side += 1) {
-    for (let band = 0; band < TERRAIN_BANDS; band += 1) {
-      const a = (row * perRow + side * COLUMNS + band) * 3;
-      const c = a + perRow * 3;
-      let leastX = Number.POSITIVE_INFINITY;
-      let mostX = Number.NEGATIVE_INFINITY;
-      let leastZ = Number.POSITIVE_INFINITY;
-      let mostZ = Number.NEGATIVE_INFINITY;
-      // The quad's four corners: two of this row, two of the next.
-      for (let corner = 0; corner < 4; corner += 1) {
-        const at = (corner < 2 ? a : c) + (corner % 2) * 3;
-        const x = vertices[at] as number;
-        const z = vertices[at + 2] as number;
-        if (x < leastX) leastX = x;
-        if (x > mostX) mostX = x;
-        if (z < leastZ) leastZ = z;
-        if (z > mostZ) mostZ = z;
-      }
-      const slack = QUAD_SLACK_METRES + (mostX - leastX + (mostZ - leastZ)) * QUAD_SLACK_SHARE;
-      quadBoxes[box] = leastX - slack;
-      quadBoxes[box + 1] = mostX + slack;
-      quadBoxes[box + 2] = leastZ - slack;
-      quadBoxes[box + 3] = mostZ + slack;
-      box += 4;
-    }
-  }
-}
-
 /**
  * The higher of `top` and every ground triangle's height over a point between
  * `row` and the next, either side. `NaN` stays `NaN` only where none is under it.
- * `quads` is the reading's claim on the quads' boxes ({@link claimQuadBoxes}),
- * which say which quads the point can be in (#4709).
  */
 function topOfRowPair(
   vertices: Float32Array,
   row: number,
-  quads: number,
   x: number,
   z: number,
   top: number,
 ): number {
-  if (quadClaims[row] !== quads) {
-    boxQuads(vertices, row);
-    quadClaims[row] = quads;
-  }
   const perRow = COLUMNS * 2;
   let highest = top;
-  let box = row * QUADS_PER_PAIR * 4;
   for (let side = 0; side < 2; side += 1) {
-    for (let band = 0; band < TERRAIN_BANDS; band += 1, box += 4) {
-      if (!(
-        x >= (quadBoxes[box] as number) &&
-        x <= (quadBoxes[box + 1] as number) &&
-        z >= (quadBoxes[box + 2] as number) &&
-        z <= (quadBoxes[box + 3] as number)
-      )) {
-        continue;
-      }
-      const a = row * perRow + side * COLUMNS + band;
+    const first = row * perRow + side * COLUMNS;
+    // The box of the two rows' vertices at the band's inner column.
+    let innerLeastX = Math.min(
+      vertices[first * 3] as number,
+      vertices[(first + perRow) * 3] as number,
+    );
+    let innerMostX = Math.max(
+      vertices[first * 3] as number,
+      vertices[(first + perRow) * 3] as number,
+    );
+    let innerLeastZ = Math.min(
+      vertices[first * 3 + 2] as number,
+      vertices[(first + perRow) * 3 + 2] as number,
+    );
+    let innerMostZ = Math.max(
+      vertices[first * 3 + 2] as number,
+      vertices[(first + perRow) * 3 + 2] as number,
+    );
+    for (let band = 0; band < TERRAIN_BANDS; band += 1) {
+      const a = first + band;
       const b = a + 1;
       const c = a + perRow;
       const d = c + 1;
+      const bx = vertices[b * 3] as number;
+      const bz = vertices[b * 3 + 2] as number;
+      const dx = vertices[d * 3] as number;
+      const dz = vertices[d * 3 + 2] as number;
+      const leastX = Math.min(bx, dx);
+      const mostX = Math.max(bx, dx);
+      const leastZ = Math.min(bz, dz);
+      const mostZ = Math.max(bz, dz);
+      const outside = Math.max(
+        Math.min(innerLeastX, leastX) - x,
+        x - Math.max(innerMostX, mostX),
+        Math.min(innerLeastZ, leastZ) - z,
+        z - Math.max(innerMostZ, mostZ),
+      );
+      innerLeastX = leastX;
+      innerMostX = mostX;
+      innerLeastZ = leastZ;
+      innerMostZ = mostZ;
+      if (outside > QUAD_SLACK_METRES) continue;
       // {@link terrainIndices}' two triangles of the quad, whichever way wound.
       highest = heightIn(vertices, a, b, c, x, z, highest);
       highest = heightIn(vertices, b, d, c, x, z, highest);
@@ -4282,6 +4245,9 @@ export function clearReach(
   return reach;
 }
 
+/** {@link seamReach}'s: how far each row faces the way the row asked about does. Lent, #469. */
+let lentFacing = new Float64Array(0);
+
 /**
  * How far out along each row's normal, each side, the ground stays nearer to
  * that row's own point of the road than to another leg of it whose ground
@@ -4376,17 +4342,23 @@ function seamReach(
     most = Math.max(most, turned);
   }
   if (!(most - least > SEAM_TURN_RADIANS)) return out;
+  if (lentFacing.length < centre.length) lentFacing = new Float64Array(centre.length);
+  const facing = lentFacing;
   for (let row = 0; row <= last; row += 1) {
     if (retraced[row] !== KEPT) continue;
     const point = centre[row] as CorridorPoint;
     const nx = normals[row * 2] as number;
     const nz = normals[row * 2 + 1] as number;
-    // Every point but the row's own and the corridor's two ends — and none
-    // facing within a right angle of this row, which rule 1 refuses anyway:
-    // on a bend that is most of them, refused in two multiplications.
+    // How far each row faces this one's way. First of all, since rule 1
+    // refuses whatever faces within a right angle of it: on a bend that is
+    // most of them, refused on one number (#4701).
+    for (let k = 0; k <= last; k += 1) {
+      facing[k] = (normals[k * 2] as number) * nx + (normals[k * 2 + 1] as number) * nz;
+    }
+    // Every point but the row's own and the corridor's two ends.
     for (let k = 1; k < last; k += 1) {
+      if ((facing[k] as number) > 0) continue;
       if (k === row || retraced[k] !== KEPT || pass[k] !== pass[row]) continue;
-      if ((normals[k * 2] as number) * nx + (normals[k * 2 + 1] as number) * nz > 0) continue;
       const each = centre[k] as CorridorPoint;
       const dx = each.x - point.x;
       const dz = each.z - point.z;
@@ -4399,16 +4371,11 @@ function seamReach(
     }
     // Every stretch but the row's own two, either side of it.
     for (let segment = 0; segment < last; segment += 1) {
+      // No stretch whose both ends face within a right angle of it.
+      if (Math.min(facing[segment] as number, facing[segment + 1] as number) > 0) continue;
       if (segment === row || segment === row - 1) continue;
       if (retraced[segment] !== KEPT || retraced[segment + 1] !== KEPT) continue;
       if (pass[segment] !== pass[row] || pass[segment + 1] !== pass[row]) continue;
-      // And no stretch whose both ends face within a right angle of it.
-      if (
-        (normals[segment * 2] as number) * nx + (normals[segment * 2 + 1] as number) * nz > 0 &&
-        (normals[segment * 2 + 2] as number) * nx + (normals[segment * 2 + 3] as number) * nz > 0
-      ) {
-        continue;
-      }
       const from = centre[segment] as CorridorPoint;
       const to = centre[segment + 1] as CorridorPoint;
       // A square root rather than `Math.hypot`, which returns a fresh number
