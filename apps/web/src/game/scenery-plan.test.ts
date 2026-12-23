@@ -31,8 +31,16 @@ import {
   hedgeFoldOf,
   fenceVariantOf,
   instanceBuild,
+  instanceLean,
+  LEAN_BOUND_RADIANS,
+  LEANING_SETTINGS,
+  leanShift,
   PLAN_SLOTS,
+  regionalVariant,
+  ROCK_PLAN,
   ROCK_SEAT,
+  ROCK_SEATS,
+  ROCK_SHAPES_A_SETTING,
   rockSeat,
   SCENERY_PLAN,
   SCENERY_SETTINGS,
@@ -41,6 +49,8 @@ import {
   slotTable,
   speciesIn,
   speciesOfShape,
+  SPRUCE_LATITUDE_DEGREES,
+  turnsInAutumnShape,
   type PlannedKind,
   type ScenerySetting,
 } from './scenery-plan';
@@ -74,7 +84,16 @@ describe('what a setting grows — #3252', () => {
       'poplar',
       'spruce',
     ]);
-    expect(grownIn(SCENERY_SETTINGS, ['shrub'])).toEqual(['laurel', 'scrub', 'thorn']);
+    // #4669: and four more bushes, one of each habit.
+    expect(grownIn(SCENERY_SETTINGS, ['shrub'])).toEqual([
+      'fern',
+      'flowering-bush',
+      'laurel',
+      'round-bush',
+      'scrub',
+      'thorn',
+      'upright-bush',
+    ]);
   });
 
   it('chooses them BY the setting: a park is not a hedgerow and neither is the forest', () => {
@@ -104,12 +123,22 @@ describe('what a setting grows — #3252', () => {
 
   it('leaves the world with no map exactly as it was: each slot the shape variant % count drew', () => {
     const committed = realisticVegetation('generated');
+    // #4669: the shrubs and the rock that were all there was until then —
+    // the first two and the first of what is committed now.
+    const before = {
+      'tree-broadleaf': committed['tree-broadleaf'].map((model) => model.name),
+      'tree-conifer': committed['tree-conifer'].map((model) => model.name),
+      shrub: ['shrub_02_a', 'shrub_02_c'],
+      rock: ['boulder_01'],
+    };
+    expect(committed.shrub.slice(0, 2).map((model) => model.name)).toEqual(before.shrub);
+    expect(committed.rock.slice(0, 1).map((model) => model.name)).toEqual(before.rock);
     for (const kind of [...PLANTED, 'rock'] as const) {
-      const models = committed[kind];
+      const models = before[kind];
       for (let slot = 0; slot < SCATTER_VARIANT_SLOTS; slot += 1) {
-        const before = models[slot % models.length]?.name;
-        expect(shapeNameFor(kind, undefined, slot), `${kind} ${String(slot)}`).toBe(before);
-        expect(shapeNameFor(kind, 'wild', slot)).toBe(before);
+        const was = models[slot % models.length];
+        expect(shapeNameFor(kind, undefined, slot), `${kind} ${String(slot)}`).toBe(was);
+        expect(shapeNameFor(kind, 'wild', slot)).toBe(was);
       }
     }
     expect(PLAN_SLOTS).toBe(SCATTER_VARIANT_SLOTS);
@@ -171,7 +200,224 @@ describe('what a setting grows — #3252', () => {
     expect(shapeNameFor('tree-broadleaf', 'park', Number.NaN)).toBe(
       shapeNameFor('tree-broadleaf', 'park', 0),
     );
-    expect(shapeNameFor('rock', 'park', 3)).toBe('boulder_01');
+    // #4669: a rock is planned by its setting too, and folded the same way.
+    expect(shapeNameFor('rock', 'park', 3)).toBe('rock_field_block');
+    expect(shapeNameFor('rock', 'park', 9)).toBe(shapeNameFor('rock', 'park', 3));
+    expect(shapeNameFor('rock', undefined, 3)).toBe('boulder_01');
+  });
+});
+
+describe('more bushes and rocks, by the ground they stand on — #4669', () => {
+  const NEW_BUSHES = {
+    'round-bush': 'othonna_cerarioides_g',
+    'upright-bush': 'othonna_cerarioides_d',
+    fern: 'fern_02_b',
+    'flowering-bush': 'didelta_spinosa_small',
+  } as const;
+  const NEW_ROCKS = [
+    'rock_moss_slab',
+    'rock_moss_block',
+    'rock_field_low',
+    'rock_field_block',
+    'rock_stone_group',
+  ] as const;
+  const rocksOf = (setting: ScenerySetting): string[] => [...new Set(ROCK_PLAN[setting])].sort();
+  const bushesOf = (setting: ScenerySetting): string[] => grownIn([setting], ['shrub']) as string[];
+
+  it('grows four more bushes, each a committed model of its own and each somewhere', () => {
+    const committed = realisticVegetation('generated').shrub.map((model) => model.name);
+    for (const [id, shape] of Object.entries(NEW_BUSHES)) {
+      const species = SCENERY_SPECIES.find((each) => each.id === id);
+      expect(species?.kind, id).toBe('shrub');
+      expect(species?.making, id).toBe('committed');
+      expect(species?.shapes, id).toEqual([shape]);
+      expect(committed, id).toContain(shape);
+    }
+    expect(committed).toHaveLength(6);
+    // By the setting: ferns under trees, a flowering bush in a park, a round
+    // one in open country and a hedge, an upright one in pasture.
+    expect(bushesOf('wood')).toEqual(['fern', 'scrub']);
+    expect(bushesOf('wood-edge')).toEqual(['fern', 'thorn']);
+    expect(bushesOf('open')).toEqual(['round-bush', 'thorn']);
+    expect(bushesOf('hedgerow')).toEqual(['round-bush', 'thorn']);
+    expect(bushesOf('pasture')).toEqual(['thorn', 'upright-bush']);
+    expect(bushesOf('park')).toEqual(['flowering-bush', 'laurel']);
+    // A street's and a garden's are #4385's, sized to those two shapes.
+    expect(bushesOf('street')).toEqual(['laurel', 'thorn']);
+    expect(bushesOf('garden')).toEqual(['laurel', 'thorn']);
+    expect(bushesOf('wild')).toEqual(['scrub']);
+  });
+
+  it('draws five more rocks, each a committed model and each somewhere, and names no other', () => {
+    const committed = realisticVegetation('generated').rock.map((model) => model.name);
+    expect(committed).toEqual(['boulder_01', ...NEW_ROCKS]);
+    const named = new Set(SCENERY_SETTINGS.flatMap((setting) => ROCK_PLAN[setting]));
+    expect([...named].sort()).toEqual([...committed].sort());
+    for (const setting of SCENERY_SETTINGS) expect(ROCK_PLAN[setting]).toHaveLength(PLAN_SLOTS);
+  });
+
+  it('matches a rock to its ground: moss in a wood, grey stones on farmland, the boulder alone with no map', () => {
+    expect(rocksOf('wood')).toEqual(['rock_moss_block', 'rock_moss_slab']);
+    expect(rocksOf('wood-edge')).toEqual(['rock_moss_block', 'rock_stone_group']);
+    expect(rocksOf('pasture')).toEqual(['rock_field_low', 'rock_stone_group']);
+    expect(rocksOf('hedgerow')).toEqual(['rock_field_low', 'rock_stone_group']);
+    expect(rocksOf('open')).toEqual(['boulder_01', 'rock_field_block']);
+    expect(rocksOf('wild')).toEqual(['boulder_01']);
+    // No mossy rock out of the trees, and no bare grey block under them.
+    for (const setting of SCENERY_SETTINGS) {
+      const mossy = rocksOf(setting).filter((name) => name.startsWith('rock_moss_'));
+      if (setting !== 'wood' && setting !== 'wood-edge') expect(mossy, setting).toEqual([]);
+    }
+    expect(rocksOf('wood')).not.toContain('rock_field_block');
+  });
+
+  it('names at most two rocks a setting, one call more than the boulder, and `wild` none more', () => {
+    expect(ROCK_SHAPES_A_SETTING).toBe(2);
+    for (const setting of SCENERY_SETTINGS) {
+      expect(rocksOf(setting).length, setting).toBeLessThanOrEqual(ROCK_SHAPES_A_SETTING);
+    }
+    expect(rocksOf('wild')).toHaveLength(1);
+  });
+
+  it('grows no tender bush in the boreal belt: a wood’s fern is its scrub and a park’s flowering bush its laurel', () => {
+    const north = SPRUCE_LATITUDE_DEGREES + 1;
+    const tender = (shape: string): boolean => speciesOfShape(shape)?.tender === true;
+    expect(tender('fern_02_b') && tender('didelta_spinosa_small')).toBe(true);
+    expect(tender('othonna_cerarioides_g') || tender('othonna_cerarioides_d')).toBe(false);
+    let moved = 0;
+    for (const setting of SCENERY_SETTINGS) {
+      for (let variant = 0; variant < PLAN_SLOTS; variant += 1) {
+        const own = shapeNameFor('shrub', setting, variant);
+        const there = shapeNameFor(
+          'shrub',
+          setting,
+          regionalVariant('shrub', setting, variant, north),
+        );
+        expect(tender(there), `${setting} ${String(variant)}`).toBe(false);
+        // A hardy bush is itself, and south of the belt every bush is.
+        if (!tender(own)) expect(there).toBe(own);
+        else moved += 1;
+        expect(regionalVariant('shrub', setting, variant, north - 2)).toBe(variant);
+        // Either hemisphere.
+        expect(regionalVariant('shrub', setting, variant, -north)).toBe(
+          regionalVariant('shrub', setting, variant, north),
+        );
+      }
+    }
+    // Non-vacuity: three slots of a wood, two of a wood's edge and two of a park.
+    expect(moved).toBe(7);
+    expect(shapeNameFor('shrub', 'wood', regionalVariant('shrub', 'wood', 0, north))).toBe(
+      'shrub_02_a',
+    );
+    expect(shapeNameFor('shrub', 'park', regionalVariant('shrub', 'park', 1, north))).toBe(
+      'grown_laurel',
+    );
+    // With no map there is no setting, and nothing moves.
+    expect(regionalVariant('shrub', undefined, 1, north)).toBe(1);
+    expect(regionalVariant('rock', 'wood', 1, north)).toBe(1);
+  });
+
+  it('turns the bushes that shed their leaves in autumn, and no evergreen, tree or rock by this rule', () => {
+    expect(['fern_02_b', 'didelta_spinosa_small'].map(turnsInAutumnShape)).toEqual([true, true]);
+    for (const shape of [
+      'othonna_cerarioides_g',
+      'othonna_cerarioides_d',
+      'shrub_02_a',
+      'shrub_02_c',
+      'grown_thorn',
+      'grown_laurel',
+      'generated_oak_a',
+      'boulder_01',
+      'rock_moss_slab',
+      'no-such-shape',
+    ]) {
+      expect(turnsInAutumnShape(shape), shape).toBe(false);
+    }
+  });
+});
+
+describe('a tree and a bush lean a little — #4669', () => {
+  const scratch = (): { tilt: number; azimuth: number } => ({ tilt: 0, azimuth: 0 });
+  const standing = (
+    kind: string,
+    setting: ScenerySetting | undefined,
+    place: number,
+  ): { kind: string; x: number; z: number; setting?: ScenerySetting } => ({
+    kind,
+    x: place * 4.3 + 1.7,
+    z: place * 9.1 - 3,
+    ...(setting === undefined ? {} : { setting }),
+  });
+
+  it('leans each by up to its kind’s bound, about an axis of its own, the same every time', () => {
+    expect(LEAN_BOUND_RADIANS['tree-broadleaf']).toBeCloseTo((3 * Math.PI) / 180, 12);
+    expect(LEAN_BOUND_RADIANS['tree-conifer']).toBeCloseTo((2 * Math.PI) / 180, 12);
+    expect(LEAN_BOUND_RADIANS.shrub).toBeCloseTo((5 * Math.PI) / 180, 12);
+    for (const kind of PLANTED) {
+      const leans = Array.from({ length: 300 }, (_, place) => ({
+        ...instanceLean(standing(kind, 'pasture', place), scratch()),
+      }));
+      for (const lean of leans) {
+        expect(lean.tilt).toBeGreaterThanOrEqual(0);
+        expect(lean.tilt).toBeLessThanOrEqual(LEAN_BOUND_RADIANS[kind]);
+        expect(lean.azimuth).toBeGreaterThanOrEqual(0);
+        expect(lean.azimuth).toBeLessThan(Math.PI * 2);
+      }
+      // No two alike, the whole bound used, and every way round.
+      expect(new Set(leans.map((lean) => lean.tilt.toFixed(6))).size).toBeGreaterThan(290);
+      expect(Math.max(...leans.map((lean) => lean.tilt))).toBeGreaterThan(
+        LEAN_BOUND_RADIANS[kind] * 0.95,
+      );
+      const quarters = new Set(leans.map((lean) => Math.floor(lean.azimuth / (Math.PI / 2))));
+      expect([...quarters].sort()).toEqual([0, 1, 2, 3]);
+      // The same route always looks the same.
+      expect({ ...instanceLean(standing(kind, 'pasture', 7), scratch()) }).toEqual(leans[7]);
+    }
+  });
+
+  it('leans by where it stands and not by its setting or its kind’s slot, on a stream of its own', () => {
+    const park = { ...instanceLean(standing('tree-broadleaf', 'park', 11), scratch()) };
+    const wood = { ...instanceLean(standing('tree-broadleaf', 'wood', 11), scratch()) };
+    expect(park).toEqual(wood);
+    // Not the build's hash nor the rock's seat: a tall tree is not always a leaning one.
+    const place = standing('tree-broadleaf', 'park', 11);
+    const seat = rockSeat(place.x, place.z, { sink: 0, tilt: 0, azimuth: 0 });
+    expect(park.azimuth).not.toBeCloseTo(seat.azimuth, 6);
+  });
+
+  it('CONTROL: stands plumb with no map, on a street and in a garden, and a rock, a post and a house always', () => {
+    expect([...LEANING_SETTINGS].sort()).toEqual([
+      'hedgerow',
+      'open',
+      'park',
+      'pasture',
+      'wood',
+      'wood-edge',
+    ]);
+    for (let place = 0; place < 50; place += 1) {
+      for (const kind of PLANTED) {
+        for (const setting of [undefined, 'wild', 'street', 'garden'] as const) {
+          expect(instanceLean(standing(kind, setting, place), scratch()).tilt).toBe(0);
+          expect(leanShift(standing(kind, setting, place), 7)).toBe(0);
+        }
+      }
+      for (const kind of ['rock', 'post', 'building', 'fence']) {
+        expect(instanceLean(standing(kind, 'park', place), scratch()).tilt).toBe(0);
+      }
+    }
+  });
+
+  it('says how far its top moves, which is what a guard adds: under 0.4 m for the tallest tree', () => {
+    const tree = standing('tree-broadleaf', 'park', 3);
+    const lean = instanceLean(tree, scratch());
+    expect(lean.tilt).toBeGreaterThan(0);
+    expect(leanShift(tree, 6)).toBeCloseTo(Math.sin(lean.tilt) * 6, 12);
+    expect(leanShift(tree, 0)).toBe(0);
+    expect(leanShift(tree, -2)).toBe(0);
+    // The tallest drawn: a broadleaf 4.5 m to its reach's top at the largest drawn scale.
+    expect(Math.sin(LEAN_BOUND_RADIANS['tree-broadleaf']) * 4.5 * DRAWN_SCALE_HIGHEST).toBeLessThan(
+      0.4,
+    );
   });
 });
 
@@ -308,6 +554,35 @@ describe('a rock sits in the ground — #3252', () => {
     expect(rockSeat(12, 34, { sink: 0, tilt: 0, azimuth: 0 })).toEqual(
       rockSeat(12, 34, { sink: 0, tilt: 0, azimuth: 0 }),
     );
+  });
+
+  it('seats a group of stones barely and all but level, a low stone less, and the others as before — #4669', () => {
+    const seat = (shape?: string): { sink: number; tilt: number; azimuth: number } =>
+      rockSeat(12, 34, { sink: 0, tilt: 0, azimuth: 0 }, shape);
+    expect(Object.keys(ROCK_SEATS).sort()).toEqual(['rock_field_low', 'rock_stone_group']);
+    for (const [shape, bound] of Object.entries(ROCK_SEATS)) {
+      for (let place = 0; place < 200; place += 1) {
+        const sat = rockSeat(place * 4.3, place * 9.1, { sink: 0, tilt: 0, azimuth: 0 }, shape);
+        expect(sat.sink, shape).toBeGreaterThanOrEqual(bound.sink[0]);
+        expect(sat.sink, shape).toBeLessThanOrEqual(bound.sink[1]);
+        expect(sat.tilt, shape).toBeLessThanOrEqual(bound.tiltRadians);
+      }
+      // Shallower than any boulder sits, and flatter.
+      expect(bound.sink[1], shape).toBeLessThanOrEqual(ROCK_SEAT.sink[0] + 0.07);
+      expect(bound.tiltRadians, shape).toBeLessThan(ROCK_SEAT.tiltRadians);
+      expect(bound.sink[0], shape).toBeGreaterThan(0);
+    }
+    const group = ROCK_SEATS['rock_stone_group'];
+    // Its smallest stone is 0.3 of its largest: sunk a tenth of the tallest, none is buried.
+    expect(group?.sink[1]).toBeLessThanOrEqual(0.1);
+    expect(group?.tiltRadians).toBeCloseTo((3 * Math.PI) / 180, 12);
+    expect(seat('rock_stone_group').sink).toBeLessThan(seat().sink);
+    // The boulder, every other rock, and a rock asked of no shape: the seat it had.
+    for (const shape of ['boulder_01', 'rock_moss_slab', 'rock_moss_block', 'rock_field_block']) {
+      expect(seat(shape), shape).toEqual(seat());
+    }
+    // The same way round whatever it is: the hash is of where it stands.
+    expect(seat('rock_stone_group').azimuth).toBe(seat().azimuth);
   });
 });
 

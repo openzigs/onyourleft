@@ -395,8 +395,8 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly attribution?: string | undefined;
   /**
-   * The corridor of map data this ride's world was given at the press —
-   * #2290. With it the plan view is a street map around the rider
+   * The corridor of map data this ride's world was given — at the press, or
+   * once a late read is taken up (#4408) — #2290. With it the plan view is a street map around the rider
    * (`StreetMap.tsx`), drawn from this and never from a request; `undefined`
    * on every ride with no corridor, which draws the route's outline as before.
    * A workout's strip still takes the panel while one runs. `GameView` hands

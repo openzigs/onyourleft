@@ -1192,6 +1192,7 @@ describe('a Delivery ride keeps no target — #1817, ADR 0059 D-4', () => {
         rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
+        storage: { getItem: () => null, setItem: () => undefined },
       }),
     );
     // Not vacuous: the ride was pushed, its FIT inside the request.
@@ -1353,6 +1354,7 @@ describe('a ride on a built-in level keeps no target either — #2362, ADR 0065 
         rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
+        storage: { getItem: () => null, setItem: () => undefined },
       }),
     );
     expect(report.pushed).toBe(1);

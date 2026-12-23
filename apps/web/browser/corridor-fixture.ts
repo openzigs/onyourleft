@@ -55,15 +55,23 @@ export const CORRIDOR_ARCHIVE_FILE = 'corridor-fixture.pmtiles';
 export const LONG_CORRIDOR_ARCHIVE_FILE = 'corridor-fixture-long.pmtiles';
 
 /**
+ * How long #4408's late ride is: past the road ADR 0116 D-2 keeps out of a
+ * late corridor, which is all of the two-kilometre road. The long archive
+ * covers it, being the same road's.
+ */
+export const LATE_CORRIDOR_ROUTE_METRES = 5_000;
+
+/**
  * Two level kilometres due north: a corridor of a handful of z15 tiles. `long`:
  * 250 km, whose corridor is past the cap, so a read is exactly
- * `CORRIDOR_MAX_TILES` tiles — #1539's performance budget.
+ * `CORRIDOR_MAX_TILES` tiles — #1539's performance budget. A number is that many
+ * metres of the same road.
  */
 export function corridorFixtureRoute(
-  long = false,
+  long: boolean | number = false,
   elevation: (along: number) => number = () => 10,
 ): RouteProfile {
-  return northRoute(long ? 250_000 : 2_000, elevation);
+  return northRoute(typeof long === 'number' ? long : long ? 250_000 : 2_000, elevation);
 }
 
 /**

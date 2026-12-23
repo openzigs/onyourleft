@@ -61,6 +61,8 @@ import {
   workoutRow,
   type WorkoutRow,
 } from '../workouts/library';
+import { deviceStorage } from '../game/hud/announce-preference';
+import { clearChangedBySync } from '../workouts/changed-by-sync';
 import { ProfileChart } from '../workouts/ProfileChart';
 import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
@@ -636,6 +638,8 @@ export function WorkoutsView({
     async (row: WorkoutRow): Promise<void> => {
       if (port === undefined) return;
       await port.store.deleteWorkout(port.athleteId, row.id as WorkoutId);
+      // Its mark as changed by a sync, if it had one, goes with it.
+      clearChangedBySync(deviceStorage(), row.id);
       setPendingDelete(undefined);
       setExported(undefined);
       setSaved(`Deleted “${row.name}”.`);

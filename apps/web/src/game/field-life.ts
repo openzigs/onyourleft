@@ -104,6 +104,7 @@ import type {
 import type { LandClassMask } from './land-class';
 import type { Season } from './season';
 import { mixInto, uniformFrom } from './seeded';
+import type { Steps } from './steps';
 
 /** What stands in a field. */
 export type FieldLifeKind = 'cow' | 'sheep' | 'bale';
@@ -985,6 +986,23 @@ function herdCandidates(
   return windowCandidates(FIELD_HERD_CELL_METRES, COW_HERD.spread, x, z, (cellX, cellZ, found) => {
     cellMembers(site, near, nearPlan, 1, cellX, cellZ, found);
   });
+}
+
+/**
+ * Files a corridor's fields, lines and footprints as {@link fieldLifeAt}
+ * reads them, put down between the lists — #4408. Each is kept for its list.
+ */
+export function* fieldLifeSiteSteps(
+  site: Pick<FieldLifeSite, 'landUse' | 'streets' | 'paths' | 'buildings'>,
+): Steps<void> {
+  fieldsIn(site.landUse);
+  yield undefined;
+  linesIn(site.streets);
+  yield undefined;
+  linesIn(site.paths);
+  yield undefined;
+  footprintsIn(site.buildings);
+  yield undefined;
 }
 
 /**

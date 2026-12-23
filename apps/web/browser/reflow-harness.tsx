@@ -452,6 +452,7 @@ function transferPort(store: ActivityStore): TransferPort {
     instanceAnalysis: { forget: () => undefined },
     trainerTargets: { forget: () => undefined },
     rememberedSensors: { forget: () => undefined },
+    changedWorkouts: { forget: () => undefined },
     theme: { forget: () => undefined },
     retiredHostedKey: { forget: () => undefined },
     athleteRow: localAthleteRecord(now),

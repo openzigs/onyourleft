@@ -81,6 +81,7 @@ import {
   type WaterLineFeature,
 } from '@onyourleft/map-features';
 
+import { finished, type Steps } from './steps';
 import type { WorldCorridor } from './world-data/corridor';
 
 export type LandClass =
@@ -1182,13 +1183,18 @@ function cellSpan(min: number, max: number, edge: number): readonly [number, num
  * The mask for a ready corridor: its covered tiles as `other`, then every
  * land-use polygon over them by precedence. Built once, at the press.
  */
-export function landClassMask(
+export function landClassMask(...asked: Parameters<typeof landClassMaskSteps>): LandClassMask {
+  return finished(landClassMaskSteps(...asked));
+}
+
+/** {@link landClassMask}, put down between its tiles, polygons, streets and chunks — #4408. */
+export function* landClassMaskSteps(
   corridor: WorldCorridor,
   maxBytes: number = LAND_CLASS_MAX_BYTES,
   maxWork: number = landClassWork(corridor),
   maxLevelledChunks: number = LEVELLING_MAX_CHUNKS,
   maxInferenceWork: number = LAND_CLASS_MAX_INFERENCE_WORK,
-): LandClassMask {
+): Steps<LandClassMask> {
   const chunks = new Map<number, Uint8Array>();
   const maxChunks = Math.floor(maxBytes / CHUNK_BYTES);
   // 1. The covered tiles, in route order, as `other`; past the cap, nothing.
@@ -1196,6 +1202,7 @@ export function landClassMask(
   for (const box of corridor.coveredBoxes) {
     if (full) break;
     full = !markCovered(chunks, box, maxChunks);
+    yield undefined;
   }
   // 2. Every polygon, onto the chunks that exist, keeping the higher class.
   // #2684: a polygon whose class is `other` marks its cells as mapped, so
@@ -1218,11 +1225,12 @@ export function landClassMask(
       // An uncovered cell stays `unknown`: a tile's buffer reaches past it.
       if (held !== 0 && precedence(held) < precedence(code)) chunk[cell] = code;
     });
+    yield undefined;
   }
   // 2a. #2684: inferred built-up land — only where every polygon was painted,
   // so a wood the work cap left out is never read as open land beside a street.
   if (polygonsPainted && maxInferenceWork > 0) {
-    inferBuiltUp(chunks, corridor, maxInferenceWork);
+    yield* inferBuiltUp(chunks, corridor, maxInferenceWork);
   }
   if (mappedOther) {
     for (const chunk of chunks.values()) {
@@ -1234,8 +1242,9 @@ export function landClassMask(
   // 2b. #2685: each park kind's look, onto the cells the classes left `park`.
   const looks = new Map<number, Uint8Array>();
   parkLooks(chunks, looks, corridor, maxChunks - chunks.size, work);
+  yield undefined;
   // 3. #1547: how far every cell near built-up land is from it.
-  const { levels, bytes: levellingBytes } = levellingField(chunks, maxLevelledChunks);
+  const { levels, bytes: levellingBytes } = yield* levellingField(chunks, maxLevelledChunks);
 
   /** The code at a point: 0 (`unknown`) outside every covered chunk. */
   const codeAt = (x: number, z: number): number => {
@@ -1424,10 +1433,10 @@ const DIAGONAL_STEP = LAND_CLASS_CELL_METRES * Math.SQRT2;
  * A chunk built-up throughout is 0 throughout, and shares one array; past
  * `maxChunks` measured, in route order, the rest get none.
  */
-function levellingField(
+function* levellingField(
   chunks: Map<number, Uint8Array>,
   maxChunks: number,
-): { readonly levels: Map<number, Uint8Array>; readonly bytes: number } {
+): Steps<{ readonly levels: Map<number, Uint8Array>; readonly bytes: number }> {
   const levels = new Map<number, Uint8Array>();
   const builtUp = new Set<number>();
   const throughout = new Set<number>();
@@ -1462,6 +1471,7 @@ function levellingField(
       }
     }
     if (!near) continue;
+    yield undefined;
     measured += 1;
     scratch.fill(Number.POSITIVE_INFINITY);
     // The seeds: every built-up cell of this chunk and of its neighbours' aprons.
@@ -1819,11 +1829,11 @@ export function suburbCues(window: {
  * Built once, at the press, after the polygons; bounded by `maxWork` cell
  * tests, past which the rest is not inferred — today's world.
  */
-function inferBuiltUp(
+function* inferBuiltUp(
   chunks: Map<number, Uint8Array>,
   corridor: WorldCorridor,
   maxWork: number,
-): void {
+): Steps<void> {
   const streets = corridor.streets;
   let work = maxWork;
   // 1. The counted streets' metres, and their joins, in each density cell.
@@ -1838,6 +1848,7 @@ function inferBuiltUp(
   for (const street of streets) {
     if (!INFERRED_DENSITY_STREET_DETAILS.has(street.kindDetail)) continue;
     owner += 1;
+    yield undefined;
     const line = street.line;
     counted.push({ line, owner });
     for (let at = 0; at + 3 < line.length; at += 2) {
@@ -1885,6 +1896,7 @@ function inferBuiltUp(
   const joined = new Set<number>();
   const snap = INFERRED_JOIN_SNAP_METRES;
   for (const { line, owner: mine } of counted) {
+    yield undefined;
     for (let at = 0; at + 1 < line.length; at += 2) {
       const x = line[at] as number;
       const z = line[at + 1] as number;
@@ -1936,6 +1948,7 @@ function inferBuiltUp(
   const densityPerChunk = LAND_CLASS_CHUNK_CELLS / cellsPerDensity;
   for (const [key, chunk] of chunks) {
     if (CHUNK_BYTES > work) return;
+    yield undefined;
     work -= CHUNK_BYTES;
     const column = (key % CHUNK_STRIDE) - CHUNK_RANGE;
     const row = Math.floor(key / CHUNK_STRIDE) - CHUNK_RANGE;
@@ -1998,6 +2011,7 @@ function inferBuiltUp(
     }
     const line = street.line;
     for (let at = 0; at + 3 < line.length; at += 2) {
+      yield undefined;
       const ax = line[at] as number;
       const az = line[at + 1] as number;
       const bx = line[at + 2] as number;

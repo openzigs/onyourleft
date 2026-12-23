@@ -555,6 +555,35 @@ export const REALISTIC_CONIFERS: Readonly<Record<TreeMaking, readonly RealisticM
 };
 
 /**
+ * The scanned shrubs: #474's two, which `wild` — a ride with no map data —
+ * draws alone, and #4669's four, one of each habit, which a mapped setting
+ * draws (`scenery-plan.ts` §`SCENERY_PLAN`). The first two stay first, so a
+ * world that folds a variant into the shapes it has is unmoved.
+ */
+export const REALISTIC_SHRUBS: readonly RealisticModel[] = [
+  { name: 'shrub_02_a', file: 'shrub_02_a.glb' },
+  { name: 'shrub_02_c', file: 'shrub_02_c.glb' },
+  { name: 'othonna_cerarioides_g', file: 'othonna_cerarioides_g.glb' },
+  { name: 'othonna_cerarioides_d', file: 'othonna_cerarioides_d.glb' },
+  { name: 'fern_02_b', file: 'fern_02_b.glb' },
+  { name: 'didelta_spinosa_small', file: 'didelta_spinosa_small.glb' },
+];
+
+/**
+ * The scanned rocks: #474's boulder, which `wild` draws alone, and #4669's
+ * five — two mossy, two grey and a group of stones — which a mapped setting
+ * draws by its ground (`scenery-plan.ts` §`ROCK_PLAN`).
+ */
+export const REALISTIC_ROCKS: readonly RealisticModel[] = [
+  { name: 'boulder_01', file: 'boulder_01.glb' },
+  { name: 'rock_moss_slab', file: 'rock_moss_slab.glb' },
+  { name: 'rock_moss_block', file: 'rock_moss_block.glb' },
+  { name: 'rock_field_low', file: 'rock_field_low.glb' },
+  { name: 'rock_field_block', file: 'rock_field_block.glb' },
+  { name: 'rock_stone_group', file: 'rock_stone_group.glb' },
+];
+
+/**
  * The shapes one set draws, by kind, in variant order. An item's `variant`
  * picks among them modulo their count, exactly as `three-renderer.ts`
  * §`ScatterBelt` does for the stylised world — so the same item wears the same
@@ -571,11 +600,8 @@ export function realisticVegetation(
   return {
     'tree-broadleaf': REALISTIC_BROADLEAVES[making.broadleaves],
     'tree-conifer': REALISTIC_CONIFERS[making.conifers],
-    shrub: [
-      { name: 'shrub_02_a', file: 'shrub_02_a.glb' },
-      { name: 'shrub_02_c', file: 'shrub_02_c.glb' },
-    ],
-    rock: [{ name: 'boulder_01', file: 'boulder_01.glb' }],
+    shrub: REALISTIC_SHRUBS,
+    rock: REALISTIC_ROCKS,
   };
 }
 
@@ -905,6 +931,11 @@ export const REALISTIC_ROADSIDE_MODELS = {
   // furniture's painted mesh as the lamp is (`litter.ts`).
   bag: 'trashbag.glb',
   tyre: 'old_tyre.glb',
+  // #4668: a second bench and a second bin, Poly Haven's CC0 `modular_street_seating`
+  // and `metal_trash_can`, each a look of a piece the street already has
+  // (`streets.ts` §`FurnitureLook`), merged into the painted mesh as the lamp is.
+  bench: 'modular_street_seating.glb',
+  can: 'metal_trash_can.glb',
 } as const;
 
 /** One of {@link REALISTIC_ROADSIDE_MODELS}. */
@@ -916,6 +947,8 @@ export const REALISTIC_ROADSIDE_MODEL_NAMES: readonly RoadsideModel[] = [
   'barrier',
   'bag',
   'tyre',
+  'bench',
+  'can',
 ];
 
 /**

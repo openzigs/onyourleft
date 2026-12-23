@@ -2425,6 +2425,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore
+    src/game/late-scenery.ts
+                        a corridor that arrives after the ride has started
+                        (#4408, ADR 0116): planned in idle time, four
+                        milliseconds at a time, through the planners the press
+                        runs in one go, and taken up once, less a box round the
+                        rider (`world-data/corridor-outside.ts`,
+                        `LATE_SCENERY_CLEAR_METRES` past the road ridden
+                        meanwhile), so that no frame changes. ⚠️ **A planner the
+                        press runs is written as `…Steps`** (`steps.ts`) with
+                        its old name over it: a new one with a long loop needs
+                        the same, or a late corridor holds a frame. A cache the
+                        first frame would fill is filled in `lateScenerySteps`,
+                        and so is the street map's, which a render would
     src/game/land-class.ts
                         what the ground is where map data was read (#1546) — a
                         sparse 5 m mask built ONCE at the press from the ride's
@@ -3250,13 +3263,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sidewalk is mapped on (3–12 m out, within 20°), which
                         `streets.ts` lays a village's pavement on where read
                         (`unknown`, and #1535's own rule, where not); and
-                        `footwayNetwork`, 2 m polylines off the carriageway
+                        `footwayNetworkSteps`, 2 m polylines off the carriageway
                         and inside the corridor, which #1541's people walk
                         (`people.ts`). No crossing is either. It still
                         draws nothing: since #2972 `footway-surfaces.ts` does
     src/game/footway-surfaces.ts
                         the mapped footways DRAWN (#2972, the owner's ruling
-                        of 2026-11-15) — `footwayNetwork`'s lines as ribbons
+                        of 2026-11-15) — `footwayNetworkSteps`'s lines as ribbons
                         on the ground by kind (paved footway, cycleway, park
                         path, steps in treads), and a zebra wherever a mapped
                         `crossing` crosses the drawn road. ⚠️ A ribbon is kept
@@ -3311,6 +3324,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mesh and admitted only beside an anchor the frame
                         draws, so 0 calls; ≤ `LITTER_CAPACITY` a frame,
                         inside `REALISTIC_STREET_TRIANGLES`. Lever `-litter`
+    src/game/streets.ts §`FurnitureLook`
+                        a street's furniture drawn as a second shape (#4668):
+                        a street seat, a metal can, a bike rack, a blank sign,
+                        and beside a park its lamp and a marker post. A look
+                        is never a piece more: the kinds, their places and the
+                        stylised world are unmoved. Realistic only, in
+                        `FurnitureBelt`'s painted mesh, counted as its kind
+                        and no heavier, so 0 calls and no ceiling moved; off
+                        with the litter's rung (`FurnitureBelt.setLooks`)
     src/game/chain-link.ts
                         the chain-link fence (#1274, owner ruling 2026-11-05)
                         — along mapped `industrial`, `school` and `pitch`

@@ -35,6 +35,7 @@ import {
   REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
 } from './realistic-budget';
+import { nearPyramid, shapeMeets } from './near-field';
 import { chainLinkFacts } from './realistic-bytes-testing';
 import type { ScatterItem } from './scatter';
 import {
@@ -43,8 +44,12 @@ import {
   drawnScale,
   fenceFoldOf,
   instanceBuild,
+  instanceLean,
+  LEAN_BOUND_RADIANS,
+  leanShift,
   rockSeat,
   ROCK_SEAT,
+  ROCK_SEATS,
 } from './scenery-plan';
 import { STRUCTURE_FOOTPRINTS } from './settlements';
 import {
@@ -55,6 +60,7 @@ import {
   chainLinkFenceGeometry,
   GROWN_HOST_MATERIALS,
   grownShapeOf,
+  IMPOSTOR_CORNER_GLSL,
   NOISE_BARRIER_METRES,
   prepareRealisticShape,
   RealisticStructureBelts,
@@ -447,7 +453,40 @@ describe('which shape a setting’s item is drawn as — #3252', () => {
     expect(drawnAs('hedgerow')).toEqual(['grown_thorn']);
     expect(drawnAs('park')).toEqual(['grown_laurel']);
     expect(drawnAs(undefined)).toEqual(['shrub_02_a']);
-    expect(drawnAs('wood')).toEqual(['shrub_02_a']);
+    // #4669: a wood's first bush is a fern, where it was the scrub.
+    expect(drawnAs('wood')).toEqual(['fern_02_b']);
+    belt.dispose();
+  });
+
+  it('draws each of #4669’s bushes where its setting grows it, and its rocks by their ground', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    const drawnAs = (
+      kind: 'shrub' | 'rock',
+      setting: ScatterItem['setting'],
+      variant: number,
+    ): string[] => {
+      belt.update([item(kind, setting === undefined ? { variant } : { setting, variant })], POSE);
+      return (world.get(kind) ?? [])
+        .filter((shape) => nearMeshOf(belt, shape).count === 1)
+        .map((shape) => shape.name);
+    };
+    expect(drawnAs('shrub', 'hedgerow', 2)).toEqual(['othonna_cerarioides_g']);
+    expect(drawnAs('shrub', 'pasture', 1)).toEqual(['othonna_cerarioides_d']);
+    expect(drawnAs('shrub', 'park', 1)).toEqual(['didelta_spinosa_small']);
+    expect(drawnAs('shrub', 'wood-edge', 1)).toEqual(['fern_02_b']);
+    expect(drawnAs('rock', 'wood', 0)).toEqual(['rock_moss_slab']);
+    expect(drawnAs('rock', 'wood', 1)).toEqual(['rock_moss_block']);
+    expect(drawnAs('rock', 'pasture', 0)).toEqual(['rock_field_low']);
+    expect(drawnAs('rock', 'hedgerow', 0)).toEqual(['rock_stone_group']);
+    expect(drawnAs('rock', 'open', 1)).toEqual(['rock_field_block']);
+    // CONTROL: with no map every rock is the boulder, and a bush the scrub, whatever its slot.
+    for (let variant = 0; variant < 6; variant += 1) {
+      expect(drawnAs('rock', undefined, variant)).toEqual(['boulder_01']);
+      expect(drawnAs('shrub', undefined, variant)).toEqual([
+        variant % 2 === 0 ? 'shrub_02_a' : 'shrub_02_c',
+      ]);
+    }
     belt.dispose();
   });
 
@@ -609,6 +648,30 @@ describe('a rock sits in the ground — #3252', () => {
     belt.dispose();
   });
 
+  it('sets a group of stones barely into the ground and all but level, by its own seat — #4669', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    const group = shapeOf(world, 'rock_stone_group');
+    const rock = item('rock', { x: 4, z: 18, scale: 0.9, setting: 'hedgerow' });
+    belt.update([rock], POSE);
+    const drawn = placed(nearMeshOf(belt, group));
+    const seat = { ...rockSeat(rock.x, rock.z, { sink: 0, tilt: 0, azimuth: 0 }, group.name) };
+    const boulders = { ...rockSeat(rock.x, rock.z, { sink: 0, tilt: 0, azimuth: 0 }) };
+    const geometry = group.parts[0]?.geometry;
+    geometry?.computeBoundingBox();
+    const height = geometry?.boundingBox?.max.y ?? 0;
+    // A rock in a setting has a build of its own: by the height it is DRAWN at.
+    const size = (sceneryFitMetres('rock') * drawnScale(rock).up) / group.extent;
+    expect(height).toBeGreaterThan(0);
+    expect(drawn.y).toBeCloseTo(rock.y - seat.sink * height * size, 6);
+    expect(drawn.lean).toBeCloseTo(seat.tilt, 5);
+    // Shallower and flatter than the boulder would sit at the same place.
+    expect(drawn.y).toBeGreaterThan(rock.y - boulders.sink * height * size + 1e-6);
+    expect(drawn.lean).toBeLessThanOrEqual((ROCK_SEATS[group.name]?.tiltRadians ?? 0) + 1e-6);
+    expect(drawn.lean).toBeLessThan(boulders.tilt);
+    belt.dispose();
+  });
+
   it('CONTROL: a shrub beside it stands on the ground, upright', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world);
@@ -617,6 +680,272 @@ describe('a rock sits in the ground — #3252', () => {
     const drawn = placed(nearMeshOf(belt, shapeOf(world, 'shrub_02_a')));
     expect(drawn.y).toBe(shrub.y);
     expect(drawn.lean).toBeCloseTo(0, 6);
+    belt.dispose();
+  });
+});
+
+describe('a tree and a bush lean, the same at every level — #4669', () => {
+  /** Every tree an impostor: no full and no middle slot. */
+  const FAR_ONLY = { ...HARD_SWAP_TREE_LEVELS, near: 0 };
+  /** One instance's matrix as its three axes and where it stands. */
+  const axes = (mesh: DrawnMesh, instance = 0) => {
+    const m = Array.from(mesh.instanceMatrix.array).slice(instance * 16, instance * 16 + 16);
+    const column = (at: number): [number, number, number] => [
+      m[at] ?? 0,
+      m[at + 1] ?? 0,
+      m[at + 2] ?? 0,
+    ];
+    return { across: column(0), up: column(4), along: column(8), centre: column(12) };
+  };
+  /** A park's lime that leans by most of its bound: found by asking place after place. */
+  const leaning = (() => {
+    for (let place = 0; place < 4_000; place += 1) {
+      const tree = item('tree-broadleaf', { setting: 'park', x: 3 + place * 0.01, z: 40 });
+      const lean = instanceLean(tree, { tilt: 0, azimuth: 0 });
+      if (lean.tilt > LEAN_BOUND_RADIANS['tree-broadleaf'] * 0.9) return tree;
+    }
+    throw new Error('no park tree leans enough');
+  })();
+  const lean = { ...instanceLean(leaning, { tilt: 0, azimuth: 0 }) };
+
+  it('tips a park’s tree about its own foot by its lean, toward its own azimuth, and no bigger', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    const lime = shapeOf(world, 'grown_lime');
+    belt.update([leaning], POSE);
+    const near = nearMeshOf(belt, lime);
+    expect(near.count).toBe(1);
+    const drawn = placed(near);
+    expect(lean.tilt).toBeGreaterThan(0.04);
+    expect(drawn.lean).toBeCloseTo(lean.tilt, 5);
+    // Its foot stands where it stood, and it is the size it was.
+    expect(drawn.x).toBeCloseTo(leaning.x, 5);
+    expect([drawn.y, drawn.z]).toEqual([leaning.y, leaning.z]);
+    const scaled = drawnScale(leaning);
+    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    expect(drawn.up).toBeCloseTo(fit * scaled.up, 5);
+    expect(drawn.across).toBeCloseTo(fit * scaled.across, 5);
+    // Tipped about the horizontal axis (cos a, 0, sin a): straight up goes to
+    // (−sin a · sin t, cos t, cos a · sin t), which is what every guard reads.
+    const up = axes(near).up.map((value) => value / drawn.up);
+    expect(up[0]).toBeCloseTo(-Math.sin(lean.azimuth) * Math.sin(lean.tilt), 5);
+    expect(up[1]).toBeCloseTo(Math.cos(lean.tilt), 5);
+    expect(up[2]).toBeCloseTo(Math.cos(lean.azimuth) * Math.sin(lean.tilt), 5);
+    belt.dispose();
+  });
+
+  it('is cut from a frame where the belt’s own matrix puts a leaf of it, by the guard’s own arithmetic', () => {
+    // `near-field.ts` §`shapeMeets` undoes and redoes the lean in arithmetic
+    // of its own; this holds it to the matrix the belt writes for the same tree.
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    const lime = shapeOf(world, 'grown_lime');
+    const tree = { ...leaning, rotation: 0.7 };
+    belt.update([tree], POSE);
+    const m = Array.from(nearMeshOf(belt, lime).instanceMatrix.array).slice(0, 16);
+    // A leaf near the top of the crown, in the item's own frame at a scale of 1 — metres.
+    const leafAt = [0.3, 4.2, 0.2] as const;
+    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const model = leafAt.map((value) => value / fit);
+    const drawnAt = [0, 1, 2].map(
+      (row) =>
+        (m[row] ?? 0) * (model[0] ?? 0) +
+        (m[4 + row] ?? 0) * (model[1] ?? 0) +
+        (m[8 + row] ?? 0) * (model[2] ?? 0) +
+        (m[12 + row] ?? 0),
+    );
+    const leaf = Float32Array.from([
+      ...[leafAt[0] - 0.01, leafAt[1], leafAt[2]],
+      ...[leafAt[0] + 0.01, leafAt[1], leafAt[2]],
+      ...[leafAt[0], leafAt[1] + 0.02, leafAt[2] + 0.01],
+    ]);
+    /** A camera with a point just inside it, looking square to the way the tree leans. */
+    const lookingAt = (x: number, y: number, z: number) => {
+      const along = { x: Math.cos(lean.azimuth), z: Math.sin(lean.azimuth) };
+      const eye = { x: x - along.x * 0.08, y, z: z - along.z * 0.08 };
+      return nearPyramid(
+        { eye, target: { x: eye.x + along.x * 25, y, z: eye.z + along.z * 25 } },
+        16 / 10,
+      );
+    };
+    const where = lookingAt(drawnAt[0] ?? 0, drawnAt[1] ?? 0, drawnAt[2] ?? 0);
+    expect(shapeMeets(tree, leaf, where, 'realistic')).toBe(true);
+    // CONTROL: read as standing plumb, the leaf is a hand's breadth away and not cut.
+    expect(shapeMeets(tree, leaf, where, 'stylised')).toBe(false);
+    belt.dispose();
+  });
+
+  it('leans a bush by its own smaller hash, up to five degrees', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    const bush = item('shrub', { setting: 'pasture', variant: 1, x: 4, z: 18 });
+    belt.update([bush], POSE);
+    const drawn = placed(nearMeshOf(belt, shapeOf(world, 'othonna_cerarioides_d')));
+    const own = instanceLean(bush, { tilt: 0, azimuth: 0 }).tilt;
+    expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThanOrEqual(LEAN_BOUND_RADIANS.shrub);
+    expect(drawn.lean).toBeCloseTo(own, 5);
+    expect(drawn.y).toBe(bush.y);
+    belt.dispose();
+  });
+
+  it('CONTROL: a tree with no map, on a street and in a garden stands plumb, to the bit', () => {
+    const world = aWorld();
+    const belt = new RealisticVegetationBelt(world);
+    for (const setting of [undefined, 'street', 'garden'] as const) {
+      const tree = { ...leaning, setting };
+      belt.update([tree], POSE);
+      const near = belt.meshes.find(
+        (mesh) => mesh.count === 1 && mesh.instanceMatrix.array[13] === tree.y,
+      );
+      if (near === undefined) throw new Error(`${String(setting)}: not drawn`);
+      const { up } = axes(near);
+      expect([up[0], up[2]], String(setting)).toEqual([0, 0]);
+      expect(up[1]).toBeGreaterThan(0);
+    }
+    belt.dispose();
+  });
+
+  it('writes its far band the SAME matrix, so its impostor leans and stands as tall as its mesh', () => {
+    const world = aWorld();
+    const hornbeam = shapeOf(world, 'generated_hornbeam_a');
+    // The hornbeam itself, so near and far are one shape and one size: a park's fourth slot… is
+    // a poplar, so ask the plan's own table for a slot that is the hornbeam.
+    const slot = SCENERY_PLAN.park['tree-broadleaf'].indexOf('generated_hornbeam_a');
+    expect(slot).toBeGreaterThanOrEqual(0);
+    const tree = { ...leaning, variant: slot };
+    const nearBelt = new RealisticVegetationBelt(world);
+    nearBelt.update([tree], POSE);
+    const near = axes(nearMeshOf(nearBelt, hornbeam));
+    const farBelt = new RealisticVegetationBelt(world, FAR_ONLY);
+    farBelt.update([tree], POSE);
+    const farMesh = farMeshOf(farBelt, hornbeam);
+    expect(farMesh.count).toBe(1);
+    expect(nearMeshOf(farBelt, hornbeam).count).toBe(0);
+    const far = axes(farMesh);
+    expect(far).toEqual(near);
+    // Taller than it is wide, and leaning: what the far band did not show until #4669.
+    const tall = Math.hypot(...far.up);
+    const wide = Math.hypot(...far.across);
+    expect(Math.abs(tall / wide - 1)).toBeGreaterThan(0.005);
+
+    // Now the impostor's own corner sum, run on that matrix: a point of the
+    // picture `h` scan-units up its middle stands where the mesh's point
+    // (0, h, 0) stands.
+    const material = hornbeam.impostor?.material as unknown as {
+      defines: Record<string, string>;
+      vertexShader: string;
+    };
+    expect(material.vertexShader).toContain(IMPOSTOR_CORNER_GLSL);
+    expect(material.vertexShader).toContain(
+      'vec3 up = (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;',
+    );
+    expect(material.vertexShader).toContain(
+      'vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y);',
+    );
+    const [quadW, quadH, quadBottom] = [
+      Number(material.defines['QUAD_W']),
+      Number(material.defines['QUAD_H']),
+      Number(material.defines['QUAD_BOTTOM']),
+    ];
+    const program = new GlslProgram(
+      `const float QUAD_W = ${quadW.toFixed(5)}; const float QUAD_H = ${quadH.toFixed(5)}; const float QUAD_BOTTOM = ${quadBottom.toFixed(5)}; ${IMPOSTOR_CORNER_GLSL}`,
+    );
+    const right = [0.6, 0, -0.8];
+    for (const h of [0, HOST.height / 2, HOST.height]) {
+      const y = (h - quadBottom) / quadH;
+      const corner = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, y);
+      const mesh = far.centre.map((value, axis) => value + (near.up[axis] ?? 0) * h);
+      (corner as number[]).forEach((value, axis) => {
+        expect(value, `h ${String(h)} axis ${String(axis)}`).toBeCloseTo(mesh[axis] ?? 0, 4);
+      });
+    }
+    // Its top has moved sideways by its lean, and is not where a plumb quad's would be.
+    const top = program.call(
+      'oylImpostorCorner',
+      far.centre,
+      right,
+      far.up,
+      wide,
+      0,
+      (HOST.height - quadBottom) / quadH,
+    ) as number[];
+    const sideways = Math.hypot((top[0] ?? 0) - leaning.x, (top[2] ?? 0) - leaning.z);
+    expect(sideways).toBeCloseTo(Math.sin(lean.tilt) * tall * HOST.height, 4);
+    expect(sideways).toBeGreaterThan(0.1);
+    // And across the quad it is as wide as it was: by the girth, along `right`.
+    const edge = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0.5, 0);
+    const base = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, 0);
+    if (typeof edge === 'number' || typeof base === 'number') throw new Error('wanted a vec3');
+    expect(Math.hypot(...edge.map((value, axis) => value - (base[axis] ?? 0)))).toBeCloseTo(
+      0.5 * quadW * wide,
+      5,
+    );
+    nearBelt.dispose();
+    farBelt.dispose();
+  });
+
+  it('CONTROL: an upright instance as tall as it is wide is drawn by the sum it was', () => {
+    const program = new GlslProgram(
+      `const float QUAD_W = 2.0; const float QUAD_H = 8.2; const float QUAD_BOTTOM = -0.1; ${IMPOSTOR_CORNER_GLSL}`,
+    );
+    const centre = [3, 0.5, 24];
+    const right = [0.6, 0, -0.8];
+    const size = 0.55;
+    for (const [x, y] of [
+      [-0.5, 0],
+      [0.5, 1],
+      [0.25, 0.4],
+    ] as const) {
+      const before = centre.map(
+        (value, axis) =>
+          value + (right[axis] ?? 0) * x * 2 * size + (axis === 1 ? (-0.1 + y * 8.2) * size : 0),
+      );
+      expect(program.call('oylImpostorCorner', centre, right, [0, size, 0], size, x, y)).toEqual(
+        before,
+      );
+    }
+  });
+
+  it('ranks, and so draws, a tree whose LEANING crown reaches the view where it would not standing plumb', () => {
+    const world = aWorld();
+    const lime = shapeOf(world, 'grown_lime');
+    let reach = 0;
+    let top = 0;
+    for (const part of lime.parts) {
+      part.geometry.computeBoundingBox();
+      const box = part.geometry.boundingBox;
+      if (box === null) continue;
+      reach = Math.max(
+        reach,
+        Math.hypot(
+          Math.max(Math.abs(box.min.x), Math.abs(box.max.x)),
+          Math.max(Math.abs(box.min.z), Math.abs(box.max.z)),
+        ),
+      );
+      top = Math.max(top, box.max.y);
+    }
+    const fit = sceneryFitMetres('tree-broadleaf') / lime.extent;
+    const found = (() => {
+      for (let x = 6; x < 90; x += 0.05) {
+        for (let z = -30; z < 60; z += 0.25) {
+          const tree = item('tree-broadleaf', { setting: 'park', x, z });
+          const drawn = drawnScale(tree);
+          const radius = reach * fit * drawn.across;
+          const height = top * fit * drawn.up;
+          if (
+            !treeCanBeSeen(tree, POSE, radius, height) &&
+            treeCanBeSeen(tree, POSE, radius + leanShift(tree, height), height)
+          ) {
+            return tree;
+          }
+        }
+      }
+      throw new Error('no such place');
+    })();
+    const belt = new RealisticVegetationBelt(world);
+    belt.update([found], POSE);
+    expect(nearMeshOf(belt, lime).count).toBe(1);
     belt.dispose();
   });
 });
