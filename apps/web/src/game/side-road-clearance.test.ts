@@ -220,6 +220,36 @@ describe('the side roads clearance, remembered — #2439', () => {
     expect(asked.every(([only]) => only.length === 1 && only[0] === busiest)).toBe(true);
   });
 
+  it('reads each road by its own box when a list as long holds another road, or the same roads in another order — #4709', () => {
+    const { roads, items } = RIDE[60] as (typeof RIDE)[number];
+    // The two side roads that take the most off, and what each alone takes.
+    const takenBy = (road: SideRoad): readonly ScatterItem[] => {
+      const kept = clearOfSideRoads(items, [road], UNCACHED_SIDE_ROAD_CLEARANCE);
+      return items.filter((item) => !kept.includes(item));
+    };
+    const [one, other] = [...roads].sort((a, b) => takenBy(b).length - takenBy(a).length) as [
+      SideRoad,
+      SideRoad,
+    ];
+    const onOne = takenBy(one).filter((item) => !takenBy(other).includes(item));
+    const onOther = takenBy(other).filter((item) => !takenBy(one).includes(item));
+    // The fixture: each road has things on it that are nowhere near the other.
+    expect(onOne.length).toBeGreaterThan(0);
+    expect(onOther.length).toBeGreaterThan(0);
+
+    // A list of one road, then a list of one OTHER road: as long, and not the same.
+    const swapped = sideRoadClearance(realOnSideRoad);
+    expect(clearOfSideRoads(onOne, [one], swapped)).toEqual([]);
+    expect(clearOfSideRoads(onOther, [other], swapped)).toEqual([]);
+    expect(clearOfSideRoads(onOne, [other], swapped)).toEqual(onOne);
+
+    // The same two roads the other way round, asked of things it has not been asked yet.
+    const turned = sideRoadClearance(realOnSideRoad);
+    expect(clearOfSideRoads(onOther, [one, other], turned)).toEqual([]);
+    expect(clearOfSideRoads(onOne, [other, one], turned)).toEqual([]);
+    expect(clearOfSideRoads(onOne, [other, one], UNCACHED_SIDE_ROAD_CLEARANCE)).toEqual([]);
+  });
+
   it('answers each margin apart, at the same place with the same footprint', () => {
     const clearance = sideRoadClearance(realOnSideRoad);
     const road = (RIDE[60] as (typeof RIDE)[number]).roads[0] as SideRoad;

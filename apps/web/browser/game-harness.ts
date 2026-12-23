@@ -222,6 +222,7 @@ import {
   type LinearColour,
 } from '../src/game/realistic-light';
 import { agxToneMapped, CLEAR_DAY_LIGHT, tarmacColour } from '../src/game/realistic-look';
+import type { ParkedCar } from '../src/game/parked-cars';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -284,6 +285,7 @@ import {
   logosShownOf,
   furnitureCountsOf,
   furnitureShownOf,
+  parkedCarStatsOf,
   doorPathsDrawnOf,
   doorPathsShownOf,
   pavementsShownOf,
@@ -7917,6 +7919,140 @@ async function worldArrivalProbe(
   };
 }
 
+/** @see streetArrivalProbe */
+export interface StreetArrivalMeasurement {
+  readonly measured: boolean;
+  /** Pieces of street furniture drawn on the last frame before the street's: none. */
+  readonly piecesBefore: number;
+  /** Pieces drawn on the street's frame, by kind. */
+  readonly pieces: Readonly<Record<string, number>>;
+  /** Parked cars drawn on the street's frame. */
+  readonly cars: number;
+  /** Programs linked inside the street's frame by a view prepared first, as `GameView` prepares it. */
+  readonly preparedLinks: number;
+  /** And by a view drawn at once: the control, whose street's frame must build some. */
+  readonly unpreparedLinks: number;
+}
+
+const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
+  measured: false,
+  piecesBefore: 0,
+  pieces: {},
+  cars: 0,
+  preparedLinks: 0,
+  unpreparedLinks: 0,
+};
+
+/**
+ * **A street's furniture and a parked car coming into view mid-ride** —
+ * #4709, the browser half of its warm-up.
+ *
+ * On the ride screen a program was linked inside the frame the first piece of
+ * street furniture came into reach, one a surface, and inside the frame of
+ * the first parked car: `prepare` had built a program for each furniture mesh
+ * while it had no attribute, which is not the program a piece is drawn with,
+ * and the parked cars' belt was not made until its first car. Two fresh
+ * realistic views here, each on its own canvas and so its own context
+ * ({@link rideStartProbe} says why), ride open country — no street in reach,
+ * and a parked cars' view with no car, as a ride with a mapped corridor hands
+ * every frame — and then draw ONE frame beside a village with a car parked at
+ * its kerb:
+ *
+ * - **the control** draws at once, and must link programs inside the
+ *   street's frame — the stall's cause, reproduced;
+ * - **the product's order** awaits `prepare` with the open country's frame,
+ *   as `GameView` does, and must link NONE in the street's.
+ *
+ * Links are counted at WebGL's own `linkProgram`. Milliseconds are not
+ * asserted: a software rasteriser's are not the tablet's.
+ */
+async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
+  const WIDTH = 320;
+  const HEIGHT = 180;
+  const profile = northRouteForHarness();
+  const origin = corridorOrigin(profile);
+  const seed = scatterSeed(profile);
+  const { sites } = siteSpacing(profile);
+  const villages = [...Array(sites).keys()]
+    .map((index) => siteAt(profile, seed, index))
+    .filter((site) => site?.kind === 'village');
+  const paved = pavedPlotAlong(villages, seed);
+  if (paved === undefined) return NO_STREET_ARRIVAL;
+  const start = atStartLine(profile);
+  const frameAt = (distance: number, cars: readonly ParkedCar[] = []): SceneFrame => ({
+    ...lentSceneFrame({
+      profile,
+      origin,
+      state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+    }),
+    // A ride with a mapped corridor hands every frame its view, empty or not.
+    parkedCars: { cars },
+  });
+  // Open country: the first stretch of the road with no street in view at all.
+  let open = -1;
+  for (let distance = 200; distance < profile.totalDistance - 200 && open < 0; distance += 50) {
+    if (frameAt(distance).streets.length === 0 && frameAt(distance + 2).streets.length === 0) {
+      open = distance;
+    }
+  }
+  if (open < 0) return NO_STREET_ARRIVAL;
+  const beside = paved.along - 20;
+  const arriving = async (prepared: boolean) =>
+    countingLinks(async (links) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      const view = threeGameRenderer.create(canvas, REALISTIC_LADDER[0] as QualitySettings);
+      view.resize(WIDTH, HEIGHT);
+      const gl = canvas.getContext('webgl2');
+      if (prepared) {
+        // As `GameView` does: the first frame it builds is the one it prepares with.
+        await view.prepare(frameAt(open));
+      }
+      view.render(frameAt(open + 1));
+      view.render(frameAt(open + 2));
+      awaitTheGpu(gl);
+      const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
+      // The street's frame: the village's furniture, and a car at its kerb.
+      const kerb = onTheRoad(frameAt(beside), 20, KERB_LATERAL_METRES - 1.2);
+      const car: ParkedCar = {
+        x: kerb.x,
+        y: kerb.y,
+        z: kerb.z,
+        heading: 0,
+        pitch: 0,
+        spot: 'kerb',
+        level: 'near',
+        look: 0,
+      };
+      const linked = links();
+      view.render(frameAt(beside, [car]));
+      awaitTheGpu(gl);
+      const streetLinks = links() - linked;
+      const drawn = {
+        world: drawnWorldOf(view),
+        before,
+        pieces: { ...furnitureCountsOf(view) },
+        cars: parkedCarStatsOf(view)?.cars ?? 0,
+        streetLinks,
+      };
+      view.destroy();
+      return drawn;
+    });
+  // The control first, as in `rideStartProbe`.
+  const unprepared = await arriving(false);
+  const prepared = await arriving(true);
+  return {
+    // Both halves drew the realistic world, or neither measured it.
+    measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
+    piecesBefore: prepared.before,
+    pieces: prepared.pieces,
+    cars: prepared.cars,
+    preparedLinks: prepared.streetLinks,
+    unpreparedLinks: unprepared.streetLinks,
+  };
+}
+
 /** @see presenceCostProbe */
 export interface PresenceCostMeasurement {
   readonly measured: boolean;
@@ -9684,6 +9820,11 @@ export interface RealisticMeasurement {
    * at once and after `prepare`. @see worldArrivalProbe
    */
   readonly worldArrival: RideStartMeasurement;
+  /**
+   * #4709: a street's furniture and a parked car coming into view, on a view
+   * drawn at once and on one prepared first. @see streetArrivalProbe
+   */
+  readonly streetArrival: StreetArrivalMeasurement;
   /**
    * #618: milliseconds from asking for the world to the first realistic frame
    * finished on this machine's GPU — the load, a view, and the frame that
@@ -12443,6 +12584,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   },
   textures: NO_TEXTURES,
   worldArrival: NO_RIDE_START,
+  streetArrival: NO_STREET_ARRIVAL,
   firstFrameMs: 0,
   fallbackWorld: '',
   failedLoad: { loaded: false, offline: false },
@@ -14356,6 +14498,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   );
   phaseEnds('realistic: the world arriving mid-ride — #2663');
 
+  // #4709: and a street's furniture and a parked car arriving, on fresh views.
+  const streetArrival = await streetArrivalProbe();
+  phaseEnds('realistic: a street arriving mid-ride — #4709');
+
   console.log(
     `realistic: loaded in ${loadMs.toFixed(0)} ms; a frame ${realisticFrameMs.toFixed(1)} ms against ` +
       `${stylisedFrameMs.toFixed(1)} ms stylised (SwiftShader); ${String(drawCalls)} draw calls; ` +
@@ -14384,6 +14530,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     waterReflectsAfterStepDown,
     textures,
     worldArrival,
+    streetArrival,
     firstFrameMs,
     fallbackWorld,
     failedLoad: failed.loaded
