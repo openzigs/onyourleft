@@ -5071,6 +5071,61 @@ a.oyl-button {
 }
 
 /*
+ * #4685: and while a NOTICE stands in the workout's section — a re-plan
+ * waiting, *Eased*, a heart-rate hold's — the notice and what is under it are
+ * set closer, so that the target card stays on the screen. On the CI runner's
+ * wider font it was 29 px under the fold at 1024×720, and on Verdana 54.
+ *
+ * Spacing and line height only: no text is smaller, no word is dropped, and
+ * *Keep the plan* and the disclosure under *Eased* keep their heights. Nothing
+ * ABOVE the notice is touched, so *End workout and save* does not move under a
+ * rider's hand when a notice comes or goes, and with no notice standing
+ * nothing here applies. `rideview.browser.spec.ts` §"#4685" holds the card and
+ * *End workout and save*, on the platform's font and on a wide one.
+ */
+@media (min-width: 60rem) and (orientation: landscape) {
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > section:has(> .oyl-status) {
+    > .oyl-status {
+      gap: var(--oyl-space-xs);
+      line-height: 1.35;
+      margin-block-end: var(--oyl-space-sm);
+      padding: var(--oyl-space-sm);
+    }
+
+    > .oyl-status > .oyl-status__glyph {
+      line-height: inherit;
+    }
+
+    .oyl-workout-now__reading > .oyl-metric__label {
+      line-height: 1.2;
+    }
+
+    /* A word's space between "Holding … W." and "Riding — …", so that on a wide
+       font they still share the line #4589 gave them. */
+    > .oyl-workout-now {
+      column-gap: var(--oyl-space-xs);
+    }
+
+    > .oyl-workout-now > p {
+      line-height: 1.25;
+    }
+
+    > .oyl-target-band {
+      margin-block-start: var(--oyl-space-xs);
+      padding-block: 2px var(--oyl-space-xs);
+    }
+
+    .oyl-target-band__heading {
+      line-height: 1.35;
+    }
+
+    .oyl-target-band__figure {
+      margin-block: var(--oyl-space-xs) 2px;
+    }
+  }
+}
+
+/*
  * #4589, on two columns (1024×768): the graph moves under the clock, in the
  * Live group's column, and the trainer column takes the screen's height beside
  * both. It was under BOTH groups, across the width, and off the screen: what

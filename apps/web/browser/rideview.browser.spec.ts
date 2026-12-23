@@ -4947,7 +4947,7 @@ test(`#3659 — a power past either end of the bar is pinned to it, and under, i
  *
  * ⚠️ **What is NOT held**: a standing notice (a re-plan waiting with *Keep the
  * plan*, *Eased*, a heart-rate hold's) goes above the target card by #605's
- * order, and then the BAND ends under the fold. That limit is accepted, and
+ * order, and then the BAND can end under the fold. That limit is accepted, and
  * recorded with its size, by §"#4685" below: the notice says what is being done
  * to the rider's plan or trainer, and the band repeats the card's target.
  *
@@ -5093,36 +5093,70 @@ for (const viewport of TABLETS) {
 
 /**
  * #4685 — the accepted limit, with its size. While a notice stands above the
- * target card, the ride BAND ends under a landscape tablet's fold: measured on a
- * Mac, 51 to 119 px with a re-plan waiting and 38 to 109 with an *Eased* or a
- * heart-rate hold's. Everything else a rider reads or presses stays on the
- * screen, the graph's lanes included; under them *Eased* adds the graph's own
- * sentence, which may run past the fold too.
+ * target card, the ride BAND can end under a landscape tablet's fold: with the
+ * notice and the card set closer (`theme.css` §"#4685"), by up to 54 px on a
+ * Mac's font and 168 on Verdana, both at 1024×720. Everything else a rider
+ * reads or presses stays on the screen, the graph's lanes included; under them
+ * *Eased* adds the graph's own sentence, which may run past the fold too.
  *
- * {@link BAND_PAST_THE_FOLD_PIXELS} is the most it may be: the widest of
- * those and two more lines of the column's text, for the runner's wider fonts.
+ * ⚠️ On BOTH fonts, and that is the point of the second: these cases passed on
+ * a Mac and put the target card 29 px under the fold on the CI runner, whose
+ * fallback font is wider. {@link WIDE_FONT} left every part at least as little
+ * room as the runner's did, so a run on a Mac now says so too.
+ *
+ * {@link BAND_PAST_THE_FOLD_PIXELS} is the most it may be, on either font.
  */
 const BAND_PAST_THE_FOLD_PIXELS = 170;
 
+/**
+ * Verdana, or DejaVu Sans on a runner without it: near twins, and the second is
+ * what the CI runner draws `system-ui` as. On every element, so the large
+ * figures lose the condensed face the app ships for them and are wider here
+ * than on any device: a heart-rate hold's two readings no longer share a row.
+ */
+const WIDE_FONT = "* { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }";
+
 for (const viewport of TABLETS) {
   for (const state of ['replan', 'eased', 'hold'] as const) {
-    test(`#4685 — under a standing notice only the ride band leaves the screen — ?workout=${state} — ${viewport.name}`, async ({
-      page,
-    }, testInfo) => {
-      await openWorkoutAtItsFullest(page, viewport, state);
-      const parts = await workoutPartMargins(page, viewport, {
-        ...WORKOUT_PARTS,
-        Graph: '.oyl-workout-graph__lanes',
+    for (const font of ['the platform’s font', 'a wide font'] as const) {
+      test(`#4685 — under a standing notice only the ride band leaves the screen — ?workout=${state} — ${viewport.name} — ${font}`, async ({
+        page,
+      }, testInfo) => {
+        await openWorkoutAtItsFullest(page, viewport, state);
+        if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+        const parts = await workoutPartMargins(page, viewport, {
+          ...WORKOUT_PARTS,
+          Graph: '.oyl-workout-graph__lanes',
+        });
+        const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
+        testInfo.annotations.push({ type: '#4685 margins', description: note });
+        console.log(`#4685 — ?workout=${state} — ${viewport.name} — ${font} — ${note}`);
+        expect(parts.filter((each) => each.margin < 0 && each.part !== 'Ride band')).toEqual([]);
+        const band = parts.find((each) => each.part === 'Ride band');
+        expect(band?.margin).toBeGreaterThanOrEqual(-BAND_PAST_THE_FOLD_PIXELS);
       });
-      const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
-      testInfo.annotations.push({ type: '#4685 margins', description: note });
-      console.log(`#4685 — ?workout=${state} — ${viewport.name} — ${note}`);
-      expect(parts.filter((each) => each.margin < 0 && each.part !== 'Ride band')).toEqual([]);
-      const band = parts.find((each) => each.part === 'Ride band');
-      expect(band?.margin).toBeGreaterThanOrEqual(-BAND_PAST_THE_FOLD_PIXELS);
-    });
+    }
   }
 }
+
+/**
+ * #4685 — what is set closer under a notice is the notice and what is below it.
+ * A notice comes and goes by itself, so a control above it that moved would
+ * move under a rider's hand.
+ */
+test('#4685 — End workout and save stays where it is when a notice goes', async ({ page }) => {
+  await openWorkoutAtItsFullest(page, SMALL_TABLET_IN_THE_SHELL, 'hold');
+  await page.addStyleTag({ content: WIDE_FONT });
+  const end = page.getByRole('button', { name: 'End workout and save', exact: true });
+  const standing = await end.boundingBox();
+  const removed = await page.evaluate(() => {
+    const notices = document.querySelectorAll('.oyl-ride__group--trainer > section > .oyl-status');
+    for (const notice of notices) notice.remove();
+    return notices.length;
+  });
+  expect(removed).toBe(1);
+  expect(await end.boundingBox()).toEqual(standing);
+});
 
 /**
  * #4685 — a phone upright at twice the text size: the elapsed and the moving
