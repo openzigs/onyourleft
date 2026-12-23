@@ -866,10 +866,12 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
       timeouts.push(run);
       return () => undefined;
     });
-    /** The write on the wire is lost: no answer, and the client gives up on it. */
-    const lose = async (): Promise<void> => {
-      await flush();
-      timeouts.at(-1)?.();
+    /** The write on the wire is lost: no answer, and the client gives up on it; so are those behind it. */
+    const lose = async (writes = 1): Promise<void> => {
+      for (let lost = 0; lost < writes; lost += 1) {
+        await flush();
+        timeouts.at(-1)?.();
+      }
       await looped.session.settled();
       looped.trainer.release();
       await flush();
@@ -1001,10 +1003,246 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
         expect(trainer.targetPowerOnTheTrainer()).toBe(to);
       },
     );
+
+    it('is over once it has reached its target, on a trainer that refuses its own minimum too', async () => {
+      const { trainer, session, refuse } = await refusingLoop(250, 1, [
+        steady(20, 1.12),
+        {
+          kind: 'ramp',
+          seconds: seconds(60),
+          from: thresholdShare(1.12),
+          to: thresholdShare(2.08),
+        },
+      ]);
+      session.start(seconds(0));
+      await ride(session, 0, 2);
+      await trainer.control.stop();
+      session.linkLost(seconds(3));
+      refuse.add(FLOOR_WATTS);
+      session.carryOn(seconds(50));
+      await ride(session, 50, 160);
+      expect(trainer.targetPowerOnTheTrainer()).toBe(250);
+      const before = trainer.wire.length;
+
+      // 117 s of the first block are left: 30 W more is written at once…
+      await ride(session, 161, 180);
+      expect(targetsWritten(trainer, before)).toStrictEqual([280]);
+      // …and the block that climbs is written as it is planned, 4 W a second.
+      const climbing = trainer.wire.length;
+      await ride(session, 188, 200);
+      const written = targetsWritten(trainer, climbing);
+      expect(written).toHaveLength(13);
+      expect(written.slice(1).map((target, index) => target - (written[index] ?? 0))).toStrictEqual(
+        Array.from({ length: 12 }, () => 4),
+      );
+    });
   });
 
-  /** One block at `to` watts, on a trainer that refuses the targets in `refuse`. */
-  async function refusingLoop(to = 250, grid = 1) {
+  // The ruling of 2026-12-19 is about a free ride with no reconnect behind it.
+  describe('a free stretch while a carry-on’s climb is still owed', () => {
+    /** From the 25 W floor to 400 W, a tenth of the rise a step. */
+    const CLIMB = [25, 63, 100, 138, 175, 213, 250, 288, 325, 363, 400];
+
+    type Reconnected = Awaited<ReturnType<typeof reconnected>>;
+
+    /** Riding the 400 W block, or `blocks`, when the link goes; it is back, and control held. */
+    async function reconnected(
+      blocks: readonly WorkoutBlock[] = [steady(6, 0.4), steady(300, 1.6)],
+      supportsSimulation = true,
+    ) {
+      const timeouts: (() => void)[] = [];
+      const { trainer, session } = await flatLoop(blocks, supportsSimulation, (_after, run) => {
+        timeouts.push(run);
+        return () => undefined;
+      });
+      const reconnect = async (now: number): Promise<void> => {
+        trainer.control.linkLost();
+        session.linkLost(seconds(now));
+        trainer.control.linkRestored();
+        await trainer.control.requestControl();
+        session.carryOn(seconds(now));
+      };
+      /** ERG off for the tick at `now`, then on again. */
+      const freeFor = async (now: number): Promise<void> => {
+        expect(session.setErg(false)).toBe(true);
+        await ride(session, now, now);
+        session.setErg(true);
+      };
+      const lose = async (): Promise<void> => {
+        await flush();
+        timeouts.at(-1)?.();
+        trainer.release();
+        await session.settled();
+      };
+      session.start(seconds(0));
+      await ride(session, 0, 12);
+      await reconnect(20);
+      return { trainer, session, reconnect, freeFor, lose };
+    }
+
+    it.each<{ readonly stretch: string; readonly until: (r: Reconnected) => Promise<void> }>([
+      {
+        stretch: 'before the first step',
+        until: async ({ freeFor }) => {
+          await freeFor(20);
+        },
+      },
+      {
+        stretch: 'part way up',
+        until: async ({ session, trainer, freeFor }) => {
+          await ride(session, 20, 22);
+          expect(trainer.targetPowerOnTheTrainer()).toBe(100);
+          await freeFor(23);
+        },
+      },
+      {
+        stretch: 'several seconds long, part way up',
+        until: async ({ session, freeFor }) => {
+          await ride(session, 20, 22);
+          session.setErg(false);
+          await ride(session, 23, 39);
+          await freeFor(40);
+        },
+      },
+      {
+        stretch: 'while the floor is never answered',
+        until: async ({ session, trainer, lose }) => {
+          trainer.stall();
+          session.tick(seconds(20));
+          await flush();
+          session.setErg(false);
+          session.tick(seconds(21));
+          await lose();
+          await ride(session, 22, 23);
+          expect(session.state().flatRoad).toBe(true);
+          session.setErg(true);
+        },
+      },
+      {
+        stretch: 'with a pause in it',
+        until: async ({ session }) => {
+          await ride(session, 20, 22);
+          session.setErg(false);
+          await ride(session, 23, 23);
+          session.pause(seconds(24));
+          await session.settled();
+          session.resume(seconds(30));
+          await ride(session, 30, 31);
+          expect(session.state().flatRoad).toBe(true);
+          session.setErg(true);
+        },
+      },
+      {
+        stretch: 'after a pause cut the climb short',
+        until: async ({ session, freeFor }) => {
+          await ride(session, 20, 22);
+          session.pause(seconds(23));
+          await session.settled();
+          session.resume(seconds(30));
+          await freeFor(30);
+        },
+      },
+      {
+        stretch: 'with a second lost link in it',
+        until: async ({ session, reconnect, freeFor }) => {
+          await ride(session, 20, 22);
+          session.setErg(false);
+          await ride(session, 23, 23);
+          await reconnect(24);
+          await freeFor(24);
+        },
+      },
+      {
+        stretch: 'after control was taken part way up and given back',
+        until: async ({ session, trainer, freeFor }) => {
+          await ride(session, 20, 22);
+          trainer.control.linkLost();
+          session.linkLost(seconds(23));
+          trainer.control.linkRestored();
+          await trainer.control.requestControl();
+          session.resume(seconds(30));
+          await freeFor(30);
+        },
+      },
+    ])('is followed by the whole climb from the floor: $stretch', async ({ until }) => {
+      const looped = await reconnected();
+      const { trainer, session } = looped;
+      await until(looped);
+      const before = trainer.wire.length;
+
+      await ride(session, 50, 65);
+      expect(targetsWritten(trainer, before)).toStrictEqual(CLIMB);
+      expect(trainer.targetPowerOnTheTrainer()).toBe(400);
+    });
+
+    it('is followed by the climb when the link was lost in a free-ride block', async () => {
+      const { trainer, session } = await reconnected([
+        steady(6, 0.4),
+        { kind: 'free-ride', seconds: seconds(10) },
+        steady(120, 1.6),
+      ]);
+      const before = trainer.wire.length;
+      await ride(session, 20, 45);
+      expect(targetsWritten(trainer, before)).toStrictEqual(CLIMB);
+    });
+
+    it('is followed by the climb on a trainer that rides no flat road', async () => {
+      const { trainer, session } = await reconnected(
+        [steady(6, 0.4), { kind: 'free-ride', seconds: seconds(10) }, steady(120, 1.6)],
+        false,
+      );
+      const before = trainer.wire.length;
+      await ride(session, 20, 45);
+      expect(targetsWritten(trainer, before)).toStrictEqual(CLIMB);
+    });
+
+    it('is not followed by a second climb once the first has reached its target', async () => {
+      const { trainer, session, freeFor } = await reconnected();
+      await ride(session, 20, 35);
+      expect(trainer.targetPowerOnTheTrainer()).toBe(400);
+      await freeFor(36);
+      const before = trainer.wire.length;
+      await ride(session, 37, 40);
+      // The first target after a free ride, as ruled.
+      expect(targetsWritten(trainer, before)).toStrictEqual([400]);
+    });
+
+    it('delays neither a Pause nor a Stop before the climb’s floor is answered', async () => {
+      const { trainer, session } = await reconnected();
+      const before = trainer.wire.length;
+      trainer.stall();
+      session.tick(seconds(20));
+      await flush();
+      expect(targetsWritten(trainer, before)).toStrictEqual([FLOOR_WATTS]);
+
+      session.pause(seconds(21));
+      trainer.release();
+      await session.settled();
+      // The Pause's own floor, behind the one on the wire.
+      expect(targetsWritten(trainer, before)).toStrictEqual([FLOOR_WATTS, FLOOR_WATTS]);
+
+      session.resume(seconds(22));
+      trainer.stall();
+      session.tick(seconds(22));
+      await flush();
+      const stopping = trainer.wire.length;
+      session.stop();
+      trainer.release();
+      await flush();
+      expect(
+        trainer.wire
+          .slice(stopping)
+          .filter((entry) => entry.direction === 'write')
+          .map((entry) => entry.bytes),
+      ).toStrictEqual([targetWrite(FLOOR_WATTS), [STOP_OR_PAUSE, 0x01]]);
+    });
+  });
+
+  /**
+   * One block at `to` watts, then `next`, on a trainer that refuses the targets
+   * in `refuse`.
+   */
+  async function refusingLoop(to = 250, grid = 1, next: readonly WorkoutBlock[] = []) {
     const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER(grid) });
     await trainer.control.requestControl();
     const refuse = new Set<number>();
@@ -1012,7 +1250,7 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
     const asked: number[] = [];
     const over = workoutTrainerOver(trainer.control);
     const session = createWorkoutSession({
-      timeline: expandWorkout(workout([steady(120, to / THRESHOLD)])),
+      timeline: expandWorkout(workout([steady(120, to / THRESHOLD), ...next])),
       thresholdPower: THRESHOLD,
       powerFloor: trainer.powerRange.minimum,
       powerIncrement: trainer.powerRange.increment,
@@ -1111,6 +1349,24 @@ describe('a climb starts from a target the trainer is known to hold, and stays a
         expect(Math.max(...risesAboveConfirmed(trainer.wire.slice(before)))).toBe(75);
       },
     );
+
+    it('asks for the floor again when neither the pause’s nor the step planned from it was answered', async () => {
+      const { trainer, session, lose } = await timedLoop(HARD_START);
+      session.start(seconds(0));
+      await ride(session, 0, 12);
+      trainer.stall();
+      session.pause(seconds(20));
+      await flush();
+      session.resume(seconds(30));
+      session.tick(seconds(30));
+      // The floor is lost, then the step that waited behind it.
+      await lose(2);
+      expect(trainer.control.targetPower().kind).toBe('unknown');
+      const before = trainer.wire.length;
+
+      await ride(session, 40, 48);
+      expect(targetsWritten(trainer, before)).toStrictEqual([25, 100, 175, 250, 325, 400]);
+    });
 
     it('climbs from the second pause’s floor when the trainer refused the first’s', async () => {
       const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER() });
@@ -3398,8 +3654,13 @@ const writesSince = (trainer: Wired, from: number): number[][] =>
 const gradeOf = (write: readonly number[]): number => (write[3] ?? 0) + ((write[4] ?? 0) << 8);
 
 /** A session over the simulator, told the simulator's own answer about bit 13. */
-async function flatLoop(blocks: readonly WorkoutBlock[], supportsSimulation = true) {
+async function flatLoop(
+  blocks: readonly WorkoutBlock[],
+  supportsSimulation = true,
+  scheduleTimeout?: ScheduleTimeout,
+) {
   const trainer = await connectSimulatedTrainer({
+    scheduleTimeout,
     spec: ftmsTrainer({
       id: 'kickr',
       retainsTargetsThroughStop: true,

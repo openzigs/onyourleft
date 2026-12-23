@@ -40,7 +40,9 @@
  * and climbs from that ({@link ergStepCap}, `viaFloor`).
  * A fall, a smaller rise and a first target with none confirmed — a workout's
  * first block, the first after a free ride on a flat road (owner, 2026-12-19) —
- * are written at once, and a ramp block's own climb is never split.
+ * are written at once, and a ramp block's own climb is never split. ⚠️ Not the
+ * first after a free ride that cut a carry-on's climb short, or came before it:
+ * after a reconnect the climb is still owed (#4647, `viaFloor`).
  * ⚠️ **Only what is written is ramped**: the player's plan, its clock, the
  * target it reports and what the ride records are the block's, and the workout
  * graph waits out the ramp ({@link WorkoutSessionState.ramping}) before it
@@ -716,16 +718,21 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    * answered. Dropped as soon as the client confirms a target.
    *
    * `carryOn` (#2669) asks for the floor whatever the client says, and for the
-   * longer climb after it ({@link CARRY_ON_RAMP_SECONDS}). `refused`: the
+   * longer climb after it ({@link CARRY_ON_RAMP_SECONDS}). ⚠️ It is owed until
+   * that climb has reached its target: a free stretch, an ease or control lost
+   * part way leaves it standing ({@link carryOnOwed}). `refused`: the
    * machine answered that it will not take its own reported minimum, so the
    * climb starts from that number without it — asking again for ever would
    * leave the rider without the workout. An answer that never came is not
    * that, and the floor is asked for again.
    *
-   * ⚠️ Not after a free stretch on a flat road, nor at a workout's start: those
-   * are written at once (owner, 2026-12-19).
+   * ⚠️ Not after a free stretch on a flat road with no carry-on owed, nor at a
+   * workout's start: those are written at once (owner, 2026-12-19).
    */
   let viaFloor: { readonly carryOn: boolean; refused: boolean } | undefined;
+
+  /** Whether a carry-on's climb has yet to begin, or to reach its target. */
+  const carryOnOwed = (): boolean => viaFloor?.carryOn === true || ergStep?.carryOn === true;
 
   /**
    * How many of {@link ease}'s floors are offered and not answered — #4647.
@@ -880,8 +887,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     resuming = false;
     // #4647: the climb this ease cut short is over, and the next one starts
     // from the floor — before the guard, as above.
+    viaFloor ??= { carryOn: carryOnOwed(), refused: false };
     ergStep = undefined;
-    viaFloor ??= { carryOn: false, refused: false };
     if (released) {
       return;
     }
@@ -924,9 +931,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     raisedFrom = undefined;
     resuming = false;
     // #4552: and any ramp. The first target after a free stretch on a flat
-    // road has none confirmed, and is written at once (owner, 2026-12-19).
+    // road has none confirmed, and is written at once (owner, 2026-12-19) —
+    // unless a carry-on's climb is still owed: that one starts again from the
+    // floor once the stretch is over (#4647), as its first would have.
+    viaFloor = carryOnOwed() ? (viaFloor ?? { carryOn: true, refused: false }) : undefined;
     ergStep = undefined;
-    viaFloor = undefined;
     if (flatRefused || !control.canRideFlat()) {
       ease();
       return;
@@ -1075,13 +1084,17 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    * had confirmed when it began, `from` the tick of its first step — moved on
    * when the clock got ahead of the trainer (#4552) — and `step` the last step
    * offered. `before` is what the trainer had confirmed when that step was
-   * offered. `carryOn`: the longer climb after a reconnect (#2669).
+   * offered. `carryOn`: the longer climb after a reconnect (#2669). `least`:
+   * the lowest a step may be, one increment up where the machine refused the
+   * floor it began at — back down to that would be refused again, and the ramp
+   * planned again from it, every tick.
    */
   let ergStep:
     | {
         readonly segment: Seconds | undefined;
         readonly start: Watts;
         readonly carryOn: boolean;
+        readonly least: Watts;
         from: Seconds;
         step: Watts | undefined;
         before: Watts;
@@ -1143,10 +1156,13 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     segment: WorkoutSegment | undefined,
   ): Watts | undefined => {
     const holding = control.targetPower();
-    const carryOn = viaFloor?.carryOn === true || ergStep?.carryOn === true;
+    const carryOn = carryOnOwed();
     if (viaFloor !== undefined) {
+      // A carry-on is on its way once the floor has landed or, where the
+      // machine refused it, the first step above it.
+      const landed = lastOffered?.landed;
       const known = viaFloor.carryOn
-        ? lastOffered?.landed === powerFloor
+        ? landed === powerFloor || (viaFloor.refused && landed !== undefined)
         : holding.kind === 'confirmed';
       if (!known && !viaFloor.refused) {
         return target > powerFloor ? powerFloor : undefined;
@@ -1184,6 +1200,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
               segment: segment?.startsAt,
               start: confirmed,
               carryOn,
+              least: viaFloor?.refused === true ? watts(powerFloor + increment) : powerFloor,
               from: now,
               step: undefined,
               before: confirmed,
@@ -1210,10 +1227,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       ergStep = undefined;
       return undefined;
     }
-    // Never back down to a floor the machine has refused: it would be refused
-    // again, and the ramp planned again from it, every tick.
-    const least = viaFloor?.refused === true ? powerFloor + increment : powerFloor;
-    ergStep.step = watts(Math.max(onGrid(line, Math.floor), least));
+    ergStep.step = watts(Math.max(onGrid(line, Math.floor), ergStep.least));
     ergStep.before = confirmed;
     return ergStep.step;
   };
@@ -1502,8 +1516,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       flatRefused = false;
       // #4647: a ramp in force is over, and what it had reached is no longer
       // known to be on the trainer.
+      viaFloor = { carryOn: carryOnOwed(), refused: false };
       ergStep = undefined;
-      viaFloor = { carryOn: false, refused: false };
       // ⚠️ No `stop()`, no release, and — the one that was wrong first — **no
       // `writer.close()`**. The link is down, so a write would only queue
       // against a machine that is not there; but closing the writer is
