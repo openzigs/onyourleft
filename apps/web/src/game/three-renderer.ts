@@ -31180,6 +31180,23 @@ export function mappedBlobList(
 }
 
 /**
+ * #4682: writes into `lists` the buildings a bake of the shade casts: the
+ * frame's structures (procedural and village models), then the mapped belt's,
+ * whose own list is empty while it draws nothing. Apart from the view for
+ * {@link mappedBlobList}'s reason.
+ */
+export function shadeBoxLists(
+  lists: BlobCasters[],
+  structures: BlobCasters,
+  mapped: MappedBuildingBelt | undefined,
+): readonly BlobCasters[] {
+  lists.length = 0;
+  lists.push(structures);
+  if (mapped !== undefined) lists.push(mapped.grounded);
+  return lists;
+}
+
+/**
  * Writes `plan` into `caster` as #1657 grounds it: a rectangle, not round,
  * at its footprint's minimum-area rectangle, turned so that +Z runs along the
  * rectangle's long axis, as tall as its eaves stand above its foot.
@@ -32491,11 +32508,7 @@ class RealisticDrawing {
   ): ShadePiece | undefined {
     return this.shade.step(renderer, pose, sun, () => {
       this.vegetation.castShade(items, pose, this.shade.crowns);
-      this.#shadeBoxes.length = 0;
-      this.#shadeBoxes.push(this.#structureCasters);
-      // The mapped belt's own list is empty while it draws nothing.
-      if (this.#mapped !== undefined) this.#shadeBoxes.push(this.#mapped.grounded);
-      return this.#shadeBoxes;
+      return shadeBoxLists(this.#shadeBoxes, this.#structureCasters, this.#mapped);
     });
   }
 

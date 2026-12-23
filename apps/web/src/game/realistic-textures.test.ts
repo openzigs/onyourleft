@@ -96,7 +96,7 @@ import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing
 import { retainedFrame } from './frame-testing';
 import { scatterSeed } from './scatter';
 import { SHADE_PIECES } from './shade-window';
-import { siteAt, siteSpacing, type Site } from './settlements';
+import { siteAt, siteSpacing, STRUCTURE_FOOTPRINTS, type Site } from './settlements';
 import { streetsAt } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import { sceneFrame } from './scene';
@@ -5413,6 +5413,71 @@ describe('the shade worked out on the device, baked by a view from the frames it
     } finally {
       stylised.destroy();
       realistic.destroy();
+    }
+  });
+
+  it('casts every building of the frame it bakes from: mapped, a village’s models, and its procedural structures', async () => {
+    // The lists a VIEW hands its window (`RealisticDrawing.shadeScenery`).
+    // This file is nightly: `shadeBoxLists`, which puts them together, is held
+    // in the merge gate by `mapped-blobs.test.ts` §"#4682".
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const buildings = mappedBuildingsOf(
+      footprintPlans(town.corridor, land, town.profile, town.origin).plans,
+    );
+    const scene = await import('./scene');
+    const framed = (along: number, mapped: boolean): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+        ...(mapped
+          ? { worldCorridor: town.corridor, landClass: land, mappedBuildings: buildings }
+          : {}),
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+      });
+    const structuresIn = (frame: ReturnType<typeof sceneFrame>): number =>
+      frame.scatter.filter((item) => Object.hasOwn(STRUCTURE_FOOTPRINTS, item.kind)).length;
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const view = renderer.threeGameRenderer.create(blindCanvas(), top);
+    try {
+      const shade = renderer.shadeWindowOf(view);
+      if (shade === undefined) throw new Error('the realistic view holds no window of shade');
+      /** The boxes a new window's first piece, the one that gathers, takes from `frame`. */
+      const gathered = (frame: ReturnType<typeof sceneFrame>): number => {
+        shade.setOn(false);
+        shade.setOn(true);
+        const before = shade.pieces;
+        view.render(frame);
+        expect(shade.pieces).toBe(before + 1);
+        return shade.boxes;
+      };
+
+      // On map data: every building the belt drew, and the structures beside them.
+      const mapped = framed(1_300, true);
+      const boxes = gathered(mapped);
+      const drawn = renderer.mappedBuildingStatsOf(view)?.stats.buildings ?? 0;
+      // Non-vacuity: both lists hold some, so neither can stand for the other.
+      expect(drawn).toBeGreaterThan(0);
+      expect(structuresIn(mapped)).toBeGreaterThan(0);
+      expect(boxes).toBe(drawn + structuresIn(mapped));
+
+      // Off it, in a village: every structure, a house model or its kind, and
+      // none of the buildings the map drew before.
+      const village = framed(2_300, false);
+      expect(gathered(village)).toBe(structuresIn(village));
+      // Non-vacuity: some are models, and some are not.
+      const houses = renderer.villageHouseStatsOf(view)?.houses ?? 0;
+      expect(houses).toBeGreaterThan(0);
+      expect(houses).toBeLessThan(structuresIn(village));
+    } finally {
+      view.destroy();
     }
   });
 });
