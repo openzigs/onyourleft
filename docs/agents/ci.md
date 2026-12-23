@@ -977,6 +977,8 @@ against it:
 - **A case that is a ride.** `close-passes-ground`, `footway-surfaces` and `ways-out-villages` split
   the ride by stretch or by lap, each with its own count that it was not vacuous. ⚠️ A lap is
   ridden straight through: what is held from the frame before is part of what is tested.
+- **The way there, in the first case.** `u-turn-press` and `junction-corner` ride to the press or to
+  the first watched frame in a hook, which has 10 s, and the watched stretch is three cases, not two.
 - **Warm-up inside the timed case.** `landform-levelling` warms up in a hook. Its timing was already
   a ratio of two builds on the thread's own time, so it is judged under coverage as it was.
 - **The ground under a point**, in the product: `landform.ts` §`groundHeightsUnder` reads a box for
@@ -986,7 +988,9 @@ against it:
   one of the names, or a backslash that could spell one.
 
 On a development Mac under coverage, with two workers, the slowest case of those files is 1.6 s and
-the slowest hook 3.0 s, where they were 3.8 s and 8.2 s.
+the slowest hook 3.0 s, where they were 3.8 s and 8.2 s. On the nightly's slowest runner, the EPYC
+7763, `u-turn-press` was still at 4.9 s and `junction-corner` at 4.3 s on this change's first run,
+which is why the two ride there in a hook since.
 
 #### Two coverage jobs — #2285
 
