@@ -343,6 +343,8 @@ interface GraphFixture {
   readonly status?: 'running' | 'paused' | 'finished';
   readonly done?: NonNullable<RideSnapshot['workout']>['done'];
   readonly hasControl?: boolean;
+  /** Why control went — `TrainerSnapshot.lost`, which draws *Control lost*. */
+  readonly lost?: RideSnapshot['trainer']['lost'];
   readonly refused?: boolean;
   readonly fault?: string;
   readonly raisedFromWatts?: number;
@@ -408,6 +410,11 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
    *   minimum is 150 W: no target was sent for it (#1305).
    * - `?workout=lost`: control lost in a 60 % block, and the workout has run
    *   on into a 100 % one. 150 W is only the last write.
+   * - `?workout=control-taken`: the moment control goes, as the controller
+   *   hands it over (#4699): the reason it went, and the workout PAUSED. The
+   *   *Control lost* notice stands in the Trainer group, and the card has its
+   *   *Paused* line and its *Next* line, so it is taller than
+   *   `lost`, which has neither.
    */
   paused: {
     name: 'Sweet spot, three by twelve',
@@ -467,6 +474,20 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     nowRiding: '15 min at 100%',
     // Control went at 560 s: no confirmed target since.
     target: (at) => (at < 560 ? 150 : undefined),
+  },
+  'control-taken': {
+    name: 'Two blocks',
+    blocks: [
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(900), target: thresholdShare(1) },
+    ],
+    elapsedSeconds: 312,
+    status: 'paused',
+    holdingWatts: 150,
+    hasControl: false,
+    lost: 'permission-lost',
+    nowRiding: '10 min at 60%',
+    target: () => 150,
   },
   stepped: {
     name: 'Two-minute efforts',
@@ -1051,7 +1072,12 @@ function snapshot(): RideSnapshot {
       // The panel's "Holding … W." line reads the trainer's own control.
       trainer:
         workout.hasControl === false
-          ? { ...riding.trainer, hasControl: false, target: { kind: 'none' } }
+          ? {
+              ...riding.trainer,
+              hasControl: false,
+              lost: GRAPH_FIXTURE.lost,
+              target: { kind: 'none' },
+            }
           : workout.status === 'finished'
             ? // As the controller says it once the end of the workout let go.
               {

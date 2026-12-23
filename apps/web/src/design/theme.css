@@ -5091,6 +5091,23 @@ a.oyl-button {
  * *End workout and save*, on the platform's font and on a wide one.
  */
 @media (min-width: 60rem) and (orientation: landscape) {
+  /*
+   * #4699: a notice of the Trainer group's own too, above the workout's
+   * section. *Control lost* is up to four lines, over *Ask the trainer for
+   * control* and a heading that keeps its distance from it, and the card then
+   * has its *Paused* line: its last lines were under the fold at 1024×720.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status {
+    gap: var(--oyl-space-xs);
+    line-height: 1.35;
+    margin-block-end: var(--oyl-space-sm);
+    padding: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status > .oyl-status__glyph {
+    line-height: inherit;
+  }
+
   .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > section:has(> .oyl-status) {
     > .oyl-status {
       gap: var(--oyl-space-xs);

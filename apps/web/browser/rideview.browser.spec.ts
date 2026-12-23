@@ -5108,11 +5108,21 @@ for (const viewport of TABLETS) {
  * control* stands straight above the heading, and *More*'s 44 px covered 20 px
  * of the button that gets the trainer back. Each has its own space, with
  * *More* beside the heading and with the longer line under it, on either font.
+ *
+ * `?workout=control-taken` is the state the controller hands over: the *Control
+ * lost* notice above the button, and the workout paused. The space must not
+ * cost the card its last lines, so those are read here, by their words: on a
+ * wide font at 1024×720 with the longer line, under 3 px of the card's own
+ * empty edge may pass the fold.
  */
-const LOST_PARTS: Readonly<Record<string, string>> = Object.fromEntries(
-  // With no control there is no target, and so no ride band.
-  Object.entries(WORKOUT_PARTS).filter(([part]) => part !== 'Ride band'),
-);
+const LOST_PARTS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    // With no control there is no target, and so no ride band.
+    Object.entries(WORKOUT_PARTS).filter(([part]) => !['Ride band', 'Target card'].includes(part)),
+  ),
+  'Paused line': '.oyl-workout-now__status',
+  'Next line': '.oyl-workout-now__next',
+};
 
 for (const viewport of TABLETS) {
   for (const muted of [false, true]) {
@@ -5120,8 +5130,13 @@ for (const viewport of TABLETS) {
       test(`#4699 — with control lost, More${muted ? ' · Sounds muted' : ''} and Ask the trainer for control have their own space — ${viewport.name} — ${font}`, async ({
         page,
       }) => {
-        await openWorkoutAtItsFullest(page, viewport, 'lost', muted);
+        await openWorkoutAtItsFullest(page, viewport, 'control-taken', muted);
         if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+        // The apparatus: the notice and the pause are there.
+        await expect(page.locator('.oyl-ride__group--trainer > .oyl-status')).toContainText(
+          'Control lost',
+        );
+        await expect(page.locator(LOST_PARTS['Paused line'] ?? '')).toContainText('Paused');
         const line = page.locator('[data-oyl-workout-more] > summary');
         await expect(line).toHaveText(muted ? 'More · Sounds muted' : 'More');
         const box = await line.boundingBox();
