@@ -4360,6 +4360,91 @@ What the rows say:
 - Every run ended at thermal status 0. Graphics memory does not move (346 to 362 MiB on
   `town=streets` on both sides): nothing here adds a texture.
 
+### #4682's rows — soft shade worked out on the device
+
+[#4682](https://github.com/openzigs/onyourleft/issues/4682): the window of shade that follows the
+rider (`shade-window.ts`, ADR 0117 D-5). **Before and after are one build**: *before* adds
+`levers=-shade` (`realistic/config.ts`), which builds the road's and the ground's programs without
+the shade's code and bakes nothing, as `main` before #4682 draws them.
+
+⚠️ **The tablet rows below are empty, and they are the owner's.** #4682's scope note of 2026-12-23
+ruled out an install or a run on the tablet for the lane that built it, so what follows is measured
+on a desktop computer and the steps for the tablet are written out. The acceptance criterion
+*"a moving tablet run before and after, quality held and free, against the epic's smoothness
+check"* is open until those rows are filled.
+
+#### Measured on a desktop, 2026-12-23
+
+The pinned Chromium on a desktop computer's own GPU (not SwiftShader), 1280 × 800, the realistic
+top rung held (`ladder=0`), both sides at the display's 60 a second. `script / frame` is this
+part's own figure: the page's script time over 30 s of a moving ride divided by the frames its
+`requestAnimationFrame` turned in the same 30 s (`Performance.getMetrics`). Two runs a side, turn
+about. Calls and triangles are the page's means over its window, counted at the WebGL entry
+points, so a bake's own passes are in them.
+
+| road | frame | script ms / frame | script ms / s | intervals over 20 ms | draw calls | triangles | windows baked in 45 s | the last bake cast |
+|---|---|---|---|---|---|---|---|---|
+| the valley road | before | 2.34, 2.37 | 140.1, 142.0 | 0, 0 | 34 | 152 623, 152 627 | 0 | nothing |
+| the valley road | with #4682 | 2.38, 2.38 | 142.9, 143.0 | 0, 0 | 34 | 152 799, 152 802 | 18 | 213 crowns, 36 boxes |
+| `town=streets` | before | 3.74, 3.83 | 224.6, 230.0 | 0, 0 | 41 | 98 718, 98 718 | 0 | nothing |
+| `town=streets` | with #4682 | 3.80, 3.76 | 227.7, 225.4 | 0, 0 | 41 | 98 817, 98 817 | 18 | 89 crowns, 60 boxes |
+
+- **Script time rises by 0.02 to 0.05 ms a frame on the valley road and by nothing that can be
+  told from the run-to-run spread in the town** (3.74 and 3.83 before, 3.80 and 3.76 with it).
+- **A piece of a bake is 0.1 ms of script, and none was over 0.2 ms**, on a build with a clock put
+  round the view's one call (`three-renderer.ts` §`ThreeGameView` `#bakeShade`) for this reading
+  only: 16 bakes on each road, each of the seven working pieces read apart, at the browser's 0.1 ms
+  clock. A frame with no piece read 0.0. The first window, baked whole with its three programs
+  compiled, took 4.2 and 5.0 ms: the product does that one while the ride loads
+  (`ThreeGameView.prepare`).
+- **The world's own frame is unchanged**: five held frames (`at=700`; `route=signs&at=380`;
+  `town=streets&at=1300`; `town=parks&at=1300`; `route=village&at=820`) submit the same draw calls
+  and triangles with the shade and without it (38 / 146 977, 32 / 146 548, 41 / 103 052,
+  39 / 116 988, 45 / 166 580).
+- **A bake is 8 to 10 draw calls over six frames in every 24 m ridden**, three on a frame at the
+  most (a wipe, the crowns, the boxes), and 80 triangles a crown and 12 a box, drawn once from the
+  sun and once from above: 34 944 triangles a bake on the valley road and 15 680 in the town, which
+  is the 176 and the 99 more a frame the means above show.
+- **Texture memory: 3 932 160 bytes** (3.75 MiB) while a rung works the shade out, none on a rung
+  that does not: three targets of 512² and three of 256², four bytes a texel
+  (`shade-window.ts` §`shadeWindowBytes`, held under `realistic-budget.ts`
+  §`REALISTIC_SHADE_WINDOW_BYTES`).
+
+⚠️ None of this is the tablet's frame time. A desktop GPU does not say what two more texture reads
+a fragment of ground cost the tablet's, which is the larger half of the question.
+
+#### For the owner, on the tablet
+
+The epic's smoothness check ([#4637](https://github.com/openzigs/onyourleft/issues/4637),
+2026-12-22): over a moving ride of at least ten minutes, at least 99 of 100 frames arrive on time
+for the rate that is held, and none takes longer than 67 ms once the ride is under way; the same
+in a town, and when the tablet is warm. So each run here is **600 s**, not this part's 240.
+
+| Step | What to do |
+|---|---|
+| AH-4682-1 | **Before**: the build with #4682, AH1–AH7 for 600 s on `&town=streets`, AH4's URL with `&ladder=0&scale=0.83&smooth=fxaa&levers=-shade`. `RUN=Bs1`, `Bs2` |
+| AH-4682-2 | **Cool again (AH3)**, the same without `levers=`. `RUN=As1`, `As2` |
+| AH-4682-3 | **Cool again**, both sides on the valley road (no `town=`). `RUN=Bv1`, `Av1` |
+| AH-4682-4 | **Cool again**, both sides on `&town=streets` **with the ladder free** (`ladder=0` left out). `RUN=Bsf`, `Asf`. The shade is worked out on the top rung alone (`quality.ts` §`QualitySettings.deviceShade`), so note the rungs drawn: a run that leaves the top rung stops baking, and the page's `shadeBakes` stops rising |
+| AH-4682-5 | **By eye**, held: `&town=parks&at=1300&panel=0` with and without `&levers=-shade`, and one moving minute under trees watching the ground near the rider for a pop or a crawl as the window is drawn again every 24 m |
+
+| run | frame | road | ladder | presents / s | present p50 / p90 / p95 / p99 ms | over 34 ms % | over 67 ms | GPU mean MHz | script ms / frame | script ms / s | skin start / end °C | Graphics MiB | rungs drawn | `shadeBakes` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | held | | | | | | | | | | | 0 |
+| Bs2 | before | `town=streets` | held | | | | | | | | | | | 0 |
+| As1 | with #4682 | `town=streets` | held | | | | | | | | | | | |
+| As2 | with #4682 | `town=streets` | held | | | | | | | | | | | |
+| Bv1 | before | the valley road | held | | | | | | | | | | | 0 |
+| Av1 | with #4682 | the valley road | held | | | | | | | | | | | |
+| Bsf | before | `town=streets` | free | | | | | | | | | | | 0 |
+| Asf | with #4682 | `town=streets` | free | | | | | | | | | | | |
+
+What to read off them: whether *with #4682* passes the smoothness check where *before* does;
+what the GPU's clock and the script time a frame rise by; that Graphics memory rises by about
+3.75 MiB and no more; and, with the ladder free, whether the ride stays on the top rung. If it
+does not hold, the ladder already gives the shade up first; ADR 0117's *What would make this
+ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
+
 ## Part AI — the side camera's picture rate, on the owner's phone ([#1112](https://github.com/openzigs/onyourleft/issues/1112))
 
 **Added 2026-10-04** by #1112. Checked with `grep '^## Part'` for a duplicate letter first — AH was
