@@ -32,9 +32,9 @@
  *    send its Stop (#4297, §`payOwedStop`), and a grant then clears it. Not
  *    on a reconnect while a game ride is open: its gradient handle would then
  *    write to a machine the rider never asked for, so the Stop is dropped
- *    (#4317). Where the asking was already on the wire when the game ride
- *    opened, the Stop goes and the game is refused the grant (#4551,
- *    {@link TrainerSnapshot.controlNotAskedFor}).
+ *    (#4317). Any other time the Stop goes, and a game is refused the grant
+ *    until the rider asks, whether it opened before the machine answered or
+ *    after (#4551, #4646, {@link TrainerSnapshot.controlNotAskedFor}).
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
  *    which eases the machine by what this app last wrote to it (a flat road
@@ -360,10 +360,12 @@ export interface TrainerSnapshot {
   readonly hasControl: boolean;
   /**
    * `true` when {@link hasControl} comes from an owed Stop's own Request
-   * Control, answered while a game ride was open — #4551. The game then reads
-   * the trainer as one that has granted nothing (`game/trainer-port.ts`
-   * §`gameTrainerFrom`) until the rider's own request is granted. Optional
-   * only so a snapshot written by hand need not say.
+   * Control — #4551, #4646. The game then reads the trainer as one that has
+   * granted nothing (`game/trainer-port.ts` §`gameTrainerFrom`) until the
+   * rider's own request is granted. ⚠️ Meaningful only with
+   * {@link hasControl}: it is also `true` while that request waits for its
+   * answer and after a refusal. Optional only so a snapshot written by hand
+   * need not say.
    */
   readonly controlNotAskedFor?: boolean;
   /**
@@ -2407,18 +2409,24 @@ export function createRideController(options: RideControllerOptions): RideContro
    * Whether a game ride is open — #4317, from
    * {@link RideController.noteGameRideBegan} to
    * {@link RideController.noteGameRideEnded}. While it is, {@link wire} drops
-   * the debt instead of paying it, and control a payment is granted goes to
-   * {@link grantedForTheOwedStop}.
+   * the debt instead of paying it.
    */
   let gameRideOpen = false;
   /**
    * The control clients that hold control only because {@link payOwedStop}
-   * asked for it, with a game ride open when the machine answered — #4551. FTMS
-   * has no way to hand control back but a Reset (rule 2 at the top of the file),
-   * so the client goes on holding it after the Stop; what must not follow is
-   * the game writing through it. Read by {@link TrainerSnapshot.controlNotAskedFor}
-   * and, per write, by {@link RideController.simulationControl}. Taken out by
-   * a grant the rider asked for ({@link RideController.requestTrainerControl}).
+   * asked for it — #4551. FTMS has no way to hand control back but a Reset
+   * (rule 2 at the top of the file), so the client goes on holding it after the
+   * Stop; what must not follow is a game writing through it. Read by
+   * {@link TrainerSnapshot.controlNotAskedFor} and, per write, by {@link RideController.simulationControl}. Taken out by
+   * a grant the rider asked for ({@link RideController.requestTrainerControl})
+   * and by nothing else.
+   *
+   * ⚠️ **It belongs to the client and not to a game ride, by design** (#4646).
+   * It is set whether or not a game ride is open, for one opened just after the
+   * grant is the same machine nobody asked for; and it outlives the game ride
+   * it was set in, for the next one is no different. The press on *Ride* asks,
+   * and takes it out. It holds back gradients only: a Stop, an ease and a
+   * release never read it.
    *
    * ⚠️ Not `!askedForByTheRider.has(client)`: the end of a ride pays through a
    * client the rider DID ask for earlier, before another app took it.
@@ -7174,7 +7182,8 @@ export function createRideController(options: RideControllerOptions): RideContro
    * machine answers drops the debt, and the grant then lands in that ride.
    * Only a Forget, another pairing or a dispose stops it. A game ride open
    * when the machine answers does not stop it either: the grant is kept from
-   * the game instead (#4551, @see grantedForTheOwedStop).
+   * the game instead, that one and any opened later (#4551, #4646, @see
+   * grantedForTheOwedStop).
    */
   async function payOwedStop(entry: SensorEntry): Promise<void> {
     const id = entry.device.identity.id;
@@ -7193,13 +7202,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         // at which the client holds control and the game may use it — and so
         // that a grant the rider asked for first is not marked after it.
         grantedForTheOwedStop.add(client);
-        try {
-          await client.requestControl();
-        } finally {
-          if (!gameRideOpen) {
-            grantedForTheOwedStop.delete(client);
-          }
-        }
+        await client.requestControl();
       }
     } catch (error) {
       releaseFault = `${RELEASE_INCOMPLETE} (${describe(error)})`;
