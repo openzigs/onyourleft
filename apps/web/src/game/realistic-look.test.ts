@@ -31,6 +31,7 @@ import {
   snowedTone,
   SOLVED_LIGHT,
   TARMAC_GLSL,
+  TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SHARE,
   tarmacColour,
@@ -525,6 +526,15 @@ describe('the road’s program — #4639', () => {
     expect(glslFunction(fragment, 'oylTarmacTone')(1, 1)).toBeCloseTo(TARMAC_TONE_SHARE, 12);
     // Switched off with the rest of the wear by the wear's own switch.
     expect(fragment).toMatch(/oylToneNear\) \* roadWear;/);
+  });
+
+  it('fades the tarmac’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    // `vViewPosition.z` is the metres in front of the camera ("reads a depth
+    // that grows in front of the camera" below holds three to that). Negated,
+    // it is under the fade's start for everything on screen.
+    expect(road().fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(TARMAC_TONE_FADE_METRES[0])}.0, ${String(TARMAC_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
+    );
   });
 
   it('builds each part out of the program when it is off, under a key of its own', () => {

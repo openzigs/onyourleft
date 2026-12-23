@@ -362,7 +362,11 @@ export const TARMAC_TONE_SHARE = 0.03;
 /** The tarmac tone's two noise scales, in cycles a metre. @see TARMAC_TONE_SHARE */
 export const TARMAC_TONE_SCALES: readonly [number, number] = [0.11, 0.027];
 
-/** Where the tarmac's tone fades out, metres from the camera: its patches alias past it. */
+/**
+ * Where the tarmac's tone fades out, metres in front of the camera: its
+ * patches alias past it, and past the second the term is not run. Until
+ * #4723 the program read the depth negated and the fade never began.
+ */
 export const TARMAC_TONE_FADE_METRES: readonly [number, number] = [60, 160];
 
 /**

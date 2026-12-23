@@ -20787,10 +20787,12 @@ ${bounded ? 'flat varying float vRoadReach;' : ''}
 function roadWearFragment(bounded: boolean, varied = false): string {
   // #4639: the tarmac's tone, added to the wear BEFORE its clamp, so the
   // carriageway still moves by no more than `MAXIMUM_WEAR_SHARE`.
+  // #4723: three's vViewPosition is the view position NEGATED, so its z is
+  // the depth as it stands. Negated again, this fade never began.
   const tone = varied
     ? /* glsl */ `
   {
-    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, -vViewPosition.z);
+    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, vViewPosition.z);
     if (oylToneNear > 0.0) {
       oylWorn += oylTarmacTone(
         oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
