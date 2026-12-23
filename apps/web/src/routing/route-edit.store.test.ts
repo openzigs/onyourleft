@@ -17,6 +17,8 @@ import {
   degreesLatitude,
   degreesLongitude,
   geographicPosition,
+  gradePercent,
+  metres,
   routeProfile,
   unixSeconds,
   type GeographicPosition,
@@ -139,6 +141,47 @@ describe('a route edited and saved over itself', () => {
     expect(after.totalDistance).toBe(edited.profile.totalDistance);
     expect(after.totalDistance).toBeLessThan(before.totalDistance);
     expect(read.updatedAt).toBe(NOW);
+  });
+
+  it('opens a route saved under a metre long, and reads back its new end', async () => {
+    const open = createStoreHarness();
+    await seedAthletes(open);
+    harness = open;
+    // As an earlier version stored it: two samples, spaced by the line's own length.
+    const short: RouteRecord = {
+      ...saved(),
+      profile: {
+        loop: false,
+        resolution: metres(0.0001),
+        totalDistance: metres(0.0001),
+        totalAscent: metres(0),
+        totalDescent: metres(0),
+        elevations: [altitudeMetres(100), altitudeMetres(100)],
+        grades: [gradePercent(0), gradePercent(0)],
+        positions: [at(0, 0), at(0.0001, 0)],
+      },
+    };
+    await open.read(async (store) => store.putRoute(short));
+    const opened = await open.read(async (store) => store.getRoute(ATHLETE_A, ID));
+    if (opened === undefined) throw new Error('the seeded route did not read back');
+    expect(opened.profile).toEqual(short.profile);
+
+    const line = lineOf(opened);
+    const edited = replaceStretch(
+      line,
+      0,
+      'new-end',
+      straightStretch(line.profile.positions[0]!, at(3_000, 0), { from: heightAt(line, 0) }),
+    );
+    const outcome = await replaceRouteLine(opened, edited, opened.updatedAt, NOW);
+    if (outcome.status !== 'saved') throw new Error(outcome.refusal.message);
+    const read = await open.roundTrip(
+      async (store) => store.putRoute(outcome.record),
+      async (store) => store.getRoute(ATHLETE_A, ID),
+    );
+    expect(read?.profile).toEqual(edited.profile);
+    expect(read?.profile.positions).toHaveLength(301);
+    expect(read?.profile.totalDistance).toBeCloseTo(3_000, 0);
   });
 
   it('saved as a new route instead, leaves the original as it was', async () => {

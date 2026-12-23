@@ -103,7 +103,7 @@ describe('a route longer than a profile is built for', () => {
 
   it('can be measured without building anything, to the length its profile would have', () => {
     const text = route(`<rte>${points(40, 'rtept')}</rte>`);
-    expect(gpxRouteLengthMetres(text)).toBeCloseTo(decodeGpxRoute(text).profile.totalDistance, 6);
+    expect(gpxRouteLengthMetres(text)).toBe(decodeGpxRoute(text).profile.totalDistance);
     expect(gpxRouteLengthMetres(equator([0, 91]))).toBeGreaterThan(10_000_000);
     expect(gpxRouteLengthMetres(route('<rte></rte>'))).toBe(0);
   });
@@ -164,6 +164,18 @@ describe('a route’s length, read on its own', () => {
       `<trk><trkseg>${A}${at('trkpt', '0.6', '0.6', `<trkseg>${B}</trkseg>`)}${C}</trkseg></trk>`,
     ],
     ['a segment inside a segment', `<trk><trkseg>${A}<trkseg>${B}</trkseg>${C}</trkseg></trk>`],
+    [
+      'three segments of three points',
+      `<trk><trkseg>${A}${B}${C}</trkseg><trkseg>${B}${A}${C}</trkseg><trkseg>${C}${B}${A}</trkseg></trk>`,
+    ],
+    [
+      'a segment a route was opened in, inside a point, after a route: the track',
+      `<rte>${R1}${R2}</rte><trk><trkseg>${A}${B}</trkseg><trkseg>${at('trkpt', '0.6', '0.6', '<rte/>')}${C}</trkseg></trk>`,
+    ],
+    [
+      'a route a segment was opened in, inside a point, after a route',
+      `<rte>${R1}${R2}</rte><rte>${at('rtept', '0.2', '0.2', '<trkseg/>')}${R2}</rte>`,
+    ],
     ['a route inside a segment', `<trk><trkseg>${A}<rte>${R1}${R2}</rte>${C}</trkseg></trk>`],
     [
       'a point with children',
@@ -205,7 +217,8 @@ describe('a route’s length, read on its own', () => {
     ['no points at all', '<metadata><name>n</name></metadata>'],
   ])('is the length of the line the decoder’s points draw: %s', (_what, body) => {
     const text = route(body);
-    expect(gpxRouteLengthMetres(text)).toBeCloseTo(lengthFromTheDecoder(text), 6);
+    // To the last bit: the two are one running sum, added up in one order.
+    expect(gpxRouteLengthMetres(text)).toBe(lengthFromTheDecoder(text));
   });
 
   it('is not nothing for the cases above that draw a line', () => {
@@ -302,6 +315,45 @@ describe('whether a route can be ridden, read without its profile', () => {
     }
     expect(built).toBe(rideable);
   });
+});
+
+describe('a line of several segments, within rounding of the shortest one there may be', () => {
+  // Nine places on the equator in three segments. Added up from the first
+  // place on, the line comes to one side of a metre; each segment on its own
+  // and then together, it comes to the other, by the last bit.
+  it.each([
+    [
+      'just under',
+      false,
+      [0, 5e-7, 11e-7, 23e-7, 39e-7, 56e-7, 63e-7, 74e-7, 8.993203637245379e-6],
+    ],
+    ['just under', false, [0, 5e-7, 21e-7, 33e-7, 48e-7, 61e-7, 67e-7, 8e-6, 8.993203637245379e-6]],
+    ['a metre', true, [0, 5e-7, 1e-6, 18e-7, 31e-7, 43e-7, 51e-7, 58e-7, 8.993203637245379e-6]],
+    ['a metre', true, [0, 5e-7, 14e-7, 26e-7, 34e-7, 45e-7, 5e-6, 58e-7, 8.99320363724538e-6]],
+  ] as const)(
+    'is the same answer from the outline and the profile: %s, %s',
+    (_what, built, line) => {
+      for (const [segment, point] of [
+        ['trkseg', 'trkpt'],
+        ['rte', 'rtept'],
+      ] as const) {
+        const places = line.map(
+          (longitude) => `<${point} lat="0" lon="${String(longitude)}"><ele>1</ele></${point}>`,
+        );
+        const text = route(
+          [0, 3, 6]
+            .map((from) => `<${segment}>${places.slice(from, from + 3).join('')}</${segment}>`)
+            .join(''),
+        );
+        expect(gpxRouteOutline(text).rideable).toBe(built);
+        if (built) {
+          expect(decodeGpxRoute(text).profile.totalDistance).toBe(gpxRouteLengthMetres(text));
+        } else {
+          expect((raised(() => decodeGpxRoute(text)) as RouteError).code).toBe('no-distance');
+        }
+      }
+    },
+  );
 });
 
 describe('a document that is not well-formed', () => {
