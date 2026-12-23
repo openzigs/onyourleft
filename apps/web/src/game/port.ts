@@ -967,6 +967,11 @@ export interface GameRenderer {
    * hundred test renderers need no part-built view. So a `threeGameRenderer`
    * that stopped offering it is GREEN in `check:wiring`;
    * `realistic-textures.test.ts` §"#4709" is what goes red.
+   *
+   * ⚠️ **A renderer that wraps {@link create} wraps this too**, or a held
+   * ride's view passes the wrapper by: `browser/open-world-harness.tsx`
+   * spread the product's renderer over its own `create`, never saw the view,
+   * and waited a minute for a frame.
    */
   createInParts?(
     canvas: HTMLCanvasElement,
