@@ -361,6 +361,11 @@ interface Bench {
    */
   readonly anotherAppKeepsControl: (keeps: boolean) => void;
   /**
+   * Answer the next ERG target `0x05` Control Not Permitted, once: another app
+   * has the machine, and no `0xFF` said so. The target does not reach it.
+   */
+  readonly refuseNextTargetAsNotPermitted: () => void;
+  /**
    * From now on, hold (or stop holding) the machine's answer to a Request
    * Control, as {@link BenchOptions.holdControlAnswer} does from the start —
    * #4361: a Request Control on the wire when a ride starts.
@@ -513,6 +518,7 @@ function benchWith(options: BenchOptions = {}): Bench {
   const heldControlAnswers: Array<() => void> = [];
   let requestControlRefused = false;
   let heldByAnotherApp = options.controlHeldByAnotherApp === true;
+  let nextTargetNotPermitted = false;
   let holdControlAnswer = options.holdControlAnswer === true;
   const indicationListeners: Array<(value: DataView) => void> = [];
 
@@ -604,6 +610,13 @@ function benchWith(options: BenchOptions = {}): Bench {
               // Response Code, the op code answered, Control Not Permitted.
               for (const listener of [...indicationListeners]) {
                 listener(viewOf([0x80, 0x00, 0x05]));
+              }
+              return Promise.resolve();
+            }
+            if (nextTargetNotPermitted && value[0] === 0x05) {
+              nextTargetNotPermitted = false;
+              for (const listener of [...indicationListeners]) {
+                listener(viewOf([0x80, 0x05, 0x05]));
               }
               return Promise.resolve();
             }
@@ -744,6 +757,9 @@ function benchWith(options: BenchOptions = {}): Bench {
     },
     anotherAppKeepsControl: (keeps) => {
       heldByAnotherApp = keeps;
+    },
+    refuseNextTargetAsNotPermitted: () => {
+      nextTargetNotPermitted = true;
     },
     holdControlAnswers: (hold) => {
       holdControlAnswer = hold;
@@ -14468,6 +14484,50 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(lost.strip).toBe('Paused · No target');
     expect(lost.name).toContain('Target the trainer last confirmed: 150 W.');
     expect(lost.name).not.toContain('asks for');
+    rig.controller.dispose();
+  });
+
+  it('once control is taken back after a target was answered Control Not Permitted, climbs from the floor — #4647', async () => {
+    // 250 W for 6 s, then 225 W. The write of the 225 W is the one refused, so
+    // the client last heard 250 W confirmed, and another app has had the
+    // machine since.
+    const rig = await riding();
+    rig.controller.startWorkout(
+      savedWorkout([
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(1) },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.9) },
+      ]),
+      watts(250),
+    );
+    for (let second = 0; second < 3; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    expect(rig.controller.getSnapshot().trainer.target).toEqual({ kind: 'confirmed', target: 250 });
+    rig.refuseNextTargetAsNotPermitted();
+    for (let second = 0; second < 8; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    // The apparatus: the refusal took control and paused the workout.
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
+    expect(said(rig).workout.status).toBe('paused');
+
+    await rig.controller.requestTrainerControl();
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(true);
+    const retaken = rig.controller.getSnapshot().trainer.target;
+
+    const writes = rig.written.length;
+    for (let second = 0; second < 7; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    expect(rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05)).toEqual(
+      [0, 45, 90, 135, 180, 225].map((target) => [0x05, target, 0]),
+    );
+    // What the ride screen read: it may still be holding it, not that it is.
+    expect(retaken).toEqual({ kind: 'unknown', attempted: 250 });
     rig.controller.dispose();
   });
 
