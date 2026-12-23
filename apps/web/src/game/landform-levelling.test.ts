@@ -14,7 +14,7 @@
 
 import { getHeapStatistics, GCProfiler } from 'node:v8';
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
 import type { Box, LandUseFeature } from '@onyourleft/map-features';
@@ -800,45 +800,57 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     expect(second.vertices).toBe(vertices);
   });
 
-  it('costs little against the 0.3 ms a build the issue allows, on the 50 km fixture', () => {
-    // Relative to the same build with nothing mapped, as `land-class.test.ts`
-    // times its own: coverage instrumentation slows both alike. Measured at
-    // 0.16 against 0.12 ms in Node on the development machine.
-    builds(block.mask, 300);
-    builds(NO_LAND_CLASS, 300);
-    // #4189: held on the CPU time this thread spent building, not the wall
-    // clock. A loaded merge-queue runner read 1.67 against 0.53 ms a build on
-    // the wall clock, 3.2 times, where the build itself costs about 1.3 times:
-    // the wall clock counts the time the worker waited for a core, and the
-    // two kinds were timed as two blocks, one after the other, which a load
-    // can fall on unevenly. The thread's own CPU time does not count the
-    // waiting, and the kinds are taken in turn so that what the load does to
-    // a core's speed falls on both alike. The fastest window of each kind is
-    // the build's own cost; the bound stays three times.
-    // #4577: four windows a kind were too few. A loaded runner read all four
-    // levelled windows at 0.65–0.74 ms with the unlevelled ones at 0.21–0.44:
-    // the levelled code was still on an earlier tier of the compiler in every
-    // one. Twelve shorter windows a kind, the kind taken first alternating,
-    // give the last tier windows of its own to be read in (`costsLittle`).
-    const cpuPerBuild = (land: LandClassMask, count: number): number => {
-      const before = process.threadCpuUsage();
-      builds(land, count);
-      const spent = process.threadCpuUsage(before);
-      return (spent.user + spent.system) / 1_000 / count;
-    };
-    const levelled: number[] = [];
-    const unlevelled: number[] = [];
-    for (let window = 0; window < 12; window += 1) {
-      if (window % 2 === 0) levelled.push(cpuPerBuild(block.mask, 50));
-      unlevelled.push(cpuPerBuild(NO_LAND_CLASS, 50));
-      if (window % 2 === 1) levelled.push(cpuPerBuild(block.mask, 50));
-    }
-    const read = (windows: readonly number[]): string =>
-      windows.map((each) => `${each.toFixed(3)} ms`).join(', ');
-    expect(
-      costsLittle(levelled, unlevelled),
-      `levelled ${read(levelled)}; unlevelled ${read(unlevelled)}`,
-    ).toBe(true);
+  describe('the time of a build', () => {
+    // #4701: 600 builds of each kind before any is timed, here and not in the
+    // case, which had run past its 5 s under coverage on the nightly run. The
+    // case times 300 more of each, so its last windows are the 900th builds of
+    // their kind, as they were when it warmed up on 300 and timed 600.
+    beforeAll(() => {
+      for (let turn = 0; turn < 4; turn += 1) {
+        builds(block.mask, 150);
+        builds(NO_LAND_CLASS, 150);
+      }
+    });
+
+    it('costs little against the 0.3 ms a build the issue allows, on the 50 km fixture', () => {
+      // Relative to the same build with nothing mapped, as `land-class.test.ts`
+      // times its own: coverage instrumentation slows both alike, so this holds
+      // under coverage too. Measured at 0.16 against 0.12 ms in Node on the
+      // development machine.
+      // #4189: held on the CPU time this thread spent building, not the wall
+      // clock. A loaded merge-queue runner read 1.67 against 0.53 ms a build on
+      // the wall clock, 3.2 times, where the build itself costs about 1.3 times:
+      // the wall clock counts the time the worker waited for a core, and the
+      // two kinds were timed as two blocks, one after the other, which a load
+      // can fall on unevenly. The thread's own CPU time does not count the
+      // waiting, and the kinds are taken in turn so that what the load does to
+      // a core's speed falls on both alike. The fastest window of each kind is
+      // the build's own cost; the bound stays three times.
+      // #4577: four windows a kind were too few. A loaded runner read all four
+      // levelled windows at 0.65–0.74 ms with the unlevelled ones at 0.21–0.44:
+      // the levelled code was still on an earlier tier of the compiler in every
+      // one. Twelve shorter windows a kind, the kind taken first alternating,
+      // give the last tier windows of its own to be read in (`costsLittle`).
+      const cpuPerBuild = (land: LandClassMask, count: number): number => {
+        const before = process.threadCpuUsage();
+        builds(land, count);
+        const spent = process.threadCpuUsage(before);
+        return (spent.user + spent.system) / 1_000 / count;
+      };
+      const levelled: number[] = [];
+      const unlevelled: number[] = [];
+      for (let window = 0; window < 12; window += 1) {
+        if (window % 2 === 0) levelled.push(cpuPerBuild(block.mask, 25));
+        unlevelled.push(cpuPerBuild(NO_LAND_CLASS, 25));
+        if (window % 2 === 1) levelled.push(cpuPerBuild(block.mask, 25));
+      }
+      const read = (windows: readonly number[]): string =>
+        windows.map((each) => `${each.toFixed(3)} ms`).join(', ');
+      expect(
+        costsLittle(levelled, unlevelled),
+        `levelled ${read(levelled)}; unlevelled ${read(unlevelled)}`,
+      ).toBe(true);
+    });
   });
 });
 

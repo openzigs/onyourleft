@@ -723,6 +723,7 @@ log: `realistic.browser.spec.ts` 346 s (404 s on 40139013583), `game.browser.spe
 the four default-world files 111 s together.
 
 - `test:browser:nightly:shard-1`, in the `heavy` job: every nightly spec but the realistic page.
+  ⚠️ Since #4701 the game spec alone: §"The game spec alone in its shard — #4701" below.
 - `test:browser:nightly:shard-2`, in `browser-2`: `realistic.browser.spec.ts`, whose levers each
   add a load of the owner's page, alone on its runner. ⚠️ Since #1698 that page is split across
   four jobs — six spec files since #1626 and #1815, five nightly browser jobs in all: see "Four
@@ -768,9 +769,9 @@ mapped blobs, 114 s for the decorations' three, and 143 s and 126 s for #1623's 
 
 | Script | Job | Spec | Describes | Loads | On 40188796060 |
 |---|---|---|---|--:|--:|
-| `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's | (#1675) | — | — |
+| `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's; since #4701 `game.browser.spec.ts` alone | (#1675) | — | — |
 | `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623, since #3283 its moving cars | 7 | 337 s |
-| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
+| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts`, since #4701 `list-detail`, `motion`, `open-world`, `reflow` and `sections` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
 | `test:browser:nightly:shard-4` | `browser-4` | `realistic-town.browser.spec.ts` | #1559, #1624 (#1625, #1626), #1689 | 7 | — |
 | `test:browser:nightly:shard-5` | `browser-5` | `realistic-mapped.browser.spec.ts`, since #1815 `realistic-delivery.browser.spec.ts` | #1657, #1636, #1815, #1971 | 7 | — |
 
@@ -820,6 +821,29 @@ fc93198c) 563 s and 318 s, each the job's started-to-completed seconds from the 
 field life's describe moved, unchanged, into a file of its own run in shard 3, as the wreath's
 was; no cap, stop or per-case timeout moved. Shard 3 is now at 7 too, so every realistic shard is
 full and the next lever's describe needs `browser-6`, by the procedure above.
+
+#### The game spec alone in its shard — #4701
+
+⚠️ **A nightly browser run that says a spec "did not run" was stopped by the clock, and the failure
+is in another file.** On pull request #4696's run
+[51240519153](https://github.com/openzigs/onyourleft/actions/runs/51240519153) the browser stopped
+in `sections.browser.spec.ts` and its last two cases did not run. The log's own line is `Timed out
+waiting 840s for the test suite to run`: Playwright stopped itself at `GATE_BUDGET_MS`, and nothing
+in the sections spec was slow (23 s for the nine cases that ran) or had crashed.
+
+What used the time was the game spec, the first file of that shard. Playwright starts a new worker after a
+failed case, and that spec's loads of `game.html` are worker fixtures, so **one failed case pays for
+every load again**: #618's failed at 03:53:45, 4 min 54 s in, and the realistic and town harnesses
+then loaded a second time. Run
+[51251519895](https://github.com/openzigs/onyourleft/actions/runs/51251519895) had two failures there
+and stopped with 71 cases not run. A shard that takes 388 to 501 s when it is green took 592 to
+853 s with a failure in it.
+
+So since #4701 `game.browser.spec.ts` is alone in shard 1, and the five default-world files that
+shared it run in shard 3, which took 119 to 194 s on six runs of 2026-12-22 and 2026-12-23. Those
+files' cases came to 133 to 149 s together, so that shard is at about 350 s of its 840 s stop on
+those figures, and a failed game case no longer takes another file's cases with it. No stop moved.
+**Read the game spec's failure first; what did not run after it is its consequence.**
 
 #### Coverage in a job of its own — #1701
 
@@ -935,6 +959,34 @@ every item on it — with no one loop the larger part: `corridor-wiring.test.tsx
 hairpin walks (their own 30 s). What would move them is a cheaper `sceneFrame` as a whole, or a
 change to this job's shape — the two coverage jobs this section's table already calls for, or
 fewer Vitest workers on the two-core runner — and those are the owner's to choose.
+
+##### Eleven files and two graph walks — #4701
+
+The nightly runs of 2026-12-22 and 2026-12-23 were red on cases past their limit under coverage,
+in eleven game files and the two walks of the module graph. Each now does less work, and **no
+limit moved and no case was dropped**. What was cut, by its shape, so that the next one is read
+against it:
+
+- **Frames nobody reads.** The open-world files ride to the first junction in longer frames
+  (`turned-off-road`, `junction-surface`, `junction-corner`, `offered-ways`' dense town, both
+  `capture-*-wiring` files) and keep the frames their cases read as they were. ⚠️ Not from a start
+  nearer the junction: the road behind a route's start is not drawn, so what the case reads is not there.
+- **A whole frame for one part of it.** `turnaround-markings` builds the corridor alone, and a case
+  holds that corridor to the frame's own.
+- **The same place asked again.** `close-passes-ground`, `ways-out-villages`, `rail-track`.
+- **A case that is a ride.** `close-passes-ground`, `footway-surfaces` and `ways-out-villages` split
+  the ride by stretch or by lap, each with its own count that it was not vacuous. ⚠️ A lap is
+  ridden straight through: what is held from the frame before is part of what is tested.
+- **Warm-up inside the timed case.** `landform-levelling` warms up in a hook. Its timing was already
+  a ratio of two builds on the thread's own time, so it is judged under coverage as it was.
+- **The ground under a point**, in the product: `landform.ts` §`groundHeightsUnder` reads a box for
+  each pair of rows and each quad before its triangles. `landform-boxes.test.ts` holds the answers
+  to a walk over every triangle.
+- **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
+  one of the names, or a backslash that could spell one.
+
+On a development Mac under coverage, with two workers, the slowest case of those files is 1.6 s and
+the slowest hook 3.0 s, where they were 3.8 s and 8.2 s.
 
 #### Two coverage jobs — #2285
 

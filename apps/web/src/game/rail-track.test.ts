@@ -88,7 +88,7 @@ import {
   REALISTIC_RAIL_TRACK_TRIANGLES,
 } from './realistic-budget';
 import { PEOPLE_NEAR_MAX, PERSON_HALF_WIDTH_METRES } from './people';
-import { nearestOnDrawnRoad } from './road-grid';
+import { nearestOnDrawnRoad, type NearestOnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
@@ -164,6 +164,20 @@ interface Quad {
   readonly corners: readonly Corner[];
 }
 
+/**
+ * Where on the fixture's road `(x, z)` is nearest, looked for ever further
+ * out — #4701. Asked within a kilometre at once, each vertex was measured
+ * against a kilometre of road each way, 95 % of this file's time under
+ * coverage; most stand within 100 m of it.
+ */
+function besideRoad(x: number, z: number): NearestOnRoad {
+  for (let reach = 62.5; reach <= 1_000; reach *= 2) {
+    const near = nearestOnDrawnRoad(ROLLING, ORIGIN, x, z, reach);
+    if (near !== undefined) return near;
+  }
+  throw new Error('a vertex off the fixture');
+}
+
 /** Every quad of `roads`: `rail-track.ts` gives each its own four vertices, in one colour. */
 function quadsOf(roads: readonly SideRoad[]): Quad[] {
   const out: Quad[] = [];
@@ -175,8 +189,7 @@ function quadsOf(roads: readonly SideRoad[]): Quad[] {
         const v = (first + corner) * 3;
         const x = mesh.positions[v] as number;
         const z = mesh.positions[v + 2] as number;
-        const near = nearestOnDrawnRoad(ROLLING, ORIGIN, x, z, 1_000);
-        if (near === undefined) throw new Error('a vertex off the fixture');
+        const near = besideRoad(x, z);
         return {
           x,
           y: mesh.positions[v + 1] as number,

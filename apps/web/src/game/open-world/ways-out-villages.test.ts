@@ -73,12 +73,27 @@ interface Pressed {
   readonly rider: { readonly x: number; readonly z: number };
 }
 
+const pressedAt = new Map<string, Pressed>();
+
+/**
+ * {@link ridePress}, ridden once for every case that reads the same press
+ * (#4701: five cases rode the same three, six scenes each). What a case reads
+ * of a frame is kinds, looks and places in plan, which nothing drawn later
+ * moves; the ground's own mesh is lent, and none reads it.
+ */
+function press(index: number, back: number, east = 0): Pressed {
+  const which = `${String(index)} ${String(back)} ${String(east)}`;
+  let pressed = pressedAt.get(which);
+  if (pressed === undefined) pressedAt.set(which, (pressed = ridePress(index, back, east)));
+  return pressed;
+}
+
 /**
  * Rides the lowland grid, its columns moved `east` metres, to `back` metres
  * short of its `index`th junction, draws the frame, turns there onto the
  * first way the route does not take, and draws it again.
  */
-function press(index: number, back: number, east = 0): Pressed {
+function ridePress(index: number, back: number, east: number): Pressed {
   const { graph, edges } = gridGraph(
     COLUMNS.map((column) => column + east),
     ROWS,
@@ -306,57 +321,70 @@ function laid(frame: SceneFrame): { x: number; z: number }[] {
 }
 
 describe('nothing on a village’s street moves on an ordinary frame — #3095', () => {
-  it('re-lays no street as the junctions come into the view ahead and drop out behind it', () => {
-    // The lowland grid's fifth and sixth crossroads, and the villages either
-    // side: each junction's ways out come into reach 400 m ahead and drop out
-    // 60 m behind on this stretch, with no press.
-    const { graph, edges } = gridGraph(COLUMNS, ROWS, LOWLAND, 3);
-    const route = new RollingRoute(graph, edges.find((edge) => edge.id === 'h0,3') as RollingEdge);
-    const frame = corridorOrigin(route.view());
-    const road = new OpenWorldRoad(route, { frame });
-    let was: { readonly places: Set<string>; readonly rider: { x: number; z: number } } | undefined;
-    let compared = 0;
-    const moved: string[] = [];
-    for (let rider = 900; rider <= 1_300; rider += 2) {
-      road.follow(rider);
-      const view = road.view;
-      const along = rider - view.origin;
-      const drawn = sceneFrame({
-        profile: view.profile,
-        origin: corridorOrigin(view.profile),
-        state: {
-          ...atStartLine(view.profile),
-          ride: { speed: 8 as never, distance: metres(along) },
-        },
-        riderDistance: along,
-        waysOut: road.waysOut(rider),
-        junctionsSeen: road.junctionsSeen(),
-        people: 16,
-        sceneryCyclists: true,
-      });
-      const here = localGroundPosition(frame, positionAt(view.profile, along));
-      const places = laid(drawn);
-      if (was !== undefined) {
-        const before = was;
-        // What this frame has near both riders that the last frame did not:
-        // a piece laid anew. (A piece behind the view drops out, which is not.)
-        for (const place of places) {
-          if (
-            Math.hypot(place.x - here.x, place.z - here.z) > NO_PRESS_NEAR_METRES ||
-            Math.hypot(place.x - before.rider.x, place.z - before.rider.z) > NO_PRESS_NEAR_METRES
-          ) {
-            continue;
+  // Two halves of one ride (#4701), the second from the first's last frame: the
+  // road is followed there from the first's start, as it was in one.
+  it.each([
+    [900, 1_100],
+    [1_100, 1_300],
+  ])(
+    're-lays no street as the junctions come into the view ahead and drop out behind it, %d m to %d m',
+    (from, to) => {
+      // The lowland grid's fifth and sixth crossroads, and the villages either
+      // side: each junction's ways out come into reach 400 m ahead and drop out
+      // 60 m behind on this stretch, with no press.
+      const { graph, edges } = gridGraph(COLUMNS, ROWS, LOWLAND, 3);
+      const route = new RollingRoute(
+        graph,
+        edges.find((edge) => edge.id === 'h0,3') as RollingEdge,
+      );
+      const frame = corridorOrigin(route.view());
+      const road = new OpenWorldRoad(route, { frame });
+      let was:
+        { readonly places: Set<string>; readonly rider: { x: number; z: number } } | undefined;
+      let compared = 0;
+      const moved: string[] = [];
+      for (let rider = 900; rider <= to; rider += 2) {
+        road.follow(rider);
+        if (rider < from) continue;
+        const view = road.view;
+        const along = rider - view.origin;
+        const drawn = sceneFrame({
+          profile: view.profile,
+          origin: corridorOrigin(view.profile),
+          state: {
+            ...atStartLine(view.profile),
+            ride: { speed: 8 as never, distance: metres(along) },
+          },
+          riderDistance: along,
+          waysOut: road.waysOut(rider),
+          junctionsSeen: road.junctionsSeen(),
+          people: 16,
+          sceneryCyclists: true,
+        });
+        const here = localGroundPosition(frame, positionAt(view.profile, along));
+        const places = laid(drawn);
+        if (was !== undefined) {
+          const before = was;
+          // What this frame has near both riders that the last frame did not:
+          // a piece laid anew. (A piece behind the view drops out, which is not.)
+          for (const place of places) {
+            if (
+              Math.hypot(place.x - here.x, place.z - here.z) > NO_PRESS_NEAR_METRES ||
+              Math.hypot(place.x - before.rider.x, place.z - before.rider.z) > NO_PRESS_NEAR_METRES
+            ) {
+              continue;
+            }
+            compared += 1;
+            if (!before.places.has(key(place))) moved.push(`${String(rider)} m: ${key(place)}`);
           }
-          compared += 1;
-          if (!before.places.has(key(place))) moved.push(`${String(rider)} m: ${key(place)}`);
         }
+        was = { places: new Set(places.map(key)), rider: here };
       }
-      was = { places: new Set(places.map(key)), rider: here };
-    }
-    expect(moved.slice(0, 5)).toStrictEqual([]);
-    // Not nothing: the villages' pavements and furniture near the rider.
-    expect(compared).toBeGreaterThan(100_000);
-  });
+      expect(moved.slice(0, 5)).toStrictEqual([]);
+      // Not nothing: the villages' pavements and furniture near the rider.
+      expect(compared).toBeGreaterThan(100_000);
+    },
+  );
 
   it('stands no bollard across the pavement at a cut', () => {
     // A cut is a piece's end and no end of the street: the bollards that

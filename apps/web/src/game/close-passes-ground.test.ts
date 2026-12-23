@@ -396,12 +396,31 @@ const STREET_FIXTURES: readonly Fixture[] = [
 /** How far either side of the ride camera's heading it sees, as a cosine: 60°. */
 const IN_VIEW_COSINE = Math.cos(Math.PI / 3);
 
+interface BesideRoad {
+  readonly road: number;
+  readonly lateral: number;
+  readonly along: number;
+}
+
+/**
+ * {@link roadBeside}'s answers, by place, for each fixture — #4701. A street
+ * and an arm keep their places in plan from frame to frame and only their
+ * heights are laid again, so nearly every vertex a frame reads was read on the
+ * frame before; and the answer reads the route alone, which does not change.
+ */
+const besideOf = new Map<Fixture, Map<number, Map<number, BesideRoad | undefined>>>();
+
 /** The road's own height at the point of the route nearest `(x, z)`, and how far out from it. */
-function roadBeside(
-  fixture: Fixture,
-  x: number,
-  z: number,
-): { readonly road: number; readonly lateral: number; readonly along: number } | undefined {
+function roadBeside(fixture: Fixture, x: number, z: number): BesideRoad | undefined {
+  const places = besideOf.get(fixture) ?? new Map<number, Map<number, BesideRoad | undefined>>();
+  besideOf.set(fixture, places);
+  const column = places.get(x) ?? new Map<number, BesideRoad | undefined>();
+  places.set(x, column);
+  if (!column.has(z)) column.set(z, readRoadBeside(fixture, x, z));
+  return column.get(z);
+}
+
+function readRoadBeside(fixture: Fixture, x: number, z: number): BesideRoad | undefined {
   const near = nearestOnDrawnRoad(fixture.profile, fixture.origin, x, z, 40);
   if (near === undefined) return undefined;
   return {
@@ -722,15 +741,16 @@ describe('the review of #4357: descending, a loop, and a metre at a time', () =>
     return count;
   };
 
-  it('takes a pavement piece off at most once as the far end passes it', () => {
-    // Before: the piece from 768 to 864 m was shown, off, shown, off, shown,
-    // off, shown between 446 and 483 m, and the last piece 11 times between
-    // 1 279 and 1 299 m — the pavements' mesh built again at every turn.
-    const fixture = STREET_FIXTURES[0] as Fixture;
-    for (const [from, to] of [
-      [370, 500],
-      [1_270, 1_310],
-    ] as const) {
+  it.each([
+    [370, 500],
+    [1_270, 1_310],
+  ] as const)(
+    'takes a pavement piece off at most once as the far end passes it, from %d m to %d m',
+    (from, to) => {
+      // Before: the piece from 768 to 864 m was shown, off, shown, off, shown,
+      // off, shown between 446 and 483 m, and the last piece 11 times between
+      // 1 279 and 1 299 m — the pavements' mesh built again at every turn.
+      const fixture = STREET_FIXTURES[0] as Fixture;
       const frames = ridden(fixture, from, to);
       const count = arrivals(frames);
       expect(count.size).toBeGreaterThan(0);
@@ -741,42 +761,60 @@ describe('the review of #4357: descending, a loop, and a metre at a time', () =>
       const [arrived] = [...count.keys()] as [VillageStreet];
       const first = frames.findIndex((held) => held.has(arrived));
       expect(end(from + first)).toBeGreaterThan(arrived.from + 30);
-    }
+    },
+  );
+
+  /**
+   * The loop's first lap from 240 m to 400 m, a metre at a time, ridden by the
+   * case that reads it alone and kept for the one that holds the second lap to
+   * it (#4701: one case rode both). ⚠️ Each lap is ridden straight through:
+   * what a frame takes off hangs on the frame before it.
+   */
+  let lap1: ReadonlySet<VillageStreet>[] | undefined;
+  const firstLap = (): ReadonlySet<VillageStreet>[] => (lap1 ??= ridden(LOOP, 240, 400));
+
+  it('shows a piece, takes it off and shows it again on a loop’s first lap: the control for its second', () => {
+    expect(Math.max(...arrivals(firstLap()).values())).toBe(2);
   });
 
   it('takes the same pieces off on a loop’s second lap as on its first', () => {
     // `onTheDrawnRoad` reads the lap's copy of a street the frame holds.
     const total: number = LOOP.profile.totalDistance;
-    const lap1 = ridden(LOOP, 240, 400);
+    const first = firstLap();
     const lap2 = ridden(LOOP, 240 + total, 400 + total);
-    lap2.forEach((held, at) => expect([...held]).toEqual([...(lap1[at] as Set<VillageStreet>)]));
-    // CONTROL: a piece was shown, taken off and shown again within the stretch.
-    expect(Math.max(...arrivals(lap2).values())).toBe(2);
+    expect(lap2).toHaveLength(first.length);
+    lap2.forEach((held, at) => expect([...held]).toEqual([...(first[at] as Set<VillageStreet>)]));
   });
 
-  it('draws every junction whose mouth is on the drawn road, on a loop’s second lap too', () => {
-    // A junction taken off near an end comes back once the lap's copy of it
-    // the frame holds is inside the drawn road. The fixture's are 70 m apart.
-    const total: number = LOOP.profile.totalDistance;
-    let inside = 0;
-    for (let at = 20; at < LOOP.until; at += 10) {
-      const frame = frameOf(LOOP, at);
-      const from = (frame.corridor.centre[0] as { along: number }).along + 10;
-      const to = (frame.corridor.centre.at(-1) as { along: number }).along - 10;
-      const drawn = new Set(
-        frame.sideRoads
-          .filter((road) => road.laid?.shares !== undefined)
-          .map((road) => Math.round(road.junction.along)),
-      );
-      for (let along = 35; along < total - 35; along += 70) {
-        const ahead = (((along - from) % total) + total) % total;
-        if (ahead >= to - from) continue;
-        expect(drawn.has(along)).toBe(true);
-        inside += 1;
+  it.each([
+    ['first lap', 20, LOOP.profile.totalDistance, 800],
+    ['second lap', LOOP.profile.totalDistance, LOOP.until, 400],
+  ] as const)(
+    'draws every junction whose mouth is on the drawn road, on a loop’s %s',
+    (_lap, first, end, least) => {
+      // A junction taken off near an end comes back once the lap's copy of it
+      // the frame holds is inside the drawn road. The fixture's are 70 m apart.
+      const total: number = LOOP.profile.totalDistance;
+      let inside = 0;
+      for (let at: number = first; at < end; at += 10) {
+        const frame = frameOf(LOOP, at);
+        const from = (frame.corridor.centre[0] as { along: number }).along + 10;
+        const to = (frame.corridor.centre.at(-1) as { along: number }).along - 10;
+        const drawn = new Set(
+          frame.sideRoads
+            .filter((road) => road.laid?.shares !== undefined)
+            .map((road) => Math.round(road.junction.along)),
+        );
+        for (let along = 35; along < total - 35; along += 70) {
+          const ahead = (((along - from) % total) + total) % total;
+          if (ahead >= to - from) continue;
+          expect(drawn.has(along)).toBe(true);
+          inside += 1;
+        }
       }
-    }
-    expect(inside).toBeGreaterThan(1_000);
-  });
+      expect(inside).toBeGreaterThan(least);
+    },
+  );
 
   it('keeps every junction whose mouth is on the ground the frame draws, and hands the same list', () => {
     const fixture = STREET_FIXTURES[3] as Fixture;

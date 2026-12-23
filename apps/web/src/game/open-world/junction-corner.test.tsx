@@ -1594,14 +1594,15 @@ function villageCrossroads(frame: SceneFrame): Plan[] {
 
 /**
  * The frames the lowland ride takes most of the way to its junction on,
- * milliseconds apart: **3000** — #3161. Each frame builds every village along
- * every way out in view, and on 1 s frames the ride to the seventh junction ran
- * past a test's 5 s under coverage on CI. The simulation steps at its own
+ * milliseconds apart: **5000** — #3161, and #4701 (3000 until then). Each frame
+ * builds every village along every way out in view, and on 1 s frames the ride
+ * to the seventh junction ran past a test's 5 s under coverage on CI, and on
+ * 3 s ones near it. The simulation steps at its own
  * rate whatever the frame's (`simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE` is
  * 10 s), so the ride reaches the press where and when it did: only fewer
  * frames are drawn on the way.
  */
-const LOWLAND_APPROACH_FRAME_MS = 3000;
+const LOWLAND_APPROACH_FRAME_MS = 5000;
 
 /**
  * Rides the real game screen over the lowland grid to 110 m short of the
@@ -1630,13 +1631,17 @@ async function rideTheLowlandTo(column: number, realistic = false, east = 0, bac
   });
   await settle();
   const pressAt = junctionAt - back;
-  // #3161: the long way there on frames three times as long, which draw a
-  // third as many of its village-lined frames, then the last 45 m on 1 s
-  // frames as before, so the fine frames start where they did.
+  // #3161: the long way there on frames five times as long, which draw a
+  // fifth as many of its village-lined frames, then the last 45 m on 1 s
+  // frames. #4701: and the last 15 m on quarter-second frames to 3 m short,
+  // where the fine frames start: only the press and the frames either side of
+  // it are read, and the fine frames from 15 m were half of the case's time.
   frameMs = LOWLAND_APPROACH_FRAME_MS;
   for (let frame = 0; frame < 400 && odometer() < pressAt - 60; frame += 1) await pump();
   frameMs = 1000;
   for (let frame = 0; frame < 400 && odometer() < pressAt - 15; frame += 1) await pump();
+  frameMs = 250;
+  for (let frame = 0; frame < 400 && odometer() < pressAt - 3; frame += 1) await pump();
   frameMs = 1000 / 30;
   for (let frame = 0; frame < 400 && odometer() < pressAt; frame += 1) await pump();
   // Inside the prompt, short of the lock, as a rider's press would be.

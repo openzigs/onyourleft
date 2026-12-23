@@ -39,7 +39,12 @@ import { computerPoseEstimator } from './computer-pose';
 import { frameLeaksIn } from './notice';
 import { CameraController } from './session';
 import { manualSchedule, scriptedCamera, sizedFrameBytes } from './testing';
-import { analysisModules, ANALYSIS_ROOT, specifiersThrough } from './import-walk-testing';
+import {
+  analysisModules,
+  ANALYSIS_ROOT,
+  couldImport,
+  specifiersThrough,
+} from './import-walk-testing';
 import { browserSecureWindow } from './secure-window-testing';
 
 const SOURCE_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -170,6 +175,19 @@ const ANALYSIS_MODULE =
   /(?:^|\/)analysis-(?:port|endpoint|transport|response)$|(?:^|\/)(?:useAnalysis|model-answer)$/;
 
 /**
+ * What the text of a module that imports one of {@link ANALYSIS_MODULE} holds
+ * (`couldImport`): a part of each name, and the package whose names stand for
+ * the modules that declare them. A name added to the pattern goes here too, and
+ * into the case below that plants an importer of each.
+ */
+const ANALYSIS_NAMED = ['analysis-', 'useAnalysis', 'model-answer', '@onyourleft/analysis'];
+
+/** Whether `source` imports an analysis module, parsed only where its text could (#4701). */
+function importsAnalysis(source: string, fileName?: string): boolean {
+  return couldImport(source, ANALYSIS_NAMED) && importsIn(source, ANALYSIS_MODULE, fileName);
+}
+
+/**
  * Every module outside the analysis files that may import them, and why.
  * A new one is a red test: somebody adding an importer has to add it here,
  * and to say whether it can ever hold an answer.
@@ -240,13 +258,30 @@ describe('2. in the module graph, an answer cannot reach a trainer', () => {
   // under coverage on green `main` runs: 4 045, 4 499 and 4 552 ms (runs 36709354619,
   // 36705496259, 36700515225), 91 % of Vitest's 5 s default, and 5 133 ms on #917's
   // run 36711705363. So about three times the slowest green figure, as docs/agents/ci.md §4c
-  // asks. It is a timeout, not a performance claim.
+  // asks. It is a timeout, not a performance claim. Since #4701 only a file that could
+  // name the analysis is parsed: parsing them all had passed 15 s on the nightly run.
   it('is imported only by the modules listed, and they are the ones that exist', () => {
     const importers = sources()
       .filter((path) => !ANALYSIS_MODULE.test(path.replace(/\.tsx?$/, '')))
-      .filter((path) => imports(path, ANALYSIS_MODULE));
+      .filter((path) => importsAnalysis(readFileSync(join(SOURCE_ROOT, path), 'utf8'), path));
     expect([...importers].sort()).toStrictEqual(Object.keys(IMPORTERS).sort());
   }, 15_000);
+
+  it.each([
+    'analysis-port',
+    'analysis-endpoint',
+    'analysis-transport',
+    'analysis-response',
+    'useAnalysis',
+    'model-answer',
+  ])('finds an importer of %s, its name written plainly or with an escape (#4701)', (name) => {
+    const escaped = `\\x${name.charCodeAt(0).toString(16)}${name.slice(1)}`;
+    for (const specifier of [`./${name}`, `../camera/${name}`, `./${escaped}`]) {
+      expect(importsAnalysis(`import '${specifier}';\n`, 'views/planted.ts'), specifier).toBe(true);
+    }
+    // And the text alone is not an import.
+    expect(importsAnalysis(`// import './${name}';\n`, 'views/planted.ts')).toBe(false);
+  });
 
   it('is held only by modules that import no trainer module', () => {
     const holders = [
@@ -288,7 +323,7 @@ describe('2. in the module graph, an answer cannot reach a trainer', () => {
     ]),
   )('reads every spelling of %s: %s (#1184)', (_barrel, _form, line) => {
     const source = `// a holder\n${line}\n`;
-    expect(importsIn(source, ANALYSIS_MODULE, 'camera/planted.ts')).toBe(true);
+    expect(importsAnalysis(source, 'camera/planted.ts')).toBe(true);
     expect(importsIn(source, /(?:^|\/)write-up-screen$/, 'camera/planted.ts')).toBe(true);
   });
 

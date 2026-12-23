@@ -407,11 +407,13 @@ describe('a U-turn 60 m past the junction turned at rides back onto the street c
   let uTurnAt = 0;
   let back = 0;
   beforeAll(async () => {
-    ride = await startOfferedWaysRide(OPEN_WORLD_GRID_STREETS, START_COLUMN, START_ROW);
-    for (let frame = 0; frame < 400 && prompted(ride.frames).length < 2; frame += 1) {
+    // The first junction, about 155 m on (#4701: the second from the start pin
+    // until then, 310 m further, which no case read a frame of).
+    ride = await startOfferedWaysRide(OPEN_WORLD_GRID_STREETS, CROSSROADS_START_COLUMN, START_ROW);
+    for (let frame = 0; frame < 400 && prompted(ride.frames).length < 1; frame += 1) {
       await ride.ridePumped(1, 500);
     }
-    const turnedAt = prompted(ride.frames)[1] as number;
+    const turnedAt = prompted(ride.frames)[0] as number;
     await ride.rideTo(turnedAt - 115);
     await ride.press('ArrowRight');
     await ride.rideTo(turnedAt + 60);

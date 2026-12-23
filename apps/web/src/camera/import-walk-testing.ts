@@ -122,6 +122,22 @@ export function specifiersIn(code: string, fileName = 'module.tsx'): string[] {
 }
 
 /**
+ * Whether `code` could import a module whose specifier holds one of `parts` —
+ * read off the text, so that a gate which asks it of every source file in the
+ * client parses only the few that could (#4701). Parsing them all took
+ * the two gates that did past their 15 s under coverage on the nightly run.
+ *
+ * It never says no where {@link specifiersIn} would find one. A specifier's
+ * text is in the file as it stands, unless it is written with an escape
+ * (`'\x61nalysis-port'`), and an escape is a backslash: a file with one
+ * anywhere is always parsed. It says yes to a comment or another string, and
+ * the parser then says no.
+ */
+export function couldImport(code: string, parts: readonly string[]): boolean {
+  return code.includes('\\') || parts.some((part) => code.includes(part));
+}
+
+/**
  * What a module takes from `specifier`: the names it imports or re-exports by
  * name (`import { a, type B } from '…'`, `export { c } from '…'`), or
  * `'whole'` when it refers to the module in ANY other spelling — a namespace
