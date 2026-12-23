@@ -2600,6 +2600,9 @@ interface RoadBox {
   readonly widestHalf: number;
 }
 
+/** The numbers of a {@link RoadBox} as {@link sideRoadClearance} keeps one in a row: **5**. */
+const ROAD_BOX_NUMBERS = 5;
+
 function boxOf(road: SideRoad): RoadBox {
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -2645,6 +2648,16 @@ interface RoadAnswers {
  *   every road not in `roads`, so a road that leaves the view takes its
  *   answers with it and comes back to none; past
  *   {@link SIDE_ROAD_CLEARANCE_MAX_ENTRIES} the lot is dropped.
+ * - **The roads' boxes in one row, kept while the roads are the same** —
+ *   #4709. A frame hands a NEW list of the same roads (`scene.ts` joins its
+ *   junctions' stubs, its nearby streets and its ways out each frame), and
+ *   every tree, shrub and rock is asked against every road's box: 275 things
+ *   against 114 roads in a grid of streets, each pair a lookup of the road's
+ *   answers before its box was read. So the list is compared road by road
+ *   with the last one, and while it holds the same roads in the same order
+ *   their boxes are read out of one array and no road's answers are looked
+ *   up until a thing is within reach of its box. The same roads are asked,
+ *   in the same order, and the same answers kept.
  *
  * `test` is what works an answer out: {@link onSideRoad}, which `scene.ts`
  * passes by name so that `side-road-clearance.test.ts` can count the calls a
@@ -2654,14 +2667,37 @@ export function sideRoadClearance(test: typeof onSideRoad): SideRoadClearance {
   const answers = new Map<SideRoad, RoadAnswers>();
   let entries = 0;
   let held: readonly SideRoad[] | undefined;
+  /** #4709: each held road's answers, and its box's five numbers, in `held`'s order. */
+  let heldAnswers: RoadAnswers[] = [];
+  let heldBoxes = new Float64Array(0);
   const keep = (roads: readonly SideRoad[]): void => {
     if (roads === held) return;
+    // #4709: a new list of the same roads in the same order keeps everything.
+    const same =
+      held?.length === roads.length && roads.every((road, index) => road === held?.[index]);
     held = roads;
+    if (same) return;
+    const inView = new Set(roads);
     for (const [road, kept] of answers) {
-      if (roads.includes(road)) continue;
+      if (inView.has(road)) continue;
       for (const byKey of kept.byFootprint.values()) entries -= byKey.size;
       answers.delete(road);
     }
+    heldAnswers = roads.map((road) => {
+      let kept = answers.get(road);
+      if (kept === undefined) {
+        kept = { box: boxOf(road), byFootprint: new Map() };
+        answers.set(road, kept);
+      }
+      return kept;
+    });
+    heldBoxes = new Float64Array(roads.length * ROAD_BOX_NUMBERS);
+    heldAnswers.forEach(({ box }, index) => {
+      heldBoxes.set(
+        [box.minX, box.maxX, box.minZ, box.maxZ, box.widestHalf],
+        index * ROAD_BOX_NUMBERS,
+      );
+    });
   };
   return {
     on(roads, at, footprint, margin) {
@@ -2670,22 +2706,19 @@ export function sideRoadClearance(test: typeof onSideRoad): SideRoadClearance {
         Math.hypot(footprint.x, Math.max(Math.abs(footprint.back), Math.abs(footprint.front))) +
         margin;
       let key: string | undefined;
-      for (const road of roads) {
-        let kept = answers.get(road);
-        if (kept === undefined) {
-          kept = { box: boxOf(road), byFootprint: new Map() };
-          answers.set(road, kept);
-        }
-        const { box } = kept;
+      for (let index = 0; index < roads.length; index += 1) {
+        const box = index * ROAD_BOX_NUMBERS;
         // How far `at` is outside the box, along whichever axis it is furthest.
         const outside = Math.max(
-          box.minX - at.x,
-          at.x - box.maxX,
-          box.minZ - at.z,
-          at.z - box.maxZ,
+          (heldBoxes[box] as number) - at.x,
+          at.x - (heldBoxes[box + 1] as number),
+          (heldBoxes[box + 2] as number) - at.z,
+          at.z - (heldBoxes[box + 3] as number),
         );
         // A centimetre of slack for the segments' single precision.
-        if (outside > reach + box.widestHalf + 0.01) continue;
+        if (outside > reach + (heldBoxes[box + 4] as number) + 0.01) continue;
+        const road = roads[index] as SideRoad;
+        const kept = heldAnswers[index] as RoadAnswers;
         let byKey = kept.byFootprint.get(footprint);
         if (byKey === undefined) {
           byKey = new Map();

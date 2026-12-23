@@ -2162,9 +2162,10 @@ export function standingOnGround<
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
+  const quads = claimQuadBoxes(mesh);
   const kept: T[] = [];
   for (const item of items) {
-    const y = groundTop(mesh, across, fanned, bounds, item.x, item.z);
+    const y = groundTop(mesh, across, fanned, bounds, quads, item.x, item.z);
     if (Number.isNaN(y)) continue;
     if (onItsOwn?.(item) === true) {
       kept.push(item);
@@ -2174,7 +2175,8 @@ export function standingOnGround<
     const footprint = footprintOf?.(item);
     if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
-      const fall = y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, item, footprint);
+      const fall =
+        y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, quads, item, footprint);
       if (fall > footprint.depth) continue;
       if (fall > 0) stands = y - fall;
     }
@@ -2208,6 +2210,7 @@ export function groundHeightsUnder(
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
+  const quads = claimQuadBoxes(mesh);
   const count = Math.min(into.length, Math.floor(points.length / 2));
   for (let point = 0; point < count; point += 1) {
     into[point] = groundTop(
@@ -2215,6 +2218,7 @@ export function groundHeightsUnder(
       across,
       fanned,
       bounds,
+      quads,
       points[point * 2] as number,
       points[point * 2 + 1] as number,
     );
@@ -2245,7 +2249,11 @@ export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) =>
   const across = Float64Array.from(rowCrossings(mesh));
   const fanned = Uint8Array.from(fannedPairs(mesh));
   const bounds = Float64Array.from(blockBounds(mesh));
-  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
+  // #4709: its own claim on the quads' boxes, kept through the frame: a pair
+  // of rows another reading of the ground has boxed since is boxed again.
+  const quads = claimQuadBoxes(mesh);
+  const reader = (x: number, z: number): number =>
+    groundTop(mesh, across, fanned, bounds, quads, x, z);
   readers.set(mesh, reader);
   return reader;
 }
@@ -2341,6 +2349,7 @@ function lowestUnder(
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
+  quads: number,
   item: { readonly x: number; readonly z: number; readonly rotation?: number },
   footprint: GroundedFootprint,
 ): number {
@@ -2352,7 +2361,7 @@ function lowestUnder(
     for (const sideways of [-footprint.x, footprint.x]) {
       const x = item.x + sideways * cos + ahead * sin;
       const z = item.z - sideways * sin + ahead * cos;
-      const ground = groundTop(mesh, across, fanned, bounds, x, z);
+      const ground = groundTop(mesh, across, fanned, bounds, quads, x, z);
       if (ground < lowest) lowest = ground;
     }
   }
@@ -2523,6 +2532,7 @@ function groundTop(
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
+  quads: number,
   x: number,
   z: number,
 ): number {
@@ -2555,7 +2565,7 @@ function groundTop(
         undrawn?.[row] !== LEFT_OUT &&
         ((behind >= -CROSSING_SLACK_METRES && ahead <= CROSSING_SLACK_METRES) || fanned[row] === 1)
       ) {
-        top = topOfRowPair(mesh.vertices, row, x, z, top);
+        top = topOfRowPair(mesh.vertices, row, quads, x, z, top);
       }
       behind = ahead;
     }
@@ -2563,21 +2573,132 @@ function groundTop(
   return top;
 }
 
+/** The quads between two rows: both sides, every band. */
+const QUADS_PER_PAIR = 2 * TERRAIN_BANDS;
+
+/**
+ * How far outside a quad's box in plan a point may lie and its two triangles
+ * still be asked, in metres: **1 cm**, and {@link QUAD_SLACK_SHARE} of the
+ * box's own size — #4709. {@link heightIn} takes a point up to a millionth of
+ * a triangle's own size outside it, which is two millionths of the box's at
+ * most; the centimetre is for a sliver, whose test's rounding reaches a few
+ * micrometres. Only which triangles are asked depends on it; the triangles
+ * decide.
+ */
+const QUAD_SLACK_METRES = 1e-2;
+
+/** The share of a quad's box — its width and its depth together — it is widened by: a hundred-thousandth. */
+const QUAD_SLACK_SHARE = 1e-5;
+
+/**
+ * Each quad's box in plan, four numbers a quad — its least and most `x`, its
+ * least and most `z`, widened by {@link QUAD_SLACK_METRES} — for the pairs of
+ * rows {@link quadClaims} says are boxed. Lent, like {@link crossings}, and
+ * only ever grown: a pair's place in it does not depend on the mesh.
+ *
+ * ⚠️ **What lets {@link topOfRowPair} pass over a quad without changing its
+ * answer** (#4709): a point outside a quad's box is in neither of its
+ * triangles, so {@link heightIn} would hand back the height it was given. A
+ * pair of rows holds 48 triangles and a point is in one of them, or two on
+ * an edge; until the boxes all 48 were measured for every point, which with
+ * a town's side streets laid on every frame's ground (`nearby-streets.ts`
+ * §`layOnDrawnGround`, 4 600 vertices in a grid of streets) was a quarter of
+ * the work of building the frame's scene. A coordinate that is not a number
+ * is left out of a box, as {@link blockBounds} leaves it out.
+ */
+let quadBoxes = new Float64Array(0);
+
+/**
+ * Which reading of the ground each pair of rows' boxes in {@link quadBoxes}
+ * were made for: the number {@link claimQuadBoxes} handed that reading. A
+ * pair is boxed the first time a reading asks it, so a reading of a few
+ * points boxes a few pairs.
+ */
+let quadClaims = new Float64Array(0);
+
+/** The last claim handed out. @see claimQuadBoxes */
+let quadClaim = 0;
+
+/**
+ * A claim on {@link quadBoxes} for one reading of `mesh`: a number no other
+ * reading has, so no box made for another mesh — or for this one before its
+ * vertices were written again — is ever read as this reading's. A reading
+ * that outlives others ({@link groundHeightReader}) keeps its claim, and
+ * boxes again any pair a later reading has boxed since.
+ */
+function claimQuadBoxes(mesh: TerrainMesh): number {
+  const pairs = Math.max(0, mesh.rows - 1);
+  if (quadClaims.length < pairs) {
+    quadClaims = new Float64Array(pairs);
+    quadBoxes = new Float64Array(pairs * QUADS_PER_PAIR * 4);
+  }
+  quadClaim += 1;
+  return quadClaim;
+}
+
+/** Writes the boxes of the quads between `row` and the next into {@link quadBoxes}. */
+function boxQuads(vertices: Float32Array, row: number): void {
+  const perRow = COLUMNS * 2;
+  let box = row * QUADS_PER_PAIR * 4;
+  for (let side = 0; side < 2; side += 1) {
+    for (let band = 0; band < TERRAIN_BANDS; band += 1) {
+      const a = (row * perRow + side * COLUMNS + band) * 3;
+      const c = a + perRow * 3;
+      let leastX = Number.POSITIVE_INFINITY;
+      let mostX = Number.NEGATIVE_INFINITY;
+      let leastZ = Number.POSITIVE_INFINITY;
+      let mostZ = Number.NEGATIVE_INFINITY;
+      // The quad's four corners: two of this row, two of the next.
+      for (let corner = 0; corner < 4; corner += 1) {
+        const at = (corner < 2 ? a : c) + (corner % 2) * 3;
+        const x = vertices[at] as number;
+        const z = vertices[at + 2] as number;
+        if (x < leastX) leastX = x;
+        if (x > mostX) mostX = x;
+        if (z < leastZ) leastZ = z;
+        if (z > mostZ) mostZ = z;
+      }
+      const slack = QUAD_SLACK_METRES + (mostX - leastX + (mostZ - leastZ)) * QUAD_SLACK_SHARE;
+      quadBoxes[box] = leastX - slack;
+      quadBoxes[box + 1] = mostX + slack;
+      quadBoxes[box + 2] = leastZ - slack;
+      quadBoxes[box + 3] = mostZ + slack;
+      box += 4;
+    }
+  }
+}
+
 /**
  * The higher of `top` and every ground triangle's height over a point between
  * `row` and the next, either side. `NaN` stays `NaN` only where none is under it.
+ * `quads` is the reading's claim on the quads' boxes ({@link claimQuadBoxes}),
+ * which say which quads the point can be in (#4709).
  */
 function topOfRowPair(
   vertices: Float32Array,
   row: number,
+  quads: number,
   x: number,
   z: number,
   top: number,
 ): number {
+  if (quadClaims[row] !== quads) {
+    boxQuads(vertices, row);
+    quadClaims[row] = quads;
+  }
   const perRow = COLUMNS * 2;
   let highest = top;
+  let box = row * QUADS_PER_PAIR * 4;
   for (let side = 0; side < 2; side += 1) {
-    for (let band = 0; band < TERRAIN_BANDS; band += 1) {
+    for (let band = 0; band < TERRAIN_BANDS; band += 1, box += 4) {
+      if (!(
+        x >= (quadBoxes[box] as number) &&
+        x <= (quadBoxes[box + 1] as number) &&
+        z >= (quadBoxes[box + 2] as number) &&
+        z <= (quadBoxes[box + 3] as number)
+      )) {
+        continue;
+      }
       const a = row * perRow + side * COLUMNS + band;
       const b = a + 1;
       const c = a + perRow;
