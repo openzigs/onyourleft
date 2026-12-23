@@ -15,8 +15,8 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0116 is [ADR 0116](../adr/0116-a-late-corridor-is-taken-up-while-the-ride-runs.md)**, taken by
   [#4408](https://github.com/openzigs/onyourleft/issues/4408) on 2026-12-22 for a route's map data that
   finishes loading after the ride has started being taken up during it, past what the rider can see,
-  on the owner's ruling of that day. **Proposed**: its D-1 is the ruling, and its D-7 puts four
-  questions to the owner. It supersedes ADR 0054 D-2.4 in part; ADR 0054 and ADR 0026 each gained one
+  on the owner's ruling of that day. **Accepted** by the owner the same day: its D-1 is the ruling, and
+  its D-7 records the four questions and their answers. It supersedes ADR 0054 D-2.4 in part; ADR 0054 and ADR 0026 each gained one
   dated `## Amendments` pointer. The next free number is **0117**.
   ⚠️ **0115 is [ADR 0115](../adr/0115-every-built-in-course-may-be-a-rooms-course.md)**, taken by
   [#4590](https://github.com/openzigs/onyourleft/issues/4590) on 2026-12-20 for every built-in

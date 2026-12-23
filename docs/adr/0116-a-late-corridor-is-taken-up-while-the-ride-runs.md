@@ -1,13 +1,14 @@
 # ADR 0116: Map data that finishes loading late is taken up while the ride runs, past what the rider can see
 
-- **Status**: **Proposed, 2026-12-22**. **D-1 is the owner's ruling** of 2026-12-22 on
+- **Status**: **Accepted, 2026-12-22**, by the owner, with each of D-7's four questions answered as
+  recommended ([ruling](https://github.com/openzigs/onyourleft/pull/4636#issuecomment-7973267305)).
+  **D-1 is the owner's ruling** of 2026-12-22 on
   [#4408](https://github.com/openzigs/onyourleft/issues/4408): *"Yes: scenery that finishes loading
   late may appear during the ride. It comes in at a distance, so that nothing pops up beside the
   rider. This supersedes ADR 0054 D-2.4 for that case."* D-2 to D-6 are the author's engineering,
-  written to carry that ruling out, and D-7 puts four questions to the owner, each with a
-  recommendation. The code in #4408's pull request follows the recommendations
+  written to carry that ruling out. The code in #4408's pull request follows them
 - **Date**: 2026-12-22
-- **Deciders**: **the owner**, for D-1. **The author** wrote D-2 to D-6, which wait on D-7's answers
+- **Deciders**: **the owner**. **The author** wrote D-2 to D-6
 - **Issue**: [#4408](https://github.com/openzigs/onyourleft/issues/4408)
 - **Number**: **0116**, the next free number in the three numbering records on 2026-12-22
 - **Supersedes, in part**: [ADR 0054](0054-towns-from-real-map-data.md) **D-2.4**, for one case: a
@@ -118,9 +119,13 @@ tens of milliseconds on a laptop; the first frame after the corridor is taken up
 Nothing simulated, scored, announced or sent to a trainer reads the scenery.
 
 ⚠️ **What a tablet makes of it is not measured.** Whether a rider sees a hitch as the planning runs or
-as the corridor is taken up is the owner's moving-ride check on the pull request.
+as the corridor is taken up is a moving-ride check, listed with the others on
+[#733](https://github.com/openzigs/onyourleft/issues/733).
 
 ### D-7 — Questions for the owner
+
+**Answered on 2026-12-22, each as recommended**: Q1 yes, Q2 yes to both, Q3 yes, Q4 no. The privacy
+policy's new sentence was approved with them.
 
 1. **Q1 — May the read go on while the ride is recording?** D-1 needs it: a read stopped at the start
    never finishes late. **Recommended: yes**, for that one read, under D-3. The privacy policy's
