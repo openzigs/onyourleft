@@ -92,10 +92,10 @@ export const SAVED_NOT_READ =
 /**
  * Said beside the chooser's own list when only the Ride screen's read of the
  * saved workouts failed (#4699): {@link SAVED_NOT_READ} would be false over a
- * list that was read. Coming back by *Ride it* reads it again. ⚠️ DRAFT wording.
+ * list that was read. Coming back by *Ride it* reads it again.
  */
 export const CHOSEN_NOT_READ =
-  'The workout you chose could not be read. Go back to Workouts and press Ride it again.';
+  'The workout you chose could not be read. Go back to Workouts and press Ride it once more.';
 
 /**
  * The saved workout `id` names, found in the rider's own list. `undefined`

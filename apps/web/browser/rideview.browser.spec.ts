@@ -5104,6 +5104,60 @@ for (const viewport of TABLETS) {
 }
 
 /**
+ * #4699 — with the trainer's control lost mid-workout, *Ask the trainer for
+ * control* stands straight above the heading, and *More*'s 44 px covered 20 px
+ * of the button that gets the trainer back. Each has its own space, with
+ * *More* beside the heading and with the longer line under it, on either font.
+ */
+const LOST_PARTS: Readonly<Record<string, string>> = Object.fromEntries(
+  // With no control there is no target, and so no ride band.
+  Object.entries(WORKOUT_PARTS).filter(([part]) => part !== 'Ride band'),
+);
+
+for (const viewport of TABLETS) {
+  for (const muted of [false, true]) {
+    for (const font of ['the platform’s font', 'a wide font'] as const) {
+      test(`#4699 — with control lost, More${muted ? ' · Sounds muted' : ''} and Ask the trainer for control have their own space — ${viewport.name} — ${font}`, async ({
+        page,
+      }) => {
+        await openWorkoutAtItsFullest(page, viewport, 'lost', muted);
+        if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+        const line = page.locator('[data-oyl-workout-more] > summary');
+        await expect(line).toHaveText(muted ? 'More · Sounds muted' : 'More');
+        const box = await line.boundingBox();
+        const heading = await page.locator('.oyl-workout-head > h3').boundingBox();
+        const askButton = page.getByRole('button', {
+          name: 'Ask the trainer for control',
+          exact: true,
+        });
+        const ask = await askButton.boundingBox();
+        const end = await page
+          .getByRole('button', { name: 'End workout and save', exact: true })
+          .boundingBox();
+        if (box === null || heading === null || ask === null || end === null) {
+          throw new Error('the heading or a control beside it is not drawn');
+        }
+        // The apparatus: the button is as wide as the column, so only height
+        // keeps the two apart, and the longer line is the one that has wrapped.
+        expect(box.x).toBeLessThan(ask.x + ask.width);
+        expect(box.y + box.height > heading.y + heading.height + 8).toBe(muted);
+        expect(box.height).toBeGreaterThanOrEqual(44 - 0.5);
+        expect(box.y - (ask.y + ask.height)).toBeGreaterThanOrEqual(8 - 0.5);
+        expect(end.y - (box.y + box.height)).toBeGreaterThanOrEqual(8 - 0.5);
+        // A press on the button's lowest line, under *More*'s end, is its own.
+        const hit = await askButton.evaluate((element, x) => {
+          const bottom = element.getBoundingClientRect().bottom;
+          return element.contains(document.elementFromPoint(x, bottom - 2));
+        }, box.x + 8);
+        expect(hit).toBe(true);
+        const parts = await workoutPartMargins(page, viewport, LOST_PARTS);
+        expect(parts.filter((each) => each.margin < 0)).toEqual([]);
+      });
+    }
+  }
+}
+
+/**
  * #4685 — the accepted limit, with its size. While a notice stands above the
  * target card, the ride BAND can end under a landscape tablet's fold: with the
  * notice and the card set closer (`theme.css` §"#4685"), by up to 45 px on a
@@ -5177,9 +5231,14 @@ test('#4699 — a heart-rate hold’s notice can take one more line on a wide fo
 
 /**
  * #4699 — the focus ring of *How the target comes back* stays in the control's
- * own 44 px: outside them it ran over the last line of the sentence above.
+ * own 44 px: outside them it ran over the last line of the sentence above. Not
+ * on a landscape tablet only: the rule is the design system's own.
  */
-for (const viewport of TABLETS) {
+for (const viewport of [
+  ...TABLETS,
+  TABLET_UPRIGHT_IN_THE_SHELL,
+  { name: 'a phone — 390×844', width: 390, height: 844 },
+]) {
   test(`#4699 — the ring on How the target comes back covers no words — ${viewport.name}`, async ({
     page,
   }) => {

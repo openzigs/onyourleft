@@ -3911,6 +3911,10 @@ a.oyl-button {
  * The focus ring is the message's own ink, not `--oyl-color-focus`: the ring
  * lands on the tone's surface, and ink-on-surface is the pair
  * `contrast.a11y.test.ts` already checks for every tone.
+ *
+ * #4699: and it is drawn INSIDE the disclosure's own 44 px, wherever a message
+ * has one. Outside them it ran over the last line of the sentence above. The
+ * space at each side keeps it off the marker, and moves nothing.
  */
 .oyl-status__sentence {
   margin: 0;
@@ -3921,6 +3925,8 @@ a.oyl-button {
   align-items: center;
   gap: var(--oyl-space-xs);
   min-height: 2.75rem;
+  margin-inline: calc(-1 * var(--oyl-space-xs));
+  padding-inline: var(--oyl-space-xs);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.15em;
@@ -3940,6 +3946,7 @@ a.oyl-button {
 
 .oyl-status__more > summary:focus-visible {
   outline-color: currentColor;
+  outline-offset: -3px;
 }
 
 .oyl-status__more > p {
@@ -5096,18 +5103,6 @@ a.oyl-button {
       line-height: inherit;
     }
 
-    /* #4699: the ring INSIDE the disclosure's own 44 px. Outside it, it ran
-       over the sentence's last line, which this rule brings closer. The space
-       at each side keeps it off the marker, and moves nothing. */
-    .oyl-status__more > summary {
-      margin-inline: calc(-1 * var(--oyl-space-xs));
-      padding-inline: var(--oyl-space-xs);
-    }
-
-    .oyl-status__more > summary:focus-visible {
-      outline-offset: -3px;
-    }
-
     .oyl-workout-now__reading > .oyl-metric__label {
       line-height: 1.2;
     }
@@ -5612,7 +5607,8 @@ select.oyl-ride-picker {
  * margins are measured with every notice standing. ⚠️ Not half below, as it
  * was until #4699: under the heading, where a long name or "More · Sounds
  * muted" puts it, that half ran 2 px into *End workout and save*. Above it
- * there is only text, and the row below is #669's 8 px away.
+ * there is only text, but for the one button the rule after these is about,
+ * and the row below is #669's 8 px away.
  * `rideview.browser.spec.ts` §"#4685" measures it. Closed only:
  * open, *Keep riding without the workout* is under the summary, and the line
  * takes its full height so the button keeps those 8 px from the row below.
@@ -5624,6 +5620,19 @@ select.oyl-ride-picker {
 .oyl-workout-head > .oyl-details:not([open]) > summary {
   line-height: 1.5rem;
   padding-block: calc(2.75rem - 1.5rem) 0;
+}
+
+/*
+ * #4699: with the trainer's control lost, *Ask the trainer for control* stands
+ * straight above the heading (`ride/TrainerPanel.tsx`), and what hangs over
+ * covered 20 px of it: the button that gets the trainer back. So there the row
+ * has the overhang's own height above it, and #669's 8 px; open too, so that
+ * the heading does not move under the press. Between the two is only the ride's
+ * announcer, which takes no room. With the ERG sentence between them that
+ * sentence is under the overhang, and the button is clear of it.
+ */
+.oyl-button + [data-oyl-announcer] + section > .oyl-workout-head {
+  margin-block-start: calc(2.75rem - 1.5rem + var(--oyl-space-sm));
 }
 
 /*

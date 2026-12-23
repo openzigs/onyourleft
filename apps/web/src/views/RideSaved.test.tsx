@@ -262,6 +262,10 @@ describe('Ride it on a saved workout — #3667, #4588', () => {
       // The apparatus: the chooser's own read did not fail.
       if (threshold) expect(rows()).toHaveLength(3);
       expect(said(CHOSEN_NOT_READ)).toBe(1);
+      // The words the owner approved.
+      expect(document.body.textContent).toContain(
+        'The workout you chose could not be read. Go back to Workouts and press Ride it once more.',
+      );
       expect(said(SAVED_NOT_READ)).toBe(0);
       expect(document.body.textContent).not.toContain(NOT_AMONG_SAVED);
     },
