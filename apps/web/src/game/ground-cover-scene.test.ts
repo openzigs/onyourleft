@@ -376,8 +376,6 @@ describe('the rides between them — #4642', () => {
     }
     // The suburb's sidewalks and cycleway run beside its road, inside the band.
     expect(censusFor(SUBURB).pathFringes).toBeGreaterThan(100);
-    // With the walked ground's rule off there is no path to lay one along.
-    expect(censusFor(SUBURB, true).pathFringes).toBe(0);
   });
 
   it('draw some: open country’s frames are nearly full, and every ride has a frame with cover', () => {
@@ -403,6 +401,8 @@ describe('the suburb with sidewalks, with the walked ground’s rule left off �
     const on = censusFor(SUBURB, true).on;
     expect(on.get('footway') ?? 0).toBeGreaterThan(100);
     expect(on.get('cycleway') ?? 0).toBeGreaterThan(40);
+    // With the rule off there is no path known to lay a fringe along.
+    expect(censusFor(SUBURB, true).pathFringes).toBe(0);
     // And with the rule on, the same ride has none on either (the case above).
     expect(censusFor(SUBURB).on.size).toBe(0);
   });
