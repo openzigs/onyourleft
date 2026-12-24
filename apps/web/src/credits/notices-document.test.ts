@@ -83,13 +83,19 @@ describe('loadPoseNoticesDocument (#4777)', () => {
   const INPUTS = join(import.meta.dirname, '../../third-party-notices.json');
   const SEPARATOR = '='.repeat(72);
 
-  /** The entries of a notices document, by the name each declares. */
+  /**
+   * The entries of a notices document, by the name each opens with. Split on
+   * the separator as a WHOLE line, as the generator's own reader does: a
+   * licence text may rule itself off with a longer line of the same character
+   * (`@mediapipe/tasks-vision` 1.5.0's `LICENSE` does, with 75), and that is
+   * not the end of an entry.
+   */
   const entriesOf = (document: string): Map<string, string> =>
     new Map(
-      document
-        .split(`${SEPARATOR}\n`)
+      `\n${document}`
+        .split(`\n${SEPARATOR}\n`)
         .slice(1)
-        .map((entry) => [/^Name: (.+)$/m.exec(entry)?.[1] ?? '', entry]),
+        .map((entry) => [/^Name: (.+)\n/.exec(entry)?.[1] ?? '', entry]),
     );
 
   /** The one package the reviewed inputs give this document to. */

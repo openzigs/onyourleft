@@ -970,8 +970,13 @@ describe('the pose library’s licence texts, read inside the app — #4777', ()
     expect(reads).toHaveBeenCalledTimes(1);
     await readsSettled(reads);
     expect(shown()).toBe(committed);
-    expect(shown()).toContain('Name: @mediapipe/tasks-vision');
-    expect(shown()).not.toContain('Boost Software License - Version 1.0');
+    expect(shown()).toMatch(
+      /^THIRD-PARTY NOTICES IN ON YOUR LEFT: THE LICENCE TEXTS OF ONE PACKAGE/,
+    );
+    expect(shown()).toContain('\nName: @mediapipe/tasks-vision\n');
+    // Told from the engine's by what each document is, not by a licence only
+    // one of them holds: both are the texts of everything compiled into a runtime.
+    expect(shown()).not.toBe(await noticesDocument.loadRoutingNoticesDocument());
   });
 });
 
