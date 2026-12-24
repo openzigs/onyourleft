@@ -495,6 +495,74 @@ describe('a burst of strengths past the window’s count — #4716', () => {
     }
   });
 
+  // #4764, the review of #4762. A rejoin takes the strength that waited at
+  // once (`room.ts` §`attach`), which is the one change past the count the
+  // room allows. The window and its count are the SEAT's, so they carry over:
+  // were they the connection's, every reconnect would be a count of its own.
+  describe('a rejoin inside the window keeps the window’s count — #4764', () => {
+    const at = 10 * SECOND + 100;
+
+    it('lets the new connection change nothing more in a window the old one spent', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      // The count ends at 0 %, 100 % waits, and the rejoin takes it.
+      burst(room, 700, at, 0, [100]);
+      room.disconnect(2, at + 100);
+      expect(rejoined(room, 3, at + 200)?.roomConfig.draftStrengthPercent).toBe(100);
+      // One more on the new connection, 300 ms into the same window: it waits.
+      room.receive(3, strengthText(1, at + 300, 0), at + 300);
+      // 900 ms into the window, the seat is ridden at the figure the rejoin took …
+      expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1, 3]), 1, 1)).toBeGreaterThan(0);
+      // … and the one that waited is taken when the window has passed.
+      expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1, 3]), 1, 1)).toBe(0);
+    });
+
+    it('lets it make the one change the old connection had left, and no more', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      // One short of the count, ending at 0 %: nothing waits at the rejoin.
+      burst(room, 700, at, 0, [], COUNT - 1);
+      room.disconnect(2, at + 100);
+      expect(rejoined(room, 3, at + 200)?.roomConfig.draftStrengthPercent).toBe(0);
+      // The count's last, at 100 %, is taken; the 0 % after it waits behind it.
+      room.receive(3, strengthText(1, at + 300, 100), at + 300);
+      room.receive(3, strengthText(2, at + 300, 0), at + 300);
+      expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1, 3]), 1, 1)).toBeGreaterThan(0);
+      expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1, 3]), 1, 1)).toBe(0);
+    });
+  });
+
+  // #4764, the review of #4762. The session that said the strength is gone
+  // and will not say it again, so the tick asks a held seat as it asks a
+  // connected one — else it coasts at the count's last figure, not the
+  // rider's newest, until it comes back. Read off Ann's frame, which carries
+  // a held rider too.
+  describe('a seat held for a rejoin takes its waiting strength at a tick — #4764', () => {
+    const at = 10 * SECOND + 100;
+
+    it('up: from the count’s last, 0 %, to the 100 % that waited', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      burst(room, 700, at, 0, [100]);
+      room.disconnect(2, at + 100);
+      // 900 ms into the window: still the count's last, on a seat nobody is on.
+      expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1]), 1, 1)).toBe(0);
+      // The window has passed, and no rejoin has come: the tick took it.
+      expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1]), 1, 1)).toBeGreaterThan(0);
+      expect(room.view().seats[1]?.state).toBe('held');
+    });
+
+    it('down: from the count’s last, 100 %, to the 0 % that waited', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      burst(room, 700, at, 100, [0]);
+      room.disconnect(2, at + 100);
+      expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1]), 1, 1)).toBeGreaterThan(0);
+      expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1]), 1, 1)).toBe(0);
+      expect(room.view().seats[1]?.state).toBe('held');
+    });
+  });
+
   it('takes none in a race, waiting or not: the strength is the room’s', () => {
     const room = roomOf('race', 40);
     burst(room, 700, 100, 0, [0, 0]);
