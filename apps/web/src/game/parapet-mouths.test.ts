@@ -26,6 +26,7 @@ import {
   type WallSide,
   type WallStretch,
 } from './wall-gaps';
+import { riddenSpanParts, routeBridgeSpans } from './mapped-spans';
 import { MOUTH_CORNER_METRES, WALL_LEAST_METRES, wallGaps, type WallSite } from './parapet-mouths';
 import { isWall, standingOnSideRoads } from './parapet-mouths-testing';
 import type { SceneFrame } from './port';
@@ -370,6 +371,39 @@ describe('a side street joins the road on its mapped bridge — #4821', () => {
       expect(arms(frame)).toBeGreaterThan(0);
       expect(standingOnSideRoads(frame)).toStrictEqual([]);
     }
+  });
+});
+
+describe('a short budget on a bend — #4821', () => {
+  it('runs no wall on to a piece there is no room for', () => {
+    const loop = circuitRoute(60, () => 12);
+    const origin = corridorOrigin(loop);
+    const world = corridorOf(loop, [own(loop, 20, 180, 'bridge')]);
+    // This lap's: they are found for every lap of the block of road asked for.
+    const spans = routeBridgeSpans(world, loop, origin, 0, 200).filter(
+      (span) => span.from > 0 && span.to < 200,
+    );
+    expect(spans).toHaveLength(1);
+    const ways = waterways(loop, scatterSeed(loop), NO_LAND_CLASS);
+    const corridor = roadCorridor(loop, origin, 60);
+    const gaps: WallGaps = { right: [{ from: 70, to: 78 }], left: [{ from: 70, to: 78 }] };
+    const laid = (room: number): readonly BridgePart[] =>
+      riddenSpanParts(loop, origin, corridor, spans, ways, 20, room, gaps);
+    const every = laid(MAXIMUM_BRIDGE_PARTS);
+    let shorter = 0;
+    for (let room = 4; room < every.length; room += 4) {
+      const some = laid(room);
+      expect(some.length).toBeLessThanOrEqual(room);
+      // Nearest first, so what is drawn is what the whole draws, but for the
+      // last piece's own end, which has nothing to run on to and is shorter.
+      const last = some.slice(-4).map((part) => part.length);
+      const whole = every.slice(some.length - 4, some.length).map((part) => part.length);
+      last.forEach((length, index) => {
+        expect(length).toBeLessThanOrEqual((whole[index] as number) + 1e-9);
+        if (length < (whole[index] as number) - 1e-3) shorter += 1;
+      });
+    }
+    expect(shorter).toBeGreaterThan(4);
   });
 });
 
