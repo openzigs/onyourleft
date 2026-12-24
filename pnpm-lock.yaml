@@ -247,8 +247,8 @@ importers:
         specifier: 6.2.9
         version: 6.2.9
       fit-file-parser:
-        specifier: 6.2.10
-        version: 6.2.10
+        specifier: 7.1.0
+        version: 7.1.0
       jsdom:
         specifier: 30.1.2
         version: 30.1.2(@noble/hashes@2.5.1)
@@ -297,8 +297,8 @@ importers:
         version: link:../domain
     devDependencies:
       fit-file-parser:
-        specifier: 6.2.10
-        version: 6.2.10
+        specifier: 7.1.0
+        version: 7.1.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -1897,8 +1897,8 @@ packages:
     resolution: {integrity: sha512-78/PXT1wlLLDgTzDs7sjq9hzz0vXD+zn+7wypEe4fXQxCmdmqfGsEPQxmiCSQI3ajFV91bVSsvNtrJRiW6nGng==}
     engines: {node: '>=10'}
 
-  fit-file-parser@6.2.10:
-    resolution: {integrity: sha512-BCitfBTjI8WFgk2hOMtwNkACSHhUxYADVzPVIn5HzIXMuNLZy/TaLZsyrZY1eoPyOEqAAf2bOju7zMm/3WZ2mQ==}
+  fit-file-parser@7.1.0:
+    resolution: {integrity: sha512-JGTdAGdZaI8u5reltzhY5HG0IxDVLJnFhLi8fp23VfsByTahrJnl6tOIGYFf+cb9W2ieV/nprxLKdcZzPuGmCw==}
 
   flat-cache@6.1.23:
     resolution: {integrity: sha512-f++BY9pTk+983xK1FLzlLpmM0i0z+jHmx3QESGkURMXujQZz1k5wzwX6hjnQ8goaD0B+sYnDK1yZ6MTyZfUaqA==}
@@ -3737,7 +3737,7 @@ snapshots:
       '@typescript-eslint/types': 8.76.0
       '@typescript-eslint/visitor-keys': 8.76.0
       debug: 4.4.3(supports-color@7.2.0)
-      minimatch: 11.0.21
+      minimatch: 11.0.18
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -4214,7 +4214,7 @@ snapshots:
       locate-path: 6.0.0
       path-exists: 4.0.0
 
-  fit-file-parser@6.2.10:
+  fit-file-parser@7.1.0:
     dependencies:
       buffer: 6.0.3
 
