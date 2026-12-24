@@ -32,7 +32,7 @@ import {
  * What the hash gave further out was never one picture: at a large corner
  * number its last bits decide it, and those are the graphics chip's.
  *
- * **Green and blue are one read where there were two of eight hashes.** They
+ * **Green and blue are one read where there were two, of four hashes each.** They
  * are drawn on every pixel of grass and tarmac near the camera, so theirs is
  * the read worth having whole. Each is the same sum of the same two scales
  * over other corners, so its patches are of the same kind in other places.
