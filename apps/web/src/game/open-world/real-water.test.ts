@@ -51,6 +51,7 @@ import {
   SPAN_SAMPLE_METRES,
   type RiddenSpan,
 } from '../mapped-spans';
+import { standingOnSideRoads } from '../parapet-mouths-testing';
 import type { SceneFrame } from '../port';
 import { REALISTIC_STRUCTURE_ITEMS } from '../realistic-budget';
 import { scatterSeed } from '../scatter';
@@ -183,6 +184,8 @@ interface Fixture {
   readonly riverNorth?: number;
   /** No water polygon and no water line: the map with no river on it. */
   readonly dry?: boolean;
+  /** #4821: more streets on the ground, each as its places east and north. */
+  readonly more?: readonly [number, number][][];
 }
 
 function blockOf(fixture: Fixture = {}): TileBlockFeatures {
@@ -231,6 +234,7 @@ function blockOf(fixture: Fixture = {}): TileBlockFeatures {
       [SIDE_EAST, bridgeNorth],
       [SIDE_EAST, 800],
     ]),
+    ...(fixture.more ?? []).map((stops) => street(stops)),
   ];
   const corners = [
     local(-600, RIVER.south),
@@ -309,10 +313,15 @@ interface Seen {
   readonly sideRoads: SceneFrame['sideRoads'];
 }
 
-function see(world: World, north: number, land: LandClassMask | undefined = world.land): Seen {
+/** The frame of a rider at `north` on the ridden street. */
+function frameOf(
+  world: World,
+  north: number,
+  land: LandClassMask | undefined = world.land,
+): SceneFrame {
   const { profile } = world;
   const start = atStartLine(profile);
-  const frame = sceneFrame({
+  return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(alongOf(north)) } },
@@ -320,6 +329,10 @@ function see(world: World, north: number, land: LandClassMask | undefined = worl
     landClass: land,
     structureItems: REALISTIC_STRUCTURE_ITEMS,
   });
+}
+
+function see(world: World, north: number, land: LandClassMask | undefined = world.land): Seen {
+  const frame = frameOf(world, north, land);
   const { vertices, indices } = frame.water.surface;
   const used = new Set<number>(indices);
   return {
@@ -991,6 +1004,41 @@ describe('a route ride on the same map, on a profile that is not anchored — #3
     expect(see(world, 200).sideRoads.filter((road) => road.deck === true).length).toBeGreaterThan(
       0,
     );
+  });
+});
+
+describe('a street joins the ridden street on its bridge — #4821', () => {
+  /** Where it joins: on the bridge, on the land before the river. */
+  const JOINS = 262;
+  const parapetsAt = (seen: Seen, side: 1 | -1): BridgePart[] =>
+    // `x` is metres west.
+    parapets(seen.bridges).filter(
+      (part) => Math.abs(part.x) < 10 && Math.sign(part.x - xOf(0)) === -side,
+    );
+
+  it('is drawn, with the wall open at its mouth and standing either side and across the road', () => {
+    const joined = worldOf({
+      more: [
+        [
+          [0, JOINS],
+          [100, JOINS],
+        ],
+      ],
+    });
+    for (const north of [BRIDGE.south - 60, BRIDGE.south - 20, JOINS - 4]) {
+      const seen = see(joined, north);
+      const mouth = seen.sideRoads.filter((road) => road.junction.source === 'mapped');
+      expect(mouth).toHaveLength(1);
+      expect(standingOnSideRoads(frameOf(joined, north), mouth)).toStrictEqual([]);
+      const east = parapetsAt(seen, 1);
+      expect(gaps(east, BRIDGE.south + 2, JOINS - 5)).toStrictEqual([]);
+      expect(gaps(east, JOINS - 1, JOINS + 1)).not.toStrictEqual([]);
+      expect(gaps(east, JOINS + 6, BRIDGE.north - 2)).toStrictEqual([]);
+      expect(gaps(parapetsAt(seen, -1), BRIDGE.south + 2, BRIDGE.north - 2)).toStrictEqual([]);
+      // Control: with no street there, nothing is open.
+      const plain = see(world, north);
+      expect(gaps(parapetsAt(plain, 1), BRIDGE.south + 2, BRIDGE.north - 2)).toStrictEqual([]);
+    }
   });
 });
 

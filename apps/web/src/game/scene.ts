@@ -123,6 +123,8 @@ import {
   gradeCrossingsAt,
   mappedGradeCrossings,
   NO_CROSSINGS_IN_VIEW,
+  crossingPartsOutside,
+  underpassWalls,
   type CrossingsInView,
 } from './overpasses';
 import {
@@ -181,6 +183,7 @@ import {
   armsOnTheDrawnRoad,
   boardsClearOfSideRoads,
   clearOfSideRoads,
+  levelCrossings,
   mappedJunctions,
   mappedTracks,
   onSideRoad,
@@ -206,6 +209,7 @@ import {
   routeBridgeSpans,
   sideDeckParts,
   withSpanParapets,
+  type RiddenSpan,
 } from './mapped-spans';
 import {
   drawnStreetGround,
@@ -278,7 +282,8 @@ import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
-import { roadsideInView } from './roadside-safety';
+import { wallGaps } from './parapet-mouths';
+import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
@@ -299,6 +304,7 @@ import {
   type BridgePart,
   type Waterways,
 } from './waterways';
+import { NO_WALL_GAPS } from './wall-gaps';
 import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
 import {
@@ -1195,7 +1201,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     MAXIMUM_BRIDGE_PARTS - waterBridges.length,
   );
   const streamBridges = spanParts.length === 0 ? waterBridges : [...waterBridges, ...spanParts];
-  const crossings = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
+  const passing = crossingsInView(input, corridor, seed, riderDistance, streamBridges.length);
   // #2973: and the mapped streets that never touch the route, out to the fog —
   // side roads too, so the same mesh draws them and the scenery keeps off them.
   const nearbyFound: NearbyStreets =
@@ -1241,7 +1247,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
   );
   const streetRoads =
-    crossings.roads.length === 0 &&
+    passing.roads.length === 0 &&
     nearby.length === 0 &&
     surfaces.length === 0 &&
     railway.length === 0 &&
@@ -1249,7 +1255,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ? crossSideRoads
       : [
           ...crossSideRoads,
-          ...crossings.roads,
+          ...passing.roads,
           ...nearby,
           ...surfaces.map((surface) => surface.road),
           ...railway,
@@ -1278,6 +1284,24 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           streetRoads,
         );
   const sideRoads = onWays.length === 0 ? streetRoads : [...streetRoads, ...onWays];
+  // #4821: and the walls of every bridge the road is on, laid again round what
+  // joins the road there. Nothing passes over or under it in this list: not an
+  // overpass's road, nor a nearby street, which stops at the verge.
+  const {
+    bridges: streamBridgesOpen,
+    crossings,
+    walls,
+  } = openAtMouths(
+    input,
+    corridor,
+    ways,
+    mappedSpans,
+    { streamBridges, crossings: passing },
+    riderDistance,
+    seed,
+    [...crossSideRoads, ...surfaces.map((surface) => surface.road), ...turningPlaces, ...onWays],
+    railway,
+  );
   // #1535: the village streets along exactly the stretch of road this frame
   // drew, for `scenery`'s reason — and outside the structures' budget,
   // because a street is one mesh rather than items a rung could thin.
@@ -1448,7 +1472,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     corridor,
     riderDistance,
     // #4451: and the mapped spans' parapets: a guard rail ran through them.
-    bridges: withSpanParapets(bridgeSpans(input.profile, corridor, ways), mappedSpans),
+    // #4821: each side's own, where a side street's mouth opens one.
+    bridges: walls,
     sideRoads,
     footways,
     streets,
@@ -1688,7 +1713,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #2661: and the mapped streets crossing over or under the route, with them.
     // #2974: and the channels beside the road laid on this frame's ground,
     // and the mapped pools round the camera.
-    water: water(input, corridor, ways, streamBridges, crossings, nearby, ground, camera, seed),
+    water: water(input, corridor, ways, streamBridgesOpen, crossings, nearby, ground, camera, seed),
     lines,
   };
 }
@@ -2916,6 +2941,93 @@ function crossingsInView(
     input.landClass ?? NO_LAND_CLASS,
     MAXIMUM_BRIDGE_PARTS - streamParts,
   );
+}
+
+/** The walls a frame's ridden road carries, laid round what joins it. @see openAtMouths */
+interface WallsLaid {
+  /** The streams' bridges and the mapped spans' parapets: the belt's first boxes. */
+  readonly bridges: readonly BridgePart[];
+  readonly crossings: CrossingsInView;
+  /** What a guard rail ends at (`roadside-safety.ts`). */
+  readonly walls: readonly ParapetSpan[];
+}
+
+/**
+ * #4821: the frame's bridge walls with none across the mouth of anything that
+ * joins the road on the bridge (`parapet-mouths.ts` §`wallGaps`): the boxes as
+ * they were laid where nothing does, which is nearly every frame, and
+ * otherwise the streams' decks, the mapped spans and the underpasses laid
+ * again over what is left. The same instanced box in the same call, at most
+ * {@link MAXIMUM_BRIDGE_PARTS} of them.
+ */
+function openAtMouths(
+  input: SceneInput,
+  corridor: RoadCorridor,
+  ways: Waterways,
+  mappedSpans: readonly RiddenSpan[],
+  laid: {
+    readonly streamBridges: readonly BridgePart[];
+    readonly crossings: CrossingsInView;
+  },
+  riderDistance: number,
+  seed: number,
+  joining: readonly SideRoad[],
+  railway: readonly SideRoad[],
+): WallsLaid {
+  const { profile, origin } = input;
+  const walls = withSpanParapets(bridgeSpans(profile, corridor, ways), mappedSpans);
+  const whole = { bridges: laid.streamBridges, crossings: laid.crossings, walls };
+  const first = (corridor.centre[0] as CorridorPoint).along;
+  const last = (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along;
+  const all = [...walls, ...underpassWalls(laid.crossings, profile, origin)];
+  if (!all.some((wall) => wall.to > first && wall.from < last)) return whole;
+  const gaps = wallGaps(
+    all,
+    { from: first, to: last },
+    {
+      profile,
+      origin,
+      sideRoads: joining,
+      ...(input.worldCorridor === undefined || railway.length === 0
+        ? {}
+        : {
+            railway: {
+              track: railway,
+              crossings: levelCrossings(
+                input.worldCorridor,
+                profile,
+                origin,
+                seed,
+                input.landClass ?? NO_LAND_CLASS,
+              ).map((crossing) => crossing.along),
+            },
+          }),
+      corridor: input.footwaysOff === true ? undefined : input.worldCorridor,
+      buildings: input.mappedBuildings,
+    },
+  );
+  if (gaps === NO_WALL_GAPS) return whole;
+  const water = bridgeParts(profile, origin, corridor, ways, gaps);
+  const crossed = crossingPartsOutside(laid.crossings, profile, origin, gaps);
+  const spans = riddenSpanParts(
+    profile,
+    origin,
+    corridor,
+    mappedSpans,
+    ways,
+    riderDistance,
+    MAXIMUM_BRIDGE_PARTS - water.length - crossed.length,
+    gaps,
+  );
+  return {
+    bridges: [...water, ...spans],
+    crossings: {
+      ...laid.crossings,
+      // A wall cut in two is a box more: the crossings' last give way, never the belt's bound.
+      parts: crossed.slice(0, MAXIMUM_BRIDGE_PARTS - water.length - spans.length),
+    },
+    walls: wallsOutside(walls, gaps),
+  };
 }
 
 /**

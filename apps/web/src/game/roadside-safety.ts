@@ -80,6 +80,7 @@ import {
   type CorridorPoint,
   type RoadCorridor,
 } from './terrain';
+import { outside, type WallGaps, type WallStretch } from './wall-gaps';
 import type { BridgePart } from './waterways';
 
 /** Half the carriageway, where the road's edge is: **3.5 m**. */
@@ -195,6 +196,39 @@ export interface ParapetSpan {
    * for a fall of its own still ends at the parapet, and none runs along it.
    */
   readonly level?: boolean;
+  /**
+   * #4821: the one side of the road it stands on, where the wall on the other
+   * is open there for a side street's mouth. Absent, it stands on both.
+   */
+  readonly side?: RoadSide;
+}
+
+/**
+ * `walls` with nothing over `gaps` — #4821: each side's own stretches of
+ * parapet, so that a rail ends where the wall now does, and may stand where a
+ * bridge's last metres of wall are gone. `walls` itself where nothing is open.
+ */
+export function wallsOutside(
+  walls: readonly ParapetSpan[],
+  gaps: WallGaps,
+): readonly ParapetSpan[] {
+  if (gaps.right.length + gaps.left.length === 0) return walls;
+  return walls.flatMap((wall) => {
+    const right = outside(gaps.right, wall.from, wall.to);
+    const left = outside(gaps.left, wall.from, wall.to);
+    const whole = (each: readonly WallStretch[]): boolean =>
+      each.length === 1 && each[0]?.from === wall.from && each[0].to === wall.to;
+    if (whole(right) && whole(left)) return [wall];
+    return [
+      ...right.map((each) => ({ ...wall, ...each, side: 1 as const })),
+      ...left.map((each) => ({ ...wall, ...each, side: -1 as const })),
+    ];
+  });
+}
+
+/** Whether `span` stands on `side`. */
+function standsOn(span: ParapetSpan, side: RoadSide): boolean {
+  return span.side === undefined || span.side === side;
 }
 
 /** What {@link roadsidePlacement} reads the road from. @see the header */
@@ -241,18 +275,19 @@ const SIDES: readonly RoadSide[] = [1, -1];
 
 /** Where the guard rails and marker posts stand along `site`. @see the header */
 export function roadsidePlacement(site: RoadsideSite): RoadsidePlacement {
-  const onBridge = (along: number): boolean =>
-    site.bridges.some((span) => along >= span.from && along <= span.to);
-  const onApproach = (along: number): boolean =>
+  const onBridge = (along: number, side: RoadSide): boolean =>
+    site.bridges.some((span) => standsOn(span, side) && along >= span.from && along <= span.to);
+  const onApproach = (along: number, side: RoadSide): boolean =>
     site.bridges.some(
       (span) =>
         span.level !== true &&
+        standsOn(span, side) &&
         ((along > span.to && along <= span.to + RAIL_APPROACH_METRES) ||
           (along < span.from && along >= span.from - RAIL_APPROACH_METRES)),
     );
   const railWanted = (along: number, side: RoadSide): boolean => {
-    if (onBridge(along) || site.kerbedAt(along)) return false;
-    let wanted = onApproach(along);
+    if (onBridge(along, side) || site.kerbedAt(along)) return false;
+    let wanted = onApproach(along, side);
     if (!wanted) {
       const drop = site.dropAt(along, side);
       if (drop > RAIL_DROP_METRES) {
@@ -304,8 +339,9 @@ export function roadsidePlacement(site: RoadsideSite): RoadsidePlacement {
     ) {
       continue;
     }
-    if (onBridge(along) || onApproach(along) || site.kerbedAt(along)) continue;
+    if (site.kerbedAt(along)) continue;
     for (const side of SIDES) {
+      if (onBridge(along, side) || onApproach(along, side)) continue;
       const railed = kept.some(
         (run) =>
           run.side === side &&
@@ -323,6 +359,7 @@ export function roadsidePlacement(site: RoadsideSite): RoadsidePlacement {
 function meetingParapets(run: RailRun, bridges: readonly ParapetSpan[]): RailRun {
   let met: RailRun = run;
   for (const span of bridges) {
+    if (!standsOn(span, run.side)) continue;
     if (met.from > span.to && met.from - span.to <= RAIL_SAMPLE_METRES) {
       met = { ...met, from: span.to, parapetFrom: true };
     }
