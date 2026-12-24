@@ -673,7 +673,8 @@ describe('the browser gate is split into a required run and a nightly one — #8
     // 4.6 m of its 720 s on #1720's runs, against 6.1 to 6.5 m for
     // `browser-1`), so the demo spec is named there. Since #2376 the five
     // lists are drawn on measured time (§4c §"Five browser shards"), and
-    // the demo spec's list is still `browser-3`'s.
+    // the demo spec's list is still `browser-3`'s; so it is in #4797's six
+    // (§4c §"Six browser shards").
     const demo = SPECS.filter(
       (name) => /demo\.browser\.spec\.ts$/.test(name) && !name.startsWith('demo-'),
     );
