@@ -43,7 +43,12 @@ import {
 } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
-import { groundedFootprintOf, STRUCTURE_FOOTPRINTS, structuresAt } from './settlements';
+import {
+  groundedFootprintOf,
+  MODEL_PLOT_FALL_METRES,
+  STRUCTURE_FOOTPRINTS,
+  structuresAt,
+} from './settlements';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
 import { VillageHouseBelt, type RealisticHouses } from './three-renderer';
@@ -115,8 +120,9 @@ function facing(corners: readonly number[][]): readonly [number, number, number]
 describe('the footing under a house model — #4775', () => {
   /**
    * A wall 4 m long and 3 m high facing +Z, two triangles, its foot on the
-   * ground; a floor under it, facing down; and a wall 1 m up that touches
-   * no ground. Each vertex its own texture coordinate.
+   * ground; a floor behind it, facing down, one edge on the ground and its
+   * third corner a step up; and a wall 1 m up that touches no ground. Each
+   * vertex its own texture coordinate.
    */
   const wall: FootedGeometry = (() => {
     const corners = [
@@ -129,7 +135,7 @@ describe('the footing under a house model — #4775', () => {
       [0, 3, 0],
       // The floor, facing down.
       [0, 0, 0],
-      [0, 0, -2],
+      [0, 0.3, -2],
       [4, 0, 0],
       // A wall that starts a metre up.
       [0, 1, -2],
@@ -160,8 +166,9 @@ describe('the footing under a house model — #4775', () => {
 
   it('carries a wall’s foot straight down, facing the way the wall faces, in the texture at its foot', () => {
     const footed = withHouseFooting(wall, 2);
-    // One edge on the ground under a wall: two triangles. The floor's three
-    // corners are all on the ground and the raised wall's none: neither is a foot.
+    // One edge on the ground under a wall: two triangles. The floor has an
+    // edge on the ground too and faces down, and the raised wall touches no
+    // ground: neither is a wall's foot.
     expect(footed.triangles).toBe(wall.triangles + 2);
     // The model's own triangles first, untouched.
     expect(Array.from(footed.position.subarray(0, 36))).toEqual(Array.from(wall.position));
@@ -313,6 +320,37 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(groundedFootprintOf(kind)?.x).toBe(STRUCTURE_FOOTPRINTS.building.x);
     // A model that is not one of the set stands on the ground under its point, as before.
     expect(groundedFootprintOf({ ...item, house: 999 })).toBeUndefined();
+  });
+
+  it('holds 2 m of footing and 0.3 m of cut, and a plan to 0.3 m less than the two', () => {
+    expect(HOUSE_FOOTING_METRES).toBe(2);
+    expect(HOUSE_CUT_METRES).toBe(0.3);
+    expect(MODEL_PLOT_FALL_METRES).toBeCloseTo(2, 12);
+  });
+
+  it('stands a model whose corners are all past the edge of the drawn ground on the ground under its point', () => {
+    const frame = frameAt(hillRoute(), 100);
+    const ground = groundHeightReader(frame.terrain.mesh);
+    const item: ScatterItem = {
+      kind: 'building',
+      x: 12,
+      y: 0,
+      z: 150,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    };
+    const vast = {
+      x: 5_000,
+      back: -5_000,
+      front: 5_000,
+      depth: HOUSE_FOOTING_METRES,
+      cut: HOUSE_CUT_METRES,
+    };
+    expect(footingCorners(item, vast).every(([x, z]) => Number.isNaN(ground(x, z)))).toBe(true);
+    const [stood] = standingOnGround([item], frame.terrain.mesh, () => vast);
+    expect(stood?.y).toBe(ground(item.x, item.z));
+    expect(Number.isFinite(stood?.y)).toBe(true);
   });
 
   it('restated: level on the lowest ground while that buries no corner past the cut, then the cut under the highest, and never past its footing’s reach', () => {

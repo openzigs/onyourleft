@@ -2519,6 +2519,32 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         stylised world's in the required run
                         (`settlement.slopedDrawn`), the realistic world's
                         in the nightly one (`slopedDrawnRealistic`)
+                        ⚠️ **Since #4775 a village plot's HOUSE MODEL has a
+                        level floor on a footing** (§`footedOn`,
+                        `settlements.ts` §`groundedFootprintOf`,
+                        §`modelFootingOf`): a model is 18 m to 24 m long
+                        with nothing under it, and stood on the ground under
+                        its point its far corner hung up to 2.5 m over air.
+                        Its floor is on the lowest ground under its corners
+                        while that buries no corner more than 0.3 m
+                        (`house-footing.ts` §`HOUSE_CUT_METRES`), otherwise
+                        0.3 m under the highest, and its low side stands on
+                        a footing: every edge of the model on `y = 0` under
+                        a wall carried 2 m straight down
+                        (§`withHouseFooting`, §`HOUSE_FOOTING_METRES`), in
+                        the model's own mesh and price
+                        (`three-renderer.ts` §`VillageHouseBelt`), so no
+                        draw call. A plot whose PLANNED ground falls more
+                        than 2 m under the model's corners is its kind, the
+                        9 m house (`settlements.ts` §`modelStands`,
+                        §`MODEL_PLOT_FALL_METRES`): 19 of 113 plots on the
+                        five made-up routes of the issue. ⚠️ **Never left
+                        out by a frame**: where the drawn ground is not the
+                        ground a plot was planned on (a way out of an
+                        open-world junction), the floor stays within the
+                        footing's reach of the lowest ground and the uphill
+                        side is cut in deeper; left out, 17 of one frame's
+                        57 models went and came back. `house-footing.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four

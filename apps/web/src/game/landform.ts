@@ -2619,7 +2619,7 @@ export interface GroundedFootprint {
  * here is a plot whose drawn ground is not the ground it was planned on: a
  * village along a way out of an open-world junction, on the ground of the
  * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
- * of a frame's 63 models went, and came back as the rider moved; set deeper
+ * of a frame's 57 models went, and came back as the rider moved; set deeper
  * into its uphill ground than `cut`, a house stays where it is.
  *
  * Continuous in every height it reads, so the house does not step between
