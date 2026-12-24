@@ -6727,6 +6727,14 @@ export interface RealisticAir {
 }
 
 /**
+ * The name of the hidden mesh that holds the hills' other program — #4643 —
+ * by which the realistic page's layer switch places it
+ * (`browser/realistic/layers.ts`), as {@link MAPPED_BUILDING_WARM_UP} is.
+ * @see HorizonRing.readyLand
+ */
+export const FAR_HILLS_WARM_UP = 'far-hills-warm-up';
+
+/**
  * The hills on the horizon — #458's "distant relief silhouette". One ring of
  * {@link HORIZON_SEGMENTS} quads round the camera, one draw call.
  *
@@ -6824,6 +6832,7 @@ export class HorizonRing {
     const spare = new Mesh(this.#geometry, hills.material);
     spare.frustumCulled = false;
     spare.visible = false;
+    spare.name = FAR_HILLS_WARM_UP;
     this.#land = { hills, spare };
     this.#mesh.parent?.add(spare);
   }

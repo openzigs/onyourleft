@@ -5689,6 +5689,7 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
       drawing: NonNullable<ReturnType<typeof renderer.realisticDrawingOfLoadedWorld>>,
       along: number,
     ) => void,
+    billboards = 0,
   ): void {
     const drawing = renderer.realisticDrawingOfLoadedWorld();
     if (drawing === undefined) throw new Error('no realistic world is loaded');
@@ -5714,7 +5715,7 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
         drawing.updateMapped(
           frame.mappedBuildings,
           frame.scatter,
-          frame.billboards.length,
+          billboards,
           undefined,
           frame.camera,
         );
@@ -5761,6 +5762,25 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
       ).toBeLessThanOrEqual(MAPPED_BUILDING_TRIANGLES);
     });
     expect(most).toBeGreaterThan(2_000);
+    // And where the frame leaves it less, less of the town: seventeen
+    // billboards are priced into the term before it.
+    const billboards = 17;
+    riddenThroughTheCity(
+      [300, 600, 900],
+      top,
+      ({ skyline, mapped, structures }, along) => {
+        const distant = skyline?.triangles ?? 0;
+        expect(distant, String(along)).toBeGreaterThan(0);
+        expect(
+          (mapped?.stats.triangles ?? 0) + structures.triangles + distant,
+          String(along),
+        ).toBeLessThanOrEqual(
+          (MAPPED_BUILDING_TRIANGLES * (REALISTIC_STRUCTURE_ITEMS - billboards)) /
+            REALISTIC_STRUCTURE_ITEMS,
+        );
+      },
+      billboards,
+    );
     // Not vacuous: a road between fields, with nearly all the structures a frame may have.
     expect(fenced).toBeGreaterThan(30);
   });
