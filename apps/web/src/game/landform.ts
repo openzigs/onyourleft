@@ -2162,9 +2162,10 @@ export function standingOnGround<
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
+  const limits = rowLimits(mesh, across, fanned, bounds);
   const kept: T[] = [];
   for (const item of items) {
-    const y = groundTop(mesh, across, fanned, bounds, item.x, item.z);
+    const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
     if (Number.isNaN(y)) continue;
     if (onItsOwn?.(item) === true) {
       kept.push(item);
@@ -2174,7 +2175,8 @@ export function standingOnGround<
     const footprint = footprintOf?.(item);
     if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
-      const fall = y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, item, footprint);
+      const fall =
+        y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
       if (fall > footprint.depth) continue;
       if (fall > 0) stands = y - fall;
     }
@@ -2208,6 +2210,7 @@ export function groundHeightsUnder(
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
   const bounds = blockBounds(mesh);
+  const limits = rowLimits(mesh, across, fanned, bounds);
   const count = Math.min(into.length, Math.floor(points.length / 2));
   for (let point = 0; point < count; point += 1) {
     into[point] = groundTop(
@@ -2215,6 +2218,7 @@ export function groundHeightsUnder(
       across,
       fanned,
       bounds,
+      limits,
       points[point * 2] as number,
       points[point * 2 + 1] as number,
     );
@@ -2230,8 +2234,9 @@ const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
  * highest triangle over `(x, z)`, `NaN` where none is. For what stands on a
  * side street and asks one point at a time (`parked-cars.ts`, a crossing car,
  * a street name), so it stands on the street as `nearby-streets.ts`
- * §`layOnDrawnGround` lays it. The row crossings and block boxes are copied
- * out of the lent storage once, so the reader stays valid through the frame
+ * §`layOnDrawnGround` lays it. The row crossings, block boxes and row limits
+ * (#4709) are copied out of the lent storage once, so the reader stays valid
+ * through the frame
  * whatever else reads the ground in between; the mesh itself is lent, so not
  * past the frame it was built in.
  *
@@ -2245,7 +2250,9 @@ export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) =>
   const across = Float64Array.from(rowCrossings(mesh));
   const fanned = Uint8Array.from(fannedPairs(mesh));
   const bounds = Float64Array.from(blockBounds(mesh));
-  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
+  const limits = Float64Array.from(rowLimits(mesh, across, fanned, bounds));
+  const reader = (x: number, z: number): number =>
+    groundTop(mesh, across, fanned, bounds, limits, x, z);
   readers.set(mesh, reader);
   return reader;
 }
@@ -2341,6 +2348,7 @@ function lowestUnder(
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
+  limits: Float64Array,
   item: { readonly x: number; readonly z: number; readonly rotation?: number },
   footprint: GroundedFootprint,
 ): number {
@@ -2352,7 +2360,7 @@ function lowestUnder(
     for (const sideways of [-footprint.x, footprint.x]) {
       const x = item.x + sideways * cos + ahead * sin;
       const z = item.z - sideways * sin + ahead * cos;
-      const ground = groundTop(mesh, across, fanned, bounds, x, z);
+      const ground = groundTop(mesh, across, fanned, bounds, limits, x, z);
       if (ground < lowest) lowest = ground;
     }
   }
@@ -2454,11 +2462,16 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
 const CROSSING_SLACK_METRES = 1e-2;
 
 /**
- * Row pairs one box of {@link blockBounds} holds: **8** — #1688. Any number
- * gives the same answer; this one decides how many boxes an item is tested
- * against before it is tested against their rows.
+ * Row pairs one box of {@link blockBounds} holds: **4** — #1688, and #4709,
+ * which made it 4 where it was 8. Any number gives the same answer; this one
+ * decides how many rows a point is tested against once {@link groundTop} has
+ * found the box it lies in, how many steps finding it takes, and how long
+ * {@link rowLimits} takes for each ground that is read. Measured over fourteen
+ * shapes of road: 8 is a tenth to a fifth slower a point; 2 is within a
+ * twentieth of 4 a point, either way, and takes a quarter longer for each
+ * ground.
  */
-const BLOCK_PAIRS = 8;
+const BLOCK_PAIRS = 4;
 
 /**
  * How far outside a box of {@link blockBounds} an item may lie and its rows
@@ -2550,6 +2563,230 @@ function blockBounds(mesh: TerrainMesh): Float64Array {
 }
 
 /**
+ * How much of the ground's own size in plan a limit of {@link rowLimits} is
+ * loosened by: **a billionth** — #4709. A limit, and the distance that is held
+ * to it, are each worked out in floating point from differences no bigger than
+ * the ground's box, so each is right to about 10⁻¹⁵ of that size. This is a
+ * million times that, and on a frame's ground a thousandth of a millimetre.
+ * `landform-rows.test.ts` has the ground that needs it: rows that head the
+ * same way to the last bit, where 78 of 20 000 points on the very edge of a
+ * pair were over no ground without it.
+ */
+const LIMIT_MARGIN_SHARE = 1e-9;
+
+/**
+ * How far past a row's cross-section a point may be, along the road, and still
+ * lie between two rows of a run of them, in metres, two numbers a run — #4709.
+ * Lent, like {@link crossings}.
+ *
+ * First two for each box of {@link BLOCK_PAIRS} pairs: the least that a point
+ * between two of its rows is past its first row, and the most that it is past
+ * its last. Then {@link CUT_NUMBERS} for each place {@link groundTop} cuts a
+ * run of boxes in two, filed under the box the second half starts with. The
+ * first two are the least that a point between two rows of the second half is
+ * past that box's first row, and the most that a point between two rows of
+ * the first half is. The other eight are the box of the first half's boxes
+ * and the box of the second half's ({@link boxOfRun}). {@link groundTop} reads
+ * the cuts' alone; the boxes' two are what the cuts' are made from.
+ *
+ * ⚠️ **What lets {@link groundTop} leave out half of the rows at a step
+ * without changing its answer.** A pair of rows is asked for its triangles
+ * only where the point is inside the pair's box of {@link blockBounds} and
+ * between the two rows' cross-sections, give or take
+ * {@link CROSSING_SLACK_METRES}. How far past a row a point is, is a plane
+ * over the plan, so how much further it is past one row than past another is
+ * a plane too, and its least over a box is at a corner of the box
+ * ({@link leastGap}). A point between rows `r` and `r + 1` is not behind `r`
+ * by more than the slack, so it is not behind another row `f` by more than
+ * the slack less that least over the pair's box. The least of those over a
+ * box's pairs is the box's limit: a point further behind the box's first row
+ * is between no two of its rows. A cut's limit is made from the boxes' in the
+ * same way, since a point between two rows of a box is inside the box and
+ * within the box's limit of its first row. The other side is the same with
+ * the signs turned.
+ *
+ * ⚠️ **Two kinds of pair are not as the rest.** A fan's (#2149) is asked
+ * wherever the point is, so a run with one has no limit on either side. One
+ * with nothing drawn between its rows (#4599) is never asked, and sets none:
+ * a sunk row has no cross-section, and no point is ever far from it.
+ *
+ * ⚠️ **The two boxes are for where neither limit says which half.** A road
+ * with square corners has a fan at each, so half its cuts have no limit; and
+ * a road that crosses itself has rows on both sides of a cut that a point is
+ * between. A half whose box the point is outside is left out, as a box of
+ * {@link blockBounds} is: no pair in it would be asked. Without them such a
+ * road cost more to read than it did before the halving, by a tenth to two
+ * fifths, by going down into both halves of most cuts.
+ *
+ * ⚠️ **Each box's limit is loosened by {@link LIMIT_MARGIN_SHARE} of the
+ * ground's size**, because the planes are worked out in floating point. A
+ * cut's limit is made from limits that already are, and has no margin of its
+ * own. A ground whose box is not finite has a margin that is not, which takes
+ * every limit with it; and a limit that is not a number leaves nothing out, a
+ * comparison with it being false.
+ *
+ * Before this the rows were found by their boxes alone (#1688), and a box is
+ * square to the axes: it is narrow along a road that runs north or east, and
+ * on any other road it covers most of the frame, so that every row was
+ * tested. Measured on the made-up street grid (`footprint-fixtures-testing.ts`
+ * §`neighbourhoodFixture`), 4 590 points a frame: finding the rows took
+ * 0.26 ms a frame with the road running north, 0.87 ms with the same road
+ * turned 20° and 1.44 ms at 45°, which was two fifths of the frame's scene.
+ */
+let limitsLent = new Float64Array(0);
+
+/** How many numbers of {@link rowLimits} a cut has: its two limits, and the boxes of its two halves. */
+const CUT_NUMBERS = 10;
+
+function rowLimits(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+): Float64Array {
+  const { undrawn } = mesh;
+  const pairs = Math.max(0, mesh.rows - 1);
+  const count = Math.ceil(pairs / BLOCK_PAIRS);
+  if (limitsLent.length !== count * (2 + CUT_NUMBERS)) {
+    limitsLent = new Float64Array(count * (2 + CUT_NUMBERS));
+  }
+  let leastX = Number.POSITIVE_INFINITY;
+  let mostX = Number.NEGATIVE_INFINITY;
+  let leastZ = Number.POSITIVE_INFINITY;
+  let mostZ = Number.NEGATIVE_INFINITY;
+  for (let block = 0; block < count; block += 1) {
+    leastX = Math.min(leastX, bounds[block * 4] as number);
+    mostX = Math.max(mostX, bounds[block * 4 + 1] as number);
+    leastZ = Math.min(leastZ, bounds[block * 4 + 2] as number);
+    mostZ = Math.max(mostZ, bounds[block * 4 + 3] as number);
+  }
+  const margin = LIMIT_MARGIN_SHARE * (mostX - leastX + (mostZ - leastZ));
+  for (let block = 0; block < count; block += 1) {
+    const first = block * BLOCK_PAIRS;
+    const last = Math.min(pairs, first + BLOCK_PAIRS);
+    let least = Number.POSITIVE_INFINITY;
+    let most = Number.NEGATIVE_INFINITY;
+    for (let row = first; row < last; row += 1) {
+      if (undrawn?.[row] === LEFT_OUT) continue;
+      const box = (count + row) * 4;
+      const fan = fanned[row] === 1;
+      least = Math.min(
+        least,
+        fan ? Number.NEGATIVE_INFINITY : leastGap(across, first, row, bounds, box),
+      );
+      most = Math.max(
+        most,
+        fan ? Number.POSITIVE_INFINITY : -leastGap(across, row + 1, last, bounds, box),
+      );
+    }
+    limitsLent[block * 2] = least - CROSSING_SLACK_METRES - margin;
+    limitsLent[block * 2 + 1] = most + CROSSING_SLACK_METRES + margin;
+  }
+  cutLimits(across, bounds, pairs, 0, count);
+  return limitsLent;
+}
+
+/**
+ * {@link rowLimits}' two numbers for the cut of the boxes from `from` up to
+ * `to` into two halves, and for every cut inside each half: the cuts
+ * {@link groundTop} makes, which halves the same way.
+ */
+function cutLimits(
+  across: Float64Array,
+  bounds: Float64Array,
+  pairs: number,
+  from: number,
+  to: number,
+): void {
+  if (to - from < 2) return;
+  const middle = (from + to) >> 1;
+  const row = middle * BLOCK_PAIRS;
+  let least = Number.POSITIVE_INFINITY;
+  for (let block = middle; block < to; block += 1) {
+    least = Math.min(
+      least,
+      (limitsLent[block * 2] as number) +
+        leastGap(across, row, block * BLOCK_PAIRS, bounds, block * 4),
+    );
+  }
+  let most = Number.NEGATIVE_INFINITY;
+  for (let block = from; block < middle; block += 1) {
+    const last = Math.min(pairs, (block + 1) * BLOCK_PAIRS);
+    most = Math.max(
+      most,
+      (limitsLent[block * 2 + 1] as number) - leastGap(across, last, row, bounds, block * 4),
+    );
+  }
+  const cut = (limitsLent.length / (2 + CUT_NUMBERS)) * 2 + middle * CUT_NUMBERS;
+  limitsLent[cut] = least;
+  limitsLent[cut + 1] = most;
+  boxOfRun(bounds, from, middle, cut + 2);
+  boxOfRun(bounds, middle, to, cut + 6);
+  cutLimits(across, bounds, pairs, from, middle);
+  cutLimits(across, bounds, pairs, middle, to);
+}
+
+/**
+ * Writes the box of the boxes from `from` up to `to` into {@link rowLimits}'
+ * numbers at `at`: the least and most `x`, then the least and most `z`. A
+ * coordinate that is not a number in any of them is not one in this, so that
+ * nothing is outside it, as nothing is outside that box.
+ */
+function boxOfRun(bounds: Float64Array, from: number, to: number, at: number): void {
+  let leastX = Number.POSITIVE_INFINITY;
+  let mostX = Number.NEGATIVE_INFINITY;
+  let leastZ = Number.POSITIVE_INFINITY;
+  let mostZ = Number.NEGATIVE_INFINITY;
+  for (let block = from; block < to; block += 1) {
+    leastX = Math.min(leastX, bounds[block * 4] as number);
+    mostX = Math.max(mostX, bounds[block * 4 + 1] as number);
+    leastZ = Math.min(leastZ, bounds[block * 4 + 2] as number);
+    mostZ = Math.max(mostZ, bounds[block * 4 + 3] as number);
+  }
+  limitsLent[at] = leastX;
+  limitsLent[at + 1] = mostX;
+  limitsLent[at + 2] = leastZ;
+  limitsLent[at + 3] = mostZ;
+}
+
+/**
+ * The least, over the box at `box` of `bounds`, of how much further past row
+ * `a`'s cross-section a point is than past row `b`'s — #4709. Both are planes
+ * over the plan, so their difference is one, and it is least at the corner its
+ * slope each way points away from.
+ */
+function leastGap(
+  across: Float64Array,
+  a: number,
+  b: number,
+  bounds: Float64Array,
+  box: number,
+): number {
+  const x =
+    (across[a * 4 + 2] as number) >= (across[b * 4 + 2] as number)
+      ? (bounds[box] as number)
+      : (bounds[box + 1] as number);
+  const z =
+    (across[a * 4 + 3] as number) >= (across[b * 4 + 3] as number)
+      ? (bounds[box + 2] as number)
+      : (bounds[box + 3] as number);
+  return (
+    (x - (across[a * 4] as number)) * (across[a * 4 + 2] as number) +
+    (z - (across[a * 4 + 1] as number)) * (across[a * 4 + 3] as number) -
+    ((x - (across[b * 4] as number)) * (across[b * 4 + 2] as number) +
+      (z - (across[b * 4 + 1] as number)) * (across[b * 4 + 3] as number))
+  );
+}
+
+/**
+ * The runs of boxes {@link groundTop} has still to look in, the first box of
+ * each and one past its last. A run is cut in half at each step, so there are
+ * never more waiting than a ground has halvings: 32 is a ground of four
+ * thousand million boxes.
+ */
+const WAITING_RUNS = new Int32Array(64);
+
+/**
  * How far outside the box of a quad's four corners a point may lie and its two
  * triangles still be asked, in metres: **0.01** — #4701. {@link heightIn}
  * takes a point up to a millionth of a triangle's size outside it, and no
@@ -2557,12 +2794,27 @@ function blockBounds(mesh: TerrainMesh): Float64Array {
  */
 const QUAD_SLACK_METRES = 1e-2;
 
-/** The highest ground triangle's height over a point in plan, or `NaN` where there is none. */
+/**
+ * The highest ground triangle's height over a point in plan, or `NaN` where there is none.
+ *
+ * ⚠️ **The rows a point lies between are looked for by halving, not by going
+ * through them** — #4709. The boxes of {@link BLOCK_PAIRS} pairs are cut in
+ * two, and a half is left out where {@link rowLimits} says the point is too far
+ * behind the cut's row to be between two rows after it, or too far past it to
+ * be between two before it. Where it says neither, a half is left out if the
+ * point is outside the box of its boxes, and otherwise both are looked in, the
+ * earlier first, so the pairs are still asked in their order: on a bend, at a
+ * fan, where two passes of the route lie on each other. A box that is reached
+ * is tested as every box was before, and so is each of its rows. A ground of
+ * one row or none has no box: the one that is then looked in has no pair, and
+ * nothing is asked.
+ */
 function groundTop(
   mesh: TerrainMesh,
   across: Float64Array,
   fanned: Uint8Array,
   bounds: Float64Array,
+  limits: Float64Array,
   x: number,
   z: number,
 ): number {
@@ -2570,8 +2822,54 @@ function groundTop(
   const { undrawn } = mesh;
   const pairs = mesh.rows - 1;
   const blockCount = Math.ceil(pairs / BLOCK_PAIRS);
-  for (let first = 0; first < pairs; first += BLOCK_PAIRS) {
-    const box = (first / BLOCK_PAIRS) * 4;
+  WAITING_RUNS[0] = 0;
+  WAITING_RUNS[1] = blockCount;
+  let waiting = 1;
+  while (waiting > 0) {
+    waiting -= 1;
+    let from = WAITING_RUNS[waiting * 2] as number;
+    let to = WAITING_RUNS[waiting * 2 + 1] as number;
+    while (to - from > 1) {
+      const middle = (from + to) >> 1;
+      const row = middle * BLOCK_PAIRS * 4;
+      // How far past a row's cross-section the point is along the road,
+      // written out rather than a function called for each row (#1688).
+      const past =
+        (x - (across[row] as number)) * (across[row + 2] as number) +
+        (z - (across[row + 1] as number)) * (across[row + 3] as number);
+      const cut = blockCount * 2 + middle * CUT_NUMBERS;
+      if (past < (limits[cut] as number)) {
+        to = middle;
+      } else if (past > (limits[cut + 1] as number)) {
+        from = middle;
+      } else if (
+        Math.max(
+          (limits[cut + 6] as number) - x,
+          x - (limits[cut + 7] as number),
+          (limits[cut + 8] as number) - z,
+          z - (limits[cut + 9] as number),
+        ) > 0
+      ) {
+        // No limit says which half, and the point is outside the later one's box.
+        to = middle;
+      } else if (
+        Math.max(
+          (limits[cut + 2] as number) - x,
+          x - (limits[cut + 3] as number),
+          (limits[cut + 4] as number) - z,
+          z - (limits[cut + 5] as number),
+        ) > 0
+      ) {
+        from = middle;
+      } else {
+        WAITING_RUNS[waiting * 2] = middle;
+        WAITING_RUNS[waiting * 2 + 1] = to;
+        waiting += 1;
+        to = middle;
+      }
+    }
+    const first = from * BLOCK_PAIRS;
+    const box = from * 4;
     const outside = Math.max(
       (bounds[box] as number) - x,
       x - (bounds[box + 1] as number),
@@ -2580,8 +2878,6 @@ function groundTop(
     );
     if (outside > 0) continue;
     const last = Math.min(pairs, first + BLOCK_PAIRS);
-    // How far past a row's cross-section the point is along the road,
-    // written out rather than a function called for each row (#1688).
     let behind =
       (x - (across[first * 4] as number)) * (across[first * 4 + 2] as number) +
       (z - (across[first * 4 + 1] as number)) * (across[first * 4 + 3] as number);
