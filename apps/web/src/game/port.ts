@@ -962,6 +962,17 @@ export interface GameRenderer {
    * `stopped` is asked between parts: once it answers true nothing more is
    * built, what was built is destroyed, and this settles with `undefined`.
    *
+   * `wanted` is the rung the ride is on now, asked between parts too — #4736.
+   * Once it asks for another world than `settings` does (the rider pressed
+   * *Start in the simple world* while the view was built), the parts of
+   * `settings`' world that are left are not built, and the view is handed
+   * over on the rung `wanted` answered. A renderer that does not ask builds
+   * every part, and `GameView` puts the view on its rung afterwards.
+   *
+   * ⚠️ **It rejects only with nothing left behind** — #4736: a part that
+   * throws has what was built destroyed first, because `GameView` then builds
+   * a view in one go on the same canvas.
+   *
    * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
    * is built by `create` in one task, which is slower and never wrong, and a
    * hundred test renderers need no part-built view. So a `threeGameRenderer`
@@ -977,6 +988,7 @@ export interface GameRenderer {
     canvas: HTMLCanvasElement,
     settings: QualitySettings,
     stopped: () => boolean,
+    wanted?: () => QualitySettings,
   ): Promise<GameView | undefined>;
   /**
    * Loads the realistic world, all of it or none of it — #475, ADR 0026 D-7.

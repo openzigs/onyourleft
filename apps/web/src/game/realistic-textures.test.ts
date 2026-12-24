@@ -32,6 +32,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { Scene, Texture, type Object3D } from 'three';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { metres, metresPerSecond, seconds as secondsOf } from '@onyourleft/domain';
@@ -91,7 +92,7 @@ import {
 } from './delivery/crash-look';
 import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
-import { qualitySettings, REALISTIC_LADDER } from './quality';
+import { QUALITY_LADDER, qualitySettings, REALISTIC_LADDER } from './quality';
 import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
@@ -6694,6 +6695,159 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     expect(left).toBeUndefined();
     // The third ask ends the slices, and the fourth is the one that lets go.
     expect(asks).toBe(4);
+  });
+
+  /** The test's clock, a slice gone at every read, so that every step is a task of its own; `failsAt` is the read that throws. */
+  function sliceAStep(failsAt = Number.POSITIVE_INFINITY): void {
+    let clock = 0;
+    let reads = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      reads += 1;
+      if (reads === failsAt) throw new Error('a part could not be built');
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+  }
+
+  it('destroys what it built when a part throws, and rejects — #4736', async () => {
+    // `GameView` builds a view in one go on the same canvas once this
+    // rejects, so nothing may be left on it. The clock fails at its sixth
+    // read: the sky is prefiltered and two belts are built, and the build
+    // rejects there as it does when a belt throws.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const canvas = blindCanvas();
+    // three lets go of the canvas's context-loss listeners when it is disposed.
+    const letGo = vi.spyOn(canvas, 'removeEventListener');
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        return false;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    // Before the context, and before each of the three slices it got to.
+    expect(asks).toBe(4);
+    expect(letGo).toHaveBeenCalled();
+  });
+
+  it('builds no belt more once the rung asks for the simple world, and hands over the view `create` builds on it — #4736', async () => {
+    // *Start in the simple world*, pressed while the view was built. The
+    // context counts the textures three deletes, and every texture's own
+    // `dispose` is counted, so that what the part-built realistic world had
+    // put on the GPU is seen to leave it.
+    const renderer = await loadedForAView();
+    const worn = renderer.realisticTextureReport().length;
+    expect(worn).toBeGreaterThan(20);
+    const disposed = vi.spyOn(Texture.prototype, 'dispose');
+    undo.push(() => disposed.mockRestore());
+    const top = REALISTIC_LADDER[0];
+    const simple = QUALITY_LADDER[0];
+    if (top === undefined || simple === undefined) throw new Error('no rung');
+    withoutAFrameClock();
+    sliceAStep();
+    const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    let texturesLetGo = 0;
+    const counting = new Proxy(context, {
+      get(target, property, receiver): unknown {
+        const answer: unknown = Reflect.get(target, property, receiver);
+        if (property !== 'deleteTexture' || typeof answer !== 'function') return answer;
+        return (...args: unknown[]): unknown => {
+          texturesLetGo += 1;
+          return (answer as (...given: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
+    let asks = 0;
+    let rungAsks = 0;
+    const view = await renderer.threeGameRenderer.createInParts?.(
+      canvas,
+      top,
+      () => {
+        asks += 1;
+        return false;
+      },
+      () => {
+        rungAsks += 1;
+        // The realistic rung while the sky is prefiltered and the first belt
+        // built, and the simple world's from the third part on.
+        return rungAsks >= 3 ? simple : top;
+      },
+    );
+    if (view === undefined) throw new Error('the renderer handed no view over');
+    const disposedByThen = disposed.mock.calls.length;
+    const whole = renderer.threeGameRenderer.create(blindCanvas(), simple);
+    try {
+      // Before the context, before the two parts built, before the third,
+      // which was not begun, and before the hand-over: not the eight parts
+      // and a bake a whole view takes (the case above this one's pair).
+      expect(asks).toBe(5);
+      expect(rungAsks).toBe(3);
+      // The view `create` builds on the simple world's rung, mesh for mesh.
+      expect(renderer.drawnWorldOf(view)).toBe('stylised');
+      expect(renderer.sceneMaterialsOf(view)).toEqual(renderer.sceneMaterialsOf(whole));
+      // Deleted on the GPU: the prefilter's own working target, as ever,
+      // and the sky's prefilter, which no drawing came to own.
+      expect(texturesLetGo).toBe(2);
+      // And the loaded world's textures were let go, the sky the prefilter
+      // read among them: this view holds none of the realistic world.
+      expect(disposedByThen).toBeGreaterThanOrEqual(worn);
+    } finally {
+      view.destroy();
+      whole.destroy();
+    }
+  });
+
+  it('makes the drawing’s belts in the one order they are drawn in — #4736', async () => {
+    // Three numbers every object as it is made, and where nothing else
+    // decides between two it draws the lower number first. These belts'
+    // meshes all stand at the origin, so the order they are made in is an
+    // order they are drawn in, and `create` and `createInParts` run one
+    // body: they agree with each other whatever that order is. This is the
+    // order written down. A belt is asked for its objects as a view asks, by
+    // adding it to a scene; the two that add nothing are not listed.
+    const renderer = await loadedForAView();
+    const drawing = renderer.realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    const MADE_IN_ORDER = [
+      'footways',
+      'vegetation',
+      'structures',
+      'primitives',
+      'riders',
+      'shadows',
+      'grounding',
+      'gantries',
+      'logos',
+      'signs',
+      'pavements',
+      'furniture',
+      'people',
+      'decorations',
+      'villageHouses',
+    ] as const;
+    try {
+      const firstMade = MADE_IN_ORDER.map((belt) => {
+        const scene = new Scene();
+        drawing[belt].addTo(scene);
+        let lowest = Number.POSITIVE_INFINITY;
+        scene.traverse((each: Object3D) => {
+          if (each !== scene) lowest = Math.min(lowest, each.id);
+        });
+        return { belt, lowest };
+      });
+      // Every belt listed made an object as it was built, or it pins nothing.
+      for (const each of firstMade) expect(each.lowest, each.belt).toBeLessThan(Infinity);
+      const sorted = [...firstMade].sort((a, b) => a.lowest - b.lowest);
+      expect(sorted.map((each) => each.belt)).toEqual([...MADE_IN_ORDER]);
+    } finally {
+      drawing.dispose();
+    }
   });
 
   it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {

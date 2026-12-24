@@ -5460,28 +5460,61 @@ function GameScreen({
             const build = { stopped: false };
             viewBuildRef.current = build;
             const viewTimed = loadPart('view');
-            void renderer
-              .createInParts(canvas, rung(), () => build.stopped)
-              .then((view) => {
-                viewTimed();
-                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
-                if (view === undefined) return;
-                if (build.stopped || viewRef.current !== undefined) {
-                  view.destroy();
-                  return;
-                }
-                // *Start in the simple world*, pressed while it was built:
-                // the rung the ride is on now, as a view built now would be.
-                if (!qualityRef.current.realistic) view.setQuality(rung());
+            /**
+             * The view in one go, as every view was until #4709, where it
+             * could not be built in parts or taken: the ride is not left
+             * without one. #4736: and where that fails as well it is not
+             * left on its loading screen either. It starts as a ride with
+             * no renderer does, on its HUD, with nothing asked of a world
+             * that will not be drawn.
+             */
+            const inOneGo = (): void => {
+              if (build.stopped || viewRef.current !== undefined) return;
+              let view: RendererView | undefined;
+              try {
+                view = renderer.create(canvas, rung());
                 take(view);
-              })
-              .catch(() => {
-                // Built in parts it failed: in one go, as every view was
-                // until #4709, so the ride is not left without a world.
-                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
-                if (build.stopped || viewRef.current !== undefined) return;
-                take(renderer.create(canvas, rung()));
-              });
+              } catch {
+                if (view !== undefined && viewRef.current === view) viewRef.current = undefined;
+                view?.destroy();
+                worldHeldRef.current?.end({ kind: 'simple' });
+              }
+            };
+            void renderer
+              // #4736: `rung` is asked between parts, so the belts of a world
+              // the rider has left for the simple one are built no further.
+              .createInParts(canvas, rung(), () => build.stopped, rung)
+              .then(
+                (view) => {
+                  viewTimed();
+                  if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                  if (view === undefined) return;
+                  if (build.stopped || viewRef.current !== undefined) {
+                    view.destroy();
+                    return;
+                  }
+                  try {
+                    // *Start in the simple world*, pressed while it was built:
+                    // the rung the ride is on now, as a view built now would
+                    // be. A renderer that was asked `rung` has done it.
+                    if (!qualityRef.current.realistic) view.setQuality(rung());
+                    take(view);
+                  } catch {
+                    // #4736: whole, and it could not be put on its rung or
+                    // dressed. Destroyed before another is built on its
+                    // canvas, and never left as the ride's.
+                    if (viewRef.current === view) viewRef.current = undefined;
+                    view.destroy();
+                    inOneGo();
+                  }
+                },
+                () => {
+                  // Built in parts it failed, and the renderer has destroyed
+                  // what it built (`port.ts` §`createInParts`).
+                  if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                  inOneGo();
+                },
+              );
             return;
           }
           take(renderer.create(canvas, rung()));

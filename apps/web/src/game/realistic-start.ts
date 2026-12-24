@@ -20,12 +20,20 @@
  *    trainer meanwhile. Since #4709 the town is planned meanwhile, a slice a
  *    task, where the map data is here before the files are; a ride that does
  *    not start in the realistic world drops that plan.
- * 2. **The first frame.** The world is loaded before the view exists, so the
- *    view's first `prepare` (#547) is the realistic world's and no stylised
- *    frame is drawn. The loop builds that frame with the ride not yet started
- *    — the simulation has no origin, the gradient is not sampled, a lap race
- *    does not count down — and the ride starts, recording first, once the
- *    view is prepared.
+ * 2. **The town's plan, the view, and then the first frame.** Since #4709
+ *    two things come before that frame, each a part a task, so that this
+ *    screen is painted and its button answers meanwhile (`steps.ts`): the
+ *    rest of the town's plan, where stage 1 did not finish it, and the
+ *    view's build (`port.ts` §`createInParts`). The loop builds no frame
+ *    until the view is whole. The world is loaded before the view exists, so
+ *    the view's first `prepare` (#547) is the realistic world's and no
+ *    stylised frame is drawn. The loop builds that frame with the ride not
+ *    yet started — the simulation has no origin, the gradient is not
+ *    sampled, a lap race does not count down — and stages it a task later;
+ *    the ride starts, recording first, once the view is prepared. A view
+ *    that cannot be built in parts is built in one go, and a ride with no
+ *    view at all starts on its HUD: no failure of this stage leaves a rider
+ *    here (#4736).
  *
  * After {@link SIMPLE_WORLD_OFFERED_AFTER_MS} either stage offers
  * {@link START_SIMPLE_TEXT}, so a rider is never held for ever; and where the
@@ -72,7 +80,8 @@ export const SIMPLE_WORLD_OFFERED_AFTER_MS = 20_000;
  * - `without-scenery`: the rider pressed {@link START_WITHOUT_SCENERY_TEXT}:
  *   the files had loaded and the corridor read had not answered (stage 1).
  * - `prepared`: the view has been prepared with the ride's first frame (stage 2).
- * - `simple`: the rider pressed {@link START_SIMPLE_TEXT}.
+ * - `simple`: the rider pressed {@link START_SIMPLE_TEXT}; or, since #4736,
+ *   no view could be built for the ride at all, which starts the same way.
  * - `left`: the ride was ended, or the screen left, while it waited.
  */
 export type WorldWaitEnd =
