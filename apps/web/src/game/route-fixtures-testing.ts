@@ -605,6 +605,69 @@ export function reversalRoute(degrees = 172, hand: 'right' | 'left' = 'right'): 
 }
 
 /**
+ * {@link reversalRoute} on any heading and at any distance — #4796: `out`
+ * metres on the compass `bearing` (degrees clockwise from north), a point
+ * every 10 m and one at the turn, then turned through `degrees` (172 by
+ * default) AT ONE POINT to the `hand` side and `back` metres on (`out` by
+ * default), climbing `grade` (a share, 0.04 is 4 %) on the way out and
+ * descending it on the way back.
+ *
+ * - **A slanting heading** is a bearing that is no multiple of 90°, where no
+ *   edge of anything drawn lies along an axis.
+ * - **Far from the origin** is `out` past 20 km, where a place held in single
+ *   precision is good to 2 mm and no better.
+ * - **A turn inside a step of the grid** is an `out` that is no multiple of
+ *   10: a profile is sampled again every 10 m or so (`packages/domain`
+ *   §`routeProfile`), so the turning point is then between two of its samples,
+ *   as a recorded ride's is unless it is lucky.
+ * - **`loop`** closes it into a lap, for `degrees` 180 and `back` equal to
+ *   `out`, which end where they began: an out-and-back ridden again and
+ *   again, with a second turnaround at the start.
+ */
+export function headedReversalRoute(options: {
+  readonly bearing: number;
+  readonly out: number;
+  readonly back?: number;
+  readonly degrees?: number;
+  readonly hand?: 'right' | 'left';
+  readonly grade?: number;
+  readonly loop?: boolean;
+}): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const mirror = options.hand === 'left' ? -1 : 1;
+  const bearing = (options.bearing * Math.PI) / 180;
+  const away = bearing + (mirror * (options.degrees ?? 172) * Math.PI) / 180;
+  const grade = options.grade ?? 0;
+  const back = options.back ?? options.out;
+  const points: RoutePoint[] = [];
+  const push = (east: number, north: number, climbed: number): void => {
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(FIXTURE_LATITUDE + north / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(-0.12 + east / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(6.6 + climbed * grade),
+    });
+  };
+  const outward = (along: number): void => {
+    push(along * Math.sin(bearing), along * Math.cos(bearing), along);
+  };
+  const homeward = (along: number): void => {
+    push(
+      options.out * Math.sin(bearing) + along * Math.sin(away),
+      options.out * Math.cos(bearing) + along * Math.cos(away),
+      options.out - along,
+    );
+  };
+  for (let along = 0; along < options.out; along += 10) outward(along);
+  outward(options.out);
+  for (let along = 10; along < back; along += 10) homeward(along);
+  homeward(back);
+  return routeProfile(points, { loop: options.loop === true });
+}
+
+/**
  * A road that crosses itself — #1996: 200 m north, 100 m east, 100 m south,
  * then 200 m west, across the first 200 m at right angles 100 m along it, and
  * 300 m south. Both crossings of the one place are in one corridor; neither

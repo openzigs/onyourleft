@@ -16,8 +16,8 @@
  * sampled frame its camera turned to the heading held there.
  *
  * ⚠️ **Between two sampled metres the camera `sceneFrame` would build is
- * rebuilt here** from the same three calls (`scene.ts` §`drawnRiderDistance`,
- * §`placedRiders`, §`cameraPose`), because a whole `sceneFrame` a 60 fps
+ * rebuilt here** from the same calls (`scene.ts` §`drawnRiderDistance`,
+ * §`placedRiders`, §`cameraPose`, §`roundTheGroupTurn`), because a whole `sceneFrame` a 60 fps
  * frame would cost a ride its scenery eight times over. That is a second
  * copy of `sceneFrame`'s camera, so it is held to the first on every sampled
  * metre: if the two ever disagree there, the stepper throws, rather than damp
@@ -31,6 +31,7 @@ import {
   drawnPathOf,
   drawnRiderDistance,
   placedRiders,
+  roundTheGroupTurn,
   sceneFrame,
   type SceneInput,
 } from './scene';
@@ -77,7 +78,11 @@ export function riddenFrame(input: SceneInput): RiddenFrame {
   return {
     corridor,
     markers: riders.map((rider) => rider.marker),
-    camera: cameraPose(corridor, riderDistance, lateral, lateral, drawnPathOf(input)),
+    // #4796: and pivoted on a group ride's rider round a turnaround, as `sceneFrame`'s is.
+    camera: roundTheGroupTurn(
+      cameraPose(corridor, riderDistance, lateral, lateral, drawnPathOf(input)),
+      riders[0],
+    ),
   };
 }
 
