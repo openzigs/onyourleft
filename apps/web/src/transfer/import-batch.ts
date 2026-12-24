@@ -54,6 +54,7 @@ import {
 } from '@onyourleft/store';
 
 import type { CourseVerdict } from './course-shaped';
+import { fileTooLargeDetail, MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import {
   ActivityImportError,
   readActivityFile,
@@ -80,6 +81,11 @@ import type { TransferStore } from './store-port';
 export interface ImportSource {
   /** As the rider sees it in their archive, including any directory prefix. */
   readonly fileName: string;
+  /**
+   * The file's size, where the source knows it without reading the file. One
+   * larger than {@link MAXIMUM_IMPORT_FILE_BYTES} is refused and never read.
+   */
+  readonly byteLength?: number | undefined;
   bytes(): Promise<Uint8Array>;
 }
 
@@ -117,6 +123,7 @@ export const FAILURE_SENTENCE: Readonly<Record<ImportFailureCode, string>> = {
   undecodable: 'This file isn’t a ride this app can read. It may be damaged or incomplete.',
   'no-timestamped-samples': 'This file has no times in it, so it isn’t a ride this app can read.',
   'too-many-samples': 'This ride is longer than this app can import.',
+  'too-large': 'This file is larger than this app can import.',
   unreadable: 'This file could not be read from your device. Choose it again and retry.',
   'not-stored': 'This ride could not be saved on this device, so nothing was imported.',
 };
@@ -158,6 +165,7 @@ export type FaultSentenceKind =
   | 'readings-left-out'
   | 'times-left-out'
   | 'device-named-twice'
+  | 'extra-readings-left-out'
   | 'laps-past-limit'
   | 'lap-marks-damaged';
 
@@ -181,6 +189,8 @@ export const FAULT_SENTENCE: Readonly<Record<FaultSentenceKind, string>> = {
   'times-left-out': 'Some readings in this file had no usable time, so they were left out.',
   'device-named-twice':
     'This file names the device that recorded it twice, so the first one was kept.',
+  'extra-readings-left-out':
+    'This file has more extra readings than this app keeps, so some were left out. The ride itself is complete.',
   'laps-past-limit':
     'This file lists more laps than this app can show, so the ride was imported without its laps.',
   'lap-marks-damaged':
@@ -213,7 +223,14 @@ export function faultSentenceKind(code: ImportedFaultCode): FaultSentenceKind {
       return 'laps-past-limit';
     case 'broken-lap-mark':
       return 'lap-marks-damaged';
+    case 'too-many-developer-fields':
+      return 'extra-readings-left-out';
+    case 'too-many-laps':
+      return 'laps-past-limit';
     case 'undefined-local-message-type':
+    case 'empty-definition':
+    case 'too-many-messages':
+    case 'file-too-large':
     case 'file-too-short':
     case 'bad-header-size':
     case 'bad-signature':
@@ -226,6 +243,9 @@ export function faultSentenceKind(code: ImportedFaultCode): FaultSentenceKind {
     case 'unknown-entity':
     case 'bad-character-reference':
     case 'depth-limit-exceeded':
+    case 'attribute-limit-exceeded':
+    case 'document-too-large':
+    case 'too-many-points':
     case 'duplicate-attribute':
     case 'unbound-namespace-prefix':
     case 'malformed-document':
@@ -351,6 +371,9 @@ async function importOne(
   source: ImportSource,
   options: ImportBatchOptions,
 ): Promise<ImportOutcome> {
+  if (source.byteLength !== undefined && source.byteLength > MAXIMUM_IMPORT_FILE_BYTES) {
+    return failure(source, 'too-large', fileTooLargeDetail(source.byteLength, undefined));
+  }
   let bytes: Uint8Array;
   try {
     bytes = await source.bytes();

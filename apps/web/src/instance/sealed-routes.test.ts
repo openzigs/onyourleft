@@ -293,7 +293,7 @@ describe('the web-build gate (#1192, ADR 0047 D-11)', () => {
     ['another scheme', { native: false, href: 'capacitor://localhost/' }, false],
     ['nothing readable', { native: false, href: 'not a url' }, false],
   ] as const)('%s: offered %s', (_name, from, offered) => {
-    expect(sealedBuildOffered(from as LoadedFrom)).toBe(offered);
+    expect(sealedBuildOffered(from)).toBe(offered);
   });
 
   // #1755: read from the Capacitor global the way `main.tsx` reads it, so a

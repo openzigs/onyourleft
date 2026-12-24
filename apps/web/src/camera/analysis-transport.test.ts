@@ -333,6 +333,10 @@ describe('inside the Android shell, the native request — #553', () => {
   });
 });
 
+/** The globals Capacitor injects, as `support/capacitor.ts` reads them. */
+const ANDROID = { isNativePlatform: () => true, getPlatform: () => 'android' };
+const IOS = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+
 describe('which way a picture leaves — #553 review', () => {
   const READY: NativeAnalysisReply = {
     status: 200,
@@ -347,7 +351,7 @@ describe('which way a picture leaves — #553 review', () => {
     };
     const { send, sent: fetched } = recordingSend(() => modelReply('ready'));
     const source = await riderAnalysisSource(
-      true,
+      ANDROID,
       async () => Promise.resolve(native),
       () => endpoint(),
       send,
@@ -367,7 +371,7 @@ describe('which way a picture leaves — #553 review', () => {
       return Promise.reject(new Error('a browser must not load Capacitor'));
     };
     const { send, sent: fetched } = recordingSend(() => modelReply('ready'));
-    const source = await riderAnalysisSource(false, loadNative, () => endpoint(), send);
+    const source = await riderAnalysisSource(undefined, loadNative, () => endpoint(), send);
     const outcome = await source()?.askAboutFrame(request()).outcome;
     expect(outcome).toEqual({ kind: 'described', description: 'ready' });
     expect(loaded).toBe(0);
@@ -377,12 +381,93 @@ describe('which way a picture leaves — #553 review', () => {
   it('reads the endpoint again on every call', async () => {
     let current: AnalysisEndpoint | undefined = endpoint();
     const source = await riderAnalysisSource(
-      true,
+      ANDROID,
       async () => Promise.resolve(async () => Promise.resolve(READY)),
       () => current,
     );
     expect(source()).toBeDefined();
     current = undefined;
     expect(source()).toBeUndefined();
+  });
+});
+
+describe('only from the foreground, in the iOS app — #1774, TN3179', () => {
+  // iOS denies a local-network request made from the background while the
+  // permission is still undetermined, WITHOUT showing the alert. So the iOS
+  // app never makes one: a picture that arrives while the app is not on
+  // screen is not sent, and the request waits for the rider to be looking.
+  const READY: NativeAnalysisReply = {
+    status: 200,
+    body: JSON.stringify({ choices: [{ message: { content: 'ready' } }] }),
+  };
+
+  function recordingNative(): { native: NativeAnalysisPost; urls: string[] } {
+    const urls: string[] = [];
+    return {
+      urls,
+      native: async (sending) => {
+        urls.push(sending.url);
+        return Promise.resolve(READY);
+      },
+    };
+  }
+
+  it('sends nothing while the app is not in the foreground, and sends once it is', async () => {
+    const { native, urls } = recordingNative();
+    let foreground = false;
+    const source = await riderAnalysisSource(
+      IOS,
+      async () => Promise.resolve(native),
+      () => endpoint(),
+      undefined,
+      () => foreground,
+    );
+    expect(await source()?.askAboutFrame(request()).outcome).toEqual({
+      kind: 'failed',
+      failure: 'not-in-foreground',
+    });
+    expect(urls).toEqual([]);
+
+    foreground = true;
+    expect(await source()?.askAboutFrame(request()).outcome).toEqual({
+      kind: 'described',
+      description: 'ready',
+    });
+    expect(urls).toEqual(['http://192.168.1.20:8080/v1/chat/completions']);
+  });
+
+  it('asks at the moment of sending, not when the port was made', async () => {
+    const { native, urls } = recordingNative();
+    let foreground = true;
+    const source = await riderAnalysisSource(
+      IOS,
+      async () => Promise.resolve(native),
+      () => endpoint(),
+      undefined,
+      () => foreground,
+    );
+    const port = source();
+    foreground = false;
+    expect(await port?.askAboutFrame(request()).outcome).toEqual({
+      kind: 'failed',
+      failure: 'not-in-foreground',
+    });
+    expect(urls).toEqual([]);
+  });
+
+  it('leaves the Android app as it was: its request does not ask', async () => {
+    const { native, urls } = recordingNative();
+    const source = await riderAnalysisSource(
+      ANDROID,
+      async () => Promise.resolve(native),
+      () => endpoint(),
+      undefined,
+      () => false,
+    );
+    expect(await source()?.askAboutFrame(request()).outcome).toEqual({
+      kind: 'described',
+      description: 'ready',
+    });
+    expect(urls).toHaveLength(1);
   });
 });

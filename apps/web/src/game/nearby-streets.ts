@@ -112,13 +112,11 @@ import type { StreetFeature } from '@onyourleft/map-features';
 
 import {
   ARM_REACH_METRES,
-  JUNCTION_MIN_ANGLE_DEGREES,
+  BEND_ARM_REACH_METRES,
   JUNCTION_TOLERANCE_METRES,
   leavesAtJunctionAngle,
   resampled,
   SERVICE_FOOTPRINT_MARGIN_METRES,
-  SIDE_ROAD_FADE_METRES,
-  SIDE_ROAD_METRES,
   SIDE_ROAD_STRUCTURE_MARGIN_METRES,
   SIDE_ROAD_WIDTHS,
   STREET_MAX_METRES,
@@ -154,12 +152,8 @@ import {
   mappedGradeCrossings,
   type GradeCrossing,
 } from './overpasses';
-import {
-  drawnRoadFrame,
-  drawnRoadPosition,
-  ROAD_WIDTH_METRES,
-  type CorridorOrigin,
-} from './terrain';
+import { finished, type Steps } from './steps';
+import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -220,12 +214,11 @@ export const NEARBY_STREET_FRAME_TRIANGLES =
  * before its fade, `cross-streets.ts` §`SIDE_ROAD_METRES` less
  * §`SIDE_ROAD_FADE_METRES`, at the shallowest junction there is
  * (§`JUNCTION_MIN_ANGLE_DEGREES`, 30°: half of it is lateral). Every stub is
- * at its full width and height there. @see the header
+ * at its full width and height there. Since #4592 it is `cross-streets.ts`
+ * §`BEND_ARM_REACH_METRES`, which an arm taken at a bend must reach, so that
+ * the two cannot drift apart. @see the header
  */
-export const NEARBY_STREET_HANDOVER_METRES =
-  ROAD_WIDTH_METRES / 2 +
-  (SIDE_ROAD_METRES - SIDE_ROAD_FADE_METRES) *
-    Math.sin((JUNCTION_MIN_ANGLE_DEGREES * Math.PI) / 180);
+export const NEARBY_STREET_HANDOVER_METRES = BEND_ARM_REACH_METRES;
 
 /**
  * How far from a bridge's crossing its street is left to `overpasses.ts`, in
@@ -472,7 +465,14 @@ function meetsAtAJunction(
     for (const direction of [1, -1] as const) {
       const next = index + direction;
       if (next < 0 || next >= count || on[next] === 1) continue;
-      if (leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin)) return true;
+      if (
+        leavesAtJunctionAngle(points, index * 2, direction * 2, profile, origin, {
+          widthClass: widthClassOf(street),
+          corridor,
+        })
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -678,16 +678,24 @@ function knownPiece(
  * Every nearby street of a corridor, cut into pieces — #2973. Built once per
  * corridor and route, the same object after. @see the header
  */
-export function nearbyStreets(
+export function nearbyStreets(...asked: Parameters<typeof nearbyStreetsSteps>): NearbyStreets {
+  return finished(nearbyStreetsSteps(...asked));
+}
+
+/** {@link nearbyStreets}, put down between streets, and kept for it once found — #4408. */
+export function* nearbyStreetsSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
-): NearbyStreets {
+): Steps<NearbyStreets> {
   const cached = found.get(corridor);
   if (cached?.profile === profile) return cached.streets;
   const pieces: NearbyStreetPiece[] = [];
   const reading = readingOf(corridor, profile, origin, undefined);
-  for (const street of corridor.streets) readStreet(street, reading, pieces);
+  for (const street of corridor.streets) {
+    yield undefined;
+    readStreet(street, reading, pieces);
+  }
   const streets = new PiecesFound(pieces);
   found.set(corridor, { profile, streets });
   return streets;

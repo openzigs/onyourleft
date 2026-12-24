@@ -7,6 +7,8 @@
  * ```text
  * POST /v1/rooms                 { kind, ridingPosition, drafting?, loop, lengthMetres, grades, gpx,
  *                                    visibility?, startsAt?, lapRace? }
+ *                                  or, on a built-in course (#4590), `course` and `routeSha256`
+ *                                  in place of `gpx`
  *                                  → { roomId, code?, routeSha256 }     the creator is a member
  * POST /v1/rooms/join            { code } → { roomId, kind, ridingPosition, drafting, loop, routeSha256,
  *                                             creator }
@@ -14,10 +16,15 @@
  * GET  /v1/rooms/public          → { rooms: [...] }                    #788: eligible athletes only
  * POST /v1/rooms/{roomId}/join   → as /v1/rooms/join                   #788: a public room, eligible only
  * GET  /v1/rooms/{roomId}/route  → { sha256, gpx }                     members only, while open
+ *                                  or { sha256, course } for a room on a built-in course
  * POST /v1/rooms/{roomId}/ticket (auth/routes.ts)                      members only, for a rider's room
  * POST /v1/rooms/{roomId}/start  (routes.ts)                           its creator, seated and connected
  * GET  /v1/rooms/{roomId}/results → publication.ts                     the race's riders only, once it is over
  * ```
+ *
+ * Since #4591 the create also takes `draftStrengthPercent?`, a race's draft
+ * strength in whole percent (0 to 100, 100 when absent, refused for a group
+ * ride); the join answers, the listing and the result say it.
  *
  * ## Private by default; public only where the operator turned it on — #788
  *
@@ -69,9 +76,39 @@
  * ⚠️ **The course is the creator's app's arithmetic.** The room re-simulates
  * every rider on the length and grade steps the creator's app derived from the
  * route (ADR 0028 D-2); this instance does not parse the route to check them.
+ * It reads the route for one thing, when the room is made: whether it is a
+ * route a member's app can ride. {@link roomRouteCheck} says what is refused,
+ * and nothing the instance read is kept or answered.
  * A creator whose app sent other grades than its route has only made their own
  * room ride differently from its road — every rider's trainer is still driven
  * by the rider's OWN reading of the route (`apps/web` §`game/gradient.ts`).
+ *
+ * ## A room on a built-in course names it, and holds none of it — #4590, ADR 0115
+ *
+ * A course the app ships (a lap circuit, a preset route, a level's road) is
+ * in every client's bundle, so a room on one is made with the course's
+ * **id** (`course`, `@onyourleft/protocol` §`isBuiltInCourseId`) and the
+ * SHA-256 its creator's app computed for the road it rides (`routeSha256`),
+ * and with **no `gpx`**. This module stores the id beside the room and
+ * answers it to members where it would answer a route's GPX; each member's
+ * app loads the course from its own bundle and checks it against the digest.
+ *
+ * - **Untrusted input.** The id is checked against the grammar and the digest
+ *   against 64 lower-case hex digits, and both are refused by name otherwise.
+ *   The instance holds no catalogue: it cannot say whether an id names a
+ *   course, and a room made on one no app ships is a room nobody can ride,
+ *   which costs its maker one of their own rooms and nobody else anything.
+ * - **No file is written, and none is read.** A room that names a course has
+ *   nothing in the blob store, and {@link Rooms.route} answers it from the row
+ *   alone, never from the blob store: a creator who sent ANOTHER room's
+ *   digest as their own is handed no byte of that room's route. Nor does such
+ *   a room keep that route on the instance: the store counts only rooms that
+ *   carry a route among those a file is kept for
+ *   (`built-in-course-rooms.test.ts`).
+ * - **Still no course content served** (ADR 0028 D-7.1): the id is the
+ *   creator's choice relayed to the riders they invited, the length and grade
+ *   steps are the arithmetic every room is re-simulated on, and no
+ *   coordinate, name or height of the course is here to serve.
  *
  * ## The route's lifetime — #784
  *
@@ -134,8 +171,9 @@
  * own, relayed and never served as content (ADR 0028 D-7.1).
  */
 
+import { gpxRouteOutline, type GpxRouteOutline } from '@onyourleft/fit';
 import { PHYSICS_VERSION, type RidingPosition } from '@onyourleft/physics';
-import { MAXIMUM_LAPS } from '@onyourleft/protocol';
+import { isBuiltInCourseId, MAXIMUM_LAPS } from '@onyourleft/protocol';
 
 import { randomHex } from '../auth/crypto.ts';
 import type { Caller, Outcome } from '../auth/identity.ts';
@@ -160,6 +198,39 @@ export const MAXIMUM_COURSE_METRES = 1_000_000;
 
 /** The steepest grade a course may carry, either way, in percent. */
 export const MAXIMUM_GRADE_PERCENT = 40;
+
+/**
+ * What reading a room's route found: its line is within
+ * {@link MAXIMUM_COURSE_METRES} (`ok`), is longer (`too-long`), or the text is
+ * not a GPX route a member's app can ride (`unreadable`): not a document it
+ * reads, or one whose line or heights `routeProfile` would refuse, so that it
+ * cannot build a road from it. How short is too short is said once, at
+ * `MINIMUM_ROUTE_METRES` in `packages/domain`, and asked of
+ * {@link gpxRouteOutline} here.
+ *
+ * `lengthMetres` is what the creator's app said; this is the route itself,
+ * read with the reader every member's app reads it with, so the road a member
+ * builds is held to the bound the course already has. The creator's app
+ * writes the route with this repository's own GPX writer and sends the length
+ * of this same line (plus, for a loop, the few metres that close it), so a
+ * room it made is neither kind of refusal.
+ *
+ * The text judged is the text a member is served: the route is stored as
+ * UTF-8 and read back from it, so text that does not survive that unchanged is
+ * `unreadable` too. Only that outline is read; no point of the route is kept,
+ * logged or answered.
+ */
+export function roomRouteCheck(gpx: string): 'ok' | 'too-long' | 'unreadable' {
+  if (!gpx.isWellFormed()) return 'unreadable';
+  let outline: GpxRouteOutline;
+  try {
+    outline = gpxRouteOutline(gpx);
+  } catch {
+    return 'unreadable';
+  }
+  if (!outline.rideable) return 'unreadable';
+  return outline.lengthMetres <= MAXIMUM_COURSE_METRES ? 'ok' : 'too-long';
+}
 
 /**
  * How many rooms one athlete may have made that are not over — #784. A room
@@ -236,6 +307,8 @@ export interface ListedRoom {
   readonly kind: 'group' | 'race';
   readonly ridingPosition: RidingPosition;
   readonly drafting: boolean;
+  /** The room's draft strength, 0 to 100 whole percent (#4591): a race's, for every rider. */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   /** Unix seconds: the start its creator gave it. */
   readonly startsAt: number;
@@ -251,6 +324,12 @@ export interface JoinedRoom {
   readonly ridingPosition: RidingPosition;
   /** Whether the room drafts — #787: a joiner is told before the start. */
   readonly drafting: boolean;
+  /**
+   * The room's draft strength, 0 to 100 whole percent — #4591, the owner's
+   * ruling of 2026-12-20: a race's riders are told it before the start. In a
+   * group ride it is where each rider's own strength starts.
+   */
+  readonly draftStrengthPercent: number;
   readonly loop: boolean;
   readonly routeSha256: string;
   /**
@@ -277,12 +356,14 @@ export interface SweepGuard {
   release(roomId: string): void;
 }
 
-/** A room's route, as its members fetch it. */
-export interface RoomRoute {
-  readonly sha256: string;
-  /** The route's GPX, exactly as the creator's app sent it. */
-  readonly gpx: string;
-}
+/**
+ * A room's route, as its members fetch it: the route's GPX, exactly as the
+ * creator's app sent it — or, for a room on a built-in course (#4590, ADR
+ * 0115), the course's id and no geometry at all.
+ */
+export type RoomRoute =
+  | { readonly sha256: string; readonly gpx: string }
+  | { readonly sha256: string; readonly course: string };
 
 export interface Rooms {
   create(caller: Caller, body: Readonly<Record<string, unknown>>): Promise<Outcome<CreatedRoom>>;
@@ -402,15 +483,22 @@ const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<neve
 const invalid = (field: string, problem: string): Outcome<never> =>
   refuse('validation_failed', [{ field, problem }]);
 
+/** A SHA-256 as this module writes one: 64 lower-case hex digits (`blob-store.ts` §`sha256Hex`). */
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+
 /** The fields a new room's body may carry, and no other. */
 const CREATE_FIELDS = new Set([
   'kind',
   'ridingPosition',
   'drafting',
+  'draftStrengthPercent',
   'loop',
   'lengthMetres',
   'grades',
   'gpx',
+  // #4590: a room on a built-in course carries these two in place of `gpx`.
+  'course',
+  'routeSha256',
   'visibility',
   'startsAt',
   'lapRace',
@@ -557,7 +645,12 @@ export function createRooms(options: RoomsOptions): Rooms {
     const made = await store.getPrivateRoom(roomId);
     if (room === undefined || made === undefined || made.closedAt !== null) return false;
     const closed = await onRoute(room.routeSha256, async () => {
-      if ((await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0) {
+      // #4590: a room on a built-in course has no file, and its digest is its
+      // creator's word: it never reaches the blob store, to read or to delete.
+      if (
+        made.builtInCourse === null &&
+        (await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0
+      ) {
         await routes.delete(room.routeSha256);
       }
       return store.closePrivateRoom(roomId, seconds());
@@ -586,6 +679,7 @@ export function createRooms(options: RoomsOptions): Rooms {
         kind: room.kind,
         ridingPosition: course.ridingPosition,
         drafting: course.drafting !== false,
+        draftStrengthPercent: course.draftStrengthPercent ?? 100,
         loop,
         routeSha256: room.routeSha256,
         creator: (await store.getRoomCreator(roomId)) === caller.athleteId,
@@ -623,6 +717,23 @@ export function createRooms(options: RoomsOptions): Rooms {
       // #787, the owner's ruling of 2026-09-30: on unless the maker says off.
       const drafting = body.drafting ?? true;
       if (typeof drafting !== 'boolean') return invalid('drafting', 'must be true or false');
+      // #4591, the owner's ruling of 2026-12-20: a race's maker sets its
+      // strength, full unless they say otherwise. A group ride has none of
+      // its own to set — each rider moves theirs — so one is refused there
+      // rather than stored as a setting somebody believes they made.
+      const draftStrengthPercent =
+        body.draftStrengthPercent === undefined ? 100 : body.draftStrengthPercent;
+      if (
+        typeof draftStrengthPercent !== 'number' ||
+        !Number.isInteger(draftStrengthPercent) ||
+        draftStrengthPercent < 0 ||
+        draftStrengthPercent > 100
+      ) {
+        return invalid('draftStrengthPercent', 'must be a whole number from 0 to 100');
+      }
+      if (kind !== 'race' && body.draftStrengthPercent !== undefined) {
+        return invalid('draftStrengthPercent', 'is for a race only');
+      }
       if (
         typeof lengthMetres !== 'number' ||
         !Number.isFinite(lengthMetres) ||
@@ -635,10 +746,28 @@ export function createRooms(options: RoomsOptions): Rooms {
       if (typeof grades === 'string') return invalid('grades', grades);
       const lapRace = checkedLapRace(body.lapRace, { kind, loop, visibility }, lengthMetres);
       if (typeof lapRace === 'string') return invalid('lapRace', lapRace);
-      if (typeof gpx !== 'string' || gpx.length === 0) return invalid('gpx', 'must be the route');
-      const bytes = new TextEncoder().encode(gpx);
-      if (bytes.byteLength > MAXIMUM_ROUTE_BYTES) {
-        return invalid('gpx', `must be at most ${String(MAXIMUM_ROUTE_BYTES)} bytes`);
+      // #4590, ADR 0115 D-3: a room on a built-in course names it by its id
+      // and carries no route; any other room carries its route and no id.
+      // Never both, so no room has a file AND an id that disagree.
+      const builtInCourse = body.course;
+      let bytes: Uint8Array | undefined;
+      if (builtInCourse === undefined) {
+        if (body.routeSha256 !== undefined) {
+          return invalid('routeSha256', 'is for a room on a built-in course only');
+        }
+        if (typeof gpx !== 'string' || gpx.length === 0) return invalid('gpx', 'must be the route');
+        bytes = new TextEncoder().encode(gpx);
+        if (bytes.byteLength > MAXIMUM_ROUTE_BYTES) {
+          return invalid('gpx', `must be at most ${String(MAXIMUM_ROUTE_BYTES)} bytes`);
+        }
+      } else {
+        if (!isBuiltInCourseId(builtInCourse)) {
+          return invalid('course', 'must be the id of a built-in course');
+        }
+        if (gpx !== undefined) return invalid('gpx', 'is not sent for a built-in course');
+        if (typeof body.routeSha256 !== 'string' || !SHA256_HEX.test(body.routeSha256)) {
+          return invalid('routeSha256', 'must be a SHA-256 in lower-case hex');
+        }
       }
       let startsAt: number | null = null;
       if (visibility === 'private') {
@@ -666,12 +795,21 @@ export function createRooms(options: RoomsOptions): Rooms {
       ) {
         return refuse('rate_limited');
       }
+      // The route is read here, after the two limits above and not with the
+      // other field checks, so every read has spent one of the caller's tries.
+      if (typeof gpx === 'string' && bytes !== undefined) {
+        const read = roomRouteCheck(gpx);
+        if (read === 'unreadable') return invalid('gpx', 'must be a GPX route');
+        if (read === 'too-long') return invalid('gpx', 'must be a route of at most 1 000 km');
+      }
 
-      const routeSha256 = await sha256Hex(bytes);
+      const routeSha256 =
+        bytes === undefined ? (body.routeSha256 as string) : await sha256Hex(bytes);
       // #948 N-a: the file and the row are written in the route's turn, so an
       // ending room on the same bytes cannot delete the file between them.
       return onRoute(routeSha256, async (): Promise<Outcome<CreatedRoom>> => {
-        await routes.put(bytes, routeSha256);
+        // A room on a built-in course writes no file: there is no route here.
+        if (bytes !== undefined) await routes.put(bytes, routeSha256);
         const roomId = newRoomId();
         const createdAt = seconds();
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -695,6 +833,7 @@ export function createRooms(options: RoomsOptions): Rooms {
               countdownMs: kind === 'race' ? null : 0,
               rejoinWindowMs: null,
               drafting,
+              draftStrengthPercent,
               // #1910: the room's own seed, 0 to 2³² − 1, never sent anywhere.
               ...(lapRace === undefined
                 ? {}
@@ -703,6 +842,7 @@ export function createRooms(options: RoomsOptions): Rooms {
             },
             codeSha256: await roomCodeDigest(drawn),
             routeLoop: loop,
+            ...(builtInCourse === undefined ? {} : { builtInCourse }),
             creatorAthleteId: caller.athleteId,
             createdAt,
             startsAt,
@@ -725,7 +865,11 @@ export function createRooms(options: RoomsOptions): Rooms {
           });
           if (written === 'rate-limited' || written === 'day-limit') {
             // Nothing was written: the route goes unless another open room rides it.
-            if ((await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0) {
+            // A room on a built-in course put no file, so it deletes none (#4590).
+            if (
+              bytes !== undefined &&
+              (await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0
+            ) {
               await routes.delete(routeSha256);
             }
             return refuse(written === 'day-limit' ? 'room_limit_reached' : 'rate_limited');
@@ -783,6 +927,7 @@ export function createRooms(options: RoomsOptions): Rooms {
           kind: room.kind,
           ridingPosition: room.ridingPosition,
           drafting: room.drafting,
+          draftStrengthPercent: room.draftStrengthPercent,
           loop: room.loop,
           startsAt: room.startsAt,
           lengthMetres: room.lengthMetres,
@@ -840,8 +985,15 @@ export function createRooms(options: RoomsOptions): Rooms {
         return refuse('not_found');
       }
       const sha256 = (await store.getRoom(roomId))?.routeSha256;
-      const bytes = sha256 === undefined ? undefined : await routes.get(sha256);
-      if (sha256 === undefined || bytes === undefined) return refuse('not_found');
+      if (sha256 === undefined) return refuse('not_found');
+      // #4590, ADR 0115 D-3: a room on a built-in course answers its id, from
+      // the row alone. ⚠️ BEFORE the blob store is read, and never from it:
+      // its digest is its creator's word, and may be another room's.
+      if (room.builtInCourse !== null) {
+        return { ok: true, value: { sha256, course: room.builtInCourse } };
+      }
+      const bytes = await routes.get(sha256);
+      if (bytes === undefined) return refuse('not_found');
       return { ok: true, value: { sha256, gpx: new TextDecoder().decode(bytes) } };
     },
 
@@ -889,6 +1041,11 @@ export function createRooms(options: RoomsOptions): Rooms {
           { viewerAthleteId: caller.athleteId, nameFor: (athleteId) => names.get(athleteId) },
           course?.finishers ?? 0,
           hiddenOwners,
+          // #4591: how the race drafted, as its room was made.
+          {
+            drafting: course.drafting !== false,
+            draftStrengthPercent: course.draftStrengthPercent ?? 100,
+          },
         ),
       };
     },
@@ -940,7 +1097,11 @@ export function createRooms(options: RoomsOptions): Rooms {
       const made = await store.getPrivateRoom(roomId);
       if (room === undefined || made === undefined || made.closedAt !== null) return false;
       const closed = await onRoute(room.routeSha256, async () => {
-        if ((await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0) {
+        // #4590: as in `over`, a room on a built-in course deletes no file.
+        if (
+          made.builtInCourse === null &&
+          (await store.countOpenPrivateRoomsWithRoute(room.routeSha256, roomId)) === 0
+        ) {
           await routes.delete(room.routeSha256);
         }
         return record((inside) => inside.closePrivateRoom(roomId, seconds()));

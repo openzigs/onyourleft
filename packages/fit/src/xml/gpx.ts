@@ -24,22 +24,12 @@
  * it goes.
  */
 
-import type { GeographicPosition } from '@onyourleft/domain';
-import {
-  altitudeMetres,
-  beatsPerMinute,
-  degreesCelsius,
-  degreesLatitude,
-  degreesLongitude,
-  geographicPosition,
-  metres,
-  metresPerSecond,
-  revolutionsPerMinute,
-  seconds,
-  UnitError,
-  watts,
-} from '@onyourleft/domain';
+import type { GeographicPosition, Seconds } from '@onyourleft/domain';
+import { UnitError } from '@onyourleft/domain';
 
+import type { FaultList } from '../fault-list';
+import { faultList } from '../fault-list';
+import { DEGREES, MEASURE } from '../measures';
 import { ActivityXmlError } from './errors';
 import {
   extensionChannelOf,
@@ -49,7 +39,8 @@ import {
 import { formatIsoInstant, parseIsoInstant } from './iso-time';
 import type { XmlName, XmlStartElement } from './parse';
 import { parseXml } from './parse';
-import type { TrackActivity, TrackDecodeResult, TrackLap, TrackPoint } from './track';
+import type { TrackActivity, TrackDecodeResult, TrackPoint } from './track';
+import { lapList, pointCount } from './track';
 import { finiteNumber, quantity } from './values';
 import { decimal, degrees, integer, XmlWriter } from './write';
 
@@ -99,13 +90,14 @@ function emptyPoint(): PartialPoint {
  */
 function positionOf(
   element: XmlStartElement,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): GeographicPosition | undefined {
   const named = element.local === 'rtept' ? 'rtept' : 'trkpt';
   const latitude = element.attributes.find((attribute) => attribute.local === 'lat')?.value;
   const longitude = element.attributes.find((attribute) => attribute.local === 'lon')?.value;
   if (latitude === undefined && longitude === undefined) return undefined;
   if (latitude === undefined || longitude === undefined) {
+    if (!faults.takes('invalid-value')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-value',
@@ -119,8 +111,11 @@ function positionOf(
   const parsedLatitude = finiteNumber(latitude, `${named}@lat`, element.characterOffset, faults);
   const parsedLongitude = finiteNumber(longitude, `${named}@lon`, element.characterOffset, faults);
   if (parsedLatitude === undefined || parsedLongitude === undefined) return undefined;
+  if (!DEGREES.admits(parsedLatitude, parsedLongitude) && !faults.takes('invalid-value')) {
+    return undefined;
+  }
   try {
-    return geographicPosition(degreesLatitude(parsedLatitude), degreesLongitude(parsedLongitude));
+    return DEGREES.make(parsedLatitude, parsedLongitude);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -153,16 +148,19 @@ function positionOf(
  * file whose other half is a coarse summary of it.
  *
  * @throws {ActivityXmlError} for a document that is not well-formed, that
- * carries a DOCTYPE, that ends mid-element, or whose root is not `<gpx>`.
+ * carries a DOCTYPE, that ends mid-element, whose root is not `<gpx>`, or that
+ * holds more points than `MAXIMUM_POINTS`.
  * Everything else — an unreadable coordinate, a timestamp that is not an
  * instant — is a collected fault and the rest of the ride survives.
  */
 export function decodeGpx(text: string): TrackDecodeResult {
-  const faults: ActivityXmlError[] = [];
-  const laps: TrackLap[] = [];
+  const faults = faultList<ActivityXmlError>();
+  const laps = lapList(faults);
   // <rte> is collected separately from <trk> and used only when there is no
   // track — see the precedence note in this function's doc comment.
-  const routeLaps: TrackLap[] = [];
+  const routeLaps = lapList(faults);
+  // The points of both, since both are held until the end says which is used.
+  const held = pointCount();
 
   // A plain stack, popped in place. `path.slice(0, -1)` would allocate a new
   // array on every end tag — about six per track point, so ninety thousand
@@ -173,6 +171,7 @@ export function decodeGpx(text: string): TrackDecodeResult {
   let pointElement: 'trkpt' | 'rtept' = 'trkpt';
   let pointOffset = 0;
   let segment: TrackPoint[] | undefined;
+  let segmentOffset = 0;
   let name: string | undefined;
   let sport: string | undefined;
   let creator: string | undefined;
@@ -197,8 +196,12 @@ export function decodeGpx(text: string): TrackDecodeResult {
       path.push(element.local);
       characters = '';
 
-      if (element.local === 'trkseg' || element.local === 'rte') segment = [];
+      if (element.local === 'trkseg' || element.local === 'rte') {
+        segment = [];
+        segmentOffset = element.characterOffset;
+      }
       if (element.local === 'trkpt' || element.local === 'rtept') {
+        if (segment !== undefined) held.add(element.characterOffset);
         point = emptyPoint();
         pointElement = element.local;
         pointOffset = element.characterOffset;
@@ -227,28 +230,31 @@ export function decodeGpx(text: string): TrackDecodeResult {
 
       if (local === 'trkseg' || local === 'rte') {
         // A lap per segment; the totals GPX cannot carry stay undefined.
-        (local === 'rte' ? routeLaps : laps).push({
-          startTime: segment?.[0]?.timestamp,
-          totalElapsedTime: undefined,
-          totalDistance: undefined,
-          points: segment ?? [],
-        });
+        (local === 'rte' ? routeLaps : laps).add(
+          {
+            startTime: segment?.[0]?.timestamp,
+            totalElapsedTime: undefined,
+            totalDistance: undefined,
+            points: segment ?? [],
+          },
+          segmentOffset,
+        );
         segment = undefined;
         return;
       }
-      if (local === 'name' && (inside('trk') || inside('rte')) && name === undefined) {
+      if (name === undefined && local === 'name' && (inside('trk') || inside('rte'))) {
         name = value.trim();
       }
-      if (local === 'type' && (inside('trk') || inside('rte')) && sport === undefined) {
+      if (sport === undefined && local === 'type' && (inside('trk') || inside('rte'))) {
         sport = value.trim();
       }
-      if (local === 'time' && inside('metadata') && startTime === undefined) {
+      if (startTime === undefined && local === 'time' && inside('metadata')) {
         startTime = readInstant(value, 'metadata/time', 0, faults);
       }
     },
   });
 
-  const decoded = laps.length > 0 ? laps : routeLaps;
+  const decoded = laps.laps.length > 0 ? laps.laps : routeLaps.laps;
   return {
     activity: {
       startTime: startTime ?? decoded[0]?.points[0]?.timestamp,
@@ -257,7 +263,7 @@ export function decodeGpx(text: string): TrackDecodeResult {
       creator: creator === '' ? undefined : creator,
       laps: decoded,
     },
-    faults,
+    faults: [...faults],
   };
 }
 
@@ -269,10 +275,10 @@ function readPointChild(
   path: readonly string[],
   element: 'trkpt' | 'rtept',
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): boolean {
   if (local === 'ele') {
-    point.altitude = quantity(value, altitudeMetres, `${element}/ele`, offset, faults);
+    point.altitude = quantity(value, MEASURE.altitude, `${element}/ele`, offset, faults);
     return true;
   }
   if (local === 'time') {
@@ -289,22 +295,34 @@ function readPointChild(
 
   switch (channel) {
     case 'heartRate':
-      point.heartRate = quantity(value, beatsPerMinute, 'trkpt extension hr', offset, faults);
+      point.heartRate = quantity(value, MEASURE.heartRate, 'trkpt extension hr', offset, faults);
       return true;
     case 'cadence':
-      point.cadence = quantity(value, revolutionsPerMinute, 'trkpt extension cad', offset, faults);
+      point.cadence = quantity(value, MEASURE.cadence, 'trkpt extension cad', offset, faults);
       return true;
     case 'power':
-      point.power = quantity(value, watts, 'trkpt extension power', offset, faults);
+      point.power = quantity(value, MEASURE.power, 'trkpt extension power', offset, faults);
       return true;
     case 'speed':
-      point.speed = quantity(value, metresPerSecond, 'trkpt extension speed', offset, faults);
+      point.speed = quantity(value, MEASURE.speed, 'trkpt extension speed', offset, faults);
       return true;
     case 'distance':
-      point.distance = quantity(value, metres, 'trkpt extension distance', offset, faults);
+      point.distance = quantity(
+        value,
+        MEASURE.distance,
+        'trkpt extension distance',
+        offset,
+        faults,
+      );
       return true;
     case 'temperature':
-      point.temperature = quantity(value, degreesCelsius, 'trkpt extension atemp', offset, faults);
+      point.temperature = quantity(
+        value,
+        MEASURE.temperature,
+        'trkpt extension atemp',
+        offset,
+        faults,
+      );
       return true;
   }
 }
@@ -313,12 +331,13 @@ function readInstant(
   value: string,
   what: string,
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): TrackPoint['timestamp'] {
   const trimmed = value.trim();
   if (trimmed === '') return undefined;
   const instant = parseIsoInstant(trimmed);
   if (instant === undefined) {
+    if (!faults.takes('invalid-timestamp')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-timestamp',
@@ -459,7 +478,7 @@ export function withoutGpxLossyChannels(activity: TrackActivity): TrackActivity 
     startTime: activity.startTime ?? activity.laps[0]?.points[0]?.timestamp,
     laps: activity.laps.map((lap) => ({
       startTime: lap.points[0]?.timestamp,
-      totalElapsedTime: undefined as ReturnType<typeof seconds> | undefined,
+      totalElapsedTime: undefined as Seconds | undefined,
       totalDistance: undefined,
       points: lap.points.map((point) => ({ ...point, distance: undefined })),
     })),

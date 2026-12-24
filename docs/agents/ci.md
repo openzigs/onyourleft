@@ -22,9 +22,15 @@ and "a second job could not block a merge" in the dated sections below: each was
 written and is kept as the record. §"Shards — #1285" is what is true now — which step runs where,
 every stop and its arithmetic, and what was measured.
 
-[`.github/workflows/rules.yml`](../../.github/workflows/rules.yml) runs on every pull request, on every
-push to `main` and, since [#2198](https://github.com/openzigs/onyourleft/issues/2198), on every
-merge-queue entry (`merge_group`; §"The merge queue — #2198"). It runs **exactly** the §4a commands and nothing else: `bash
+⚠️ **Since [#4676](https://github.com/openzigs/onyourleft/issues/4676) a pull request runs no
+Vitest shard and no browser shard**: the merge queue runs them, so a green `Repository rules` on a
+pull request says nothing about the tests. §"The full tests run in the merge queue — #4676" has what
+runs on each event and **what to run before you push**.
+
+[`.github/workflows/rules.yml`](../../.github/workflows/rules.yml) runs on every pull request and,
+since [#2198](https://github.com/openzigs/onyourleft/issues/2198), on every merge-queue entry
+(`merge_group`; §"The merge queue — #2198"); on a push to `main` only when the queue did not pass
+that commit (since #4676, §"After a merge — #4676"). It runs **exactly** the §4a commands and nothing else: `bash
 scripts/run-concurrently.test.sh`, the eight bare-clone script
 checks (`check-repo-rules`, `check-licence-hashes`, `check-env-example` and `check-doc-links`, each
 with its own fixture suite), `shellcheck scripts/*.sh`, then `pnpm install --frozen-lockfile`, `format:check`, `lint`,
@@ -156,7 +162,10 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   to the pinned manifest by `DHI007`, and to the type it is listed as by `DHI008`, #3861): a name under `dhi/` proves nothing, because any branch's
   workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
-  workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
+  workflow may name (`WF002`); the job never runs on a pull request. Since #4272 (owner ruling
+  2026-12-22) the workflow also runs every Monday: a GHCR referrer list that lost a VEX document
+  still verifies, and only a mirror run finds that and writes the list again, so without a schedule
+  it waited for the next push to the mirror's paths. A same-repository pull request
   runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
   fails any workflow that names the credential and has a `pull_request` trigger of either kind.
   Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
@@ -425,7 +434,8 @@ replaced.** That procedure (the 2026-09-29 rule, after pull requests green on st
 and every merge put the next pull request behind again, so about twenty took eight to ten hours. The
 queue tests the merged result itself: it builds a `gh-readonly-queue/main/...` ref holding `main`,
 every entry ahead and this pull request, runs the required check there, and merges only if it is
-green. A pull request that goes red there leaves the queue and `main` never sees it.
+green. A pull request that goes red there leaves the queue and `main` never sees it. ⚠️ Since #4676
+it is also the **first** full run of the tests (§"The full tests run in the merge queue — #4676").
 
 - **To add a reviewed pull request:** `gh pr merge N --merge`, or the **Merge when ready** button.
   With its checks still running, `gh` turns on auto-merge and the pull request joins the queue when
@@ -454,7 +464,8 @@ behind an `event_name` test, and the same file holds that (§"Commit identity �
 **`nightly.yml` does not run on `merge_group`, by decision.** It is not a required check, so a
 queue run of it could not hold a pull request back; its `report` job runs on every event but
 `pull_request`, so a red queue run would open the nightly issue for a change that has not merged;
-and the pull requests that change what it runs already run it, through its `paths:` filter. The
+and the pull requests that change it, or what only it tests, already run it, through its `paths:`
+filter (§"The nightly job — #866"). The
 same test file fails if the trigger is added there.
 
 ⚠️ **Turning the queue on is a repository setting, and it comes after `merge_group` is on
@@ -612,7 +623,13 @@ browser gate (584–605 s). The candidates, in the order they cost least in what
 
 ⚠️ **[`.github/workflows/nightly.yml`](../../.github/workflows/nightly.yml) — `Nightly heavy checks` — is
 NOT a required check and cannot block a merge.** It runs at 03:17 UTC, on `workflow_dispatch`, and
-on a pull request that changes that file (so a change to it is seen running before it merges). A
+on a pull request that changes that file (so a change to it is seen running before it merges), the
+list in `apps/web/browser/nightly.ts`, or a test file only it runs. ⚠️ **Since
+[#4676](https://github.com/openzigs/onyourleft/issues/4676) on no other**: its `paths:` also named both
+`package.json` files, the Playwright config, `coverage-summary.mjs` and every spec with one nightly
+describe among required ones, so #4656 (a list view), #4633 and #4635 (a dependency bump) each ran all
+of it. `nightly-split.test.ts` derives the list: a spec counts when **every** describe in it is nightly.
+For a nightly describe in any other spec, `gh workflow run nightly.yml --ref <branch>`. A
 break in anything it runs is found **the next morning, not before the merge that caused it**: the
 owner accepted that trade on 2026-09-29 for the checks below and **only** for checks that are not
 safety gates. It must never be renamed `Repository rules` — the required context would then report
@@ -706,6 +723,7 @@ log: `realistic.browser.spec.ts` 346 s (404 s on 40139013583), `game.browser.spe
 the four default-world files 111 s together.
 
 - `test:browser:nightly:shard-1`, in the `heavy` job: every nightly spec but the realistic page.
+  ⚠️ Since #4701 the game spec alone: §"The game spec alone in its shard — #4701" below.
 - `test:browser:nightly:shard-2`, in `browser-2`: `realistic.browser.spec.ts`, whose levers each
   add a load of the owner's page, alone on its runner. ⚠️ Since #1698 that page is split across
   four jobs — six spec files since #1626 and #1815, five nightly browser jobs in all: see "Four
@@ -751,9 +769,9 @@ mapped blobs, 114 s for the decorations' three, and 143 s and 126 s for #1623's 
 
 | Script | Job | Spec | Describes | Loads | On 40188796060 |
 |---|---|---|---|--:|--:|
-| `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's | (#1675) | — | — |
+| `test:browser:nightly:shard-1` | `heavy` | every nightly spec but the page's; since #4701 `game.browser.spec.ts` alone | (#1675) | — | — |
 | `test:browser:nightly:shard-2` | `browser-2` | `realistic.browser.spec.ts` | #616, #1623, since #3283 its moving cars | 7 | 337 s |
-| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
+| `test:browser:nightly:shard-3` | `browser-3` | `realistic-trees.browser.spec.ts`, since #1626 `realistic-wreath.browser.spec.ts`, since #3286 `realistic-field-life.browser.spec.ts`, since #4701 `list-detail`, `motion`, `open-world`, `reflow` and `sections` | #1283, #1294, #1523, #1626, #3286 | 7 | 259 s |
 | `test:browser:nightly:shard-4` | `browser-4` | `realistic-town.browser.spec.ts` | #1559, #1624 (#1625, #1626), #1689 | 7 | — |
 | `test:browser:nightly:shard-5` | `browser-5` | `realistic-mapped.browser.spec.ts`, since #1815 `realistic-delivery.browser.spec.ts` | #1657, #1636, #1815, #1971 | 7 | — |
 
@@ -803,6 +821,29 @@ fc93198c) 563 s and 318 s, each the job's started-to-completed seconds from the 
 field life's describe moved, unchanged, into a file of its own run in shard 3, as the wreath's
 was; no cap, stop or per-case timeout moved. Shard 3 is now at 7 too, so every realistic shard is
 full and the next lever's describe needs `browser-6`, by the procedure above.
+
+#### The game spec alone in its shard — #4701
+
+⚠️ **A nightly browser run that says a spec "did not run" was stopped by the clock, and the failure
+is in another file.** On pull request #4696's run
+[51240519153](https://github.com/openzigs/onyourleft/actions/runs/51240519153) the browser stopped
+in `sections.browser.spec.ts` and its last two cases did not run. The log's own line is `Timed out
+waiting 840s for the test suite to run`: Playwright stopped itself at `GATE_BUDGET_MS`, and nothing
+in the sections spec was slow (23 s for the nine cases that ran) or had crashed.
+
+What used the time was the game spec, the first file of that shard. Playwright starts a new worker after a
+failed case, and that spec's loads of `game.html` are worker fixtures, so **one failed case pays for
+every load again**: #618's failed at 03:53:45, 4 min 54 s in, and the realistic and town harnesses
+then loaded a second time. Run
+[51251519895](https://github.com/openzigs/onyourleft/actions/runs/51251519895) had two failures there
+and stopped with 71 cases not run. A shard that takes 388 to 501 s when it is green took 592 to
+853 s with a failure in it.
+
+So since #4701 `game.browser.spec.ts` is alone in shard 1, and the five default-world files that
+shared it run in shard 3, which took 119 to 194 s on six runs of 2026-12-22 and 2026-12-23. Those
+files' cases came to 133 to 149 s together, so that shard is at about 350 s of its 840 s stop on
+those figures, and a failed game case no longer takes another file's cases with it. No stop moved.
+**Read the game spec's failure first; what did not run after it is its consequence.**
 
 #### Coverage in a job of its own — #1701
 
@@ -918,6 +959,54 @@ every item on it — with no one loop the larger part: `corridor-wiring.test.tsx
 hairpin walks (their own 30 s). What would move them is a cheaper `sceneFrame` as a whole, or a
 change to this job's shape — the two coverage jobs this section's table already calls for, or
 fewer Vitest workers on the two-core runner — and those are the owner's to choose.
+
+##### The slow game files and two graph walks — #4701
+
+The nightly runs of 2026-12-22 and 2026-12-23 were red on cases past their limit under coverage,
+in eleven game files and the two walks of the module graph. Each now does less work, and **no
+limit moved and no case was dropped**. What was cut, by its shape, so that the next one is read
+against it:
+
+- **Frames nobody reads.** The open-world files ride to the first junction in longer frames
+  (`turned-off-road`, `junction-surface`, `junction-corner`, `offered-ways`' dense town, both
+  `capture-*-wiring` files) and keep the frames their cases read as they were. ⚠️ Not from a start
+  nearer the junction: the road behind a route's start is not drawn, so what the case reads is not there.
+- **A whole frame for one part of it.** `turnaround-markings` builds the corridor alone, and a case
+  holds that corridor to the frame's own.
+- **The same place asked again.** `close-passes-ground`, `ways-out-villages`, `rail-track`.
+- **A case that is a ride.** `close-passes-ground`, `footway-surfaces` and `ways-out-villages` split
+  the ride by stretch or by lap, each with its own count that it was not vacuous. ⚠️ A lap is
+  ridden straight through: what is held from the frame before is part of what is tested.
+- **The way there, in the first case.** `u-turn-press` and `junction-corner` ride to the press or to
+  the first watched frame in a hook, which has 10 s, and the watched stretch is three cases, not two.
+- **Warm-up inside the timed case.** `landform-levelling` warms up in a hook. Its timing was already
+  a ratio of two builds on the thread's own time, so it is judged under coverage as it was.
+- **The ground under a point**, in the product: `landform.ts` §`groundHeightsUnder` reads a box for
+  each pair of rows and each quad before its triangles. `landform-boxes.test.ts` holds the answers
+  to a walk over every triangle. Since #4709 the pairs a point may lie between are found by
+  halving (§`rowLimits`), whichever way the road runs: a box alone skips rows only on a road that
+  runs north or east. `landform-rows.test.ts` holds every answer to the reading before, bit for bit.
+  Since #4749 a pair of rows has a box for each side, and the side a point is not on is left out by
+  one test. At a road's end the rows past it lie on one another, and only a point within 1 cm of
+  that one cross-section pays for it: a frame's own points do not, and a frame there costs less
+  than one mid-road. ⚠️ **Profile it on more than one heading**:
+  `pnpm run scene:profile -- --heading 0,20,45` from `apps/web` (`tools/scene-profile/`) rides the
+  made-up street grid and lists each function's own time, `--to end` rides to the road's end, and
+  its first line says which way the road ran. A road due north is the cheapest there is for a box
+  square to the axes: #4709's row scan measured 0.26 ms a frame on it, 0.87 ms turned 20° and
+  1.44 ms at 45°.
+- **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
+  one of the names, or a backslash that could spell one.
+
+On a development Mac under coverage, with two workers, the slowest case of those files is 1.6 s and
+the slowest hook 3.0 s, where they were 3.8 s and 8.2 s. On the nightly's slowest runner, the EPYC
+7763, `u-turn-press` was still at 4.9 s and `junction-corner` at 4.3 s on this change's first run,
+which is why the two ride there in a hook since. Its second run put the third coverage job on a
+slower 7763 still, and three files #4701 does not name went past 5 s there (`ride-group`,
+`turnaround-coast`, `moving-cars-scene`), with `solo-draft-wiring`, `turnaround-grade`,
+`realistic-choice` and `stage-chooser-imports` at 4.6 s to 5.0 s: those seven were cut too, by the
+same means. ⚠️ **A synchronous hook is timed as well**: its 10 s is for all of it, so two long
+set-ups take a `beforeAll` each.
 
 #### Two coverage jobs — #2285
 
@@ -1645,14 +1734,16 @@ one job over every shard":
   in the `checks` shard. No `continue-on-error` anywhere in the file: on a job it reports a failure
   to `needs` as `success`. **One exception since [#3615](https://github.com/openzigs/onyourleft/issues/3615)**:
   `SKIP_ALLOWED` names `ios` when the `changes` job succeeded and said `false`, and then a skipped
-  `ios`, and only that, passes (§"The iOS shard — #1756"). **And one `abandoned`
+  `ios`, and only that, passes (§"The iOS shard — #1756"); and, since #4676, the nine Vitest and
+  browser shards on a pull request (§"The full tests run in the merge queue — #4676"). **And one `abandoned`
   since [#3924](https://github.com/openzigs/onyourleft/issues/3924)**: `NEVER_ACQUIRED` names `ios`
   on a merge-queue run whose `ios` no runner ever took, and then its `abandoned`, and only that,
   passes (§"The iOS shard — #1756").
 - **The name.** Exactly one job is named `Repository rules`, and the workflow is.
 - **No other condition can switch a gate off.** The verdict step has no `if:`, `shell:` or
   `continue-on-error`, the only `if:` lines in `rules.yml` are the aggregating job's `always()` and,
-  since #3615, the `ios` shard's own, and
+  since #3615, the `ios` shard's own and, since #4676, the nine test shards'
+  `github.event_name != 'pull_request'`, and
   `pull_request:` has no path filter; the test fails on each. A superseded pull-request run
   (`cancel-in-progress`) is expected to report `Repository rules` as failure on the old commit
   rather than cancelled, since the job runs `always()`; reasoned, not observed.
@@ -2992,8 +3083,9 @@ a fifth part and job (a script, a job in `needs:`, a column here). Not a longer 
 unsigned for the iOS Simulator and launches it, which only a macOS runner can do. It is a shard like
 the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required check under that name.
 
-- **It runs only on a change that can affect the iOS app**
-  ([#3615](https://github.com/openzigs/onyourleft/issues/3615), the owner's decision of 2026-12-01).
+- **It runs only on a change that asks for it**
+  ([#3615](https://github.com/openzigs/onyourleft/issues/3615), the owner's decision of 2026-12-01,
+  narrowed by his of 2026-12-22 on [#4676](https://github.com/openzigs/onyourleft/issues/4676)).
   On 2026-12-01 the `macos-latest` pool left the job unassigned until GitHub gave up on it, about
   fifteen minutes after it was queued, on two pushes to `main`, three pull-request runs and merge-queue
   run [46749846091](https://github.com/openzigs/onyourleft/actions/runs/46749846091), which threw a
@@ -3005,23 +3097,21 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   `concurrency` group never cancels a merge-queue or `main` run, and the merge queue's
   `check_response_timeout_minutes` is 60. No repository setting moves the fifteen minutes, so the
   answer is to ask for a macOS runner less often.
-- **The filter is the `changes` job** (`Change filter` since #3767, `ubuntu-latest`, seconds) and
+- **The filter is the `changes` job** (`Change filter`, `ubuntu-latest`, seconds) and
   [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
   when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
   app counts as the deletion it is, against the test merge's first parent on a pull request (the
-  base it merges into, not its own history), the queue's `base_sha` on a merge group (so an entry
-  ahead of it counts) and `github.event.before` on a push to `main`. **What it cannot read builds**:
+  base it merges into, not its own history), the queue's `base_sha` on a merge group (the
+  entry ahead of it or `main`, so its own change alone) and `github.event.before` on a push to `main`. **What it cannot read builds**:
   another event, a base of zeros or none, a base it cannot fetch, a diff that fails.
-- **The rule, and why.** A change can affect the app when it touches `apps/mobile/**` (Markdown
-  included: `built-app` reads `RELEASE.md`'s export-compliance answer); `apps/web/**` but its
-  Markdown, since `cap sync` copies the web build in; `packages/**` but its Markdown, since every
-  workspace package is a dependency of one of the two (the suite derives that from the manifests);
-  `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`, which decide the
-  install and the Node; `tsconfig.json` and `tsconfig.base.json`, which `apps/web`'s tsconfig
-  extends; `ASSETS.toml`, which the credits page imports raw; `rules.yml`, `ios-release.yml` and the
-  filter itself. Nothing else: `docs/`, `apps/instance/` (`apps/web` imports nothing from it), other
-  workflows, the checkers under `scripts/`, Markdown elsewhere, and the root's lint, format and test
-  configuration. The rule is wide on purpose; a narrower one would be a skip that should have built.
+- **The rule, and why.** A change asks for the build when it touches `apps/mobile/**` (Markdown
+  included: `built-app` reads `RELEASE.md`'s export-compliance answer); the install, which is the root
+  `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.nvmrc`, and the `package.json` of
+  `apps/web` and of each package; `rules.yml`, `ios-release.yml` and the filter itself. Nothing else.
+  ⚠️ **`apps/web/` and `packages/` source, the root tsconfigs and `ASSETS.toml` asked for it until
+  #4676 and do not now**, although `cap sync` copies the web build in. The accepted cost: an iOS-only
+  break from web code is found by that night's build, not before the merge. `nightly.yml` builds the
+  app too and is not in the rule, because a pull request that changes it runs its own `ios` job.
 - **How a skip is reported.** The `iOS simulator build` check shows as skipped; the `changes`
   job's log and run summary say `iOS simulator build: SKIPPED.` with how many paths changed and why
   none counted; and `Repository rules` prints `ios: skipped, as allowed`. It passes because the
@@ -3047,8 +3137,11 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   `cancelled` with runner id 0 (or none) and zero steps. The verdict reads it as `NEVER_ACQUIRED`
   and passes that `abandoned`, printing `ios: abandoned before any runner took it, as allowed`, and
   the lookup leaves a warning on the run. Why it holds the gate: none of the app ran, so nothing of it
-  failed; and the queue only takes a pull request whose own run passed `Repository rules`, so its
-  iOS build ran there. What still fails: a failed `ios`; a `cancelled` one (a build a runner took
+  failed; and the queue only takes a pull request whose own run passed `Repository rules`, where the
+  same filter decides and an `abandoned` `ios` fails, so the pull request that asked for the build
+  had built it. ⚠️ **#4676 left that true for `ios` and for no other shard**: a pull request does not
+  run the test shards, so the queue's run is their first, and one no runner took there must fail.
+  What still fails: a failed `ios`; a `cancelled` one (a build a runner took
   and stopped at its `timeout-minutes`, or a run someone cancelled); an `abandoned` one on a pull
   request or a push to `main`, where a re-run is the answer; and a record the lookup cannot read,
   which names nothing. Not observed: whether a queue run that someone cancels while `ios` is still
@@ -3128,46 +3221,98 @@ noise; the figure the stop is held against is the slowest. The runner's CPU was 
 The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
 within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
 
-#### The web shards on a pull request — #3767
+#### The full tests run in the merge queue — #4676
 
-⚠️ **Since [#3767](https://github.com/openzigs/onyourleft/issues/3767) a pull request can skip
-`tests-1` to `tests-4` and `browser-1` to `browser-5`**, and a reviewer who remembers all nineteen
-checks on every pull request is reading the old file. The owner's request of 2026-12-05: a pull
-request that touches only shell scripts, docs or deploy files spent about 40 runner-minutes on those
-nine shards and added to the queue that was timing merge-queue runs out.
+⚠️ **Since [#4676](https://github.com/openzigs/onyourleft/issues/4676) no pull request runs `tests-1`
+to `tests-4` or `browser-1` to `browser-5`, whatever it changes**, and a reviewer who remembers them on
+a pull request is reading the old file. The owner's decision of 2026-12-22: every pull request ran
+nearly all of `rules.yml` twice, on itself and again in the queue, and the wait for runners had become
+the main delay.
 
-- **Pull requests only.** The nine jobs `needs: changes` and run on
-  `github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'`. **The merge queue
-  and every push to `main` run them whatever changed**, so nothing reaches `main` untested; a skip
-  that should not have been one costs a queue entry, never a red `main`. An output the filter did
-  not write is not `'false'`, so it runs them.
-- **The filter** is a second step of the `changes` job,
-  [`scripts/web-affected.sh`](../../scripts/web-affected.sh). On a pull request it diffs the test
-  merge against its first parent, with `--no-renames`; on any other event it writes `web=true`
-  without reading anything. What it cannot read runs, as `ios-affected.sh`'s does.
-- **The rule, wide on purpose.** A change runs them when it touches `apps/web/**`, `apps/mobile/**`
-  or `packages/**` (Markdown included: the suite reads `apps/mobile/README.md`); `apps/instance/**`,
-  whose tests are `tests-2`'s and which the browser gate starts, except `deploy/` outside `home/`
-  (the instance's tests read the home compose file, `deploy.sh` and the env template); the
-  install's manifests, lockfile, `.npmrc` and `.nvmrc`; the root `tsconfig*.json` and the eslint,
-  vite, vitest and playwright configs; every file under `.github/workflows/`; `ASSETS.toml`,
-  `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
-  under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
-  in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
-  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/` but its `*.test.sh` suites
-  (`nightly-split.test.ts` lists those from the directory, #3879), the rest of `.github/`.
-- **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
-  browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
-  `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
-  web shard runs through `package.json` (`check:a11y-suite`). A path built from a variable is
-  outside that scan; the merge queue still runs it.
-- **How a skip is reported.** The nine checks show as skipped; the `changes` job's summary says
-  `Web tests and browser gate: SKIPPED.` with how many paths changed; `Repository rules` prints
-  each as `skipped, as allowed`. Its `SKIP_ALLOWED` adds the nine only when the event is
-  `pull_request`, `changes` succeeded and `web` is exactly `false`; under `merge_group` and `push`
-  that half is empty, so a skipped test shard fails the required check there. `checks` and `lint`
-  always run. `nightly-split.test.ts` pins the nine `if:`s, their `needs`, the filter step and the
-  `SKIP_ALLOWED` line; `check-shard-results.test.sh` holds the list as it is rendered.
+| | Pull request | Merge queue | Push to `main` (until #4676: everything, again) | Nightly (`nightly.yml`) |
+|---|---|---|---|---|
+| `checks`, `lint`, `bare-clone`, `vps`, `changes` | yes | yes | only when the queue did not pass the commit | no |
+| `tests-1` to `-4`, `browser-1` to `-5` | **no** (until #4676: when the change could affect them, #3767) | yes, every change | only when the queue did not pass the commit | the same Vitest files again under coverage, and the `@nightly` browser checks |
+| `ios` | when the filter asks for it (§"The iOS shard — #1756") | the same | only when the queue did not pass the commit, and by the filter | always |
+| The box's git package, saved for every branch | no | no | yes (`after-merge.yml`) | no |
+| The nightly's own jobs | when it, or what only it tests, changed (until #4676: many shared files too) | no | no | yes |
+
+**Before you push, run what the pull request will not** (§4a), and quote it in the pull request's body:
+
+- the Vitest files of what you changed and of what uses it, and `pnpm run test` for a change that is
+  wide or that you cannot bound;
+- `pnpm run test:a11y` for a route, a view or a token, and the browser specs of a layout, map, game or
+  offline change (`pnpm run test:browser`, or the one spec);
+- the tests that read a document, a script or a workflow you changed (`ASSETS.toml`, anything directly
+  under `docs/`, `ios-release.yml`): **a pull request that breaks one is green and is thrown out of the
+  queue.** The two that pin `rules.yml` and `nightly.yml` are the exception: `pnpm run test:workflows`,
+  a step of `lint`, runs them on every pull request, and the queue's shards run them again.
+- For a change to web code that could break only the iOS app, `gh workflow run nightly.yml --ref
+  <branch>` builds it before the merge (red, it opens the nightly issue as any night's run does).
+
+⚠️ **A stacked pull request runs no Vitest or browser test at all until it targets `main`**: its base
+has no merge queue. Its tests first run when it, or the pull request below it, is queued for `main`.
+
+⚠️ **The `main merge queue` ruleset is now the only thing that runs those tests before `main`.** While
+it is off, or for a merge that goes past it, a green `Repository rules` merges with none of them run,
+and the first run is `after-merge.yml`'s, on `main`. Do not switch it off to land something faster.
+
+What is missed there is found in the queue: the pull request leaves it, the entries behind it are
+tested again without it, and `main` never sees it.
+
+- **How it is written.** The nine jobs have `if: github.event_name != 'pull_request'` and `needs`
+  nothing, so no other job's failure can skip them in the queue. The aggregating job's `SKIP_ALLOWED`
+  names the nine, one by one, only when the event is `pull_request` and `changes` succeeded. Under
+  `merge_group` and `push` that half is empty, so a skipped test shard fails the required check there;
+  a failed or cancelled one fails it on every event; and a skipped `checks`, `lint`, `bare-clone`, `vps`
+  or `changes` fails it everywhere.
+- **How a skip is reported.** The nine checks show as skipped, and `Repository rules` prints each as
+  `skipped, as allowed`.
+- **What holds it.** `nightly-split.test.ts` pins the nine `if:`s, that they need nothing, that the
+  other shards have no condition, and the `SKIP_ALLOWED` line; `check-shard-results.test.sh`, in
+  `checks` and so on every pull request, holds what that list passes and what it does not.
+- **A pull request may not vouch for a queue commit.** GitHub matches the required check by name on a
+  commit, not by event, and the queue's commits are public while it tests them, so a pull request with
+  one as its head could put an untested green `Repository rules` on it. Whether GitHub would merge on
+  that was not tried. The last step of the `rules` job,
+  [`scripts/not-queue-commit.sh`](../../scripts/not-queue-commit.sh), fails when the head is the tip of
+  a `gh-readonly-queue/` branch, or when it cannot read them (re-run it). It does not stop someone with
+  write access who runs an edited `rules.yml` from another base branch, and its refusal is a red check
+  on that commit, which may drop the entry: queue it again.
+- **What went.** From [#3767](https://github.com/openzigs/onyourleft/issues/3767) to #4676 a second
+  filter, `web-affected.sh`, chose which pull requests ran the nine. No pull request does now, so it
+  decided nothing and it is deleted with its suite.
+
+#### After a merge — #4676
+
+⚠️ **A push to `main` no longer runs `rules.yml` again**, and a reviewer who looks for a full run on
+each commit of `main` is reading the old file: the full run of that commit is the **merge queue's**. The
+queue builds the merge commit, tests it and puts that very commit on `main`. Read on 2026-12-22 for the
+last fourteen pushes: each SHA had a `merge_group` run, which had ended before the push.
+[`.github/workflows/after-merge.yml`](../../.github/workflows/after-merge.yml) is what a push runs:
+
+- **`proved`** runs [`scripts/queue-proved.sh`](../../scripts/queue-proved.sh), which writes
+  `proved=true` only for a completed `merge_group` run of `rules.yml`, on a queue ref for `main`, on
+  exactly this SHA, that concluded `success`.
+- **`everything`** calls all of `rules.yml` unless the answer is exactly `true`. So a commit that
+  reached `main` past the queue still gets everything, and so does one whose lookup failed or could not
+  be read. ⚠️ So does one whose queue run ended `failure` although the required check passed: an `ios`
+  no runner took (#3924). On the push nothing excuses it, which is where that missing build is made up.
+  A called run's checks read `Everything / …`.
+- **`box-git`** saves the box's git package (§"The box's git package, cached — #3884"). GitHub shows a
+  cache saved on a queue ref to that entry alone, so only a run on `main` can save one that pull
+  requests restore. The other cache, the iOS Swift packages, is saved from `main` by the nightly `ios`
+  job under the same key; between a change of its pins and that night a build downloads them.
+- **A group per commit.** `rules.yml`'s concurrency group on a push is the SHA. It was the branch, and
+  GitHub cancels a waiting run when a newer one joins its group, so quick merges left commits with a
+  cancelled run (four of the last eight pushes read that day).
+- **What it does not see.** When the queue lands several entries at once, only the last one's run is
+  looked up. That run holds the others' changes, and each of them passed the required check itself; an
+  `ios` excused on an earlier entry is made up by the nightly build, not here.
+- **Nothing read the old run's result**: no workflow triggers on `workflow_run`, no script looks up a
+  run on `main`, and the release, demo and image workflows start from a tag, by hand or by their own paths.
+- `queue-proved.test.sh` runs in `checks`; `nightly-split.test.ts` pins the call, its condition, the
+  caches and that `rules.yml` has no `push:` of its own.
 
 #### Commit identity — #3205
 

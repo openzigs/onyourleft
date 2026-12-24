@@ -172,6 +172,8 @@ export type GameTrainerKind =
    *
    * Before a ride: the rider's press on *Ride* asks for it (#503). During one:
    * it was asked for and the trainer did not grant it. See the module note.
+   * Also where control was granted only for an owed Stop (#4551): the rider
+   * has asked for none, so the press on *Ride* asks here too.
    */
   | 'no-control'
   /** Paired, controllable, offers simulation, and control is held. */
@@ -388,11 +390,12 @@ export interface GameTrainerPort {
    * A game ride has been put on the stage — #4317. `GameView` §`begin` calls
    * it once per ride, beside the simulation that makes §`teardown` call
    * {@link gameRideEnded}, so the two always pair. About the trainer: while a
-   * game ride is open the ride controller drops a Stop an earlier ride owes
-   * rather than asking the machine for control to send it
-   * (`ride/controller.ts` §`payOwedStop`), so this ride's gradient handle never
-   * reaches a machine the rider did not ask for. Writes nothing. Optional only
-   * so a double with no controller need not say.
+   * game ride is open the ride controller does not ask a trainer that comes
+   * back for control to send it the Stop an earlier ride owes
+   * (`ride/controller.ts` §`wire`), and one it was already asking reads as
+   * `no-control` here (#4551), so this ride's gradient handle never reaches a
+   * machine the rider did not ask for. Writes nothing. Optional only so a
+   * double with no controller need not say.
    */
   gameRideBegan?(): void;
   /**
@@ -521,6 +524,18 @@ export interface GameTrainerPort {
    * {@link rodeOpenWorld} is; `gameTrainerPortOver` always supplies it.
    */
   rodeRoute?(id: string): void;
+  /**
+   * This frame was ridden in a room that drafts, at this draft strength —
+   * #4591, the owner's ruling of 2026-12-20: whole percent, the room's own in
+   * a race and the rider's in a group ride (`net/room-session.ts`
+   * §`draftStrength`). Told on every frame of a started ride in such a room,
+   * so the saved ride says the strength ridden, and its range if it changed
+   * (the ride controller's `noteRoomDraftStrength`). ⚠️ Not about the
+   * trainer, which no strength reaches: on this port for
+   * {@link gameRideEnded}'s reason. Optional, as {@link rodeRoute} is;
+   * `gameTrainerPortOver` always supplies it.
+   */
+  roomDraftStepped?(percent: number): void;
   /**
    * Whether the recording under this ride is PAUSED by the rider — #1360's
    * review (N1): the game says so while it rides in a room, and resumes
@@ -732,6 +747,8 @@ interface TrainerFacts {
   readonly controllable: boolean;
   readonly canSimulate: boolean;
   readonly hasControl: boolean;
+  /** #4551: that control is an owed Stop's, and the rider has asked for none. */
+  readonly controlNotAskedFor?: boolean;
   readonly releaseFault?: string | undefined;
   /** Why the last request was refused — #509. @see GameTrainer.refusal */
   readonly refusal?: string | undefined;
@@ -817,6 +834,8 @@ interface GameTrainerSource {
   noteGroupRide?(fact: GroupRideFact): void;
   /** #4351. @see GameTrainerPort.rodeRoute. Optional for a source with no recording. */
   noteRoute?(route: RouteId): void;
+  /** #4591. @see GameTrainerPort.roomDraftStepped. Optional for a source with no recording. */
+  noteRoomDraftStrength?(percent: number): void;
   /**
    * #2656. @see GameTrainerPort.pauseRecording, GameTrainerPort.resumeRecording.
    * Optional for {@link recordForRoom}'s reason; the ride controller has both.
@@ -1009,6 +1028,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     },
     rodeRoute: (id) => {
       controller?.noteRoute?.(ridableRouteId(id));
+    },
+    roomDraftStepped: (percent) => {
+      controller?.noteRoomDraftStrength?.(percent);
     },
     lapRaceEnded: (race) => {
       controller?.noteLapRace?.(race);
@@ -1249,6 +1271,7 @@ function trainerKindFrom(
     readonly controllable: boolean;
     readonly canSimulate: boolean;
     readonly hasControl: boolean;
+    readonly controlNotAskedFor?: boolean;
   },
   control: GradientTrainer | undefined,
   workoutRunning: boolean,
@@ -1268,7 +1291,7 @@ function trainerKindFrom(
   if (!snapshot.canSimulate) {
     return { kind: 'no-simulation', control: undefined };
   }
-  if (!snapshot.hasControl) {
+  if (!snapshot.hasControl || snapshot.controlNotAskedFor === true) {
     return { kind: 'no-control', control: undefined };
   }
   return { kind: 'ready', control };

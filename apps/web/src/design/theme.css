@@ -1284,6 +1284,27 @@ ul.oyl-sections.oyl-game-courses__list {
     justify-content: space-around;
   }
 
+  /*
+   * #4685: six items fit the bar at any text size. At 200 % text on a 390 px
+   * phone they were 546 px wide, with *Routes* cut and *More* off the screen.
+   * Each cap is at least as wide as the value it caps from 320 px up at the
+   * default text size, so nothing changes there; past it a label grows with the
+   * text as far as its sixth of the bar lets it. The rest is the browser's own
+   * zoom, which reflows the page and is not capped (WCAG 2.2 SC 1.4.4). Not
+   * two rows of items: the bar is fixed, and a second would take a fifth
+   * of that phone's screen from the page. 44 px is the target's floor
+   * (SC 2.5.5), the 2.75rem it is at the default size.
+   */
+  .oyl-nav-link {
+    min-width: min(2.75rem, 44px);
+    font-size: min(var(--oyl-font-size-sm), 4.2vw);
+  }
+
+  .oyl-nav-link > .oyl-nav-indicator {
+    min-width: min(2.75rem, 44px);
+    padding-inline: min(var(--oyl-space-xs), 1.25vw);
+  }
+
   /* Room under the last of the content, so the bar never covers it. */
   .oyl-shell:has(.oyl-nav) {
     padding-bottom: 4.5rem;
@@ -2248,6 +2269,30 @@ ul.oyl-sections.oyl-game-courses__list {
   line-height: 1;
   padding-inline: 2px;
   position: absolute;
+}
+
+/*
+ * A SAVED WORKOUT'S NAME AND ITS *RIDE IT* — #3667 (`WorkoutsView.tsx`). On one
+ * line, the name wrapping beside the button, because a line of its own put the
+ * profile below the top half of a tablet (#3666, `list-detail.browser.spec.ts`).
+ * Where the name would have under 10rem, the button goes below it.
+ */
+.oyl-workout-lead {
+  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-xs) var(--oyl-space-md);
+}
+
+.oyl-workout-lead > h2 {
+  flex: 1 1 10rem;
+  min-width: 0;
+  /* A name with no space in it breaks, instead of running under the button. */
+  overflow-wrap: anywhere;
+}
+
+.oyl-workout-lead > .oyl-button {
+  flex: none;
 }
 
 /*
@@ -3866,6 +3911,10 @@ a.oyl-button {
  * The focus ring is the message's own ink, not `--oyl-color-focus`: the ring
  * lands on the tone's surface, and ink-on-surface is the pair
  * `contrast.a11y.test.ts` already checks for every tone.
+ *
+ * #4699: and it is drawn INSIDE the disclosure's own 44 px, wherever a message
+ * has one. Outside them it ran over the last line of the sentence above. The
+ * space at each side keeps it off the marker, and moves nothing.
  */
 .oyl-status__sentence {
   margin: 0;
@@ -3876,6 +3925,8 @@ a.oyl-button {
   align-items: center;
   gap: var(--oyl-space-xs);
   min-height: 2.75rem;
+  margin-inline: calc(-1 * var(--oyl-space-xs));
+  padding-inline: var(--oyl-space-xs);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.15em;
@@ -3895,6 +3946,7 @@ a.oyl-button {
 
 .oyl-status__more > summary:focus-visible {
   outline-color: currentColor;
+  outline-offset: -3px;
 }
 
 .oyl-status__more > p {
@@ -4342,7 +4394,11 @@ a.oyl-button {
  *
  * Two columns, the seconds recorded on a row of their own under them: a menu
  * fact's `xxl` tabular `10:23:45` is about 8.5rem on a Mac and 9.6rem on
- * Linux (`.oyl-home__facts`), inside half of a 360 px phone's Live group. On a landscape tablet — the Live group
+ * Linux (`.oyl-home__facts`), inside half of a 360 px phone's Live group. A
+ * column is never under 8rem, so where the text is large enough that half the
+ * group is narrower than a time, the two are one under the other: at 200 %
+ * text on a 390 px phone they overlapped, and the second left the screen
+ * (#4685). On a landscape tablet — the Live group
  * four readings wide, #1012's container step — the two take the live
  * readings' metric size and display face, because there they stand under
  * those readings and are read from as far away, and the seconds recorded go
@@ -4352,7 +4408,11 @@ a.oyl-button {
  */
 .oyl-ride__clock {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns at most: a third would need more than the whole width. */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(8rem, 50% - var(--oyl-space-md))), 1fr)
+  );
   gap: var(--oyl-space-sm) var(--oyl-space-md);
   margin: var(--oyl-space-md) 0 0;
 }
@@ -4636,11 +4696,10 @@ a.oyl-button {
  *   at 1280×800 the notice put most of the graph under the fold. The Live
  *   group's height does not change with the workout, so the whole graph is
  *   on screen there in every state — `rideview.browser.spec.ts` §"#1307".
- * - **Two columns, landscape** (60rem to 76rem — 1024×768): under BOTH
- *   groups, across the whole width. The Live group is one column there, its
- *   four readings are two rows, and what is left under the clock is about
- *   110 px by 430: not room for three lanes a rider can read. ⚠️ So at
- *   1024×768 the graph MAY be under the fold, and the page scrolls to it.
+ * - **Two columns, landscape** (60rem to 76rem — 1024×768): under the clock,
+ *   in the Live group's column, since #4589 (§"A WORKOUT ON A LANDSCAPE
+ *   TABLET" below). ⚠️ A reviewer who remembers it under BOTH groups, across
+ *   the width and off the screen, is reading the old file.
  *
  * In landscape the lanes stand SIDE BY SIDE, because what there is to spare
  * is width.
@@ -4726,6 +4785,11 @@ a.oyl-button {
      about 30 % wider letters than a Mac's. */
   .oyl-ride__group--graph .oyl-workout-graph__lanes:has([data-oyl-qualified]) {
     grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+  }
+
+  /* #3669: a finished workout is its plan alone, across the frame. */
+  .oyl-ride__group--graph .oyl-workout-graph__lanes:not(:has([data-oyl-lane='trace'])) {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .oyl-ride__group--graph .oyl-workout-graph__svg--plan {
@@ -4889,6 +4953,361 @@ a.oyl-button {
 
   .oyl-ride__group--graph .oyl-workout-graph__key {
     margin: 0;
+  }
+}
+
+/*
+ * A WORKOUT ON A LANDSCAPE TABLET — #4589.
+ *
+ * With a workout running, everything a rider reads or presses is on a
+ * landscape tablet's screen without scrolling: *Pause*, *Stop* and *Lock*, the
+ * four readings, the elapsed and moving time, the workout's graph, the target
+ * card and its band. Measured before it at 1280×800 in the shell the band
+ * ended 120 px under the fold — more with the sounds on — and at 1024×768 the
+ * graph was not on the screen at all, so a rider scrolled *Pause* and *Stop*
+ * off it. `rideview.browser.spec.ts` §"#4589" holds each part to the screen.
+ *
+ * What pays for it, and nothing a rider reads during an interval is smaller:
+ *
+ * - The page's title and its line are drawn for a screen reader only. The
+ *   rail and the tab above already say *Ride*, and the row was 50 px of both
+ *   columns. A title block with an ⓘ in it is left alone: that is a control.
+ * - *Trainer* and the control sentence share a row; it, the ERG line, the
+ *   3 s power and the ERG cue are at the small step.
+ * - "Holding … W." and "Riding — 5 min of 12 min" share a line of the Now
+ *   card where both fit. ⚠️ `order` moves the Next line under them on screen
+ *   and not in the document: each is a sentence that stands alone and none
+ *   can take focus, so no tab order disagrees with what is drawn.
+ * - The sounds and the manufacturer's control-point note are under *More*
+ *   (`ride/WorkoutPanel.tsx` §`WorkoutMore`), at every size.
+ * - *End workout and save* and *Switch ERG off* take the small step at their
+ *   sides, so both stay on ONE row on wider fonts than a Mac's: a second row
+ *   is 56 px. Their 48 px is unchanged, and the switch is never put away.
+ *
+ * ⚠️ On `[data-oyl-workout]` — a workout LOADED, finished or not — and not on
+ * the graph's group, so the row the title gives back goes on a press and never
+ * by itself under a rider's hand (`views/RideView.tsx`).
+ *
+ * Landscape only: upright there is height to spare, and a phone's page
+ * scrolls.
+ */
+@media (min-width: 60rem) and (orientation: landscape) {
+  .oyl-main:has(> .oyl-ride[data-oyl-workout]) > .oyl-view-head:not(:has(> .oyl-help)) {
+    /* `.oyl-visually-hidden`'s technique: never `display: none`, which would
+       take the page's `h1` from a screen reader. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* A grid, so that the heading and the sentence share its first row and
+     everything after them has the whole width. */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer {
+    align-content: start;
+    column-gap: var(--oyl-space-md);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > h2 {
+    align-self: baseline;
+    grid-column: 1;
+    margin-block: 0 var(--oyl-space-xs);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-trainer__state {
+    align-self: baseline;
+    font-size: var(--oyl-font-size-sm);
+    grid-column: 2;
+    margin-block: 0 var(--oyl-space-xs);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-trainer__erg {
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+    margin-block-start: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-controls > .oyl-button {
+    padding-inline: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now {
+    column-gap: var(--oyl-space-md);
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > * {
+    flex: 0 0 100%;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > p {
+    line-height: 1.35;
+    margin-block-start: 2px;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__holding,
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__status {
+    flex: 0 1 auto;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-now > .oyl-workout-now__next {
+    order: 1;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-target-band__standing > :not(.oyl-target-band__word),
+  .oyl-ride[data-oyl-workout] .oyl-target-band__cue {
+    font-size: var(--oyl-font-size-sm);
+    line-height: 1.35;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-target-band__word {
+    line-height: 1.3;
+  }
+}
+
+/*
+ * #4685: and while a NOTICE stands in the workout's section — a re-plan
+ * waiting, *Eased*, a heart-rate hold's — the notice and what is under it are
+ * set closer, so that the target card stays on the screen. On the CI runner's
+ * wider font it was 29 px under the fold at 1024×720, and on Verdana 54.
+ *
+ * Spacing and line height only: no text is smaller, no word is dropped, and
+ * *Keep the plan* and the disclosure under *Eased* keep their heights. Nothing
+ * ABOVE a notice of the workout's section is touched, so *End workout and
+ * save* does not move under a rider's hand when one comes or goes, and with no
+ * notice standing nothing here applies. ⚠️ A notice of the TRAINER group's
+ * does tighten what is above it: the control sentence, since #4715 and #4726.
+ * Everything under such a notice moves when it comes in any case.
+ * `rideview.browser.spec.ts` §"#4685" holds the card and *End workout and
+ * save*, on the platform's font and on a wide one.
+ */
+@media (min-width: 60rem) and (orientation: landscape) {
+  /*
+   * #4699: a notice of the Trainer group's own too, above the workout's
+   * section. *Control lost* is up to four lines, over *Ask the trainer for
+   * control* and a heading that keeps its distance from it, and the card then
+   * has its *Paused* line: its last lines were under the fold at 1024×720.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status {
+    gap: var(--oyl-space-xs);
+    line-height: 1.35;
+    margin-block-end: var(--oyl-space-sm);
+    padding: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer > .oyl-status > .oyl-status__glyph {
+    line-height: inherit;
+  }
+
+  /*
+   * #4715: and the control sentence, four lines while control is lost, is as
+   * close-set as the ERG line it stands for there; and the card under a notice
+   * of the Trainer group's is set as under one of the workout's own. A workout
+   * whose name took a second line pushed the card's *Next* line 18 px under
+   * the fold at 1024×720 on a wide font.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer:has(> .oyl-status) > .oyl-trainer__state {
+    line-height: 1.35;
+  }
+
+  /*
+   * #4726: and with a notice above *Ask the trainer for control*, which is
+   * control lost or refused, that sentence starts where the heading beside it
+   * does. Set on the heading's baseline, its four lines started 12 px under the
+   * heading's top, and the row was that much taller for nothing. It pays for
+   * the 8 px the ERG sentence now keeps under the button (§"#4726" below), with
+   * a workout name on two lines too.
+   */
+  .oyl-ride[data-oyl-workout]
+    > .oyl-ride__group--trainer:has(> .oyl-status ~ .oyl-button)
+    > .oyl-trainer__state {
+    align-self: start;
+  }
+
+  /*
+   * #4726: and with BOTH of the group's notices standing, *Control lost* above
+   * the button and *No ERG* under it (a trainer that takes no power target),
+   * everything from the heading to the card's last line is set at its closest.
+   * The second notice is 89 px of the column, and at 1024×720 the card's *Next*
+   * line ended 33 px under the fold with a workout name on two lines, 55 px on
+   * Verdana, and 7 px on Verdana with a name on one.
+   *
+   * Spacing and line height only, as above: every sentence is whole, at its own
+   * size and in its own place, the buttons keep their 48 px and the 8 px on
+   * either side of them. The lines are 1.25 of their size, as the card's are
+   * under any notice; the notices keep 4 px above and below their words; the
+   * card's lines lose the 2 px between them, and its figures the room a line
+   * of words keeps under its baseline. `rideview.browser.spec.ts` §"#4726"
+   * holds the *Next* line on the screen, and each of these is needed for it:
+   * with all of them it clears the fold by 4 px on a wide font.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer:has(> .oyl-button + .oyl-status) {
+    > .oyl-trainer__state {
+      line-height: 1.25;
+    }
+
+    > .oyl-status {
+      line-height: 1.25;
+      padding-block: var(--oyl-space-xs);
+    }
+
+    > section > .oyl-workout-now {
+      padding-block-start: var(--oyl-space-xs);
+    }
+
+    > section > .oyl-workout-now > p {
+      margin-block-start: 0;
+    }
+
+    .oyl-workout-now__value {
+      line-height: 1;
+    }
+  }
+
+  .oyl-ride[data-oyl-workout]
+    > .oyl-ride__group--trainer
+    > :is(section:has(> .oyl-status), .oyl-status ~ section) {
+    > .oyl-status {
+      gap: var(--oyl-space-xs);
+      line-height: 1.35;
+      margin-block-end: var(--oyl-space-sm);
+      padding: var(--oyl-space-sm);
+    }
+
+    > .oyl-status > .oyl-status__glyph {
+      line-height: inherit;
+    }
+
+    .oyl-workout-now__reading > .oyl-metric__label {
+      line-height: 1.2;
+    }
+
+    /* #4699: figures and "W" have nothing under the baseline, so the room for
+       it goes: 11 px a row. On a wide font at 1024 px there are two rows, and
+       the 4 px between them goes too. */
+    .oyl-workout-now__readings {
+      row-gap: 0;
+    }
+
+    .oyl-workout-now__value .oyl-reading__value {
+      line-height: 0.9;
+    }
+
+    /* A word's space between "Holding … W." and "Riding — …", so that on a wide
+       font they still share the line #4589 gave them. */
+    > .oyl-workout-now {
+      column-gap: var(--oyl-space-xs);
+    }
+
+    > .oyl-workout-now > p {
+      line-height: 1.25;
+    }
+
+    > .oyl-target-band {
+      margin-block-start: var(--oyl-space-xs);
+      padding-block: 2px var(--oyl-space-xs);
+    }
+
+    .oyl-target-band__heading {
+      line-height: 1.35;
+    }
+
+    .oyl-target-band__figure {
+      margin-block: var(--oyl-space-xs) 2px;
+    }
+  }
+}
+
+/*
+ * #4589, on two columns (1024×768): the graph moves under the clock, in the
+ * Live group's column, and the trainer column takes the screen's height beside
+ * both. It was under BOTH groups, across the width, and off the screen: what
+ * was left under the clock was 110 px by 430 while the title row, the full
+ * card spacing and three rows of small facts stood above it. The Live column is the wider one, for the graph's two
+ * lanes. Four readings stay two by two, tightened as #692 tightens them, and
+ * the clock's small facts stand beside the two times rather than under them.
+ */
+@media (min-width: 60rem) and (max-width: 75.99rem) and (orientation: landscape) {
+  .oyl-ride[data-oyl-workout] {
+    gap: var(--oyl-space-sm) var(--oyl-space-lg);
+    /* 3 : 2, so the plan's lane keeps the 18rem its "50 %" and its watts need. */
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--graph {
+    align-self: start;
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--live > .oyl-metric-grid {
+    gap: var(--oyl-space-sm);
+    margin-block: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--live .oyl-metric {
+    padding: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__clock {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    margin-block-start: var(--oyl-space-sm);
+    row-gap: 0;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__time {
+    grid-row: 1 / span 3;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-ride__time--small {
+    grid-column: 3;
+    grid-row: auto;
+    line-height: 1.35;
+  }
+
+  /* The last lane's readings on one line: at the `lead` size they took two. */
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__reading--lead {
+    font-size: var(--oyl-font-size-md);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__frame {
+    padding-bottom: var(--oyl-space-xs);
+  }
+}
+
+/* #4589: and on that screen less its system bars (1024×720), the two drawings
+   a step shorter than #3660's 6rem, and the page starts a small step under the
+   tabs: without them the graph's key ends 5 px from the fold on a Mac, and
+   it and the band end under it on wider fonts. */
+@media (min-width: 60rem) and (max-width: 75.99rem) and (max-height: 47rem) and (orientation: landscape) {
+  .oyl-main:has(> .oyl-ride[data-oyl-workout]) {
+    padding-block-start: var(--oyl-space-sm);
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__svg--plan {
+    height: 5rem;
+  }
+
+  .oyl-ride[data-oyl-workout] .oyl-workout-graph__svg--trace {
+    height: 4rem;
   }
 }
 
@@ -5078,6 +5497,27 @@ a.oyl-button {
 }
 
 /*
+ * #4715: with control lost on a trainer that takes no power target, the *No
+ * ERG* notice stands straight under *Ask the trainer for control*
+ * (`ride/TrainerPanel.tsx`) and touched it: a notice has space under it and
+ * none above. #669's 8 px, at every size.
+ */
+.oyl-ride__group--trainer > .oyl-button + .oyl-status {
+  margin-block-start: var(--oyl-space-sm);
+}
+
+/*
+ * #4726: and where that trainer does take a target, the *ERG, optional*
+ * sentence stands there instead, when the trainer may still be holding one. Its
+ * -8 px (#503, below) is for the control sentence above it, and under the
+ * button it started 8 px inside it; with a workout loaded on a landscape
+ * tablet, where that margin is 0, the two touched. The same 8 px.
+ */
+.oyl-ride__group--trainer > .oyl-button + div > .oyl-trainer__erg {
+  margin-block-start: var(--oyl-space-sm);
+}
+
+/*
  * #503: the ERG line under the control sentence. Control and ERG were one
  * sentence until then; as two, the paragraph gap between them cost the
  * workout's Ride its margin to the fold inside the Android shell
@@ -5250,7 +5690,7 @@ select.oyl-ride-picker {
    #669's stripped-floor check reads that control and not its neighbour. */
 /*
  * D1, #3833: the running workout's heading, with *More* on its line
- * (`ride/WorkoutPanel.tsx` §`KeepRidingWithout`). The line keeps the heading's
+ * (`ride/WorkoutPanel.tsx` §`WorkoutMore`). The line keeps the heading's
  * own margin under it; *More* goes to the end of the line, and under the
  * heading only where the line has no room for both.
  */
@@ -5270,14 +5710,37 @@ select.oyl-ride-picker {
 /*
  * The summary keeps `.oyl-details`' 44 px floor (SC 2.5.5) and takes no more
  * of the line than the heading does: the difference between the floor and
- * the heading's line (1.25rem × 1.2) hangs over, half above and half below.
- * So the line is as tall as the heading alone, and nothing under it moves —
- * #692's fold margins are measured with every notice standing. Closed only:
+ * the heading's line (1.25rem × 1.2) hangs over, all of it ABOVE. So the line
+ * is as tall as the heading alone, and nothing under it moves — #692's fold
+ * margins are measured with every notice standing. ⚠️ Not half below, as it
+ * was until #4699: under the heading, where a long name or "More · Sounds
+ * muted" puts it, that half ran 2 px into *End workout and save*. Above it
+ * there is only text, but for the one button the rule after these is about,
+ * and the row below is #669's 8 px away.
+ * `rideview.browser.spec.ts` §"#4685" measures it. Closed only:
  * open, *Keep riding without the workout* is under the summary, and the line
- * takes its full height so the button keeps #669's 8 px from the row below.
+ * takes its full height so the button keeps those 8 px from the row below.
  */
 .oyl-workout-head > .oyl-details:not([open]) {
-  margin-block: calc((1.5rem - 2.75rem) / 2);
+  margin-block-start: calc(1.5rem - 2.75rem);
+}
+
+.oyl-workout-head > .oyl-details:not([open]) > summary {
+  line-height: 1.5rem;
+  padding-block: calc(2.75rem - 1.5rem) 0;
+}
+
+/*
+ * #4699: with the trainer's control lost, *Ask the trainer for control* stands
+ * straight above the heading (`ride/TrainerPanel.tsx`), and what hangs over
+ * covered 20 px of it: the button that gets the trainer back. So there the row
+ * has the overhang's own height above it, and #669's 8 px; open too, so that
+ * the heading does not move under the press. Between the two is only the ride's
+ * announcer, which takes no room. With the ERG sentence between them that
+ * sentence is under the overhang, and the button is clear of it.
+ */
+.oyl-button + [data-oyl-announcer] + section > .oyl-workout-head {
+  margin-block-start: calc(2.75rem - 1.5rem + var(--oyl-space-sm));
 }
 
 /*
@@ -5359,6 +5822,25 @@ select.oyl-ride-picker {
 
 html:has(.oyl-dock--docked) {
   scroll-padding-bottom: calc(var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
+}
+
+/*
+ * The sentence of a saved workout a sync changed (`ride/WorkoutPanel.tsx`
+ * §`ChangedBySyncLine`): a line of its own above the start it describes. In
+ * a dock it takes the dock's whole width and wraps, so the start under it
+ * keeps its size, and it is set a step smaller and closer: at 200 % text on a
+ * 360 px phone with a wide font, the two together took over half the screen.
+ */
+.oyl-changed-by-sync {
+  display: block;
+  margin-block: var(--oyl-space-sm);
+}
+
+.oyl-dock--docked > .oyl-changed-by-sync {
+  flex: 0 0 100%;
+  font-size: calc(var(--oyl-font-size-md) * 0.875);
+  line-height: 1.3;
+  margin-block: 0;
 }
 
 @media (max-width: 37.49rem) and (min-height: 30rem) {
@@ -6340,9 +6822,11 @@ select.oyl-input {
 /*
  * A Pair button whose pairing is under way (#1826): `aria-busy` and
  * `aria-disabled`, so it stays a tab stop and says it is busy, and looks the
- * way an unavailable ask control does (#805), with the progress cursor.
+ * way an unavailable ask control does (#805), with the progress cursor. The
+ * same for *Try again* on a ride's shared copy (#4574).
  */
-.oyl-pairing .oyl-button[aria-busy='true'] {
+.oyl-pairing .oyl-button[aria-busy='true'],
+.oyl-shared-copy .oyl-button[aria-busy='true'] {
   cursor: progress;
   border-color: var(--oyl-color-border);
   background: var(--oyl-color-surface);
@@ -7901,6 +8385,15 @@ select.oyl-input {
       grid-column: 1 / -1;
     }
   }
+}
+
+/*
+ * A ride's shared copy that could not be worked out (#4574). The answer holds
+ * its own margins, so the height `ActivityDetailView.tsx` §`SharedFailed`
+ * keeps through another try is the whole of what the message took.
+ */
+.oyl-shared-copy__answer {
+  display: flow-root;
 }
 
 /*
@@ -10028,6 +10521,44 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * A WORKOUT RIDDEN TO ITS END (#3669) — `workout/WorkoutDone.tsx`: the Now
+ * card's own frame in its place, with two fact-size readings. No success
+ * green: "Workout complete" is a statement, and every body line is `ink`, the
+ * counts `inkMuted`, both declared pairs on `surface`. The readings wrap onto
+ * two rows where the card cannot hold them side by side, as on a phone at
+ * twice the text size.
+ */
+.oyl-workout-done {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  margin-top: var(--oyl-space-sm);
+  padding: var(--oyl-space-sm);
+}
+
+.oyl-workout-done > p {
+  margin: var(--oyl-space-xs) 0 0;
+}
+
+.oyl-workout-done > .oyl-workout-done__title {
+  font-size: var(--oyl-font-size-lg);
+  font-weight: 600;
+  margin: 0;
+}
+
+.oyl-workout-done__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-xs) var(--oyl-space-lg);
+  margin-top: var(--oyl-space-xs);
+}
+
+.oyl-workout-done__counts {
+  color: var(--oyl-color-ink-muted);
+}
+
+/*
  * THE BLOCK'S TARGET BAND (#1434) — `workout/TargetBand.tsx`
  * §TARGET_BAND_PAINTS is the same table.
  *
@@ -10430,6 +10961,16 @@ html:has(.oyl-open-world__go) {
    tiers cannot drift back into a grid of equals one tweak at a time. */
 .oyl-hud__fields--secondary .oyl-hud__value {
   font-size: 1.5rem;
+}
+
+/* #3662: the workout strip's two readings, at the size this tier's are —
+   *To go*'s — wherever this tier is sized (`WorkoutGraph.test.tsx` holds
+   each pair equal). Its own rule, not this one's selector list: that list is
+   what `hud-value-size.test.ts` reads. */
+.oyl-workout-strip__readings .oyl-hud__value {
+  font-size: 1.5rem;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 /* #259. A value that is a WORD rather than a magnitude.
@@ -10982,11 +11523,22 @@ html:has(.oyl-open-world__go) {
  * against each other. ⚠️ So this rule comes AFTER that one: it restates
  * `display`.
  *
- * ONE lane, a thin bar of the workout, and one line of text
+ * #3662: two readings (the target and the time left in the block, in the
+ * HUD's own reading and label classes at the *To go* tile's size), one lane
+ * of about 40 px (the band to ride in and the power), the whole workout's
+ * profile in the HUD's zone colours, and one line naming the next block
  * (`workout/WorkoutGraph.tsx` §WORKOUT_STRIP_PAINTS says why, and holds these
  * rules to its table). ⚠️ No well: it draws on the HUD panel's own
  * `hudSurface` with the HUD's own tokens, each a pair `tokens.ts` holds
  * against that surface.
+ *
+ * ⚠️ **Nothing here moves, and nothing costs a layer**: no transition, no
+ * animation, no filter, no shadow (#3662, the frame rule). The strip renders
+ * once a second and its box has a fixed size, so its text changes lay out
+ * nothing outside it.
+ *
+ * Its own size container, so a short strip drops what matters least first:
+ * the "Next" line, then the lane — never the readings.
  */
 .oyl-workout-strip {
   /* #1313: a hairline between the route's own lines above ("0% complete")
@@ -10994,30 +11546,48 @@ html:has(.oyl-open-world__go) {
      caption of the workout's bar. Inside the box (`border-box`), so the strip
      is still exactly the route plan's size. */
   border-top: 1px solid var(--oyl-color-hud-border);
+  container: oyl-workout-strip / size;
   display: flex;
   flex-direction: column;
-  gap: var(--oyl-space-xs);
+  gap: 2px;
   padding-top: var(--oyl-space-xs);
+}
+
+/* Target and Left side by side, each a label over its value. */
+.oyl-workout-strip__readings {
+  column-gap: var(--oyl-space-md);
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  margin: 0;
+}
+
+.oyl-workout-strip__readings .oyl-hud__label {
+  line-height: 1;
 }
 
 .oyl-workout-strip__lane {
   display: block;
   flex: 1 1 0;
   min-height: 0;
+  /* The newest reading's dot sits on its right edge (#3661's lane). */
+  overflow: visible;
   width: 100%;
 }
 
-/* `visible`: the now mark stands out above and below the bar. */
-.oyl-workout-strip__progress {
+/* `visible`: the now tick's casing stands out of the bar's ends. */
+.oyl-workout-strip__profile {
   display: block;
   flex: none;
-  height: 0.5rem;
+  height: 1.25rem;
   overflow: visible;
   width: 100%;
 }
 
 .oyl-workout-strip__text {
-  color: var(--oyl-color-hud-ink);
+  color: var(--oyl-color-hud-ink-muted);
   flex: none;
   font-size: var(--oyl-font-size-sm);
   font-variant-numeric: tabular-nums;
@@ -11026,8 +11596,51 @@ html:has(.oyl-open-world__go) {
   white-space: nowrap;
 }
 
+/* A short strip: the line goes first, then the lane. Measured in the pinned
+   Chromium: the readings are 37 px at the tier's 1.5 rem and 52 px at its
+   tablet 2.45 rem, the bar 20 px, the line 16 px, a gap 2 px. At 128 px (a
+   landscape tablet) all of it, the lane about 29 px; at 96 px (#1169's
+   802×600) no line, the lane about 30 px; at 80 px (a tablet upright, the
+   readings at 2.45 rem) the readings and the bar. */
+@container oyl-workout-strip (max-height: 7.5rem) {
+  .oyl-workout-strip__text {
+    display: none;
+  }
+}
+
+@container oyl-workout-strip (max-height: 5.25rem) {
+  .oyl-workout-strip__lane {
+    display: none;
+  }
+}
+
+/* The tablet tier, where the readings are *To go*'s 2.45 rem (and, as that
+   rule is, only while riding): the lane goes when it would be under 24 px,
+   the floor `ride-workout.browser.spec.ts` holds a lane to. ⚠️ A container
+   query reads the strip's CONTENT box, its height less the 4 px padding and
+   the 1 px hairline above. Measured in the pinned Chromium at 1280×800, the
+   strip set a pixel at a time: with no line the lane is that content height
+   less 76 px (readings 52, profile 20, two 2 px gaps), with the line less
+   94 px (the 16 px line and its gap).
+   - The lane: 76 + 24 = 100 px = 6.25 rem.
+   - The line needs no rule of its own here: it shows above the 7.5 rem
+     (120 px) cutoff above, where the lane is at least 121 − 94 = 27 px.
+   Owner ruling 2026-12-20 (#4547): at #3227's 1 : 1 window the strip is
+   6 rem, 96 px (a 91 px content box), and its lane was 15 px, so there the
+   lane is not drawn and the readings keep their size; a landscape tablet's
+   8 rem strip keeps its lane (29 px) and its line.
+   `ride-workout.browser.spec.ts` §"never leaves the lane under its floor"
+   sets the strip to every height from 80 to 136 px. */
+@media (min-width: 46rem) and (min-height: 47rem) {
+  @container oyl-workout-strip (height < 6.25rem) {
+    .oyl-game--riding .oyl-workout-strip__lane {
+      display: none;
+    }
+  }
+}
+
 /* What is asked is dashed; what the rider is doing is solid. */
-.oyl-workout-strip__target {
+.oyl-workout-strip__band {
   fill: none;
   stroke: var(--oyl-color-hud-ink-muted);
   stroke-dasharray: 5 3;
@@ -11041,6 +11654,23 @@ html:has(.oyl-open-world__go) {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The newest reading: a round dot over a wider `hudSurface` one. */
+.oyl-workout-strip__newest-casing {
+  fill: none;
+  stroke: var(--oyl-color-hud-surface);
+  stroke-linecap: round;
+  stroke-width: 9;
+  vector-effect: non-scaling-stroke;
+}
+
+.oyl-workout-strip__newest {
+  fill: none;
+  stroke: var(--oyl-color-hud-ink);
+  stroke-linecap: round;
+  stroke-width: 5;
   vector-effect: non-scaling-stroke;
 }
 
@@ -11061,21 +11691,54 @@ html:has(.oyl-open-world__go) {
   vector-effect: non-scaling-stroke;
 }
 
-.oyl-workout-strip__track {
+/* The profile: every block at its height, in its zone's HUD colour. */
+.oyl-workout-strip__zone--1 {
+  fill: var(--oyl-color-hud-zone1);
+}
+
+.oyl-workout-strip__zone--2 {
+  fill: var(--oyl-color-hud-zone2);
+}
+
+.oyl-workout-strip__zone--3 {
+  fill: var(--oyl-color-hud-zone3);
+}
+
+.oyl-workout-strip__zone--4 {
+  fill: var(--oyl-color-hud-zone4);
+}
+
+.oyl-workout-strip__zone--5 {
+  fill: var(--oyl-color-hud-zone5);
+}
+
+.oyl-workout-strip__zone--6 {
+  fill: var(--oyl-color-hud-zone6);
+}
+
+.oyl-workout-strip__zone--7 {
+  fill: var(--oyl-color-hud-zone7);
+}
+
+/* Ridden: a line under the bar from the start to now. */
+.oyl-workout-strip__ridden {
   fill: none;
-  stroke: var(--oyl-color-hud-border);
-  stroke-width: 1;
+  stroke: var(--oyl-color-hud-ink);
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
-.oyl-workout-strip__done {
-  fill: var(--oyl-color-hud-ink-muted);
+.oyl-workout-strip__now-casing {
+  fill: none;
+  stroke: var(--oyl-color-hud-surface);
+  stroke-width: 6;
+  vector-effect: non-scaling-stroke;
 }
 
 .oyl-workout-strip__now {
   fill: none;
   stroke: var(--oyl-color-hud-ink);
-  stroke-width: 3;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
@@ -11850,6 +12513,63 @@ html:has(.oyl-open-world__go) {
   white-space: nowrap;
 }
 
+/* #4591: a rider's own draft strength on a group ride in a room — its label,
+   the slider and the figure it stands at, on ONE row, so the actions panel
+   grows by one control's height. The slider gives up width, never the label
+   or the figure (#512's reason, under `.oyl-hud .oyl-sound__mute`), and keeps
+   its 2.75 rem floor (SC 2.5.5). The figure's width is fixed at its widest,
+   "100 %", so the slider does not change length under the thumb as it moves.
+   `ride-room.browser.spec.ts` §"#4591" measures it. */
+.oyl-hud__draft-strength {
+  display: flex;
+  align-items: center;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-hud__draft-strength-slider {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--oyl-space-sm);
+  min-width: 0;
+}
+
+.oyl-hud__draft-strength-slider input[type='range'] {
+  flex: 1;
+}
+
+.oyl-hud__draft-strength-label,
+.oyl-hud__draft-strength-value {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.oyl-hud__draft-strength-value {
+  min-inline-size: 3.25em;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* ⚠️ #4591: NOT DRAWN ON A PHONE'S OVERLAY, either way up — measured, not
+   chosen. A row more in the actions panel put that panel over the leaning
+   rider on every upright phone (360×752, 360×800, and 390×844 with sounds
+   on), ran it and the route panel 3 px off a 736×360 stage, and pushed the
+   lifted sound row 4 px into the primary readings at 844×390. Sharing the
+   room's row does not fit either: upright with sounds on, *Follow*, *Report*,
+   the mute and the volume leave it 15 px. So on those two layouts the control
+   is not displayed — out of the tab order and the accessibility tree too, so
+   no rider is offered a control another cannot see. The owner ruled on
+   2026-12-20 (#4602, option (c)) that it stays so: a rider on a phone sets
+   their strength on the room panel before the ride (`rooms/RoomPanel.tsx`)
+   and rides at that. `ride-room.browser.spec.ts` §"#4591" holds both halves
+   of this rule, and §"#4602" the panel's slider. */
+@media (min-width: 46rem) and (min-height: 22.5rem) and (max-height: 30rem),
+  (min-width: 22.5rem) and (width < 46rem) and (min-height: 47rem) {
+  .oyl-game--riding .oyl-hud__draft-strength {
+    display: none;
+  }
+}
+
 .oyl-hud__report-reasons {
   display: flex;
   flex-basis: 100%;
@@ -12054,6 +12774,8 @@ html:has(.oyl-open-world__go) {
 }
 
 .oyl-sound input[type='range'],
+.oyl-hud__draft-strength input[type='range'],
+.oyl-rooms__strength input[type='range'],
 .oyl-sounds input[type='range'],
 .oyl-menu-sounds input[type='range'],
 .oyl-music input[type='range'] {
@@ -13626,9 +14348,12 @@ html:has(.oyl-open-world__go) {
  * ⚠️ #419: **what gives way is the strip's one line, which is stacked here as
  * in #1169's band**, because 262 px is narrower than the 271 px it overflowed
  * there; the route plan and the strip are 6 rem, one line taller, so #1307's
- * size parity holds and the lane keeps its 36 px. **The 6 rem plan and the
- * stacking are for exactly 1 : 1 only**: a landscape near-square window
- * (1000×850) is not narrowed as far, and keeps #2070's 8 rem plan and one line.
+ * size parity holds. Since #3662 the readings are *To go*'s 2.45 rem here, so
+ * the strip's lane gives way too (§"THE RUNNING WORKOUT'S STRIP ON THE HUD",
+ * owner ruling 2026-12-20) and the readings keep their size. **The 6 rem plan
+ * and the stacking are for exactly 1 : 1 only**: a landscape near-square
+ * window (1000×850) is not narrowed as far, and keeps #2070's 8 rem plan and
+ * one line.
  *
  * The actions panel keeps its 20 rem while it holds only the actions row: it
  * starts at x = 572, inside the box's width, but below it (from y = 769 in a
@@ -15454,6 +16179,11 @@ html:has(.oyl-open-world__go) {
   }
 
   .oyl-game--riding .oyl-hud__fields--secondary .oyl-hud__value {
+    font-size: 2.45rem;
+  }
+
+  /* #3662: the workout strip's readings, at this tier's size here too. */
+  .oyl-game--riding .oyl-workout-strip__readings .oyl-hud__value {
     font-size: 2.45rem;
   }
 

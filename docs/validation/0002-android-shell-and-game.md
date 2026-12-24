@@ -1927,7 +1927,7 @@ adb logcat | grep -i "BluetoothLe"
 | S1 | ⚠️ **The stall rescue — the one that matters.** Ride screen, control taken, start a saved workout with a long steady block at a target you can hold but not comfortably (≥ 200 W). Ride 60 s. Then **stop pushing**: let cadence fall steadily towards zero over 10–15 s without stopping the recording | As cadence falls under ~50 rpm the target should drop to **two thirds** (a `0x05`); once cadence is at or below **10 rpm** a `0x05` at the trainer's **minimum** — and **no `0x08` anywhere**. **Power must FALL** as the rider slows: the brake lets go of the legs. If power holds or rises, the rescue does not work on this trainer: stop and record it |
 | S2 | From S1's stall, start pedalling again and settle at a comfortable cadence | The target steps back: two thirds while cadence is under 50 rpm, then — only after about **8 s** steady — the full target. It should **not** flap between full and eased while cadence hovers near 50 |
 | S3 | A workout with a **free-ride block** after an ERG block. Ride into the free ride and let cadence fall | One `0x05` at the trainer's minimum as the block starts, no `0x08`, and power **falls** with cadence — the previous interval's target is gone |
-| S4 | During an ERG block, press **Pause** while pedalling; keep pedalling slowly for 10 s; then **Resume** | On Pause one `0x05` at the minimum, no `0x08`; power falls with cadence while paused. On Resume the interval's target comes back within a second or two |
+| S4 | During an ERG block, press **Pause** while pedalling; keep pedalling slowly for 10 s; then **Resume** | On Pause one `0x05` at the minimum, no `0x08`; power falls with cadence while paused. On Resume the interval's target comes back within a second or two — or, when it is more than 50 W above the minimum, as a ramp of one `0x05` a second over about five seconds, ending at it (#4425) |
 | S5 | [#542](https://github.com/openzigs/onyourleft/issues/542). A saved workout with a steady block of at least two minutes. Ride it at a comfortable cadence, with the logcat above running, and count the `0x05` writes in each whole minute of the block | **One** `0x05` at the block's start and **none** after it while the target is unchanged — so 1 in the first minute and 0 in each after. A retry appears only after a write that was refused or not answered. Before #542 this was about one a second (14 in 16 s) |
 | S6 | [#567](https://github.com/openzigs/onyourleft/issues/567). ⚠️ **Manual ERG, no workout.** Ride screen, control taken, **no workout running**. Set **150 W** on the Trainer panel's ERG form and ride 60 s. Then stop pushing: let cadence fall from about 70 rpm towards zero over 10–15 s, as in the 2026-09-25 run below | As cadence falls under ~50 rpm the app writes a `0x05` at **100 W** (two thirds of 150), and at or below **10 rpm** a `0x05` at the trainer's **minimum** — **no `0x08` anywhere**. The Trainer panel shows **Eased**, the reason, and *Your 150 W comes back by itself…*. **Power must FALL before the trainer's own firmware lets go** (about 9 s under 40 rpm on this machine): the first `0x05` should be in the log well before that |
 | S7 | From S6's stall, pedal again and settle at a comfortable cadence | `0x05` at 100 W while cadence is under 50 rpm, then — only after about **8 s** steady — `0x05` at **150 W**, and the **Eased** notice goes. No flapping |
@@ -4177,6 +4177,367 @@ below is what decides whether this stays on.
 | AH-1542-2 | **Cool again (AH3, 25–26 °C)**, same build: AH1–AH7 for 5 minutes with `&town=countryside&levers=-ground-clutter,-land-boundaries,-land-planting` added to AH4's URL. `RUN=1542-off` |
 | AH-1542-3 | Only if `1542-on` is over #1523's limit (GPU p50 at or above 848 MHz, or frames over 20 ms above 0.2 %) and `1542-off` is not: one more 5-minute run each with `-land-planting`, `-land-boundaries`, `-ground-clutter`, `-hedge-breaks` and `-small-stones` alone, cooling between, to name the change to switch off. `RUN=1542-no-<lever>` |
 | AH-1542-4 | Write the rows into the table above. Draw calls in `1542-on` at or below `1542-off`, triangles below. By eye, the panel off (`&panel=0&at=`): at 1 150 hedgerow trees along the fields and open pasture beyond, and on one side the gap between two fields left open; at 1 500 a wood's scrubby edge on one side and a fenced wood behind a strip of field on the other; at 1 780 a park's specimen trees. Post the rows on #1542 and #733 |
+
+### #4638's rows — the frame's room, and smooth edges the tablet can afford
+
+[#4638](https://github.com/openzigs/onyourleft/issues/4638): a moving realistic ride on the
+tablet, the top rung held, read with this part's instrument for **240 s** a run, each from a
+cool-down to 26.1–26.5 °C skin. `script` is the page's own script time a frame over 90 s of the
+run (`Performance.getMetrics` over the devtools socket), which this part did not read before.
+
+**Two switches on the owner's page draw the candidates** (`realistic/config.ts` §`smooth`,
+§`scale`): `smooth=none|fxaa|msaa` draws that edge smoothing in place of the rung's own, and
+`scale=` holds the render scale under a ceiling in (0, 1]. The Android app on a screen of two
+pixels a CSS pixel starts a realistic ride as `smooth=fxaa&scale=0.83` draws it (`quality.ts`
+§`startingEdgeSmoothing`); the page itself draws the ladder's own rung unless told.
+
+⚠️ **The Central Park rows are not reproducible from `main` alone.** That road is on the page
+only on spike 0051's branch (`town=central-park`, its baked map data beside it), so those rows were
+read on a build of each side merged with that page. The `town=streets` rows are `main`'s page.
+
+| Step | What to do |
+|---|---|
+| AH-4638-1 | **Before**: build `main` with the road's page staged, and run AH1–AH7 for 240 s, AH4's URL with the road added. `RUN=B1`, `B2` |
+| AH-4638-2 | **Cool again (AH3)**, the build with #4638: the same. `RUN=A1`, `A2` |
+| AH-4638-3 | **Cool again**, the same build, one run for each of `&smooth=fxaa`, `&smooth=msaa`, `&scale=0.83`, `&scale=0.83&smooth=fxaa` and `&layers=-vegetation` |
+| AH-4638-4 | By eye, the panel off and the frame held (`&panel=0&at=700`): the same view with nothing added, and with `&scale=0.83&smooth=fxaa` |
+| AH-4638-5 | **Cool again**, the same build, on `&town=streets`: `&smooth=fxaa` and `&scale=0.83&smooth=fxaa`, two runs each, a second run of each side with nothing added, and then **with the ladder free** (`ladder=0` left out) what ships, `&scale=0.83&smooth=fxaa`, on both roads |
+
+| run | build | road | added to the URL | presents / s | present p50 / p90 / p95 / p99 ms | > 20 ms % | GPU mean MHz | script ms / frame | skin start / end °C | CPU app / WebView % | Graphics MiB | triangles / draw calls |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| B1 | `main` | Central Park | — | 49.58 | 16.64 / 33.27 / 33.28 / 49.89 | 19.98 | 708.7 | 19.79 | 26.2 / 33.2 | 57.7 / 112.1 | 352.0 | 106 679 / 40 |
+| B2 | `main` | Central Park | — | 49.05 | 16.64 / 33.27 / 33.28 / 49.81 | 21.24 | 701.5 | 20.05 | 26.3 / 34.9 | 59.7 / 111.7 | 350.0 | 106 677 / 40 |
+| A1 | #4638 | Central Park | — | 54.00 | 16.64 / 33.22 / 33.27 / 33.30 | 10.27 | 734.0 | 15.19 | 26.1 / 34.7 | 65.1 / 114.0 | 356.0 | 106 340 / 40 |
+| A2 | #4638 | Central Park | — | 53.74 | 16.64 / 33.24 / 33.27 / 33.37 | 10.55 | 728.3 | 15.30 | 26.5 / 35.6 | 63.2 / 111.1 | 358.1 | 106 264 / 40 |
+| Afxaa | #4638 | Central Park | `smooth=fxaa` | 50.81 | 16.64 / 33.26 / 33.28 / 66.54 | 12.93 | 791.6 | 15.70 | 26.3 / 36.2 | 62.0 / 103.9 | 387.8 | 106 195 / 41 |
+| Amsaa | #4638 | Central Park | `smooth=msaa` | 29.08 | 16.65 / 99.82 / 116.45 / 133.08 | 38.74 | 845.9 | 18.88 | 26.3 / 36.2 | 41.8 / 81.1 | 518.2 | 106 734 / 41 |
+| As83 | #4638 | Central Park | `scale=0.83` | 54.31 | 16.64 / 16.78 / 33.27 / 33.30 | 9.52 | 595.6 | 15.08 | 26.3 / 34.1 | 65.6 / 105.5 | 324.1 | 106 293 / 40 |
+| As83fxaa | #4638 | Central Park | `scale=0.83&smooth=fxaa` | 53.68 | 16.64 / 33.22 / 33.27 / 33.38 | 10.38 | 696.5 | 15.26 | 26.3 / 34.9 | 65.9 / 114.2 | 349.1 | 106 180 / 41 |
+| As83fxaa2 | #4638 | Central Park | `scale=0.83&smooth=fxaa` | 53.25 | 16.64 / 33.26 / 33.27 / 49.89 | 11.39 | 688.3 | 15.63 | 26.3 / 34.9 | 62.9 / 125.2 | 349.0 | 106 413 / 41 |
+| Anoveg | #4638 | Central Park | `layers=-vegetation` | 54.99 | 16.64 / 16.73 / 33.27 / 33.30 | 8.47 | 662.2 | 14.81 | 26.3 / 34.8 | 65.7 / 132.9 | 336.7 | 60 240 / 32 |
+| Bstreets | `main` | `town=streets` | — | 57.29 | 16.63 / 16.66 / 16.74 / 33.28 | 3.81 | 779.3 | 11.82 | 26.2 / 35.2 | 55.6 / 86.5 | 368.9 | 101 419 / 37 |
+| Astreets | #4638 | `town=streets` | — | 57.42 | 16.63 / 16.66 / 16.74 / 33.28 | 3.83 | 785.8 | 11.32 | 26.4 / 34.9 | 68.5 / 92.7 | 368.1 | 101 417 / 37 |
+| Astreets83fxaa | #4638 | `town=streets` | `scale=0.83&smooth=fxaa` | 56.91 | 16.63 / 16.66 / 16.70 / 49.89 | 3.73 | 740.7 | 11.32 | 26.4 / 33.9 | 61.0 / 93.1 | 348.0 | 101 421 / 38 |
+| Afxaa2 | #4638 | Central Park | `smooth=fxaa` | 50.60 | 16.64 / 33.26 / 33.28 / 66.53 | 13.77 | 786.8 | 15.86 | 26.3 / 36.5 | 70.1 / 103.9 | 386.2 | 106 072 / 41 |
+| Bstreets2 | `main` | `town=streets` | — | 57.38 | 16.63 / 16.66 / 16.75 / 33.28 | 3.86 | 786.1 | 11.89 | 26.4 / 35.3 | 56.5 / 98.3 | 364.5 | 101 414 / 37 |
+| Astreets2 | #4638 | `town=streets` | — | 57.45 | 16.63 / 16.66 / 16.74 / 33.28 | 3.76 | 786.3 | 11.22 | 26.4 / 33.0 | 60.8 / 103.7 | 365.8 | 101 418 / 37 |
+| Astreetsfxaa | #4638 | `town=streets` | `smooth=fxaa` | 55.53 | 16.63 / 16.65 / 16.73 / 49.92 | 4.36 | 800.9 | 11.12 | 21.2 / 31.4 | 63.1 / 82.3 | 398.4 | 101 427 / 38 |
+| Astreetsfxaa2 | #4638 | `town=streets` | `smooth=fxaa` | 52.28 | 16.64 / 16.68 / 33.27 / 66.55 | 7.63 | 815.9 | 11.87 | 26.0 / 34.5 | 54.9 / 80.6 | 402.5 | 101 427 / 38 |
+| Astreets83fxaa2 | #4638 | `town=streets` | `scale=0.83&smooth=fxaa` | 56.83 | 16.63 / 16.66 / 16.69 / 49.87 | 3.59 | 737.0 | 11.27 | 26.4 / 34.3 | 67.6 / 87.3 | 347.7 | 101 418 / 38 |
+| Free83streets (600 s) | #4638 | `town=streets` | `scale=0.83&smooth=fxaa`, ladder free | 56.87 | 16.63 / 16.66 / 16.70 / 49.88 | 3.57 | 743.1 | 11.31 | 26.5 / 35.3 | 68.2 / 88.6 | 349.8 | 101 929 / 38 |
+| Free83cp | #4638 | Central Park | `scale=0.83&smooth=fxaa`, ladder free | 53.80 | 16.64 / 33.25 / 33.27 / 33.33 | 10.70 | 691.2 | 15.35 | 26.3 / 35.2 | 65.5 / 104.7 | 347.5 | 106 271 / 41 |
+
+⚠️ `Astreetsfxaa` began on a tablet that had been idle for hours (21.2 °C), outside AH3's band; it
+is the better of its two runs. The second round was read after the first on the same day.
+
+**The long intervals**, counted from the same presents (every run's first second is in them):
+
+| Frame | road | over 34 ms % | over 51 ms | over 67 ms |
+|---|---|---|---|---|
+| `main` | `town=streets` | 0.46, 0.34 | 14, 12 | 7, 8 |
+| unsmoothed | `town=streets` | 0.38, 0.42 | 15, 11 | 9, 9 |
+| `smooth=fxaa` | `town=streets` | 1.95, 3.74 | 116, 297 | 28, 112 |
+| `scale=0.83&smooth=fxaa` | `town=streets` | 1.13, 1.06 | 57, 52 | 19, 14 |
+| the same, ladder free, 600 s | `town=streets` | 1.09 | 136 | 36 |
+| `main` | Central Park | 1.19, 1.02 | 15, 11 | 9, 6 |
+| unsmoothed | Central Park | 0.77, 0.85 | 14, 14 | 7, 6 |
+| `smooth=fxaa` | Central Park | 3.21, 2.84 | 201, 168 | 64, 58 |
+| `scale=0.83&smooth=fxaa` | Central Park | 0.92, 1.06 | 31, 40 | 8, 14 |
+| the same, ladder free | Central Park | 0.77 | 23 | 11 |
+
+What the rows say:
+
+- **The frame on Central Park is held up by the page's script, not by the GPU.** `main` spends
+  19.8 to 20.1 ms of a 16.7 ms frame in script with the GPU's clock at 702 to 709 of its 848 MHz.
+  #4638's saving (a ground blob with no ground under it no longer searches the whole landform)
+  takes 4.6 ms of that, and the frame rate goes from 49.1–49.6 to 53.7–54.0.
+- **The trees are not what holds it.** With no vegetation at all the frame rate moves by one.
+- **On `town=streets` there was nothing to save**: 57.3 before and 57.4 after, and 56.9 smoothed,
+  with the GPU's clock 39 MHz under `main`'s.
+- **`msaa` is not affordable** (29 a second, and 162 MiB more graphics memory), and `fxaa` at
+  full resolution costs three a second. **At 0.83 of the pixels `fxaa` costs the GPU less than
+  the pixels given up** (688–697 MHz, under `main`'s), and the frame rate is 0.4 under the
+  unsmoothed frame's on Central Park and 0.6 on `town=streets`. That is four above `main`'s on
+  Central Park and 0.5 below it on `town=streets`; two runs of one configuration differed by 0.1
+  to 0.5.
+- **Why it does not ship at full resolution, which is sharper**: the owner's direction of
+  2026-12-22 is to prefer it unless a street route shows a reason not to, and the reason is
+  choppiness. On `town=streets` the GPU is at its ceiling with it (801 and 816 of 848 MHz) and
+  the frame misses by several refreshes at a time: 28 and 112 intervals over 67 ms in 240 s,
+  where 0.83 has 19 and 14 and `main` 7 and 8. Central Park says the same. No row here, `main`'s
+  among them, meets epic #4637's "none over 67 ms".
+- **With the ladder free, what ships stays at the top rung** for all of both rides, at the rates
+  it holds with the ladder held.
+- Every run ended at thermal status 0.
+
+### #4639's rows — the clear day's light, the grade, the road's hue and the surfaces' variation
+
+[#4639](https://github.com/openzigs/onyourleft/issues/4639): a moving realistic ride on the
+tablet, read with this part's instrument for **240 s** a run, each from a cool-down toward
+26.5 °C skin, every run with what the Android app starts a ride at since #4638
+(`scale=0.83&smooth=fxaa`). The build is commit `e115f64b7` of #4639's branch, which is `main` at
+`fe74b9a52` with #4638 merged in, as a test package of its own beside the owner's app.
+
+**Before and after are one build.** *Before* adds
+`levers=-clear-light,-tarmac-hue,-surface-variation` (`realistic/config.ts`), which draws ADR 0026
+D-9's solved light under three's own AgX, the road in its tint and neither surface varied, as
+`main` with #4638 draws it. `Bs1` and `Bs2` read 740.9 and 735.8 MHz where #4638's own rows on
+this road (`Astreets83fxaa`, `Astreets83fxaa2` above) read 740.7 and 737.0, so the levers do put
+the cost back. `Axs` takes out the variation alone.
+
+⚠️ **These rows were read with the clear day's haze at 0.62 of its density.** Review raised it to
+`world.ts`'s floor, 0.68 at sea level (ADR 0117 D-1.5). It is one number handed to the same shader,
+so no work was added or taken away; the rows were not read again.
+
+`script / frame` is the page's script time over 90 s of the run divided by the frames its own
+`requestAnimationFrame` turned **in the same 90 s** (`Performance.getMetrics` over the devtools
+socket). ‡ marks a run whose frames were counted over 5 s after the window instead, before the
+counter was moved. `script / s` is the same script time by the clock, whatever was drawn.
+
+| Step | What to do |
+|---|---|
+| AH-4639-1 | **Before**: the build with #4639, AH1–AH7 for 240 s on `&town=streets`, AH4's URL with `&ladder=0&scale=0.83&smooth=fxaa&levers=-clear-light,-tarmac-hue,-surface-variation`. `RUN=Bs1`, `Bs2` |
+| AH-4639-2 | **Cool again (AH3)**, the same without `levers=`. `RUN=As1`, `As2` |
+| AH-4639-3 | **Cool again**, both sides on the valley road (no `town=`). `RUN=Bv1`, `Bv2`, `Av1`, `Av2` |
+| AH-4639-4 | **Cool again**, both sides on `&town=streets` **with the ladder free** (`ladder=0` left out). `RUN=Bsf`, `Asf` |
+| AH-4639-5 | **Cool again**, `&town=streets`, the ladder held, `&levers=-surface-variation` alone. `RUN=Axs` |
+
+| run | frame | road | ladder | presents / s | present p50 / p90 / p95 / p99 ms | > 20 ms % | GPU mean MHz | script ms / frame | script ms / s | skin start / end °C | CPU app / WebView % | Graphics MiB | triangles / draw calls |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | held | 56.71 | 16.63 / 16.66 / 16.71 / 49.9 | 3.6 | 740.9 | 11.28 ‡ | 675.9 | 24.0 / 30.8 | 79.2 / 84 | 361.8 | 101 419 / 38 |
+| Bs2 | before | `town=streets` | held | 56.86 | 16.63 / 16.66 / 16.71 / 49.89 | 3.74 | 735.8 | 11.34 | 675.3 | 26.2 / 34.4 | 70.5 / 104.3 | 348 | 101 417 / 38 |
+| As1 | with #4639 | `town=streets` | held | 56.18 | 16.63 / 16.66 / 16.75 / 49.9 | 4.54 | 782.6 | 11.43 ‡ | 673.6 | 26.2 / 32.8 | 59.5 / 85.5 | 356 | 101 425 / 38 |
+| As2 | with #4639 | `town=streets` | held | 56.28 | 16.63 / 16.66 / 16.75 / 49.9 | 4.38 | 779.7 | 11.42 | 673.7 | 26.0 / 34.1 | 60.9 / 82.2 | 347.4 | 101 419 / 38 |
+| Axs | without the variation | `town=streets` | held | 57.15 | 16.63 / 16.66 / 16.71 / 33.46 | 3.61 | 748.9 | 11.39 | 675.7 | 26.3 / 34.2 | 57.9 / 85.3 | 357.8 | 101 424 / 38 |
+| Bsf | before | `town=streets` | free | 57.08 | 16.63 / 16.66 / 16.7 / 49.89 | 3.46 | 739 | 11.42 | 680.7 | 26.4 / 34.1 | 63.5 / 94.1 | 358.4 | 101 417 / 38 |
+| Asf | with #4639 | `town=streets` | free | 56.05 | 16.63 / 16.66 / 16.75 / 49.91 | 4.62 | 767.2 | 11.43 | 669.7 | 26.3 / 34.5 | 66.9 / 81.2 | 346.4 | 101 415 / 38 |
+| Bv1 | before | the valley road | held | 59.53 | 16.63 / 16.66 / 16.67 / 16.75 | 0.59 | 719.6 | 10.09 ‡ | 606.7 | 26.5 / 31.1 | 82.4 / 80.6 | 320.8 | 136 360 / 35 |
+| Bv2 | before | the valley road | held | 59.21 | 16.63 / 16.66 / 16.67 / 16.82 | 0.83 | 725.3 | 10.25 | 611.0 | 26.3 / 31.8 | 84.3 / 82 | 332 | 136 318 / 35 |
+| Av1 | with #4639 | the valley road | held | 58.51 | 16.63 / 16.66 / 16.68 / 33.27 | 1.75 | 764.4 | 10.24 ‡ | 606.0 | 26.4 / 31.5 | 77.9 / 82.4 | 331.9 | 136 324 / 35 |
+| Av2 | with #4639 | the valley road | held | 58.34 | 16.63 / 16.66 / 16.68 / 33.27 | 1.82 | 765.4 | 10.37 | 611.0 | 26.3 / 32.5 | 84.5 / 82.1 | 342.4 | 136 298 / 35 |
+
+**The long intervals**, counted from the same presents, the rungs the page drew, and the thermal
+status the run ended at:
+
+| run | frame | road | over 34 ms % | over 51 ms | over 67 ms | rungs drawn | thermal status |
+|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | 1.33 | 79 | 23 | realistic | 0 |
+| Bs2 | before | `town=streets` | 1.18 | 58 | 20 | realistic | 0 |
+| As1 | with #4639 | `town=streets` | 1.46 | 83 | 15 | realistic | 0 |
+| As2 | with #4639 | `town=streets` | 1.46 | 94 | 16 | realistic | 0 |
+| Axs | without the variation | `town=streets` | 1.00 | 51 | 11 | realistic | 0 |
+| Bsf | before | `town=streets` | 1.19 | 56 | 15 | realistic | 0 |
+| Asf | with #4639 | `town=streets` | 1.65 | 98 | 14 | realistic | 0 |
+| Bv1 | before | the valley road | 0.15 | 7 | 5 | realistic | 0 |
+| Bv2 | before | the valley road | 0.20 | 10 | 7 | realistic | 0 |
+| Av1 | with #4639 | the valley road | 0.44 | 24 | 10 | realistic | 0 |
+| Av2 | with #4639 | the valley road | 0.56 | 36 | 11 | realistic | 0 |
+
+⚠️ `Bs1` began at 24.0 °C, below AH3's band: the tablet had been idle. Every other run began at
+26.0 to 26.5 °C.
+
+What the rows say:
+
+- **The GPU's clock rises by 5.8 % on `town=streets` and 5.9 % on the valley road**, the ladder
+  held: 738.4 to 781.2 MHz and 722.5 to 764.9 MHz, the means of two runs a side. With the ladder
+  free it is 739.0 to 767.2 MHz, 3.8 %. #4639's limit is 10 %.
+- **Against `main` as it stood before #4638** (`Bstreets`, `Bstreets2` above: 779.3 and 786.1 MHz
+  unsmoothed at full resolution), the frame with #4638 and #4639 together reads 781.2 MHz: level.
+- **Most of it is the surfaces' variation.** With the variation alone taken out (`Axs`, one run)
+  the clock is 748.9 MHz, 1.4 % over *before*, and the frame rate is *before*'s. The light, the
+  grade and the road's hue are that 1.4 %; the tarmac's tone, the grass's tone and the worn verge
+  are the other 32 MHz.
+- **The frame rate falls by 0.6 a second on `town=streets` and 0.9 on the valley road**: 56.8 to
+  56.2 and 59.4 to 58.4. Presents over 20 ms go from 3.7 % to 4.5 % and from 0.7 % to 1.8 %. On
+  the valley road, where *before* missed almost nothing, intervals over 34 ms go from 0.15–0.20 %
+  to 0.44–0.56 %.
+- **The page's script time by the clock does not move**: 675.3 and 673.7 ms a second on
+  `town=streets`, 611.0 and 611.0 on the valley road. **Per frame it reads 0.08 to 0.12 ms more**
+  (11.34 to 11.42, 10.25 to 10.37), because the same script time is divided by fewer frames. The
+  ‡ runs say the same with the weaker count. Against `main` before #4638 (11.82 and 11.89) it is
+  0.4 ms less.
+- **With the ladder free the ride stays at the top rung** for all of both sides' runs.
+- Every run ended at thermal status 0. Graphics memory does not move (346 to 362 MiB on
+  `town=streets` on both sides): nothing here adds a texture.
+
+### #4682's rows — soft shade worked out on the device
+
+[#4682](https://github.com/openzigs/onyourleft/issues/4682): the window of shade that follows the
+rider (`shade-window.ts`, ADR 0117 D-5). **Before and after are one build**: *before* adds
+`levers=-shade` (`realistic/config.ts`), which builds the road's and the ground's programs without
+the shade's code and bakes nothing, as `main` before #4682 draws them.
+
+⚠️ **The tablet rows below are empty, and they are the owner's.** #4682's scope note of 2026-12-23
+ruled out an install or a run on the tablet for the lane that built it, so what follows is measured
+on a desktop computer and the steps for the tablet are written out. The acceptance criterion
+*"a moving tablet run before and after, quality held and free, against the epic's smoothness
+check"* is open until those rows are filled.
+
+#### Measured on a desktop, 2026-12-23
+
+The pinned Chromium on a desktop computer's own GPU (not SwiftShader), 1280 × 800, the realistic
+top rung held (`ladder=0`), both sides at the display's 60 a second. `script / frame` is this
+part's own figure: the page's script time over 30 s of a moving ride divided by the frames its
+`requestAnimationFrame` turned in the same 30 s (`Performance.getMetrics`). Two runs a side, turn
+about. Calls and triangles are the page's means over its window, counted at the WebGL entry
+points, so a bake's own passes are in them.
+
+| road | frame | script ms / frame | script ms / s | intervals over 20 ms | draw calls | triangles | windows baked in 45 s | the last bake cast |
+|---|---|---|---|---|---|---|---|---|
+| the valley road | before | 2.34, 2.37 | 140.1, 142.0 | 0, 0 | 34 | 152 623, 152 627 | 0 | nothing |
+| the valley road | with #4682 | 2.38, 2.38 | 142.9, 143.0 | 0, 0 | 34 | 152 799, 152 802 | 18 | 213 crowns, 36 boxes |
+| `town=streets` | before | 3.74, 3.83 | 224.6, 230.0 | 0, 0 | 41 | 98 718, 98 718 | 0 | nothing |
+| `town=streets` | with #4682 | 3.80, 3.76 | 227.7, 225.4 | 0, 0 | 41 | 98 817, 98 817 | 18 | 89 crowns, 60 boxes |
+
+- **Script time rises by 0.02 to 0.05 ms a frame on the valley road and by nothing that can be
+  told from the run-to-run spread in the town** (3.74 and 3.83 before, 3.80 and 3.76 with it).
+- **A piece of a bake is 0.1 ms of script, and none was over 0.2 ms**, on a build with a clock put
+  round the view's one call (`three-renderer.ts` §`ThreeGameView` `#bakeShade`) for this reading
+  only: 16 bakes on each road, each of the seven working pieces read apart, at the browser's 0.1 ms
+  clock. A frame with no piece read 0.0. The first window, baked whole with its three programs
+  compiled, took 4.2 and 5.0 ms: the product does that one while the ride loads
+  (`ThreeGameView.prepare`).
+- **The world's own frame is unchanged**: five held frames (`at=700`; `route=signs&at=380`;
+  `town=streets&at=1300`; `town=parks&at=1300`; `route=village&at=820`) submit the same draw calls
+  and triangles with the shade and without it (38 / 146 977, 32 / 146 548, 41 / 103 052,
+  39 / 116 988, 45 / 166 580).
+- **A bake is 8 to 10 draw calls over six frames in every 24 m ridden**, three on a frame at the
+  most (a wipe, the crowns, the boxes), and 80 triangles a crown and 12 a box, drawn once from the
+  sun and once from above: 34 944 triangles a bake on the valley road and 15 680 in the town, which
+  is the 176 and the 99 more a frame the means above show.
+- **Texture memory: 3 932 160 bytes** (3.75 MiB) while a rung works the shade out, none on a rung
+  that does not: three targets of 512² and three of 256², four bytes a texel
+  (`shade-window.ts` §`shadeWindowBytes`, held under `realistic-budget.ts`
+  §`REALISTIC_SHADE_WINDOW_BYTES`).
+
+⚠️ None of this is the tablet's frame time. A desktop GPU does not say what two more texture reads
+a fragment of ground cost the tablet's, which is the larger half of the question.
+
+#### For the owner, on the tablet
+
+The epic's smoothness check ([#4637](https://github.com/openzigs/onyourleft/issues/4637),
+2026-12-22): over a moving ride of at least ten minutes, at least 99 of 100 frames arrive on time
+for the rate that is held, and none takes longer than 67 ms once the ride is under way; the same
+in a town, and when the tablet is warm. So each run here is **600 s**, not this part's 240.
+
+| Step | What to do |
+|---|---|
+| AH-4682-1 | **Before**: the build with #4682, AH1–AH7 for 600 s on `&town=streets`, AH4's URL with `&ladder=0&scale=0.83&smooth=fxaa&levers=-shade`. `RUN=Bs1`, `Bs2` |
+| AH-4682-2 | **Cool again (AH3)**, the same without `levers=`. `RUN=As1`, `As2` |
+| AH-4682-3 | **Cool again**, both sides on the valley road (no `town=`). `RUN=Bv1`, `Av1` |
+| AH-4682-4 | **Cool again**, both sides on `&town=streets` **with the ladder free** (`ladder=0` left out). `RUN=Bsf`, `Asf`. The shade is worked out on the top rung alone (`quality.ts` §`QualitySettings.deviceShade`), so note the rungs drawn: a run that leaves the top rung stops baking, and the page's `shadeBakes` stops rising |
+| AH-4682-5 | **By eye**, held: `&town=parks&at=1300&panel=0` with and without `&levers=-shade`, and one moving minute under trees watching the ground near the rider for a pop or a crawl as the window is drawn again every 24 m |
+
+| run | frame | road | ladder | presents / s | present p50 / p90 / p95 / p99 ms | over 34 ms % | over 67 ms | GPU mean MHz | script ms / frame | script ms / s | skin start / end °C | Graphics MiB | rungs drawn | `shadeBakes` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | held | | | | | | | | | | | 0 |
+| Bs2 | before | `town=streets` | held | | | | | | | | | | | 0 |
+| As1 | with #4682 | `town=streets` | held | | | | | | | | | | | |
+| As2 | with #4682 | `town=streets` | held | | | | | | | | | | | |
+| Bv1 | before | the valley road | held | | | | | | | | | | | 0 |
+| Av1 | with #4682 | the valley road | held | | | | | | | | | | | |
+| Bsf | before | `town=streets` | free | | | | | | | | | | | 0 |
+| Asf | with #4682 | `town=streets` | free | | | | | | | | | | | |
+
+What to read off them: whether *with #4682* passes the smoothness check where *before* does;
+what the GPU's clock and the script time a frame rise by; that Graphics memory rises by about
+3.75 MiB and no more; and, with the ladder free, whether the ride stays on the top rung. If it
+does not hold, the ladder already gives the shade up first; ADR 0117's *What would make this
+ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
+
+### #4739's rows — the stretch of a town ride where the slow frames cluster
+
+[#4739](https://github.com/openzigs/onyourleft/issues/4739): on a mapped town loop the tablet's
+frames over 67 ms cluster in about 40 m of road, in both rides of builds that have #4711's soft
+shade and not in the ride before it.
+[Spike 0052](../spikes/0052-slow-frames-on-one-stretch-of-a-town-ride.md) counted the same loop on
+a desktop: that place is the dearest for the graphics chip outside the town centre, because houses
+stand close on both sides of the road, and the shade added 4 to 7 % to the chip's time for a frame
+at every place. **Whether that is what makes the tablet's 83 ms frames is not shown**, and these
+rows are what would show it.
+
+⚠️ **The tablet rows below are empty, and they are the owner's.** The issue says a tablet run needs
+the owner's word, so the lane that wrote the spike ran nothing on the tablet. The place is on a
+rider's own route: where the stretch starts is in the measurement notes kept off GitHub, never
+here.
+
+**Which builds, and why not the two commits either side of #4711's merge.** `627849909` and
+`0b80fbec1` differ by that merge alone, but both are older than #4713, #4718 and #4729, and on such
+builds the first minute of a ride in a town runs at about 25 frames a second with a third of its
+frames late (#4709). A ride started shortly before the stretch could then show late frames there
+for the start's own reasons, in both builds, and hide what the shade does. So the builds here are
+**one commit of today's `main`, three times, differing only in the shade**. They ask whether the
+shade makes the late frames in the app as it is now. Which commit brought them in is the desktop's
+answer (spike 0052 §3), and these rows do not ask it again.
+
+| Build | What is changed, for this reading only and never merged |
+|---|---|
+| `A`, the shade as it ships | Nothing |
+| `B`, no shade at all | `three-renderer.ts` §`withShade` returns the material it is given, and the realistic top rung's `deviceShade` is `false` (`quality.ts` §`REALISTIC_TOP`). Both are needed: with `deviceShade` alone the ground and the road keep the shade's code and read a texture of one texel, so a comparison with that build understates the shade |
+| `L`, the shade given up by the ladder's first step | `deviceShade` is `false` there, and nothing else: spike 0052 §6, way out B |
+
+**Why a long run-in.** The start is better on today's `main` and not gone: at `6e3fde396` 6 to 14 %
+of frames were still late between 15 and 60 s, and a few took over 67 ms in the first four minutes
+(#4709). The mark is measured from 240 s on, so the stretch must come **after** the first 240 s of
+the ride. The minute before the stretch has a column of its own, so that a ride that was still
+starting can be told from one that was not.
+
+**How a ride on the real ride screen is made**, as #4709's were. AH1, AH2, AH3 and AH7 hold as they
+are. The rest differs from the harness page:
+
+1. **Install** a debug build (this part's §"Build and install") under an application id of its own,
+   so that it sits beside the owner's app and touches none of its data. Import the route into it as
+   a file. The layer pattern and `pidof` below take that id.
+2. **In place of AH4**: start the app, forward its WebView's devtools port as AH4 does, and drive the
+   page with `webview-probe.mjs`. Open `#/game?simulate=165&at=…` (`simulated-rider.ts`
+   §`simulatedRiderFromHash`; the value of `at` is in the private notes), choose the route, the
+   realistic world and _Ride with a group_ with seven riders besides the simulated one, and wait until
+   the chooser says the map data is ready. Leave the quality free: no rung is held. Before pressing
+   anything, check that the address still says `simulate=`; no trainer is connected.
+3. **Hand the page a small logger** before the ride starts. It keeps every `requestAnimationFrame`
+   time, the browser's long tasks, and once a second the _to go_ distance the ride screen shows. The
+   last is what says which frames fell on the stretch. It also keeps the time of the press on
+   _Ride_, which the ride's seconds are counted from.
+4. **In place of AH5**: start the sampler about 2 s **before** the press, so the start is in the
+   reading, then press _Ride_, and _Sit in_ 15 s after it. Use a copy of `realistic-sampler.sh` that
+   keeps `latency.txt` and `gpu.txt`, reads the thermal service once a minute, and leaves out `top`
+   and `meminfo`, which can themselves make a frame late. SurfaceFlinger keeps the last 128 presents,
+   so read them at least once a second.
+5. **In place of AH6**: when the sampler is done, read the page's log out through devtools with the
+   page's clock and the browser's monotonic clock side by side, which puts the presents and the
+   page's times on one line. There is no soak line to wait for. Count the time between two presents
+   only where **one** dump holds both, next to each other; anything else is a hole in the sampling. A
+   frame's refreshes are that time over 16.67 ms, rounded.
+
+| Step | What to do |
+|---|---|
+| AH-4739-1 | Build `A`, `B` and `L` from one commit of `main` that has #4729, and write the commit in the rows |
+| AH-4739-2 | Ride each as above, started so that the stretch comes after at least 240 s of riding, and sampled until a minute past it: 360 s does for a 240 s run-in. **The same `at` in all nine rides.** Three rides a build in turns, so that no build is always first: `A B L`, `B L A`, `L A B`. Cool the tablet between rides (AH3). `RUN=4739-A1`–`4739-A3`, `4739-B1`–`4739-B3`, `4739-L1`–`4739-L3` |
+| AH-4739-3 | **Check the run-in before reading the stretch.** Away from the stretch the whole rides had about one frame over 67 ms a minute (14 in 12 minutes at `6e3fde396`). A ride with clearly more than that in the minute before the stretch was not settled: do not count it, and ride all three builds again with a longer run-in |
+| AH-4739-4 | If no ride of any build has a frame over 67 ms on the stretch, the tablet was cooler than it is at that point of a whole ride: make one whole 16-minute ride of each build instead, and say so in the row |
+
+| run | build and commit | over 67 ms in the minute before the stretch | presents / s on the stretch | frames of 3 / 4 / 5 or more refreshes there | over 67 ms there | GPU at its top clock there % | skin start / end °C |
+|---|---|---|---|---|---|---|---|
+| 4739-A1 | `main`, the shade as it ships | | | | | | |
+| 4739-A2 | `main`, the shade as it ships | | | | | | |
+| 4739-A3 | `main`, the shade as it ships | | | | | | |
+| 4739-B1 | `main`, no shade at all | | | | | | |
+| 4739-B2 | `main`, no shade at all | | | | | | |
+| 4739-B3 | `main`, no shade at all | | | | | | |
+| 4739-L1 | `main`, the shade given up by its rung | | | | | | |
+| 4739-L2 | `main`, the shade given up by its rung | | | | | | |
+| 4739-L3 | `main`, the shade given up by its rung | | | | | | |
+
+What to read off them, from the rides whose run-in was settled:
+
+- **The shade is confirmed** if the `A` rides have frames over 67 ms on the stretch and the `B` rides
+  have none, or clearly fewer frames of 3 refreshes or more.
+- **If `A` and `B` have them alike, the spike's reading is wrong** for the tablet: that is a second
+  write-up, not an edit to the first (`docs/agents/conventions.md` §7).
+- **`L` against `A`** is what the ladder's first step down would give back, and **`L` against `B`** is
+  what a rung without the shade still pays for its code. The spike could read neither.
+
+If any ride left the top rung, say so in its row: from there on it had no shade.
 
 ## Part AI — the side camera's picture rate, on the owner's phone ([#1112](https://github.com/openzigs/onyourleft/issues/1112))
 

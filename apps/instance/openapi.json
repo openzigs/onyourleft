@@ -11880,7 +11880,7 @@
     "/v1/rooms": {
       "post": {
         "operationId": "createRoom",
-        "summary": "Make a room — a group ride or a race — on the caller’s own route (#784). PRIVATE unless `visibility` is `public`: a private room answers its code, to share; a public one (#788) has a `startsAt` within the next 12 hours, no code, and is listed for eligible athletes — only where the operator turned public rooms on, by an eligible athlete, at most 3 a day. The route is the creator’s own GPX, relayed to the members for the room’s lifetime and deleted once it is over. A `lapRace: { laps, items }` makes a private race a lap race on the creator’s loop, `lengthMetres` being one lap (#1910): refused for a group ride, a route that is not a loop, or a public room.",
+        "summary": "Make a room — a group ride or a race — on the caller’s own route (#784). PRIVATE unless `visibility` is `public`: a private room answers its code, to share; a public one (#788) has a `startsAt` within the next 12 hours, no code, and is listed for eligible athletes — only where the operator turned public rooms on, by an eligible athlete, at most 3 a day. The route is the creator’s own GPX, relayed to the members for the room’s lifetime and deleted once it is over. A room on a course the app ships (#4590, ADR 0115) carries `course`, the course’s id, and `routeSha256`, the digest its creator’s app computed, in place of `gpx`: the instance stores the id and no geometry. A `lapRace: { laps, items }` makes a private race a lap race on the creator’s loop, `lengthMetres` being one lap (#1910): refused for a group ride, a route that is not a loop, or a public room.",
         "security": [
           {
             "session": []
@@ -11912,6 +11912,9 @@
                   "drafting": {
                     "type": "boolean"
                   },
+                  "draftStrengthPercent": {
+                    "type": "integer"
+                  },
                   "loop": {
                     "type": "boolean"
                   },
@@ -11928,6 +11931,12 @@
                     }
                   },
                   "gpx": {
+                    "type": "string"
+                  },
+                  "course": {
+                    "type": "string"
+                  },
+                  "routeSha256": {
                     "type": "string"
                   },
                   "visibility": {
@@ -11962,8 +11971,7 @@
                   "ridingPosition",
                   "loop",
                   "lengthMetres",
-                  "grades",
-                  "gpx"
+                  "grades"
                 ],
                 "additionalProperties": false
               }
@@ -12102,6 +12110,9 @@
                     "drafting": {
                       "type": "boolean"
                     },
+                    "draftStrengthPercent": {
+                      "type": "integer"
+                    },
                     "loop": {
                       "type": "boolean"
                     },
@@ -12220,6 +12231,9 @@
                           "drafting": {
                             "type": "boolean"
                           },
+                          "draftStrengthPercent": {
+                            "type": "integer"
+                          },
                           "loop": {
                             "type": "boolean"
                           },
@@ -12238,6 +12252,7 @@
                           "kind",
                           "ridingPosition",
                           "drafting",
+                          "draftStrengthPercent",
                           "loop",
                           "startsAt",
                           "lengthMetres",
@@ -12412,6 +12427,9 @@
                     },
                     "drafting": {
                       "type": "boolean"
+                    },
+                    "draftStrengthPercent": {
+                      "type": "integer"
                     },
                     "loop": {
                       "type": "boolean"
@@ -12758,10 +12776,18 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "drafting": {
+                      "type": "boolean"
+                    },
+                    "draftStrengthPercent": {
+                      "type": "integer"
                     }
                   },
                   "required": [
-                    "rows"
+                    "rows",
+                    "drafting",
+                    "draftStrengthPercent"
                   ],
                   "additionalProperties": false
                 }
@@ -12801,7 +12827,7 @@
     "/v1/rooms/{roomId}/route": {
       "get": {
         "operationId": "getRoomRoute",
-        "summary": "A private room’s route, exactly as its creator’s app sent it, for its members while it is open (#784). The client checks the bytes against the room’s `routeRef`.",
+        "summary": "A private room’s route, exactly as its creator’s app sent it, for its members while it is open (#784). The client checks the bytes against the room’s `routeRef`. A room on a built-in course (#4590, ADR 0115) answers `course`, the course’s id, and no `gpx`: the client loads the course from its own bundle and checks that against `routeRef`.",
         "parameters": [
           {
             "name": "roomId",
@@ -12832,11 +12858,13 @@
                     },
                     "gpx": {
                       "type": "string"
+                    },
+                    "course": {
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "sha256",
-                    "gpx"
+                    "sha256"
                   ],
                   "additionalProperties": false
                 }

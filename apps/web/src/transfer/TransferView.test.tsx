@@ -43,6 +43,7 @@ import {
 } from '../testing/mount';
 
 import { webCryptoDigest } from './browser';
+import { MAXIMUM_IMPORT_FILE_BYTES } from './file-format';
 import { FAILURE_SENTENCE, FAULT_SENTENCE } from './import-batch';
 import type {
   AccountStore,
@@ -121,6 +122,7 @@ async function openPort(): Promise<TransferPort> {
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
+    changedWorkouts: { forget: () => forgotten.push('changed-workouts') },
     restorationHold: { forget: () => forgotten.push('restoration-hold') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
@@ -437,6 +439,23 @@ describe('TransferView — a file that was not imported, said plainly (#4017)', 
     expect(failure?.sentence).toBe(`bad.gpx: ${FAILURE_SENTENCE.undecodable}`);
     expect(failure?.detail).toMatch(/character/);
     expect(detailCell('bad.gpx')).toBe(FAILURE_SENTENCE.undecodable);
+  });
+
+  it('says a file larger than any it reads in a sentence, and never reads it', async () => {
+    const large = fileOf('everything.tcx', '<TrainingCenterDatabase/>');
+    let read = 0;
+    Object.defineProperty(large, 'size', { value: MAXIMUM_IMPORT_FILE_BYTES + 1 });
+    Object.defineProperty(large, 'arrayBuffer', {
+      value: async () => {
+        read += 1;
+        return Promise.resolve(new ArrayBuffer(0));
+      },
+    });
+    await importOnly([large]);
+    const [failure] = failures();
+    expect(failure?.sentence).toBe(`everything.tcx: ${FAILURE_SENTENCE['too-large']}`);
+    expect(detailCell('everything.tcx')).toBe('This file is larger than this app can import.');
+    expect(read).toBe(0);
   });
 
   it('gives each failed file its own sentence, by what went wrong', async () => {
@@ -1288,6 +1307,8 @@ describe('TransferView — what it may say about another platform', () => {
     // #672: the palette choice is on this device outside the store, as the
     // half-drawn route is, and the erase forgets both through the port.
     expect([...forgotten].sort()).toStrictEqual([
+      // The marks on workouts a sync changed go with the workouts.
+      'changed-workouts',
       'draft',
       'instance',
       'instance-analysis',

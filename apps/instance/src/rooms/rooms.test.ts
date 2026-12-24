@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { decodeGpxRoute, encodeGpxRoute } from '@onyourleft/fit';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 
 import {
@@ -39,6 +40,14 @@ async function open(options: Parameters<typeof startIdentityInstance>[0] = {}) {
   world = await startIdentityInstance(options);
   return world;
 }
+
+/** A route of two points, a height on each. */
+const twoPlaces = (...places: readonly (readonly [latitude: string, longitude: string])[]) =>
+  `<gpx version="1.1"><trk><trkseg>${places
+    .map(
+      ([latitude, longitude]) => `<trkpt lat="${latitude}" lon="${longitude}"><ele>1</ele></trkpt>`,
+    )
+    .join('')}</trkseg></trk></gpx>`;
 
 const rider = async (w: IdentityInstance) => riderIn(w, await testDevice());
 
@@ -98,6 +107,116 @@ describe('making a room — #784', () => {
     }
   });
 
+  it('refuses a route whose line is longer than a course may be, whatever length the body gave', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // Two points 10 degrees of longitude apart on the equator: about 1 100 km.
+    const long =
+      '<gpx version="1.1"><trk><trkseg>' +
+      '<trkpt lat="0" lon="170.25"><ele>1</ele></trkpt>' +
+      '<trkpt lat="0" lon="-179.75"><ele>1</ele></trkpt>' +
+      '</trkseg></trk></gpx>';
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx: long }),
+    });
+    expect(answer.status).toBe(400);
+    const { fields } = (answer.body as { error: { fields: { field: string; problem?: string }[] } })
+      .error;
+    expect(fields[0]?.field).toBe('gpx');
+    expect(JSON.stringify(answer.body)).toContain('1 000 km');
+    // The answer names the field and the bound, and no part of either point.
+    expect(JSON.stringify(answer.body)).not.toMatch(/170\.25|179\.75/);
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('takes a route just inside that length, and relays it as it was sent', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // 8.9 degrees of longitude on the equator: about 990 km.
+    const inside =
+      '<gpx version="1.1"><trk><trkseg>' +
+      '<trkpt lat="0" lon="171.25"><ele>1</ele></trkpt>' +
+      '<trkpt lat="0" lon="-179.85"><ele>1</ele></trkpt>' +
+      '</trkseg></trk></gpx>';
+    const made = await madeRoom(w, anna.token, { gpx: inside, lengthMetres: 990_000 });
+    const got = await w.call('GET', `/v1/rooms/${made.roomId}/route`, { token: anna.token });
+    expect(got.status).toBe(200);
+    expect((got.body as { gpx: string }).gpx).toBe(inside);
+  });
+
+  it.each([
+    ['text that is not XML', 'the creator’s own route for a room'],
+    ['a document cut short', ROOM_GPX.slice(0, ROOM_GPX.length - 20)],
+    ['a document of another kind', '<kml><Placemark/></kml>'],
+    ['a document that declares a DOCTYPE', `<!DOCTYPE gpx>${ROOM_GPX}`],
+    ['a route with no points', ROOM_GPX.replace(/<trkpt.*<\/trkpt>/, '')],
+    ['a route with no heights', ROOM_GPX.replace(/<ele>[^<]*<\/ele>/g, '')],
+    ['one place on the antimeridian', twoPlaces(['0', '180'], ['0', '-180'])],
+    ['one place at a pole', twoPlaces(['90', '0'], ['90', '1'])],
+    ['two places a hair apart', twoPlaces(['0', '0'], ['0', '0.0000000001'])],
+    ['text that is not well-formed Unicode', ROOM_GPX.replace('On Your Left', 'On\uD800')],
+  ])('refuses a route that is %s, and keeps nothing of it', async (_what, gpx) => {
+    const w = await open();
+    const anna = await rider(w);
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx }),
+    });
+    expect(answer.status).toBe(400);
+    const { fields } = (answer.body as { error: { fields: { field: string; problem?: string }[] } })
+      .error;
+    expect(fields).toEqual([{ field: 'gpx', problem: 'must be a GPX route' }]);
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('takes the route the app writes for a route of any shape it shares', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    // The app's own writer, on a profile it built: what `rooms/share.ts` sends.
+    const { profile } = decodeGpxRoute(ROOM_GPX);
+    const written = encodeGpxRoute({ name: undefined, profile }).text;
+    const made = await madeRoom(w, anna.token, { gpx: written });
+    const got = await w.call('GET', `/v1/rooms/${made.roomId}/route`, { token: anna.token });
+    expect((got.body as { gpx: string }).gpx).toBe(written);
+  });
+
+  it('reads a route only after the caller has spent a try on it', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const { limit } = DEFAULT_ROOM_LIMITS.createsPerAthlete;
+    for (let attempt = 0; attempt < limit; attempt += 1) {
+      const refused = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ gpx: 'not a route' }),
+      });
+      expect(refused.status).toBe(400);
+    }
+    // Every one of those was a try, so the next is refused by the limit: a
+    // route that would be taken, and one that would not, alike.
+    for (const gpx of [ROOM_GPX, 'not a route']) {
+      const late = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ gpx }),
+      });
+      expect(late.status).toBe(429);
+    }
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('does not read a route for an athlete who already holds every room they may', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    for (let i = 0; i < MAXIMUM_OPEN_ROOMS_PER_ATHLETE; i += 1) {
+      await madeRoom(w, anna.token, { lengthMetres: 100 + i });
+    }
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ gpx: 'not a route' }),
+    });
+    expect(answer.status).toBe(429);
+  });
+
   it('makes a group ride that starts on its first rider, and a race that counts down', async () => {
     const w = await open();
     const anna = await rider(w);
@@ -152,6 +271,128 @@ describe('a room’s drafting — #787, the owner’s ruling of 2026-09-30', () 
     expect((answer.body as { error: { fields: { field: string }[] } }).error.fields[0]?.field).toBe(
       'drafting',
     );
+  });
+});
+
+describe('a race’s draft strength — #4591, the owner’s ruling of 2026-12-20', () => {
+  it('is full unless its maker set it, tells a joiner before the start, and opens the room so', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const bea = await rider(w);
+    const full = await madeRoom(w, anna.token);
+    const half = await madeRoom(w, anna.token, { draftStrengthPercent: 50 });
+    const none = await madeRoom(w, anna.token, { draftStrengthPercent: 0 });
+    for (const [room, percent] of [
+      [full, 100],
+      [half, 50],
+      [none, 0],
+    ] as const) {
+      const joined = await w.call('POST', '/v1/rooms/join', {
+        token: bea.token,
+        body: { code: room.code },
+      });
+      expect(joined.status).toBe(200);
+      expect((joined.body as { draftStrengthPercent: unknown }).draftStrengthPercent).toBe(percent);
+      // Read back as the room is opened: the store, on a fresh connection,
+      // into the plan and the core's settings.
+      await w.freshRead(async (store) => {
+        const plan = planFor(
+          (await store.getRoom(room.roomId))!,
+          await store.getRoomCourse(room.roomId),
+          'any-seated-rider',
+        );
+        expect(plan?.draftStrengthPercent).toBe(percent);
+        expect(plan === undefined ? undefined : settingsFromPlan(plan).draftStrengthPercent).toBe(
+          percent,
+        );
+      });
+    }
+  });
+
+  it('refuses a strength that is not a whole number from 0 to 100, naming the field, and makes nothing', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    for (const bad of [-1, 101, 50.5, '50', true, null, [50]]) {
+      const answer = await w.call('POST', '/v1/rooms', {
+        token: anna.token,
+        body: roomBody({ draftStrengthPercent: bad }),
+      });
+      expect(answer.status, String(bad)).toBe(400);
+      expect(
+        (answer.body as { error: { fields: { field: string }[] } }).error.fields[0]?.field,
+        String(bad),
+      ).toBe('draftStrengthPercent');
+    }
+    expect(w.roomRoutes.size).toBe(0);
+  });
+
+  it('refuses one for a group ride, whose riders each set their own, and makes it at full without', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const answer = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ kind: 'group', draftStrengthPercent: 50 }),
+    });
+    expect(answer.status).toBe(400);
+    expect((answer.body as { error: { fields: { field: string }[] } }).error.fields[0]?.field).toBe(
+      'draftStrengthPercent',
+    );
+    const ride = await madeRoom(w, anna.token, { kind: 'group' });
+    await w.freshRead(async (store) => {
+      expect((await store.getRoomCourse(ride.roomId))?.draftStrengthPercent).toBe(100);
+    });
+  });
+
+  // #4716: the client's room panel offers a rider their own strength by this
+  // answer, and reads a join that names none as an instance from before
+  // #4591. The creation answer names none, so a room's maker is not told.
+  it('names a group ride’s 100 % to everyone who joins it, its maker too, and names none as the room is made', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const bea = await rider(w);
+    const made = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ kind: 'group' }),
+    });
+    expect(made.status).toBe(200);
+    expect(Object.keys(made.body as object).sort()).toEqual(['code', 'roomId', 'routeSha256']);
+    for (const token of [bea.token, anna.token]) {
+      const joined = await w.call('POST', '/v1/rooms/join', {
+        token,
+        body: { code: (made.body as { code: string }).code },
+      });
+      expect(joined.status).toBe(200);
+      expect(joined.body).toMatchObject({
+        kind: 'group',
+        drafting: true,
+        draftStrengthPercent: 100,
+        creator: token === anna.token,
+      });
+    }
+  });
+
+  it('shows the strength the race was ridden at in its result, to every rider', async () => {
+    const w = await open();
+    const [anna, bea] = [await rider(w), await rider(w)];
+    const half = await madeRoom(w, anna.token, { draftStrengthPercent: 50 });
+    const undrafted = await madeRoom(w, anna.token, { drafting: false });
+    for (const [room, drafting, percent] of [
+      [half, true, 50],
+      [undrafted, false, 100],
+    ] as const) {
+      await w.call('POST', '/v1/rooms/join', { token: bea.token, body: { code: room.code } });
+      await ridden(w, room.roomId, [
+        { athleteId: anna.athleteId, watts: 250 },
+        { athleteId: bea.athleteId, watts: 200 },
+      ]);
+      for (const viewer of [anna, bea]) {
+        const got = await w.call('GET', `/v1/rooms/${room.roomId}/results`, {
+          token: viewer.token,
+        });
+        expect(got.status).toBe(200);
+        expect(got.body).toMatchObject({ drafting, draftStrengthPercent: percent });
+      }
+    }
   });
 });
 

@@ -112,6 +112,7 @@ import {
   decorationBeltOf,
   decorationKindTriangles,
   decorationKindsOf,
+  DELIVERY_REALISTIC_OBSTACLE_TRIANGLES,
   deliveryDrawnOf,
   deliveryWeatherOf,
   facadeTrimsOf,
@@ -127,8 +128,12 @@ import {
   loadSceneryModels,
   mappedBlobsShownOf,
   overhangShadowsOf,
+  realisticLookOf,
+  realisticSurfaceKeysOf,
   realisticSurfacesOf,
   realisticTextureReport,
+  shadeBakedWhole,
+  shadeWindowOf,
   setRealisticRoadside,
   setRealisticLitter,
   setRealisticChainLink,
@@ -154,10 +159,12 @@ import {
   parseConfig,
   percentiles,
   rungWithLevers,
+  rungWithPixels,
   seasonWithLevers,
   firPrepassWithLevers,
   nearTreeFadeWithLevers,
   nearbyStreetsWithLevers,
+  lookWithLevers,
   surfacesWithLevers,
   roadsideWithLevers,
   litterWithLevers,
@@ -175,7 +182,7 @@ import {
   type Lever,
   type Percentiles,
 } from './realistic/config';
-import { deliveryAhead } from './realistic/delivery';
+import { deliveryAhead, trafficAhead } from './realistic/delivery';
 import { drawCounter } from './realistic/draws';
 import { RACE_HIT, lapRaceAhead, raceBotsAhead } from './realistic/lap-race';
 import {
@@ -236,6 +243,16 @@ export interface RungCost {
   readonly calls: number;
   /** Triangles, counted there too. */
   readonly triangles: number;
+  /**
+   * #4639: the photographic road's and ground's program keys as the scene's
+   * meshes hold them at this rung. @see realisticSurfaceKeysOf
+   */
+  readonly surfaces: readonly string[];
+  /**
+   * #4682: whether the view shows a window of shade baked on the device at
+   * this rung, after the rung's frames. @see QualitySettings.deviceShade
+   */
+  readonly shadeShown: boolean;
   /** The rung's last frame as a PNG data URL, when asked for. */
   readonly photo?: string;
 }
@@ -289,6 +306,18 @@ export interface RealisticSample {
   readonly layersOff: readonly Layer[];
   /** #619's levers switched off for this run. Empty for an ordinary ride. */
   readonly leversOff: readonly Lever[];
+  /**
+   * #4682: how many whole windows of shade the device has baked since the
+   * page loaded. `0` with the `-shade` lever, on the last rung and in the
+   * stylised world. A ride's cost of it is this run against one with the lever.
+   */
+  readonly shadeBakes: number;
+  /**
+   * #4682: what the last of those bakes cast, as stand-ins: a crown for each
+   * plant (80 triangles) and a box for each building (12), drawn once from the
+   * sun and once from above. Both 0 where nothing was baked.
+   */
+  readonly shadeCast: { readonly crowns: number; readonly boxes: number };
   readonly drawingBuffer: readonly [number, number];
   readonly devicePixelRatio: number;
   readonly stalls: number;
@@ -339,6 +368,14 @@ function textureSummary(): TextureSummary {
   return { formats, bytes, sky };
 }
 
+/** What one frame of a round cost, with or without its moving cars. @see Window.__oylRealisticTraffic */
+interface TrafficCost {
+  readonly calls: number;
+  readonly triangles: number;
+  readonly instances: number;
+  readonly photo?: string;
+}
+
 declare global {
   interface Window {
     __oylRealisticEarly?: EarlyRecord;
@@ -363,8 +400,10 @@ declare global {
      * #3281: the page's last frame, its round and race taken off, drawn
      * again as an ordinary ride in each look the setup offers: its calls and
      * triangles and what it was drawn with. Absent until the first frame.
+     * #4639: `solved` draws each without the realistic world's look, ADR 0026
+     * D-9's solved light under three's own AgX, and puts the page's own back.
      */
-    __oylRealisticLooks?: () => Readonly<
+    __oylRealisticLooks?: (solved?: boolean) => Readonly<
       Record<
         RideLook,
         {
@@ -388,6 +427,24 @@ declare global {
      * @see RungCost
      */
     __oylRealisticRungs?: (frames: number, photograph?: boolean) => readonly RungCost[];
+    /** #4639: the surfaces' program keys as the scene holds them now. @see realisticSurfaceKeysOf */
+    __oylRealisticSurfaces?: () => readonly string[];
+    /**
+     * #4554: the held frame of `town=level` with a round of each of
+     * `obstacles` of each piece, drawn with no moving car and with the most a
+     * frame may carry: what each submitted, counted at the WebGL entry points, and how
+     * many instances the obstacles' one call drew. With `photograph`, a PNG of
+     * each, for the owner's before and after. @see realistic/delivery.ts §`trafficAhead`
+     */
+    __oylRealisticTraffic?: (
+      obstacles: readonly number[],
+      photograph?: boolean,
+    ) => readonly {
+      readonly without: TrafficCost;
+      readonly with: TrafficCost;
+      /** What one instance of the call submits (`three-renderer.ts` §`DELIVERY_REALISTIC_OBSTACLE_TRIANGLES`). */
+      readonly roster: number;
+    }[];
     __oylRealisticRound?: (leads: readonly number[]) => {
       /** The houses on the round: the fixture level's own `round.houses`. */
       readonly houses: number;
@@ -481,7 +538,7 @@ declare global {
        * `realistic-budget.ts` §`villageDrawCallCeiling` of the frame the page
        * drew — the Delivery one while it carries a round, since #1971 the
        * lap race's while it carries a race in the realistic world, the
-       * frozen 46 otherwise. Absent with the result, and on a stylised race.
+       * frozen 45 otherwise. Absent with the result, and on a stylised race.
        */
       readonly villageCeiling?: number;
       /**
@@ -752,7 +809,9 @@ async function run(): Promise<void> {
   };
   // #619: the rung the view draws with, a lever that works through the rung
   // taken back out; the label, cap and scenery the page reports are the rung's.
-  const drawnRung = (at: WorldQualityState) => rungWithLevers(worldRung(at), config.leversOff);
+  // #4638: and with the URL's render-scale ceiling and edge smoothing.
+  const drawnRung = (at: WorldQualityState) =>
+    rungWithPixels(rungWithLevers(worldRung(at), config.leversOff), config);
   const view = threeGameRenderer.create(canvas, drawnRung(state));
   // #1622: the URL's `date`, or this device's day, told once as a ride's start
   // tells it — in either world; `-decorations` drops the holiday.
@@ -782,6 +841,9 @@ async function run(): Promise<void> {
   // setting of the view's, so it survives a rung change; and set BEFORE the
   // crag below, because a ground rebuilt with its blend starts at every share.
   realisticSurfacesOf(view, surfacesWithLevers(config.leversOff));
+  // #4639's by-eye and cost pair: the world in its look, or as ADR 0026 D-9
+  // solved it under three's own AgX. A setting of the view's, as the surfaces' is.
+  realisticLookOf(view, lookWithLevers(config.leversOff));
   // #1659's cost pair: the mapped windows without their reveals, the term out
   // of the facade's program. A setting of the module's, read at every compile.
   windowRevealsOf(view, windowRevealsWithLevers(config.leversOff));
@@ -835,6 +897,8 @@ async function run(): Promise<void> {
   let lastFrameTriangles = 0;
   let lastFrameCalls = 0;
   let lastFrameRendererTriangles: number | undefined;
+  /** #4682: whether the page has yet to draw a frame. */
+  let firstFrame = true;
   let shownAt = 0;
   /** The frame handed to `view.render` last — #1559's census reads it. */
   let drawn: SceneFrame | undefined;
@@ -854,6 +918,11 @@ async function run(): Promise<void> {
     },
     layersOff: config.layersOff,
     leversOff: config.leversOff,
+    shadeBakes: shadeWindowOf(view)?.schedule.bakes ?? 0,
+    shadeCast: {
+      crowns: shadeWindowOf(view)?.crowns.count ?? 0,
+      boxes: shadeWindowOf(view)?.boxes ?? 0,
+    },
     drawingBuffer: [gl?.drawingBufferWidth ?? 0, gl?.drawingBufferHeight ?? 0],
     devicePixelRatio,
     stalls,
@@ -934,6 +1003,8 @@ async function run(): Promise<void> {
       nearbyStreetsOff: !nearbyStreetsWithLevers(config.leversOff),
       // #2972's pair: the mapped footways and zebras undrawn.
       footwaysOff: config.leversOff.includes('footways'),
+      // #4631's pair: every tree where its placer stood it, on a footway if that is where.
+      walkedGroundOff: config.leversOff.includes('walked-ground'),
       // #1972: a lap race's bots in the pacer's place, on the scenery-free
       // frame `LAP_RACE_SCENE_DRAW_CALLS` is the ceiling of.
       ...(config.race === undefined
@@ -964,7 +1035,17 @@ async function run(): Promise<void> {
     }
     // #1972: a lap race's pieces on the road ahead, or no race at all.
     if (config.race !== undefined) drawn = lapRaceAhead(drawn, distance);
+    // #4682: a ride's first window of shade is baked whole while the ride
+    // loads (`three-renderer.ts` §`ThreeGameView.prepare`). This page draws
+    // with no such step, so its first frame bakes it whole instead, and every
+    // bake after that is the product's: a piece a frame. ⚠️ Without this the
+    // first bake's passes fall in the window a held frame is measured over,
+    // whose first frame alone outlasts the warm-up in the pinned Chromium:
+    // measured, the village hold's mean read 46 calls against its frame's 45.
+    shadeBakedWhole(firstFrame);
     view.render(drawn);
+    shadeBakedWhole(false);
+    firstFrame = false;
     lastFrameCalls = counter.takeCalls();
     callsInWindow += lastFrameCalls;
     lastFrameTriangles = counter.takeTriangles();
@@ -1104,6 +1185,7 @@ async function run(): Promise<void> {
   // `frames` times, and what the last draw of each submitted. The levers that
   // live on the realistic belts are applied again after each rung, as the
   // loop applies them after the ladder moves.
+  window.__oylRealisticSurfaces = () => realisticSurfaceKeysOf(view);
   window.__oylRealisticRungs = (frames, photograph = false) => {
     const along = config.at;
     if (along === undefined) throw new Error('the rungs are measured on the held frame of ?at=');
@@ -1143,7 +1225,14 @@ async function run(): Promise<void> {
         calls = counter.takeCalls();
         triangles = counter.takeTriangles();
       }
-      const cost = { rung: rung.label, world: drawnWorldOf(view), calls, triangles };
+      const cost = {
+        rung: rung.label,
+        world: drawnWorldOf(view),
+        calls,
+        triangles,
+        surfaces: realisticSurfaceKeysOf(view),
+        shadeShown: shadeWindowOf(view)?.schedule.shown !== undefined,
+      };
       // Before the next rung draws over it.
       return photograph ? { ...cost, photo: canvas.toDataURL('image/png') } : cost;
     });
@@ -1184,8 +1273,9 @@ async function run(): Promise<void> {
   const LOOKS_SETTLE_FRAMES = 30;
   // #3281: the last frame as an ordinary ride, in each look. Each is drawn
   // twice and the second counted: a look's first frame grades its sky.
-  window.__oylRealisticLooks = () => {
+  window.__oylRealisticLooks = (solved = false) => {
     if (drawn === undefined) throw new Error('no frame has been drawn yet');
+    if (solved) realisticLookOf(view, false);
     const bare: SceneFrame = { ...drawn, delivery: undefined, lapRace: undefined };
     // Settled first: a tree moves between its levels a step a frame
     // (`tree-levels.ts` §`TreeHandOver`), so a frame drawn after others at
@@ -1193,7 +1283,13 @@ async function run(): Promise<void> {
     for (let settle = 0; settle < LOOKS_SETTLE_FRAMES; settle += 1) view.render(bare);
     const read = (look: RideLook) => {
       const frame: SceneFrame = { ...bare, weather: rideWeatherOf(look) };
+      // #4682: a look that moves the sun is a window of shade to bake again
+      // (`shade-window.ts` §`shadeBakeDue`), a piece a frame in a ride. Baked
+      // whole on this uncounted frame, so the counted one is the look's own:
+      // without it an overcast's counted frame held the cast's three calls.
+      shadeBakedWhole(true);
       view.render(frame);
+      shadeBakedWhole(false);
       counter.takeCalls();
       counter.takeTriangles();
       view.render(frame);
@@ -1205,10 +1301,12 @@ async function run(): Promise<void> {
         weather: deliveryWeatherOf(view),
       };
     };
-    return Object.fromEntries(RIDE_LOOKS.map((look) => [look, read(look)])) as Record<
+    const looks = Object.fromEntries(RIDE_LOOKS.map((look) => [look, read(look)])) as Record<
       RideLook,
       ReturnType<typeof read>
     >;
+    if (solved) realisticLookOf(view, lookWithLevers(config.leversOff));
+    return looks;
   };
   // #2513: a real round on the page's town — the product's own pick, markers
   // and HUD words — its rider held before each house in turn, in route order,
@@ -1217,6 +1315,48 @@ async function run(): Promise<void> {
   if (town !== undefined && config.town === 'level') {
     const buildings = town.buildings;
     const houses = fixtureLevel.round.houses;
+    window.__oylRealisticTraffic = (obstacles, photograph = false) => {
+      const along = config.at;
+      if (along === undefined) throw new Error('the traffic is measured on the held frame of ?at=');
+      const frameWith = (
+        pieces: number,
+        roundTraffic: ReturnType<typeof trafficAhead>,
+      ): SceneFrame => {
+        const bare = rideFrame({
+          profile,
+          origin,
+          distance: along,
+          elapsed: 0,
+          rung: worldRung(state),
+          parkedCarsOff: true,
+          roundTraffic,
+          town,
+        });
+        return { ...bare, delivery: deliveryAhead(bare, along, pieces) };
+      };
+      // Settled once, as the looks are, the place being one: the trees' hand-over is a step a frame.
+      const settled = frameWith(0, []);
+      for (let settle = 0; settle < LOOKS_SETTLE_FRAMES; settle += 1) view.render(settled);
+      const cost = (pieces: number, traffic: ReturnType<typeof trafficAhead>): TrafficCost => {
+        const frame = frameWith(pieces, traffic);
+        // Drawn twice, the second counted: the first rebuilds what the change of round asks for.
+        view.render(frame);
+        counter.takeCalls();
+        counter.takeTriangles();
+        view.render(frame);
+        const drawn = {
+          calls: counter.takeCalls(),
+          triangles: counter.takeTriangles(),
+          instances: deliveryDrawnOf(view, 'obstacles').length,
+        };
+        return photograph ? { ...drawn, photo: canvas.toDataURL('image/png') } : drawn;
+      };
+      return obstacles.map((pieces) => ({
+        without: cost(pieces, []),
+        with: cost(pieces, trafficAhead(along)),
+        roster: DELIVERY_REALISTIC_OBSTACLE_TRIANGLES,
+      }));
+    };
     window.__oylRealisticRound = (leads) => {
       // The round's seed, fixed: `ride-round.ts` draws one at the press from
       // `crypto.getRandomValues`, and some seeds pick the fixture's houses on

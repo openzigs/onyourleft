@@ -8,8 +8,8 @@
  * ADR 0054 D-3.6: *"While any part of the drawn world came from the store, the
  * game view shows © OpenStreetMap contributors … for the whole ride. A ride
  * drawn wholly from the procedural world shows no credit, because it owes
- * none."* So the credit is keyed on the corridor the ride STARTED with
- * (`GameView` §`worldCorridorRef`), never on the realistic world being chosen
+ * none."* So the credit is keyed on the corridor the ride was GIVEN
+ * (`GameView` §`rideCorridor`), never on the realistic world being chosen
  * and never on what is in frame.
  *
  * The real `GameView`, rendered over a port whose `loadWorldCorridor` answers
@@ -191,7 +191,10 @@ async function startRide(corridor: GamePort['loadWorldCorridor'], said: string):
     await Promise.resolve();
   });
   await settle();
-  await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+  // The stage itself, by the world's canvas: the loading screen wears the
+  // stage's class before the stage is built, and since #4709 the town is
+  // planned behind it a slice a task.
+  await until(() => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null);
 }
 
 describe('the OpenStreetMap credit on the ride screen — #1552', () => {
@@ -251,7 +254,9 @@ describe('the OpenStreetMap credit on the ride screen — #1552', () => {
     expect(stageText()).not.toContain(OSM_ATTRIBUTION);
   });
 
-  it('is absent when the corridor arrives only after the ride started — ADR 0054 D-2.4', async () => {
+  // #4408: one that is taken up mid-ride brings the credit with it:
+  // `realistic-corridor-wait.test.tsx`.
+  it('is absent when the corridor arrives after the ride started, on a road it can bring nothing to — ADR 0116', async () => {
     // #4367: a realistic ride waits on its loading screen for the read to
     // answer, so a corridor can arrive after the start only in the stylised world.
     writeRealisticWorldChoice(localStorage, false);

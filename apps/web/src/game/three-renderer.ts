@@ -145,6 +145,7 @@
  */
 
 import {
+  AdditiveBlending,
   AgXToneMapping,
   AmbientLight,
   BackSide,
@@ -152,11 +153,13 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  type Camera,
   CanvasTexture,
   CircleGeometry,
   Color,
   type CompressedTexture,
   ConeGeometry,
+  CustomToneMapping,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
@@ -171,6 +174,7 @@ import {
   FogExp2,
   Group,
   HalfFloatType,
+  IcosahedronGeometry,
   InstancedBufferAttribute,
   BatchedMesh,
   InstancedMesh,
@@ -186,8 +190,11 @@ import {
   MeshLambertMaterial,
   MeshStandardMaterial,
   NearestFilter,
+  NoBlending,
+  NoColorSpace,
   NoToneMapping,
   OctahedronGeometry,
+  OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
   PMREMGenerator,
@@ -223,10 +230,11 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
+  WebGLRenderTarget,
   Bone,
   type DepthModes,
   type Material,
-  type Object3D,
+  Object3D,
   SkinnedMesh,
   Skeleton,
   type Sphere,
@@ -243,6 +251,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // D-2: *"three 0.185.1 already ships PMREMGenerator, the HDR loader, GLTFLoader
 // and KTX2Loader"*), so this adds no dependency and `DEP001` is not engaged.
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+// #4638: three's own FXAA shader, in the same package, for {@link EdgeSmoother}.
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 // ⚠️ **#618: the realistic textures are KTX2**, and three 0.185.1 ships this
 // loader too (ADR 0026 D-2, D-8). Its transcoder is Binomial's Apache-2.0 Basis
 // Universal, vendored inside `three`, which `DEP001` cannot see — so it is
@@ -497,7 +507,8 @@ import {
   type HorizonRelief,
   type TerrainMesh,
 } from './landform';
-import type { QualitySettings } from './quality';
+import { loadPart } from './load-marks';
+import type { EdgeSmoothing, QualitySettings } from './quality';
 import { MOTIONS, motionPose } from './gait';
 import {
   ANIMATION_BYTES_PER_TEXEL,
@@ -631,9 +642,11 @@ import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   type FurnitureItem,
   type FurnitureKind,
+  type FurnitureLook,
   type FurnitureSurface,
   type PavementMesh,
   type VillageStreet,
@@ -748,6 +761,7 @@ import {
   MAPPED_KIT_NEAR_MAX,
   MAPPED_KIT_STRIDE_METRES,
   COURSE_DRESSING_TRIANGLES,
+  DELIVERY_OBSTACLE_INSTANCES_MAX,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
@@ -779,6 +793,10 @@ import {
 import { GROWN_BARK_NAMES, GROWN_WEAR, leafCellTransform, type GrownBark } from './grown-maps';
 import {
   drawnScale,
+  instanceLean,
+  isPlantedShape,
+  leanShift,
+  turnsInAutumnShape,
   fenceFoldOf,
   hedgeFoldOf,
   PLAN_SLOTS,
@@ -808,6 +826,49 @@ import {
 } from './rider-fade';
 import { riderBodyFor, riderSkinFor } from './rider-body';
 import {
+  GRASS_TONE_FADE_METRES,
+  GRASS_TONE_GLSL,
+  GRASS_TONE_SCALES,
+  gradedToneMapping,
+  realisticSharesIn,
+  TARMAC_GLSL,
+  TARMAC_TONE_FADE_METRES,
+  TARMAC_TONE_GLSL,
+  TARMAC_TONE_SCALES,
+  SNOW_GRAIN_BLUR_LEVELS,
+  SNOW_GRAIN_FADE_METRES,
+  SNOW_GRAIN_FRAME,
+  snowGrainBlurLevels,
+  SNOWED_TEXEL_GLSL,
+  SNOWED_TONE_GLSL,
+  WORN_VERGE_GLSL,
+  WORN_VERGE_METRES,
+} from './realistic-look';
+import {
+  boxPlacement,
+  CROWN_LUMPS,
+  crownPlacement,
+  SHADE_ABOVE,
+  SHADE_CAST_FRAGMENT,
+  SHADE_CAST_VERTEX,
+  SHADE_PIECES,
+  SHADE_PLACEMENT_FLOATS,
+  SHADE_RECEIVER_PARS,
+  SHADE_RECEIVER_SAMPLES,
+  SHADE_RECEIVER_VERTEX,
+  SHADE_RECEIVER_VERTEX_PARS,
+  SHADE_SOFTEN_FRAGMENT,
+  SHADE_SOFTEN_VERTEX,
+  SHADE_SUN,
+  ShadeSchedule,
+  shadeFilePlace,
+  softenStep,
+  type ShadeFile,
+  type ShadePiece,
+  type ShadeVector,
+} from './shade-window';
+import {
+  cutPhotographSkyline,
   directionalFogColour,
   drawnHorizonColour,
   environmentIntensity,
@@ -886,6 +947,7 @@ import {
   cameraRig,
   type CameraRig,
   verticalFieldOfViewDegrees,
+  verticalHalfTangent,
 } from './camera';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -942,11 +1004,13 @@ import {
   groundColourIn,
   roofSnowIn,
   snowCoverIn,
+  thinnedFogDensity,
   vergeSlushIn,
   type SunStyle,
   type WorldStyle,
 } from './world';
 import { NO_SEASON, type Holiday, type Season } from './season';
+import { finished, inTasks, LOADING_SLICE_MS, nextTask, taskBreaks, type Steps } from './steps';
 import {
   decorationsFor,
   HOLIDAY_DECORATIONS,
@@ -1198,7 +1262,9 @@ const SCATTER_BAND_REACH_METRES =
  * {@link VIEW_AHEAD_METRES} — 0.75, binding only on the thinnest air a route
  * can be ridden in — and `FogExp2`'s occlusion rises with depth at every
  * density. So nothing beyond this depth is less than 75 % faded into the
- * horizon, on any route, whatever the altitude. `three-renderer.test.ts`
+ * horizon, on any route, whatever the altitude — and on a realistic clear day,
+ * whose thinner haze stops at the same floor (#4639, `world.ts`
+ * §`thinnedFogDensity`). `three-renderer.test.ts`
  * §"rests the far cap on a premise `world.ts` still holds" asserts that floor
  * through the real `worldStyle` rather than trusting this paragraph, because
  * the day somebody lowers it this bound starts hiding scenery a rider could
@@ -2716,6 +2782,100 @@ const FURNITURE_STYLE: Readonly<
   },
 };
 
+/** A bike rack's and a sign's pole's metal: a galvanised grey. This repository's own. */
+const GALVANISED = 0x8d9296;
+
+/** A blank sign's plate: a muted blue, with nothing on it. This repository's own. */
+const SIGN_BLUE = 0x2c5a8c;
+
+/** A marker post's timber: a weathered brown. This repository's own. */
+const POST_TIMBER = 0x7a5c3e;
+
+/** The looks that are a scan — #4668 — and the roadside model each is. @see REALISTIC_ROADSIDE_MODELS */
+export const FURNITURE_LOOK_MODEL = {
+  'street-seat': 'bench',
+  'metal-can': 'can',
+} as const satisfies Partial<Record<FurnitureLook, StreetModel>>;
+
+/** A look that is a scan. @see FURNITURE_LOOK_MODEL */
+type ScannedLook = keyof typeof FURNITURE_LOOK_MODEL;
+
+/**
+ * The looks built from numbers — #4668 (`streets.ts` §`FurnitureLook`), as
+ * {@link FURNITURE_STYLE}'s kinds are, each standing on its base at y = 0 with
+ * its front (+z) to the road and `x` along it. No source this world admits
+ * publishes a park lamp on a post, a bike rack or a sign with nothing on it
+ * (Poly Haven's API, read 2026-12-22: its `street_lamp_02` is a lantern on a
+ * wall bracket), and each is a few tubes and boxes; so they are this
+ * repository's own, drawn only by the realistic world, in its painted mesh.
+ *
+ * ⚠️ **No look is more triangles than the shape of its kind**
+ * (`streets.ts` §`FURNITURE_LOOK_KIND`), which is what keeps
+ * `realistic-budget.ts` §`REALISTIC_STREET_TRIANGLES` where it was:
+ *
+ * | look | triangles | its kind's | what it is |
+ * |---|--:|--:|---|
+ * | `park-lamp` | 208 | 223 | 3.6 m: a globe on a slim post, its globe lit at dusk |
+ * | `bike-rack` | 56 | 64 | two hoops 0.8 m tall, across the pavement, 0.6 m apart |
+ * | `blank-sign` | 60 | 64 | a round plate 0.6 m across at 2.05 m, facing along the street |
+ * | `marker-post` | 24 | 64 | a timber post 1.05 m tall with a pale band |
+ *
+ * `realistic-renderer.test.ts` §"the street furniture's looks" re-counts them
+ * off the belt's own shapes.
+ */
+const FURNITURE_LOOK_PARTS: Readonly<
+  Record<Exclude<FurnitureLook, ScannedLook>, readonly FurniturePart[]>
+> = {
+  'park-lamp': [
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.09, 0.11, 0.3, 8).translate(0, 0.15, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.045, 0.055, 2.75, 8).translate(0, 1.675, 0),
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.1, 0.05, 0.1, 8).translate(0, 3.1, 0),
+    },
+    {
+      colour: STREET_CREAM,
+      geometry: () => new SphereGeometry(0.2, 8, 6).translate(0, 3.33, 0),
+      lantern: true,
+    },
+    {
+      colour: STREET_PAINT,
+      geometry: () => new CylinderGeometry(0.03, 0.12, 0.07, 8).translate(0, 3.55, 0),
+    },
+  ],
+  'bike-rack': [-0.3, 0.3].flatMap((x) => [
+    // Two legs, open tubes whose ends the ground and the top bar cover...
+    ...[-0.3, 0.3].map((z) => ({
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.025, 0.025, 0.8, 4, 1, true).translate(x, 0.4, z),
+    })),
+    // ...and the bar across them.
+    { colour: GALVANISED, geometry: () => block(0.05, 0.05, 0.65, x, 0.775, 0) },
+  ]),
+  'blank-sign': [
+    {
+      colour: GALVANISED,
+      geometry: () => new CylinderGeometry(0.03, 0.03, 2.3, 6, 1, true).translate(0, 1.15, 0),
+    },
+    {
+      colour: SIGN_BLUE,
+      // Its faces along the street, to whoever rides up it.
+      geometry: () =>
+        new CylinderGeometry(0.3, 0.3, 0.02, 12).rotateZ(Math.PI / 2).translate(0.045, 2.05, 0),
+    },
+  ],
+  'marker-post': [
+    { colour: POST_TIMBER, geometry: () => block(0.14, 1.05, 0.14) },
+    { colour: STREET_CREAM, geometry: () => block(0.15, 0.09, 0.15, 0, 0.82, 0) },
+  ],
+};
+
 /**
  * One part's box in its piece's own frame, `+z` to the road.
  *
@@ -2881,6 +3041,30 @@ interface ShadedMaterials {
 }
 
 /**
+ * #4639: three's hook for an application's own tone mapping, written as three's
+ * AgX with the realistic world's grade in its look's place
+ * (`realistic-look.ts` §`gradedToneMapping`). Once, as this module loads and
+ * before any program is compiled: a chunk is read when a program is built.
+ * `AgXToneMapping` itself is not touched, and only a renderer whose
+ * `toneMapping` is `CustomToneMapping` runs the grade, which is the realistic
+ * world's alone ({@link ThreeGameView}).
+ */
+const TONE_MAPPING_AS_SHIPPED = ShaderChunk.tonemapping_pars_fragment;
+ShaderChunk.tonemapping_pars_fragment = gradedToneMapping(TONE_MAPPING_AS_SHIPPED);
+
+/**
+ * three's tone mapping chunk as three ships it, and as a program compiled now
+ * would read it — #4639.
+ *
+ * @test-facing `realistic-look.test.ts`, which may not import three
+ * (`three-seam.test.ts`) and holds `realistic-look.ts` §`AGX` and the grade's
+ * place to the shipped text; the product reads neither.
+ */
+export function toneMappingChunks(): { readonly shipped: string; readonly installed: string } {
+  return { shipped: TONE_MAPPING_AS_SHIPPED, installed: ShaderChunk.tonemapping_pars_fragment };
+}
+
+/**
  * The world's one light direction, as the two lamps that carry it — #286.
  *
  * ## Why two lamps and not one
@@ -2941,7 +3125,7 @@ export class WorldLamps {
    * the shadow MAP's frame, on the one rung that has one, and
    * {@link aimShadowAt} moves both ends for that rung after this has run.
    */
-  apply(sun: SunStyle, ambientShare = 1, colour = 0xffffff): void {
+  apply(sun: SunStyle, ambientShare = 1, colour = 0xffffff, sunShare = 1): void {
     this.#sun.target.position.set(0, 0, 0);
     // #2508: warm at a Delivery level's dusk (`weather-look.ts` §`sunColourIn`), white otherwise.
     this.#sun.color.setHex(colour);
@@ -2950,7 +3134,8 @@ export class WorldLamps {
     // surface exactly `sun.ambient` (`realistic-light.ts`), and an ambient lamp
     // on top of it would light every surface twice.
     this.#ambient.intensity = sun.ambient * LAMBERT_IRRADIANCE_SCALE * ambientShare;
-    this.#sun.intensity = sun.direct * LAMBERT_IRRADIANCE_SCALE;
+    // #4639: a clear day's stronger sun, in the realistic world (`realistic-look.ts`).
+    this.#sun.intensity = sun.direct * LAMBERT_IRRADIANCE_SCALE * sunShare;
     this.#sun.position.set(sun.x, sun.y, sun.z);
     // #1588: the facade's inset reveal reads the same direction.
     FACADE_SUN.oylSunWorld.value.set(sun.x, sun.y, sun.z).normalize();
@@ -6138,6 +6323,15 @@ export class TerrainBelt {
    * second for nothing, which #468's review noted.
    */
   #uploadedIndices: Uint32Array | undefined;
+  /**
+   * #4599: which row pairs the index list last uploaded left out
+   * (`landform.ts` §`TerrainMesh.undrawn`), copied: a frame that leaves quads
+   * out is handed one lent list, the same array rewritten, so the array alone
+   * cannot say whether it changed. The pairs move a row at a time as the
+   * rider does, so the list goes to the GPU a few times a second near a
+   * turnaround, not every frame.
+   */
+  #uploadedUndrawn = new Uint8Array(0);
 
   /** The overpasses' embankments — #2699, in {@link #mesh}'s material. */
   readonly #embankments: Mesh;
@@ -6294,9 +6488,16 @@ export class TerrainBelt {
     upload(colour, ground.colours);
     bareGroundTints(colour.array as Float32Array, ground.surfaces, groundColour, snowCover);
     upload(this.#geometry.getAttribute('fields') as BufferAttribute, ground.fields);
-    if (ground.indices !== this.#uploadedIndices) {
+    if (ground.indices !== this.#uploadedIndices || !this.#leavesOutTheSame(ground.undrawn)) {
       upload(this.#geometry.getIndex() as BufferAttribute, ground.indices);
       this.#uploadedIndices = ground.indices;
+      const undrawn = ground.undrawn;
+      if (undrawn !== undefined) {
+        if (this.#uploadedUndrawn.length !== undrawn.length) {
+          this.#uploadedUndrawn = new Uint8Array(undrawn.length);
+        }
+        this.#uploadedUndrawn.set(undrawn);
+      }
     }
     this.#fieldSpan.value = ground.fieldSpan;
     this.#fieldCount.value = ground.fieldCount;
@@ -6304,6 +6505,20 @@ export class TerrainBelt {
     this.#indicesPerBand = ground.indicesPerBand;
     this.#indexCount = ground.indices.length;
     this.#applyRange();
+  }
+
+  /**
+   * Whether the lent index list `undrawn` describes is the one uploaded, the
+   * array being the same — #4599. `undefined` is the shared list, which is
+   * never rewritten: its identity said it all.
+   */
+  #leavesOutTheSame(undrawn: Uint8Array | undefined): boolean {
+    if (undrawn === undefined) return true;
+    const held = this.#uploadedUndrawn;
+    for (let row = 0; row < undrawn.length; row += 1) {
+      if (held[row] !== undrawn[row]) return false;
+    }
+    return true;
   }
 
   dispose(): void {
@@ -7981,6 +8196,9 @@ export interface RealisticShape {
    * instanced mesh, `scale` times the size its own levels are drawn at, which
    * makes the host's picture as tall as this tree. So it adds no far draw
    * call, no texture and no instance buffer. @see grownShapeOf
+   *
+   * #4640: and so has a committed tree that is not its species' first seed —
+   * its host is that seed. @see drawnFarAs
    */
   readonly far?: { readonly host: string; readonly scale: number };
 }
@@ -8939,9 +9157,12 @@ async function loadEveryRealisticFile(
         realisticVegetation(realisticTrees)[kind].map((each) => each.name),
       ),
     );
-    const grownWorn = GROWN_SPECIES.filter((species) => grownHosts.has(species.host)).map(
-      (species) => GROWN_WEAR[species.id],
-    );
+    // #4640: and only a species some setting plants. The four grown trees are
+    // planted nowhere now, so no load fetches their barks.
+    const grownPlanted = GROWN_SPECIES.filter((species) => isPlantedShape(species.id));
+    const grownWorn = grownPlanted
+      .filter((species) => grownHosts.has(species.host))
+      .map((species) => GROWN_WEAR[species.id]);
     const grownLeaves = grownWorn.length === 0 ? undefined : grownPair(REALISTIC_GROWN_LEAVES);
     const grownBarks = GROWN_BARK_NAMES.filter((bark) =>
       grownWorn.some((wear) => wear?.bark === bark),
@@ -9011,8 +9232,9 @@ async function loadEveryRealisticFile(
       // page — the generated broadleaves beside the scanned firs.
       // @see setRealisticTrees
       models: realisticVegetation(realisticTrees)[kind].map(
-        ({ name, file, impostor, impostorNormals, middle }) => ({
+        ({ name, file, impostor, impostorNormals, middle, distantAs }) => ({
           name,
+          distantAs,
           scene: model(() => loaders.model(realisticUrl(file))),
           // #617: the tree's middle level, loaded and settled with everything else.
           middle:
@@ -9079,12 +9301,25 @@ async function loadEveryRealisticFile(
     for (const outcome of settled) {
       if (outcome.status === 'rejected') throw outcome.reason;
     }
+    // #4709: every file is here, and what is left is this thread's own work
+    // on them. Every `await` below is of a load that has settled, so until
+    // #4709 it all ran as one task, with whatever the caller did next: 630 ms
+    // of a 1.4 s task behind the loading screen, on a desktop slowed six
+    // times. It is put down wherever `rested` is awaited, once a slice is
+    // spent (`steps.ts` §`LOADING_SLICE_MS`) — and stops there, as a load
+    // aborted before the swap always did, if nobody waits on it any longer.
+    const rest = taskBreaks();
+    const rested = async (): Promise<void> => {
+      await rest();
+      if (signal?.aborted === true) throw new RealisticLoadAborted();
+    };
     const vegetation = new Map<RealisticVegetationKind, readonly RealisticShape[]>();
     // #3252: each committed tree before its materials are merged, by name.
     const hosts = new Map<string, RealisticShape>();
     for (const each of shapes) {
       const prepared: RealisticShape[] = [];
       for (const one of each.models) {
+        await rested();
         const near = prepareRealisticShape(
           await one.scene,
           one.name,
@@ -9093,8 +9328,12 @@ async function loadEveryRealisticFile(
         );
         loaded.shapes.push(near);
         const middleScene = await one.middle;
-        const levelled =
-          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name);
+        // #4640: a seed with no strip of its own is drawn far off as the
+        // first seed of its species, which is loaded before it.
+        const levelled = drawnFarAs(
+          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name),
+          one.distantAs === undefined ? undefined : hosts.get(one.distantAs),
+        );
         loaded.shapes[loaded.shapes.length - 1] = levelled;
         hosts.set(one.name, levelled);
         // #639: one material a level, so one draw call a level — unless this
@@ -9122,7 +9361,8 @@ async function loadEveryRealisticFile(
             leaves: grownMapsOf(await grownLeaves.colour, await grownLeaves.normal, false),
             bark: grownBark,
           };
-    for (const species of grownMaps === undefined ? [] : GROWN_SPECIES) {
+    for (const species of grownMaps === undefined ? [] : grownPlanted) {
+      await rested();
       const host = hosts.get(species.host);
       const grown =
         host === undefined || grownMaps === undefined
@@ -9199,6 +9439,11 @@ async function loadEveryRealisticFile(
       bicycle[each.map] = map;
     }
     skyTexture.mapping = EquirectangularReflectionMapping;
+    await rested();
+    // #4710: the photograph's own trees cut out of it, before anything reads
+    // it: every band below, the environment a view prefilters from it and each
+    // weather graded from it are the cut sky's.
+    cutSkylineOf(skyTexture);
     const pixels = skyPixelsOf(skyTexture);
     const directions = skyHorizonTable(
       pixels,
@@ -9223,6 +9468,7 @@ async function loadEveryRealisticFile(
     // threw, must leave the world a view draws intact — the first version of
     // this released first and lost both, which `realistic-renderer.test.ts`
     // §"never half a world" caught.
+    await rested();
     const wordmarkTexture = await wordmark;
     wordmarkTexture.colorSpace = SRGBColorSpace;
     wordmarkTexture.minFilter = LinearMipmapLinearFilter;
@@ -9237,6 +9483,7 @@ async function loadEveryRealisticFile(
     const glyphBytes = await glyphs;
     const banners = bannersOf(glyphBytes);
     if (banners !== undefined) loaded.textures.push(banners.texture);
+    await rested();
     // #1585: the models' triangles, copied once; the atlas, never repeated.
     const houseGeometries = await Promise.all(
       houseScenes.map(async (each) => houseGeometryOf(await each)),
@@ -9249,6 +9496,7 @@ async function loadEveryRealisticFile(
     atlasTexture.minFilter = LinearMipmapLinearFilter;
     atlasTexture.wrapS = ClampToEdgeWrapping;
     atlasTexture.wrapT = ClampToEdgeWrapping;
+    await rested();
     // #3334: the kit's pieces, copied once; its atlas, never repeated.
     const kitGeometries = kitGeometriesOf(await kitScene);
     const kitTexture = await kitAtlas;
@@ -9266,6 +9514,7 @@ async function loadEveryRealisticFile(
           ...(kitGeometries === undefined ? {} : { kit: { ...kitGeometries, atlas: kitTexture } }),
         }
       : undefined;
+    await rested();
     // #1274: the roadside models' triangles, copied once, or none of them.
     const roadsideGeometries = await Promise.all(
       roadsideScenes.map(async (each) => ({
@@ -9308,6 +9557,7 @@ async function loadEveryRealisticFile(
       chainLinkPiece === undefined || wireTexture === undefined
         ? undefined
         : { geometry: chainLinkPiece, wire: wireTexture };
+    await rested();
     // #2540: Delivery's car, its parts copied once, or none; #2847: three
     // bodies, and their atlas, in sRGB as every colour map is.
     const carAtlas = await deliveryCarAtlas;
@@ -9325,8 +9575,10 @@ async function loadEveryRealisticFile(
     const people: RealisticPeople | undefined = anybody
       ? { scene: peopleModel, atlas: peopleTexture }
       : undefined;
+    await rested();
     // #3286: the field life's shapes, copied once, or none.
     const fieldLife = fieldLifeShapesOf(await fieldLifeScene);
+    await rested();
     // #4375: aborted after every file had arrived, it is still nobody's
     // world. It swaps in nothing, and the release below lets all of it go —
     // a world swapped in now could replace one a fresh load is building.
@@ -9357,7 +9609,9 @@ async function loadEveryRealisticFile(
       ...(people === undefined ? {} : { people }),
     };
     // #545: the near-plane cull's shapes, built now rather than on a frame.
-    warmNearFieldShapes('realistic');
+    // #4709: a slice a task, as the rest of this is; and no further once
+    // nobody waits on the load, which leaves the world loaded all the same.
+    await warmNearFieldShapesInTasks('realistic', rest, () => signal?.aborted === true);
     if (previous !== undefined) {
       try {
         releaseRealisticWorld(previous);
@@ -9748,6 +10002,32 @@ function skyPixelsOf(texture: DataTexture): SkyPixels {
   };
 }
 
+/**
+ * Cuts the photograph's own land out of a loaded sky's texels, in place —
+ * #4710, `realistic-light.ts` §`cutPhotographSkyline`: a few thousand texels
+ * of the committed sky's two million, once a load, and before the sky is first
+ * drawn, so what is sent to the GPU is the cut sky and nothing is sent twice.
+ */
+function cutSkylineOf(texture: DataTexture): void {
+  const data = (texture.image as { data: { [index: number]: number } }).data;
+  const half = texture.type === HalfFloatType;
+  cutPhotographSkyline(skyPixelsOf(texture), (index, value) => {
+    data[index] = half ? DataUtils.toHalfFloat(value) : value;
+  });
+}
+
+/**
+ * The loaded world's sky, as a view draws it and grades it, or `undefined`
+ * when no world is loaded.
+ *
+ * @test-facing `realistic-second-ride.test.tsx` reads a loaded sky back
+ * through it, and through {@link weatheredSkyOf} for each weather, to hold
+ * #4710's cut; a view reads the world's sky in `#applyWorld`
+ */
+export function realisticSkyOfLoadedWorld(): RealisticSky | undefined {
+  return realisticWorld?.sky;
+}
+
 /** Each loaded sky's weathers, each graded once, by {@link weatherKey}. @see weatheredSkyOf */
 const WEATHERED_SKIES = new WeakMap<RealisticSky, Map<string, RealisticSky>>();
 
@@ -9996,6 +10276,26 @@ function materialWearing(host: MeshStandardMaterial, own?: GrownMapPair): MeshSt
   withTextureLodBias(material);
   withAtmosphere(material);
   return material;
+}
+
+/**
+ * `shape` drawn far off as `host`'s impostor — #4640: a committed tree that
+ * has no strip of its own (`realistic-assets.ts` §`RealisticModel.distantAs`)
+ * beside the first seed of its species, which has. The host's picture is
+ * scaled to stand as tall as this tree ({@link RealisticShape.far}).
+ *
+ * `shape` itself where there is no host, where the host has no impostor, or
+ * where either file records no height: such a tree has no far band, and is
+ * drawn as far as its middle level reaches.
+ */
+export function drawnFarAs(
+  shape: RealisticShape,
+  host: RealisticShape | undefined,
+): RealisticShape {
+  if (host?.impostor === undefined || host.height === undefined || shape.height === undefined) {
+    return shape;
+  }
+  return { ...shape, far: { host: host.name, scale: shape.height / host.height } };
 }
 
 /**
@@ -10782,6 +11082,16 @@ export function readsTextureLodBias(material: Material): boolean {
  *   its own that it cannot see — `PMREMGenerator` (which draws only the
  *   equirectangular sky, never a fogged material) and the shadow map (drawn
  *   with three's depth materials, which take no fog).
+ *   ⚠️ **Since #4638 this file does bind one**: {@link EdgeSmoother} draws
+ *   the fogged world into a target when a rung asks for an edge smoothing
+ *   (none does). That target is marked so that three converts `fogColor` to
+ *   the OUTPUT space for it, as for the canvas, which is what keeps this
+ *   table right; `edge-smoothing.test.ts` holds the mark, and the tripwire
+ *   names that one target and its two binds and still fails on any other.
+ *   ⚠️ **Since #4682 it binds a second kind**: {@link ShadeWindow}'s targets,
+ *   into which nothing fogged is ever drawn (its three programs are its own
+ *   and read no fog), so this table is converted for no pass it is read in.
+ *   The tripwire names those and their two binds too.
  * - `oylFogShare`: `realistic-light.ts` §`REALISTIC_FOG_DIRECTION_SHARE`, or 0
  *   where the horizon is not the photographed sky's (#544's control).
  * - `oylSkyTurn`: `realistic-light.ts` §`skyRotation`, so a direction in the
@@ -11038,6 +11348,14 @@ const SEASON = {
   oylRoofSnow: { value: 0 },
   /** #1692: how much of the verge is ploughed slush (`world.ts` §`vergeSlushIn`). */
   oylVergeSlush: { value: 0 },
+  /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
+  oylGroundSnow: { value: 0 },
+  /**
+   * #4728: how many mip levels under the rung's read the ground's near sample
+   * is read under full snow, for the drawing buffer and the rung of the view
+   * that draws (`realistic-look.ts` §`snowGrainBlurLevels`).
+   */
+  oylSnowGrainLevels: { value: SNOW_GRAIN_BLUR_LEVELS },
   /** #1626: 1 while the ride's holiday is the winter lights — the mapped doors' wreath. */
   oylWreath: { value: 0 },
 };
@@ -13319,6 +13637,13 @@ export class SignalPostBelt {
  * world's wears ambientCG's paving (`realistic-assets.ts`
  * §`REALISTIC_STRUCTURE_SURFACES`' `paving`), its flags the size the
  * photograph's own repeat says, and breathes the realistic air.
+ *
+ * ⚠️ **A mesh that holds no street carries a street's attributes, each
+ * empty** — #4709, for {@link FurnitureBelt}'s reason: the program built
+ * before the ride for a mesh with no attribute is not the one a pavement is
+ * drawn with, and the first street in view linked another inside its frame
+ * (`browser/game-harness.ts` §`streetArrivalProbe` counted it). The empty
+ * mesh is what {@link pavementGeometry} makes of no street.
  */
 export class PavementBelt {
   readonly #mesh: Mesh;
@@ -13342,15 +13667,19 @@ export class PavementBelt {
     if (world === 'realistic') {
       this.#tileMetres = REALISTIC_STRUCTURE_SURFACES.paving.tileMetres;
       const finish = STRUCTURE_SURFACE_FINISH.paving;
-      const material = withAtmosphere(
-        withTextureLodBias(
-          constructed(
-            new MeshStandardMaterial({
-              color: finish.tint,
-              roughness: finish.roughness,
-              metalness: finish.metalness,
-              ...(paving === undefined ? {} : { map: paving.colour, normalMap: paving.normal }),
-            }),
+      // #4682: a pavement lies on the ground and is shaded as it is. On a rung
+      // without the shade it reads {@link NO_SHADE}, one texel, and draws as before.
+      const material = withShade(
+        withAtmosphere(
+          withTextureLodBias(
+            constructed(
+              new MeshStandardMaterial({
+                color: finish.tint,
+                roughness: finish.roughness,
+                metalness: finish.metalness,
+                ...(paving === undefined ? {} : { map: paving.colour, normalMap: paving.normal }),
+              }),
+            ),
           ),
         ),
       );
@@ -13363,7 +13692,11 @@ export class PavementBelt {
         flat: constructed(new MeshBasicMaterial({ color: PAVEMENT_COLOUR })),
       };
     }
-    this.#mesh = new Mesh(new BufferGeometry(), this.#materials.lit);
+    // #4709: no street yet, and a street's attributes. @see the header
+    this.#mesh = new Mesh(
+      pavementGeometry(NO_STREETS, this.#tileMetres, true),
+      this.#materials.lit,
+    );
     this.#mesh.visible = false;
   }
 
@@ -13829,16 +14162,19 @@ export class FootwayBelt {
   #shown = true;
 
   constructor() {
-    this.#material = withAtmosphere(
-      constructed(
-        new MeshStandardMaterial({
-          vertexColors: true,
-          roughness: 0.92,
-          metalness: 0,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
+    // #4682: shaded as the ground under it is. @see PavementBelt
+    this.#material = withShade(
+      withAtmosphere(
+        constructed(
+          new MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.92,
+            metalness: 0,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          }),
+        ),
       ),
     );
     this.#mesh = new Mesh(new BufferGeometry(), this.#material);
@@ -13991,14 +14327,23 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
       ['color', DUSK_LIT_ATTRIBUTE],
     );
   }
-  const tile = style.surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
-  const parts = style.parts.map((part) => {
+  return realisticPartsGeometry(style.parts, style.surface, kind);
+}
+
+/** `parts` as one geometry the realistic world's `surface` wears. @see furnitureGeometry */
+function realisticPartsGeometry(
+  from: readonly FurniturePart[],
+  surface: FurnitureSurface,
+  name: string,
+): BufferGeometry {
+  const tile = surface === 'planks' ? REALISTIC_STRUCTURE_SURFACES.planks.tileMetres : 1;
+  const parts = from.map((part) => {
     const projected = projectedInMetres(part.geometry(), { across: tile, up: tile }, 1, false);
     // The photographed slats wear the photograph's own colour; every other
     // part its paint, which the planks' map darkens to a frame on a bench.
     paintGrounded(
       projected,
-      style.surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
+      surface === 'planks' && part.colour === BENCH_WOOD ? 0xffffff : part.colour,
       1,
       false,
     );
@@ -14007,7 +14352,7 @@ function furnitureGeometry(kind: FurnitureKind, world: 'stylised' | 'realistic')
   });
   const joined = mergeGeometries(parts);
   for (const part of parts) part.dispose();
-  if (joined === null) throw new Error(`${kind}: its parts could not be merged`);
+  if (joined === null) throw new Error(`${name}: its parts could not be merged`);
   return joined;
 }
 
@@ -14115,8 +14460,16 @@ interface LitterPiece {
   readonly rotation: number;
 }
 
-/** What a street piece is drawn as: a furniture kind, or a kind of litter. */
-type StreetShape = StreetPiece['kind'];
+/** Whether a street piece is a piece of litter. */
+function isLitterPiece(piece: StreetPiece): piece is LitterPiece {
+  return piece.kind === 'litter-bag' || piece.kind === 'litter-tyre';
+}
+
+/** What a street piece is drawn as: a furniture kind, one of its looks (#4668), or a kind of litter. */
+type StreetShape = StreetPiece['kind'] | `look-${FurnitureLook}`;
+
+/** A piece no frame holds: what a mesh is said to hold when it must be built again. @see FurnitureBelt.setLooks */
+const NO_PIECE: StreetPiece = Object.freeze({ kind: 'litter-bag', x: 0, y: 0, z: 0, rotation: 0 });
 
 /**
  * Every piece in `items` as one geometry: `shapes`' own, each piece's turned
@@ -14127,12 +14480,14 @@ type StreetShape = StreetPiece['kind'];
 function furnitureSurfaceGeometry(
   items: readonly StreetPiece[],
   shapes: ReadonlyMap<StreetShape, BufferGeometry>,
+  /** #4668: which of `shapes` a piece is drawn as — its kind's, unless it wears a look. */
+  shapeOf: (item: StreetPiece) => StreetShape = (item) => item.kind,
 ): BufferGeometry {
   const [first] = shapes.values();
   const names = first === undefined ? [] : Object.keys(first.attributes);
   let vertices = 0;
   for (const item of items) {
-    vertices += (shapes.get(item.kind) as BufferGeometry).getAttribute('position').count;
+    vertices += (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute('position').count;
   }
   const geometry = new BufferGeometry();
   for (const name of names) {
@@ -14140,7 +14495,7 @@ function furnitureSurfaceGeometry(
     const out = new Float32Array(vertices * size);
     let at = 0;
     for (const item of items) {
-      const source = (shapes.get(item.kind) as BufferGeometry).getAttribute(name);
+      const source = (shapes.get(shapeOf(item)) as BufferGeometry).getAttribute(name);
       const values = source.array as Float32Array;
       if (name === 'position' || name === 'normal') {
         const cos = Math.cos(item.rotation);
@@ -14207,6 +14562,33 @@ function furnitureSurfaceGeometry(
  * painted — so the painted mesh is drawn on every frame a piece is: no call
  * of its own, and none on an open verge or in the wooded hold, which have no
  * street. At most `litter.ts` §`LITTER_CAPACITY` a frame.
+ *
+ * ⚠️ **Since #4668 a piece may be drawn as a LOOK** (`streets.ts`
+ * §`FurnitureLook`): the realistic belt's painted mesh holds a second shape
+ * for some pieces — a street seat for a bench, a metal can or a bike rack
+ * for a bin, a blank sign or a marker post for a bollard, a park's lamp for
+ * a lamp post — two of them Poly Haven's scans ({@link FURNITURE_LOOK_MODEL})
+ * and four from numbers ({@link FURNITURE_LOOK_PARTS}). A piece wearing one
+ * is merged into the painted mesh whatever its kind's own shape wears, so a
+ * street seat leaves the planks' mesh; it is still counted as its kind
+ * ({@link FURNITURE_CAPACITY}), and no look is heavier than its kind's shape,
+ * so the street's calls and its triangle ceiling are where they were. The
+ * stylised belt has no look and draws every piece as its kind, and so does a
+ * realistic one loaded without the roadside models (`setRealisticRoadside`).
+ *
+ * ⚠️ **A mesh that holds no piece carries a piece's attributes, each empty**
+ * — #4709, and {@link streetNameGeometry}'s reason (#3107). Three keys a
+ * program on the attributes its geometry carries (`WebGLPrograms.js`:
+ * whether it has a position, a normal, a tangent, a four-part colour), and a
+ * ride's programs are built before its first frame from the scene as it then
+ * stands (`ThreeGameView.prepare`), hidden meshes included. Until #4709 a
+ * belt that held nothing had a geometry with no attribute, so the program
+ * built for each surface there was one no street is drawn with, and the first
+ * piece in reach linked another inside its frame: in a made-up city centre,
+ * two programs 39.5 s and 41.2 s into the ride, 20 ms each alone and 195 to
+ * 282 ms with the graphics process busy. The empty mesh is now what
+ * {@link furnitureSurfaceGeometry} makes of no piece, which is also what the
+ * belt has always held once a street has gone out of reach.
  */
 export class FurnitureBelt {
   readonly #meshes = new Map<FurnitureSurface, Mesh>();
@@ -14226,6 +14608,10 @@ export class FurnitureBelt {
   readonly #litters: boolean;
   /** #3282: whether this rung draws the litter it has. @see setLitter */
   #litterOn = true;
+  /** #4668: whether this rung draws a piece as its look. @see setLooks */
+  #looksOn = true;
+  /** How many pieces the last frame drew as each look. @see lookDrawnOf */
+  readonly #lookDrawn = new Map<FurnitureLook, number>();
   /** How many pieces of litter of each kind the last frame drew. @see litterDrawnOf */
   readonly #litterDrawn = new Map<LitterKind, number>();
   /** This frame's anchors drawn — reused. @see update */
@@ -14246,6 +14632,8 @@ export class FurnitureBelt {
     lamp?: RoadsideGeometry,
     /** #1274: the litter the realistic world lays on a village's pavements. */
     litter?: RealisticLitter,
+    /** #4668: the scanned looks' models; the looks from numbers need none. @see FURNITURE_LOOK_MODEL */
+    scans?: Readonly<Partial<Record<ScannedLook, RoadsideGeometry>>>,
   ) {
     this.#litters = world === 'realistic' && litter !== undefined;
     for (const surface of FURNITURE_SURFACES) {
@@ -14298,10 +14686,32 @@ export class FurnitureBelt {
         shapes.set('litter-bag', roadsideFurnitureGeometry(litter.bag));
         shapes.set('litter-tyre', roadsideFurnitureGeometry(laidFlat(litter.tyre)));
       }
+      // #4668: the looks, every one painted in its own vertices: a scan where
+      // its model was loaded, and the rest from numbers. With the roadside
+      // models or not at all (`scans`): a load without them draws the street
+      // as it was before #1274, and a park's lamp is held under the scanned
+      // lamp post's triangles, not the 88 of the one before it.
+      if (surface === 'painted' && world === 'realistic' && scans !== undefined) {
+        for (const look of FURNITURE_LOOKS) {
+          if (look in FURNITURE_LOOK_MODEL) {
+            const scan = scans?.[look as ScannedLook];
+            if (scan !== undefined) shapes.set(`look-${look}`, roadsideFurnitureGeometry(scan));
+            continue;
+          }
+          const built = realisticPartsGeometry(
+            FURNITURE_LOOK_PARTS[look as Exclude<FurnitureLook, ScannedLook>],
+            'painted',
+            look,
+          );
+          shapes.set(`look-${look}`, built.index === null ? built : built.toNonIndexed());
+          if (built.index !== null) built.dispose();
+        }
+      }
       this.#shapes.set(surface, shapes);
       this.#held.set(surface, []);
       this.#inReach.set(surface, []);
-      const mesh = new Mesh(new BufferGeometry(), materials.lit);
+      // #4709: no piece yet, and a piece's attributes. @see the header
+      const mesh = new Mesh(furnitureSurfaceGeometry([], shapes), materials.lit);
       // Spread along a village: a sphere about two villages' pieces culls
       // nothing a rider would miss, and two calls are all it could save.
       mesh.frustumCulled = false;
@@ -14310,11 +14720,36 @@ export class FurnitureBelt {
     }
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
   }
 
   addTo(scene: Scene): void {
     for (const mesh of this.#meshes.values()) scene.add(mesh);
   }
+
+  /** One piece drawn as `look`, in its own frame, or none: this belt draws it as its kind — #4668. */
+  lookShapeOf(look: FurnitureLook): BufferGeometry | undefined {
+    return this.#shapes.get('painted')?.get(`look-${look}`);
+  }
+
+  /** How many pieces the last frame drew as `look` — #4668. */
+  lookDrawnOf(look: FurnitureLook): number {
+    return this.#lookDrawn.get(look) ?? 0;
+  }
+
+  /** The look `item` is drawn as this frame, or none: its kind's own shape. */
+  #lookOf(item: FurnitureItem): FurnitureLook | undefined {
+    return this.#looksOn && item.look !== undefined && this.lookShapeOf(item.look) !== undefined
+      ? item.look
+      : undefined;
+  }
+
+  /** The shape a piece is drawn as. @see furnitureSurfaceGeometry */
+  readonly #shapeOf = (piece: StreetPiece): StreetShape => {
+    if (isLitterPiece(piece)) return piece.kind;
+    const look = this.#lookOf(piece);
+    return look === undefined ? piece.kind : `look-${look}`;
+  };
 
   /** One piece of litter of `kind`, in its own frame, or none: the belt draws no litter. */
   litterShapeOf(kind: LitterKind): BufferGeometry | undefined {
@@ -14381,6 +14816,19 @@ export class FurnitureBelt {
     this.#litterOn = on;
   }
 
+  /**
+   * Whether this rung draws a piece as its look — #4668, from the next frame:
+   * off, every piece is its kind's own shape, the four a street always had.
+   * The same switch as the litter's (`QualitySettings.scenery.litter`): both
+   * are a street's dressing, and neither is a call.
+   */
+  setLooks(on: boolean): void {
+    if (on === this.#looksOn) return;
+    this.#looksOn = on;
+    // The same pieces, drawn as other shapes: every mesh is built again.
+    for (const surface of FURNITURE_SURFACES) this.#held.set(surface, [NO_PIECE]);
+  }
+
   /** Shades the furniture, or stops shading it — #286. @see QualitySettings.shading */
   setShading(shading: QualitySettings['shading']): void {
     for (const [surface, mesh] of this.#meshes) {
@@ -14395,6 +14843,7 @@ export class FurnitureBelt {
   ): void {
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
+    for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
     if (this.#shown && this.#switchedOn) {
@@ -14404,7 +14853,12 @@ export class FurnitureBelt {
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
           this.#drawn.set(item.kind, drawn + 1);
-          this.#inReach.get(FURNITURE_STYLE[item.kind].surface)?.push(item);
+          // #4668: a look is painted, whatever its kind's own shape wears.
+          const look = this.#lookOf(item);
+          if (look !== undefined) this.#lookDrawn.set(look, (this.#lookDrawn.get(look) ?? 0) + 1);
+          this.#inReach
+            .get(look === undefined ? FURNITURE_STYLE[item.kind].surface : 'painted')
+            ?.push(item);
           this.#anchors.add(item);
         }
       }
@@ -14432,6 +14886,7 @@ export class FurnitureBelt {
         mesh.geometry = furnitureSurfaceGeometry(
           reach,
           this.#shapes.get(surface) as ReadonlyMap<StreetShape, BufferGeometry>,
+          this.#shapeOf,
         );
       }
       mesh.visible = this.#shown && reach.length > 0;
@@ -17810,6 +18265,9 @@ export const DELIVERY_REALISTIC_OBSTACLE_TRIANGLES = 1_637;
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no matrix. */
 const DELIVERY_MATRIX = new Matrix4();
 
+/** Reused by {@link DeliveryBelt.update}: a moving car tipped up its road (#4554). */
+const DELIVERY_TIP = new Matrix4();
+
 /** Reused by {@link DeliveryBelt.update}, so a frame allocates no colour. */
 const DELIVERY_PAINT_COLOUR = new Color();
 
@@ -17827,7 +18285,7 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Built by the view only on the first frame that carries a Delivery
  * round** (`SceneFrame.delivery`), so an ordinary ride has no mesh, no
  * program and no buffer of it, and `realistic-town.browser.spec.ts` reads
- * the village frame's 46 calls unchanged.
+ * the village frame's 45 calls unchanged.
  *
  * What it adds to a frame: no shadow caster (`castShadow` is three's default
  * `false`), no shadow lookup, nothing transparent, no new pass. It wears the
@@ -17838,6 +18296,9 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Not frustum-culled**: three works an instanced mesh's bounding sphere
  * out once and keeps it, and these move every frame. Three calls are all a
  * cull could save.
+ *
+ * #4554: a round's moving cars (`port.ts` §`SceneFrame.movingCars`) are more
+ * instances of the obstacles' mesh, so they add no call ({@link DeliveryBelt.update}).
  *
  * Instances are rewritten every frame that carries a round, a matrix each:
  * at most {@link DELIVERY_PIECE_CAPACITY} of each, 16 floats an instance.
@@ -18018,13 +18479,15 @@ export class DeliveryBelt {
    * {@link MARKER_TRUE_SIZE_WITHIN_METRES} is drawn larger
    * ({@link markerScaleAt}). Without one, every marker is its true size.
    * `rain` is whether the frame is in rain: its round's, or since PR #3409
-   * an ordinary ride's look, which has no round and still rains.
+   * an ordinary ride's look, which has no round and still rains. `moving` is
+   * the round's traffic (#4554), drawn only on a frame that carries a round.
    */
   update(
     view: DeliveryInView | undefined,
     eye?: { readonly x: number; readonly y?: number; readonly z: number },
     seconds = 0,
     rain = view?.weather?.rain === true,
+    moving: readonly MovingCar[] = NO_MOVING_CARS,
   ): void {
     // #2366: rain round the eye, falling with the ride's clock, unless the
     // rider asked for reduced motion; no frame that is not in rain draws it.
@@ -18049,6 +18512,7 @@ export class DeliveryBelt {
     const obstacles = view?.obstacles ?? NO_DELIVERY_OBSTACLES;
     this.#place(this.#meshes.obstacles, obstacles);
     const count = this.#meshes.obstacles.count;
+    const driving = this.#drive(count, view === undefined ? NO_MOVING_CARS : moving);
     const packed = this.#obstacles.array as Float32Array;
     for (let at = 0; at < count; at += 1) {
       const piece = obstacles[at] as DeliveryObstaclePiece;
@@ -18084,13 +18548,56 @@ export class DeliveryBelt {
         lamps[at * 3 + 2] = body;
       }
     }
-    if (count > 0) {
+    if (count + driving > 0) {
       this.#obstacles.needsUpdate = true;
       if (this.#car !== undefined) {
         this.#poses.needsUpdate = true;
         this.#lamps.needsUpdate = true;
       }
     }
+  }
+
+  /**
+   * A round's moving cars into the obstacles' instances from `from` on, and
+   * how many — #4554, ADR 0114 D-4: no call of their own, and no more than
+   * {@link DELIVERY_OBSTACLE_INSTANCES_MAX} with the obstacles. Each is a
+   * parked car's shape in its own body and paint, tipped up its road, its
+   * wheels rolled and steered as the car pulling out's are
+   * ({@link deliveryCarPose}) and no indicator lit: only a hazard shows
+   * lights (D-1.2). None where the realistic cars are not loaded.
+   */
+  #drive(from: number, moving: readonly MovingCar[]): number {
+    const car = this.#car;
+    if (car === undefined) return 0;
+    const count = Math.min(moving.length, Math.max(0, DELIVERY_OBSTACLE_INSTANCES_MAX - from));
+    if (count === 0) return 0;
+    const mesh = this.#meshes.obstacles;
+    const packed = this.#obstacles.array as Float32Array;
+    const poses = this.#poses.array as Float32Array;
+    const lamps = this.#lamps.array as Float32Array;
+    for (let each = 0; each < count; each += 1) {
+      const at = from + each;
+      const driven = moving[each] as MovingCar;
+      const body = parkedCarBody(driven, car.bodies.length);
+      const { wheelbase, wheelRadius } = car.bodies[body] as DeliveryCarBody;
+      const pose = deliveryCarPose(movingCarMotion(driven, wheelbase), { wheelbase, wheelRadius });
+      DELIVERY_MATRIX.makeRotationY(driven.heading).multiply(
+        DELIVERY_TIP.makeRotationX(-driven.pitch),
+      );
+      DELIVERY_MATRIX.setPosition(driven.x, driven.y, driven.z);
+      mesh.setMatrixAt(at, DELIVERY_MATRIX);
+      const paint = parkedCarPaintOf(driven, PARKED_CAR_PAINTS.length);
+      this.#paintOf[at] = paint;
+      DELIVERY_PAINT_COLOUR.set(PARKED_CAR_PAINTS[paint] as number);
+      DELIVERY_PAINT_COLOUR.toArray(packed, at * 4);
+      packed[at * 4 + 3] = DELIVERY_OBSTACLE_ORDER.indexOf('parked-car');
+      poses.set([pose.roll, pose.steer, pose.pitch, pose.lean], at * 4);
+      lamps.set([pose.left, pose.right, body], at * 3);
+    }
+    mesh.count = from + count;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = this.#shown;
+    return count;
   }
 
   /** `pieces` into `mesh`'s instances, scaled by their distance from `eye` when one is given (#2453). */
@@ -18883,6 +19390,32 @@ function impostorQuad(): BufferGeometry {
 }
 
 /**
+ * Where a corner of a tree's impostor stands in the world, in GLSL — #4669:
+ * `x` across the quad and `y` up it (the plane's own −0.5 to 0.5 and 0 to
+ * 1), from the instance's `centre`, the `right` that faces the camera, the
+ * instance's girth `size`, and — the point — the instance's OWN `up`, its
+ * matrix's second column at its own length.
+ *
+ * Until #4669 the quad stood plumb and as tall as the instance's GIRTH made
+ * it (`vec3(0, QUAD_BOTTOM + y * QUAD_H, 0) * size`), while the meshes it
+ * hands over to stand along that column: a tree's height is not its girth
+ * (`scenery-plan.ts` §`instanceBuild`, §`regionScale` — up to 8 % apart, and
+ * more toward the tree line), so a tree changed height where its levels
+ * meet, and a tree that leans (§`instanceLean`) would have straightened
+ * there. An instance that is upright and as tall as it is wide has `up` at
+ * `(0, size, 0)`, and this is the sum it was.
+ *
+ * `QUAD_W`, `QUAD_H` and `QUAD_BOTTOM` are the material's defines. Exported
+ * so that `scenery-shapes.test.ts` §"#4669" can run it on the matrices a belt
+ * writes; {@link impostorMaterial} splices it into the vertex program.
+ */
+export const IMPOSTOR_CORNER_GLSL = /* glsl */ `
+  vec3 oylImpostorCorner(vec3 centre, vec3 right, vec3 up, float size, float x, float y) {
+    return centre + right * x * QUAD_W * size + up * (QUAD_BOTTOM + y * QUAD_H);
+  }
+`;
+
+/**
  * The far band's material: a billboard that turns about the vertical to face
  * the camera, drawn with whichever of the strip's eight views faces it, sized
  * from the scan the strip was rendered from. Constructed here — D-11 — and
@@ -18946,6 +19479,7 @@ function impostorMaterial(
       varying vec2 vOylCrown;
       ${TINT_DECODE_GLSL}
       ${FOLIAGE_SWAY_COMMON}
+      ${IMPOSTOR_CORNER_GLSL}
       void main() {
         #ifdef USE_INSTANCING_COLOR
           vOylKeep = instanceColor.xy;
@@ -18964,9 +19498,9 @@ function impostorMaterial(
         float localZ = dot(toCamera.xz, along.xz / size);
         float frame = mod(floor(atan(localX, localZ) / (2.0 * PI) * FRAMES + 0.5), FRAMES);
         vec3 right = vec3(facing.y, 0.0, -facing.x);
-        vec3 world = centre
-          + right * position.x * QUAD_W * size
-          + vec3(0.0, QUAD_BOTTOM + position.y * QUAD_H, 0.0) * size;
+        // #4669: up the instance's OWN up. @see IMPOSTOR_CORNER_GLSL
+        vec3 up = (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+        vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y);
         // #630: the breeze, as a shear of the quad matching the meshes' push.
         float oylRise = clamp((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT, 0.0, 1.0);
         world.xz += oylWindDirection
@@ -19349,7 +19883,10 @@ export class RealisticVegetationBelt {
           if (tree) withTreeDither(part.material);
           else withInstanceChannels(part.material, false);
           // #1623: a broadleaf turns in autumn; a fir stays green.
-          if (kind === 'tree-broadleaf') withAutumn(part.material);
+          // #4669: and so does a bush that sheds its leaves.
+          if (kind === 'tree-broadleaf' || turnsInAutumnShape(shape.name)) {
+            withAutumn(part.material);
+          }
           // #1523: a fir is drawn after a depth pre-pass.
           if (kind === 'tree-conifer') withDepthPrepass(part.material);
           // PR #2522: and every plant goes down at dusk with the ground it stands on.
@@ -19673,8 +20210,10 @@ export class RealisticVegetationBelt {
         const reach = each.reach[variant];
         // #3252's review: by the size it is DRAWN at, its girth and height too.
         const drawn = drawnScale(item);
-        const radius = ((reach?.across ?? 0) * each.fit * drawn.across) / shape.extent;
         const height = ((reach?.up ?? 0) * each.fit * drawn.up) / shape.extent;
+        // #4669: and as far out as its lean carries its top.
+        const radius =
+          ((reach?.across ?? 0) * each.fit * drawn.across) / shape.extent + leanShift(item, height);
         if (!treeCanBeSeen(item, pose, radius, height)) continue;
       }
       this.#seen[index] = 1;
@@ -19726,10 +20265,20 @@ export class RealisticVegetationBelt {
       this.#scale.set(size, tall, size);
       if (each.kind === 'rock') {
         // #3252: a rock sits IN the ground, sunk and tipped, and not on it.
-        const seat = rockSeat(item.x, item.z, this.#seat);
+        // #4669: by the rock it is — a group of stones barely, and all but level.
+        const seat = rockSeat(item.x, item.z, this.#seat, shape.name);
         this.#position.y -= seat.sink * (each.footprint[variant]?.height ?? 0) * tall;
         this.#tiltAxis.set(Math.cos(seat.azimuth), 0, Math.sin(seat.azimuth));
         this.#quaternion.premultiply(this.#tilt.setFromAxisAngle(this.#tiltAxis, seat.tilt));
+      } else {
+        // #4669: a tree or a bush leans a little, about its own foot, the same
+        // at every level it is drawn at — its impostor too, which stands along
+        // this matrix's own up (`impostorMaterial`).
+        const lean = instanceLean(item, this.#seat);
+        if (lean.tilt > 0) {
+          this.#tiltAxis.set(Math.cos(lean.azimuth), 0, Math.sin(lean.azimuth));
+          this.#quaternion.premultiply(this.#tilt.setFromAxisAngle(this.#tiltAxis, lean.tilt));
+        }
       }
       this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
       // #3252: a grown tree's far band, its host's picture at this tree's height.
@@ -19805,6 +20354,51 @@ export class RealisticVegetationBelt {
         if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
       }
       mesh.visible = mesh.count > 0;
+    }
+  }
+
+  /**
+   * Every tree and shrub of `items` this belt draws, as what casts shade —
+   * #4682: written into `into` with the crown's own radius and the plant's
+   * height, whatever level it is drawn at, its impostor too. {@link update}'s
+   * own rule for which items those are: in view, and inside the rung's budget
+   * counted over every kind in the frame's order. A rock casts none: it is
+   * under a metre. Stops at the list's capacity. Allocates nothing.
+   *
+   * ⚠️ Not {@link grounded}, which holds only the few plants drawn as meshes:
+   * a blob under an impostor would show through it, and shade lies on the
+   * ground whatever the tree is drawn as.
+   */
+  castShade(items: readonly ScatterItem[], pose: CameraPose, into: BlobCasters): void {
+    into.count = 0;
+    if (!this.#shown) return;
+    let admitted = 0;
+    for (const item of items) {
+      if (!inView(item, pose)) continue;
+      if (admitted >= this.#budget) break;
+      admitted += 1;
+      const each = this.#slotFor(item);
+      if (each === undefined || each.kind === 'rock' || each.shapes.length === 0) continue;
+      const caster = into.casters[into.count];
+      if (caster === undefined) break;
+      const variant = shapeIndexOf(each, item);
+      const footprint = each.footprint[variant];
+      const shape = each.shapes[variant];
+      if (footprint === undefined || shape === undefined) continue;
+      // #3252: the size it is DRAWN at, from the one function every guard reads.
+      const scaled = drawnScale(item);
+      const radius = (footprint.radius * each.fit * scaled.across) / shape.extent;
+      caster.x = item.x;
+      caster.y = item.y;
+      caster.z = item.z;
+      caster.yaw = 0;
+      caster.round = true;
+      caster.halfAlong = radius;
+      caster.halfAcross = radius;
+      caster.centreAlong = 0;
+      caster.height = (footprint.height * each.fit * scaled.up) / shape.extent;
+      caster.strength = 1;
+      into.count += 1;
     }
   }
 
@@ -20027,6 +20621,16 @@ export function photographicRoadMaterial(
   normal: Texture,
   worn = true,
   bounded = true,
+  /** #4639: the tint in the photograph's own hue. @see RealisticSurfaces.tarmacHue */
+  tarmacHue = true,
+  /** #4639: the tarmac's tone, one more term of the wear. @see RealisticSurfaces.variation */
+  varied = true,
+  /**
+   * #4682: shaded by the window's two textures. ⚠️ `false` unless asked:
+   * shade is drawn where a {@link ShadeWindow} feeds it, which is a view's
+   * realistic drawing. @see RealisticSurfaces.shade
+   */
+  shaded = false,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -20077,11 +20681,14 @@ export function photographicRoadMaterial(
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${worn ? `${DETAIL_COMMON}\n${roadWearFragmentPars(bounded)}` : ''}`,
+        `#include <common>\n${tarmacHue ? `${TARMAC_GLSL}\nvec3 oylRoadMean = vec3(1.0);\n` : ''}${worn ? `${DETAIL_COMMON}\n${varied ? `${TARMAC_TONE_GLSL}\n` : ''}${roadWearFragmentPars(bounded)}` : ''}`,
       )
+      // #4639: after `color_fragment`, where the vertex tint is in, and before
+      // the wear, which lightens and darkens whatever colour the road has. The
+      // paint keeps its own colour: it is no tarmac.
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>\n${worn ? roadWearFragment(bounded) : ''}`,
+        `#include <color_fragment>\n${tarmacHue ? ROAD_TARMAC_HUE : ''}${worn ? roadWearFragment(bounded, varied) : ''}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -20119,21 +20726,26 @@ material.specularF90 *= ${ROAD_SHEEN.toFixed(3)};`,
 {
   const vec3 oylLuma = vec3(0.2126, 0.7152, 0.0722);
   float oylTexel = dot(texture2D(map, vMapUv).rgb, oylLuma);
-  float oylMean = max(dot(textureLod(map, vec2(0.5), 16.0).rgb, oylLuma), 1e-3);
+  vec3 oylMeanTexel = textureLod(map, vec2(0.5), 16.0).rgb;
+  float oylMean = max(dot(oylMeanTexel, oylLuma), 1e-3);
   diffuseColor.rgb *= clamp(oylTexel / oylMean, ${String(1 - PHOTOGRAPHIC_ROAD_GRAIN)}, ${String(1 + PHOTOGRAPHIC_ROAD_GRAIN)});
+${tarmacHue ? '  oylRoadMean = oylMeanTexel;' : ''}
 }
 #endif
 `,
       );
   };
   material.customProgramCacheKey = () =>
-    worn
-      ? bounded
-        ? 'oyl-photographic-road-worn'
-        : 'oyl-photographic-road-worn-unbounded'
-      : 'oyl-photographic-road';
-  // #619 lever 2 and #622's air, chained after the assignment above.
-  return withAtmosphere(withTextureLodBias(material));
+    `${
+      worn
+        ? bounded
+          ? 'oyl-photographic-road-worn'
+          : 'oyl-photographic-road-worn-unbounded'
+        : 'oyl-photographic-road'
+    }${tarmacHue ? '|tarmac-hue' : ''}${worn && varied ? '|tone' : ''}`;
+  // #619 lever 2 and #622's air, chained after the assignment above; #4682's shade last.
+  const breathing = withAtmosphere(withTextureLodBias(material));
+  return shaded ? withShade(breathing) : breathing;
 }
 
 /**
@@ -20158,6 +20770,19 @@ const ROAD_ACROSS_ATTRIBUTE = 'oylAcross';
 
 /** Which patches can reach a vertex's triangles — #1523. @see writeRoadPatchReach */
 const ROAD_REACH_ATTRIBUTE = 'oylPatchReach';
+
+/**
+ * The road's tint in the asphalt photograph's own hue: #4639,
+ * `realistic-look.ts` §`tarmacColour`. `oylRoadMean` is the photograph's mean
+ * texel, which the map block above it has already read for the grain, so this
+ * reads no texture. A fragment whose vertex colour is paint keeps it.
+ */
+const ROAD_TARMAC_HUE = /* glsl */ `
+{
+  float oylPainted = smoothstep(0.35, 0.55, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+  diffuseColor.rgb = mix(oylTarmac(diffuseColor.rgb, oylRoadMean), diffuseColor.rgb, oylPainted);
+}
+`;
 
 function roadWearVertexPars(bounded: boolean): string {
   return /* glsl */ `
@@ -20195,7 +20820,23 @@ ${bounded ? 'flat varying float vRoadReach;' : ''}
  * §`MAXIMUM_WEAR_SHARE` — the arithmetic that keeps the gradient cue.
  * `oylTrackShare` is read again by the roughness and the normal below it.
  */
-function roadWearFragment(bounded: boolean): string {
+function roadWearFragment(bounded: boolean, varied = false): string {
+  // #4639: the tarmac's tone, added to the wear BEFORE its clamp, so the
+  // carriageway still moves by no more than `MAXIMUM_WEAR_SHARE`.
+  // #4723: three's vViewPosition is the view position NEGATED, so its z is
+  // the depth as it stands. Negated again, this fade never began.
+  const tone = varied
+    ? /* glsl */ `
+  {
+    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, vViewPosition.z);
+    if (oylToneNear > 0.0) {
+      oylWorn += oylTarmacTone(
+        oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
+          + oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[1])} + 3.7) * 0.3,
+        oylToneNear) * roadWear;
+    }
+  }`
+    : '';
   // One patch's term — the same text bounded or not, so a patch the bound
   // keeps is added exactly as it was.
   const patch = /* glsl */ `
@@ -20241,7 +20882,7 @@ ${WHEEL_TRACK_OFFSETS_METRES.map(
   float oylWorn = ${glslFloat(WHEEL_TRACK_LIGHTEN)} * oylTrack;
   oylWorn += ${glslFloat(DUST_LIGHTEN)} * roadWear
     * smoothstep(${glslFloat(CARRIAGEWAY_HALF_METRES - DUST_BAND_METRES)}, ${glslFloat(CARRIAGEWAY_HALF_METRES)}, abs(vRoadAcross));
-${loop}
+${loop}${tone}
   float oylCarriageway = 1.0 + roadWearColour * clamp(oylWorn, ${glslFloat(-MAXIMUM_WEAR_SHARE)}, ${glslFloat(MAXIMUM_WEAR_SHARE)});
   float oylPaint = smoothstep(0.35, 0.55, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
   ${fading}
@@ -20503,6 +21144,40 @@ const GROUND_BLEND_MIX = /* glsl */ `
       + oylGroundWorld * (oylRockTexel * (oylRockShare - oylCragShare)
         + oylCragTexel * oylCragShare));
   diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;
+}
+`;
+
+/**
+ * The grass's tone and the worn verge: #4639, `realistic-look.ts`
+ * §`grassTone` and §`wornVerge`. Before {@link GROUND_BLEND_MIX}, so it is the
+ * GRASS that varies and wears: the verge's gravel, the rock and the parks'
+ * paint are mixed in over it as they were. Two noise reads a fragment, a third
+ * only inside the worn band, and no texture.
+ *
+ * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
+ * reason: noise at a grazing angle aliases. #4723: by `vViewPosition.z`,
+ * which three hands over NEGATED, so it is the depth as it stands; negated
+ * again, neither fade ever began.
+ */
+const GROUND_VARIATION = /* glsl */ `
+{
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z);
+  if (oylToneNear > 0.0) {
+    float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
+      + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
+    // #4710: under snow the snow's tone, by the same noise. The grass's own
+    // line is the one it was, in a branch on a uniform.
+    if (oylGroundSnow > 0.0) {
+      diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylGroundSnow);
+    } else {
+    diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));
+    }
+  }
+  float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
+  if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));
+    diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
+  }
 }
 `;
 
@@ -21053,6 +21728,20 @@ const POSE_PART: Readonly<Record<DeliveryCarRole, number>> = {
   'indicator-right': 1,
 };
 
+/**
+ * How a moving car's wheels and body move, as {@link deliveryCarPose} takes
+ * it — #3283, and a round's since #4554: rolled by how far it has driven, its
+ * front wheels steered into its road's bend. No indicator, in either belt.
+ */
+function movingCarMotion(car: MovingCar, wheelbase: number): DeliveryCarMotion {
+  return {
+    travelledMetres: car.travelled,
+    speedMetresPerSecond: car.speed,
+    steerRadians: Math.atan(wheelbase * car.curvature),
+    braking: 0,
+  };
+}
+
 /** `body` of `car` with its wheels, each corner's part and pivot beside it. */
 function movingCarShapeOf(car: DeliveryCarGeometry, body: number): MovingCarShape {
   const shape = parkedCarShapeOf(car, body, 'near');
@@ -21100,6 +21789,110 @@ function carTurned(v: Vector3, part: number, pose: DeliveryCarPose): Vector3 {
   return v;
 }
 
+/** One parked car's corners as the belt's mesh holds them — #4709. @see ParkedCarBelt */
+interface BakedCar {
+  readonly position: Float32Array;
+  readonly normal: Float32Array;
+  readonly colour: Float32Array;
+  /** The height and the pitch the corners were baked at. @see PARKED_CAR_HOLD_METRES */
+  readonly y: number;
+  readonly pitch: number;
+}
+
+/**
+ * How far the height a frame names for a parked car may be from the height
+ * its corners were baked at, in metres, and the car still be drawn as it was
+ * baked: **5 mm** — #4709. @see PARKED_CAR_HOLD_PITCH for the two together
+ */
+export const PARKED_CAR_HOLD_METRES = 0.005;
+
+/**
+ * And how far its pitch may be, in radians: **0.002**, a ninth of a degree —
+ * #4709.
+ *
+ * ⚠️ **Why a car is held at all.** A new cell's plan stands every car on the
+ * frame's ground again (`parked-cars.ts` §`parkedCarsAt`), and on a slope the
+ * ground's rows have slid under it since the plan before: the same car comes
+ * back a fraction of a millimetre higher or lower, a different car to
+ * {@link bakedCarKey} as #4713 wrote it, and was baked again. Riding the
+ * street grid of `footprint-fixtures-testing.ts` §`neighbourhoodFixture` on a
+ * rolling road, 1 539 of the 6 339 cars a new plan named again had moved; 9
+ * in 10 of those by under 1.1 mm and 0.0004 rad, and 1 464 by less than this
+ * hold. The rest had moved 3 cm to 1.8 m, which is a car stood somewhere
+ * else, and is baked again.
+ *
+ * ⚠️ **What it costs a rider: under a centimetre, and no step.** A held car
+ * is drawn where it was baked, so no corner of it is more than
+ * {@link PARKED_CAR_HOLD_METRES} and this pitch over its length from
+ * where the frame's plan stands it: 9.8 mm at a bumper
+ * ({@link PARKED_CAR_HOLD_REACH_METRES}; `parked-car-belt.test.ts` holds
+ * every corner of every body to it). The street it stands on is itself laid within
+ * 2.5 cm of the ground (`nearby-streets.ts`
+ * §`NEARBY_STREET_GROUND_HOLD_METRES`), so the car is held closer than its
+ * street. And it is held against the height it was BAKED at, not the plan
+ * before, so the difference never adds up from cell to cell.
+ */
+export const PARKED_CAR_HOLD_PITCH = 0.002;
+
+/**
+ * How far from the line a parked car is pitched about its farthest corner is
+ * taken to be, in metres: **2.4** — the committed bodies' farthest is the
+ * saloon's, 2.33 m (`parked-car-belt.test.ts` measures every one). With the
+ * two holds, the most a held car's corner is from where a fresh bake would
+ * put it: 5 mm and 2.4 m × 0.002, **9.8 mm**.
+ *
+ * @test-facing the bound `parked-car-belt.test.ts` holds every committed
+ * body's farthest corner to; the belt itself reads the two holds, never this
+ */
+export const PARKED_CAR_HOLD_REACH_METRES = 2.4;
+
+/**
+ * Which car a parked car is to the belt — #4709: its place in plan, its
+ * heading, its look (its body and its paint) and whether it is drawn with its
+ * wheels. Its height and its pitch are not in it: the belt keeps a car's
+ * corners while both are within {@link PARKED_CAR_HOLD_METRES} and
+ * {@link PARKED_CAR_HOLD_PITCH} of what they were baked at. `near` is the
+ * level the belt DRAWS the car at, which its near cap may hold below the
+ * level the frame names.
+ */
+function bakedCarKey(car: ParkedCar, near: boolean): string {
+  return `${String(car.x)},${String(car.z)},${String(car.heading)},${String(car.look)},${near ? 'near' : 'far'}`;
+}
+
+/** Whether `car` is within the belt's hold of the height and pitch `baked` was baked at. */
+function heldAsBaked(baked: BakedCar | undefined, car: ParkedCar): baked is BakedCar {
+  return (
+    baked !== undefined &&
+    Math.abs(car.y - baked.y) <= PARKED_CAR_HOLD_METRES &&
+    Math.abs(car.pitch - baked.pitch) <= PARKED_CAR_HOLD_PITCH
+  );
+}
+
+/**
+ * The geometry the parked cars' mesh draws: every corner's place, normal,
+ * paint and place in the atlas.
+ *
+ * ⚠️ **The same four attributes with no car as with a street of them** —
+ * #4709, and {@link streetNameGeometry}'s reason (#3107): three keys a
+ * program on the attributes its geometry carries, so a belt whose mesh had
+ * none while it held no car would be compiled, in `ThreeGameView.prepare`, as
+ * a program no car is drawn with, and the first car in reach would link
+ * another inside its frame.
+ */
+function parkedCarGeometry(
+  position: Float32Array,
+  normal: Float32Array,
+  colour: Float32Array,
+  uv: Float32Array,
+): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new BufferAttribute(colour, 3));
+  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+  return geometry;
+}
+
 /**
  * The parked cars in reach — #3278 (`parked-cars.ts`): **one merged mesh and
  * ONE draw call of its own**, and none on a frame that carries no car. Each
@@ -21123,6 +21916,25 @@ function carTurned(v: Vector3, part: number, pose: DeliveryCarPose): Vector3 {
  * ridden along a street of cars — every 5.4 m on the page's `town=streets`,
  * 0.7 ms a rebuild at the caps on a desktop — and never per frame.
  *
+ * ⚠️ **#4709: a rebuild bakes only the cars the mesh did not hold.** On the
+ * ride screen with the main thread slowed six times, a street of 36 cars was
+ * rebuilt about twice a second and each rebuild took 31 ms on one frame (51
+ * at worst), because it baked every car's corners again where one car had
+ * gained its wheels. A car's corners are a function of its place, its
+ * heading, its pitch, its look and its level and of nothing else, so each
+ * car's are kept from one rebuild to the next ({@link BakedCar}, by
+ * {@link bakedCarKey}) and copied; only a car the last mesh did not hold at
+ * that level is baked.
+ * ⚠️ **And a car's height and pitch are held, so sloped ground keeps them
+ * too.** As #4713 wrote it the key held both exactly, and a new cell's plan
+ * reads both off the frame's ground again: its review rode the
+ * `parked-cars-scene` fixture, and of 539 cars named again 529 kept their key
+ * on a level road, 28 on rolling ground and none on a 4 % climb. So a car's
+ * corners are kept while its height and pitch are within
+ * {@link PARKED_CAR_HOLD_METRES} and {@link PARKED_CAR_HOLD_PITCH} of what
+ * they were baked at: what the mesh holds is the same corner for corner
+ * where neither moved, and within a centimetre where they did.
+ *
  * #3283: **and the moving cars** (`moving-cars.ts`), in the same mesh and the
  * same call, after the parked ones and inside their caps: each moving car is
  * drawn with its wheels and takes one of §`PARKED_CARS_NEAR_MAX`'s places and
@@ -21134,9 +21946,12 @@ function carTurned(v: Vector3, part: number, pose: DeliveryCarPose): Vector3 {
  * moving cars' corners, in place, and uploads only that range: at most
  * `moving-cars.ts` §`MOVING_CARS_MAX` cars' triangles a frame, never the street.
  *
- * The view builds it on the first realistic frame that carries a car, so
- * every other frame — a ride with no corridor, the owner's village and wooded
- * holds, a Delivery round — makes no call and submits no triangle for it.
+ * The view builds it on the first realistic frame of a ride that may park a
+ * car — one whose frames carry a parked cars' view, with a car in it or none
+ * (#4709; until then, on the first that carried a car) — or that carries a
+ * moving car. A frame with no car hides it, so every such frame — and every
+ * frame of a ride with no corridor, the owner's village and wooded holds, a
+ * Delivery round — makes no call and submits no triangle for it.
  * Held to `realistic-budget.ts` §`REALISTIC_PARKED_CAR_TRIANGLES` and
  * §`REALISTIC_PARKED_CAR_DRAW_CALLS`. No shadow caster, nothing transparent,
  * no new pass, no texture the frame had not loaded.
@@ -21156,6 +21971,10 @@ export class ParkedCarBelt {
   readonly #corner = new Vector3();
   readonly #paint = new Color();
   #held: readonly ParkedCar[] | undefined;
+  /** #4709: the corners of each parked car the mesh holds, by {@link bakedCarKey}. */
+  #baked = new Map<string, BakedCar>();
+  /** #4709: how many parked cars' corners have been baked, every rebuild together. */
+  #bakes = 0;
   #driving: readonly MovingCar[] = NO_MOVING_CARS;
   /** The body of each moving car the mesh holds, in order. */
   #drivingBodies: readonly number[] = [];
@@ -21171,7 +21990,16 @@ export class ParkedCarBelt {
     };
     this.#moving = bodies.map((body) => movingCarShapeOf(car, body));
     this.#bodies = car.bodies;
-    this.#mesh = new Mesh(new BufferGeometry(), parkedCarMaterial(car.atlas));
+    // #4709: no car yet, and a car's attributes. @see parkedCarGeometry
+    this.#mesh = new Mesh(
+      parkedCarGeometry(
+        new Float32Array(0),
+        new Float32Array(0),
+        new Float32Array(0),
+        new Float32Array(0),
+      ),
+      parkedCarMaterial(car.atlas),
+    );
     // Spread along a street: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
     this.#mesh.visible = false;
@@ -21189,6 +22017,18 @@ export class ParkedCarBelt {
   /** What the last frame drew. @see parkedCarStatsOf */
   get stats(): ParkedCarStats {
     return this.#stats;
+  }
+
+  /**
+   * How many parked cars' corners the belt has baked since it was made —
+   * #4709: a rebuild bakes a car only where the mesh before it did not hold
+   * that car at that level, and copies every other car's.
+   *
+   * @test-facing `parked-car-belt.test.ts` counts a rebuild's work by it; the
+   * product reads {@link stats}
+   */
+  get bakedCars(): number {
+    return this.#bakes;
   }
 
   /**
@@ -21238,34 +22078,27 @@ export class ParkedCarBelt {
     const colour = new Float32Array(corners * 3);
     const uv = new Float32Array(corners * 2);
     let at = 0;
-    for (const { car, shape } of drawn) {
-      // Its nose along `(sin heading, cos heading)`, tipped up the ground by its pitch.
-      this.#place(car);
-      for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
-        const to = (at + corner) * 3;
-        this.#corner
-          .fromArray(shape.position, corner * 3)
-          .applyMatrix4(this.#matrix)
-          .toArray(position, to);
-        this.#corner
-          .fromArray(shape.normal, corner * 3)
-          .applyQuaternion(this.#turn)
-          .toArray(normal, to);
-        colour[to] = (shape.colour[corner * 3] as number) * this.#paint.r;
-        colour[to + 1] = (shape.colour[corner * 3 + 1] as number) * this.#paint.g;
-        colour[to + 2] = (shape.colour[corner * 3 + 2] as number) * this.#paint.b;
-      }
+    // #4709: every car the last mesh held at this level is copied, not baked again.
+    const kept = this.#baked;
+    const baked = new Map<string, BakedCar>();
+    for (const { car, near, shape } of drawn) {
+      const key = bakedCarKey(car, near);
+      const known = kept.get(key) ?? baked.get(key);
+      // Kept while its height and its pitch are within the hold of what it was baked at.
+      const corners = heldAsBaked(known, car) ? known : this.#bake(car, shape);
+      baked.set(key, corners);
+      position.set(corners.position, at * 3);
+      normal.set(corners.normal, at * 3);
+      colour.set(corners.colour, at * 3);
       uv.set(shape.uv, at * 2);
       at += shape.triangles * 3;
     }
+    // Only this mesh's cars are kept: a car out of reach is forgotten with its mesh.
+    this.#baked = baked;
     this.#movingFrom = parkedCorners;
     this.#write(driving, movingShapes, position, normal, colour, uv);
     this.#drivingBodies = driving.map((car) => parkedCarBody(car, bodies));
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('color', new BufferAttribute(colour, 3));
-    geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+    const geometry = parkedCarGeometry(position, normal, colour, uv);
     this.#mesh.geometry.dispose();
     this.#mesh.geometry = geometry;
     this.#stats = {
@@ -21276,6 +22109,26 @@ export class ParkedCarBelt {
       rebuilds: this.#stats.rebuilds + 1,
       moves: this.#stats.moves,
     };
+  }
+
+  /** One parked car's corners as `shape`: placed, turned and painted — #4709, kept by {@link #rebuild}. */
+  #bake(car: ParkedCar, shape: ParkedCarShape): BakedCar {
+    const count = shape.triangles * 3;
+    const position = new Float32Array(count * 3);
+    const normal = new Float32Array(count * 3);
+    const colour = new Float32Array(count * 3);
+    // Its nose along `(sin heading, cos heading)`, tipped up the ground by its pitch.
+    this.#place(car);
+    for (let corner = 0; corner < count; corner += 1) {
+      const to = corner * 3;
+      this.#corner.fromArray(shape.position, to).applyMatrix4(this.#matrix).toArray(position, to);
+      this.#corner.fromArray(shape.normal, to).applyQuaternion(this.#turn).toArray(normal, to);
+      colour[to] = (shape.colour[to] as number) * this.#paint.r;
+      colour[to + 1] = (shape.colour[to + 1] as number) * this.#paint.g;
+      colour[to + 2] = (shape.colour[to + 2] as number) * this.#paint.b;
+    }
+    this.#bakes += 1;
+    return { position, normal, colour, y: car.y, pitch: car.pitch };
   }
 
   /** The moving cars rewritten in place, with the bodies the mesh already holds for them. */
@@ -21320,15 +22173,7 @@ export class ParkedCarBelt {
       const body = this.#bodies[parkedCarBody(car, this.#bodies.length)] as DeliveryCarBody;
       // The Delivery car's pose: its wheels rolled by how far it has driven,
       // its front ones steered into its road's bend.
-      const pose = deliveryCarPose(
-        {
-          travelledMetres: car.travelled,
-          speedMetresPerSecond: car.speed,
-          steerRadians: Math.atan(body.wheelbase * car.curvature),
-          braking: 0,
-        },
-        body,
-      );
+      const pose = deliveryCarPose(movingCarMotion(car, body.wheelbase), body);
       this.#place(car);
       for (let corner = 0; corner < shape.triangles * 3; corner += 1) {
         const to = (at + corner) * 3;
@@ -21788,10 +22633,15 @@ const NO_MOVING_CARS: readonly MovingCar[] = [];
  * `world.ts`'s ground colour, chosen per route, and the landform's own vertex
  * colours. Every grass on Poly Haven is the colour of the field it was
  * photographed in, and unmodified it made #457's world look dead — so the map
- * is divided by its own mean and multiplied by the world's colour. It is
- * sampled at two scales and blended by distance, which is the cheapest cure
- * for a tiling that reads as a grid at 150 m, and it keeps #460's field
- * patchwork (`withSurfaceDetail`) on top.
+ * is divided by its own mean and multiplied by the world's colour. It keeps
+ * #460's field patchwork (`withSurfaceDetail`) on top.
+ *
+ * ⚠️ It is read at ONE scale. #425 read it at a second, nine times as large,
+ * to blend in with distance against a tiling that reads as a grid at 150 m.
+ * That blend read the fragment's depth negated, so its share was nought at
+ * every distance and the second read was paid for and never drawn. #4723
+ * took the read out: the picture is the same to the pixel. What breaks the
+ * tiling up is `GROUND_DETAIL`'s mottle and the grass's tone (#4639).
  */
 export function photographicGroundMaterial(
   colour: Texture,
@@ -21801,6 +22651,10 @@ export function photographicGroundMaterial(
   blend: GroundBlendMaps = { treeLine: { value: NO_TREE_LINE } },
   /** #1523: the derivatives once (the product) or as before. @see groundBlendFragmentPars */
   bounded = true,
+  /** #4639: the grass's tone and the worn verge. @see RealisticSurfaces.variation */
+  varied = true,
+  /** #4682: shaded by the window's two textures; `false` unless asked. @see photographicRoadMaterial */
+  shaded = false,
 ): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
@@ -21829,6 +22683,14 @@ export function photographicGroundMaterial(
         '#include <uv_vertex>',
         `#include <uv_vertex>\n${PLANAR_UV}\n${blended ? GROUND_BLEND_VERTEX : ''}`,
       );
+    // #4710: the season's snow on the ground, shared by every ground as the
+    // slush is and written by the view that draws.
+    shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOWED_TEXEL_GLSL}`,
+    );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
       shader.uniforms['vergeNormalMap'] = { value: blend.verge?.normal };
@@ -21850,7 +22712,7 @@ export function photographicGroundMaterial(
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <normalmap_pars_fragment>',
-          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}`,
+          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}` : ''}`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -21864,7 +22726,7 @@ export function photographicGroundMaterial(
         // over the patchwork, so the field pattern shows where the grass does.
         .replace(
           '#include <alphamap_fragment>',
-          `${GROUND_BLEND_MIX}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
+          `${varied ? GROUND_VARIATION : ''}${GROUND_BLEND_MIX}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
         );
     }
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -21873,11 +22735,23 @@ export function photographicGroundMaterial(
 #ifdef USE_MAP
 {
 ${blended ? groundBlendShares(bounded) : ''}
-  vec3 oylNear = texture2D(map, vMapUv).rgb;
-  vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
-  float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
-  vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
+  // #4728: under snow the near sample is read mip levels down, so a blade of
+  // grass is not drawn as a streak on white. It is the rung's own biased
+  // read (@see withTextureLodBias, which this material is always given),
+  // moved by the snow: with no snow the bias is the rung's, to the bit. How
+  // many levels is the view's to say, for its drawing buffer and its rung.
+  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;
+  vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
+  // #4710: under snow the photograph's grain, whose one patch showed as a
+  // quilt, fades to its mean with distance, and (#4728) what stays of it is
+  // its light and dark with none of its colour. A branch on a uniform: the
+  // grass runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
+  // so its z is the depth in front of the camera as it stands.
+  if (oylGroundSnow > 0.0) {
+    float oylSnowFaded = smoothstep(${glslFloat(SNOW_GRAIN_FADE_METRES[0])}, ${glslFloat(SNOW_GRAIN_FADE_METRES[1])}, vViewPosition.z);
+    oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow);
+  }
   diffuseColor.rgb *= oylTexel / oylMean;
 }
 #endif
@@ -21886,15 +22760,16 @@ ${blended ? groundBlendShares(bounded) : ''}
   };
   material.customProgramCacheKey = () =>
     blended
-      ? bounded
-        ? 'oyl-photographic-ground-blended'
-        : 'oyl-photographic-ground-blended-unbounded'
+      ? `${
+          bounded ? 'oyl-photographic-ground-blended' : 'oyl-photographic-ground-blended-unbounded'
+        }${varied ? '|varied' : ''}`
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
-  // and #619 lever 2's bias after both.
-  return withAtmosphere(
+  // and #619 lever 2's bias after both; #4682's shade last.
+  const breathing = withAtmosphere(
     withTextureLodBias(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
   );
+  return shaded ? withShade(breathing) : breathing;
 }
 
 /**
@@ -23599,6 +24474,16 @@ export class PeopleBelt {
   readonly bodyCount: number;
   /** Each body's triangles and columns, in the model's order. For the read-back. */
   readonly each: readonly { readonly triangles: number; readonly columns: number }[];
+  /**
+   * The baked animation's texels as they were written, or `undefined` where
+   * the world held no people.
+   *
+   * @test-facing `realistic-textures.test.ts` §"#4709" compares a bake put
+   * down between its bodies with one made in one go
+   */
+  get animationTexels(): Uint16Array | undefined {
+    return (this.#animation?.image as { readonly data?: Uint16Array } | undefined)?.data;
+  }
   readonly #matrix = new Matrix4();
   readonly #position = new Vector3();
   readonly #turn = new Quaternion();
@@ -23616,12 +24501,11 @@ export class PeopleBelt {
    * @param people the people's model and atlas, or `undefined` where the
    * world loaded none (a test's loader): then nobody is drawn near, and the
    * impostors are drawn as before.
-   * @param ride #2722: the rider seated on the bicycle at a crank angle, its
-   * skeleton posed — `RealisticRiderBelt` §`ridingPose` — for the cyclists'
-   * phases of the texture.
+   * @param baked that model's bake ({@link bakedPeopleSteps}), made by the
+   * caller since #4709 so that it can be put down between two bodies;
+   * `undefined` exactly where `people` is.
    */
-  constructor(people: RealisticPeople | undefined, ride: (crankAngle: number) => SkinnedMesh) {
-    const baked = people === undefined ? undefined : bakedPeople(people.scene, ride);
+  constructor(people: RealisticPeople | undefined, baked: BakedPeople | undefined) {
     this.triangles = baked?.triangles ?? 0;
     this.bodyCount = baked?.bodies ?? 0;
     this.each = baked?.each ?? [];
@@ -24034,8 +24918,24 @@ float oylColumnOf(float across) {
  * texture — #1541 — the first of them seated by `ride` at every phase of a
  * crank's turn after that (#2722), and every body's corners written into the
  * slot texture. @see PeopleBelt
+ *
+ * **A body a step — #4709.** It was one step of a view's build, the longest
+ * of them: 200 ms behind the loading screen on a desktop slowed six times.
+ * It can be put down after each body and nowhere else: the model is the
+ * loaded world's, shared by every view, and a body is posed in place and
+ * read back. Each body is put back in its rest pose before its `yield`, so
+ * nothing that runs between two steps meets the model part way through a
+ * stride. The texture is the one a single pass writes: the same bodies in
+ * the same order, each into its own columns.
+ *
+ * @param ride #2722: the rider seated on the bicycle at a crank angle, its
+ * skeleton posed — `RealisticRiderBelt` §`ridingPose` — for the cyclists'
+ * phases of the texture.
  */
-function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh): BakedPeople {
+function* bakedPeopleSteps(
+  scene: Object3D,
+  ride: (crankAngle: number) => SkinnedMesh,
+): Steps<BakedPeople> {
   const people = peopleSourcesOf(scene).map(personColumnsOf);
   if (people.length === 0) throw new Error('the people’s model holds no skinned mesh');
   const most = Math.max(...people.map((person) => person.triangles.length / 3));
@@ -24072,9 +24972,9 @@ function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh)
   // The arms hang this far out from the side when walking.
   const hang = (8 * Math.PI) / 180;
   const scratch = new Vector3();
-  people.forEach((person, body) => {
+  for (const [body, person] of people.entries()) {
     const [part] = person.source.parts;
-    if (part === undefined) return;
+    if (part === undefined) continue;
     const mesh = part.mesh;
     const bones = new Map<string, Bone>();
     for (const bone of person.source.skeleton.bones) bones.set(plainBoneName(bone.name), bone);
@@ -24171,7 +25071,9 @@ function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh)
       bone.position.copy(restPositions[at] as Vector3);
     });
     scene.updateMatrixWorld(true);
-  });
+    // At rest again: the one place the bake may be put down. @see bakedPeopleSteps
+    yield undefined;
+  }
 
   // #2722: the cyclists' phases — the FIRST person, whose build is the
   // rider's own, each column skinned by the seated rider's skeleton (bone by
@@ -24614,7 +25516,7 @@ export function sceneryCyclistsDrawnOf(view: GameView):
  * people's bodies' material made — #1541, the owner's look of PR #1615, so
  * the browser gate can read whether three compiled them FLAT_SHADED: flat, a
  * body lights each triangle as a facet and never reads the baked smooth
- * normals (@see bakedPeople). Empty before any body is drawn.
+ * normals (@see bakedPeopleSteps). Empty before any body is drawn.
  *
  * @test-facing read by `game-harness.ts` §`peopleProbe`
  */
@@ -30602,6 +31504,23 @@ export function mappedBlobList(
 }
 
 /**
+ * #4682: writes into `lists` the buildings a bake of the shade casts: the
+ * frame's structures (procedural and village models), then the mapped belt's,
+ * whose own list is empty while it draws nothing. Apart from the view for
+ * {@link mappedBlobList}'s reason.
+ */
+export function shadeBoxLists(
+  lists: BlobCasters[],
+  structures: BlobCasters,
+  mapped: MappedBuildingBelt | undefined,
+): readonly BlobCasters[] {
+  lists.length = 0;
+  lists.push(structures);
+  if (mapped !== undefined) lists.push(mapped.grounded);
+  return lists;
+}
+
+/**
  * Writes `plan` into `caster` as #1657 grounds it: a rectangle, not round,
  * at its footprint's minimum-area rectangle, turned so that +Z runs along the
  * rectangle's long axis, as tall as its eaves stand above its foot.
@@ -30767,6 +31686,566 @@ export function setRealisticTints(foliage: TintBound, masonry: TintBound): void 
   realisticTints = { foliage, masonry };
 }
 
+/* ============================================================================
+ * Soft shade worked out on the device, in a window that follows the rider —
+ * #4682, ADR 0117 D-5. `shade-window.ts` decides everything; this draws it.
+ * ========================================================================== */
+
+/** What a shaded program reads where no shade has been drawn: nothing covered. */
+const NO_SHADE: Texture = ((): Texture => {
+  const texture = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat, UnsignedByteType);
+  texture.needsUpdate = true;
+  return texture;
+})();
+
+/**
+ * The shade — #4682. One set of uniforms every shaded realistic material
+ * reads, written by the view that is about to draw ({@link ShadeWindow.apply}),
+ * for {@link REALISTIC_TEXTURE_LOD_BIAS}'s reason: several views share these
+ * materials.
+ *
+ * - `oylShadeSun`, `oylShadeAbove`: the two textures, or {@link NO_SHADE}.
+ * - `oylShadeSunU`, `oylShadeSunV`, `oylShadeSunFrame`: where the sun's lies
+ *   (`shade-window.ts` §`shadeUv`): its two axes, its corner and one over its
+ *   reach. `oylShadeAboveFrame`: the same for the one from above, whose axes
+ *   are the frame's own `x` and `z`.
+ * - `oylShadeShare`: how much of a sun shadow the weather draws
+ *   (`weather-look.ts` §`shadowShareIn`).
+ */
+const SHADE = {
+  oylShadeSun: { value: NO_SHADE },
+  oylShadeAbove: { value: NO_SHADE },
+  oylShadeSunU: { value: new Vector3(1, 0, 0) },
+  oylShadeSunV: { value: new Vector3(0, 0, 1) },
+  oylShadeSunFrame: { value: new Vector4(0, 0, 1, 1) },
+  oylShadeAboveFrame: { value: new Vector4(0, 0, 1, 1) },
+  oylShadeShare: { value: 0 },
+};
+
+/** The materials {@link withShade} has taught. */
+const SHADED = new WeakSet<Material>();
+
+/**
+ * Teaches a lit realistic material to be shaded — #4682: its sun cut by the
+ * sun's texture and its sky by the one from above
+ * (`shade-window.ts` §`SHADE_RECEIVER_SAMPLES`), after three has summed its
+ * light. Two texture reads a fragment, no draw call and no triangle.
+ *
+ * Chained after the material's other injections and keyed apart, for
+ * {@link withAtmosphere}'s reasons; every replacement throws if three's chunk
+ * is not there. Idempotent.
+ */
+function withShade<M extends Material>(material: M): M {
+  if (SHADED.has(material)) return material;
+  SHADED.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4682's shade";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    Object.assign(shader.uniforms, SHADE);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\n${SHADE_RECEIVER_VERTEX_PARS}`,
+        'vertex',
+        spliced,
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${SHADE_RECEIVER_VERTEX}`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${SHADE_RECEIVER_PARS}`,
+        'fragment',
+        spliced,
+      ),
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>\n${SHADE_RECEIVER_SAMPLES}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-shade`;
+  return material;
+}
+
+/**
+ * Whether a material is shaded — #4682.
+ *
+ * @test-facing held by `shade-drawing.test.ts`, which asserts the ground, the
+ * road and the paths are taught it and that a surface built without it is not
+ */
+export function receivesShade(material: Material): boolean {
+  return SHADED.has(material);
+}
+
+/**
+ * A target one of the shade's textures is drawn into — #4682: square, a byte
+ * a channel, no depth buffer (the cast compares none, ADR 0117 D-5.2) and no
+ * mipmaps. Linear values, never a colour: it is drawn into by
+ * {@link ShadeWindow}'s own three programs and by nothing else.
+ */
+export function shadeTarget(texels: number): WebGLRenderTarget {
+  return new WebGLRenderTarget(texels, texels, {
+    type: UnsignedByteType,
+    format: RGBAFormat,
+    colorSpace: NoColorSpace,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+  });
+}
+
+/** One texture's three targets. @see ShadeWindow */
+interface ShadeTargets {
+  /** What the programs read. */
+  shown: WebGLRenderTarget;
+  /** What the bake under way is drawn into, and shown when it is whole. */
+  next: WebGLRenderTarget;
+  /** What a softening pass goes through. */
+  readonly scratch: WebGLRenderTarget;
+}
+
+/** A crown as the shade casts it: `shade-window.ts` §`CROWN_LUMPS`, 80 triangles. */
+function shadeCrownGeometry(): BufferGeometry {
+  const lumps = CROWN_LUMPS.map(([x, y, z, radius]) =>
+    new IcosahedronGeometry(radius, 0).translate(x, y, z),
+  );
+  const merged = mergeGeometries(lumps);
+  for (const lump of lumps) lump.dispose();
+  return merged;
+}
+
+/** The two textures a file handed a view — ADR 0117 D-5.6. @see ShadeWindow.setFile */
+export interface ShadeFilePictures {
+  readonly sun: Texture;
+  readonly above: Texture;
+}
+
+/**
+ * One of a file's two textures from its decoded bytes — ADR 0117 D-5.6:
+ * `texels` square, four bytes a texel in rows from the texture's `v = 0`, read
+ * as the device's own are (linear values, smoothed between texels, no
+ * mipmaps, nothing repeated past its edge).
+ *
+ * @test-facing the browser gate makes a file's two textures with it
+ * (`game-harness.ts` §`shadeProbe`); no built-in route ships a file yet
+ * (#4641), so nothing in the product decodes one
+ */
+export function shadeFilePicture(bytes: Uint8Array<ArrayBuffer>, texels: number): Texture {
+  if (bytes.length !== texels * texels * 4) {
+    throw new Error(
+      `a shade file's texture of ${String(texels)} texels square holds ` +
+        `${String(texels * texels * 4)} bytes, not ${String(bytes.length)}`,
+    );
+  }
+  const picture = new DataTexture(bytes, texels, texels, RGBAFormat, UnsignedByteType);
+  picture.colorSpace = NoColorSpace;
+  picture.minFilter = LinearFilter;
+  picture.magFilter = LinearFilter;
+  picture.generateMipmaps = false;
+  picture.needsUpdate = true;
+  return picture;
+}
+
+/** Whether a bake is done whole on the frame it is due. @see shadeBakedWhole */
+let shadeWhole = false;
+
+/**
+ * Has every window of shade bake **whole on the frame it is due**, or (the
+ * product's way, `false`) one piece a frame.
+ *
+ * @test-facing the browser gate's page (`game-harness.ts`), whose probes each
+ * move the camera and read a frame or two later, counting its draw calls: a
+ * bake spread over eight frames would be in one of two frames compared and
+ * not in the other. §`shadeProbe` puts the product's way back to read it. And
+ * the owner's page (`realistic-harness.ts`) for its first frame only, in the
+ * place of {@link ThreeGameView.prepare}. The product never calls this
+ */
+export function shadeBakedWhole(on: boolean): void {
+  shadeWhole = on;
+}
+
+/**
+ * The window of shade one view's realistic world holds — #4682, ADR 0117 D-5:
+ * the two textures of `shade-window.ts`, drawn again as the rider moves, one
+ * piece of a bake a frame (`shade-window.ts` §`SHADE_PIECES`).
+ *
+ * ## What it draws, and into what
+ *
+ * A bake draws **stand-ins**, never the scene: a crown for each plant and a
+ * box for each building, from the casters the frame already lists for the
+ * ground blobs (#620). So it asks the page for no scene of its own, and an
+ * open-world ride is the same case as a fixed route. A cast is three calls
+ * (a wipe and the two instanced stand-ins, each only where it has an
+ * instance) and at most 80 triangles a crown and 12 a box; a softening pass
+ * is one call.
+ *
+ * ⚠️ **These calls are not in `renderer.info`, and they ARE a frame's.** They
+ * are drawn before the world, and three resets `renderer.info` when the world
+ * is drawn. A frame that does a piece submits up to three calls more than the
+ * world's own, on six frames of a bake's eight: `realistic-budget.ts`'s call
+ * ceilings are held on a frame that is not moving, which bakes nothing
+ * (`game.browser.spec.ts` §"#4682" counts a bake's frames at the WebGL calls).
+ *
+ * ## ⚠️ The render targets, and #703
+ *
+ * This is the second place this file binds a target
+ * (`realistic-renderer.test.ts` §"#703" holds the list). #703's hazard is a
+ * FOGGED material drawn into a target, for which three converts `fogColor` to
+ * another colour space than {@link ATMOSPHERE}'s table is in. Nothing fogged
+ * is drawn here: the three programs below are this class's own, they read no
+ * fog, no light and no tone mapping, and the world's scene is never drawn
+ * into these targets. The target bound before is put back after every pass.
+ *
+ * Exported for `shade-drawing.test.ts`, for {@link RiderBelt}'s reasons.
+ */
+export class ShadeWindow {
+  readonly schedule = new ShadeSchedule();
+  /** The plants that cast, written by the vegetation belt on a `gather` frame. */
+  readonly crowns: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+  #on = true;
+  #sun: ShadeTargets | undefined;
+  #above: ShadeTargets | undefined;
+  #file: ShadeFilePictures | undefined;
+  readonly #place = {
+    oylShadeU: { value: new Vector3(1, 0, 0) },
+    oylShadeV: { value: new Vector3(0, 0, 1) },
+    oylShadeFrame: { value: new Vector4(0, 0, 1, 1) },
+  };
+  readonly #crownInk = { value: new Vector4(1, 0, 0, 1) };
+  readonly #boxInk = { value: new Vector4(1, 0, 0, 1) };
+  readonly #crownMaterial = this.#castMaterial(this.#crownInk);
+  readonly #boxMaterial = this.#castMaterial(this.#boxInk);
+  readonly #crownMesh = new InstancedMesh(
+    shadeCrownGeometry(),
+    this.#crownMaterial,
+    SCATTER_MAX_ITEMS,
+  );
+  readonly #boxMesh = new InstancedMesh(
+    new BoxGeometry(1, 1, 1),
+    this.#boxMaterial,
+    REALISTIC_STRUCTURE_ITEMS + MAPPED_BUILDING_MAX,
+  );
+  /** Written over the whole target before a cast: three clears to the WORLD's clear colour. */
+  readonly #wipeMaterial = new ShaderMaterial({
+    name: 'oyl-shade-wipe',
+    vertexShader: SHADE_SOFTEN_VERTEX,
+    fragmentShader: 'void main() {\n\tgl_FragColor = vec4( 0.0 );\n}',
+    depthTest: false,
+    depthWrite: false,
+    blending: NoBlending,
+    toneMapped: false,
+  });
+  readonly #softenMaterial = new ShaderMaterial({
+    name: 'oyl-shade-soften',
+    uniforms: { oylSource: { value: null }, oylStep: { value: new Vector2(0, 0) } },
+    vertexShader: SHADE_SOFTEN_VERTEX,
+    fragmentShader: SHADE_SOFTEN_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    blending: NoBlending,
+    toneMapped: false,
+  });
+  readonly #quad = new PlaneGeometry(2, 2);
+  readonly #castScene = new Scene();
+  readonly #softenScene = new Scene();
+  readonly #camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #placement = new Float64Array(SHADE_PLACEMENT_FLOATS);
+  readonly #matrix = new Matrix4();
+  readonly #position = new Vector3();
+  readonly #quaternion = new Quaternion();
+  readonly #scale = new Vector3();
+  readonly #up = new Vector3(0, 1, 0);
+  #pieces = 0;
+
+  constructor() {
+    const wipe = new Mesh(this.#quad, this.#wipeMaterial);
+    // Before the casters, whatever three would sort them by.
+    wipe.renderOrder = -1;
+    for (const mesh of [wipe, this.#crownMesh, this.#boxMesh]) {
+      mesh.frustumCulled = false;
+      this.#castScene.add(mesh);
+    }
+    this.#crownMesh.count = 0;
+    this.#boxMesh.count = 0;
+    const soften = new Mesh(this.#quad, this.#softenMaterial);
+    soften.frustumCulled = false;
+    this.#softenScene.add(soften);
+  }
+
+  /** A cast's material: every stand-in in one flat ink, added to what is there. */
+  #castMaterial(ink: { value: Vector4 }): ShaderMaterial {
+    return new ShaderMaterial({
+      name: 'oyl-shade-cast',
+      uniforms: { ...this.#place, oylShadeInk: ink },
+      vertexShader: SHADE_CAST_VERTEX,
+      fragmentShader: SHADE_CAST_FRAGMENT,
+      side: DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      // A crown over a building must leave both channels of the one from above.
+      blending: AdditiveBlending,
+      toneMapped: false,
+    });
+  }
+
+  /** How many pieces of a bake this window has done. For the tests and the owner's page. */
+  get pieces(): number {
+    return this.#pieces;
+  }
+
+  /** How many buildings the last bake gathered as boxes. For the tests and the browser gate. */
+  get boxes(): number {
+    return this.#boxMesh.count;
+  }
+
+  /** Whether the shade is drawn. @see setOn */
+  get on(): boolean {
+    return this.#on;
+  }
+
+  /** The texture the programs read for the sun, or `undefined` before the first bake. For the tests. */
+  get sunTarget(): WebGLRenderTarget | undefined {
+    return this.#sun?.shown;
+  }
+
+  /** The texture the programs read from above, or `undefined` before the first bake. For the tests. */
+  get aboveTarget(): WebGLRenderTarget | undefined {
+    return this.#above?.shown;
+  }
+
+  /**
+   * Draws the shade, or not: a rung without it (`QualitySettings.deviceShade`,
+   * and `RealisticSurfaces.shade` on the rung that gives up the surface
+   * detail) bakes nothing and holds no target, and {@link apply} hands the
+   * programs {@link NO_SHADE}. It builds no program either way.
+   */
+  setOn(on: boolean): void {
+    if (on === this.#on) return;
+    this.#on = on;
+    if (!on) this.#release();
+  }
+
+  /**
+   * The same two textures from a file — ADR 0117 D-5.6: wherever they cover
+   * the rider they are what the programs read, and nothing is baked. This
+   * window does not own `pictures` and does not dispose of them.
+   * `undefined` lets go of them.
+   */
+  setFile(file: ShadeFile | undefined, pictures?: ShadeFilePictures): void {
+    if (file === undefined || pictures === undefined) {
+      this.#file = undefined;
+      this.schedule.hold(undefined);
+      return;
+    }
+    this.schedule.hold(shadeFilePlace(file));
+    this.#file = pictures;
+  }
+
+  /**
+   * At most one piece of a bake, for a rider at `rider` under `sun`. `boxes`
+   * is asked for the buildings' casters, and to write the plants' into
+   * {@link crowns}, on the one frame of a bake that gathers them.
+   *
+   * @returns the piece done, or `undefined` on a frame with none
+   */
+  step(
+    renderer: WebGLRenderer,
+    rider: ShadeVector,
+    sun: ShadeVector,
+    boxes: () => readonly BlobCasters[],
+  ): ShadePiece | undefined {
+    let piece = this.#piece(renderer, rider, sun, boxes);
+    // The browser gate's: the rest of the bake on the same frame. @see shadeBakedWhole
+    while (shadeWhole && piece !== undefined && piece !== 'show') {
+      piece = this.#piece(renderer, rider, sun, boxes);
+    }
+    return piece;
+  }
+
+  /** @see step */
+  #piece(
+    renderer: WebGLRenderer,
+    rider: ShadeVector,
+    sun: ShadeVector,
+    boxes: () => readonly BlobCasters[],
+  ): ShadePiece | undefined {
+    // A sun at or under the horizon throws no shadow this can place.
+    if (!this.#on || !(sun.y > 0)) return undefined;
+    const step = this.schedule.step(rider, sun);
+    if (step === undefined) return undefined;
+    this.#pieces += 1;
+    const { piece, window } = step;
+    if (piece === 'gather') {
+      this.#gather(boxes());
+      return piece;
+    }
+    if (piece === 'show') {
+      if (!this.schedule.fromFile) {
+        for (const targets of [this.#sun, this.#above]) {
+          if (targets === undefined) continue;
+          const shown = targets.shown;
+          targets.shown = targets.next;
+          targets.next = shown;
+        }
+      }
+      return piece;
+    }
+    const ofSun = piece === 'cast-sun' || piece.startsWith('soften-sun');
+    const texture = ofSun ? SHADE_SUN : SHADE_ABOVE;
+    const targets = ofSun
+      ? (this.#sun ??= this.#targets(SHADE_SUN.texels))
+      : (this.#above ??= this.#targets(SHADE_ABOVE.texels));
+    if (piece === 'cast-sun' || piece === 'cast-above') {
+      const projection = ofSun ? window.sun : window.above;
+      this.#place.oylShadeU.value.set(projection.u.x, projection.u.y, projection.u.z);
+      this.#place.oylShadeV.value.set(projection.v.x, projection.v.y, projection.v.z);
+      this.#place.oylShadeFrame.value.set(
+        projection.minU,
+        projection.minV,
+        1 / projection.span,
+        1 / projection.span,
+      );
+      // From the sun a building is shade as a crown is; from above it is its own channel.
+      this.#boxInk.value.set(ofSun ? 1 : 0, ofSun ? 0 : 1, 0, 1);
+      this.#draw(renderer, targets.next, this.#castScene);
+      return piece;
+    }
+    const across = piece.endsWith('across');
+    const uniforms = this.#softenMaterial.uniforms as {
+      oylSource: { value: Texture | null };
+      oylStep: { value: Vector2 };
+    };
+    uniforms.oylSource.value = (across ? targets.next : targets.scratch).texture;
+    uniforms.oylStep.value.set(across ? softenStep(texture) : 0, across ? 0 : softenStep(texture));
+    this.#draw(renderer, across ? targets.scratch : targets.next, this.#softenScene);
+    return piece;
+  }
+
+  /**
+   * Points every shaded program at what this window shows, with `share` of a
+   * sun shadow (`weather-look.ts` §`shadowShareIn`): {@link NO_SHADE} before
+   * the first bake is whole, and on a rung without the shade.
+   */
+  apply(share: number): void {
+    const shown = this.#on ? this.schedule.shown : undefined;
+    const fromFile = this.schedule.fromFile;
+    const sun = fromFile ? this.#file?.sun : this.#sun?.shown.texture;
+    const above = fromFile ? this.#file?.above : this.#above?.shown.texture;
+    if (shown === undefined || sun === undefined || above === undefined) {
+      SHADE.oylShadeSun.value = NO_SHADE;
+      SHADE.oylShadeAbove.value = NO_SHADE;
+      SHADE.oylShadeShare.value = 0;
+      return;
+    }
+    SHADE.oylShadeSun.value = sun;
+    SHADE.oylShadeAbove.value = above;
+    SHADE.oylShadeSunU.value.set(shown.sun.u.x, shown.sun.u.y, shown.sun.u.z);
+    SHADE.oylShadeSunV.value.set(shown.sun.v.x, shown.sun.v.y, shown.sun.v.z);
+    SHADE.oylShadeSunFrame.value.set(
+      shown.sun.minU,
+      shown.sun.minV,
+      1 / shown.sun.span,
+      1 / shown.sun.span,
+    );
+    SHADE.oylShadeAboveFrame.value.set(
+      shown.above.minU,
+      shown.above.minV,
+      1 / shown.above.span,
+      1 / shown.above.span,
+    );
+    SHADE.oylShadeShare.value = share;
+  }
+
+  dispose(): void {
+    this.#release();
+    this.#crownMesh.geometry.dispose();
+    this.#crownMesh.dispose();
+    this.#boxMesh.geometry.dispose();
+    this.#boxMesh.dispose();
+    this.#quad.dispose();
+    this.#crownMaterial.dispose();
+    this.#boxMaterial.dispose();
+    this.#wipeMaterial.dispose();
+    this.#softenMaterial.dispose();
+    // A view that is going must not leave another's programs reading its targets.
+    if (SHADE.oylShadeSun.value !== NO_SHADE) this.apply(0);
+  }
+
+  /** The stand-ins' matrices, from the plants in {@link crowns} and the buildings in `boxes`. */
+  #gather(boxes: readonly BlobCasters[]): void {
+    let crowns = 0;
+    const crownRoom = this.#crownMesh.instanceMatrix.count;
+    for (let at = 0; at < this.crowns.count && crowns < crownRoom; at += 1) {
+      crownPlacement(this.crowns.casters[at] as BlobCaster, this.#placement);
+      this.#crownMesh.setMatrixAt(crowns, this.#placed());
+      crowns += 1;
+    }
+    this.#crownMesh.count = crowns;
+    this.#crownMesh.instanceMatrix.needsUpdate = true;
+    let placed = 0;
+    const boxRoom = this.#boxMesh.instanceMatrix.count;
+    for (const list of boxes) {
+      for (let at = 0; at < list.count && placed < boxRoom; at += 1) {
+        const caster = list.casters[at] as BlobCaster;
+        // A round caster among the buildings is a plant the blobs drew: the crowns have it.
+        if (caster.round) continue;
+        boxPlacement(caster, this.#placement);
+        this.#boxMesh.setMatrixAt(placed, this.#placed());
+        placed += 1;
+      }
+    }
+    this.#boxMesh.count = placed;
+    this.#boxMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** {@link #placement} as a matrix. */
+  #placed(): Matrix4 {
+    const at = this.#placement;
+    this.#position.set(at[0] as number, at[1] as number, at[2]);
+    this.#quaternion.setFromAxisAngle(this.#up, at[3] as number);
+    this.#scale.set(at[4] as number, at[5] as number, at[6]);
+    return this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+  }
+
+  #targets(texels: number): ShadeTargets {
+    return { shown: shadeTarget(texels), next: shadeTarget(texels), scratch: shadeTarget(texels) };
+  }
+
+  /** One pass into `target`, and the target that was bound before put back. */
+  #draw(renderer: WebGLRenderer, target: WebGLRenderTarget, scene: Scene): void {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    try {
+      renderer.render(scene, this.#camera);
+    } finally {
+      // A pass that throws (`ride-fault.ts`) must not leave the world drawing into a texture.
+      renderer.setRenderTarget(before);
+    }
+  }
+
+  /** Lets go of every target and forgets every bake. */
+  #release(): void {
+    for (const targets of [this.#sun, this.#above]) {
+      targets?.shown.dispose();
+      targets?.next.dispose();
+      targets?.scratch.dispose();
+    }
+    this.#sun = undefined;
+    this.#above = undefined;
+    this.schedule.reset();
+  }
+}
+
 /**
  * How the trees are drawn in every view built after {@link setTreeLevels} —
  * the product's levels, unless the browser gate is building its control.
@@ -30785,6 +32264,136 @@ let treeLevels: TreeLevels = REALISTIC_TREE_LEVELS;
  */
 export function setTreeLevels(levels: TreeLevels): void {
   treeLevels = levels;
+}
+
+/** The belts a {@link RealisticDrawing} is made of. @see realisticDrawingSteps */
+interface RealisticBelts {
+  readonly shade: ShadeWindow;
+  readonly footways: FootwayBelt;
+  readonly vegetation: RealisticVegetationBelt;
+  readonly structures: RealisticStructureBelts;
+  readonly primitives: ScatterBelt;
+  readonly riders: RealisticRiderBelt;
+  readonly silhouette: RiderSilhouette;
+  readonly shadows: RiderSilhouetteBelt;
+  readonly grounding: GroundBlobBelt;
+  readonly gantries: GantryBelt;
+  readonly logos: LogoBelt;
+  readonly signs: RoadSignBelt;
+  readonly pavements: PavementBelt;
+  readonly furniture: FurnitureBelt;
+  readonly people: PeopleBelt;
+  readonly decorations: DecorationBelt;
+  readonly villageHouses: VillageHouseBelt;
+}
+
+/**
+ * A {@link RealisticDrawing}, built a belt at a time — #4709.
+ *
+ * Until #4709 its constructor built every belt in one go, inside the task
+ * that made the view: 530 ms of an 800 ms task behind the loading screen, on
+ * a desktop slowed six times, with the people's bake (230 ms) and the
+ * structures' pieces (135 ms) the most of it. A ride's view is now built with
+ * a task break at each `yield` (`viewInParts`); everything else runs these
+ * steps to their end in one go ({@link finished}), so both build the same
+ * drawing. The people's bake has breaks of its own, one after each body
+ * ({@link bakedPeopleSteps}).
+ *
+ * ⚠️ **The order is the constructor's, and is not to be changed for a better
+ * break.** Three numbers every mesh and material as it is made, and draws in
+ * that order where nothing else decides between two: these belts' meshes all
+ * stand at the origin, so two see-through ones are told apart by nothing
+ * else. `shade` and `footways` come first because they were the class's own
+ * field initialisers, which run before a constructor's body.
+ */
+function* realisticDrawingSteps(
+  world: RealisticWorld,
+  /** The renderer's `capabilities.getMaxAnisotropy()`. */
+  maxAnisotropy: number,
+  /**
+   * The sky prefiltered with the view's own renderer, which the drawing
+   * owns and disposes. @see prefilteredSky
+   */
+  environment: Texture,
+  fields: {
+    readonly span: { value: number };
+    readonly count: { value: number };
+    readonly treeLine: { value: number };
+    readonly park?: ParkGroundUniforms | undefined;
+  },
+  /**
+   * The kit the rider chose — #623. Required, so a view whose world arrives
+   * after the rider was dressed cannot build a realistic rider in the house
+   * kit by forgetting to pass it on.
+   */
+  riderKit: RiderKit,
+  /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
+  surfaces: RealisticSurfaces,
+): Steps<RealisticDrawing> {
+  const shade = new ShadeWindow();
+  const footways = new FootwayBelt();
+  const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
+  for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
+  const vegetation = new RealisticVegetationBelt(world.vegetation, treeLevels);
+  yield undefined;
+  const structures = new RealisticStructureBelts(world.structures, world.chainLink);
+  yield undefined;
+  const primitives = new ScatterBelt(new Map(), {
+    skip: REALISTIC_PRIMITIVE_SKIP,
+    physical: true,
+  });
+  const riders = new RealisticRiderBelt(world.body, world.bicycle, world.rider, world);
+  riders.setRiderKit(riderKit);
+  yield undefined;
+  const silhouette = riders.silhouette();
+  const shadows = new RiderSilhouetteBelt(silhouette);
+  yield undefined;
+  const grounding = new GroundBlobBelt();
+  const gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
+  const logos = new LogoBelt(world.wordmark, 'realistic');
+  const signs = new RoadSignBelt(world.signs);
+  const pavements = new PavementBelt('realistic', world.structures.get('paving'));
+  const furniture = new FurnitureBelt(
+    'realistic',
+    world.structures.get('planks'),
+    world.roadside?.lamp,
+    world.litter,
+    // #4668: the scanned looks, with the lamp's models or not at all.
+    world.roadside === undefined
+      ? undefined
+      : { 'street-seat': world.roadside.bench, 'metal-can': world.roadside.can },
+  );
+  yield undefined;
+  // #2722: the scenery cyclists' bodies seated by the riders' own pose.
+  // #4709: baked a body a step, here where the belt's constructor baked them
+  // in one, so that everything is still made in the order it was.
+  const baked =
+    world.people === undefined
+      ? undefined
+      : yield* bakedPeopleSteps(world.people.scene, (crankAngle) => riders.ridingPose(crankAngle));
+  const people = new PeopleBelt(world.people, baked);
+  yield undefined;
+  const decorations = new DecorationBelt('realistic');
+  const villageHouses = new VillageHouseBelt(world.houses);
+  return new RealisticDrawing(world, environment, fields, surfaces, {
+    shade,
+    footways,
+    vegetation,
+    structures,
+    primitives,
+    riders,
+    silhouette,
+    shadows,
+    grounding,
+    gantries,
+    logos,
+    signs,
+    pavements,
+    furniture,
+    people,
+    decorations,
+    villageHouses,
+  });
 }
 
 /**
@@ -30815,6 +32424,12 @@ class RealisticDrawing {
   /** What {@link shadows} casts. For the browser gate. */
   readonly silhouette: RiderSilhouette;
   readonly grounding: GroundBlobBelt;
+  /** #4682: the window of soft shade the ground, the road and the paths read. */
+  readonly shade: ShadeWindow;
+  /** #4682: what {@link shadeScenery} hands a bake for its buildings. */
+  readonly #shadeBoxes: BlobCasters[] = [];
+  /** #4682: whether this rung works the shade out. @see QualitySettings.deviceShade */
+  #shadeRung = true;
   /** The start and finish gantries — #679. */
   readonly gantries: GantryBelt;
   /** The wordmark's boards, on every gate (the finish's since #978) and the billboards — #966. */
@@ -30824,7 +32439,7 @@ class RealisticDrawing {
   /** The village streets' kerbs and pavements, in ambientCG's paving — #1535. */
   readonly pavements: PavementBelt;
   /** #2972: the corridor's mapped footways and zebras. */
-  readonly footways = new FootwayBelt();
+  readonly footways: FootwayBelt;
   /** What stands on them: lamp posts, bollards, benches and bins — #1536. */
   readonly furniture: FurnitureBelt;
   /**
@@ -30894,10 +32509,13 @@ class RealisticDrawing {
   /** Where the belts were added, for the mapped buildings' belt, built later. */
   #scene: Scene | undefined;
 
+  /**
+   * ⚠️ Not called but by {@link realisticDrawingSteps}, which builds `belts`:
+   * a drawing is built a belt at a time (#4709), and a constructor cannot be
+   * put down half-way.
+   */
   constructor(
     world: RealisticWorld,
-    /** The renderer's `capabilities.getMaxAnisotropy()`. */
-    maxAnisotropy: number,
     /**
      * The sky prefiltered with the view's own renderer, which this drawing
      * owns and disposes. @see prefilteredSky
@@ -30909,47 +32527,33 @@ class RealisticDrawing {
       readonly treeLine: { value: number };
       readonly park?: ParkGroundUniforms | undefined;
     },
-    /**
-     * The kit the rider chose — #623. Required, so a view whose world arrives
-     * after the rider was dressed cannot build a realistic rider in the house
-     * kit by forgetting to pass it on.
-     */
-    riderKit: RiderKit,
     /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
     surfaces: RealisticSurfaces,
+    belts: RealisticBelts,
   ) {
     this.#world = world;
     this.#fields = fields;
     this.#surfaces = surfaces;
-    const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
-    for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
-    this.vegetation = new RealisticVegetationBelt(world.vegetation, treeLevels);
-    this.structures = new RealisticStructureBelts(world.structures, world.chainLink);
-    this.primitives = new ScatterBelt(new Map(), {
-      skip: REALISTIC_PRIMITIVE_SKIP,
-      physical: true,
-    });
-    this.riders = new RealisticRiderBelt(world.body, world.bicycle, world.rider, world);
-    this.riders.setRiderKit(riderKit);
-    this.silhouette = this.riders.silhouette();
-    this.shadows = new RiderSilhouetteBelt(this.silhouette);
-    this.grounding = new GroundBlobBelt();
-    this.gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
-    this.logos = new LogoBelt(world.wordmark, 'realistic');
-    this.signs = new RoadSignBelt(world.signs);
-    this.pavements = new PavementBelt('realistic', world.structures.get('paving'));
-    this.furniture = new FurnitureBelt(
-      'realistic',
-      world.structures.get('planks'),
-      world.roadside?.lamp,
-      world.litter,
-    );
+    this.shade = belts.shade;
+    this.footways = belts.footways;
+    this.vegetation = belts.vegetation;
+    this.structures = belts.structures;
+    this.primitives = belts.primitives;
+    this.riders = belts.riders;
+    this.silhouette = belts.silhouette;
+    this.shadows = belts.shadows;
+    this.grounding = belts.grounding;
+    this.gantries = belts.gantries;
+    this.logos = belts.logos;
+    this.signs = belts.signs;
+    this.pavements = belts.pavements;
+    this.furniture = belts.furniture;
     this.lampModelled = world.roadside !== undefined;
-    // #2722: the scenery cyclists' bodies seated by the riders' own pose.
-    this.people = new PeopleBelt(world.people, (crankAngle) => this.riders.ridingPose(crankAngle));
-    this.decorations = new DecorationBelt('realistic');
-    this.villageHouses = new VillageHouseBelt(world.houses);
+    this.people = belts.people;
+    this.decorations = belts.decorations;
+    this.villageHouses = belts.villageHouses;
     this.#casterLists = [this.vegetation.grounded, this.#structureCasters, NO_BLOB_CASTERS];
+    this.shade.setOn(surfaces.shade && this.#shadeRung);
     this.#road = this.#roadMaterial();
     this.#ground = this.#groundMaterial();
     this.environment = environment;
@@ -31006,11 +32610,21 @@ class RealisticDrawing {
     const was = this.#surfaces;
     this.#surfaces = surfaces;
     const rebound = surfaces.bounded !== was.bounded;
-    if (surfaces.roadWear !== was.roadWear || rebound) {
+    const revaried = surfaces.variation !== was.variation;
+    // #4682: both programs carry the shade's code or neither does.
+    const reshaded = surfaces.shade !== was.shade;
+    this.shade.setOn(surfaces.shade && this.#shadeRung);
+    if (
+      surfaces.roadWear !== was.roadWear ||
+      surfaces.tarmacHue !== was.tarmacHue ||
+      revaried ||
+      rebound ||
+      reshaded
+    ) {
       this.#road.dispose();
       this.#road = wettened(this.#roadMaterial(), this.#wet);
     }
-    if (surfaces.groundBlend !== was.groundBlend || rebound) {
+    if (surfaces.groundBlend !== was.groundBlend || revaried || rebound || reshaded) {
       this.#ground.dispose();
       this.#ground = this.#groundMaterial();
     }
@@ -31023,6 +32637,9 @@ class RealisticDrawing {
       road.normal,
       this.#surfaces.roadWear,
       this.#surfaces.bounded,
+      this.#surfaces.tarmacHue,
+      this.#surfaces.variation,
+      this.#surfaces.shade,
     );
   }
 
@@ -31049,6 +32666,8 @@ class RealisticDrawing {
           }
         : { treeLine: fields.treeLine },
       this.#surfaces.bounded,
+      this.#surfaces.variation,
+      this.#surfaces.shade,
     );
   }
 
@@ -31142,12 +32761,17 @@ class RealisticDrawing {
   /**
    * What this rung sheds inside the belts this drawing owns — #3282: the
    * litter, the far band of people, the nearest trees' level and the mapped
-   * buildings' reach. The view calls it with every rung, and once as the
-   * drawing is built, so a drawing made on a lower rung starts on it.
+   * buildings' reach; and since #4682 the window of shade, which a rung
+   * without `deviceShade` neither bakes nor holds, its programs untouched
+   * ({@link ShadeWindow.setOn}). The view calls it with every rung, and once
+   * as the drawing is built, so a drawing made on a lower rung starts on it.
    * @see QualitySettings.scenery
    */
   setRung(settings: QualitySettings): void {
+    this.#shadeRung = settings.deviceShade;
+    this.shade.setOn(this.#surfaces.shade && this.#shadeRung);
     this.furniture.setLitter(settings.scenery.litter);
+    this.furniture.setLooks(settings.scenery.litter);
     this.people.setFarBand(settings.scenery.farPeople);
     this.vegetation.setNearestTrees(settings.nearestTrees);
     this.#mappedReach = settings.mappedBuildingReach;
@@ -31305,6 +32929,27 @@ class RealisticDrawing {
     this.grounding.update(this.#casterLists, corridor, terrain, sun);
   }
 
+  /**
+   * At most one piece of the shade's bake — #4682. Called after
+   * {@link groundScenery}, whose structure casters a bake reads: the
+   * procedural structures and the village models this frame, and the mapped
+   * buildings as their last refill wrote them. The plants are every tree and
+   * shrub of `items` the vegetation belt draws, whatever it draws them as
+   * ({@link RealisticVegetationBelt.castShade}). All of it only on the one
+   * frame of a bake that gathers: every other frame this reads two numbers.
+   */
+  shadeScenery(
+    renderer: WebGLRenderer,
+    items: readonly ScatterItem[],
+    pose: CameraPose,
+    sun: SunStyle,
+  ): ShadePiece | undefined {
+    return this.shade.step(renderer, pose, sun, () => {
+      this.vegetation.castShade(items, pose, this.shade.crowns);
+      return shadeBoxLists(this.#shadeBoxes, this.#structureCasters, this.#mapped);
+    });
+  }
+
   /** @see mappedBlobsShownOf */
   mappedBlobsShown(on: boolean): void {
     this.#mappedBlobs = on;
@@ -31335,6 +32980,7 @@ class RealisticDrawing {
     this.riders.dispose();
     this.shadows.dispose();
     this.grounding.dispose();
+    this.shade.dispose();
     this.gantries.dispose();
     this.logos.dispose();
     this.signs.dispose();
@@ -31375,16 +33021,56 @@ function prefilteredSky(renderer: WebGLRenderer, sky: Texture): Texture {
  */
 export function realisticDrawingOfLoadedWorld(): RealisticDrawing | undefined {
   const world = realisticWorld;
-  return world === undefined
-    ? undefined
-    : new RealisticDrawing(
-        world,
-        1,
-        new DataTexture(),
-        { span: { value: 1 }, count: { value: 1 }, treeLine: { value: 0 } },
-        RIDER_KITS.rider,
-        REALISTIC_SURFACES_DRAWN,
-      );
+  return world === undefined ? undefined : finished(realisticDrawingStepsOf(world));
+}
+
+/**
+ * {@link realisticDrawingOfLoadedWorld}'s drawing a step at a time, as a
+ * ride's view builds it with a task break at each (#4709), or `undefined`
+ * when no world is loaded.
+ *
+ * @test-facing `realistic-textures.test.ts` §"#4709" counts the places it
+ * can be put down; that a view built from them draws what one built in one
+ * go draws is `game.browser.spec.ts` §"#4709"
+ */
+export function realisticDrawingStepsOfLoadedWorld(): Steps<RealisticDrawing> | undefined {
+  const world = realisticWorld;
+  return world === undefined ? undefined : realisticDrawingStepsOf(world);
+}
+
+/**
+ * How the loaded world's people stand now: how many bodies the model holds,
+ * and every bone of theirs, its turn and its place, in the model's order.
+ * `undefined` with no world loaded, or one with no people.
+ *
+ * @test-facing `realistic-textures.test.ts` §"#4709" reads it at every place
+ * the drawing's steps can be put down: the model is the world's, shared by
+ * every view, and must be at rest wherever its bake stops
+ */
+export function peoplePoseOfLoadedWorld():
+  { readonly bodies: number; readonly bones: readonly number[] } | undefined {
+  const scene = realisticWorld?.people?.scene;
+  if (scene === undefined) return undefined;
+  const sources = peopleSourcesOf(scene);
+  const bones: number[] = [];
+  for (const { skeleton } of sources) {
+    for (const bone of skeleton.bones) {
+      bones.push(...bone.quaternion.toArray(), ...bone.position.toArray());
+    }
+  }
+  return { bodies: sources.length, bones };
+}
+
+/** The steps of a drawing with no GPU. @see realisticDrawingOfLoadedWorld */
+function realisticDrawingStepsOf(world: RealisticWorld): Steps<RealisticDrawing> {
+  return realisticDrawingSteps(
+    world,
+    1,
+    new DataTexture(),
+    { span: { value: 1 }, count: { value: 1 }, treeLine: { value: 0 } },
+    RIDER_KITS.rider,
+    REALISTIC_SURFACES_DRAWN,
+  );
 }
 
 /**
@@ -31820,6 +33506,30 @@ function warmNearFieldShapes(world: DrawnWorld): void {
     // ⚠️ Not a failed load: the models ARE loaded, and a load reported as
     // failed after its world was swapped in would leave the old one unreleased.
     // Whatever did not warm is built on the frame that first asks, as before.
+  }
+}
+
+/**
+ * {@link warmNearFieldShapes}, put down between two shapes once `rest`'s
+ * slice is spent — #4709: 280 ms of the realistic load's last task, on a
+ * desktop slowed six times. Stops once `stopped` answers true; what did not
+ * warm is built on the frame that first asks, as it is after a failure.
+ */
+async function warmNearFieldShapesInTasks(
+  world: DrawnWorld,
+  rest: () => Promise<void>,
+  stopped: () => boolean,
+): Promise<void> {
+  try {
+    for (const kind of SCENERY_KINDS) {
+      for (const shape of nearFieldShapesOf(world, kind) ?? []) {
+        await rest();
+        if (stopped()) return;
+        prepareShape(shape);
+      }
+    }
+  } catch {
+    // ⚠️ Not a failed load, for {@link warmNearFieldShapes}'s reason.
   }
 }
 
@@ -32272,13 +33982,41 @@ export interface RealisticSurfaces {
   readonly groundBlend: boolean;
   readonly roadWear: boolean;
   readonly bounded: boolean;
+  /**
+   * #4639: the road's tint drawn in the asphalt photograph's own hue
+   * (`realistic-look.ts` §`tarmacColour`). `false` is the tint's slate blue,
+   * the road before it.
+   */
+  readonly tarmacHue: boolean;
+  /**
+   * #4639: the tarmac's tone, the grass's tone and the worn verge. The tone
+   * is a term of the road's wear and the other two are in the ground's blend,
+   * so each is drawn only where that shader is. ⚠️ The view draws it only on a
+   * rung with `QualitySettings.surfaceDetail`: the realistic ladder's last
+   * rung gives it up with the rest of the surface detail.
+   */
+  readonly variation: boolean;
+  /**
+   * #4682: the soft shade worked out on the device ({@link ShadeWindow}). The
+   * road's and the ground's programs are built with its code, and the window
+   * is baked; `false` builds both without it and bakes nothing. ⚠️ The view
+   * builds its code in only on a rung with `QualitySettings.surfaceDetail`,
+   * as it does {@link variation}: the realistic ladder's last rung gives it
+   * up. ⚠️ And it BAKES only on a rung with `QualitySettings.deviceShade`,
+   * the top one: the rungs between keep the code and read no shade, so that
+   * a ride crossing that rung either way compiles nothing.
+   */
+  readonly shade: boolean;
 }
 
-/** What the product draws: both, bounded. */
+/** What the product draws: all of it, bounded. */
 const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
   groundBlend: true,
   roadWear: true,
   bounded: true,
+  tarmacHue: true,
+  variation: true,
+  shade: true,
 };
 
 /**
@@ -32297,6 +34035,49 @@ const REALISTIC_SURFACES_DRAWN: RealisticSurfaces = {
  */
 export function realisticSurfacesOf(view: GameView, surfaces: RealisticSurfaces): void {
   if (view instanceof ThreeGameView) view.realisticSurfaces(surfaces);
+}
+
+/**
+ * The window of soft shade a view's realistic world holds, or `undefined`
+ * while it draws the stylised world — #4682.
+ *
+ * @test-facing the browser gate reads what was baked off it and hands it a
+ * file's two textures (`game-harness.ts` §`shadeProbe`), and the owner's page
+ * reports its bakes (`realistic-harness.ts` §`RealisticSample.shadeBakes`);
+ * the product bakes it from `ThreeGameView.render` and asks nothing of it
+ */
+export function shadeWindowOf(view: GameView): ShadeWindow | undefined {
+  return view instanceof ThreeGameView ? view.shadeWindow() : undefined;
+}
+
+/**
+ * Draws the realistic world in its look, or without it — #4639: the clear
+ * day's light and the grade inside AgX (`realistic-look.ts`). `false` is the
+ * world before it: ADR 0026 D-9's solved light under three's own AgX. A
+ * setting of the view's, so it survives a rung change.
+ *
+ * ⚠️ The grade is the renderer's tone mapping, so switching it compiles every
+ * program again. The product never switches it.
+ *
+ * @test-facing the owner's page's `-clear-light` lever (`realistic-harness.ts`),
+ * for the before and after pictures and the tablet's cost pair; the product
+ * always draws the look.
+ */
+export function realisticLookOf(view: GameView, on: boolean): void {
+  if (view instanceof ThreeGameView) view.realisticLook(on);
+}
+
+/**
+ * The cache keys of the photographic road's and ground's programs as the
+ * scene holds them — #4639: read off the meshes the frame draws, not off the
+ * settings the view was handed, so it is red when a rung or a lever builds a
+ * surface and the mesh is left wearing the old one. Sorted; none in the
+ * stylised world.
+ *
+ * @test-facing the browser gate's rung walk (`browser/realistic-rungs.ts`).
+ */
+export function realisticSurfaceKeysOf(view: GameView): readonly string[] {
+  return view instanceof ThreeGameView ? view.realisticSurfaceKeys() : [];
 }
 
 /**
@@ -32474,6 +34255,21 @@ export function deliveryWeatherOf(view: GameView): {
  * rain's light and its clearance; the product never asks
  */
 export interface DeliveryWeatherReadback {
+  /**
+   * #4639: what a realistic frame was lit and toned with, read off the scene:
+   * the sun's lamp's intensity, the environment's, the two uniforms the
+   * foliage reads, and whether the renderer's tone mapping is the graded AgX.
+   * `undefined` in the stylised world.
+   */
+  readonly lit?:
+    | {
+        readonly sun: number;
+        readonly sky: number;
+        readonly leafSun: number;
+        readonly leafSky: number;
+        readonly graded: boolean;
+      }
+    | undefined;
   /** The ground's colour, the terrain's lit material's. */
   readonly ground: readonly [number, number, number];
   /** The stylised scenery's shade, its belt's materials' colour. */
@@ -32636,6 +34432,219 @@ export function sceneMaterialsOf(view: GameView): readonly SceneMaterial[] {
   return view instanceof ThreeGameView ? view.sceneMaterials() : [];
 }
 
+/*
+ * Smoother edges for the drawn world, as a pass after it — #4638.
+ *
+ * The world is drawn with no antialiasing (the canvas is made
+ * `antialias: false`), so a leaf card, a lane line and a kerb are stepped.
+ * #4618's spike smoothed them with four samples a pixel in a half-float
+ * target, which halved the test tablet's frame rate. #4638 asks which
+ * smoothing that tablet can afford, so this section holds the two candidates
+ * that need a pass of their own, behind one setting
+ * (`quality.ts` §`QualitySettings.edgeSmoothing`). What the tablet could
+ * afford, and so what a ride there starts with, is `fxaa` at 0.83 of the
+ * pixels (`quality.ts` §`smoothedRung` has the measurement):
+ *
+ * | Mode | What is drawn |
+ * |---|---|
+ * | `none` | the world straight to the canvas, as before. No target, no pass |
+ * | `fxaa` | the world into a target the size of the drawing buffer, then one pass over it: three's own FXAA shader |
+ * | `msaa` | the world into a target of {@link MSAA_SAMPLES} samples a pixel, resolved, then one pass that copies it |
+ *
+ * The third candidate, drawing slightly below full resolution, needs none of
+ * this: it is the ladder's own `renderScale`.
+ *
+ * ## ⚠️ The target is drawn into exactly as the canvas is
+ *
+ * three treats a render target differently from the canvas in three ways:
+ * no tone mapping, the linear working colour space out of every program, and
+ * `fogColor` and every other unlit uniform colour converted to that linear
+ * space. The third is #703's hazard: {@link ATMOSPHERE} hands
+ * every program a fog table converted ONCE, to the output space.
+ *
+ * {@link smoothingTarget} therefore marks its target the way three marks a
+ * WebXR layer's (`isXRRenderTarget`), with the output colour space on its
+ * texture. For such a target three keeps the tone mapping
+ * (`WebGLRenderer.js` §`setProgram`, `WebGLPrograms.js` §`getParameters`),
+ * writes the output space, and converts unlit colours to it
+ * (`UniformsUtils.js` §`getUnlitUniformColorSpace`). So the bytes in the
+ * target are the bytes the canvas would have held, the fog table is still the
+ * fog it was blended from, and the pass after it copies or filters display
+ * values, which is what FXAA is written for. `edge-smoothing.test.ts` holds
+ * the mark.
+ *
+ * ⚠️ That flag is three's internal contract, read at the pinned version
+ * (0.187.0). A three upgrade that changes any of those three sites changes
+ * the picture with a smoothing on, and no jsdom test can see it. The browser
+ * gate does: `game.browser.spec.ts` §"#4638" draws one frame straight to the
+ * canvas and through each smoothing, and fails if more than the edges moved
+ * (with the mark taken off, every pixel does). That frame is the stylised
+ * world's, which is neither toned nor fogged from #703's table; the nightly
+ * realistic case beside it holds those two.
+ */
+
+/**
+ * Samples a pixel in `msaa`: **2**, the issue's own figure. Four is what
+ * #4618 measured and the tablet could not afford.
+ */
+export const MSAA_SAMPLES = 2;
+
+/**
+ * The target a smoothed frame is drawn into: the drawing buffer's size, eight
+ * bits a channel as the canvas is, a depth buffer, and {@link MSAA_SAMPLES}
+ * samples for `msaa`. Drawn into exactly as the canvas is: the section above
+ * {@link MSAA_SAMPLES} says how, and why it must be.
+ *
+ * ⚠️ `internalFormat` is named so that the multisampled buffer and the
+ * texture it resolves into are the same format. Left to three, an sRGB
+ * texture is `SRGB8_ALPHA8` and an XR target's buffer `RGBA8`, and WebGL 2
+ * refuses to resolve one into the other.
+ */
+export function smoothingTarget(
+  mode: Exclude<EdgeSmoothing, 'none'>,
+  width: number,
+  height: number,
+): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(width, height, {
+    samples: mode === 'msaa' ? MSAA_SAMPLES : 0,
+    type: UnsignedByteType,
+    colorSpace: SRGBColorSpace,
+    internalFormat: 'RGBA8',
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+  });
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return target;
+}
+
+/** The pass that copies a resolved frame to the canvas, value for value. */
+const COPY_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = vec4( texture2D( tDiffuse, vUv ).rgb, 1.0 );
+  }`;
+
+/**
+ * Draws a frame with a rung's edge smoothing — #4638. One a view; it holds a
+ * target only while a smoothing is on, sized to the drawing buffer it was
+ * last asked to draw.
+ */
+export class EdgeSmoother {
+  #target: WebGLRenderTarget | undefined;
+  #targetMode: EdgeSmoothing = 'none';
+  readonly #scene = new Scene();
+  readonly #camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #fxaa = new ShaderMaterial({
+    name: 'oyl-edge-fxaa',
+    uniforms: { tDiffuse: { value: null }, resolution: { value: new Vector2(1, 1) } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FXAAShader.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #copy = new ShaderMaterial({
+    name: 'oyl-edge-copy',
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: COPY_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  readonly #quad = new Mesh(new PlaneGeometry(2, 2), this.#copy);
+  readonly #size = new Vector2();
+
+  constructor() {
+    this.#quad.frustumCulled = false;
+    this.#scene.add(this.#quad);
+  }
+
+  /**
+   * Draws `scene` to the canvas with `mode`. `none` is `renderer.render` and
+   * nothing else, and lets go of a target a smoothed frame left.
+   *
+   * three's own counters (`renderer.info.render`) hold the world AND the pass
+   * after a smoothed frame: one call and two triangles more than the world.
+   */
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, mode: EdgeSmoothing): void {
+    if (mode === 'none') {
+      this.#release();
+      renderer.render(scene, camera);
+      return;
+    }
+    renderer.getDrawingBufferSize(this.#size);
+    const width = Math.max(1, Math.floor(this.#size.x));
+    const height = Math.max(1, Math.floor(this.#size.y));
+    const target = this.#targetFor(mode, width, height);
+    const material = mode === 'fxaa' ? this.#fxaa : this.#copy;
+    (material.uniforms.tDiffuse as { value: unknown }).value = target.texture;
+    if (mode === 'fxaa') {
+      (this.#fxaa.uniforms.resolution as { value: Vector2 }).value.set(1 / width, 1 / height);
+    }
+    this.#quad.material = material;
+    const counting = renderer.info.autoReset;
+    renderer.info.reset();
+    renderer.info.autoReset = false;
+    try {
+      renderer.setRenderTarget(target);
+      try {
+        renderer.render(scene, camera);
+      } finally {
+        // A frame that throws (`ride-fault.ts`) must not leave the next one
+        // drawing into the target.
+        renderer.setRenderTarget(null);
+      }
+      renderer.render(this.#scene, this.#camera);
+    } finally {
+      renderer.info.autoReset = counting;
+    }
+  }
+
+  /** The target a smoothed frame is being drawn into, or `undefined` with none on. For the tests. */
+  get target(): WebGLRenderTarget | undefined {
+    return this.#target;
+  }
+
+  dispose(): void {
+    this.#release();
+    this.#fxaa.dispose();
+    this.#copy.dispose();
+    this.#quad.geometry.dispose();
+  }
+
+  #targetFor(
+    mode: Exclude<EdgeSmoothing, 'none'>,
+    width: number,
+    height: number,
+  ): WebGLRenderTarget {
+    let target = this.#target;
+    if (target !== undefined && this.#targetMode !== mode) {
+      // Samples are fixed when a target's buffers are made.
+      this.#release();
+      target = undefined;
+    }
+    if (target === undefined) {
+      target = smoothingTarget(mode, width, height);
+      this.#target = target;
+      this.#targetMode = mode;
+    } else if (target.width !== width || target.height !== height) {
+      target.setSize(width, height);
+    }
+    return target;
+  }
+
+  #release(): void {
+    this.#target?.dispose();
+    this.#target = undefined;
+    this.#targetMode = 'none';
+  }
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -32694,6 +34703,8 @@ class ThreeGameView implements GameView {
   #decorationKinds: ItemTable = HOLIDAY_DECORATIONS;
   /** Which surfaces' shaders the realistic road and ground are built with. @see realisticSurfacesOf */
   #surfaces: RealisticSurfaces = REALISTIC_SURFACES_DRAWN;
+  /** #4639: whether the realistic world is drawn in its look. @see realisticLookOf */
+  #look = true;
   /** The riders' contact shadows — #426. One draw for all of them. */
   readonly #contactShadows = new ContactShadowBelt();
   /**
@@ -32856,6 +34867,8 @@ class ThreeGameView implements GameView {
   /** PR #2522: this frame's shade of the scenery and share of the route's light. @see WeatherShading */
   readonly #weatherShading = new WeatherShading();
   #quality: QualitySettings;
+  /** #4638: draws the frame with the rung's edge smoothing. @see QualitySettings.edgeSmoothing */
+  readonly #edges = new EdgeSmoother();
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -32866,13 +34879,25 @@ class ThreeGameView implements GameView {
     snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
   };
   #widthCssPixels = 1;
+  /** #4728: the drawing buffer's height and the lens's half tangent, as {@link #applySize} left them. */
+  #bufferPixelsTall: number = SNOW_GRAIN_FRAME.pixelsTall;
+  #halfTangent = SNOW_GRAIN_FRAME.halfTangent;
   #heightCssPixels = 1;
   /** Whether {@link destroy} has run, so a {@link prepare} still in flight draws nothing after it. */
   #destroyed = false;
   #vertexCapacity = 0;
   #indexCapacity = 0;
 
-  constructor(canvas: HTMLCanvasElement, settings: QualitySettings) {
+  /**
+   * @param quality `'later'` — #4709, for {@link viewInParts} alone: the view
+   *   is built without `settings` applied, and is not fit to draw until
+   *   {@link qualitySteps} has been run to its end with them.
+   */
+  constructor(
+    canvas: HTMLCanvasElement,
+    settings: QualitySettings,
+    quality: 'applied' | 'later' = 'applied',
+  ) {
     this.#quality = settings;
     let renderer: WebGLRenderer | undefined;
     try {
@@ -32956,7 +34981,7 @@ class ThreeGameView implements GameView {
     // never told otherwise. Nothing creates one at that rung today (`GameView`
     // starts at `INITIAL_QUALITY`), which is exactly why it is worth closing
     // rather than leaving for the first caller who does.
-    this.setQuality(settings);
+    if (quality === 'applied') this.setQuality(settings);
   }
 
   render(given: SceneFrame): void {
@@ -33000,6 +35025,14 @@ class ThreeGameView implements GameView {
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
     REALISTIC_TEXTURE_LOD_BIAS.value =
       this.#drawing === 'realistic' ? this.#quality.textureLodBias : 0;
+    // #4728: and the snow's own levels under that, for this view's drawing
+    // buffer, lens and rung, so that the near snow looks the same on a display
+    // of any pixel ratio and on every rung. Written here for the same reason.
+    SEASON.oylSnowGrainLevels.value = snowGrainBlurLevels(
+      this.#bufferPixelsTall,
+      this.#halfTangent,
+      this.#quality.textureLodBias,
+    );
     // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
     // in either world, so every frame writes them — nought unless it is dusk.
     applyDuskGlows(this.#weather);
@@ -33014,8 +35047,10 @@ class ThreeGameView implements GameView {
       FOLIAGE.oylSunToward.value
         .set(frame.world.sun.x, frame.world.sun.y, frame.world.sun.z)
         .normalize();
-      FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient;
-      FOLIAGE.oylSunDirect.value = frame.world.sun.direct;
+      // #4639: with the clear day's shares, as the lamps have them.
+      const light = realisticSharesIn(this.#weather, this.#look);
+      FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient * light.leafSky;
+      FOLIAGE.oylSunDirect.value = frame.world.sun.direct * light.leafSun;
       // PR #2522: and the weather's shade and light, for the plants and the hedges.
       FOLIAGE.oylWeatherShade.value.set(shade[0], shade[1], shade[2]);
       FOLIAGE.oylImpostorSun.value.set(share[0], share[1], share[2]);
@@ -33026,8 +35061,12 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylSkyTurn.value = this.#air?.turn ?? 0;
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
+      // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
+      this.#realistic?.shade.apply(shadow);
     }
-    this.#renderer.render(this.#scene, this.#camera);
+    // #4638: with the edge smoothing this device started the ride with, which
+    // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
+    this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
   }
 
   /** Everything {@link render} does to the scene before it draws it. */
@@ -33044,8 +35083,11 @@ class ThreeGameView implements GameView {
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
     const ground = winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter);
+    const snowCover = snowCoverIn(frame.world, winter);
+    // #4710: and the ground's photograph under that snow. @see snowedTexel
+    SEASON.oylGroundSnow.value = snowCover;
     // #2700: the bare ground under the same snow as the rest of it.
-    this.#terrain.update(frame.terrain.mesh, ground, snowCoverIn(frame.world, winter));
+    this.#terrain.update(frame.terrain.mesh, ground, snowCover);
     // #2699: and the overpasses' embankments, in the ground's own material.
     this.#terrain.updateEmbankments(frame.terrain.embankments);
     // #2685: the golf courses' and cemeteries' ground and what stands on it —
@@ -33056,13 +35098,11 @@ class ThreeGameView implements GameView {
     // ground is painted on every rung.
     this.#updateParkDressing(this.#quality.scenery.parkDressing ? park : undefined);
     // #3278: the parked cars in reach, the realistic world's alone.
+    const cars = this.#drawing === 'realistic' && this.#quality.scenery.parkedCars;
+    // #4554: a Delivery round's moving cars are the Delivery belt's.
     this.#updateParkedCars(
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.parkedCars
-        : undefined,
-      this.#drawing === 'realistic' && this.#quality.scenery.parkedCars
-        ? frame.movingCars
-        : undefined,
+      cars ? frame.parkedCars : undefined,
+      cars && frame.delivery === undefined ? frame.movingCars : undefined,
     );
     // #3286: and the life in the fields, its bales by the season the view was
     // told, on a rung that draws it (#3282).
@@ -33164,6 +35204,10 @@ class ThreeGameView implements GameView {
       frame.terrain.mesh,
       frame.world.sun,
     );
+    // #4682: and at most one piece of the shade's bake, from those casters.
+    // The plants are `placed`, not `scenery`: a tree the near plane cut from
+    // this frame still stands, and its shade lies ahead of the camera.
+    this.#bakeShade(placed, frame);
     // #783: a realistic frame draws the nearest remote riders realistically,
     // the next few stylised, and no more. @see realisticRemoteSplit
     const realisticFrame = this.#drawing === 'realistic';
@@ -33224,7 +35268,12 @@ class ThreeGameView implements GameView {
     this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);
     // #1814: and a Delivery round's pieces, on a frame that carries one;
     // #2453: its far markers enlarged by their distance from the eye.
-    this.#updateDelivery(frame.delivery, rig.eye, frame.water.seconds);
+    this.#updateDelivery(
+      frame.delivery,
+      rig.eye,
+      frame.water.seconds,
+      cars ? frame.movingCars : undefined,
+    );
     // #1902: and a lap race's pieces and its racers' hit effects, likewise.
     this.#updateLapRace(frame.lapRace, frame.markers);
     this.#updateMarkers(
@@ -33253,8 +35302,15 @@ class ThreeGameView implements GameView {
 
   /**
    * The parked cars in reach — #3278: the belt built on the first realistic
-   * frame that carries a car, from the cars the realistic world loaded, and
-   * hidden on every frame with none.
+   * frame that carries a parked cars' view, from the cars the realistic world
+   * loaded, and hidden on every frame with no car.
+   *
+   * ⚠️ **On the first frame that carries a VIEW, not the first that carries a
+   * car** — #4709. A ride that may park a car hands every frame its view,
+   * empty where no car is in reach (`scene.ts` §`parkedCars`), so the belt is
+   * in the scene on the frame {@link prepare} is handed and its program is
+   * among those built before the ride. Built on the first car, as it was, its
+   * program was linked inside the frame that car came into view.
    */
   #updateParkedCars(
     view: ParkedCarsInView | undefined,
@@ -33262,7 +35318,7 @@ class ThreeGameView implements GameView {
   ): void {
     const cars = realisticWorld?.deliveryCar;
     // #3283: or the first that carries a moving car.
-    const carried = (view?.cars.length ?? 0) > 0 || (moving?.length ?? 0) > 0;
+    const carried = view !== undefined || (moving?.length ?? 0) > 0;
     if (this.#parkedCars === undefined && cars !== undefined && carried) {
       this.#parkedCars = new ParkedCarBelt(cars);
       this.#parkedCars.addTo(this.#scene);
@@ -33348,6 +35404,7 @@ class ThreeGameView implements GameView {
     view: DeliveryInView | undefined,
     eye: { readonly x: number; readonly y: number; readonly z: number },
     seconds: number,
+    moving: readonly MovingCar[] | undefined,
   ): void {
     // PR #3409: an ordinary ride's rain falls too, drawn by the belt's one
     // rain call, so the belt is built for a frame in rain with no round.
@@ -33362,13 +35419,16 @@ class ThreeGameView implements GameView {
       this.#delivery.addTo(this.#scene);
     }
     this.#delivery?.setRainShare(this.#weatherShading.share);
-    this.#delivery?.update(view, eye, seconds, raining);
+    this.#delivery?.update(view, eye, seconds, raining, moving);
     // #2366: a level at dusk is drawn dimmer, in the realistic world's exposure: no call.
     // #3281: and an ordinary ride's dusk alike (this frame's weather, the round's first).
     // PR #3409: and its rain and overcast, a little dimmer, as under cloud.
     if (this.#renderer !== undefined && this.#drawing === 'realistic') {
       this.#renderer.toneMappingExposure =
-        REALISTIC_EXPOSURE * realisticExposureShareIn(this.#weather);
+        REALISTIC_EXPOSURE *
+        realisticExposureShareIn(this.#weather) *
+        // #4639: and the look's own share. @see realisticSharesIn
+        realisticSharesIn(this.#weather, this.#look).exposure;
     }
   }
 
@@ -33424,9 +35484,21 @@ class ThreeGameView implements GameView {
       blobShadow: this.#contactShadows.share(),
       silhouetteShadow: this.#realistic?.shadows.darkness(),
       sceneryShadow: this.#realistic?.grounding.share(),
+      lit:
+        this.#drawing === 'realistic'
+          ? {
+              sun: this.#lighting.lamps[1].intensity,
+              sky: this.#scene.environmentIntensity,
+              leafSun: FOLIAGE.oylSunDirect.value,
+              leafSky: FOLIAGE.oylSunAmbient.value,
+              graded: this.#renderer?.toneMapping === CustomToneMapping,
+            }
+          : undefined,
       skyShare:
         this.#drawing === 'realistic'
-          ? this.#scene.backgroundIntensity / this.#scene.environmentIntensity
+          ? // #4639: over the sky's SOLVED fill, which the clear day's share scales.
+            (this.#scene.backgroundIntensity * realisticSharesIn(this.#weather, this.#look).sky) /
+            this.#scene.environmentIntensity
           : undefined,
     };
   }
@@ -33469,7 +35541,10 @@ class ThreeGameView implements GameView {
    *    the next frame the host builds writes over them.
    * 2. **`compile`** over the whole scene, hidden objects included, under
    *    the rung's lights and with `shadowMap.enabled` as the rung left it, so
-   *    the program keys match what `render` will look up. With
+   *    the program keys match what `render` will look up. Since #4709 a few
+   *    objects a task ({@link compiledInTasks}), where it was one task for
+   *    every program's source: 410 ms behind the loading screen for a
+   *    made-up street grid's 80 programs, on a desktop slowed six times. With
    *    `KHR_parallel_shader_compile` the links run off the main thread and
    *    {@link programsLinked} polls for them — until they link, the view is
    *    destroyed, the context is lost, or {@link PREPARE_FENCE_LIMIT_MS}.
@@ -33512,30 +35587,54 @@ class ThreeGameView implements GameView {
     if (renderer === undefined) {
       return;
     }
+    // #4709: each step timed where the browser's tools read it
+    // (`load-marks.ts`): which of them a tablet's load ends on is not
+    // something a desktop can show.
     try {
+      const staged = loadPart('staging');
       this.#stage(frame);
+      // #4682: the first window of shade whole, here where a ride is still
+      // loading, so that no ride's first frames are drawn unshaded and its
+      // three programs are among those this waits for.
+      const placed = withMarkerPosts(frame, this.#drawing);
+      for (let piece = 0; piece < SHADE_PIECES.length; piece += 1) {
+        if (this.#bakeShade(placed, frame) === 'show') break;
+      }
       // #3287: and the program the batched scenery is drawn with, whether or
       // not this frame holds any of it.
       this.#scatter.warm();
+      staged();
       // Not `compileAsync`: its own poll can neither be stopped nor survive the
       // view going away. @see programsLinked
-      renderer.compile(this.#scene, this.#camera);
+      // #4709: and a slice a task, not the whole scene in this one.
+      const written = loadPart('programs');
+      await compiledInTasks(renderer, this.#scene, this.#camera, () => this.#destroyed);
+      written();
+      if (this.#destroyed) {
+        return;
+      }
+      const linked = loadPart('links');
       await programsLinked(
         renderer.getContext(),
         () => renderer.info.programs ?? [],
         () => this.#destroyed,
       );
+      linked();
       if (this.#destroyed) {
         return;
       }
+      const drawn = loadPart('first-draw');
       renderer.setScissorTest(true);
       renderer.setScissor(0, 0, 1, 1);
       try {
         renderer.render(this.#scene, this.#camera);
       } finally {
         renderer.setScissorTest(false);
+        drawn();
       }
+      const finishedOnGpu = loadPart('gpu');
       await gpuFinished(renderer.getContext());
+      finishedOnGpu();
     } catch {
       // The first frame builds what it needs, as every first frame did before
       // #547. A context lost mid-warm-up is the ordinary way here.
@@ -33543,6 +35642,16 @@ class ThreeGameView implements GameView {
   }
 
   setQuality(settings: QualitySettings): void {
+    finished(this.qualitySteps(settings));
+  }
+
+  /**
+   * {@link setQuality}, put down wherever a realistic world's belts are built
+   * — #4709. One body: `setQuality` runs these steps to their end in one go,
+   * and a ride's view is built with a task break at each ({@link viewInParts}).
+   * ⚠️ The view is not fit to draw between two steps.
+   */
+  *qualitySteps(settings: QualitySettings): Steps<void> {
     this.#quality = settings;
     this.#applyShading();
     this.#applyRiderShadows();
@@ -33558,6 +35667,8 @@ class ThreeGameView implements GameView {
     );
     // #3282: what the rung sheds inside the realistic belts.
     this.#realistic?.setRung(settings);
+    // #4639: and the surfaces' variation, which goes with the surface detail.
+    this.#applySurfaces();
     // #367, and the same argument one line up: a rung is a property of the belt
     // between frames, so the render loop takes no decision about how many
     // distinct shapes it may draw. @see ScatterBelt.setVariants
@@ -33571,7 +35682,7 @@ class ThreeGameView implements GameView {
     setSurfaceDetail(this.#roadMaterial, settings.surfaceDetail);
     // ADR 0026. Which world this rung draws — after everything above, so the
     // realistic belts it may build are budgeted by the same rung.
-    this.#applyWorld(settings.world);
+    yield* this.#applyWorld(settings.world);
     // #626: after the world, because which contact shadow is drawn depends on it.
     this.#applyContactShadows();
     this.#applySize();
@@ -33589,8 +35700,12 @@ class ThreeGameView implements GameView {
    * GPU: the textures are disposed, so a phone that stepped down because it was
    * hot is not left holding a hundred mebibytes it will not draw again this
    * ride — `quality.ts` §`nextWorldQuality` never climbs back.
+   *
+   * ⚠️ **Steps since #4709**, put down where the realistic drawing is built:
+   * after the sky's prefilter, and between its belts
+   * ({@link realisticDrawingSteps}). @see qualitySteps
    */
-  #applyWorld(wanted: QualitySettings['world']): void {
+  *#applyWorld(wanted: QualitySettings['world']): Steps<void> {
     const loaded = realisticWorld;
     const world =
       wanted === 'realistic' && loaded !== undefined && this.#renderer !== undefined
@@ -33610,13 +35725,16 @@ class ThreeGameView implements GameView {
     this.#lapRace = undefined;
     if (realistic && loaded !== undefined && this.#renderer !== undefined) {
       if (this.#realistic === undefined) {
-        this.#realistic = new RealisticDrawing(
+        // #4709: the sky's prefilter, then the drawing a belt at a time.
+        const environment = prefilteredSky(this.#renderer, loaded.sky.texture);
+        yield undefined;
+        this.#realistic = yield* realisticDrawingSteps(
           loaded,
           this.#renderer.capabilities.getMaxAnisotropy(),
-          prefilteredSky(this.#renderer, loaded.sky.texture),
+          environment,
           this.#terrain.fields,
           this.#riderKit,
-          this.#surfaces,
+          this.#surfacesDrawn(),
         );
         this.#realistic.addTo(this.#scene);
         this.#realistic.mappedBlobsShown(this.#mappedBlobsShown);
@@ -33653,7 +35771,7 @@ class ThreeGameView implements GameView {
     this.#scene.environment = drawing?.environment ?? null;
     this.#water.setEnvironment(drawing?.environment);
     if (this.#renderer !== undefined) {
-      this.#renderer.toneMapping = realistic ? AgXToneMapping : NoToneMapping;
+      this.#renderer.toneMapping = realistic ? this.#realisticToneMapping() : NoToneMapping;
       this.#renderer.toneMappingExposure = REALISTIC_EXPOSURE;
     }
     if (!realistic && this.#realistic !== undefined) {
@@ -33962,16 +36080,84 @@ class ThreeGameView implements GameView {
     this.#decorationKinds = kinds;
   }
 
+  /**
+   * At most one piece of the realistic world's shade — #4682; nothing in the
+   * stylised world, which draws none. @see RealisticDrawing.shadeScenery
+   */
+  #bakeShade(items: readonly ScatterItem[], frame: SceneFrame): ShadePiece | undefined {
+    if (this.#renderer === undefined || this.#drawing !== 'realistic') return undefined;
+    return this.#realistic?.shadeScenery(this.#renderer, items, frame.camera, frame.world.sun);
+  }
+
+  /** @see shadeWindowOf */
+  shadeWindow(): ShadeWindow | undefined {
+    return this.#drawing === 'realistic' ? this.#realistic?.shade : undefined;
+  }
+
   /** @see realisticSurfacesOf */
   realisticSurfaces(surfaces: RealisticSurfaces): void {
     this.#surfaces = surfaces;
+    this.#applySurfaces();
+  }
+
+  /**
+   * The surfaces this view's rung draws — #4639: the view's own
+   * ({@link realisticSurfacesOf}), with the variation only on a rung that has
+   * the surface detail. So the realistic ladder's last rung builds the road
+   * and the ground without the variation's code, as it gives up the rest of
+   * the detail, and a rung above it builds them with it again.
+   */
+  #surfacesDrawn(): RealisticSurfaces {
+    const surfaces = this.#surfaces;
+    // #4682: and the shade with it, the window's bakes too.
+    return (surfaces.variation || surfaces.shade) && !this.#quality.surfaceDetail
+      ? { ...surfaces, variation: false, shade: false }
+      : surfaces;
+  }
+
+  /** Builds again whichever of the road and the ground {@link #surfacesDrawn} changed, and wears them. */
+  #applySurfaces(): void {
     const drawing = this.#realistic;
     if (drawing === undefined) return;
-    drawing.setSurfaces(surfaces);
+    drawing.setSurfaces(this.#surfacesDrawn());
     if (this.#drawing === 'realistic') {
       this.#road.material = drawing.road;
       this.#terrain.setPhotographic(drawing.ground);
     }
+  }
+
+  /** @see realisticSurfaceKeysOf */
+  realisticSurfaceKeys(): readonly string[] {
+    const keys = new Set<string>();
+    this.#scene.traverse((node) => {
+      const { material } = node as { material?: Material | Material[] };
+      for (const each of Array.isArray(material)
+        ? material
+        : material === undefined
+          ? []
+          : [material]) {
+        const key = each.customProgramCacheKey();
+        if (key.startsWith('oyl-photographic-')) keys.add(key);
+      }
+    });
+    return [...keys].sort();
+  }
+
+  /** @see realisticLookOf */
+  realisticLook(on: boolean): void {
+    this.#look = on;
+    if (this.#renderer !== undefined && this.#drawing === 'realistic') {
+      this.#renderer.toneMapping = this.#realisticToneMapping();
+    }
+  }
+
+  /**
+   * The realistic world's tone mapping — #4639: three's AgX with the grade in
+   * it (the hook the module wrote as it loaded), or with the look off three's
+   * own AgX, the world before it.
+   */
+  #realisticToneMapping(): typeof AgXToneMapping | typeof CustomToneMapping {
+    return this.#look ? CustomToneMapping : AgXToneMapping;
   }
 
   /** @see windowRevealsOf, overhangShadowsOf — every facade material in the scene, compiled again. */
@@ -34297,6 +36483,7 @@ class ThreeGameView implements GameView {
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
     this.#renderer?.forceContextLoss();
+    this.#edges.dispose();
     this.#renderer?.dispose();
   }
 
@@ -34356,7 +36543,11 @@ class ThreeGameView implements GameView {
     this.#horizonColour.setHex(world.horizonColour);
     this.#horizonIsSky = false;
     this.#air = undefined;
-    this.#fog.density = world.fogDensity;
+    // #4639: thinner on a realistic clear day, and never under `world.ts`'s
+    // floor, which FOGGED_OUT_METRES rests on. @see realisticSharesIn
+    const light =
+      this.#drawing === 'realistic' ? realisticSharesIn(this.#weather, this.#look) : undefined;
+    this.#fog.density = thinnedFogDensity(world.fogDensity, light?.fog ?? 1);
     // ⚠️ Every frame, like the fog and for the same reason: the world is a
     // function of the route and a renderer is handed a frame, not a route. A
     // sun pointed once in the constructor would be the previous route's sun
@@ -34366,9 +36557,18 @@ class ThreeGameView implements GameView {
       // ADR 0026 D-9: the sky is the ambient term, solved to give a horizontal
       // surface exactly `world.ts`'s ambient share, and turned so its sun
       // stands where `world.ts`'s does. `realistic-light.ts` has the arithmetic.
-      this.#lighting.apply(world.sun, 0, sunColourIn(this.#weather));
+      // #4639: and on a clear day a stronger, warmer sun against a weaker sky
+      // (`realistic-look.ts` §`CLEAR_DAY_LIGHT`); under any weather, as solved.
+      this.#lighting.apply(
+        world.sun,
+        0,
+        light?.sunColour ?? sunColourIn(this.#weather),
+        light?.sun ?? 1,
+      );
       const intensity = environmentIntensity(world.sun.ambient, loaded.sky.upward);
-      this.#scene.environmentIntensity = intensity;
+      // The fill is the sky's share; the sky DRAWN behind the world, and the
+      // haze that converges on it, stay as bright as the photograph was.
+      this.#scene.environmentIntensity = intensity * (light?.sky ?? 1);
       // #2508: in a level's dusk or rain the photograph graded to it, and in its rain darker.
       const sky = this.#drawnSky() ?? loaded.sky;
       // PR #3409: darker in rain than under an overcast.
@@ -34547,7 +36747,11 @@ class ThreeGameView implements GameView {
     const devicePixels = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
     this.#renderer.setPixelRatio(Math.max(0.1, devicePixels * this.#quality.renderScale));
     this.#renderer.setSize(this.#widthCssPixels, this.#heightCssPixels, false);
+    // #4728: what the snow's grain is read by. The canvas's height is the
+    // drawing buffer's, which `setSize` has just written.
+    this.#bufferPixelsTall = Math.max(1, this.#renderer.domElement.height);
     const aspect = this.#widthCssPixels / this.#heightCssPixels;
+    this.#halfTangent = verticalHalfTangent(aspect);
     this.#camera.aspect = aspect;
     // ⚠️ #423 made the lens a function of the frame. The world was a 16 : 9
     // letterbox, so one vertical angle served every rider; it fills the
@@ -34570,6 +36774,92 @@ export const PREPARE_FENCE_LIMIT_MS = 10_000;
 
 /** How often {@link gpuFinished} and {@link programsLinked} look again. */
 const PREPARE_FENCE_POLL_MS = 16;
+
+/** How many of a scene's drawn objects one call of three's `compile` is handed by {@link compiledInTasks}. */
+const COMPILE_BATCH = 8;
+
+/**
+ * A few of a scene's drawn objects, as three's `compile` walks an object that
+ * is about to join a scene: it prepares a material for each object `traverse`
+ * hands it, and counts the lights of the scene it is told they belong to.
+ * This hands it those few and holds none of them: every one is in the scene
+ * already, and stays there.
+ */
+class CompileSlice extends Object3D {
+  drawn: readonly Object3D[] = [];
+
+  override traverse(callback: (object: Object3D) => void): void {
+    for (const each of this.drawn) callback(each);
+  }
+}
+
+/** Whether three's `compile` prepares a material for `object`: its own test. */
+function isCompiled(object: Object3D): boolean {
+  const kind = object as {
+    readonly isMesh?: boolean;
+    readonly isPoints?: boolean;
+    readonly isLine?: boolean;
+    readonly isSprite?: boolean;
+  };
+  return (
+    kind.isMesh === true || kind.isPoints === true || kind.isLine === true || kind.isSprite === true
+  );
+}
+
+/**
+ * `renderer.compile(scene, camera)`, a slice a task — #4709.
+ *
+ * three's `compile` walks the scene once and builds a program for every
+ * material it finds: each program's source is written, and its compile and
+ * link asked for, on the main thread and in one task. This hands it
+ * {@link COMPILE_BATCH} of the scene's drawn objects at a time, with the
+ * scene as the target those objects belong to (`compile`'s third argument),
+ * and puts the work down between batches once a slice is spent
+ * (`steps.ts` §`LOADING_SLICE_MS`).
+ *
+ * **The programs are the ones one pass builds, in the order it builds them**:
+ * the same objects in the scene's own order, each prepared against the
+ * scene's lights, fog and environment, which `compile` reads from its target.
+ * `compiled-in-tasks.test.ts` holds what `compile` is handed, and the browser
+ * gate that a prepared view builds no program in its ride
+ * (`game-harness.ts` §`rideStartProbe`, §`streetArrivalProbe`).
+ *
+ * ⚠️ **Each slice reads the scene as it stands**, and prepares what no
+ * earlier slice has: a rung that changes while this waits swaps meshes and
+ * disposes materials, and a list made at the start would then prepare
+ * programs for materials nothing draws.
+ *
+ * Settles once nothing is left, or as soon as `stopped` answers true: the
+ * view is gone, and nothing more is prepared.
+ */
+export async function compiledInTasks(
+  renderer: Pick<WebGLRenderer, 'compile'>,
+  scene: Object3D,
+  camera: Camera,
+  stopped: () => boolean,
+): Promise<void> {
+  const prepared = new Set<Object3D>();
+  const slice = new CompileSlice();
+  for (;;) {
+    // The first of them too: what staged the frame is not run together with it.
+    await nextTask();
+    if (stopped()) return;
+    const left: Object3D[] = [];
+    scene.traverse((object) => {
+      if (isCompiled(object) && !prepared.has(object)) left.push(object);
+    });
+    if (left.length === 0) return;
+    const until = performance.now() + LOADING_SLICE_MS;
+    let from = 0;
+    do {
+      slice.drawn = left.slice(from, from + COMPILE_BATCH);
+      for (const each of slice.drawn) prepared.add(each);
+      renderer.compile(slice, camera, scene as Scene);
+      from += COMPILE_BATCH;
+    } while (from < left.length && performance.now() < until);
+    slice.drawn = [];
+  }
+}
 
 /**
  * Settles the first time `done` answers true, or after
@@ -34670,11 +36960,44 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
   attribute.needsUpdate = true;
 }
 
+/**
+ * A view built a part at a time, each in a task of its own — #4709, for a
+ * ride held on its loading screen. @see GameRenderer.createInParts
+ *
+ * Until #4709 `create` ran in one task there: the context, the belts both
+ * worlds share, the sky's prefilter and every belt of the realistic world,
+ * 800 ms on a desktop slowed six times, with the first frame's task straight
+ * after it and no frame between. The view is the one `create` builds: the
+ * same constructor, then the same {@link ThreeGameView.qualitySteps}
+ * `setQuality` runs in one go.
+ *
+ * Settles with nothing once `stopped` answers true, and whatever was built by
+ * then is destroyed, its context with it.
+ */
+async function viewInParts(
+  canvas: HTMLCanvasElement,
+  settings: QualitySettings,
+  stopped: () => boolean,
+): Promise<GameView | undefined> {
+  // What ran before this — the ride's stage being mounted — is not run
+  // together with the context being made.
+  await nextTask();
+  if (stopped()) return undefined;
+  const view = new ThreeGameView(canvas, settings, 'later');
+  await inTasks(view.qualitySteps(settings), stopped);
+  if (stopped()) {
+    view.destroy();
+    return undefined;
+  }
+  return view;
+}
+
 /** The renderer this app ships. @see GameRenderer */
 export const threeGameRenderer: GameRenderer = {
   create(canvas, settings) {
     return new ThreeGameView(canvas, settings);
   },
+  createInParts: viewInParts,
   // #475: the one way the shipped app reaches the realistic world, and only
   // for a rider who chose it. @see GameRenderer.loadRealisticWorld
   // ⚠️ Through `loadRealisticWorldOnce`, never the raw loader: a second

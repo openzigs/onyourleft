@@ -43,15 +43,7 @@
  */
 
 import type { GeographicPosition, RoutePoint, RouteProfileOptions } from '@onyourleft/domain';
-import {
-  fitAltitudeToMetres,
-  latitudeSemicircles,
-  longitudeSemicircles,
-  RouteError,
-  routeProfile,
-  semicirclesToPosition,
-  UnitError,
-} from '@onyourleft/domain';
+import { RouteError, routeProfile, UnitError } from '@onyourleft/domain';
 
 import type { FitFieldValue } from '../decode/base-types';
 import type { FitMessage } from '../decode/container';
@@ -59,6 +51,10 @@ import { streamFitContainer } from '../decode/container';
 import { FitDecodeError } from '../decode/errors';
 import type { FitFaultCode } from '../decode/errors';
 import { FIELD, GLOBAL_MESSAGE } from '../decode/profile';
+import type { FaultList } from '../fault-list';
+import { faultList } from '../fault-list';
+import { FIT_MEASURE, SEMICIRCLES } from '../measures';
+import { MAXIMUM_POINTS } from '../point-limit';
 import type { RouteCoursePoint } from './course-point';
 import { coursePointKindOfFitType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
@@ -94,12 +90,13 @@ function positionOf(
   latitudeField: number,
   longitudeField: number,
   what: string,
-  faults: FitDecodeError[],
+  faults: FaultList<FitDecodeError>,
 ): GeographicPosition | undefined {
   const latitude = field(message, latitudeField)?.numeric;
   const longitude = field(message, longitudeField)?.numeric;
   if (latitude === undefined && longitude === undefined) return undefined;
   if (latitude === undefined || longitude === undefined) {
+    if (!faults.takes('invalid-field-value')) return undefined;
     faults.push(
       new FitDecodeError(
         'invalid-field-value',
@@ -110,8 +107,11 @@ function positionOf(
     );
     return undefined;
   }
+  if (!SEMICIRCLES.admits(latitude, longitude) && !faults.takes('invalid-field-value')) {
+    return undefined;
+  }
   try {
-    return semicirclesToPosition(latitudeSemicircles(latitude), longitudeSemicircles(longitude));
+    return SEMICIRCLES.make(latitude, longitude);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -126,12 +126,18 @@ function positionOf(
   }
 }
 
-function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint['elevation'] {
+function elevationOf(
+  message: FitMessage,
+  faults: FaultList<FitDecodeError>,
+): RoutePoint['elevation'] {
   const found = field(message, FIELD.record.altitude);
   if (found?.numeric === undefined) return undefined;
+  const { altitude } = FIT_MEASURE;
+  if (!altitude.admits(found.numeric) && !faults.takes('invalid-field-value')) return undefined;
   try {
-    const elevation = fitAltitudeToMetres(found.numeric);
+    const elevation = altitude.make(found.numeric);
     if (isPlausibleRouteElevation(elevation)) return elevation;
+    if (!faults.takes('invalid-field-value')) return undefined;
     // The field reaches about 12 600 m. A height no road is at is dropped like
     // one the domain rejects (#4284); the message names the range, never the
     // height.
@@ -163,14 +169,24 @@ function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint[
  *
  * @throws {FitDecodeError} for bytes that are not a whole, readable FIT file:
  * too short, a bad header size or signature, a bad checksum, truncated, a
- * record running off the end, or a record no definition describes.
+ * record running off the end, a record no definition describes, or more points
+ * than `MAXIMUM_POINTS`.
  * @throws {RouteError} for a readable file that does not describe a route: no
  * records, none with a position, or no plausible elevation anywhere.
  */
 export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions): DecodedRoute {
-  const faults: FitDecodeError[] = [];
+  const faults = faultList<FitDecodeError>();
   const points: RoutePoint[] = [];
   const coursePoints: RouteCoursePoint[] = [];
+  /** Refuse a place, of the line or a course point, past the most that are held. */
+  const hold = (message: FitMessage): void => {
+    if (points.length + coursePoints.length < MAXIMUM_POINTS) return;
+    throw new FitDecodeError(
+      'too-many-points',
+      message.byteOffset,
+      `the file holds more than ${String(MAXIMUM_POINTS)} points, the most a route is read with`,
+    );
+  };
   let records = 0;
   let name: string | undefined;
 
@@ -185,8 +201,9 @@ export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions)
           'record',
           faults,
         );
-        if (position !== undefined)
-          points.push({ position, elevation: elevationOf(message, faults) });
+        if (position === undefined) return;
+        hold(message);
+        points.push({ position, elevation: elevationOf(message, faults) });
         return;
       }
       case GLOBAL_MESSAGE.course:
@@ -201,6 +218,7 @@ export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions)
           faults,
         );
         if (position === undefined) return;
+        hold(message);
         coursePoints.push({
           name: text(message, FIELD.coursePoint.name),
           kind: coursePointKindOfFitType(field(message, FIELD.coursePoint.type)?.numeric),

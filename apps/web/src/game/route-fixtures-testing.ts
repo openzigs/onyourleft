@@ -53,6 +53,38 @@ export function northRoute(
 }
 
 /**
+ * {@link northRoute} turned: a straight road that runs `heading` degrees east
+ * of north — #4749. At `heading` 0 it is {@link northRoute}'s road to the
+ * last bit.
+ *
+ * ⚠️ **A road that runs neither north nor east is the usual one, and the one
+ * a north road hides costs on.** A box square to the axes is narrow along a
+ * north road and covers most of the frame on any other, which is how the
+ * ground reading's row scan measured a third of what it cost (#4709).
+ */
+export function headedRoute(
+  length: number,
+  elevation: (along: number) => number,
+  heading: number,
+  options: { readonly latitude?: number } = {},
+): RouteProfile {
+  const points: RoutePoint[] = [];
+  const from = options.latitude ?? FIXTURE_LATITUDE;
+  const turn = (heading * Math.PI) / 180;
+  const metresPerDegreeLongitude = METRES_PER_DEGREE_LATITUDE * Math.cos((from * Math.PI) / 180);
+  for (let along = 0; along <= length + 1e-9; along += 10) {
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(from + (along * Math.cos(turn)) / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude(-0.12 + (along * Math.sin(turn)) / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(elevation(along)),
+    });
+  }
+  return routeProfile(points, { loop: false });
+}
+
+/**
  * #458's own fixture: 300 m level, a **10 % climb** of 500 m, a **10 % descent**
  * of 500 m, and 500 m level again. The climb is from 300 m to 800 m and the
  * descent from 800 m to 1 300 m.

@@ -74,6 +74,7 @@ import {
 } from './land-class';
 import {
   ROAD_CLEARANCE_METRES,
+  groundHeightReader,
   horizonRelief,
   standingOnGround,
   terrainCorridor,
@@ -115,8 +116,8 @@ import {
   type WaysOutPlacing,
 } from './scatter';
 import { FOLIAGE_SWAY_METRES } from './foliage-light';
-import { sceneryPlanRadius } from './near-field';
-import { drawnScale } from './scenery-plan';
+import { sceneryPlanRadius, sceneryReach } from './near-field';
+import { drawnScale, leanShift } from './scenery-plan';
 import {
   gradeCrossingsAt,
   mappedGradeCrossings,
@@ -184,7 +185,7 @@ import {
   type JunctionScan,
   type SideRoad,
 } from './cross-streets';
-import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
+import { footwayGround, footwaysInView, NO_FOOTWAY_GROUND, NO_FOOTWAYS } from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
 import {
   NO_RIDDEN_SPANS,
@@ -211,6 +212,7 @@ import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
+import { clearOfWalkedGround, type WalkedGround } from './walked-ground';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import { lotGardensOf } from './lot-gardens';
@@ -236,6 +238,7 @@ import {
   PARKED_CAR_CELL_METRES,
   parkedCarsAt,
   parkedCarsSeenFrom,
+  parkedCarsStoodAsBefore,
   type ParkedCarsInView,
 } from './parked-cars';
 import {
@@ -306,6 +309,7 @@ import {
   trafficSettingAt,
   type CrossingInReach,
   type OncomingCar,
+  type OncomingInReach,
   type TrafficSettingAt,
 } from './moving-cars';
 import type { MovingCar } from './moving-car-frame';
@@ -710,13 +714,14 @@ export interface SceneInput {
    * (`moving-cars.ts`): oncoming in the other lane and crossing ahead at a
    * mapped crossroads. `GameView` says so on a free ride or a workout, and
    * since #4363 beside the pacer and in a group ride, as it says
-   * {@link sceneryCyclists}, and on nothing else: never in a lap race, a room,
-   * a Delivery round, or beside a ghost. They are placed only on a route ride
+   * {@link sceneryCyclists}, and since #4554 in a Delivery round, whose own
+   * {@link roundTraffic} says which: never in a lap race, a room, or beside a
+   * ghost. They are placed only on a route ride
    * with map data ({@link worldCorridor}, and never an open-world view, which
    * #2916 decides for), at a rung that draws {@link people}, and never where
    * {@link ghost} or {@link remoteRiders} is given, or {@link raceBots} or
-   * {@link steeredLateral} without {@link groupRide}, whatever this says.
-   * Never over a drawn rider (#4363, {@link placedMovingCars}). Scenery only:
+   * {@link steeredLateral} without {@link groupRide} or {@link roundTraffic},
+   * whatever this says. Never over a drawn rider (#4363, {@link placedMovingCars}). Scenery only:
    * no simulation, event or trainer reads a car.
    *
    * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
@@ -724,6 +729,18 @@ export interface SceneInput {
    * §"#3283" reads it back off what `GameView` asked `sceneFrame` for.
    */
   readonly movingCars?: boolean | undefined;
+  /**
+   * A Delivery round's oncoming cars at this frame's drawn distance — #4554,
+   * ADR 0114: `delivery/traffic.ts` §`DeliveryTraffic.oncomingAt`, the plan's
+   * own cars less those the round rules out. A frame that carries them places
+   * these and no other car: no crossing one, and none hidden or remembered
+   * from frame to frame (D-3.4). Read only where {@link movingCars} says so.
+   *
+   * ⚠️ **Optional the safe way round**: a round that forgot it has no traffic
+   * at all, never cars its houses and obstacles did not rule on.
+   * `delivery-wiring.test.tsx` reads the cars back off the frames of a round.
+   */
+  readonly roundTraffic?: readonly OncomingInReach[] | undefined;
   /**
    * Whether this frame is a group ride's — #4363: #3303's bots, drawn as
    * {@link raceBots}, and the rider where the ride steers them
@@ -784,11 +801,24 @@ export interface SceneInput {
    */
   readonly footwaysOff?: boolean | undefined;
   /**
+   * #4631's rule left off: every tree, shrub and rock where its placer stood
+   * it, on a mapped footway or a pavement if that is where
+   * (`walked-ground.ts`) — the realistic page's `-walked-ground` lever, the
+   * before of its by-eye pair, and `trees-on-surfaces.test.ts`' control.
+   * Nothing else. Optional the safe way round, for {@link centreline}'s
+   * reason: a ride that forgot it keeps its trees off the footways.
+   */
+  readonly walkedGroundOff?: boolean | undefined;
+  /**
    * Where a Delivery round has steered the rider across the road, in metres
    * right of the centre line — #1820, `delivery/steer.ts`
    * §`steeredLateralFor`. It takes the racing line's place for the RIDER
    * only, in {@link lateralOf}; nobody else is steered. A drawing, never
    * physics: `simulation.ts` never reads it.
+   *
+   * #4554, ADR 0114 D-1.3: less the ease that draws a rider steering into the
+   * oncoming half in the middle while a car passes (`delivery/traffic.ts`
+   * §`clearOfTraffic`), on a stretch where no obstacle can meet them.
    *
    * The rider is drawn there exactly, the offset the obstacles meet, and a
    * bot or ghost level with them makes the room instead (#1853,
@@ -834,8 +864,8 @@ export interface SceneInput {
    * Where the chase camera's EYE stands across the road, in metres right of
    * the centre line, where it is not behind the rider — #2396,
    * `delivery/camera-clear.ts` §`eyeLateralBesideParkedCars`: a Delivery
-   * round moves it off a parked car it is alongside, so the camera never
-   * passes through one. The camera still looks at the road on the rider's
+   * round moves it off a parked or a moving car it is alongside, so the
+   * camera never passes through one. The camera still looks at the road on the rider's
    * line ({@link cameraPose}). Absent, the eye is behind the rider, as on
    * every ride before #2396.
    *
@@ -1236,6 +1266,30 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #4349: the side streets on the ground this frame draws, not on the
   // nearest stretch's, which may be another pass of the route.
   layOnDrawnGround(sideRoads, ground);
+  // #4631: what a person walks, rides or drives on, which every tree, shrub
+  // and rock is kept off, whoever placed it: every pass of the road, the
+  // corridor's mapped footways (all of them, not the pieces this frame has in
+  // reach, so none is cleared as the rider nears) and these streets' paving.
+  const walked: WalkedGround | undefined =
+    input.walkedGroundOff === true
+      ? undefined
+      : {
+          profile: input.profile,
+          origin: input.origin,
+          seed,
+          land: input.landClass ?? NO_LAND_CLASS,
+          footways:
+            input.worldCorridor === undefined || input.footwaysOff === true
+              ? NO_FOOTWAY_GROUND
+              : footwayGround(
+                  input.worldCorridor,
+                  input.profile,
+                  input.origin,
+                  seed,
+                  input.landClass ?? NO_LAND_CLASS,
+                ),
+          streets,
+        };
   const { scatter: items, billboards } = scenery(
     corridor,
     input,
@@ -1243,6 +1297,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     sideRoads,
     reached,
+    walked,
     // #3319: the trees along those streets' pavements, cleared as the natural
     // scenery is — each street's planted against its own road. Only those
     // over this frame's ground, as the scatter is below (#2099): a street
@@ -1769,6 +1824,14 @@ let lastParked:
  * rider. That is a distance a car and no planning; it hands back the list it
  * was handed until a car's level changes, so every frame between hands the
  * view the same object and its belt rebuilds nothing.
+ *
+ * #4720: a plan stands each car on the ground THIS frame draws, which begins
+ * `terrain.ts` §`VIEW_BEHIND_METRES` behind the rider. A car the ground's
+ * near end has passed keeps the height and the pitch the plan before gave it
+ * (`parked-cars.ts` §`parkedCarsStoodAsBefore`), and is not stood again at
+ * the height of the ground's edge, which moves on with the rider. Only from
+ * a plan of the same road, corridor, buildings, streets and seed: another
+ * ride's cars stand on another ground.
  * @see SceneFrame.parkedCars
  */
 function parkedCars(
@@ -1791,18 +1854,19 @@ function parkedCars(
   // The rider's place on the road, and not the camera's: a lane change moves no wheel.
   const rider = drawnRoadPosition(input.profile, input.origin, riderDistance);
   const last = lastParked;
-  if (
+  // The plan before this one, where it was of this ride.
+  const before =
     last !== undefined &&
     last.profile === input.profile &&
     last.corridor === corridor &&
     last.buildings === buildings &&
     last.streets === streets &&
-    last.seed === seed &&
-    last.cellX === cellX &&
-    last.cellZ === cellZ
-  ) {
-    const seen = parkedCarsSeenFrom(last.view, rider.x, rider.z);
-    if (seen !== last.view) lastParked = { ...last, view: seen };
+    last.seed === seed
+      ? last
+      : undefined;
+  if (before?.cellX === cellX && before.cellZ === cellZ) {
+    const seen = parkedCarsSeenFrom(before.view, rider.x, rider.z);
+    if (seen !== before.view) lastParked = { ...before, view: seen };
     return seen;
   }
   const { profile, origin } = input;
@@ -1831,7 +1895,13 @@ function parkedCars(
     about.x,
     about.z,
   );
-  const view = parkedCarsSeenFrom(planned, rider.x, rider.z);
+  // #4720: a car this frame draws no ground under stands as the plan before stood it.
+  const stood = parkedCarsStoodAsBefore(
+    planned,
+    before?.view,
+    (x, z) => !Number.isNaN(groundHeightReader(drawn)(x, z)),
+  );
+  const view = parkedCarsSeenFrom(stood, rider.x, rider.z);
   lastParked = { profile, corridor, buildings, streets, seed, cellX, cellZ, view };
   return view;
 }
@@ -2136,7 +2206,7 @@ function movingCarsOf(cars: readonly MovingCar[]): { movingCars?: readonly Movin
  * route ride with map data and not an open-world view, its rung draws people,
  * and nothing on the road means something. #4363: the pacer may ride with
  * them, and of the rides that draw bots or steer the rider, a group ride
- * alone. @see SceneInput.movingCars
+ * and, since #4554, a Delivery round that hands its own. @see SceneInput.movingCars
  */
 function movingCarsAllowed(
   input: SceneInput,
@@ -2148,7 +2218,8 @@ function movingCarsAllowed(
     (input.people ?? 0) > 0 &&
     input.ghost === undefined &&
     input.remoteRiders === undefined &&
-    ((input.raceBots === undefined && input.steeredLateral === undefined) ||
+    ((input.raceBots === undefined &&
+      (input.steeredLateral === undefined || input.roundTraffic !== undefined)) ||
       input.groupRide === true)
   );
 }
@@ -2302,7 +2373,7 @@ let lastTraffic:
  * ones it was read from, so a stretch of road is read off the map once.
  */
 function trafficOf(
-  input: SceneInput,
+  input: Pick<SceneInput, 'profile' | 'origin' | 'mappedTown'>,
   corridor: WorldCorridor,
   seed: number,
 ): { readonly setting: TrafficSettingAt; readonly town: TownAt } {
@@ -2323,6 +2394,41 @@ function trafficOf(
   return lastTraffic;
 }
 
+/**
+ * The road a ride's moving cars drive on, for a Delivery round to plan its own
+ * from — #4554 (`delivery/traffic.ts` §`TrafficRoad`): the same seed, settings,
+ * towns and line {@link placedMovingCars} reads on an ordinary ride, so a round
+ * only ever drops cars that ride would have (ADR 0114 D-2.6).
+ *
+ * ⚠️ The line is the DRAWN one ({@link easingLine}'s), not the racing line a
+ * round's own riders take: the model drops a car by the line it is given, and
+ * by the racing line a round had cars the ordinary ride does not. `GameView`
+ * has it solved while the rider chooses (§`readsDrawnPath`).
+ */
+export function trafficRoadOf(
+  input: Pick<SceneInput, 'profile' | 'origin' | 'mappedTown'> & {
+    readonly worldCorridor: WorldCorridor;
+  },
+): Pick<SceneInput, 'profile' | 'origin'> & {
+  readonly seed: number;
+  readonly setting: TrafficSettingAt;
+  readonly town: TownAt;
+  readonly lineAt: (along: number) => number;
+} {
+  const { profile, origin } = input;
+  const seed = scatterSeed(profile);
+  const { setting, town } = trafficOf(input, input.worldCorridor, seed);
+  const line = drawnLine(profile);
+  return {
+    profile,
+    origin,
+    seed,
+    setting,
+    town,
+    lineAt: (along) => lineOffsetAt(line, along),
+  };
+}
+
 /** How far apart a car's axles are taken to be when its pitch is read off the road, metres: **2.6**. */
 const MOVING_PITCH_SPAN_METRES = 2.6;
 
@@ -2341,6 +2447,9 @@ const MOVING_PITCH_SPAN_METRES = 2.6;
  * the same corridor) way. What a ride remembers from frame to frame — what it
  * hid, and what placed each crossing under way ({@link crossingCarsHeld}) —
  * is in the {@link SceneInput.movingCarMemory} its caller hands in.
+ *
+ * #4554: in a Delivery round, the round's own oncoming cars
+ * ({@link SceneInput.roundTraffic}) and nothing else, placed the same way.
  *
  * Its own export for {@link placedCyclists}' reason: a test sweeping
  * thousands of rider positions places them without building the scenery.
@@ -2371,7 +2480,9 @@ export function placedMovingCars(
   const steered = input.raceBots !== undefined || input.steeredLateral !== undefined;
   const shared = riders.length > 1 || steered;
   const placed: PlacedMovingCar[] = [];
-  for (const each of oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
+  const round = input.roundTraffic;
+  for (const each of round ??
+    oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
     if (each.along < first.along || each.along > last.along) continue;
     const at = (along: number): RiderMarker =>
       markerAt(
@@ -2404,6 +2515,11 @@ export function placedMovingCars(
         curvature: each.curvature,
       },
     });
+  }
+  // #4554: a round's cars were ruled on whole when it began, so none is hidden here.
+  if (round !== undefined) {
+    placed.sort((a, b) => a.distance - b.distance);
+    return placed.slice(0, MOVING_CARS_MAX).map((each) => each.car);
   }
   const junctions = mappedJunctions(
     input.worldCorridor,
@@ -2711,7 +2827,12 @@ export function sideRoadNaturalMargin(item: ScatterItem): number {
   );
   const sway = item.kind === 'rock' ? 0 : FOLIAGE_SWAY_METRES;
   // #3252's review: by the size it is DRAWN at, as the renderer sizes it.
-  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, reach * drawnScale(item).across + sway);
+  const drawn = drawnScale(item);
+  const across = reach * drawn.across;
+  // #4669: and as far as its lean carries its top (`scenery-plan.ts`
+  // §`instanceLean`): a tree in open country, by the realistic world's height.
+  const lean = leanShift(item, sceneryReach(item.kind, 'realistic').top * drawn.up);
+  return Math.max(SIDE_ROAD_SCENERY_MARGIN_METRES, across + sway + lean);
 }
 
 /**
@@ -2733,6 +2854,12 @@ function scenery(
   sideRoads: readonly SideRoad[],
   /** #3095: the ways out this frame reaches. @see waysReached */
   reached: readonly ReachedWay[],
+  /**
+   * #4631: what a person walks, rides or drives on (`walked-ground.ts`), which
+   * every tree, shrub and rock below is kept off before anything else is
+   * asked of it; `undefined` is the control, {@link SceneInput.walkedGroundOff}.
+   */
+  walked: WalkedGround | undefined,
   /**
    * #3319: the street trees of the streets in view (`street-trees.ts`), and
    * since the owner's ruling of 2026-12-02 a mapped town's verge and garden
@@ -2831,6 +2958,13 @@ function scenery(
   // stops where it runs out (`three-renderer.ts` §`ScatterBelt.setBudget`,
   // §`RealisticVegetationBelt.setBudget`), and keeps the street trees then.
   const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
+  // #4631: the ONE check that keeps a tree, a shrub and a rock off the road,
+  // the mapped footways and the pavements — asked of every source below,
+  // FIRST: a planted tree it moves off a footway is then cleared off the
+  // buildings, driveways and side roads where it now stands, and no slot of
+  // the budget goes to one it leaves out.
+  const offWalked = (items: readonly ScatterItem[]): readonly ScatterItem[] =>
+    walked === undefined || items.length === 0 ? items : clearOfWalkedGround(items, walked);
   const plantedClear = (
     trees: readonly ScatterItem[],
     roads: readonly SideRoad[],
@@ -2840,7 +2974,11 @@ function scenery(
       : clearOfBillboards(
           clearOfBuildings(
             clearOfSideRoads(
-              clearOfMappedBuildings(trees, input.mappedBuildings, sideRoadNaturalMargin),
+              clearOfMappedBuildings(
+                offWalked(trees),
+                input.mappedBuildings,
+                sideRoadNaturalMargin,
+              ),
               roads,
               SCENERY_CLEARANCE,
               sideRoadNaturalMargin,
@@ -2910,11 +3048,13 @@ function scenery(
       : naturalAt(scatterBudget - planted.length);
   // #1549: and off every mapped building's ground, by #1534's rule — whose
   // control (`settlementsWooded`) leaves both standing.
+  // #4631: off the walked ground first, as the planted trees are.
+  const grown = offWalked(natural);
   const cleared = clearOfSideRoads(
     input.settlementsWooded === true
-      ? natural
+      ? grown
       : clearOfMappedBuildings(
-          clearOfSettlements(natural, footprints, land),
+          clearOfSettlements(grown, footprints, land),
           input.mappedBuildings,
           // #2428: off a driveway by its drawn reach, as off a side road.
           sideRoadNaturalMargin,

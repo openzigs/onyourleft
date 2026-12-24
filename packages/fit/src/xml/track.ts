@@ -48,7 +48,9 @@ import type {
   Watts,
 } from '@onyourleft/domain';
 
-import type { ActivityXmlError } from './errors';
+import type { FaultList } from '../fault-list';
+import { MAXIMUM_POINTS } from '../point-limit';
+import { ActivityXmlError } from './errors';
 
 /** One sample of a ride, as GPX or TCX can carry it. */
 export interface TrackPoint {
@@ -145,4 +147,83 @@ export interface TrackDecodeResult {
 /** Every point of an activity, in order, across its laps. */
 export function trackPointsOf(activity: TrackActivity): readonly TrackPoint[] {
   return activity.laps.flatMap((lap) => lap.points);
+}
+
+/**
+ * The most laps a decoded GPX or TCX activity lists: **100 000**. A GPX
+ * `<trkseg>` or `<rte>` is a lap here, and so is a TCX `<Lap>`.
+ *
+ * How the number was chosen: a lap every two seconds of the longest ride the
+ * app places on a timeline, 48 hours, and ten times the most laps an import
+ * shows.
+ *
+ * Past it no point is lost: the points of every later lap join the last lap
+ * listed, in order, and one `too-many-laps` fault says so.
+ */
+export const MAXIMUM_XML_LAPS = 100_000;
+
+/** A lap whose points can still be added to. */
+type OpenLap = Omit<TrackLap, 'points'> & { readonly points: TrackPoint[] };
+
+/** The laps of one activity as they are read, held to {@link MAXIMUM_XML_LAPS}. */
+export interface LapList {
+  readonly laps: readonly TrackLap[];
+  /** Add a finished lap, read from the element at `characterOffset`. */
+  add: (lap: OpenLap, characterOffset: number) => void;
+}
+
+/** An empty {@link LapList}, reporting to `faults`; `limit` is for a test. */
+export function lapList(faults: FaultList<ActivityXmlError>, limit = MAXIMUM_XML_LAPS): LapList {
+  const laps: OpenLap[] = [];
+  let said = false;
+  return {
+    laps,
+    add(lap, characterOffset) {
+      const last = laps[laps.length - 1];
+      if (laps.length < limit || last === undefined) {
+        laps.push(lap);
+        return;
+      }
+      for (const point of lap.points) last.points.push(point);
+      if (said) return;
+      said = true;
+      faults.push(
+        new ActivityXmlError(
+          'too-many-laps',
+          characterOffset,
+          `the file holds more than ${String(limit)} laps or segments, the most a decoded ` +
+            'activity lists; the points of the later ones are kept, in the last lap listed',
+        ),
+      );
+    },
+  };
+}
+
+/** The points one document has had held, counted as each is met. */
+export interface PointCount {
+  /**
+   * Count the point whose element is at `characterOffset`, before it is made.
+   *
+   * @throws {ActivityXmlError} `too-many-points`, at that element, for one more
+   * than {@link MAXIMUM_POINTS}.
+   */
+  add: (characterOffset: number) => void;
+}
+
+/** A {@link PointCount} with nothing in it. One for each document read. */
+export function pointCount(): PointCount {
+  let points = 0;
+  return {
+    add(characterOffset) {
+      if (points >= MAXIMUM_POINTS) {
+        throw new ActivityXmlError(
+          'too-many-points',
+          characterOffset,
+          `the document holds more than ${String(MAXIMUM_POINTS)} points, the most this reader ` +
+            'takes',
+        );
+      }
+      points += 1;
+    },
+  };
 }

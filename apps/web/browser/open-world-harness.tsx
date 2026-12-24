@@ -64,6 +64,7 @@ import {
   loadSceneryModels,
   mappedBuildingsDrawnOf,
   programsOf,
+  shadeWindowOf,
   threeGameRenderer,
 } from '../src/game/three-renderer';
 import { REALISTIC_WORLD_STORAGE_KEY } from '../src/game/world-preference';
@@ -94,6 +95,13 @@ export interface OpenWorldRideReport {
   readonly buildings: number;
   /** The world the last frame was drawn in. */
   readonly world: string;
+  /**
+   * #4682: the whole windows of shade the ride's own view has baked on the
+   * device since it began, by the stretch's end, and the buildings the last
+   * of them cast: both 0 in the stylised world, which draws no shade.
+   */
+  readonly shadeBakes: number;
+  readonly shadeBoxes: number;
 }
 
 export interface OpenWorldHarness {
@@ -178,26 +186,34 @@ let lastFrame: SceneFrame | undefined;
 let framesDrawn = 0;
 let road: OpenWorldRoad | undefined;
 
+/** Keeps the view the game is handed, and its frames as it draws them. */
+function kept(made: RenderedView): RenderedView {
+  view = made;
+  return new Proxy(made, {
+    get(target, property) {
+      if (property === 'render') {
+        return (frame: SceneFrame): void => {
+          lastFrame = frame;
+          framesDrawn += 1;
+          target.render(frame);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === 'function'
+        ? (value as (...inner: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+}
+
 const renderer: GameRenderer = {
   ...threeGameRenderer,
-  create: (...args) => {
-    const made = threeGameRenderer.create(...args);
-    view = made;
-    return new Proxy(made, {
-      get(target, property) {
-        if (property === 'render') {
-          return (frame: SceneFrame): void => {
-            lastFrame = frame;
-            framesDrawn += 1;
-            target.render(frame);
-          };
-        }
-        const value: unknown = Reflect.get(target, property, target);
-        return typeof value === 'function'
-          ? (value as (...inner: unknown[]) => unknown).bind(target)
-          : value;
-      },
-    });
+  create: (...args) => kept(threeGameRenderer.create(...args)),
+  // #4709: a ride held on its loading screen asks for its view a part a
+  // task, which is how the realistic ride here gets its view.
+  createInParts: async (...args) => {
+    const made = await threeGameRenderer.createInParts?.(...args);
+    return made === undefined ? undefined : kept(made);
   },
 };
 
@@ -374,6 +390,8 @@ async function main(): Promise<void> {
         nameLetters: lastFrame?.streetNames?.cells.length ?? 0,
         buildings,
         world: view === undefined ? 'none' : drawnWorldOf(view),
+        shadeBakes: (view === undefined ? undefined : shadeWindowOf(view))?.schedule.bakes ?? 0,
+        shadeBoxes: (view === undefined ? undefined : shadeWindowOf(view))?.boxes ?? 0,
       };
     },
     shaderErrorsChecked: () => (view === undefined ? undefined : programsOf(view)?.checked),

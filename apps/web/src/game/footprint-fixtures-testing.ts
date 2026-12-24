@@ -32,7 +32,7 @@ import {
 } from './footprint-buildings';
 import { archetypeFeaturesOf } from './house-archetypes';
 import { ROAD_CLEARANCE_METRES } from './landform';
-import { FIXTURE_LATITUDE, northRoute, plannerRoute } from './route-fixtures-testing';
+import { FIXTURE_LATITUDE, headedRoute, northRoute, plannerRoute } from './route-fixtures-testing';
 import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -1275,14 +1275,27 @@ export function footwaysFixture(latitude = FIXTURE_LATITUDE): {
  *   draws across a parallel street at 1 620 m — which the road wins
  *   (`on-street`).
  *
+ * Since #4749 `road.heading` turns the road, degrees east of north, and the
+ * town with it, and `road.length` is how long the road is, metres: no shorter
+ * than 2 200, the town's land ending at 2 150. Asked for neither, it is the
+ * town it was: due north and {@link NEIGHBOURHOOD_ROAD_METRES} long. A road
+ * due north is the cheapest there is for anything that keeps a box square to
+ * the axes (#4709), so a cost measured here is measured on another too
+ * (`tools/scene-profile`).
+ *
  * Arithmetic, not a real place.
  */
-export function neighbourhoodFixture(latitude = FIXTURE_LATITUDE): {
+export function neighbourhoodFixture(
+  latitude = FIXTURE_LATITUDE,
+  road: { readonly heading?: number; readonly length?: number } = {},
+): {
   readonly profile: RouteProfile;
   readonly origin: CorridorOrigin;
   readonly corridor: WorldCorridor;
 } {
-  const profile = northRoute(3_000, () => 10, { latitude });
+  const heading = road.heading ?? 0;
+  const length = road.length ?? NEIGHBOURHOOD_ROAD_METRES;
+  const profile = headedRoute(length, () => 10, heading, { latitude });
   const origin = corridorOrigin(profile);
   const streets: StreetFeature[] = [];
   const buildings: BuildingFeature[] = [];
@@ -1363,7 +1376,7 @@ export function neighbourhoodFixture(latitude = FIXTURE_LATITUDE): {
       routeId: 'neighbourhood',
       origin,
       covered: () => true,
-      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      coveredBoxes: [boxAboutRoad(heading, length)],
       landUse: [
         landBeside(
           profile,
@@ -1381,6 +1394,39 @@ export function neighbourhoodFixture(latitude = FIXTURE_LATITUDE): {
       streets,
     },
   };
+}
+
+/** How long {@link neighbourhoodFixture}'s road is unless it is asked for another, metres: **3 000**. */
+export const NEIGHBOURHOOD_ROAD_METRES = 3_000;
+
+/**
+ * The box, square to the axes, of everything within 1 000 m either side of a
+ * straight road of `length` metres that starts at the origin and runs
+ * `heading` degrees east of north, and within 500 m of either end of it. For
+ * a road running north it is the box the fixtures here are covered by:
+ * 1 000 m either side, from 500 m behind to 500 m past.
+ */
+function boxAboutRoad(heading: number, length: number): WorldCorridor['coveredBoxes'][number] {
+  const turn = (heading * Math.PI) / 180;
+  const box = {
+    minX: Number.POSITIVE_INFINITY,
+    maxX: Number.NEGATIVE_INFINITY,
+    minZ: Number.POSITIVE_INFINITY,
+    maxZ: Number.NEGATIVE_INFINITY,
+  };
+  for (const along of [-500, length + 500]) {
+    for (const lateral of [-1_000, 1_000]) {
+      // Local `x` is west and `z` north (`terrain.ts` §`localGroundPosition`),
+      // and the road's normal is its right (§`drawnRoadFrame`).
+      const x = -along * Math.sin(turn) - lateral * Math.cos(turn);
+      const z = along * Math.cos(turn) - lateral * Math.sin(turn);
+      box.minX = Math.min(box.minX, x);
+      box.maxX = Math.max(box.maxX, x);
+      box.minZ = Math.min(box.minZ, z);
+      box.maxZ = Math.max(box.maxZ, z);
+    }
+  }
+  return box;
 }
 
 /** Where {@link neighbourhoodFixture}'s streets start along its road, metres: **900**. */

@@ -13,7 +13,8 @@
  * table inside a C routine. **That routine is expression and is not reproduced
  * here** — ADR 0006 R3 permits recording the numbers that describe a wire
  * format and forbids copying anyone's expression of them. The polynomial is
- * the number; the loop below is derived from it.
+ * the number; the table below is worked out from it, bit by bit, when this
+ * module loads.
  *
  * Independently pinned in `crc.test.ts` against the CRC catalogue's published
  * check value for CRC-16/ARC — `0xBB3D` over the nine ASCII bytes `123456789`
@@ -40,6 +41,18 @@ export const FIT_CRC_INITIAL_VALUE = 0x0000;
 export const FIT_CRC_SIZE = 2;
 
 /**
+ * What the eight shifts of one byte do to the checksum, for each byte, so the
+ * table saves the eight shifts.
+ */
+const BYTE_TABLE = Uint16Array.from({ length: 256 }, (_unused, byte) => {
+  let crc = byte;
+  for (let bit = 0; bit < 8; bit += 1) {
+    crc = (crc & 1) === 1 ? (crc >>> 1) ^ FIT_CRC_REFLECTED_POLYNOMIAL : crc >>> 1;
+  }
+  return crc;
+});
+
+/**
  * The FIT CRC over `bytes[start, end)`.
  *
  * A range rather than a subarray, because every caller here checksums a slice
@@ -49,10 +62,7 @@ export const FIT_CRC_SIZE = 2;
 export function fitCrc16(bytes: Uint8Array, start = 0, end = bytes.length): number {
   let crc = FIT_CRC_INITIAL_VALUE;
   for (let index = start; index < end; index += 1) {
-    crc ^= bytes[index] ?? 0;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc & 1) === 1 ? (crc >>> 1) ^ FIT_CRC_REFLECTED_POLYNOMIAL : crc >>> 1;
-    }
+    crc = (crc >>> 8) ^ (BYTE_TABLE[(crc ^ (bytes[index] ?? 0)) & 0xff] ?? 0);
   }
-  return crc & 0xffff;
+  return crc;
 }

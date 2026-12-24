@@ -30,6 +30,14 @@ export {
   syntheticTestRegionOf,
 } from './synthetic-test-regions';
 
+// --- The fault lists every decoder below collects into -----------------------
+
+export { MAXIMUM_FAULTS_PER_CODE } from './fault-list';
+
+// --- The most points a GPX, a TCX or a route is read with --------------------
+
+export { MAXIMUM_POINTS } from './point-limit';
+
 // --- The FIT decoder (#30) --------------------------------------------------
 
 export * from './decode';

@@ -98,6 +98,7 @@ import {
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TEXTURE_CEILING_PIXELS,
   REALISTIC_RIDER_SILHOUETTE_BYTES,
+  REALISTIC_SHADE_WINDOW_BYTES,
   REALISTIC_TEXTURE_MEMORY_BYTES,
   REALISTIC_GROWN_MAPS,
   REALISTIC_TEXTURE_PIXELS,
@@ -124,6 +125,7 @@ import {
   type RoadsideFacts,
 } from './realistic-bytes-testing';
 import { STRUCTURE_KINDS } from './scatter';
+import { shadeWindowBytes } from './shade-window';
 import { BOUNDARY_PIECE_METRES, STRUCTURE_MAX_ITEMS } from './settlements';
 import { SCENERY_MODELS } from './scenery-models';
 import { BUILT_KINDS } from './buildings';
@@ -268,10 +270,10 @@ const STYLISED_LAMP_TRIANGLES = ((): number => {
 
 describe('each committed file inside its class’s budget — ADR 0026 D-6', () => {
   it('keeps every model at or under its kind’s triangles', () => {
-    // Non-vacuity for #1283: every broadleaf is read — the four generated,
-    // and since #1293 no scan beside them.
+    // Non-vacuity for #1283: every broadleaf is read — the fifteen generated
+    // (four until #4640), and since #1293 no scan beside them.
     expect(everyModel('tree-broadleaf')).toEqual(REALISTIC_BROADLEAVES.generated);
-    expect(everyModel('tree-broadleaf')).toHaveLength(4);
+    expect(everyModel('tree-broadleaf')).toHaveLength(15);
     // And for #1294: both makings' conifers, four files.
     expect(everyModel('tree-conifer')).toHaveLength(
       REALISTIC_CONIFERS.generated.length + REALISTIC_CONIFERS.scanned.length,
@@ -491,10 +493,26 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
     // was before the bake — `process_rock.py` only adds a colour — and the
     // colour is on every vertex without splitting one (a CORNER bake would
     // have split 2 103 vertices into 4 095 and nearly doubled the file).
+    // #4669: and so is each of its five rocks, at its own count — every one
+    // lighter than the boulder, the group of five stones as heavy as it.
+    const counts: Readonly<Record<string, readonly [triangles: number, most: number]>> = {
+      'boulder_01.glb': [2_400, 2_400],
+      'rock_moss_slab.glb': [1_798, 1_800],
+      'rock_moss_block.glb': [1_799, 1_800],
+      'rock_field_low.glb': [1_800, 1_800],
+      'rock_field_block.glb': [1_800, 1_800],
+      'rock_stone_group.glb': [2_399, 2_400],
+    };
+    expect(REALISTIC_VEGETATION.rock.map((model) => model.file).sort()).toEqual(
+      Object.keys(counts).sort(),
+    );
     for (const model of REALISTIC_VEGETATION.rock) {
       const path = at(model.file);
       const facts = modelFacts(path);
-      expect(facts.triangles, model.file).toBe(2_400);
+      const [triangles, most] = counts[model.file] ?? [0, 0];
+      expect(facts.triangles, model.file).toBe(triangles);
+      expect(facts.triangles, model.file).toBeLessThanOrEqual(most);
+      expect(most, model.file).toBeLessThanOrEqual(REALISTIC_TRIANGLES.rock);
       expect(facts.images, model.file).toEqual([
         { width: 512, height: 512 },
         { width: 512, height: 512 },
@@ -516,7 +534,13 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
       const position = json.accessors[attributes['POSITION'] ?? -1];
       expect(colour, `${model.file} carries no baked occlusion`).toBeDefined();
       expect(colour?.count).toBe(position?.count);
-      expect(position?.count).toBe(2_103);
+      // No vertex split by the bake: a closed stone has about half as many
+      // vertices as triangles, and a seam of its maps adds a few — a corner
+      // bake would have made three a triangle.
+      const vertices = position?.count ?? 0;
+      if (model.file === 'boulder_01.glb') expect(vertices).toBe(2_103);
+      expect(vertices, model.file).toBeGreaterThan(triangles / 2);
+      expect(vertices, model.file).toBeLessThan(triangles);
       // Normalized UNSIGNED_SHORT RGBA — what Blender 4.4.3 writes for the
       // ACTIVE byte-colour attribute when no node reads it, 8 bytes a vertex
       // where the node-wired FLOAT RGB it wrote first cost 12 (#686's review;
@@ -535,7 +559,7 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
           glb.binary.byteOffset + start + (view?.byteLength ?? 0),
         ),
       );
-      expect(values.length).toBe(4 * 2_103);
+      expect(values.length).toBe(4 * vertices);
       let sum = 0;
       let low = 1;
       let high = 0;
@@ -851,7 +875,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -920,7 +944,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -990,7 +1014,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1065,7 +1089,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1607,17 +1631,22 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         0,
       );
     expect(scannedFirs - buildingAtlases).toBeLessThan(SCANNED_SET_BYTES);
-    // Non-vacuity: every generated fir is read, each with four maps and two
+    // Non-vacuity: every generated conifer is read, each with four maps and
+    // — the one of each species that is its distant picture (#4640) — two
     // strips, against every map and both strips of each scanned one.
+    const strips = (model: RealisticModel): number => (model.impostor === undefined ? 0 : 2);
     const treeTextures = (models: readonly RealisticModel[]): number =>
-      models.reduce((sum, model) => sum + modelFacts(at(model.file)).ktx2.length + 2, 0);
+      models.reduce(
+        (sum, model) => sum + modelFacts(at(model.file)).ktx2.length + strips(model),
+        0,
+      );
+    // Six conifers of two species: 6 × 4 maps and 2 × 2 strips.
+    expect(treeTextures(REALISTIC_CONIFERS.generated)).toBe(6 * 4 + 2 * 2);
     expect(textures('generated').length - textures('scanned-conifers').length).toBe(
-      REALISTIC_CONIFERS.generated.length * 6 - treeTextures(REALISTIC_CONIFERS.scanned),
+      treeTextures(REALISTIC_CONIFERS.generated) - treeTextures(REALISTIC_CONIFERS.scanned),
     );
-    // And every generated broadleaf, the same six, which both sets hold.
-    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(
-      REALISTIC_BROADLEAVES.generated.length * 6,
-    );
+    // And every generated broadleaf, which both sets hold: fifteen of five species.
+    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(15 * 4 + 5 * 2);
   });
 
   it('holds the estimated texture memory under its ceiling, as the tablet is handed it — #618', () => {
@@ -1657,11 +1686,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(banners).toBeLessThanOrEqual(2 ** 20);
     // #626: and the riders' silhouette, made at runtime at its own ceiling.
     // #1541: and the people's animation texture, made at load at its own ceiling.
+    // #4682: and the window of shade, drawn while the ride runs, at its own
+    // ceiling (ADR 0117 D-5.5: counted against this budget).
+    expect(shadeWindowBytes()).toBeLessThanOrEqual(REALISTIC_SHADE_WINDOW_BYTES);
+    expect(REALISTIC_SHADE_WINDOW_BYTES).toBe(4 * 2 ** 20);
     const total =
       compressed +
       skyBytes() +
       REALISTIC_RIDER_SILHOUETTE_BYTES +
       PERSON_ANIMATION_MAX_BYTES +
+      REALISTIC_SHADE_WINDOW_BYTES +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);

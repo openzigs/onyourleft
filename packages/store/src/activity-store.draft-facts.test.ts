@@ -70,6 +70,76 @@ const BAD: readonly unknown[] = [
   { from: 1_800_000_040, to: 1_800_000_010 },
 ];
 
+describe('the draft strength kept with its ride — #4591', () => {
+  const STRENGTH = { minimumPercent: 40, maximumPercent: 100 } as const;
+  /** Strengths that do not read. */
+  const BAD_STRENGTH: readonly unknown[] = [
+    null,
+    'half',
+    50,
+    {},
+    { minimumPercent: 40 },
+    { minimumPercent: 60, maximumPercent: 40 },
+    { minimumPercent: -1, maximumPercent: 40 },
+    { minimumPercent: 40, maximumPercent: 101 },
+    { minimumPercent: 40.5, maximumPercent: 50 },
+    { minimumPercent: '40', maximumPercent: 50 },
+    { minimumPercent: Number.NaN, maximumPercent: 50 },
+  ];
+
+  it('is written by putActivity and read back on a fresh connection, by its rider only', async () => {
+    const open = await opened();
+    const ride = rideFor(ATHLETE_A, { rideFacts: { draftStrength: STRENGTH } });
+    const read = await open.roundTrip(
+      async (store) => store.putActivity(ride),
+      async (store) => ({
+        mine: await store.getActivity(ATHLETE_A, ride.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.mine?.rideFacts).toStrictEqual({ draftStrength: STRENGTH });
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('leaves a strength that does not read out on the way IN, and keeps the ride', async () => {
+    const open = await opened();
+    for (const bad of BAD_STRENGTH) {
+      const ride = rideFor(ATHLETE_A, {
+        rideFacts: { drafted: true, draftStrength: bad as never },
+      });
+      await open.write(async (store) => store.putActivity(ride));
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      const said = JSON.stringify(bad);
+      expect(read?.id, said).toBe(ride.id);
+      expect(read?.rideFacts, said).toStrictEqual({ drafted: true });
+      // Left out of the ROW, not only of what the reader hands back.
+      await open.discard();
+      const row = await behindTheStore(open.databaseName, (raw) =>
+        raw.table<Record<string, unknown>, string>(TABLE.activities).get(ride.id),
+      );
+      expect(row?.rideFacts, said).toStrictEqual({ drafted: true });
+    }
+  });
+
+  it('drops a planted strength that does not read on the way OUT, never the ride', async () => {
+    const open = await opened();
+    for (const planted of BAD_STRENGTH) {
+      const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, draftStrength: STRENGTH } });
+      await open.write(async (store) => store.putActivity(ride));
+      await open.discard();
+      await behindTheStore(open.databaseName, async (raw) => {
+        const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+        const row = await table.get(ride.id);
+        await table.put({ ...row, rideFacts: { drafted: true, draftStrength: planted } });
+      });
+      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+      const said = JSON.stringify(planted);
+      expect(read?.id, said).toBe(ride.id);
+      expect(read?.rideFacts, said).toStrictEqual({ drafted: true });
+    }
+  });
+});
+
 describe('the draft kept with its ride — #2451', () => {
   it('is written by putActivity and read back on a fresh connection, by its rider only, on the page and the history', async () => {
     const open = await opened();

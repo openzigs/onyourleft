@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   beatsPerMinute,
   expandWorkout,
+  MAXIMUM_BLOCK_DURATION_SECONDS,
   seconds,
   thresholdShare,
   type WorkoutBlock,
@@ -28,6 +29,7 @@ import {
   graphKeyHeld,
   graphKeySkipped,
   HEART_RATE_LANE_HEIGHT,
+  BLOCK_START_GRACE_SECONDS,
   HELD_GRACE_SECONDS,
   heldInstead,
   heldNow,
@@ -35,7 +37,7 @@ import {
   planTopShare,
   RAIL_HEIGHT,
   skippedByTest,
-  STRIP_PROGRESS_HEIGHT,
+  STRIP_PROFILE_HEIGHT,
   TRACE_LANE_HEIGHT,
   TRACE_LANE_INSET,
   TRACE_MAX_SAMPLES,
@@ -48,7 +50,9 @@ import {
   workoutGraphText,
   workoutStripLines,
   workoutStripName,
+  workoutStripNext,
   workoutStripPaths,
+  workoutStripReadings,
   workoutStripText,
   type WorkoutGraphInput,
   type WorkoutTraceSample,
@@ -237,7 +241,15 @@ describe('the plan lane — #1307, #3660', () => {
     expect(axisStepSeconds(90 * 60)).toBe(10 * 60);
     expect(axisStepSeconds(200 * 60)).toBe(30 * 60);
     for (const minutes of [8, 45, 90, 200, 10_000]) {
-      const long = expandWorkout({ name: 'long', blocks: [steady(minutes * 60, 0.6)] });
+      // One block where a block may last that long (48 hours), and equal
+      // blocks otherwise: 10 000 minutes is four of 2 500. The axis is drawn
+      // from the total, which is the same either way.
+      const count = Math.ceil((minutes * 60) / MAXIMUM_BLOCK_DURATION_SECONDS);
+      const long = expandWorkout({
+        name: 'long',
+        blocks: Array.from({ length: count }, () => steady((minutes * 60) / count, 0.6)),
+      });
+      expect(long.totalSeconds, `${String(minutes)} min`).toBe(minutes * 60);
       // Now at the very start, so no number is left out for now's clock but the first.
       const { plan } = workoutGraphPaths(
         input({ timeline: long, elapsedSeconds: 0, holdingWatts: undefined }),
@@ -268,7 +280,7 @@ describe('the plan lane — #1307, #3660', () => {
     // not written, nor the 25 that "30 min" reaches back over.
     expect(middle.axis.map((label) => label.text)).toEqual(['0', '5', '10', '30 min']);
     const late = workoutGraphPaths(input({ elapsedSeconds: 1700 })).plan;
-    expect(late.elapsed.flipped).toBe(true);
+    expect(late.elapsed?.flipped).toBe(true);
     // Flipped, what is left of the line is kept clear: the end, the 25 under
     // the clock, and the 20 once "min" has widened it. The last written says "min".
     expect(late.axis.map((label) => label.text)).toEqual(['0', '5', '10', '15 min']);
@@ -402,8 +414,9 @@ describe('a block the trainer holds at something else — #1297, #1301, #1305', 
 
   it('waits out the start of a block: a write on its way is not a different target', () => {
     // The 100 % block (250 W) starts at 600 s. The trainer still holds 150 W
-    // until the new write is acknowledged, about a second later.
-    for (let into = 0; into < HELD_GRACE_SECONDS; into += 1) {
+    // until the new write is acknowledged, about a second later — or, for a
+    // rise this large, until the ramp's last step is (#4425).
+    for (let into = 0; into < BLOCK_START_GRACE_SECONDS; into += 1) {
       expect(
         heldInstead(input({ elapsedSeconds: 600 + into, holdingWatts: 150 })),
         `${String(into)} s in`,
@@ -411,12 +424,25 @@ describe('a block the trainer holds at something else — #1297, #1301, #1305', 
     }
     // Still 150 W once the grace has run: that is a refusal.
     expect(
-      heldInstead(input({ elapsedSeconds: 600 + HELD_GRACE_SECONDS, holdingWatts: 150 })),
+      heldInstead(input({ elapsedSeconds: 600 + BLOCK_START_GRACE_SECONDS, holdingWatts: 150 })),
     ).toEqual({ heldWatts: 150, plannedWatts: 250, by: 'plan', why: 'different' });
     // And nothing is drawn or said for it inside the grace.
     const inside = input({ elapsedSeconds: 601, holdingWatts: 150 });
     expect(workoutGraphPaths(inside).plan.asked).toBe('');
     expect(workoutGraphText(inside)).not.toContain('where the plan asks');
+  });
+
+  it('waits out a ramp that takes longer than the start of its block — #4552', () => {
+    // Twenty seconds into the 250 W block, on a step of the ramp to it.
+    const step = input({ elapsedSeconds: 620, holdingWatts: 190 });
+    expect(heldInstead({ ...step, ramping: true })).toBeUndefined();
+    // The same number with no ramp climbing is a target held instead.
+    expect(heldInstead({ ...step, ramping: false })).toEqual({
+      heldWatts: 190,
+      plannedWatts: 250,
+      by: 'plan',
+      why: 'different',
+    });
   });
 
   const tops = (d: string): number => Math.min(...points(d).map(([, y]) => y));
@@ -1384,6 +1410,30 @@ describe('a heart-rate hold’s own target is not held instead — #1307, the ow
     expect(heldInstead(notYet)).toBeUndefined();
   });
 
+  it('waits out a hold block’s start while the trainer is on the ramp to it — #4425', () => {
+    // The hold block began at 0 s asking 125 W; the trainer is on a step of
+    // the ramp a large rise is written as, and has been since the start.
+    const onTheRamp = (into: number) =>
+      inHold({
+        elapsedSeconds: into,
+        holdingWatts: 70,
+        hold: { reason: 'raised', target: 125 },
+        trace: seconds_(0, into, 70, 125),
+      });
+    // Past the hold's own grace, inside the block's: not marked.
+    expect(heldInstead(onTheRamp(HELD_GRACE_SECONDS))).toBeUndefined();
+    expect(heldInstead(onTheRamp(BLOCK_START_GRACE_SECONDS - 1))).toBeUndefined();
+    // Still there once the block's grace has run: that is a refusal.
+    expect(heldInstead(onTheRamp(BLOCK_START_GRACE_SECONDS))).toEqual({
+      heldWatts: 70,
+      plannedWatts: 125,
+      by: 'hold',
+      why: 'different',
+    });
+    // Unless the ramp is still climbing: a slow trainer's takes longer — #4552.
+    expect(heldInstead({ ...onTheRamp(BLOCK_START_GRACE_SECONDS), ramping: true })).toBeUndefined();
+  });
+
   it('needs the trace to say the difference lasted: with no `asked` in it, nothing is marked', () => {
     expect(
       heldInstead(
@@ -1718,23 +1768,28 @@ describe('the HUD’s strip: one lane, a bar and a line of text — #1307', () =
   ];
   const held = plain.map((each, index) => ({ ...each, heartRate: 128 + index * 6, range }));
 
-  it('draws power against the confirmed target outside a hold', () => {
+  it('draws the band’s two edges, the power and the newest reading outside a hold — #3662', () => {
     const strip = workoutStripPaths(input({ trace: plain }));
-    // #3661 redrew the Ride screen's lane only: the strip draws what it drew
-    // before (#1307's paths for this window, as read on main), not the band's
-    // lane — the strip has its own issue, #3662.
+    // The Ride screen's last lane (#3661): the band's edges, not its shading
+    // or its centre line, and the same power and dot.
+    const { trace } = workoutGraphPaths(input({ trace: plain }));
     expect(strip.lane).toEqual({
       kind: 'power',
-      target: 'M966.67 66L1000 66L1000 26L1000 26',
-      power: 'M966.67 74L983.33 58L1000 34',
+      band: trace.bandEdges,
+      power: trace.power,
+      newest: trace.newest,
     });
-    expect(strip.lane).not.toEqual(
-      expect.objectContaining({
-        target: workoutGraphPaths(input({ trace: plain })).trace.targetEdge,
-      }),
-    );
-    expect(strip.lane.kind === 'power' && strip.lane.target).not.toBe('');
+    expect(strip.lane.kind === 'power' && strip.lane.band).not.toBe('');
     expect(strip.laneHeight).toBe(TRACE_LANE_HEIGHT);
+  });
+
+  it('draws no band while paused, and keeps the power ridden — #1313 in #3662', () => {
+    const paused = workoutStripPaths(input({ status: 'paused', trace: plain })).lane;
+    const running = workoutStripPaths(input({ trace: plain })).lane;
+    if (paused.kind !== 'power' || running.kind !== 'power') throw new Error('not power');
+    expect(paused.band).toBe('');
+    expect(running.band).not.toBe('');
+    expect(paused.power).toBe(running.power);
   });
 
   it('draws heart rate against its range, and nothing else, while a hold is running', () => {
@@ -1756,21 +1811,76 @@ describe('the HUD’s strip: one lane, a bar and a line of text — #1307', () =
     expect(workoutGraphPaths(input({ trace: ended })).heartRate).toBeDefined();
   });
 
-  it('fills the bar as far as now and marks it, standing out of the bar', () => {
-    const { progress } = workoutStripPaths(input({ elapsedSeconds: 450 }));
-    expect(progress.nowFraction).toBeCloseTo(0.25, 6);
-    expect(Math.max(...xs(progress.done))).toBe(250);
-    expect(progress.done.endsWith('Z')).toBe(true);
-    const now = [...progress.now.matchAll(/-?[\d.]+/g)].map(Number);
-    expect(now[0]).toBe(250);
-    expect(now[1]).toBeLessThan(0);
-    expect(now[2]).toBeGreaterThan(STRIP_PROGRESS_HEIGHT);
+  it('draws the workout’s profile and underlines it from the start to now — #3662', () => {
+    const { profile } = workoutStripPaths(input({ elapsedSeconds: 450 }));
+    expect(profile.nowFraction).toBeCloseTo(0.25, 6);
+    // The plan's blocks on its own scale: 60 %, 100 % and 50 % are bands 1, 3
+    // and 1 of the domain's zones (0-based) — the same paths `blockChartPaths` draws.
+    expect(profile.zones).toEqual(blockChartPaths(timeline.segments).bands);
+    expect(profile.zones.filter((d) => d !== '').length).toBeGreaterThan(0);
+    expect(profile.ridden).toBe(`M0 ${String(STRIP_PROFILE_HEIGHT)}H250`);
+    expect(profile.now).toBe(`M250 0V${String(STRIP_PROFILE_HEIGHT)}`);
   });
 
-  it('has nothing ridden at the start, and keeps the mark inside the bar past the end', () => {
-    expect(workoutStripPaths(input({ elapsedSeconds: 0 })).progress.done).toBe('');
-    expect(workoutStripPaths(input({ elapsedSeconds: -5 })).progress.nowFraction).toBe(0);
-    expect(workoutStripPaths(input({ elapsedSeconds: 99_999 })).progress.nowFraction).toBe(1);
+  it('has nothing ridden at the start, and keeps the tick inside the bar past the end', () => {
+    expect(workoutStripPaths(input({ elapsedSeconds: 0 })).profile.ridden).toBe('');
+    expect(workoutStripPaths(input({ elapsedSeconds: -5 })).profile.nowFraction).toBe(0);
+    expect(workoutStripPaths(input({ elapsedSeconds: 99_999 })).profile.nowFraction).toBe(1);
+  });
+
+  it('builds the profile once a plan: the same array, so the same strings, every tick — #3662', () => {
+    const first = workoutStripPaths(input({ elapsedSeconds: 300 })).profile.zones;
+    const later = workoutStripPaths(input({ elapsedSeconds: 301, trace: [sample(301)] })).profile
+      .zones;
+    expect(later).toBe(first);
+    // A new plan is drawn anew.
+    const other = expandWorkout({ name: 'other', blocks: [steady(600, 1.2)] });
+    expect(workoutStripPaths(input({ timeline: other })).profile.zones).not.toBe(first);
+  });
+
+  it('draws at most one path a zone, whatever the workout: 10 000 segments — #3662', () => {
+    const blocks = Array.from({ length: 10_000 }, (_, index) =>
+      steady(30, [0.5, 0.7, 0.85, 1, 1.1, 1.3, 1.6][index % 7] ?? 1),
+    );
+    const long = expandWorkout({ name: 'long', blocks });
+    expect(long.segments.length).toBe(10_000);
+    const { profile } = workoutStripPaths(
+      input({ timeline: long, elapsedSeconds: long.totalSeconds / 2 }),
+    );
+    expect(profile.zones.length).toBe(7);
+    // Seven zone paths, the underline and the tick and its casing: ten at most.
+    expect(profile.zones.filter((d) => d !== '').length + 1 + 2).toBeLessThanOrEqual(10);
+    // The underline reaches now: half of the bar.
+    expect(profile.ridden).toBe(`M0 ${String(STRIP_PROFILE_HEIGHT)}H500`);
+  });
+
+  it('reads the confirmed target and the time left in the block — #3662', () => {
+    expect(workoutStripReadings(input({ elapsedSeconds: 450, trace: [sample(450)] }))).toEqual({
+      target: '150 W',
+      left: '2:30',
+    });
+  });
+
+  it('reads no target with control lost, though the trainer last held one — #3662', () => {
+    const lost = input({ elapsedSeconds: 450, hasControl: false, trace: [sample(450)] });
+    expect(lost.holdingWatts).toBe(150);
+    expect(heldNow(lost)).toBeUndefined();
+    expect(workoutStripReadings(lost).target).toBe('—');
+    expect(
+      workoutStripReadings(input({ elapsedSeconds: 450, holdingWatts: undefined })).target,
+    ).toBe('—');
+  });
+
+  it('names the next block, the last one, and a pause on its one line — #3662', () => {
+    // 450 s into 10 min at 60 %: next, 10 min at 100 %.
+    expect(workoutStripNext(input({ elapsedSeconds: 450 }))).toBe('Next 10 min at 100%');
+    expect(workoutStripNext(input({ elapsedSeconds: 1500 }))).toBe('Last block');
+    expect(workoutStripNext(input({ elapsedSeconds: 450, status: 'paused' }))).toBe('Paused');
+  });
+
+  it('says the next block in its name too — #3662', () => {
+    expect(workoutStripName(input({ elapsedSeconds: 450 }))).toMatch(/ Next: 10 min at 100%\.$/);
+    expect(workoutStripName(input({ elapsedSeconds: 1500 }))).toMatch(/ This is the last block\.$/);
   });
 
   it('says the confirmed target and what is left of the block', () => {
@@ -1855,6 +1965,11 @@ const stalled = (overrides: Partial<WorkoutGraphInput> = {}): WorkoutGraphInput 
 const bars = (d: string): readonly (readonly [number, number])[] =>
   [...d.matchAll(/M(-?[\d.]+) 0H(-?[\d.]+)V/g)].map(([, from, to]) => [Number(from), Number(to)]);
 
+const underlines = (d: string): readonly (readonly [number, number])[] =>
+  [...d.matchAll(new RegExp(`M(-?[\\d.]+) ${String(STRIP_PROFILE_HEIGHT)}H(-?[\\d.]+)`, 'g'))].map(
+    ([, from, to]) => [Number(from), Number(to)],
+  );
+
 const across = (at: number): number => Math.round((at / 720) * CHART_WIDTH * 100) / 100;
 
 describe('after a test’s effort ends early, the plan lane is in the cool-down — #3845', () => {
@@ -1873,7 +1988,7 @@ describe('after a test’s effort ends early, the plan lane is in the cool-down 
     expect(Math.min(...xs(plan.current))).toBe(across(600));
     expect(Math.max(...xs(plan.current))).toBe(CHART_WIDTH);
     // The clock beside the line is the ride's: what was ridden.
-    expect(plan.elapsed.text).toBe(formatDuration(410));
+    expect(plan.elapsed?.text).toBe(formatDuration(410));
   });
 
   it('fills the rail to where the effort ended and from the cool-down, never over the skipped steps', () => {
@@ -1882,9 +1997,11 @@ describe('after a test’s effort ends early, the plan lane is in the cool-down 
       [0, across(390)],
       [across(600), across(620)],
     ]);
+    // #3662: the strip draws the ridden part as an underline under its
+    // profile, broken the same way.
     const strip = workoutStripPaths(stalled());
-    expect(strip.progress.nowFraction).toBeCloseTo(620 / 720, 6);
-    expect(bars(strip.progress.done)).toEqual([
+    expect(strip.profile.nowFraction).toBeCloseTo(620 / 720, 6);
+    expect(underlines(strip.profile.ridden)).toEqual([
       [0, across(390)],
       [across(600), across(620)],
     ]);
@@ -1938,5 +2055,67 @@ describe('after a test’s effort ends early, the plan lane is in the cool-down 
     expect(skippedByTest(inEffort)).toBeUndefined();
     expect(workoutGraphPaths(inEffort).plan.nowFraction).toBeCloseTo(380 / 720, 6);
     expect(bars(workoutGraphPaths(inEffort).plan.railFill)).toEqual([[0, across(380)]]);
+  });
+});
+
+describe('ridden to its end: the whole plan, ridden, and nothing of now — #3669', () => {
+  const finished = (overrides: Partial<WorkoutGraphInput> = {}): WorkoutGraphInput =>
+    input({ status: 'finished', elapsedSeconds: 1800, ...overrides });
+
+  it('fills the rail to its end, and draws no now line, no cap, no outline and no clock', () => {
+    const { plan } = workoutGraphPaths(finished());
+    expect(bars(plan.railFill)).toEqual([[0, CHART_WIDTH]]);
+    expect([plan.now, plan.nowCap, plan.current, plan.asked, plan.heldArea]).toEqual([
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    expect(plan.elapsed).toBeUndefined();
+    // No clock at the end, so the axis's last number is written.
+    expect(plan.axis.at(-1)?.text).toBe('30 min');
+    // The plan itself is what it was while it was ridden.
+    expect(plan.blocks).toEqual(workoutGraphPaths(input({ elapsedSeconds: 0 })).plan.blocks);
+  });
+
+  it('a clock that stopped a moment short of the end still fills the rail', () => {
+    const { plan } = workoutGraphPaths(finished({ elapsedSeconds: 1799.4 }));
+    expect(bars(plan.railFill)).toEqual([[0, CHART_WIDTH]]);
+    expect(plan.now).toBe('');
+  });
+
+  it('the steps a test skipped stay unfilled', () => {
+    const { plan } = workoutGraphPaths(stalled({ status: 'finished', elapsedSeconds: 510 }));
+    expect(bars(plan.railFill)).toEqual([
+      [0, across(390)],
+      [across(600), CHART_WIDTH],
+    ]);
+  });
+
+  it('the caption is that it is complete and its time', () => {
+    expect(workoutGraphLabels(finished()).plan).toEqual({
+      title: 'Workout complete · 30:00',
+      reading: '',
+    });
+  });
+
+  it('its name says so in words, with no target and no live reading', () => {
+    expect(
+      workoutGraphText(
+        finished({ holdingWatts: 0, live: { power: 180, heartRate: 140 }, refused: true }),
+      ),
+    ).toBe(
+      'Workout graph. Workout complete. 30 min of 30 min ridden. The plan is drawn as a share of threshold, 250 W.',
+    );
+    expect(workoutGraphKey(finished({ refused: true }))).toBe('');
+  });
+
+  it('its name still says what a re-plan replaced, which stays drawn — #4685', () => {
+    const replanned = finished({ replaced: input().timeline.segments });
+    expect(workoutGraphText(replanned)).toBe(
+      `${workoutGraphText(finished())} ${GRAPH_KEY_REPLACED}`,
+    );
+    expect(workoutGraphPaths(replanned).plan.replaced).not.toBe('');
   });
 });

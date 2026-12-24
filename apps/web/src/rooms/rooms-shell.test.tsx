@@ -45,11 +45,15 @@ import {
   RACE_NOT_OVER_TEXT,
 } from './RaceResult';
 import { PUBLIC_ROOMS_TEXT, publicRoomStartText } from './PublicRooms';
-import { LIST_ROOM_TEXT, ROOMS_REFUSAL_TEXT } from './RoomPanel';
+import {
+  LIST_ROOM_TEXT,
+  ROOM_DRAFT_STRENGTH_TEXT,
+  ROOM_DRAFTING_TEXT,
+  ROOMS_REFUSAL_TEXT,
+} from './RoomPanel';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { mount, settle, settledWhen, submitForm, typeInto, type Mounted } from '../testing/mount';
-import { testTrimKey } from '../detail/trim-key-testing';
 import {
   northProfile,
   roomRoute,
@@ -208,7 +212,7 @@ async function shell(
         ...NO_CARD_DEVICE,
         storage: localStorage,
         zones: () => Promise.resolve(zones),
-        trimKey: testTrimKey,
+        builtInCourse: () => Promise.resolve(undefined),
         send: instance.send,
       })}
       room={createRoomPort({
@@ -368,13 +372,92 @@ describe('a group ride joined by its code — #784', () => {
   });
 });
 
+/**
+ * #4716: the rider's own draft strength slider on the panel, by what the
+ * instance answered — through the real `createRoomsPort`, so what the panel
+ * reads is what the port made of the answer and not a fixture of it.
+ */
+describe('the rider’s own draft strength on the panel, by what the instance said — #4716', () => {
+  const slider = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
+  const said = (): string => document.body.textContent ?? '';
+
+  /** A group ride that drafts, joined by its code: the join answer carries `extra` too. */
+  async function joined(extra: Readonly<Record<string, unknown>>, creator = false) {
+    const instance = new ScriptedInstance();
+    const { gpx, sha256 } = await roomRoute(2_500);
+    instance.offer('room-joined', 'group', gpx, sha256, true, creator);
+    instance.joined = { status: 200, body: { ...(instance.joined.body as object), ...extra } };
+    const sockets = handPlayedSockets();
+    await shell(instance, sockets);
+    await joinByCode('ABCDE-FGHJK-MNPQR');
+    return { sockets, sha256 };
+  }
+
+  // A NEWER APP with an OLDER INSTANCE: one from before #4591 names no strength.
+  it('draws no slider for a group ride joined on an instance that named no draft strength, and rides it all the same', async () => {
+    const { sockets, sha256 } = await joined({});
+    expect(said()).toContain('You are in a group ride on the room’s route.');
+    expect(said()).toContain(ROOM_DRAFTING_TEXT.on);
+    expect(slider()).toBeNull();
+    // And nothing on the panel promises one.
+    expect(said()).not.toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+    expect(said()).not.toContain('here before the ride');
+    await press('Ride in the room');
+    await settle();
+    // That instance's room: a welcome that says no strength.
+    await sockets.say({
+      type: 'welcome',
+      riderId: 0,
+      routeRef: { sha256 },
+      roomConfig: {
+        kind: 'ride',
+        ridingPosition: 'hoods',
+        reportIntervalMs: 500,
+        frameIntervalMs: 1000,
+        drafting: 'on',
+      },
+    });
+    await frame(2);
+    expect(reading('To go')).toMatch(/^2\.5/);
+    expect(document.querySelector('.oyl-hud__draft-strength')).toBeNull();
+  });
+
+  it('still draws it for the same room on an instance that names one', async () => {
+    await joined({ draftStrengthPercent: 100 });
+    expect(slider()).not.toBeNull();
+    expect(slider()?.value).toBe('100');
+    expect(said()).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+  });
+
+  it('goes by the instance’s word for the room’s own maker too, who joined it by its code', async () => {
+    await joined({}, true);
+    expect(slider()).toBeNull();
+    expect(said()).not.toContain('here before the ride');
+  });
+
+  it('keeps it for a group ride made on this device, whose creation answer names no strength', async () => {
+    const instance = new ScriptedInstance();
+    await shell(instance, handPlayedSockets());
+    await press('Make a room');
+    await untilSaid('Its code is ABCDE-FGHJK-MNPQR.');
+    expect(instance.seen.map((each) => each.path)).toEqual(['/v1/rooms']);
+    // A group ride that drafts, and an answer of the room's id, code and digest only.
+    expect(instance.seen[0]?.body).toMatchObject({ kind: 'group', drafting: true });
+    expect(instance.created.body).not.toHaveProperty('draftStrengthPercent');
+    expect(said()).toContain('You are in a group ride on the room’s route.');
+    expect(slider()).not.toBeNull();
+    expect(said()).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+  });
+});
+
 describe('making a room — #784', () => {
   it('shows the code to share, and refuses a route in a privacy zone with no request at all', async () => {
     const instance = new ScriptedInstance();
     const sockets = handPlayedSockets();
     await shell(instance, sockets, [zoneNorth(0)]);
     await press('Make a room');
-    // #4572: the refusal waits on the trim key, which WebCrypto answers.
+    // #4572: the refusal arrives once the rider’s zones have been read.
     await settledWhen(
       () =>
         (document.body.textContent ?? '').includes(

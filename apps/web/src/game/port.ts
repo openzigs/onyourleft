@@ -663,7 +663,9 @@ export interface SceneFrame {
    * `moving-cars.ts` §`MOVING_CARS_MAX`, nearest first, each a place, a
    * heading, a look and how far its wheels have rolled and steer. Drawn by
    * the parked cars' belt, in its one call and inside its caps
-   * (`three-renderer.ts` §`ParkedCarBelt`). Scenery: no simulation, event,
+   * (`three-renderer.ts` §`ParkedCarBelt`), and since #4554 on a frame that
+   * carries {@link delivery} by the Delivery belt, in its obstacles' call
+   * (§`DeliveryBelt`, ADR 0114 D-4): never both. Scenery: no simulation, event,
    * score or trainer reads one. Realistic world only. **Absent on every frame
    * with none**, and on every frame `scene.ts` §`SceneInput.movingCars` rules out.
    *
@@ -949,6 +951,33 @@ export interface GameView {
 /** Creates views. The one thing `three-renderer.ts` exports. */
 export interface GameRenderer {
   create(canvas: HTMLCanvasElement, settings: QualitySettings): GameView;
+  /**
+   * {@link create}, a part at a time and each part in a task of its own —
+   * #4709. For a ride held on its loading screen (`realistic-start.ts`),
+   * whose view took one task of 800 ms to build on a desktop slowed six
+   * times, most of it the realistic world's belts, with nothing painted and
+   * no press answered meanwhile. The view it settles with is the view
+   * `create` would have built, and is not handed over until it is whole.
+   *
+   * `stopped` is asked between parts: once it answers true nothing more is
+   * built, what was built is destroyed, and this settles with `undefined`.
+   *
+   * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
+   * is built by `create` in one task, which is slower and never wrong, and a
+   * hundred test renderers need no part-built view. So a `threeGameRenderer`
+   * that stopped offering it is GREEN in `check:wiring`;
+   * `realistic-textures.test.ts` §"#4709" is what goes red.
+   *
+   * ⚠️ **A renderer that wraps {@link create} wraps this too**, or a held
+   * ride's view passes the wrapper by: `browser/open-world-harness.tsx`
+   * spread the product's renderer over its own `create`, never saw the view,
+   * and waited a minute for a frame.
+   */
+  createInParts?(
+    canvas: HTMLCanvasElement,
+    settings: QualitySettings,
+    stopped: () => boolean,
+  ): Promise<GameView | undefined>;
   /**
    * Loads the realistic world, all of it or none of it — #475, ADR 0026 D-7.
    *

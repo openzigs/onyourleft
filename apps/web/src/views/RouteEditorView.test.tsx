@@ -331,6 +331,34 @@ describe('change the end', () => {
     const last = read.profile.positions.at(-1)!;
     expect(last.longitude).toBeCloseTo(before.positions.at(-1)!.longitude + NUDGE_DEGREES, 6);
   });
+
+  // #4731: what is too short is named, the new part or the whole route.
+  it.each([
+    [
+      'the new part',
+      '9',
+      'That change was not made: the new part is less than a metre long, which is too short to follow.',
+    ],
+    [
+      'the whole route',
+      '0',
+      'That change was not made: this route is less than a metre long, which is too short to follow.',
+    ],
+  ])('refuses an end under a metre from where it joins: %s', async (_what, joins, said) => {
+    const editor = await open();
+    const positions = saturday().profile.positions;
+    await chooseChange(editor.view, 'Its end');
+    // Past the end of the route is its end, and 0 is its start.
+    await typeInto(fieldLabelled(editor.view, 'It joins the route at'), joins);
+    const handlers = editor.engine.created[0]!.handlers as MapPointerHandlers;
+    await act(async () => {
+      handlers.tap(joins === '0' ? positions[0]! : positions.at(-1)!);
+      await Promise.resolve();
+    });
+    await press(editor.view, 'Change the end');
+    expect(status(editor.view)).toBe(said);
+    expect(hasButton(editor.view, 'Undo')).toBe(false);
+  });
 });
 
 describe('out and back, reverse and return to start', () => {

@@ -408,7 +408,8 @@ export function reflectedSkyColour(band: LinearColour, targetLuminance: number):
  * hills, averaging 0.12 of radiance at 0°, rising to 0.67 at 4° and 0.83 at
  * 5°, and levelling at about 0.9–1.0 from 6° up — read row by row off the
  * committed file on 2026-09-26. Column by column, 83 % of the picture's
- * skyline is at or under 5°. The realistic world is not that field, so where
+ * skyline is at or under 5° ({@link SKYLINE_CUT_TOP_DEGREES} says why #4710
+ * counts 92 %). The realistic world is not that field, so where
  * the horizon ring stood lower than this, the photograph's ground was drawn
  * ABOVE the game's hills — the "white film" under a dark treeline on the
  * owner's tablet. `three-renderer.ts` §`HorizonRing` lifts every crest of the
@@ -490,6 +491,205 @@ export function ridgeLift(tops: ArrayLike<number>, floor: number): number {
   }
   const lift = floor - lowest;
   return lift > 0 ? lift : 0;
+}
+
+/* ============================================================================
+ * THE PHOTOGRAPH'S OWN SKYLINE, CUT — #4710
+ * ========================================================================== */
+
+/**
+ * Where the search for the photograph's own land starts, in degrees above the
+ * eye: **12** — #4710.
+ *
+ * {@link REALISTIC_SKYLINE_DEGREES} puts the horizon ring's LOWEST crest at 5°,
+ * and 92 % of `farm_field_2k.hdr`'s columns hold nothing but sky above that.
+ * The rest, 160 of its 2 048, hold the photograph's own trees: one that stands
+ * to 7.5° and a row of them to 7.1°, read off the committed file by
+ * {@link photographSkyline} on 2026-12-23. Where the ring's
+ * crest stood lower than a tree in the same direction, its top was drawn in
+ * the sky above the game's hills: a small, blurred, dark clump in the air, in
+ * the same part of the sky on every route. Lifting the whole ring over the
+ * tallest tree would raise every hill of every route by half again, so the
+ * trees are cut out of the picture instead ({@link cutPhotographSkyline}).
+ * 12° is well over the tallest of them and under the clouds a cut could eat.
+ *
+ * ⚠️ **A property of this one photograph**, as the skyline's 5° is.
+ *
+ * ⚠️ **92 % here and 83 % at {@link REALISTIC_SKYLINE_DEGREES} are two counts
+ * of the same file, by two tests** (#4723). This one is
+ * {@link photographSkyline}'s: a column counts when a texel above 5° is under
+ * {@link SKYLINE_LAND_SHARE} of its own sky, which is a tree, and 160 do.
+ * #544 did not record its test. Read again on 2026-12-23, 83 % is what a
+ * lighter test gives: a texel above 5° under 0.42 of the level sky (0.996,
+ * the mean of 6° to 10°), which 341 columns have. In the 183 of those that
+ * hold no tree, the darkest texel above 5° stands at 5.0° to 5.2° and is
+ * 0.30 to 0.75 of its own sky: the skyline's own edge, a fifth of a degree
+ * over the ring's floor and too light to be drawn as a clump. So the ring's
+ * 5° is over the photograph's land in 83 % of the picture by the lighter
+ * test, and the cut is for the 8 % that a tree stands in.
+ */
+export const SKYLINE_CUT_TOP_DEGREES = 12;
+
+/**
+ * How deep the band of sky above {@link SKYLINE_CUT_TOP_DEGREES} is that a
+ * column's land is told against, in degrees: **4**, so 12° to 16°.
+ */
+export const SKYLINE_CUT_REFERENCE_DEGREES = 4;
+
+/**
+ * A texel is the photograph's land where its luminance is under this share of
+ * the sky above it in its own column: **0.3** — #4710. The committed
+ * photograph's trees, where they were read on 2026-12-23, are under a fifth of
+ * the sky above them; at 0.5 the search also took the edge of a cloud at 10.8°,
+ * and at 0.4 and under it takes trees alone. A tree's soft edge is lighter
+ * than this, which is what {@link SKYLINE_CUT_MARGIN_DEGREES} is for.
+ */
+export const SKYLINE_LAND_SHARE = 0.3;
+
+/**
+ * How far round a land texel the cut reaches, above it and to either side, and
+ * how far under {@link REALISTIC_SKYLINE_DEGREES} it goes on, in degrees:
+ * **1** — about six texels of a 2K sky. A tree's edge is leaves against sky,
+ * half one and half the other; and the sky is drawn filtered, so the row just
+ * under the ring's lowest crest shows a little above it.
+ */
+export const SKYLINE_CUT_MARGIN_DEGREES = 1;
+
+/** The rows the cut reads: the search's, top to bottom, and the clear sky's above them. */
+function skylineCutRows(height: number): {
+  readonly search: readonly number[];
+  readonly reference: readonly number[];
+} {
+  const degrees = (row: number): number => (elevationOf(row, height) * 180) / Math.PI;
+  const rows = Array.from({ length: height }, (_, row) => row);
+  const lowest = REALISTIC_SKYLINE_DEGREES - SKYLINE_CUT_MARGIN_DEGREES;
+  return {
+    search: rows.filter((row) => degrees(row) <= SKYLINE_CUT_TOP_DEGREES && degrees(row) >= lowest),
+    reference: rows.filter(
+      (row) =>
+        degrees(row) > SKYLINE_CUT_TOP_DEGREES &&
+        degrees(row) <= SKYLINE_CUT_TOP_DEGREES + SKYLINE_CUT_REFERENCE_DEGREES,
+    ),
+  };
+}
+
+/** One texel's luminance. */
+function texelLuminance(sky: SkyPixels, row: number, column: number): number {
+  const at = (row * sky.width + column) * 4;
+  return luminance(sky.channel(at), sky.channel(at + 1), sky.channel(at + 2));
+}
+
+/**
+ * Where the photograph's own land begins in each column of a sky — #4710: the
+ * row of the highest texel between {@link SKYLINE_CUT_TOP_DEGREES} and a
+ * margin under {@link REALISTIC_SKYLINE_DEGREES} that is darker than
+ * {@link SKYLINE_LAND_SHARE} of the sky above it in that column, or `-1` where
+ * the column holds none. A sky too coarse to have a row in either band holds
+ * none.
+ *
+ * So a sky this answers `-1` for in every column has nothing of the
+ * photograph's ground standing over the horizon ring's lowest crest, which is
+ * what `realistic-second-ride.test.tsx` holds a loaded sky and each of its
+ * weathers to.
+ */
+export function photographSkyline(sky: SkyPixels): number[] {
+  const { search, reference } = skylineCutRows(sky.height);
+  const tops = Array.from({ length: sky.width }, () => -1);
+  if (search.length === 0 || reference.length === 0) return tops;
+  for (let column = 0; column < sky.width; column += 1) {
+    let clear = 0;
+    for (const row of reference) clear += texelLuminance(sky, row, column);
+    const land = SKYLINE_LAND_SHARE * (clear / reference.length);
+    const found = search.find((row) => texelLuminance(sky, row, column) < land);
+    if (found !== undefined) tops[column] = found;
+  }
+  return tops;
+}
+
+/**
+ * Cuts the photograph's own land out of a sky, in place — #4710: every texel
+ * from {@link SKYLINE_CUT_MARGIN_DEGREES} above a column's land
+ * ({@link photographSkyline}) down to the same margin under
+ * {@link REALISTIC_SKYLINE_DEGREES}, and the same margin of columns either
+ * side, is painted with the sky of its own row: a straight blend between the
+ * nearest texels left and right of it that are not cut, round the picture's
+ * seam. A row with no such texel takes the row above it. So a cut keeps the
+ * sky's own change with height, which a smear down from above the tree would
+ * not, and has no edge.
+ *
+ * Nothing is cut under that margin: the horizon ring covers it on every frame
+ * ({@link skylineCrestFloor}). Run on the loaded photograph before anything
+ * reads it, so the environment's light, every band read off the sky and each
+ * weather graded from it (`three-renderer.ts` §`weatheredSkyOf`) are the cut
+ * sky's.
+ *
+ * `write` sets one channel of one texel, by the index {@link SkyPixels.channel}
+ * reads, and `sky` must read back what it wrote. Answers how many texels were
+ * painted: none for a sky with no land over the skyline, so a second cut of
+ * the same sky changes nothing.
+ */
+export function cutPhotographSkyline(
+  sky: SkyPixels,
+  write: (index: number, value: number) => void,
+): number {
+  const tops = photographSkyline(sky);
+  const { search } = skylineCutRows(sky.height);
+  const last = search.at(-1);
+  if (last === undefined || tops.every((top) => top < 0)) return 0;
+  const { width, height } = sky;
+  const marginRows = Math.ceil((SKYLINE_CUT_MARGIN_DEGREES * height) / 180);
+  const marginColumns = Math.ceil((SKYLINE_CUT_MARGIN_DEGREES * width) / 360);
+  // The first row cut in each column: the margin above the highest land within
+  // the margin either side of it. Infinity where there is none.
+  const first = tops.map((_, column) => {
+    let highest = Number.POSITIVE_INFINITY;
+    for (let offset = -marginColumns; offset <= marginColumns; offset += 1) {
+      const top = tops[(((column + offset) % width) + width) % width] as number;
+      if (top >= 0) highest = Math.min(highest, top);
+    }
+    return highest - marginRows;
+  });
+  const texel = (row: number, column: number): LinearColour => {
+    const at = (row * width + column) * 4;
+    return [sky.channel(at), sky.channel(at + 1), sky.channel(at + 2)];
+  };
+  const paint = (row: number, column: number, colour: LinearColour): void => {
+    const at = (row * width + column) * 4;
+    write(at, colour[0]);
+    write(at + 1, colour[1]);
+    write(at + 2, colour[2]);
+  };
+  let painted = 0;
+  // Never the picture's first row: the search starts 78° down from it.
+  for (let row = Math.min(...first); row <= last; row += 1) {
+    const cut = (column: number): boolean => row >= (first[column] as number);
+    const kept = first.findIndex((_, column) => !cut(column));
+    if (kept < 0) {
+      // Land all the way round: the sky of the row above, which is cut already.
+      for (let column = 0; column < width; column += 1) paint(row, column, texel(row - 1, column));
+      painted += width;
+      continue;
+    }
+    // Once round the picture from a texel that is kept, a run of cut texels at a time.
+    for (let step = 1; step <= width; step += 1) {
+      if (!cut((kept + step) % width)) continue;
+      const start = step;
+      while (cut((kept + step + 1) % width)) step += 1;
+      const left = texel(row, (kept + start - 1) % width);
+      const right = texel(row, (kept + step + 1) % width);
+      const span = step - start + 2;
+      for (let at = start; at <= step; at += 1) {
+        const share = (at - start + 1) / span;
+        paint(row, (kept + at) % width, [
+          left[0] + (right[0] - left[0]) * share,
+          left[1] + (right[1] - left[1]) * share,
+          left[2] + (right[2] - left[2]) * share,
+        ]);
+      }
+      painted += step - start + 1;
+    }
+  }
+  return painted;
 }
 
 /**
@@ -828,4 +1028,15 @@ export function valleyHazeFactor(
  * So there is no grade constant here, deliberately: the grade is
  * [#701](https://github.com/openzigs/onyourleft/issues/701), to be decided
  * after Part AG and #622's own by-eye rows.
+ *
+ * ⚠️ **Since #4639 there IS a grade, and it is not in this file**: it is
+ * `realistic-look.ts` §`REALISTIC_GRADE`, accepted in ADR 0117, which reopened
+ * the owner's ruling of 2026-12-10 on #701: *"no grade … Reopen if a tablet
+ * ride shows the world's colour is off"*. What became of the three reasons above:
+ * 1. the gates that read a colour through the tone mapping were run again
+ *    under it, and the road's cue is a luminance the grade's twin is tested
+ *    against; 2. the owner has since looked, at spike 0051's pictures, and
+ *    asked for that look (#4637); 3. the grade is written into three's own
+ *    `CustomToneMapping` hook, which three's background material reads as
+ *    every other material does, so the sky is graded with the world.
  */

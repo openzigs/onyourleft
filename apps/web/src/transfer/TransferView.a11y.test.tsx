@@ -96,6 +96,7 @@ async function openBusyScreen(): Promise<void> {
     instanceAnalysis: { forget: () => forgotten.push('instance-analysis') },
     trainerTargets: { forget: () => forgotten.push('trainer-targets') },
     rememberedSensors: { forget: () => forgotten.push('remembered-sensors') },
+    changedWorkouts: { forget: () => forgotten.push('changed-workouts') },
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
   };
 

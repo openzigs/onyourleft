@@ -25,6 +25,7 @@ import type { RaceHitLook, SceneFrame } from '../../src/game/port';
 import type { CountrysideLever, LandClassMask } from '../../src/game/land-class';
 import type { MappedBuildings } from '../../src/game/mapped-buildings';
 import type { QualitySettings } from '../../src/game/quality';
+import type { OncomingInReach } from '../../src/game/moving-cars';
 import type { MappedTown } from '../../src/game/settlements';
 import { sceneFrame, type RaceBotInput } from '../../src/game/scene';
 import { atStartLine } from '../../src/game/simulation';
@@ -68,10 +69,18 @@ export function rideFrame(input: {
    * §`SceneInput.movingCars`). Without a `town` there is no map, and none.
    */
   readonly pacerOff?: boolean;
+  /**
+   * #4554: a Delivery round's oncoming cars, as `GameView` hands a round's
+   * frame them (`scene.ts` §`SceneInput.roundTraffic`), the rider steered to
+   * the middle lane and nobody else on the road. None, an empty list.
+   */
+  readonly roundTraffic?: readonly OncomingInReach[];
   /** #2973's lever, `levers=-nearby-streets`: only the route, its stubs and its overpasses' roads. */
   readonly nearbyStreetsOff?: boolean;
   /** #2972's lever, `levers=-footways`: the mapped footways, cycleways, park paths, steps and zebras undrawn. */
   readonly footwaysOff?: boolean;
+  /** #4631's lever, `levers=-walked-ground`: every tree and shrub where its placer stood it, on a footway if that is where. */
+  readonly walkedGroundOff?: boolean;
   /**
    * #1972's `race=worst`: a lap race's bots and the rider's own hit effect,
    * as `scene.ts` §`SceneInput.raceBots` and §`SceneInput.riderHit` take
@@ -109,11 +118,15 @@ export function rideFrame(input: {
     },
     // #1972: a race's bots take the pacer's place.
     botDistance:
-      input.race === undefined && input.pacerOff !== true
+      input.race === undefined && input.pacerOff !== true && input.roundTraffic === undefined
         ? input.distance + PACER_LEAD_METRES
         : undefined,
     // #3283: the free ride's traffic, where nothing else is on the road.
-    movingCars: input.race === undefined && input.pacerOff === true,
+    movingCars:
+      input.race === undefined && (input.pacerOff === true || input.roundTraffic !== undefined),
+    ...(input.roundTraffic === undefined
+      ? {}
+      : { roundTraffic: input.roundTraffic, steeredLateral: 0 }),
     ...(input.race === undefined
       ? {}
       : { raceBots: input.race.bots, riderHit: input.race.riderHit }),
@@ -133,6 +146,7 @@ export function rideFrame(input: {
     dressingOff: input.dressingOff,
     nearbyStreetsOff: input.nearbyStreetsOff,
     footwaysOff: input.footwaysOff,
+    walkedGroundOff: input.walkedGroundOff,
     ...(input.town === undefined
       ? {}
       : {

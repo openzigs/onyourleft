@@ -72,6 +72,7 @@ import {
 import type {
   ActivityId,
   AthleteId,
+  DraftStrengthFact,
   LapId,
   NewActivity,
   NewFinishedRide,
@@ -196,6 +197,13 @@ export interface RideToSaveInput {
    */
   readonly groupRide?: GroupRideFact | undefined;
   /**
+   * The draft strength this ride was ridden at in a room, lowest and highest
+   * — #4591: known only while riding, like {@link draft}
+   * (`ride/room-draft-record.ts`). Absent for a ride in no room that drafts,
+   * and for one recovered after a crash.
+   */
+  readonly draftStrength?: DraftStrengthFact | undefined;
+  /**
    * Whether some of this ride was ridden in the trainer game's open world —
    * #3088, as the recorder kept it (`recorder.ts` §`openWorld`), so a ride
    * recovered after a crash says so too. Saved as `RideFacts.openWorld`,
@@ -311,6 +319,8 @@ export function rideToSave(input: RideToSaveInput): FinishedRide | undefined {
       ...(input.pacerModel === undefined ? {} : { pacerModel: input.pacerModel }),
       // #3303: and its group ride, known only to the ride that rode it.
       ...(input.groupRide === undefined ? {} : { groupRide: input.groupRide }),
+      // #4591: and the draft strength it was ridden at in a room.
+      ...(input.draftStrength === undefined ? {} : { draftStrength: input.draftStrength }),
       // #3088: and of the open world, which keeps the ride off every segment.
       ...(input.openWorld === true ? { openWorld: true } : {}),
     },

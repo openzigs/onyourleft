@@ -119,7 +119,7 @@ describe('what counts as a slope', () => {
       });
     }
     const profile = routeProfile(points);
-    expect(ride(profile, 0, profile.totalDistance as number, 5, 250)).toEqual([]);
+    expect(ride(profile, 0, profile.totalDistance, 5, 250)).toEqual([]);
   });
 
   it('does not call a stretch shorter than the minimum a slope', () => {

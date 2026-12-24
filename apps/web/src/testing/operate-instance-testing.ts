@@ -455,8 +455,11 @@ export async function roomMadeBy(
       loop: false,
       lengthMetres: 1000,
       grades: [[0, 1]],
-      // The instance relays a route by its hash and never parses it.
-      gpx: `<gpx version="1.1"><!-- ${kind} ${String(world.clock.ms)} --></gpx>`,
+      // A route the instance takes: a line with a length and a height on it.
+      gpx:
+        `<gpx version="1.1"><!-- ${kind} ${String(world.clock.ms)} --><trk><trkseg>` +
+        '<trkpt lat="0" lon="0"><ele>1</ele></trkpt><trkpt lat="0" lon="0.009"/>' +
+        '</trkseg></trk></gpx>',
     },
   );
   if (!made.ok || made.value === undefined) throw new Error('no room made');

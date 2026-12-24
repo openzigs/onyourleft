@@ -24,7 +24,7 @@
  * What the ride does hold is the corridor: every z15 tile within 250 m of the
  * route, read from the configured basemap archive once, when the route was
  * chosen or saved, kept on the device (`world-data/corridor-port.ts`) and
- * fixed for the ride at the press (`GameView` §`worldCorridorRef`). A z15
+ * the ride's own (`GameView` §`rideCorridor`). A z15
  * tile is about a kilometre on a side, so the corridor already reaches about
  * {@link STREET_MAP_METRES} round the rider. Drawn from it, this panel:
  *
@@ -81,6 +81,7 @@
 
 import { distanceBetween, positionAt, type RouteProfile } from '@onyourleft/domain';
 
+import { finished, type Steps } from '../steps';
 import { localGroundPosition, type CorridorOrigin } from '../terrain';
 import type { WorldCorridor } from '../world-data/corridor';
 import { PLAN_BREAK_FACTOR, PLAN_SIZE, RIDER_MARK_RADIUS } from './plan';
@@ -344,6 +345,17 @@ const corridorCells = new WeakMap<
 function cellsOf(
   corridor: WorldCorridor,
 ): ReadonlyMap<string, Readonly<Record<CorridorLayer, readonly Shape[]>>> {
+  return finished(streetMapCellsSteps(corridor));
+}
+
+/**
+ * Files and keeps `corridor`'s shapes for {@link streetMapIndex}, put down
+ * between features — #4408: a map first shown while a ride runs is filed
+ * before the render that shows it.
+ */
+export function* streetMapCellsSteps(
+  corridor: WorldCorridor,
+): Steps<ReadonlyMap<string, Readonly<Record<CorridorLayer, readonly Shape[]>>>> {
   const known = corridorCells.get(corridor);
   if (known !== undefined) return known;
   const cells = new Map<string, Record<CorridorLayer, Shape[]>>();
@@ -372,9 +384,16 @@ function cellsOf(
     // against its outer ring, so the default `nonzero` fill leaves it open,
     // and two tiles' overlapping halves of one lake still fill as one.
     for (const ring of feature.rings) file('water', shapeOf(ring, true));
+    yield undefined;
   }
-  for (const street of corridor.streets) file('streets', shapeOf(street.line, false));
-  for (const path of corridor.paths) file('paths', shapeOf(path.line, false));
+  for (const street of corridor.streets) {
+    file('streets', shapeOf(street.line, false));
+    yield undefined;
+  }
+  for (const path of corridor.paths) {
+    file('paths', shapeOf(path.line, false));
+    yield undefined;
+  }
   corridorCells.set(corridor, cells);
   return cells;
 }

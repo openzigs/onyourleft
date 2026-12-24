@@ -5,13 +5,52 @@ One photoscanned plant, cut down to what a phone can draw -- #430, #474.
 Run by `process-assets.ts`, never by hand:
 
     Blender -b --factory-startup --python process_tree.py -- \
-        <in.gltf> <out.glb> <report.json> <object> <target-tris> <impostor|none> <auto|all> \
-        [<maps|nomaps>]
+        <in.gltf> <out.glb> <report.json> <object> <target-tris> <impostor|none> <auto|all|solid> \
+        [<maps|nomaps> [<occlusion-share> [<cut-out> [<rounded>]]]]
 
 `impostor` also writes `<out>-impostor.png` beside the GLB (the `.glb` suffix
 swapped for `-impostor.png`), and since #630 `<out>-impostor-normals.png`, the
 same eight views' normals. `all` treats every face as foliage, for a shrub
 whose leaves are its whole shape; `auto` splits wood from foliage by material.
+`solid` (#4669) is for a scan whose leaves are MODELLED surfaces and not cards
+-- a hundred triangles a leaf, stems and flowers in the same material: the
+whole plant is welded and collapse-decimated, as the wood is, so every leaf
+stays where it grew at a few triangles. Thinning such a plant by whole pieces
+kept one leaf in thirty and grew each four times (measured on
+the pack's `didelta_spinosa_medium`: 3.5 % kept), which is a handful of giant leaves.
+`<occlusion-share>` (#4669) is how much of the occlusion step 6 bakes is kept:
+1, and 1 when it is not given, which is every plant made before #4669. The
+bake counts a leaf card as a whole sheet, so a card hides the whole of a ray
+where its leaves hide a part of it. On an open plant that is a little too
+dark (`shrub_02_a` bakes to a mean of 0.73); on a compact bush of a metre and
+a half, wholly inside the bake's 1.5 m of itself, it is nearly black
+(the pack's largest, `othonna_cerarioides_a`: a mean of 0.17, and half its
+corners under 0.06).
+A dense bush keeps a share of what the bake found, `1 - share * (1 - baked)`,
+as `process_generated_tree.py` scales a card's occlusion by its sprig's cover.
+`<cut-out>` (#4669) is the scan's own opacity map, a file beside its glTF,
+for a scan whose glTF leaves it out: Poly Haven's `othonna_cerarioides`,
+`didelta_spinosa` and `fern_02` each have an `Alpha` map that
+their Blender, FBX and USD files include and their glTF does not, so the glTF's
+leaf cards are whole sheets, drawn with the black their colour map has round
+every leaf, or as a fern whose every frond is a strap. Step 6b writes the map into the colour map's alpha and gives the
+plant ONE material that reads it, since every material of such a scan reads
+the one atlas -- one draw call where the scan had two or three. AFTER the
+bake: a card's corners are in what the map cuts away, and Cycles bakes a
+transparent corner black (measured on `othonna_cerarioides_a`: a mean of 0.06
+with the cut-out linked, and half its corners at 0). No plant made before
+#4669 names either, and each is made as it was.
+`rounded` (#4669), the word itself, rounds the plant's normals to its own
+shape (step 5b), by the rule `grown-trees.ts` section GROWN_NORMAL_LEAN gives
+a generated bush's cards: every corner's normal looks away from the plant's
+axis, leaning no more than 0.4 up and 0.2 down as its rise over its run, and
+every face is wound to agree with it. The runtime turns a normal over for
+whoever looks at a face's back, and this world's light from below the horizon
+is next to nothing: a rider looks up at the underside of every leaf that
+rises towards them, so a bush of a few hundred scanned leaves was drawn half
+black (measured in the product's renderer on each of #4669's bushes). Rounded,
+a bush is lit as the one mass it is -- its sunny side bright, both sides of a
+leaf in the horizon's light.
 `nomaps` exports the materials with no image at all -- #617's middle level of
 detail, which wears the near file's maps at runtime rather than carrying a
 second copy of them (so it costs no texture memory); `maps`, the default, is
@@ -82,11 +121,28 @@ args = sys.argv[sys.argv.index("--") + 1 :]
 IN_GLTF, OUT_GLB, OUT_REPORT, OBJECT = args[:4]
 TARGET_TRIS = int(args[4])
 WANT_IMPOSTOR = args[5] == "impostor"
-ALL_FOLIAGE = args[6] == "all"
+# #4669: `solid` is every face foliage too, so nothing is split off as wood;
+# what differs is step 3b, which collapses the plant before step 4 thins it.
+SOLID = args[6] == "solid"
+ALL_FOLIAGE = args[6] == "all" or SOLID
+if args[6] not in ("auto", "all", "solid"):
+    raise SystemExit(f"auto|all|solid expected, not {args[6]}")
 # #617: a middle level borrows the near file's maps, so it ships none.
 WANT_MAPS = len(args) < 8 or args[7] == "maps"
 if len(args) >= 8 and args[7] not in ("maps", "nomaps"):
     raise SystemExit(f"maps|nomaps expected, not {args[7]}")
+# #4669: how much of the baked occlusion is kept; all of it for every plant that does not say.
+AO_SHARE = float(args[8]) if len(args) >= 9 else 1.0
+if not 0.0 < AO_SHARE <= 1.0:
+    raise SystemExit(f"an occlusion share over 0 and at most 1 expected, not {args[8]}")
+# #4669: the scan's own opacity map, where its glTF leaves it out; none for every plant that does not say.
+CUT_OUT = os.path.join(os.path.dirname(IN_GLTF), args[9]) if len(args) >= 10 else None
+if CUT_OUT is not None and not os.path.isfile(CUT_OUT):
+    raise SystemExit(f"the cut-out {args[9]} is not beside {IN_GLTF}")
+# #4669: normals rounded to the plant's shape; the scan's own for every plant that does not say.
+ROUNDED = len(args) >= 11
+if ROUNDED and args[10] != "rounded":
+    raise SystemExit(f"rounded expected, not {args[10]}")
 OUT_IMPOSTOR = OUT_GLB[: -len(".glb")] + "-impostor.png"
 OUT_IMPOSTOR_NORMALS = OUT_GLB[: -len(".glb")] + "-impostor-normals.png"
 # The strip: eight views, each FRAME_W x FRAME_H. The far band starts where a
@@ -96,6 +152,16 @@ FRAME_W, FRAME_H = 256, 512
 # The largest side any shipped texture may have. ADR 0026 D-6 caps it at 2048;
 # `realistic-budget.ts` holds the shipped files to this lower figure.
 TEXTURE_PIXELS = 512
+# #4669, step 6b: how far a cut-out colour map's colour is bled past each leaf,
+# in the texels of the map as it was downloaded. 32 of 1024 is 16 of the 512 it
+# ships at, which is the leaf's own colour beside it down to its fifth level.
+CUT_OUT_BLEED = 32
+# #4669, step 5b: how far a rounded normal may lean off level, as its rise
+# over its run, up and down: `grown-trees.ts` section GROWN_NORMAL_LEAN's own,
+# and the height up the plant's axis, as a share of its height, a normal
+# leans from -- its middle.
+ROUND_LEAN_UP, ROUND_LEAN_DOWN = 0.4, 0.2
+ROUND_CENTRE = 0.5
 # The share of the triangle budget the foliage may spend when wood is kept --
 # the wood is collapsed toward the rest, and the foliage then gets what is left.
 FOLIAGE_SHARE = 0.75
@@ -119,6 +185,42 @@ def is_foliage(material):
     if any(word in name for word in ("leaf", "leaves", "twig", "needle", "foliage")):
         return True
     return material.blend_method == "BLEND"
+
+
+def drop_repeated_faces(obj):
+    """#4669: deletes the second of any two faces that stand on the same
+    vertices, in face-index order, and says how many went.
+
+    A collapse can leave two faces back to back on the same three vertices --
+    the wood of `searsia_lucida_c`, a scan tried for #4669 and not shipped, came
+    out of it with 24 such pairs. Each is the
+    other's occluder at no distance at all, and which of the two an occlusion
+    ray meets first is not the same from run to run: that plant's bake
+    differed on about one run in three, on exactly those faces and on no
+    other, and `--check` failed with it. One of each pair draws the same wood.
+    """
+    # ⚠️ Counted on the mesh itself first, and the mesh is rewritten only when
+    # there is one to drop: a mesh read into a bmesh and written back is not
+    # byte for byte the mesh it was, and a plant with no such face must come
+    # out of this exactly as it went in.
+    seen, repeated = set(), set()
+    for polygon in obj.data.polygons:
+        key = tuple(sorted(polygon.vertices))
+        if key in seen:
+            repeated.add(polygon.index)
+        else:
+            seen.add(key)
+    if not repeated:
+        return 0
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    doomed = [face for face in bm.faces if face.index in repeated]
+    bmesh.ops.delete(bm, geom=doomed, context="FACES_ONLY")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.to_mesh(obj.data)
+    bm.free()
+    return len(doomed)
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -230,6 +332,10 @@ if 0 < len(foliage_slots) < len(plant.material_slots) and source_wood > 0:
         modifier = wood.modifiers.new("collapse", "DECIMATE")
         modifier.ratio = 0.97 * wood_budget / triangles(wood)
         bpy.ops.object.modifier_apply(modifier="collapse")
+    # #4669: none in any tree made before it, so their bytes did not move.
+    repeated_faces = drop_repeated_faces(wood)
+    if repeated_faces > 0:
+        report["repeatedFacesDropped"] = repeated_faces
 
 # If the collapse stalls with the wood holding more than half the budget, the
 # foliage would be starved, so the wood is THINNED by whole pieces instead,
@@ -285,6 +391,33 @@ if wood is not None and triangles(wood) > TARGET_TRIS // 2:
     wood_bm.free()
     report["woodThinnedByPieces"] = True
 wood_tris = triangles(wood) if wood is not None else 0
+
+# --- 3b. a SOLID plant: weld and collapse the whole of it (#4669) -----------------
+# Modelled leaves survive a collapse as the wood does: each keeps its place and
+# its outline at a few triangles. Welded first, for the wood's reason. A
+# collapse does not always reach its ratio, so it is asked for a little under
+# and asked again, as the wood is; step 4 then finds every piece inside the
+# budget and deletes none, and step 5 stops the run if it is still over.
+if SOLID:
+    bpy.ops.object.select_all(action="DESELECT")
+    plant.select_set(True)
+    bpy.context.view_layer.objects.active = plant
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.remove_doubles(threshold=1e-5)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.modifier_add(type="TRIANGULATE")
+    bpy.ops.object.modifier_apply(modifier=plant.modifiers[-1].name)
+    for _attempt in range(5):
+        if triangles(plant) <= TARGET_TRIS:
+            break
+        modifier = plant.modifiers.new("collapse", "DECIMATE")
+        modifier.ratio = 0.97 * TARGET_TRIS / triangles(plant)
+        bpy.ops.object.modifier_apply(modifier="collapse")
+    report["collapsedWhole"] = True
+    repeated_faces = drop_repeated_faces(plant)
+    if repeated_faces > 0:
+        report["repeatedFacesDropped"] = repeated_faces
 
 # --- 4. thin the foliage to exactly what is left: whole cards, seeded -----------
 # A card is a connected island of faces: union-find over shared vertices, in
@@ -366,6 +499,33 @@ report["sourceFoliageTriangles"] = source_leaves
 report["foliageCardsKeptShare"] = keep_share
 report["foliageCardGrowth"] = grow
 
+# --- 5b. normals rounded to the plant's own shape (#4669) ---------------------------
+def rounded_normal(point):
+    """Away from the plant's axis at `point`, leaning no further off level than
+    ROUND_LEAN_UP and ROUND_LEAN_DOWN. On the axis itself, straight along x."""
+    level = math.hypot(point.x, point.y)
+    if level < 1e-6:
+        return Vector((1.0, 0.0, 0.0))
+    rise = (point.z - height * ROUND_CENTRE) / level
+    lean = min(ROUND_LEAN_UP, max(-ROUND_LEAN_DOWN, rise))
+    return Vector((point.x / level, point.y / level, lean)).normalized()
+
+
+if ROUNDED:
+    bm = bmesh.new()
+    bm.from_mesh(plant.data)
+    turned = 0
+    for face in bm.faces:
+        if face.normal.dot(rounded_normal(face.calc_center_median())) < 0:
+            face.normal_flip()
+            turned += 1
+    bm.to_mesh(plant.data)
+    bm.free()
+    plant.data.normals_split_custom_set_from_vertices(
+        [rounded_normal(vertex.co) for vertex in plant.data.vertices]
+    )
+    report["facesTurnedOutwards"] = turned
+
 # --- 6. bake ambient occlusion into a colour attribute ---------------------------
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
@@ -383,7 +543,85 @@ bpy.context.view_layer.objects.active = plant
 bpy.ops.object.bake(type="AO")
 ao = np.empty(len(attribute.data) * 4, dtype=np.float32)
 attribute.data.foreach_get("color", ao)
+if AO_SHARE < 1.0:
+    # #4669: a dense bush keeps a share of what the bake found. ⚠️ Only where a
+    # share is asked for: a plant made before it is written exactly as baked.
+    report["meanBakedOcclusion"] = float(ao.reshape(-1, 4)[:, 0].mean()) if len(ao) else 1.0
+    kept = ao.reshape(-1, 4)
+    kept[:, :3] = 1.0 - AO_SHARE * (1.0 - kept[:, :3])
+    attribute.data.foreach_set("color", kept.ravel())
+    plant.data.update()
+    ao = kept.ravel()
 report["meanAmbientOcclusion"] = float(ao.reshape(-1, 4)[:, 0].mean()) if len(ao) else 1.0
+
+# --- 6b. the scan's own cut-out, and one material to read it (#4669) ---------------
+if CUT_OUT is not None:
+    readers = []
+    for slot in plant.material_slots:
+        shader = next(n for n in slot.material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        base = shader.inputs["Base Color"].links
+        node = base[0].from_node if base else None
+        if node is None or node.type != "TEX_IMAGE" or node.image is None:
+            raise SystemExit(f"{OBJECT}: {slot.material.name} reads no colour map to cut out")
+        readers.append((slot.material, shader, node))
+    atlases = sorted({bpy.path.abspath(node.image.filepath) for _, _, node in readers})
+    if len(atlases) != 1:
+        raise SystemExit(f"{OBJECT}: one cut-out, and its materials read {atlases}")
+    material, shader, node = readers[0]
+    whole = node.image
+    atlas_name = whole.name
+    width, height = whole.size
+    opacity = bpy.data.images.load(CUT_OUT)
+    if tuple(opacity.size) != (width, height):
+        raise SystemExit(f"{OBJECT}: the cut-out is {tuple(opacity.size)} and the colour map {(width, height)}")
+    rgba = np.empty(width * height * 4, dtype=np.float32)
+    whole.pixels.foreach_get(rgba)
+    mask = np.empty(width * height * 4, dtype=np.float32)
+    opacity.pixels.foreach_get(mask)
+    rgba = rgba.reshape(height, width, 4)
+    rgba[:, :, 3] = mask.reshape(height, width, 4)[:, :, 0]
+    solid = rgba[:, :, 3] >= 0.5
+    report["cutOutOpaqueShare"] = float(solid.mean())
+    # What the map cuts away is BLACK in the colour map, and a smaller mip
+    # level averages a leaf's edge with it: a bush forty metres off was drawn
+    # with a black rim round every leaf. So the colour is bled outwards from
+    # each leaf, CUT_OUT_BLEED texels of it, and what is further than that from
+    # any leaf takes the mean colour of what is kept.
+    colour = rgba[:, :, :3]
+    kept_mean = colour[solid].mean(axis=0)
+    for _ in range(CUT_OUT_BLEED):
+        total = np.zeros_like(colour)
+        count = np.zeros(solid.shape, dtype=np.float32)
+        for step, axis in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+            total += np.roll(colour * solid[:, :, None], step, axis=axis)
+            count += np.roll(solid, step, axis=axis)
+        grown = ~solid & (count > 0)
+        colour[grown] = total[grown] / count[grown][:, None]
+        solid = solid | grown
+    colour[~solid] = kept_mean
+    # The whole polygons, one material: every material read the one atlas.
+    for polygon in plant.data.polygons:
+        polygon.material_index = 0
+    for index in range(len(plant.material_slots) - 1, 0, -1):
+        plant.data.materials.pop(index=index)
+    for other, _, _ in readers[1:]:
+        bpy.data.materials.remove(other)
+    for image in [i for i in bpy.data.images if bpy.path.abspath(i.filepath) == atlases[0]]:
+        if image != whole:
+            bpy.data.images.remove(image)
+    whole.name = atlas_name + "_whole"
+    cut = bpy.data.images.new(atlas_name, width, height, alpha=True)
+    cut.alpha_mode = "STRAIGHT"
+    cut.pixels.foreach_set(rgba.ravel())
+    # A file, as `process_generated_tree.py` writes its atlas.
+    cut.filepath_raw = os.path.join(os.path.dirname(OUT_REPORT), f"{OBJECT}-{atlas_name}.png")
+    cut.file_format = "PNG"
+    cut.save()
+    node.image = cut
+    bpy.data.images.remove(whole)
+    bpy.data.images.remove(opacity)
+    material.node_tree.links.new(node.outputs["Alpha"], shader.inputs["Alpha"])
+    material.blend_method = "BLEND"
 
 # --- 7. materials: drop the packed maps, wire the occlusion in, shrink images ---
 def prune_material(material):

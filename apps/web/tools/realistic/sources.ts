@@ -1375,7 +1375,8 @@ export const TOWN_STRUCTURE_MAPS = { colour: 'Color', normal: 'NormalGL' } as co
  * its two needle atlases (`LeafSet019`, `PineNeedles001`) are both made by
  * "Approximation", which {@link AMBIENTCG_TECHNIQUES_KEPT} refuses. A reviewer
  * who remembers this note ending "so the conifers stay the Poly Haven scans"
- * is reading #1283's file: the fir's needles are Poly Haven's since #1294.
+ * is reading #1283's file: the fir's needles are Poly Haven's since #1294,
+ * and the pine's since #4640.
  */
 export const GENERATED_TREE_ATTRIBUTE = '1K-JPG';
 export const GENERATED_BARK_MAPS = { colour: 'Color', normal: 'NormalGL' } as const;
@@ -1443,6 +1444,23 @@ export const POLY_HAVEN_TREE_RESOLUTION = '1k';
  * the leaning sprig beside it — which a rectangle cannot leave out without
  * cutting the sprig it is for. The first is drawn 11 texels short on its right
  * so that its neighbour's tip is not in it, and loses 41 of its 25 109 texels.
+ *
+ * ## `pine_tree_01` — #4640
+ *
+ * The same two authors' pine, CC0, read on 2026-12-22: its `twig_…` atlas is
+ * photographed pine — two leafy sprigs, and beside them cones, bare twigs and
+ * loose needles, which no tree here wears. ⚠️ Its colour map is black round
+ * each sprig, as `fir_sapling_medium`'s is — the dark edge the note above
+ * chose `fir_tree_01` to avoid — and no other pine was looked for. Drawn as
+ * the atlas has them the needles read dark and brown; `generated-trees.ts`
+ * §`PINE`'s `tone` lifts their green, and what edge is left was looked at in
+ * the browser and not measured.
+ *
+ * `generated-trees.ts` names the two sprigs by their rectangles, measured off
+ * the alpha map at half coverage as connected regions: the upright one, 189
+ * by 407 texels at 36, 45 from the top left (23 252 texels of sprig), and the
+ * leaning one, 291 by 180 at 667, 350 (17 752), whose tip points 62° clockwise
+ * of up. Its **bark** is the same asset's `bark_diff` and `bark_nor_gl`.
  */
 export const POLY_HAVEN_TREE_MAPS: Readonly<
   Record<
@@ -1458,6 +1476,10 @@ export const POLY_HAVEN_TREE_MAPS: Readonly<
   >
 > = {
   fir_tree_01: {
+    bark: { colour: 'bark_diff', normal: 'bark_nor_gl' },
+    leaf: { colour: 'twig_diff', opacity: 'twig_alpha', normal: 'twig_nor_gl' },
+  },
+  pine_tree_01: {
     bark: { colour: 'bark_diff', normal: 'bark_nor_gl' },
     leaf: { colour: 'twig_diff', opacity: 'twig_alpha', normal: 'twig_nor_gl' },
   },
@@ -1587,14 +1609,54 @@ export function structureMapMade(file: string): string {
  *   owner's ruling of 2026-11-05 — a black bag 0.56 m tall and a worn tyre
  *   0.62 m across, cut to 60 and 64 triangles. Neither carries lettering:
  *   `can_rusted` and `cement_bag` were refused for a brand's printed on them.
+ * - #4668, a street's second bench and second bin (`streets.ts`
+ *   §`FurnitureLook`), neither of them collapsed (@see ROADSIDE_SCRIPT):
+ *   `modular_street_seating` (Stuart Attenborrow), a timber seat and back on
+ *   metal ends, 2.45 m, made of nine of its objects as `boxes`; and
+ *   `metal_trash_can` (GurJas Studios), 0.91 m, made as a `lathe` from its
+ *   body. Tried and left out, read off the same API on 2026-12-22:
+ *   `painted_wooden_bench`, a hall settle with scrolled arms and a shelf, not
+ *   a street's bench; `fire_hydrant`, whose barrel, bonnet and outlets need
+ *   eight rings and a bollard's 64 triangles hold five; and
+ *   `wooden_picnic_table`, which reads well at 100 triangles but is 3 m by
+ *   2.2 m and stands on no pavement — a park's own placement would take it.
  */
 export const ROADSIDE_MODEL_SOURCES: Readonly<
-  Record<RoadsideModel, { readonly id: string; readonly triangles: number }>
+  Record<
+    RoadsideModel,
+    {
+      readonly id: string;
+      readonly triangles: number;
+      /** #4668: the scan's objects that are the piece, where it is not the one named as its id is. */
+      readonly objects?: readonly string[];
+      /** #4668: a round piece made as a body of revolution from the scan's own profile. @see ROADSIDE_SCRIPT */
+      readonly lathe?: { readonly sides: number; readonly rings: number };
+      /** #4668: a piece assembled of boards and bars, each of its `objects` made the box it fills. */
+      readonly boxes?: true;
+    }
+  >
 > = {
   lamp: { id: 'street_lamp_01', triangles: 240 },
   barrier: { id: 'concrete_road_barrier', triangles: 48 },
   bag: { id: 'trashbag', triangles: 60 },
   tyre: { id: 'old_tyre', triangles: 64 },
+  bench: {
+    id: 'modular_street_seating',
+    triangles: 108,
+    objects: [
+      'seat',
+      'seat_back',
+      'legs_double',
+      'legs_single',
+      'back_support_l',
+      'back_support_r',
+      'arm_rest_01',
+      'arm_rest_02',
+      'crossbar',
+    ],
+    boxes: true,
+  },
+  can: { id: 'metal_trash_can', triangles: 64, lathe: { sides: 8, rings: 4 } },
 };
 
 /**
@@ -1889,6 +1951,8 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  *   sapling scaled to a tree and read as bare twigs (spike 0005 §"What the
  *   pictures already say"); this pack's saplings are about 9 m.
  * - `shrub_02`, `boulder_01` — the shrub and the rock, #474's two new kinds.
+ * - {@link SHRUB_SCANS}, {@link ROCK_SCANS} — #4669's four more shrubs and
+ *   five more rocks.
  * - `makehuman` — the rider's body: base mesh, default skeleton and weights,
  *   CC0 since September 2020, stated in the repository's own asset licence
  *   and again in the mesh file's header.
@@ -1902,6 +1966,148 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  *   and a village's litter.
  * - {@link CHAIN_LINK_SOURCE} — the chain-link fence (#1274).
  */
+/**
+ * How much of its baked occlusion a #4669 shrub keeps: **a half**, where every
+ * plant before it keeps all of it (`process_tree.py` §`AO_SHARE`, which says
+ * what was measured). These are compact plants whose cards the bake counts as
+ * whole sheets: kept whole, the first object tried, `othonna_cerarioides_a`,
+ * came to a mean of 0.17 beside `shrub_02_a`'s 0.73 and a generated tree's
+ * leaves at 0.69 to 0.80. At a half the four come to 0.64 to 0.76.
+ */
+export const SHRUB_OCCLUSION_SHARE = 0.5;
+
+/**
+ * The opacity map #4669's shrubs are cut out by — Poly Haven's own
+ * `Alpha` map of each, which its Blender, FBX and USD files include and its
+ * glTF does not (`process_tree.py` §`<cut-out>`, which says what was
+ * measured). Without it a leaf card is a whole sheet: black round every leaf
+ * of the two bushes, and a fern whose every frond is a strap. Taken as the
+ * `maps` of a model's selection are ({@link PolyHavenSelection}): a JPEG at
+ * the model's resolution, beside its glTF.
+ */
+export const SHRUB_CUT_OUT_MAP = 'Alpha';
+
+/** The file {@link SHRUB_CUT_OUT_MAP} is fetched as, beside the scan's glTF: Poly Haven's own name for it. */
+export function shrubCutOutFile(id: string): string {
+  return `${id}_alpha_1k.jpg`;
+}
+
+/**
+ * The four shrubs #4669 adds, each ONE object of a Poly Haven scan, chosen
+ * for its habit — the issue's "round, upright, low and spreading, flowering".
+ * Poly Haven is ADR 0049 D-10's row for "photoscanned vegetation and rocks",
+ * and each asset's own page is read by `realistic:fetch` on the day it is
+ * locked (`inputs.lock.json`).
+ *
+ * Each is one of its pack's SMALLER objects, fitted to a shrub's size at
+ * runtime as every shape is: the largest of each pack was tried first, and
+ * thinned from 57 000 and 143 000 triangles to a shrub's 5 500 it kept one
+ * leaf in ten and read as bare wood. The round bush and the upright one are
+ * two objects of one scan, a low dome and a column.
+ *
+ * `foliage` is how `process_tree.py` cuts it down: `auto` where the scan has
+ * its wood and its leaf cards in materials of their own, `all` where a few
+ * thousand triangles of leaf are the whole plant, and `solid` where the
+ * leaves are modelled surfaces that a collapse keeps and a thinning does not
+ * (`process_tree.py` says what was measured). `triangles` is at most 5 500 —
+ * under the 5 988 of `shrub_02_c`, the heaviest shrub before #4669, so the
+ * worst frame's eight shrubs are no heavier than they were
+ * (`realistic-budget.ts` §`REALISTIC_NEAR_MESHES`).
+ *
+ * | Object | Habit | Scan | Shipped |
+ * |---|---|--:|--:|
+ * | `othonna_cerarioides_g` | round: a low dome | 3 124 | 2 780 |
+ * | `othonna_cerarioides_d` | upright: a column of stems | 9 320 | 5 500 |
+ * | `fern_02_b` | low and spreading: a rosette of fronds | 2 384 | 2 384 |
+ * | `didelta_spinosa_small` | flowering: broad leaves and yellow flower heads | 38 888 | 5 334 |
+ */
+export const SHRUB_SCANS: readonly {
+  readonly id: string;
+  readonly object: string;
+  readonly triangles: number;
+  readonly foliage: 'auto' | 'all' | 'solid';
+}[] = [
+  { id: 'othonna_cerarioides', object: 'othonna_cerarioides_g', triangles: 5_500, foliage: 'auto' },
+  { id: 'othonna_cerarioides', object: 'othonna_cerarioides_d', triangles: 5_500, foliage: 'auto' },
+  { id: 'fern_02', object: 'fern_02_b', triangles: 2_384, foliage: 'all' },
+  { id: 'didelta_spinosa', object: 'didelta_spinosa_small', triangles: 5_500, foliage: 'solid' },
+];
+
+/**
+ * The five rocks #4669 adds, from two Poly Haven sets by one author — a
+ * mossy brown set for a wood's floor and a grey, lichened one for open
+ * ground: "from a small stone group to a boulder, matching the ground they
+ * stand on".
+ *
+ * `objects` is one rock of the set, or several that `process_rock.py` sets
+ * down together as ONE mesh (its `GROUP_LAYOUT`): a set's rocks share one
+ * material, so a group is still one draw call. `triangles` is at most 2 400,
+ * what `boulder_01` ships at, so the worst frame's twelve rocks are no
+ * heavier than they were.
+ *
+ * | File | What | Scan | Shipped |
+ * |---|---|--:|--:|
+ * | `rock_moss_slab` | a mossy slab, wider than tall | 11 000 | 1 800 |
+ * | `rock_moss_block` | a mossy boulder, as tall as wide | 10 589 | 1 800 |
+ * | `rock_field_low` | a low grey field stone | 8 000 | 1 800 |
+ * | `rock_field_block` | a grey boulder | 8 000 | 1 800 |
+ * | `rock_stone_group` | five stones, a big one and four smaller | 41 647 | 2 400 |
+ */
+export const ROCK_SCANS: readonly {
+  readonly file: string;
+  readonly id: string;
+  readonly objects: readonly string[];
+  readonly triangles: number;
+  readonly words: string;
+}[] = [
+  {
+    file: 'rock_moss_slab',
+    id: 'rock_moss_set_01',
+    objects: ['rock_moss_set_01_rock01'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_01_rock01), collapse-decimated from 11 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_moss_block',
+    id: 'rock_moss_set_01',
+    objects: ['rock_moss_set_01_rock04'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_01_rock04), collapse-decimated from 10 589 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_field_low',
+    id: 'rock_moss_set_02',
+    objects: ['rock_moss_set_02_rock10'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_02_rock10), collapse-decimated from 8 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_field_block',
+    id: 'rock_moss_set_02',
+    objects: ['rock_moss_set_02_rock11'],
+    triangles: 1_800,
+    words:
+      'one rock of the set (rock_moss_set_02_rock11), collapse-decimated from 8 000 to about 1 800 triangles',
+  },
+  {
+    file: 'rock_stone_group',
+    id: 'rock_moss_set_02',
+    objects: [
+      'rock_moss_set_02_rock07',
+      'rock_moss_set_02_rock08',
+      'rock_moss_set_02_rock09',
+      'rock_moss_set_02_rock12',
+      'rock_moss_set_02_rock13',
+    ],
+    triangles: 2_400,
+    words:
+      'five rocks of the set (rock07, rock08, rock09, rock12 and rock13) set down together as a group of stones — the first as scanned, each other smaller, turned and beside it, by the script’s committed layout — joined into one mesh and collapse-decimated from 41 647 to about 2 400 triangles',
+  },
+];
+
 export const SOURCES: readonly AssetSource[] = [
   polyHaven('farm_field', { type: 'hdri', resolution: '2k' }),
   polyHaven('asphalt_02', {
@@ -1917,6 +2123,13 @@ export const SOURCES: readonly AssetSource[] = [
   polyHaven('fir_sapling_medium', { type: 'model', resolution: '1k' }),
   polyHaven('shrub_02', { type: 'model', resolution: '1k' }),
   polyHaven('boulder_01', { type: 'model', resolution: '1k' }),
+  // #4669: four more shrubs, of three scans, and two sets of rocks.
+  ...[...new Set(SHRUB_SCANS.map((scan) => scan.id))].map((id) =>
+    polyHaven(id, { type: 'model', resolution: '1k', maps: [SHRUB_CUT_OUT_MAP] }),
+  ),
+  ...[...new Set(ROCK_SCANS.map((scan) => scan.id))].map((id) =>
+    polyHaven(id, { type: 'model', resolution: '1k' }),
+  ),
   ...STRUCTURE_TEXTURES.map((texture) =>
     polyHaven(texture.id, { type: 'texture', resolution: '1k', maps: ['Diffuse', 'nor_gl'] }),
   ),
@@ -2125,6 +2338,10 @@ export const PINNED_BLENDER = 'Blender 4.4.3';
  * owner's ruling on #3559, 2026-12-09; `ez-tree.ts` §`ezTreeThreeFault`). A
  * NEW tree is made on {@link EZ_TREE_THREE}, or this constant moves and every
  * row that names it is rewritten in the same change.
+ *
+ * ⚠️ **#4640 moved it, from 0.185.1 to 0.187.0**: it made every tree again —
+ * the six there were and fifteen more — on the three the app pins now, so
+ * every row was rewritten because every file was.
  */
 export const EZ_TREE_VERSION = '1.1.0';
 
@@ -2135,7 +2352,7 @@ export const PINNED_EZ_TREE = `EZ-Tree ${EZ_TREE_VERSION}`;
 export const EZ_TREE_PACKAGE = '@dgreenheck/ez-tree';
 
 /** The `three` release {@link PINNED_EZ_TREE} computed the committed trees with. */
-export const EZ_TREE_THREE = '0.185.1';
+export const EZ_TREE_THREE = '0.187.0';
 
 /**
  * The KTX-Software release every KTX2 file was encoded with, and the one a
@@ -2489,7 +2706,7 @@ export const GENERATED_FROM = 'this repository, generated';
  * The tools a generated tree is made with, in order: the generator on the
  * `three` it computes with, under the repository's own Node, then Blender.
  */
-export const GENERATED_TOOL = `${PINNED_EZ_TREE} on three ${EZ_TREE_THREE} under Node.js 24 (.nvmrc), then ${PINNED_BLENDER}`;
+export const GENERATED_TOOL = `${PINNED_EZ_TREE} on three ${EZ_TREE_THREE} under Node.js 26 (.nvmrc), then ${PINNED_BLENDER}`;
 
 /**
  * How an impostor strip is encoded — #618: ETC1S with its alpha, because the
@@ -2703,6 +2920,10 @@ export const TEXTURE_SCRIPT = 'blender/process_texture.py';
 /** The script that makes the house models and their atlas — #1585. */
 export const HOUSE_SCRIPT = 'blender/process_house_models.py';
 
+/** How a roadside model made again takes its colour — #4668. @see ROADSIDE_SCRIPT, steps 2L and 1B */
+const ROADSIDE_MADE_AGAIN_COLOUR =
+  "its colour the scan's own, read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) as one colour a scan vertex";
+
 /** The script that cuts a roadside model and colours it a vertex at a time — #1274. */
 export const ROADSIDE_SCRIPT = 'blender/process_roadside_model.py';
 
@@ -2780,6 +3001,29 @@ export const OUTPUTS: readonly OutputSpec[] = [
     modified:
       'collapse-decimated from 66 122 to about 2 400 triangles, its colour and normal maps downsized to 512 px and its roughness map dropped; stood on its base; ambient occlusion baked into a vertex colour against a ground plane',
   },
+  // #4669: four more shrubs, and five more rocks.
+  ...SHRUB_SCANS.map((scan) =>
+    plant(
+      scan.object,
+      scan.id,
+      scan.object,
+      String(scan.triangles),
+      scan.foliage,
+      SHRUB_OCCLUSION_SHARE,
+      shrubCutOutFile(scan.id),
+    ),
+  ),
+  ...ROCK_SCANS.map((scan): OutputSpec => ({
+    file: `${scan.file}.glb`,
+    from: scan.id,
+    recipe: {
+      how: 'blender',
+      script: 'blender/process_rock.py',
+      args: [scan.objects.join('+'), String(scan.triangles)],
+      images: 'ktx2',
+    },
+    modified: `${scan.words}, its colour and normal maps downsized to 512 px and its roughness map dropped; stood on its base; ambient occlusion baked into a vertex colour against a ground plane`,
+  })),
   ...[...STRUCTURE_TEXTURES, ...GROUND_BLEND_TEXTURES].flatMap((texture) => {
     const made = structureMapFiles(texture.id);
     return [
@@ -3052,12 +3296,26 @@ export const OUTPUTS: readonly OutputSpec[] = [
 
 /** One roadside model's GLB — #1274: its geometry, cut down, its colour in its vertices. */
 function roadsideOutput(model: RoadsideModel): OutputSpec {
-  const { id, triangles } = ROADSIDE_MODEL_SOURCES[model];
+  const { id, triangles, objects, lathe, boxes } = ROADSIDE_MODEL_SOURCES[model];
   return {
     file: REALISTIC_ROADSIDE_MODELS[model],
     from: id,
-    recipe: { how: 'blender', script: ROADSIDE_SCRIPT, args: [id, String(triangles)] },
-    modified: `collapse-decimated to about ${String(triangles)} triangles and stood on its base; its base colour read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) and kept as one colour a vertex; its materials, maps and texture coordinates dropped; edges past 40 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`,
+    recipe: {
+      how: 'blender',
+      script: ROADSIDE_SCRIPT,
+      args: [
+        (objects ?? [id]).join('+'),
+        String(triangles),
+        ...(lathe === undefined ? [] : ['lathe', String(lathe.sides), String(lathe.rings)]),
+        ...(boxes === true ? ['boxes'] : []),
+      ],
+    },
+    modified:
+      lathe !== undefined
+        ? `not collapsed but measured and made again as a body of revolution of ${String(lathe.sides)} sides and ${String(lathe.rings)} rings, standing on its base: its height cut into 48 slices and each slice into 16 sectors about the middle of its footprint, a slice's radius the median over its sectors of the farthest point of the scan's surface in each, the rings the lowest slice, the highest and those the others' straight lines miss by most, and its top closed with a fan; ${ROADSIDE_MADE_AGAIN_COLOUR}, each new vertex the mean of the 8 scan vertices nearest it; its materials, maps and texture coordinates dropped; edges past 65 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`
+        : boxes === true
+          ? `not collapsed but made again from ${String((objects ?? [id]).length)} of the scan's objects (${(objects ?? [id]).join(', ')}), each where the scan stands it and each the box it fills in its own frame, twelve triangles, the whole stood on its base; ${ROADSIDE_MADE_AGAIN_COLOUR}, each corner the mean of the 8 vertices of its own object nearest it; its materials, maps and texture coordinates dropped; every edge creased; geometry and vertex colour only, no picture`
+          : `collapse-decimated to about ${String(triangles)} triangles and stood on its base; its base colour read through each corner's texture coordinates from its colour map averaged to 32 cells a side (a flat colour where a material has no map) and kept as one colour a vertex; its materials, maps and texture coordinates dropped; edges past 40 degrees creased and the rest shaded smooth; geometry and vertex colour only, no picture`,
   };
 }
 
@@ -3210,11 +3468,20 @@ function middle(name: string, from: string, object: string, triangles: string): 
   };
 }
 
-/** A generated tree's full level, with the impostor strips its run renders — #1283. */
+/**
+ * A generated tree's full level, with the impostor strips its run renders —
+ * #1283. #4640: a tree drawn far off as another's
+ * (`generated-trees.ts` §`GeneratedTree.distantAs`) renders none, and its
+ * record says whose it is drawn as.
+ */
 function generatedFull(tree: GeneratedTree): OutputSpec {
   const species = speciesOf(tree);
   const [frameW, frameH] = species.impostor.frame;
   const [normalW, normalH] = species.impostor.normalFrame;
+  const distant =
+    tree.distantAs === undefined
+      ? ''
+      : `; it has no impostor strip of its own and is drawn far off as ${tree.distantAs}'s`;
   return {
     file: `${tree.name}.glb`,
     from: GENERATED_FROM,
@@ -3223,22 +3490,25 @@ function generatedFull(tree: GeneratedTree): OutputSpec {
       tree: tree.name,
       level: 'full',
       images: 'ktx2',
-      alsoWrites: [
-        {
-          file: `${tree.name}-impostor.ktx2`,
-          made: `${tree.name}-impostor.png`,
-          ktx2: IMPOSTOR_KTX2,
-          modified: `an eight-view impostor strip of the generated tree's full level, each view ${String(frameW)} by ${String(frameH)} px, rendered by Cycles on one thread before its maps are downsized`,
-        },
-        {
-          file: `${tree.name}-impostor-normals.ktx2`,
-          made: `${tree.name}-impostor-normals.png`,
-          ktx2: IMPOSTOR_NORMALS_KTX2,
-          modified: `the eight views of the generated tree's full level the impostor strip is rendered from, as NORMALS, each view ${String(normalW)} by ${String(normalH)} px: Cycles' normal pass on one thread, in the tree's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector`,
-        },
-      ],
+      alsoWrites:
+        tree.distantAs !== undefined
+          ? []
+          : [
+              {
+                file: `${tree.name}-impostor.ktx2`,
+                made: `${tree.name}-impostor.png`,
+                ktx2: IMPOSTOR_KTX2,
+                modified: `an eight-view impostor strip of the generated tree's full level, each view ${String(frameW)} by ${String(frameH)} px, rendered by Cycles on one thread before its maps are downsized`,
+              },
+              {
+                file: `${tree.name}-impostor-normals.ktx2`,
+                made: `${tree.name}-impostor-normals.png`,
+                ktx2: IMPOSTOR_NORMALS_KTX2,
+                modified: `the eight views of the generated tree's full level the impostor strip is rendered from, as NORMALS, each view ${String(normalW)} by ${String(normalH)} px: Cycles' normal pass on one thread, in the tree's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector`,
+              },
+            ],
     },
-    modified: `${species.words}, generated at the size wanted and neither decimated nor thinned: its wood and leaf cards are what ${PINNED_EZ_TREE} made from the seed ${String(tree.seed)} and the ${species.id} parameters in ${GENERATED_TREES_PATH}, scaled to metres; each leaf card ${'rects' in species.sprig ? `drawn from ${String(new Set(species.sprig.leaves.map((leaf) => leaf.cell)).size)} of ${species.sprig.source}'s photographed sprigs, each taken from its own rectangle of the twig atlas` : `a sprig drawn from ${species.sprig.source}'s scanned leaves`}, cut out by that atlas's own opacity map and toned by ${species.sprig.tone.join(', ')}, at ${String(species.sprig.pixels)} px with its normals at ${String(species.sprig.normalPixels)} px; ${species.bark.source}'s colour and normal maps downsized to ${String(species.bark.pixels)} px and its other maps dropped; ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}`,
+    modified: `${species.words}, generated at the size wanted and neither decimated nor thinned: its wood and leaf cards are what ${PINNED_EZ_TREE} made from the seed ${String(tree.seed)} and the ${species.id} parameters in ${GENERATED_TREES_PATH}, scaled to metres; each leaf card ${'rects' in species.sprig ? `drawn from ${String(new Set(species.sprig.leaves.map((leaf) => leaf.cell)).size)} of ${species.sprig.source}'s photographed sprigs, each taken from its own rectangle of the twig atlas` : `a sprig drawn from ${species.sprig.source}'s scanned leaves`}, cut out by that atlas's own opacity map and toned by ${species.sprig.tone.join(', ')}, at ${String(species.sprig.pixels)} px with its normals at ${String(species.sprig.normalPixels)} px; ${species.bark.source}'s colour and normal maps downsized to ${String(species.bark.pixels)} px and its other maps dropped; ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}${distant}`,
   };
 }
 
@@ -3295,17 +3565,47 @@ export function generatedInputDigest(
 }
 
 /** A plant with no impostor: a shrub stands in the near field or not at all. */
-function plant(name: string, from: string, object: string, triangles: string): OutputSpec {
+function plant(
+  name: string,
+  from: string,
+  object: string,
+  triangles: string,
+  foliage: 'auto' | 'all' | 'solid' = 'all',
+  /** #4669: how much of its baked occlusion it keeps, where that is not all of it. */
+  occlusionShare?: number,
+  /** #4669: the scan's own opacity map, beside its glTF, where its glTF leaves it out. */
+  cutOut?: string,
+): OutputSpec {
+  // #4669: what was done to it, by how its foliage was cut down. `all` is the
+  // sentence `shrub_02`'s rows have always carried, to the letter.
+  const cut = {
+    all: 'foliage thinned by whole cards and each survivor grown',
+    auto: 'its wood collapse-decimated, its foliage thinned by whole cards and each survivor grown',
+    solid: `the whole plant, whose leaves are modelled surfaces, welded and collapse-decimated to about ${triangles} triangles`,
+  }[foliage];
   return {
     file: `${name}.glb`,
     from,
     recipe: {
       how: 'blender',
       script: TREE_SCRIPT,
-      args: [object, triangles, 'none', 'all'],
+      // The script's own defaults where no share is named, so the two shrubs
+      // made before #4669 are run by the arguments they always were.
+      args:
+        occlusionShare === undefined
+          ? [object, triangles, 'none', foliage]
+          : [
+              object,
+              triangles,
+              'none',
+              foliage,
+              'maps',
+              String(occlusionShare),
+              ...(cutOut === undefined ? [] : [cutOut, 'rounded']),
+            ],
       images: 'ktx2',
     },
-    modified: `one object of the pack (${object}); foliage thinned by whole cards and each survivor grown, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}`,
+    modified: `one object of the pack (${object}); ${cut}, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour${occlusionShare === undefined ? '' : ` and ${String(occlusionShare)} of it kept`}${cutOut === undefined ? '' : `; its leaves cut out by the scan's own opacity map (${cutOut}), which its glTF leaves out, written into its colour map's alpha with each leaf's colour bled past its edge, and its materials made the one that reads it; its normals rounded to the plant's own shape and its faces wound to agree`}; then ${GLB_IMAGES_WORDS}`,
   };
 }
 

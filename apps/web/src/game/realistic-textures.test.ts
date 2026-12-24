@@ -54,6 +54,7 @@ import {
   type RiderPart,
 } from './bicycle';
 import { WOOD_SWAY_SHARE } from './foliage-light';
+import { LOAD_MARK_PREFIX } from './load-marks';
 import {
   decorationsFor,
   HOLIDAY_DECORATIONS,
@@ -91,23 +92,27 @@ import {
 import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
 import { qualitySettings, REALISTIC_LADDER } from './quality';
+import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
 import { scatterSeed } from './scatter';
-import { siteAt, siteSpacing, type Site } from './settlements';
+import { SHADE_PIECES } from './shade-window';
+import { siteAt, siteSpacing, STRUCTURE_FOOTPRINTS, type Site } from './settlements';
 import { streetsAt } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import { sceneFrame } from './scene';
 import { REALISTIC_HORIZON_HAZE_SHARE } from './realistic-light';
 import { seasonOn, type Season } from './season';
 import { atStartLine } from './simulation';
+import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
   groundColourIn,
   roofSnowIn,
   routeHemisphere,
   routeLatitudeMagnitude,
   type SunStyle,
+  snowCoverIn,
   vergeSlushIn,
 } from './world';
 import { FOLIAGE_TINT, packedInstanceTint } from './instance-tint';
@@ -152,9 +157,12 @@ import {
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
   type RealisticTrees,
+  type RealisticWorldOutcome,
 } from './realistic-assets';
-import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
-import { GROWN_SPECIES, growTree } from './grown-trees';
+import { GROWN_BARK_PIXELS, GROWN_WEAR, leafCellTransform } from './grown-maps';
+import { PLANTED_GROWN_SPECIES as GROWN_SPECIES, plantedGrownMapFiles } from './grown-maps-testing';
+import { growTree } from './grown-trees';
+import { SCENERY_SETTINGS, shapeNameFor } from './scenery-plan';
 import {
   accessorValues,
   chainLinkFacts,
@@ -441,9 +449,10 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       REALISTIC_RIDER_MAP_NAMES.length +
       // #966: the wordmark; #3279: the road signs' atlas.
       2 +
-      // #3322: the grown species' leaf atlas and barks, each ONCE: six species
-      // read the one atlas through six textures over one image.
-      grownMapFiles().length +
+      // #3322: the grown species' leaf atlas, ONCE: every species reads the
+      // one atlas through a texture of its own over one image. #4640: and no
+      // bark, since no setting plants a tree grown in code.
+      plantedGrownMapFiles().length +
       REALISTIC_VEGETATION_KINDS.flatMap((kind) => REALISTIC_VEGETATION[kind]).reduce(
         (sum, model) =>
           sum +
@@ -1220,16 +1229,14 @@ describe('another rider body is fetched when a ride first draws it, and once —
 
     const failed = renderer.riderBodyOfWorld(world, 'female', loaders);
     // Joined while it is in flight, failed or not: one ask.
-    expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).toBe(failed);
+    expect(renderer.riderBodyOfWorld(world, 'female', loaders)).toBe(failed);
     await expect(failed).rejects.toThrow('offline');
     expect(asks).toBe(1);
     expect(world.otherBodies.size).toBe(0);
 
     // PR #2845's review: kept, the failure drew her as the default rider on
     // every later ride of the visit. The next ask is a new load.
-    await expect(renderer.riderBodyOfWorld(world, 'female', loaders as never)).rejects.toThrow(
-      'offline',
-    );
+    await expect(renderer.riderBodyOfWorld(world, 'female', loaders)).rejects.toThrow('offline');
     expect(asks).toBe(2);
   });
 
@@ -4150,9 +4157,10 @@ describe('the generated trees, loaded and drawn through the product’s own path
       expect([...asked].sort(), String(set)).toEqual(
         [...Object.values(REALISTIC_GROWN_LEAVES), ...worn].sort(),
       );
-      expect(asked.includes(REALISTIC_GROWN_BARK.spruce.colour), String(set)).toBe(
-        set !== 'scanned-conifers',
-      );
+      // #4640: no setting plants a tree grown in code, so no bark is asked
+      // for with either set — the spruce's was, with the generated firs.
+      expect(plantedGrownMapFiles()).toEqual(Object.values(REALISTIC_GROWN_LEAVES));
+      expect(asked.includes(REALISTIC_GROWN_BARK.spruce.colour), String(set)).toBe(false);
       const barks = new Set<object>();
       for (const kind of REALISTIC_VEGETATION_KINDS) {
         const grown = GROWN_SPECIES.filter(
@@ -4226,11 +4234,14 @@ describe('the generated trees, loaded and drawn through the product’s own path
         });
       }
       if (set === undefined || set === 'generated') {
-        // #3322: four grown trees, four barks.
-        expect(barks.size).toBe(GROWN_BARK_NAMES.length);
-        expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(7);
-        expect(belt.levelsOf('tree-conifer').full).toHaveLength(3);
-        expect(belt.levelsOf('shrub').full).toHaveLength(4);
+        // #3322: four grown trees, four barks — until #4640, which plants
+        // none of them: fifteen committed broadleaves and six conifers.
+        expect(barks.size).toBe(0);
+        expect(belt.levelsOf('tree-broadleaf').full).toHaveLength(15);
+        expect(belt.levelsOf('tree-conifer').full).toHaveLength(6);
+        // #4669: six scanned shrubs and the two grown, and six rocks.
+        expect(belt.levelsOf('shrub').full).toHaveLength(8);
+        expect(belt.levelsOf('rock').full).toHaveLength(6);
       }
       // And the triangles drawn are the committed files', variant by variant
       // — the broadleaves', and since #1294 the conifers', which differ
@@ -4248,10 +4259,14 @@ describe('the generated trees, loaded and drawn through the product’s own path
         });
       }
       // Only the one set's textures are held: the other's are never fetched.
+      // #4640: one strip a tree that has one — the first of a species.
       const models = renderer.realisticTextureReport().filter((each) => each.role === 'impostor');
       expect(models).toHaveLength(
-        expected['tree-broadleaf'].length + expected['tree-conifer'].length,
+        [...expected['tree-broadleaf'], ...expected['tree-conifer']].filter(
+          (model) => model.impostor !== undefined,
+        ).length,
       );
+      expect(models.length).toBe(set === 'scanned-conifers' ? 5 + 2 : 7);
     }
   }, 120_000);
 
@@ -4290,7 +4305,11 @@ describe('the generated trees, loaded and drawn through the product’s own path
         // #639: bark and leaves are one material's two layers, so one call a level.
         expect(full, model.name).toHaveLength(1);
         expect(middle, model.name).toHaveLength(1);
-        expect(levels.impostor[variant], model.name).toBeDefined();
+        // #4640: a strip of its own only where it is its species' distant
+        // picture; the others are drawn far off in that one's mesh, below.
+        expect(levels.impostor[variant] !== undefined, model.name).toBe(
+          model.distantAs === undefined,
+        );
         const [near] = full;
         const [mid] = middle;
         if (near === undefined || mid === undefined) throw new Error(`${model.name}: no mesh`);
@@ -4320,9 +4339,24 @@ describe('the generated trees, loaded and drawn through the product’s own path
       expect(middle).toHaveLength(slots.middle);
       // And every tree from the far band's edge outward is its impostor.
       expect(impostor.sort((a, b) => a - b)).toEqual([65, 75, 85, 95]);
-      // Each in the mesh of ITS variant: the tree at 10 m is the tenth, variant 3.
-      const nearest = DISTANCES.indexOf(10) % variants;
+      // Each in the mesh of ITS shape: the tree at 10 m is the tenth, and
+      // with no setting it is the wild's shape for its variant (#4640: which
+      // is no longer the variant itself, there being more shapes than the
+      // wild draws).
+      const shape = shapeNameFor(kind, undefined, DISTANCES.indexOf(10) % variants);
+      const nearest = generated.findIndex((model) => model.name === shape);
+      expect(nearest).toBeGreaterThanOrEqual(0);
       expect(drawnAt(levels.full[nearest]?.[0])).toContain(10);
+      // #4640: and far off each is in the mesh of its species' one picture —
+      // none in a mesh of its own unless it IS that picture, and none lost.
+      DISTANCES.filter((z) => z >= 65).forEach((z) => {
+        const name = shapeNameFor(kind, undefined, DISTANCES.indexOf(z) % variants);
+        const model = generated.find((each) => each.name === name);
+        const picture = generated.findIndex(
+          (each) => each.name === (model?.distantAs ?? model?.name),
+        );
+        expect(drawnAt(levels.impostor[picture]), `${name} at ${String(z)} m`).toContain(z);
+      });
     },
     120_000,
   );
@@ -4345,8 +4379,12 @@ describe('the generated trees, loaded and drawn through the product’s own path
 
       generated.forEach((model, variant) => {
         const near = levels.full[variant]?.[0];
-        const strip = levels.impostor[variant];
+        // #4640: read against the strip it is drawn far off in — its own, or
+        // the first of its species'.
+        const pictured = model.distantAs ?? model.name;
+        const strip = levels.impostor[generated.findIndex((each) => each.name === pictured)];
         if (near === undefined || strip === undefined) throw new Error(`${model.name}: no mesh`);
+        expect(levels.impostor[variant] === strip, model.name).toBe(model.distantAs === undefined);
 
         // #630, the breeze: the meshes sway, the leaves by all of it and the
         // wood by its small share — bark is layer 0, as the file orders them.
@@ -4377,14 +4415,16 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(strip.material.uniforms?.['stripNormals']?.value, model.name).toBeTruthy();
         expect(strip.material.uniforms?.['strip']?.value, model.name).toBeTruthy();
         expect(Number(strip.material.defines?.['FRAMES']), model.name).toBe(8);
-        // The quad is as tall as the strip's frame, in the tree's own units.
+        // The quad is as tall as the strip's frame, in the units of the tree
+        // the strip is a picture of.
         const facts = modelFacts(join(PUBLIC, 'realistic', model.file));
+        const picture = modelFacts(join(PUBLIC, 'realistic', `${pictured}.glb`));
         expect(Number(strip.material.defines?.['QUAD_H']), model.name).toBeCloseTo(
-          Number(facts.extras['oyl_impostor_scale']),
+          Number(picture.extras['oyl_impostor_scale']),
           4,
         );
         expect(Number(strip.material.defines?.['TREE_HEIGHT']), model.name).toBeCloseTo(
-          Number(facts.extras['oyl_scan_height']),
+          Number(picture.extras['oyl_scan_height']),
           4,
         );
 
@@ -4436,6 +4476,40 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(blob.halfAcross).toBeLessThan(2.5);
         expect(blob.height).toBeGreaterThan(2);
       }
+
+      // #4640, for #4682's shade: every committed tree lists itself in the
+      // frame as the wild's do. Stood near, in a setting that plants it, it
+      // is drawn in its OWN mesh and is the frame's one ground caster, where
+      // it stands and as wide and tall as a tree.
+      for (const [variant, model] of generated.entries()) {
+        const planted = SCENERY_SETTINGS.flatMap((setting) =>
+          [0, 1, 2, 3, 4, 5].map((slot) => ({ setting, slot })),
+        ).find(({ setting, slot }) => shapeNameFor(kind, setting, slot) === model.name);
+        if (planted === undefined) throw new Error(`${model.name}: no setting plants it`);
+        belt.update(
+          [
+            {
+              kind,
+              x: X,
+              y: 0,
+              z: 10,
+              rotation: 0,
+              scale: 1,
+              variant: planted.slot,
+              setting: planted.setting,
+            },
+          ],
+          POSE,
+        );
+        expect(drawnAt(levels.full[variant]?.[0]), model.name).toEqual([10]);
+        const listed = belt.grounded.casters.slice(0, belt.grounded.count);
+        expect(listed, model.name).toHaveLength(1);
+        expect(listed[0]?.x, model.name).toBe(X);
+        expect(listed[0]?.z, model.name).toBe(10);
+        expect(listed[0]?.round, model.name).toBe(true);
+        expect(listed[0]?.halfAcross ?? 0, model.name).toBeGreaterThan(0.5);
+        expect(listed[0]?.height ?? 0, model.name).toBeGreaterThan(2);
+      }
     },
     120_000,
   );
@@ -4478,9 +4552,9 @@ describe('the generated trees, loaded and drawn through the product’s own path
       readonly full: PrepassedMesh;
       readonly prepass: PrepassedMesh;
     }[];
-    // One pre-pass for every fir mesh at the full and the middle level — two
-    // shapes, two levels — and none for a broadleaf.
-    // (#3252: and the spruce grown in code, which is a conifer too.)
+    // One pre-pass for every conifer mesh at the full and the middle level —
+    // six shapes since #4640, the pine among them, two levels — and none for
+    // a broadleaf. (#3252: and a conifer grown in code, where one is planted.)
     const grownConifers = GROWN_SPECIES.filter((species) => species.kind === 'tree-conifer');
     expect(firs).toHaveLength(2 * (REALISTIC_CONIFERS.generated.length + grownConifers.length));
     expect(prepasses).toHaveLength(firs.length);
@@ -5088,8 +5162,9 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
         roof.onBeforeCompile(shader, undefined);
         return shader.uniforms['oylRoofSnow']?.value;
       };
-      // #1692: the verge's slush, read back through the ground's own program.
-      const vergeSlush = (view: GameView): unknown => {
+      // #1692: the verge's slush, read back through the ground's own program;
+      // #4710: and the ground's snow cover, through the same.
+      const groundUniform = (view: GameView, name: string): unknown => {
         const ground = (view as unknown as StagedView).terrainMesh.material as {
           onBeforeCompile(shader: unknown, renderer: unknown): void;
         };
@@ -5098,12 +5173,14 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
           vertexShader:
             '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}',
           fragmentShader:
-            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <fog_fragment>\n}',
+            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}',
           defines: {},
         };
         ground.onBeforeCompile(shader, undefined);
-        return shader.uniforms['oylVergeSlush']?.value;
+        return shader.uniforms[name]?.value;
       };
+      const vergeSlush = (view: GameView): unknown => groundUniform(view, 'oylVergeSlush');
+      const groundSnow = (view: GameView): unknown => groundUniform(view, 'oylGroundSnow');
 
       /**
        * #1686: the ground the horizon ridge was hazed from, sRGB channels out of
@@ -5137,6 +5214,9 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, snowedGround);
       expect(vergeSlushIn(frame.world, 1)).toBeGreaterThan(0.5);
       expect(vergeSlush(realistic)).toBe(vergeSlushIn(frame.world, 1));
+      // #4710: and the ground's photograph is told the same snow the colour was mixed by.
+      expect(snowCoverIn(frame.world, 1)).toBeGreaterThan(0.5);
+      expect(groundSnow(realistic)).toBe(snowCoverIn(frame.world, 1));
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.
@@ -5148,6 +5228,18 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(stylised, renderer.HORIZON_HAZE_SHARE, frame.world.groundColour);
       expect(vergeSlush(realistic)).toBe(0);
 
+      // #4723, from #4724's review: a day when the winter and the snow cover
+      // DIFFER. On 20 January both are 1 here, so a ground told the winter in
+      // the snow cover's place read the same. On 1 March the winter is 0.43
+      // deep and the snow covers 0.35 of this town's ground.
+      const thawing = on(3, 1);
+      const thawingCover = snowCoverIn(frame.world, thawing.nature.winter);
+      expect(thawingCover).toBeGreaterThan(0.2);
+      expect(thawingCover).toBeLessThan(thawing.nature.winter - 0.05);
+      realistic.setSeason(thawing);
+      realistic.render(framed());
+      expect(groundSnow(realistic)).toBe(thawingCover);
+
       // And the realistic world's summer is today's ground, with bare roofs.
       realistic.setSeason(summer);
       realistic.render(framed());
@@ -5156,11 +5248,288 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       expect(roofSnow('model')).toBe(0);
       hazedFrom(realistic, REALISTIC_HORIZON_HAZE_SHARE, frame.world.groundColour);
       expect(vergeSlush(realistic)).toBe(0);
+      expect(groundSnow(realistic)).toBe(0);
+
+      // #4728: and how far down the near snow's grain is read, which the view
+      // writes for its own drawing buffer and rung, through the same program.
+      // The pictured frame first: 800 pixels tall, a rung with no bias.
+      const grainLevels = (): unknown => groundUniform(realistic, 'oylSnowGrainLevels');
+      realistic.resize(1280, 800);
+      realistic.render(framed());
+      expect(grainLevels()).toBe(SNOW_GRAIN_BLUR_LEVELS);
+      // A display with a pixel ratio of 2: a buffer twice as tall, one level more.
+      vi.stubGlobal('devicePixelRatio', 2);
+      realistic.resize(1280, 800);
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(SNOW_GRAIN_BLUR_LEVELS + 1, 12);
+      // A rung at half the pixels with a bias of its own: back to the pictured
+      // buffer, and the rung's level taken off what the program adds to it.
+      realistic.setQuality({ ...top, renderScale: 0.5, textureLodBias: 1 });
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(SNOW_GRAIN_BLUR_LEVELS - 1, 12);
+      // An upright frame, whose lens is opened to a right angle: fewer levels.
+      realistic.setQuality(top);
+      realistic.resize(800, 1280);
+      realistic.render(framed());
+      expect(grainLevels()).toBeCloseTo(
+        SNOW_GRAIN_BLUR_LEVELS + Math.log2((2 * 1280 * Math.tan((35 * Math.PI) / 180)) / 800),
+        12,
+      );
     } finally {
       stylised.destroy();
       realistic.destroy();
     }
   }, 120_000);
+});
+
+describe('the shade worked out on the device, baked by a view from the frames it draws — #4682', () => {
+  it('bakes a window a piece a frame, hands the ground its textures, gives it up on the first rung down and its code up with the surface detail', async () => {
+    // `ThreeGameView.render` itself, on the loaded world, as §"#1623" above
+    // has it: nothing here calls `ShadeWindow.step` or `apply`. The world is
+    // the one that case loaded (`loadedForAView`), so this pays for a view
+    // and its frames. What the GPU then draws is `game.browser.spec.ts` §"#4682".
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const buildings = mappedBuildingsOf(
+      footprintPlans(town.corridor, land, town.profile, town.origin).plans,
+    );
+    const scene = await import('./scene');
+    const framed = (): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+        worldCorridor: town.corridor,
+        landClass: land,
+        mappedBuildings: buildings,
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+      });
+    const top = REALISTIC_LADDER[0];
+    const last = REALISTIC_LADDER.at(-1);
+    if (top === undefined || last === undefined) throw new Error('no realistic rung');
+    // Non-vacuity: the last rung is the one without the surface detail.
+    expect(top.surfaceDetail).toBe(true);
+    expect(last.surfaceDetail).toBe(false);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const realistic = renderer.threeGameRenderer.create(blindCanvas(), top);
+    const stylised = renderer.threeGameRenderer.create(blindCanvas(), qualitySettings(0));
+    try {
+      // The stylised world draws no shade and holds no window.
+      expect(renderer.shadeWindowOf(stylised)).toBeUndefined();
+      const shade = renderer.shadeWindowOf(realistic);
+      if (shade === undefined) throw new Error('the realistic view holds no window of shade');
+      /** The ground's own program, as three would compile it: its key and what it reads. */
+      const ground = (): {
+        key: string;
+        uniforms: Record<string, { value: unknown } | undefined>;
+      } => {
+        const material = (realistic as unknown as StagedView).terrainMesh.material as {
+          onBeforeCompile(shader: unknown, renderer: unknown): void;
+          customProgramCacheKey(): string;
+        };
+        const shader = {
+          uniforms: {} as Record<string, { value: unknown } | undefined>,
+          vertexShader:
+            '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}',
+          fragmentShader:
+            '#include <common>\n#include <normalmap_pars_fragment>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <color_fragment>\n#include <alphamap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}',
+          defines: {},
+        };
+        material.onBeforeCompile(shader, undefined);
+        return { key: material.customProgramCacheKey(), uniforms: shader.uniforms };
+      };
+
+      // A piece a frame, and nothing shown until the eighth has made it whole.
+      expect(shade.on).toBe(true);
+      for (let frame = 1; frame < SHADE_PIECES.length; frame += 1) {
+        realistic.render(framed());
+        expect(shade.pieces, String(frame)).toBe(frame);
+        expect(shade.schedule.shown, String(frame)).toBeUndefined();
+        expect(ground().uniforms['oylShadeShare']?.value, String(frame)).toBe(0);
+      }
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(1);
+      const camera = framed().camera;
+      expect(shade.schedule.shown?.centre).toEqual({ x: camera.x, y: camera.y, z: camera.z });
+      // The town's own trees were cast, from the frame's own list.
+      expect(shade.crowns.count).toBeGreaterThan(0);
+      // And the ground's program is built with the shade and reads this window's sun texture.
+      const shaded = ground();
+      expect(shaded.key).toContain('|oyl-shade');
+      expect(shade.sunTarget).toBeDefined();
+      expect(shaded.uniforms['oylShadeSun']?.value).toBe(shade.sunTarget?.texture);
+      expect(shaded.uniforms['oylShadeAbove']?.value).toBe(shade.aboveTarget?.texture);
+      expect(shaded.uniforms['oylShadeShare']?.value).toBeGreaterThan(0);
+      // A rider who has not moved bakes nothing more.
+      realistic.render(framed());
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      /** The road's and the ground's program keys, as the scene's meshes hold them. */
+      const keys = (): readonly string[] => renderer.realisticSurfaceKeysOf(realistic);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+
+      // The owner's page's `-shade` lever, which changes nothing else: both
+      // programs are built again without the shade, and the window is let go.
+      const drawn = {
+        groundBlend: true,
+        roadWear: true,
+        bounded: true,
+        tarmacHue: true,
+        variation: true,
+      };
+      renderer.realisticSurfacesOf(realistic, { ...drawn, shade: false });
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      // A frame, as the keys are read off the meshes it dresses; it bakes nothing.
+      realistic.render(framed());
+      expect(shade.pieces).toBe(SHADE_PIECES.length);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) {
+        expect(key).not.toContain('oyl-shade');
+        // Non-vacuity: still this rung's programs, the variation in them.
+        expect(key).toMatch(/\|tone|\|varied/);
+      }
+      renderer.realisticSurfacesOf(realistic, { ...drawn, shade: true });
+      expect(shade.on).toBe(true);
+      // A window let go is baked again from its first piece.
+      for (let frame = 0; frame < SHADE_PIECES.length; frame += 1) realistic.render(framed());
+      expect(shade.pieces).toBe(2 * SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(2);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+
+      // The FIRST rung down gives the shade up, before any of the world it
+      // shades (`QualitySettings.deviceShade`), and builds nothing to do it:
+      // no target and no bake, and the ground's own material still, the
+      // shade's code in it reading one texel that says "no shade".
+      const second = REALISTIC_LADDER[1];
+      if (second === undefined) throw new Error('no second realistic rung');
+      // Non-vacuity: the rung the shade goes on is not the one the detail goes on.
+      expect(top.deviceShade).toBe(true);
+      expect(second.deviceShade).toBe(false);
+      expect(second.surfaceDetail).toBe(true);
+      const worn = (): unknown => (realistic as unknown as StagedView).terrainMesh.material;
+      const before = worn();
+      realistic.setQuality(second);
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      expect(shade.aboveTarget).toBeUndefined();
+      realistic.render(framed());
+      realistic.render(framed());
+      expect(shade.pieces).toBe(2 * SHADE_PIECES.length);
+      expect(shade.schedule.shown).toBeUndefined();
+      expect(worn()).toBe(before);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+      const unshaded = ground();
+      expect(unshaded.uniforms['oylShadeShare']?.value).toBe(0);
+      const texel = unshaded.uniforms['oylShadeSun']?.value as {
+        image: { width: number; height: number };
+      };
+      expect([texel.image.width, texel.image.height]).toEqual([1, 1]);
+      expect(unshaded.uniforms['oylShadeAbove']?.value).toBe(texel);
+      // And the top rung bakes it again from the first piece, the material still the same one.
+      realistic.setQuality(top);
+      expect(shade.on).toBe(true);
+      for (let frame = 0; frame < SHADE_PIECES.length; frame += 1) realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length);
+      expect(shade.schedule.bakes).toBe(3);
+      expect(worn()).toBe(before);
+      expect(ground().uniforms['oylShadeSun']?.value).toBe(shade.sunTarget?.texture);
+
+      // The ladder's last rung gives the shade's code up with the surface
+      // detail: no target, no bake, and a ground program with none of it.
+      realistic.setQuality(last);
+      expect(shade.on).toBe(false);
+      expect(shade.sunTarget).toBeUndefined();
+      realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length);
+      expect(keys()).toHaveLength(2);
+      for (const key of keys()) expect(key).not.toContain('oyl-shade');
+      expect(ground().uniforms['oylShadeSun']).toBeUndefined();
+      // And the top rung bakes again, from the first piece.
+      realistic.setQuality(top);
+      expect(shade.on).toBe(true);
+      realistic.render(framed());
+      expect(shade.pieces).toBe(3 * SHADE_PIECES.length + 1);
+      for (const key of keys()) expect(key).toContain('|oyl-shade');
+      expect(ground().uniforms['oylShadeShare']?.value).toBe(0);
+    } finally {
+      stylised.destroy();
+      realistic.destroy();
+    }
+  });
+
+  it('casts every building of the frame it bakes from: mapped, a village’s models, and its procedural structures', async () => {
+    // The lists a VIEW hands its window (`RealisticDrawing.shadeScenery`).
+    // This file is nightly: `shadeBoxLists`, which puts them together, is held
+    // in the merge gate by `mapped-blobs.test.ts` §"#4682".
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const buildings = mappedBuildingsOf(
+      footprintPlans(town.corridor, land, town.profile, town.origin).plans,
+    );
+    const scene = await import('./scene');
+    const framed = (along: number, mapped: boolean): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+        ...(mapped
+          ? { worldCorridor: town.corridor, landClass: land, mappedBuildings: buildings }
+          : {}),
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+      });
+    const structuresIn = (frame: ReturnType<typeof sceneFrame>): number =>
+      frame.scatter.filter((item) => Object.hasOwn(STRUCTURE_FOOTPRINTS, item.kind)).length;
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const view = renderer.threeGameRenderer.create(blindCanvas(), top);
+    try {
+      const shade = renderer.shadeWindowOf(view);
+      if (shade === undefined) throw new Error('the realistic view holds no window of shade');
+      /** The boxes a new window's first piece, the one that gathers, takes from `frame`. */
+      const gathered = (frame: ReturnType<typeof sceneFrame>): number => {
+        shade.setOn(false);
+        shade.setOn(true);
+        const before = shade.pieces;
+        view.render(frame);
+        expect(shade.pieces).toBe(before + 1);
+        return shade.boxes;
+      };
+
+      // On map data: every building the belt drew, and the structures beside them.
+      const mapped = framed(1_300, true);
+      const boxes = gathered(mapped);
+      const drawn = renderer.mappedBuildingStatsOf(view)?.stats.buildings ?? 0;
+      // Non-vacuity: both lists hold some, so neither can stand for the other.
+      expect(drawn).toBeGreaterThan(0);
+      expect(structuresIn(mapped)).toBeGreaterThan(0);
+      expect(boxes).toBe(drawn + structuresIn(mapped));
+
+      // Off it, in a village: every structure, a house model or its kind, and
+      // none of the buildings the map drew before.
+      const village = framed(2_300, false);
+      expect(gathered(village)).toBe(structuresIn(village));
+      // Non-vacuity: some are models, and some are not.
+      const houses = renderer.villageHouseStatsOf(view)?.houses ?? 0;
+      expect(houses).toBeGreaterThan(0);
+      expect(houses).toBeLessThan(structuresIn(village));
+    } finally {
+      view.destroy();
+    }
+  });
 });
 
 describe('a ride’s own frame draws the rider the athlete chose — #2839, PR #2845’s review', () => {
@@ -5518,6 +5887,37 @@ describe('the roadside models, loaded by the product’s own loader — #1274', 
       // shaft, under its ladder bar — not the stylised post's 4.6 m.
       const corner = plannerCornerRoute(150);
       const streets = streetsAt(corner, corridorOrigin(corner), 2, 0, corner.totalDistance);
+      // #4668: and the two scanned looks, read by the same loader and handed
+      // to the same belt — the street seat and the metal can, as their bytes say.
+      for (const [look, model] of [
+        ['street-seat', 'bench'],
+        ['metal-can', 'can'],
+      ] as const) {
+        const facts = roadsideFacts(join(shipped, REALISTIC_ROADSIDE_MODELS[model]));
+        const worn = drawing.furniture.lookShapeOf(look);
+        if (worn === undefined) throw new Error(`${look}: the drawing has no shape for it`);
+        expect(worn.getAttribute('position').count, look).toBe(facts.triangles * 3);
+        expect(worn.getAttribute('position').getY(0), look).toBeCloseTo(
+          facts.position[1] as number,
+          5,
+        );
+      }
+      // ...drawn on the top rung, and as the four kinds on the rung without the litter.
+      const seated = streets
+        .flatMap((street) => street.furniture)
+        .find((item) => item.look === 'street-seat');
+      if (seated === undefined) throw new Error('the fixture seats no street seat');
+      const [top, noLitter] = REALISTIC_LADDER;
+      if (top === undefined || noLitter === undefined) throw new Error('no realistic rungs');
+      expect([top.scenery.litter, noLitter.scenery.litter]).toEqual([true, false]);
+      drawing.setRung(top);
+      drawing.furniture.update(streets, seated);
+      expect(drawing.furniture.lookDrawnOf('street-seat')).toBeGreaterThan(0);
+      drawing.setRung(noLitter);
+      drawing.furniture.update(streets, seated);
+      expect(drawing.furniture.lookDrawnOf('street-seat')).toBe(0);
+      expect(drawing.furniture.drawnOf('bench')).toBeGreaterThan(0);
+      drawing.setRung(top);
       const lit = decorationsFor(
         streets,
         'winter-lights',
@@ -6133,5 +6533,374 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
     } finally {
       realistic.destroy();
     }
+  });
+});
+
+describe('the realistic world is made ready a part a task — #4709', () => {
+  /** The stand-ins a view needs for the frame clock Node has not got. */
+  function withoutAFrameClock(): void {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+  }
+
+  it('builds the drawing a belt at a time, and the view built in parts holds the scene `create` builds', async () => {
+    const renderer = await loadedForAView();
+    // The drawing's own steps: six places a view built in parts is put down
+    // between two belts, and one after each body of the people's bake.
+    const steps = renderer.realisticDrawingStepsOfLoadedWorld();
+    if (steps === undefined) throw new Error('no realistic world is loaded');
+    const people = renderer.peoplePoseOfLoadedWorld();
+    if (people === undefined) throw new Error('the loaded world holds no people');
+    expect(people.bodies).toBeGreaterThan(1);
+    let breaks = 0;
+    let next = steps.next();
+    while (next.done !== true) {
+      breaks += 1;
+      next = steps.next();
+    }
+    next.value.dispose();
+    expect(breaks).toBe(6 + people.bodies);
+
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const whole = renderer.threeGameRenderer.create(blindCanvas(), top);
+    const parts = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => false);
+    if (parts === undefined) throw new Error('the renderer built no view in parts');
+    try {
+      expect(renderer.drawnWorldOf(whole)).toBe('realistic');
+      expect(renderer.drawnWorldOf(parts)).toBe('realistic');
+      // Every mesh of the scene and what it wears, in the scene's own order.
+      const built = renderer.sceneMaterialsOf(parts);
+      expect(built.length).toBeGreaterThan(40);
+      expect(built).toEqual(renderer.sceneMaterialsOf(whole));
+    } finally {
+      whole.destroy();
+      parts.destroy();
+    }
+  });
+
+  it('leaves the people’s model at rest wherever their bake is put down, so two views built at once bake what one pass bakes', async () => {
+    // The model is the loaded world's, shared by every view: a body is posed
+    // in place and read back, so the bake may stop only with every bone back
+    // where it was. Two drawings are built here a step each in turn, as two
+    // views built a part a task run, and a third in one go.
+    const renderer = await loadedForAView();
+    const rest = renderer.peoplePoseOfLoadedWorld();
+    if (rest === undefined) throw new Error('the loaded world holds no people');
+    expect(rest.bones.length).toBeGreaterThan(100);
+    const inOneGo = renderer.realisticDrawingOfLoadedWorld();
+    const first = renderer.realisticDrawingStepsOfLoadedWorld();
+    const second = renderer.realisticDrawingStepsOfLoadedWorld();
+    if (inOneGo === undefined || first === undefined || second === undefined) {
+      throw new Error('no realistic world is loaded');
+    }
+    let one = first.next();
+    let other = second.next();
+    while (one.done !== true || other.done !== true) {
+      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
+      if (one.done !== true) one = first.next();
+      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
+      if (other.done !== true) other = second.next();
+    }
+    try {
+      const whole = inOneGo.people.animationTexels;
+      if (whole === undefined) throw new Error('the drawing baked no people');
+      // Non-vacuity: the bake wrote something.
+      expect(whole.some((value) => value !== 0)).toBe(true);
+      expect(one.value.people.animationTexels).toEqual(whole);
+      expect(other.value.people.animationTexels).toEqual(whole);
+    } finally {
+      inOneGo.dispose();
+      one.value.dispose();
+      other.value.dispose();
+    }
+  });
+
+  it('asks the canvas for no context when it is stopped before its first part', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const canvas = blindCanvas();
+    const asked = vi.spyOn(canvas, 'getContext');
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => true),
+    ).resolves.toBeUndefined();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('builds no further once it is stopped, hands no view over and lets go of what it built', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const canvas = blindCanvas();
+    const asked = vi.spyOn(canvas, 'getContext');
+    // three lets go of the canvas's context-loss listeners when it is disposed.
+    const letGo = vi.spyOn(canvas, 'removeEventListener');
+    // Not stopped as the context is made, and stopped from then on.
+    let asks = 0;
+    const view = await renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+      asks += 1;
+      return asks > 1;
+    });
+    expect(view).toBeUndefined();
+    expect(asked).toHaveBeenCalled();
+    expect(letGo).toHaveBeenCalled();
+  });
+
+  it('builds the view’s own steps a task each, and none after the one it is stopped at', async () => {
+    // The product's `createInParts`, not the drawing's generator beside it:
+    // `stopped` is asked before every slice, so its asks count the tasks the
+    // view was really built over. The clock is the test's, a slice gone at
+    // every read, so that every step is a task of its own on any runner.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+    let asks = 0;
+    const whole = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => {
+      asks += 1;
+      return false;
+    });
+    if (whole === undefined) throw new Error('the renderer built no view in parts');
+    try {
+      expect(renderer.drawnWorldOf(whole)).toBe('realistic');
+      // Before the context; before each of the eight slices the seven breaks
+      // between two belts make (one after the sky's prefilter, six in the
+      // drawing), and one more for each body of the people's bake; and
+      // before the view is handed over.
+      const bodies = renderer.peoplePoseOfLoadedWorld()?.bodies ?? 0;
+      expect(bodies).toBeGreaterThan(1);
+      expect(asks).toBe(1 + 8 + bodies + 1);
+    } finally {
+      whole.destroy();
+    }
+
+    // Stopped from the third ask: the sky's slice has run and no belt is built.
+    asks = 0;
+    const left = await renderer.threeGameRenderer.createInParts?.(blindCanvas(), top, () => {
+      asks += 1;
+      return asks >= 3;
+    });
+    expect(left).toBeUndefined();
+    // The third ask ends the slices, and the fourth is the one that lets go.
+    expect(asks).toBe(4);
+  });
+
+  it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
+    // `ThreeGameView.prepare` itself, on a context that counts the programs
+    // three asks it for. The scene's programs were all written in the task
+    // `prepare` was called in: the last of the three long tasks behind the
+    // loading screen. The clock is the test's, a slice gone at every read, so
+    // that every handful of meshes is a task of its own on any runner.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    let clock = 0;
+    /** The test's clock at each program and each draw the context was asked for. */
+    const programsAt: number[] = [];
+    const drawnAt: number[] = [];
+    const counting = new Proxy(context, {
+      get(target, property, receiver): unknown {
+        const answer: unknown = Reflect.get(target, property, receiver);
+        if (typeof answer !== 'function' || typeof property !== 'string') return answer;
+        if (property !== 'createProgram' && !property.startsWith('draw')) return answer;
+        return (...args: unknown[]): unknown => {
+          // A tick of its own, so a call is told from the read before it.
+          clock += 1;
+          (property === 'createProgram' ? programsAt : drawnAt).push(clock);
+          return (answer as (...given: unknown[]) => unknown)(...args);
+        };
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
+    const view = renderer.threeGameRenderer.create(canvas, top);
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+    try {
+      const town = mixedTownFixture();
+      const start = atStartLine(town.profile);
+      const frame = retainedFrame(
+        sceneFrame({
+          profile: town.profile,
+          origin: town.origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+          structureItems: REALISTIC_STRUCTURE_ITEMS,
+        }),
+      );
+      const before = programsAt.length;
+      let settled = false;
+      performance.clearMeasures();
+      const prepared = view.prepare(frame).then(() => {
+        settled = true;
+      });
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      // Staged, and the scene's programs not begun: the thread is handed back
+      // first. The three there are the window of shade's, whose first piece
+      // is baked as the frame is staged (#4682).
+      const inTheCallingTask = programsAt.length - before;
+      expect(inTheCallingTask).toBeLessThanOrEqual(3);
+      const writtenIn: number[] = [];
+      while (!settled) {
+        const had = programsAt.length;
+        await nextTask();
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        if (programsAt.length > had) writtenIn.push(programsAt.length - had);
+      }
+      await prepared;
+      // Non-vacuity: three did write programs, and over many tasks.
+      expect(programsAt.length - before - inTheCallingTask).toBeGreaterThan(20);
+      expect(writtenIn.length).toBeGreaterThan(5);
+      // Each step of it timed where a browser's tools read it, in the order
+      // they ran (`load-marks.ts`): which one a tablet's load ends on is the
+      // tablet's to say.
+      const timed = performance
+        .getEntriesByType('measure')
+        .filter((each) => each.name.startsWith(LOAD_MARK_PREFIX))
+        .sort((a, b) => a.startTime - b.startTime);
+      expect(timed.map((each) => each.name.slice(LOAD_MARK_PREFIX.length))).toEqual([
+        'staging',
+        'programs',
+        'links',
+        'first-draw',
+        'gpu',
+      ]);
+      // Each ends before the next begins: a part's length is all that is read
+      // of it, so one that ran on into the next would be read as its work.
+      timed.reduce((earlier, later) => {
+        expect(
+          earlier.startTime + earlier.duration,
+          `${earlier.name} ends before ${later.name} begins`,
+        ).toBeLessThanOrEqual(later.startTime);
+        return later;
+      });
+      const [staging, written, , firstDraw] = timed;
+      if (staging === undefined || written === undefined || firstDraw === undefined) {
+        throw new Error('a part is missing');
+      }
+      const within = (part: PerformanceEntry, at: number): boolean =>
+        at >= part.startTime && at <= part.startTime + part.duration;
+      // The shade's programs fall inside the staging, and the scene's inside
+      // the part named for them. Two at most are three's to write only as it
+      // draws, one of them to turn the sky into a cube map: inside the draw.
+      const asked = programsAt.slice(before);
+      expect(asked.slice(0, inTheCallingTask).filter((at) => !within(staging, at))).toEqual([]);
+      const outside = asked.slice(inTheCallingTask).filter((at) => !within(written, at));
+      expect(outside.length).toBeLessThanOrEqual(2);
+      expect(outside.filter((at) => !within(firstDraw, at))).toEqual([]);
+      // And the warm-up's draws fall inside theirs: every draw after the
+      // programs were written.
+      const warmUp = drawnAt.filter((at) => at > written.startTime + written.duration);
+      expect(warmUp.length).toBeGreaterThan(10);
+      expect(warmUp.filter((at) => !within(firstDraw, at))).toEqual([]);
+    } finally {
+      view.destroy();
+      performance.clearMeasures();
+    }
+  });
+
+  /**
+   * A fresh renderer whose every place to put the load's work down IS one: a
+   * task break each time, counted, where the product takes one only once a
+   * slice is spent. So what is held is where the breaks are, on any runner.
+   */
+  async function breakingRenderer(onBreak: (renderer: Renderer, breaks: number) => void): Promise<{
+    readonly renderer: Renderer;
+    readonly breaks: () => number;
+  }> {
+    vi.resetModules();
+    let breaks = 0;
+    const loading: { renderer?: Renderer } = {};
+    vi.doMock('./steps', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./steps')>();
+      return {
+        ...actual,
+        taskBreaks: () => async () => {
+          breaks += 1;
+          if (loading.renderer !== undefined) onBreak(loading.renderer, breaks);
+          await actual.nextTask();
+        },
+      };
+    });
+    undo.push(() => {
+      vi.doUnmock('./steps');
+      vi.resetModules();
+    });
+    loading.renderer = await import('./three-renderer');
+    return { renderer: loading.renderer, breaks: () => breaks };
+  }
+
+  /** The whole world, asked of `renderer` through the product's loaders, as {@link loadedOn} asks. */
+  function loadOf(renderer: Renderer, signal?: AbortSignal): Promise<RealisticWorldOutcome> {
+    const inner = renderer.compressedRealisticLoaders(device(TABLET), `${ORIGIN}/basis/`);
+    const at = (url: string): string => `${ORIGIN}${url}`;
+    return renderer.loadRealisticWorld(
+      {
+        model: (url) => inner.model(at(url)),
+        texture: (url) => inner.texture(at(url)),
+        sky: (url) => inner.sky(at(url)),
+        dispose: inner.dispose,
+      },
+      signal,
+    );
+  }
+
+  it('loads the same world when its own work is put down at every break', async () => {
+    const whole = (await loadedForAView()).realisticTextureReport();
+    const { renderer, breaks } = await breakingRenderer(() => undefined);
+    await expect(loadOf(renderer)).resolves.toEqual({ loaded: true });
+    // Every tree, shrub and rock, the sky, the models, and the shapes warmed after the swap.
+    expect(breaks()).toBeGreaterThan(40);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
+    expect(renderer.realisticTextureReport()).toEqual(whole);
+  });
+
+  it('stops at the break a load is aborted at, before the swap: nothing more is prepared and no world is kept', async () => {
+    const leave = new AbortController();
+    let abortedAt = -1;
+    const { renderer, breaks } = await breakingRenderer((_, count) => {
+      // The third break: among the trees, with most of the work still to do.
+      if (count === 3) {
+        abortedAt = count;
+        leave.abort();
+      }
+    });
+    await expect(loadOf(renderer, leave.signal)).resolves.toMatchObject({
+      loaded: false,
+      offline: false,
+    });
+    expect(abortedAt).toBe(3);
+    expect(breaks()).toBe(3);
+    expect(renderer.realisticWorldLoaded()).toBe(false);
+  });
+
+  it('warms no further shape once a load is aborted after the swap, and keeps the world', async () => {
+    const leave = new AbortController();
+    let abortedAt = -1;
+    const { renderer, breaks } = await breakingRenderer((loading, count) => {
+      // The first break with the world swapped in: the shapes are being warmed.
+      if (abortedAt < 0 && loading.realisticWorldLoaded()) {
+        abortedAt = count;
+        leave.abort();
+      }
+    });
+    await expect(loadOf(renderer, leave.signal)).resolves.toEqual({ loaded: true });
+    expect(abortedAt).toBeGreaterThan(40);
+    expect(breaks()).toBe(abortedAt);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
   });
 });

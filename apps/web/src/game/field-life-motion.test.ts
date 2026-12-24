@@ -1061,8 +1061,8 @@ describe('#4388 the bones', () => {
 
   it('writes a far animal its body’s bone alone', () => {
     const bones = bonesAt({ ahead: 0.5 }, true);
-    expect(Number.isNaN(bones[15] as number)).toBe(false);
-    expect(Number.isNaN(bones[16] as number)).toBe(true);
+    expect(Number.isNaN(bones[15])).toBe(false);
+    expect(Number.isNaN(bones[16])).toBe(true);
   });
 
   it('reads a rig only when it is whole', () => {

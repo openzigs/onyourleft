@@ -27,21 +27,11 @@
  */
 
 import type { GeographicPosition } from '@onyourleft/domain';
-import {
-  altitudeMetres,
-  beatsPerMinute,
-  degreesLatitude,
-  degreesLongitude,
-  geographicPosition,
-  kilocalories,
-  metres,
-  metresPerSecond,
-  revolutionsPerMinute,
-  seconds,
-  UnitError,
-  watts,
-} from '@onyourleft/domain';
+import { kilocalories, UnitError } from '@onyourleft/domain';
 
+import type { FaultList } from '../fault-list';
+import { faultList } from '../fault-list';
+import { DEGREES, MEASURE } from '../measures';
 import { ActivityXmlError } from './errors';
 import { extensionChannelOf, TCX_ACTIVITY_EXTENSION_V2 } from './extensions';
 import { formatIsoInstant, parseIsoInstant } from './iso-time';
@@ -55,6 +45,7 @@ import type {
   TrackLap,
   TrackPoint,
 } from './track';
+import { lapList, pointCount } from './track';
 import { finiteNumber, quantity } from './values';
 import { decimal, degrees, integer, XmlWriter } from './write';
 
@@ -118,11 +109,11 @@ function enumerated<T extends string>(
   admitted: readonly T[],
   what: string,
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): T | undefined {
   const trimmed = value.trim();
   const found = admitted.find((candidate) => candidate === trimmed);
-  if (found === undefined) {
+  if (found === undefined && faults.takes('invalid-value')) {
     faults.push(
       new ActivityXmlError(
         'invalid-value',
@@ -158,10 +149,11 @@ function emptyPoint(): PartialPoint {
 function positionOf(
   point: PartialPoint,
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): GeographicPosition | undefined {
   if (point.latitude === undefined && point.longitude === undefined) return undefined;
   if (point.latitude === undefined || point.longitude === undefined) {
+    if (!faults.takes('invalid-value')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-value',
@@ -173,8 +165,11 @@ function positionOf(
     );
     return undefined;
   }
+  if (!DEGREES.admits(point.latitude, point.longitude) && !faults.takes('invalid-value')) {
+    return undefined;
+  }
   try {
-    return geographicPosition(degreesLatitude(point.latitude), degreesLongitude(point.longitude));
+    return DEGREES.make(point.latitude, point.longitude);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -199,12 +194,13 @@ function positionOf(
  * loses data with no signal at all.
  *
  * @throws {ActivityXmlError} for a document that is not well-formed, that
- * carries a DOCTYPE, that ends mid-element, or whose root is not
- * `<TrainingCenterDatabase>`.
+ * carries a DOCTYPE, that ends mid-element, whose root is not
+ * `<TrainingCenterDatabase>`, or that holds more points than `MAXIMUM_POINTS`.
  */
 export function decodeTcx(text: string): TrackDecodeResult {
-  const faults: ActivityXmlError[] = [];
-  const laps: TrackLap[] = [];
+  const faults = faultList<ActivityXmlError>();
+  const listed = lapList(faults);
+  const held = pointCount();
 
   // A plain stack, popped in place. `path.slice(0, -1)` would allocate a new
   // array on every end tag — about six per track point, so ninety thousand
@@ -259,6 +255,7 @@ export function decodeTcx(text: string): TrackDecodeResult {
         };
       }
       if (element.local === 'Trackpoint') {
+        if (lap !== undefined) held.add(element.characterOffset);
         point = emptyPoint();
         pointOffset = element.characterOffset;
       }
@@ -297,29 +294,38 @@ export function decodeTcx(text: string): TrackDecodeResult {
 
       if (lap) {
         if (local === 'TotalTimeSeconds') {
-          lap.totalElapsedTime = quantity(value, seconds, 'Lap/TotalTimeSeconds', 0, faults);
+          lap.totalElapsedTime = quantity(
+            value,
+            MEASURE.duration,
+            'Lap/TotalTimeSeconds',
+            0,
+            faults,
+          );
           return;
         }
         if (local === 'DistanceMeters') {
-          lap.totalDistance = quantity(value, metres, 'Lap/DistanceMeters', 0, faults);
+          lap.totalDistance = quantity(value, MEASURE.distance, 'Lap/DistanceMeters', 0, faults);
           return;
         }
         if (readLapChild(lap, local, value, path, faults)) return;
         if (local === 'Lap') {
-          laps.push({
-            startTime: lap.startTime ?? lap.points[0]?.timestamp,
-            totalElapsedTime: lap.totalElapsedTime,
-            totalDistance: lap.totalDistance,
-            points: lap.points,
-            averageHeartRate: lap.averageHeartRate,
-            maxHeartRate: lap.maxHeartRate,
-            averageCadence: lap.averageCadence,
-            averagePower: lap.averagePower,
-            maxPower: lap.maxPower,
-            calories: lap.calories,
-            intensity: lap.intensity,
-            triggerMethod: lap.triggerMethod,
-          });
+          listed.add(
+            {
+              startTime: lap.startTime ?? lap.points[0]?.timestamp,
+              totalElapsedTime: lap.totalElapsedTime,
+              totalDistance: lap.totalDistance,
+              points: lap.points,
+              averageHeartRate: lap.averageHeartRate,
+              maxHeartRate: lap.maxHeartRate,
+              averageCadence: lap.averageCadence,
+              averagePower: lap.averagePower,
+              maxPower: lap.maxPower,
+              calories: lap.calories,
+              intensity: lap.intensity,
+              triggerMethod: lap.triggerMethod,
+            },
+            lap.characterOffset,
+          );
           lap = undefined;
           return;
         }
@@ -329,12 +335,13 @@ export function decodeTcx(text: string): TrackDecodeResult {
         startTime = readInstant(value, 'Activity/Id', 0, faults);
         return;
       }
-      if (local === 'Name' && path.includes('Creator') && creator === undefined) {
+      if (creator === undefined && local === 'Name' && path.includes('Creator')) {
         creator = value.trim();
       }
     },
   });
 
+  const laps = listed.laps;
   return {
     activity: {
       startTime: startTime ?? laps[0]?.points[0]?.timestamp,
@@ -344,7 +351,7 @@ export function decodeTcx(text: string): TrackDecodeResult {
       creator: creator === '' ? undefined : creator,
       laps,
     },
-    faults,
+    faults: [...faults],
   };
 }
 
@@ -359,17 +366,17 @@ function readLapChild(
   local: string,
   value: string,
   path: readonly string[],
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): boolean {
   const parent = path[path.length - 1];
   const offset = lap.characterOffset;
   if (parent === 'LX') {
     if (local === 'AvgWatts') {
-      lap.averagePower = quantity(value, watts, 'Lap extension AvgWatts', offset, faults);
+      lap.averagePower = quantity(value, MEASURE.power, 'Lap extension AvgWatts', offset, faults);
       return true;
     }
     if (local === 'MaxWatts') {
-      lap.maxPower = quantity(value, watts, 'Lap extension MaxWatts', offset, faults);
+      lap.maxPower = quantity(value, MEASURE.power, 'Lap extension MaxWatts', offset, faults);
       return true;
     }
     return false;
@@ -377,7 +384,7 @@ function readLapChild(
   if (local === 'Value' && parent === 'AverageHeartRateBpm') {
     lap.averageHeartRate = quantity(
       value,
-      beatsPerMinute,
+      MEASURE.heartRate,
       'Lap/AverageHeartRateBpm/Value',
       offset,
       faults,
@@ -387,7 +394,7 @@ function readLapChild(
   if (local === 'Value' && parent === 'MaximumHeartRateBpm') {
     lap.maxHeartRate = quantity(
       value,
-      beatsPerMinute,
+      MEASURE.heartRate,
       'Lap/MaximumHeartRateBpm/Value',
       offset,
       faults,
@@ -397,7 +404,7 @@ function readLapChild(
   if (parent !== 'Lap') return false;
   switch (local) {
     case 'Cadence':
-      lap.averageCadence = quantity(value, revolutionsPerMinute, 'Lap/Cadence', offset, faults);
+      lap.averageCadence = quantity(value, MEASURE.cadence, 'Lap/Cadence', offset, faults);
       return true;
     case 'Calories':
       lap.calories = unsignedShort(value, 'Lap/Calories', offset, faults);
@@ -435,11 +442,12 @@ function unsignedShort(
   value: string,
   what: string,
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): TrackLap['calories'] {
   const number = finiteNumber(value, what, offset, faults);
   if (number === undefined) return undefined;
   if (!Number.isInteger(number) || number < 0 || number > UNSIGNED_SHORT_MAX) {
+    if (!faults.takes('invalid-value')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-value',
@@ -460,16 +468,16 @@ function readPointChild(
   value: string,
   path: readonly string[],
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): boolean {
   if (path.includes('Extensions')) {
     const channel = extensionChannelOf(local);
     if (channel === 'power') {
-      point.power = quantity(value, watts, 'Trackpoint extension Watts', offset, faults);
+      point.power = quantity(value, MEASURE.power, 'Trackpoint extension Watts', offset, faults);
       return true;
     }
     if (channel === 'speed') {
-      point.speed = quantity(value, metresPerSecond, 'Trackpoint extension Speed', offset, faults);
+      point.speed = quantity(value, MEASURE.speed, 'Trackpoint extension Speed', offset, faults);
       return true;
     }
     return channel !== undefined;
@@ -486,19 +494,31 @@ function readPointChild(
       point.longitude = finiteNumber(value, 'Trackpoint/LongitudeDegrees', offset, faults);
       return true;
     case 'AltitudeMeters':
-      point.altitude = quantity(value, altitudeMetres, 'Trackpoint/AltitudeMeters', offset, faults);
+      point.altitude = quantity(
+        value,
+        MEASURE.altitude,
+        'Trackpoint/AltitudeMeters',
+        offset,
+        faults,
+      );
       return true;
     case 'DistanceMeters':
-      point.distance = quantity(value, metres, 'Trackpoint/DistanceMeters', offset, faults);
+      point.distance = quantity(
+        value,
+        MEASURE.distance,
+        'Trackpoint/DistanceMeters',
+        offset,
+        faults,
+      );
       return true;
     case 'Cadence':
-      point.cadence = quantity(value, revolutionsPerMinute, 'Trackpoint/Cadence', offset, faults);
+      point.cadence = quantity(value, MEASURE.cadence, 'Trackpoint/Cadence', offset, faults);
       return true;
     case 'Value':
       if (!path.includes('HeartRateBpm')) return false;
       point.heartRate = quantity(
         value,
-        beatsPerMinute,
+        MEASURE.heartRate,
         'Trackpoint/HeartRateBpm/Value',
         offset,
         faults,
@@ -513,12 +533,13 @@ function readInstant(
   value: string,
   what: string,
   offset: number,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): TrackPoint['timestamp'] {
   const trimmed = value.trim();
   if (trimmed === '') return undefined;
   const instant = parseIsoInstant(trimmed);
   if (instant === undefined) {
+    if (!faults.takes('invalid-timestamp')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-timestamp',

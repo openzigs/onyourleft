@@ -32,9 +32,12 @@ import {
   facadeKitWithLevers,
   LAYERS,
   LEVERS,
+  lookWithLevers,
   parseConfig,
   percentiles,
   rungWithLevers,
+  rungWithPixels,
+  SMOOTHINGS,
   seasonWithLevers,
   decorationsWithConfig,
   PROBE_DECORATIONS,
@@ -57,6 +60,13 @@ import {
 import { ANCHOR_KINDS, HOLIDAY_DECORATIONS } from '../../src/game/decorations';
 import { PLACES } from '../../src/demo/synthetic-road';
 import { REALISTIC_TREE_SETS, REALISTIC_TREES_DEFAULT } from '../../src/game/realistic-assets';
+import {
+  capRenderScale,
+  EDGE_SMOOTHINGS,
+  QUALITY_LADDER,
+  REALISTIC_LADDER,
+  type QualitySettings,
+} from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 
 describe('the realistic page’s configuration — ADR 0026 D-12', () => {
@@ -762,7 +772,14 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(LEVERS).toContain('ground-blend');
     expect(LEVERS).toContain('road-wear');
     expect(LEVERS).toContain('surface-bounds');
-    const drawn = { groundBlend: true, roadWear: true, bounded: true };
+    const drawn = {
+      groundBlend: true,
+      roadWear: true,
+      bounded: true,
+      tarmacHue: true,
+      variation: true,
+      shade: true,
+    };
     // No lever is the product, and no OTHER lever touches either surface.
     expect(surfacesWithLevers([])).toEqual(drawn);
     expect(surfacesWithLevers(parseConfig('?levers=-air,-crag,-texture-bias').leversOff)).toEqual(
@@ -786,6 +803,28 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
       groundBlend: false,
       roadWear: false,
     });
+    // #4639: the road's own hue and the surfaces' variation, each its own lever.
+    expect(surfacesWithLevers(parseConfig('?levers=-tarmac-hue').leversOff)).toEqual({
+      ...drawn,
+      tarmacHue: false,
+    });
+    expect(surfacesWithLevers(parseConfig('?levers=-surface-variation').leversOff)).toEqual({
+      ...drawn,
+      variation: false,
+    });
+    // #4682: and the shade worked out on the device, its own lever.
+    expect(LEVERS).toContain('shade');
+    expect(surfacesWithLevers(parseConfig('?levers=-shade').leversOff)).toEqual({
+      ...drawn,
+      shade: false,
+    });
+    // And the look is neither surface's: its lever leaves both as the product builds them.
+    expect(surfacesWithLevers(parseConfig('?levers=-clear-light').leversOff)).toEqual(drawn);
+    expect(lookWithLevers([])).toBe(true);
+    expect(lookWithLevers(parseConfig('?levers=-tarmac-hue,-surface-variation').leversOff)).toBe(
+      true,
+    );
+    expect(lookWithLevers(parseConfig('?levers=-clear-light').leversOff)).toBe(false);
     // And the URL round-trips, so a tablet row names the program it measured.
     expect(configQuery(parseConfig('?levers=-road-wear,-ground-blend'))).toBe(
       `?levers=${encodeURIComponent('-ground-blend,-road-wear')}`,
@@ -1107,5 +1146,108 @@ describe('an ordinary ride’s light and weather on the page — #3281', () => {
     for (const bad of ['clear', 'Dusk', 'snow']) {
       expect(() => parseConfig(`?look=${bad}`)).toThrow(/look is one of overcast/);
     }
+  });
+});
+
+describe('the page’s pixels: an edge smoothing and a render-scale ceiling — #4638', () => {
+  const top = REALISTIC_LADDER[0] as QualitySettings;
+
+  it('reads ?smooth= as the smoothing to draw, and refuses any other name', () => {
+    expect(DEFAULT_CONFIG.smooth).toBeUndefined();
+    expect(parseConfig('?at=700').smooth).toBeUndefined();
+    for (const mode of ['none', 'fxaa', 'msaa'] as const) {
+      expect(parseConfig(`?smooth=${mode}`).smooth).toBe(mode);
+    }
+    for (const bad of ['', 'FXAA', 'smaa', 'taa', '4']) {
+      expect(() => parseConfig(`?smooth=${bad}`), bad).toThrow(/smooth is one of none/);
+    }
+  });
+
+  it('reads ?scale= as a ceiling above 0 and at most 1, and refuses anything else', () => {
+    expect(DEFAULT_CONFIG.scale).toBeUndefined();
+    expect(parseConfig('?scale=0.83').scale).toBe(0.83);
+    expect(parseConfig('?scale=1').scale).toBe(1);
+    for (const bad of ['', ' ', '0', '-0.5', '1.01', '2', 'half', 'NaN']) {
+      expect(() => parseConfig(`?scale=${encodeURIComponent(bad)}`), bad).toThrow(
+        /scale is a render-scale ceiling above 0 and at most 1/,
+      );
+    }
+  });
+
+  it('writes both back into the query a run is reported under', () => {
+    expect(configQuery(parseConfig('?at=700&smooth=fxaa&scale=0.83'))).toBe(
+      '?at=700&smooth=fxaa&scale=0.83',
+    );
+    expect(configQuery(parseConfig('?at=700'))).toBe('?at=700');
+  });
+
+  it('hands the view the rung itself when the URL names neither', () => {
+    expect(rungWithPixels(top, { smooth: undefined, scale: undefined })).toBe(top);
+    // The rung's own smoothing, named: still the rung.
+    expect(rungWithPixels(top, { smooth: 'none', scale: undefined })).toBe(top);
+  });
+
+  it('draws the smoothing named in place of the rung’s own, and nothing else of the rung moves', () => {
+    expect(top.edgeSmoothing).toBe('none');
+    expect(rungWithPixels(top, { smooth: 'fxaa', scale: undefined })).toEqual({
+      ...top,
+      edgeSmoothing: 'fxaa',
+    });
+    expect(rungWithPixels(top, { smooth: 'msaa', scale: undefined })).toEqual({
+      ...top,
+      edgeSmoothing: 'msaa',
+    });
+  });
+
+  it('caps the render scale as the product caps one: a ceiling, never a floor', () => {
+    expect(top.renderScale).toBe(1);
+    expect(rungWithPixels(top, { smooth: undefined, scale: 0.83 })).toEqual({
+      ...top,
+      renderScale: 0.83,
+    });
+    // A rung already under the ceiling is drawn as the ladder says.
+    const floor = QUALITY_LADDER.at(-1) as QualitySettings;
+    expect(floor.renderScale).toBeLessThan(0.83);
+    expect(rungWithPixels(floor, { smooth: undefined, scale: 0.83 })).toBe(floor);
+    expect(rungWithPixels(top, { smooth: 'fxaa', scale: 0.67 })).toEqual({
+      ...top,
+      renderScale: 0.67,
+      edgeSmoothing: 'fxaa',
+    });
+  });
+
+  it('caps exactly as the product’s own ceiling does, on every rung of both ladders', () => {
+    for (const rung of [...REALISTIC_LADDER, ...QUALITY_LADDER]) {
+      for (const scale of [undefined, 1, 0.83, 0.67, 0.5, 0.25]) {
+        expect(rungWithPixels(rung, { smooth: undefined, scale }), rung.label).toEqual(
+          capRenderScale(rung, scale),
+        );
+      }
+    }
+  });
+
+  it('takes the smoothings the ladder names, from a module that imports only types from it', () => {
+    expect(SMOOTHINGS).toEqual(EDGE_SMOOTHINGS);
+    // The realistic specs load this module in Node, which cannot load the
+    // model files `quality.ts` reaches: a value import there is every one of
+    // those specs failing to load.
+    const source = readFileSync(fileURLToPath(new URL('./config.ts', import.meta.url)), 'utf8');
+    const fromQuality = source.match(/import [^;]*from '\.\.\/\.\.\/src\/game\/quality';/g) ?? [];
+    expect(fromQuality).toHaveLength(1);
+    expect(fromQuality[0]).toMatch(/^import type /);
+  });
+
+  it('is what the page hands its view, on every rung the ladder moves to', () => {
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toContain(
+      'rungWithPixels(rungWithLevers(worldRung(at), config.leversOff), config)',
+    );
+    // The view is made with it and every later rung is set through it.
+    expect(harness).toContain('threeGameRenderer.create(canvas, drawnRung(state))');
+    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(2);
+    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(2);
   });
 });

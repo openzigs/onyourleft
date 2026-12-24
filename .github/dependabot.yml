@@ -104,6 +104,20 @@ updates:
           - 'react'
           - 'react-dom'
           - '@types/react*'
+      # The device's X-Wing library, `packages/store`'s three exact pins (ADR
+      # 0109 D-2 condition 1, #4735). They pin one another exactly, so one
+      # moved alone leaves the lockfile with two copies of it, as #4613
+      # proposed for `@noble/hashes`. Grouped, what is on offer for the three
+      # comes as one pull request.
+      #
+      # ⚠️ A group joins the updates there are: on a Monday when only one of the
+      # three has a release, the pull request still holds only that one. And
+      # no pull request here is ready as proposed. A bump of these is a
+      # security change, read as a source difference before it merges
+      # (`packages/store/src/hpke-xwing.ts`), which #4651 did by hand.
+      noble:
+        patterns:
+          - '@noble/*'
 
   # The hosted VPS deploy's compose file (#3729): Caddy is pinned by tag and
   # digest, and Dependabot proposes the new pair. `docker-compose`, the docker

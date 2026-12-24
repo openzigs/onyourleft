@@ -50,6 +50,12 @@ import { MAXIMUM_SCENERY_VARIANTS } from './scenery-models';
 /** How hard the renderer is working. Lower is cooler. */
 export type QualityLevel = 0 | 1 | 2 | 3 | 4;
 
+/** The edge smoothings a rung may ask for — #4638. @see QualitySettings.edgeSmoothing */
+export const EDGE_SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const;
+
+/** One of {@link EDGE_SMOOTHINGS}. */
+export type EdgeSmoothing = (typeof EDGE_SMOOTHINGS)[number];
+
 /** What one quality level means to the renderer. */
 export interface QualitySettings {
   /**
@@ -387,6 +393,39 @@ export interface QualitySettings {
    */
   readonly textureLodBias: number;
   /**
+   * Whether the realistic world's soft shade is worked out on the device on
+   * this rung — [#4682](https://github.com/openzigs/onyourleft/issues/4682),
+   * [ADR 0117](../../../../docs/adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
+   * D-5.5, *"the quality ladder can switch the shade off"*: **`true` on
+   * {@link REALISTIC_LADDER}'s top rung and `false` on every other rung of
+   * both ladders.** So it is among the first things a ride gives up when
+   * frames run late (the maintainer's scope note on #4682, 2026-12-23), with
+   * the scenery cyclists and the litter, before any tree or building.
+   *
+   * A rung without it bakes nothing and holds none of the window's targets
+   * (`shade-window.ts` §`shadeWindowBytes`): no script for a bake, no pass
+   * and no texture read that leaves one texel.
+   *
+   * ⚠️ **It rebuilds no shader**, which is why it can be the first to go. The
+   * ladder climbs back up a rung when frames recover, and a program built
+   * again on every crossing would stall the frame that crosses. On a rung
+   * without it the ground's, the road's and the paths' programs keep the
+   * shade's code and read a one-texel texture that says "no shade"
+   * (`three-renderer.ts` §`NO_SHADE`); the code itself leaves the road's and
+   * the ground's programs only on the rung without {@link surfaceDetail},
+   * which is this ladder's last.
+   *
+   * ⚠️ **Read by the realistic world only**: every stylised rung carries
+   * `false`, and no stylised material is shaded by it.
+   *
+   * ## ⚠️ Provenance — a decision, not a measurement
+   *
+   * What the shade costs on the tablet is the owner's to read (validation
+   * 0002 Part AH, "#4682's rows"), with the owner's page's `?levers=-shade`
+   * as the control.
+   */
+  readonly deviceShade: boolean;
+  /**
    * Which of the two worlds this rung draws — [ADR 0026](../../../../docs/adr/0026-realistic-game-world.md)
    * D-3 and D-10.
    *
@@ -523,6 +562,10 @@ export interface QualitySettings {
    * {@link sceneryAt}, so a belt added to {@link OPTIONAL_SCENERY} without a
    * stop is a type error rather than a belt that is always on.
    *
+   * #4668: `litter` is the street furniture's looks too (`three-renderer.ts`
+   * §`FurnitureBelt.setLooks`) — a street's dressing, both of them, and
+   * neither a call: a rung without it draws the four kinds a street always had.
+   *
    * **Every key `true` on every stylised rung.** All but the decorations are
    * the realistic world's alone, and the stylised decorations stay as they
    * were: the stylised ladder is not changed by #3282.
@@ -546,6 +589,22 @@ export interface QualitySettings {
    * (`delivery/targets.ts`), well inside either reach.
    */
   readonly mappedBuildingReach: number;
+  /**
+   * How the frame's edges are smoothed — #4638: `none`, the world drawn
+   * straight to the canvas with no antialiasing, as it was before; `fxaa`, one
+   * pass over the finished frame; `msaa`, two samples a pixel
+   * (`three-renderer.ts` §`EdgeSmoother` has what each draws).
+   *
+   * ⚠️ **`none` on every rung of both ladders, and the ladder is not where a
+   * ride gets its smoothing.** What a smoothed frame costs is paid in pixels,
+   * and what a pixel is worth depends on the screen, so it is the device's
+   * starting choice, applied on top of the rung as its render-scale ceiling
+   * is: {@link startingEdgeSmoothing} and {@link smoothedRung}, which has the
+   * measurement. `msaa` is drawn by nothing a rider reaches; it stays
+   * drawable so that the measurement can be repeated on another device:
+   * `apps/web/browser/realistic.html?smooth=msaa`.
+   */
+  readonly edgeSmoothing: EdgeSmoothing;
   /** A human-readable name, for the diagnostic line #91 asks to be recorded. */
   readonly label: string;
 }
@@ -656,6 +715,7 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
   people: 0,
   surfaceDetail: false,
   textureLodBias: 0,
+  deviceShade: false,
   shading: 'lit',
   riderShadows: 'contact',
   world: 'stylised',
@@ -666,6 +726,7 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
   scenery: ALL_SCENERY,
   nearestTrees: 'full',
   mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+  edgeSmoothing: 'none',
   label: 'reduced resolution and scenery',
 };
 
@@ -756,6 +817,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: true,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'lit',
     riderShadows: 'contact',
     world: 'stylised',
@@ -766,6 +828,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'full',
   },
   // ⚠️ The scenery goes here, WITH the first resolution step rather than as a
@@ -791,6 +854,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: false,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'lit',
     riderShadows: 'contact',
     world: 'stylised',
@@ -799,6 +863,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'reduced resolution, scenery and frame rate',
   },
   // ⚠️ The only rung that is flat. Resolution and frame rate are given up
@@ -822,6 +887,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     people: 0,
     surfaceDetail: false,
     textureLodBias: 0,
+    deviceShade: false,
     shading: 'flat',
     riderShadows: 'contact',
     world: 'stylised',
@@ -830,11 +896,40 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
     scenery: ALL_SCENERY,
     nearestTrees: 'full',
     mappedBuildingReach: MAPPED_BUILDING_REACH_METRES,
+    edgeSmoothing: 'none',
     label: 'minimum',
   },
 ];
 
-/** The frame time above which a sample is hot — the ladder's only input since #2289. */
+/**
+ * The frame time above which a sample is hot — the ladder's only input since #2289.
+ *
+ * ## ⚠️ A ride at 25 frames a second does not step down — #4709
+ *
+ * Measured on the test tablet on 2026-12-23: a minute at about 25 a second in
+ * a dense town, 33 to 43 % of its frames late, and the realistic ladder stayed
+ * on its top rung throughout. That is this number and
+ * {@link SUSTAINED_SAMPLES} working as written, not a fault in the loop that
+ * feeds them. On a 60 Hz display a frame is shown after 16.7, 33.3 or 50 ms,
+ * so 25 a second is a mix of 33.3 ms and 50 ms frames, and only the 50 ms
+ * ones are hot. A hot frame adds one to the pressure; a 33.3 ms frame argues
+ * for nothing and takes one off ({@link step}); a frame under
+ * {@link FRAME_MS_RESTORE_BELOW} starts it again from nought. So the pressure
+ * reaches thirty only where more of the frames are late than not for long
+ * enough, with none shown on time in between: two late in three does it, a
+ * steady 20 a second does it, and the tablet's two in five never does.
+ *
+ * ⚠️ **Not changed by #4709, and a decision for the owner.** #4637's floor is
+ * 99 frames of 100 on time at 30 a second, which this ladder cannot hold a
+ * ride to: it steps down when late frames outnumber the rest, and the floor
+ * allows one in a hundred. Lowering this number is not the change. It must
+ * stay above 33.4, or every rung that is capped at 30 would read its own cap
+ * as hot, and a threshold between 33.4 and 50 is the same test as this one on
+ * a 60 Hz display. A ladder that holds the floor counts the share of late
+ * frames in a window, and what share and what window are measured on the
+ * tablet before they are chosen.
+ * `quality.test.ts` §"a ride at 25 frames a second" holds what is said here.
+ */
 export const FRAME_MS_REDUCE_ABOVE = 45;
 
 /** The frame time below which quality is allowed back up. */
@@ -1212,6 +1307,111 @@ export function startingRenderScaleCap(
 }
 
 /**
+ * The render scale a smoothed frame is drawn at — #4638: **0.83**, the
+ * ladder's own first step in pixels ({@link REDUCED_AT_DISPLAY_RATE}), which
+ * is what pays for the pass. At 1 the ride is choppier on the tablet:
+ * {@link smoothedRung} §"Why not at full resolution".
+ */
+export const SMOOTHED_RENDER_SCALE = 0.83;
+
+/**
+ * The edge smoothing a ride starts with, read once at its start — #4638:
+ * `fxaa` in the Android app at a pixel ratio of {@link HIGH_DEVICE_PIXEL_RATIO}
+ * or more, and `none` everywhere else, which is the iOS app, every browser and
+ * every screen of fewer pixels, drawn exactly as before.
+ *
+ * ⚠️ **Only where it was measured.** {@link smoothedRung} draws the smoothed
+ * frame at 0.83 of the screen's pixels. On a screen of one pixel a CSS pixel
+ * that is a visibly softer picture, and in the iOS app a ride already starts
+ * at 0.67 ({@link HIGH_DPR_WEBKIT_RENDER_SCALE}), where the pass would be a
+ * cost with nothing given up for it and no reading of what it does to that
+ * frame. Neither is asked to pay for something nobody timed there.
+ *
+ * ⚠️ **A device that stored a render-scale ceiling starts with none**, on the
+ * ground #3401 gives for its own starting ceiling: the stored value exists to
+ * be measured, and `"1"` under {@link RENDER_SCALE_STORAGE_KEY} is how the
+ * shipped app draws the ladder's own rungs again, the frame this one is
+ * compared against.
+ */
+export function startingEdgeSmoothing(
+  storage: { getItem(key: string): string | null } | undefined,
+  device: RenderScaleDevice,
+): EdgeSmoothing {
+  if (readRenderScaleCap(storage) !== undefined) return 'none';
+  return device.shell === 'android' && device.devicePixelRatio >= HIGH_DEVICE_PIXEL_RATIO
+    ? 'fxaa'
+    : 'none';
+}
+
+/**
+ * A rung drawn with the device's starting smoothing — #4638. A realistic rung
+ * at full resolution is drawn at {@link SMOOTHED_RENDER_SCALE} with the
+ * smoothing over it; every other rung is the rung itself, the same object.
+ *
+ * ## The measurement it rests on
+ *
+ * The project's test tablet (a 2560×1600 screen at a pixel ratio of 2), the
+ * Central Park loop at the realistic top rung with the ladder held, 240 s a
+ * run from a skin temperature of 26.1 to 26.5 °C, validation 0002 Part AH's
+ * instrument (the rows are there, under #4638). Two figures are two runs:
+ *
+ * | Frame | Presents a second | Intervals over 20 ms | GPU clock, mean |
+ * |---|---|---|---|
+ * | `main` | 49.6, 49.1 | 20.0 %, 21.2 % | 709, 702 MHz |
+ * | unsmoothed, with #4638's saving | 54.0, 53.7 | 10.3 %, 10.6 % | 734, 728 MHz |
+ * | `fxaa` at full resolution | 50.8, 50.6 | 12.9 %, 13.8 % | 792, 787 MHz |
+ * | `msaa`, two samples | 29.1 | 38.7 % | 846 MHz |
+ * | 0.83 of the pixels, unsmoothed | 54.3 | 9.5 % | 596 MHz |
+ * | **0.83 with `fxaa`** | 53.7, 53.3 | 10.4 %, 11.4 % | 697, 688 MHz |
+ *
+ * The pass alone costs three frames a second and the two samples twenty-five.
+ * At 0.83 the pass costs the GPU less than the pixels given up for it: the
+ * GPU's clock is below `main`'s, and the frame rate is four above `main`'s
+ * and 0.4 below the unsmoothed frame's, which is inside the 0.5 that `main`'s
+ * own two runs differ by. On the page's `town=streets` road, where #4638 had
+ * nothing to save, it is about 0.5 below `main`: the table in the next section.
+ *
+ * ## Why not at full resolution, which is sharper
+ *
+ * The owner's direction on #4638 (2026-12-22) is to prefer full resolution
+ * unless a street route shows a reason not to. It shows one, and it is
+ * **choppiness**, not the average: the frame is at the GPU's ceiling (848 MHz)
+ * there, and it misses by several refreshes at a time. `town=streets`, two
+ * runs a row, the same instrument, 240 s:
+ *
+ * | Frame | Presents a second | Intervals over 34 ms | Over 67 ms, count | GPU clock, mean |
+ * |---|---|---|---|---|
+ * | `main` | 57.3, 57.4 | 0.5 %, 0.3 % | 7, 8 | 779, 786 MHz |
+ * | `fxaa` at full resolution | 55.5, 52.3 | 2.0 %, 3.7 % | 28, 112 | 801, 816 MHz |
+ * | **0.83 with `fxaa`** | 56.9, 56.8 | 1.1 %, 1.1 % | 19, 14 | 741, 737 MHz |
+ *
+ * On Central Park it is the same: 64 and 58 intervals over 67 ms at full
+ * resolution, 8 and 14 at 0.83, 9 and 6 on `main`. The owner puts looks before
+ * frames but does not want the ride choppy, and the epic (#4637) asks for no
+ * frame over 67 ms. No row here meets that, `main`'s included; full resolution
+ * is much the furthest from it.
+ *
+ * ⚠️ **It is a softer picture as well as a smoother one.** Every edge loses
+ * its steps; a leaf and the grain of the road lose some of their detail to
+ * the same pass and to the screen stretching 0.83 back to 1. Whether that is
+ * the better picture on the tablet is the owner's eye, and
+ * {@link startingEdgeSmoothing} is the one line that turns it off.
+ *
+ * ⚠️ **The ladder switches it off by itself.** A rung that has already given
+ * pixels up — the realistic floor, at 0.83 — is left as it is, so a ride that
+ * is too hot for the realistic world's first four rungs stops paying for the
+ * pass before it leaves the world. The stylised world is never smoothed:
+ * nothing here measured it.
+ *
+ * ⚠️ Provenance: one tablet and two roads, one or two runs a row.
+ */
+export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing): QualitySettings {
+  return smoothing === 'none' || settings.world !== 'realistic' || settings.renderScale < 1
+    ? settings
+    : { ...settings, edgeSmoothing: smoothing, renderScale: SMOOTHED_RENDER_SCALE };
+}
+
+/**
  * The realistic world's rungs — [ADR 0026](../../../../docs/adr/0026-realistic-game-world.md)
  * D-3, above {@link QUALITY_LADDER}, coolest last.
  *
@@ -1236,7 +1436,7 @@ export function startingRenderScaleCap(
  * | Rung | Label | What that step gives up |
  * |---|---|---|
  * | 0 | realistic | — |
- * | 1 | realistic, no cyclists or litter | the scenery cyclists, the litter; capture and presence checking |
+ * | 1 | realistic, no cyclists or litter | the scenery cyclists, the litter; capture and presence checking; since #4682 the soft shade worked out on the device ({@link QualitySettings.deviceShade}) |
  * | 2 | realistic, no park dressing or decorations | the park dressing, the holiday decorations, the far band of people, the parked cars |
  * | 3 | realistic, simpler trees and a shorter town | the nearest trees one level of detail down; mapped buildings beyond {@link REDUCED_MAPPED_BUILDING_REACH_METRES} |
  * | 4 | realistic, reduced resolution and scenery | the stylised ladder's first step down: resolution, scenery, variety, far ground, water shader, surface detail, the near people; one mip coarser (#619) |
@@ -1294,17 +1494,21 @@ const REALISTIC_TOP: QualitySettings = {
   structureItems: REALISTIC_STRUCTURE_ITEMS,
   // #1541: the people, down to rung 4. @see QualitySettings.people
   people: PEOPLE_NEAR_MAX,
+  // #4682: the only rung that works the shade out. @see QualitySettings.deviceShade
+  deviceShade: true,
   world: 'realistic',
   label: 'realistic',
 };
 
-/** #3282 rung 1: the scenery cyclists and the litter, and the work that is not the world. */
+/** #3282 rung 1: the scenery cyclists and the litter, the work that is not the world, and since #4682 the shade. */
 const REALISTIC_NO_CYCLISTS: QualitySettings = {
   ...REALISTIC_TOP,
   scenery: sceneryAt(1),
   // #382 and #390: before any of the world. @see QualitySettings.capture
   capture: false,
   presence: false,
+  // #4682: and the shade worked out on the device, before any of the world it shades.
+  deviceShade: false,
   label: 'realistic, no cyclists or litter',
 };
 

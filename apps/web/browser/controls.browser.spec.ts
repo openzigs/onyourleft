@@ -1421,8 +1421,8 @@ test.describe('#3644 — the announcement intervals under Advanced', () => {
  * full-width row at least 48 px tall (the owner's ruling), measured the #316
  * three ways at a phone and the tablet, and at twice the text size on the
  * phone the rows grow and neither they nor their section scrolls sideways or
- * is wider than the page. (The shell's tab bar is wider than a phone at twice
- * the size on `main` already; that is not measured here.)
+ * is wider than the page. (The shell's tab bar at twice the size is
+ * `rideview.browser.spec.ts` §"#4685"'s.)
  *
  * For the stripped reading each row's words are cut to one short word first:
  * on a phone a label's sentence can take two lines, which stand 48 px tall

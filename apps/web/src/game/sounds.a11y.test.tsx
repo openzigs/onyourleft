@@ -582,6 +582,15 @@ describe('a workout — #400', () => {
   const workoutRegion = (): string =>
     document.querySelector('[data-oyl-announcer="ride"]')?.textContent ?? '';
 
+  /** #4589: with a workout running the mute and the volume are under *More*. */
+  async function openMore(): Promise<void> {
+    const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+    if (more === null) throw new Error('no More on the running workout');
+    more.open = true;
+    more.dispatchEvent(new Event('toggle'));
+    await settle();
+  }
+
   it('resumes audio in the press on a workout’s Ride button, and not before', async () => {
     chooseSounds();
     await show(undefined, 200);
@@ -681,7 +690,8 @@ describe('a workout — #400', () => {
     await show(riding(), 150);
     expect(output.sounding).toBe(0);
     expect(output.count('resume'), 'a mount resumed audio outside a gesture').toBe(1);
-    // …and the remedy is on the screen: pressing Mute sounds twice brings it back.
+    // …and the remedy is on the ride: pressing Mute sounds twice brings it back.
+    await openMore();
     await press(button('Mute sounds'));
     await press(button('Mute sounds'));
     await show(riding(), 160);
@@ -751,6 +761,7 @@ describe('a workout — #400', () => {
     chooseSounds();
     mounted = await mount(at(riding(), false));
     await settle();
+    await openMore();
     await press(button('Mute sounds'));
     await press(button('Mute sounds'));
     await mounted.rerender(at(riding(), true));
@@ -766,12 +777,15 @@ describe('a workout — #400', () => {
     ]);
   });
 
-  it('puts the mute and the volume in the panel while a workout runs', async () => {
+  it('puts the mute and the volume under More while a workout runs', async () => {
     chooseSounds();
     await show(undefined, 150);
     expect(button('Mute sounds')).toBeUndefined();
     await press(button('Ride Sweet spot'));
     await show(riding(), 150);
+    // #4589: one press away, not between the rider and the target card.
+    expect(button('Mute sounds')).toBeUndefined();
+    await openMore();
     await press(button('Mute sounds'));
     expect(output.sounding).toBe(0);
     await show(riding(), 200);
@@ -792,6 +806,7 @@ describe('a workout — #400', () => {
     const cueBus = fake.gains.find((gain) => tone?.outputs[0]?.outputs[0] === gain);
     expect(fake.oscillators).toHaveLength(1);
     expect(cueBus?.gain.value).toBe(0.5);
+    await openMore();
     const slider = document.querySelector<HTMLInputElement>('.oyl-sound input[type="range"]');
     expect(slider?.value).toBe('50');
     await act(async () => {
@@ -818,6 +833,7 @@ describe('a workout — #400', () => {
     await show(undefined, 150, graph);
     await press(button('Ride Sweet spot'));
     await show(riding(), 150, graph);
+    await openMore();
     expect(musicPath(fake).master.gain.value, 'the master mute did not reach the ride').toBe(0);
     expect(button('Mute sounds')?.getAttribute('aria-pressed')).toBe('true');
 
@@ -826,6 +842,51 @@ describe('a workout — #400', () => {
     expect(button('Mute sounds')?.getAttribute('aria-pressed')).toBe('false');
     expect(JSON.parse(localStorage.getItem(AUDIO_MIX_STORAGE_KEY) ?? '{}')).toMatchObject({
       masterMuted: false,
+    });
+  });
+
+  describe('the closed More says that the sounds are muted — #4685', () => {
+    const closedLine = (): string =>
+      document.querySelector('[data-oyl-workout-more] > summary')?.textContent ?? '';
+
+    async function closeMore(): Promise<void> {
+      const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
+      if (more === null) throw new Error('no More on the running workout');
+      more.open = false;
+      more.dispatchEvent(new Event('toggle'));
+      await settle();
+    }
+
+    it('for a mute set in the menus, until Mute sounds clears it', async () => {
+      chooseSounds();
+      writeMasterMuted(deviceStorage(), true);
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More · Sounds muted');
+      await openMore();
+      // Open, *Mute sounds* shows it and the line stays as it was.
+      expect(closedLine()).toBe('More');
+      await press(button('Mute sounds'));
+      await closeMore();
+      expect(closedLine()).toBe('More');
+    });
+
+    it('for the ride’s own mute, as it is pressed', async () => {
+      chooseSounds();
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More');
+      await openMore();
+      await press(button('Mute sounds'));
+      await closeMore();
+      expect(closedLine()).toBe('More · Sounds muted');
+    });
+
+    it('for a mute set since this screen was drawn, from the press that starts the workout', async () => {
+      chooseSounds();
+      await show(undefined, 150);
+      writeMasterMuted(deviceStorage(), true);
+      await press(button('Ride Sweet spot'));
+      await show(riding(), 150);
+      expect(closedLine()).toBe('More · Sounds muted');
     });
   });
 
@@ -848,6 +909,7 @@ describe('a workout — #400', () => {
     expect(output.count('startTone')).toBe(0);
     expect(output.count('setTone')).toBe(0);
     // SC 1.4.2's controls are still on the ride's own screen, and still the only ones.
+    await openMore();
     expect(button('Mute sounds')).toBeDefined();
     expect(document.querySelector('.oyl-sound input[type="range"]')).not.toBeNull();
     // …and no switch for either new sound is added to it (#3663 §4).

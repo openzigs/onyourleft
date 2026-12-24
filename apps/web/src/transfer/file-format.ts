@@ -17,6 +17,8 @@
  * file twice.
  */
 
+import { MAXIMUM_FIT_FILE_BYTES, MAXIMUM_XML_DOCUMENT_BYTES } from '@onyourleft/fit';
+
 /** The formats this client can read. `.fit.gz` is not one of them — see below. */
 export type ActivityFileFormat = 'fit' | 'gpx' | 'tcx';
 
@@ -102,4 +104,34 @@ export function detectActivityFileFormat(
     return extension;
   }
   return undefined;
+}
+
+/**
+ * The largest file of a format either importer reads: the codec's own limit
+ * for it, checked here against the file's bytes before any of them is decoded.
+ */
+export function maximumFileBytes(format: ActivityFileFormat): number {
+  return format === 'fit' ? MAXIMUM_FIT_FILE_BYTES : MAXIMUM_XML_DOCUMENT_BYTES;
+}
+
+/**
+ * The largest file of any format: one larger is refused by its size alone,
+ * before it is read off the disk to find out which format it is.
+ */
+export const MAXIMUM_IMPORT_FILE_BYTES = Math.max(
+  MAXIMUM_FIT_FILE_BYTES,
+  MAXIMUM_XML_DOCUMENT_BYTES,
+);
+
+/**
+ * The detail behind a refusal for size: the two sizes, and nothing of the
+ * file. `format` is `undefined` for a file refused before it was read.
+ */
+export function fileTooLargeDetail(
+  byteLength: number,
+  format: ActivityFileFormat | undefined,
+): string {
+  const most = format === undefined ? MAXIMUM_IMPORT_FILE_BYTES : maximumFileBytes(format);
+  const what = format === undefined ? 'file' : `${format.toUpperCase()} file`;
+  return `the file is ${String(byteLength)} bytes, and the largest ${what} this app reads is ${String(most)} bytes`;
 }

@@ -271,8 +271,9 @@ export function stubRideController(
         listeners.delete(listener);
       };
     },
-    pair: async (role) => {
-      calls.pair.push(role);
+    pair: async (role, chooser) => {
+      // #3604: `role:list` for the Devices screen's *Can't find …?*.
+      calls.pair.push(chooser === undefined ? role : `${role}:${chooser}`);
       return Promise.resolve();
     },
     unpair: async (id) => {
@@ -347,6 +348,7 @@ export function stubRideController(
     noteOpenWorld: () => undefined,
     noteGroupRide: () => undefined,
     noteRoute: () => undefined,
+    noteRoomDraftStrength: () => undefined,
     noteLapRace: (race) => {
       calls.noteLapRace.push(race);
     },

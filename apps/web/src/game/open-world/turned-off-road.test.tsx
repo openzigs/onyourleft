@@ -71,6 +71,17 @@ vi.mock('../scene', async (importOriginal) => {
 /** The column of the junction turned at: the second a ride east along Main street meets. */
 const TURN_COLUMN = GRID_COLUMNS[2] as number;
 
+/**
+ * #4701: how far a ride goes before a frame is read, ride metres, short of
+ * every press; and how long its frames are until then, milliseconds, four
+ * times the rest's. The simulation steps at its own rate whatever the frame's:
+ * long frames only draw less. ⚠️ Not a start nearer the junction instead: a
+ * route has no road behind its start, and the road back from the junction is
+ * read {@link REACH_METRES} back.
+ */
+const APPROACH_METRES = 300;
+const APPROACH_FRAME_MS = 2_000;
+
 /** How far short of the junction the turn is pressed, ride metres: inside the prompt, past the lock's 100 m. */
 const PRESS_SHORT_METRES = 115;
 
@@ -121,6 +132,7 @@ async function rideTheTurn(
   key: 'ArrowLeft' | 'ArrowRight',
 ): Promise<TurnRidden> {
   ride = await startOfferedWaysRide(streets, START_COLUMN, START_ROW);
+  await ride.rideTo(APPROACH_METRES, APPROACH_FRAME_MS);
   const prompted = (): number[] =>
     [
       ...new Set(

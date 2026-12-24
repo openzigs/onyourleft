@@ -87,6 +87,48 @@ import { RouteError } from './errors';
 export const PROFILE_RESOLUTION_METRES = 10;
 
 /**
+ * The longest route a profile is built for: **8 000 km**.
+ *
+ * A profile holds a sample every {@link PROFILE_RESOLUTION_METRES} of the
+ * line, so its size is set by the line's length and not by how many points
+ * drew it. The length is checked on its own, before anything is sized from
+ * it, and a longer line is refused with `too-long`.
+ *
+ * How the number was chosen: the longest routes ridden in one go are the
+ * coast-to-coast and trans-continental ones, 4 000 to 6 900 km; the longest
+ * brevets are about 2 000 km; and the longest route this repository ships or
+ * tests with is under 400 km. 8 000 km is above all of them. A longer tour
+ * than that is published in stages, and is imported as them.
+ */
+export const MAXIMUM_ROUTE_METRES = 8_000_000;
+
+/**
+ * The shortest line a profile is built for: **1 metre**.
+ *
+ * Points closer together than this over a whole line are one place, and the
+ * line is refused with `no-distance` as points that are exactly one place are.
+ *
+ * How the number was chosen: a consumer receiver places a point to a few
+ * metres, a bicycle is longer than a metre, and it is a tenth of
+ * {@link PROFILE_RESOLUTION_METRES}, so a line under it is no route anybody
+ * can ride and no file of one is refused by it. It is far above what rounding
+ * makes of a distance of nought.
+ *
+ * It is measured before a loop's closing gap is added, so that whether a line
+ * is long enough does not depend on `loop`.
+ */
+export const MINIMUM_ROUTE_METRES = 1;
+
+/**
+ * The most samples a profile holds: what {@link MAXIMUM_ROUTE_METRES} comes to
+ * at the default resolution, 800 001.
+ *
+ * Its own bound because `resolutionMetres` is an option: a short route at a
+ * very fine spacing is as many samples as a long one at the default.
+ */
+export const MAXIMUM_PROFILE_SAMPLES = MAXIMUM_ROUTE_METRES / PROFILE_RESOLUTION_METRES + 1;
+
+/**
  * The despiking window: **30 metres**, three samples at the default resolution.
  *
  * Three is the smallest window a median can act on, and it is enough: an
@@ -215,9 +257,27 @@ export interface RouteProfile {
   readonly positions: readonly GeographicPosition[];
 }
 
-/** An odd sample count covering `windowMetres` at `resolution`, never below 3. */
-function windowSamples(windowMetres: number, resolution: number): number {
-  const half = Math.max(1, Math.round(windowMetres / resolution / 2));
+/**
+ * The most samples a window reaches to each side on a grid too short to say:
+ * the wider default window, the gradient's, at one sample to
+ * {@link MINIMUM_ROUTE_METRES}.
+ *
+ * That is twice what a default window needs on the shortest line there is, so
+ * the bound in {@link windowSamples} changes no profile built with them.
+ */
+const SHORT_GRID_REACH = GRADIENT_WINDOW_METRES / MINIMUM_ROUTE_METRES;
+
+/**
+ * An odd sample count covering `windowMetres` at `resolution`, never below 3.
+ *
+ * Bounded by `count`, the grid's own number of samples: a window that reaches
+ * that far to each side already covers the whole grid from any sample of it,
+ * and past the ends there is only the end sample repeated (`clamped`). On a
+ * short grid those repeats are still counted, up to {@link SHORT_GRID_REACH}.
+ */
+function windowSamples(windowMetres: number, resolution: number, count: number): number {
+  const wanted = Math.max(1, Math.round(windowMetres / resolution / 2));
+  const half = Math.min(wanted, Math.max(count, SHORT_GRID_REACH));
   return half * 2 + 1;
 }
 
@@ -478,11 +538,33 @@ export function recordedAscent(altitudes: readonly (number | undefined)[]): Metr
 }
 
 /**
+ * The length of the line through a route's points, in metres, with no profile
+ * built: the sum {@link routeProfile} measures before it sizes anything.
+ *
+ * For a caller that has to decide whether a route is one it will take before
+ * paying for its profile. A loop's closing gap is not in it: that is at most
+ * {@link LOOP_CLOSURE_METRES}, and it is `routeProfile` that adds it.
+ */
+export function routeLengthMetres(points: readonly RoutePoint[]): number {
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    total += distanceBetween(
+      (points[index - 1] as RoutePoint).position,
+      (points[index] as RoutePoint).position,
+    );
+  }
+  return total;
+}
+
+/**
  * Build a route profile from a route's points.
  *
  * @throws {RouteError} for every way a route can fail to be one — see
  * {@link RouteErrorCode}. Each message names the problem and the constraint,
  * because a route is a file a rider chose rather than a call a programmer made.
+ * How long a line may be is said at {@link MAXIMUM_ROUTE_METRES} and
+ * {@link MINIMUM_ROUTE_METRES}; both are asked before any array is sized from
+ * the length.
  */
 export function routeProfile(
   given: readonly RoutePoint[],
@@ -544,15 +626,34 @@ export function routeProfile(
     cumulative.push((cumulative[index - 1] as number) + step);
   }
   const total = cumulative[cumulative.length - 1] as number;
-  if (total <= 0) {
+  // The line as it was given, without a loop's closing gap.
+  if ((cumulative[given.length - 1] as number) < MINIMUM_ROUTE_METRES) {
     throw new RouteError(
       'no-distance',
-      'every point of this route is in the same place, so the route has no length',
+      'this route is less than a metre long, which is too short to follow',
+    );
+  }
+  // Both bounds are checked here, before the first array is sized from the
+  // length. Written as "not within" so a length that is not a number is
+  // refused too. The length is a distance and is the diagnostic (ADR 0004
+  // decision D); no point's place is in either message.
+  if (!(total <= MAXIMUM_ROUTE_METRES)) {
+    throw new RouteError(
+      'too-long',
+      `this route's line is ${(total / 1000).toFixed(0)} km long, and a route can be at most ` +
+        `${String(MAXIMUM_ROUTE_METRES / 1000)} km`,
     );
   }
 
   // The grid is stretched to land exactly on the end — see RouteProfile.resolution.
   const count = Math.max(2, Math.round(total / resolutionTarget) + 1);
+  if (!(count <= MAXIMUM_PROFILE_SAMPLES)) {
+    throw new RouteError(
+      'invalid-option',
+      `resolutionMetres is too fine for a route this long: it asks for more than ` +
+        `${String(MAXIMUM_PROFILE_SAMPLES)} samples`,
+    );
+  }
   const resolution = total / (count - 1);
 
   const sourceElevations = filledElevations(points, cumulative);
@@ -581,8 +682,8 @@ export function routeProfile(
   // sample is the first point's own, and the median keeps an end's value
   // because the window replicates it past the end (`clamped`) — measured by
   // mutation, an explicit copy here changed nothing.
-  const despiked = medianFilter(sampled, windowSamples(despikeWindow, resolution));
-  const grades = slopes(despiked, windowSamples(gradientWindow, resolution), resolution);
+  const despiked = medianFilter(sampled, windowSamples(despikeWindow, resolution, count));
+  const grades = slopes(despiked, windowSamples(gradientWindow, resolution, count), resolution);
   if (loop) {
     // #440: the gradient is NOT continuous without help — each end's slope is
     // fitted over its own neighbourhood — and a step in the gradient at the

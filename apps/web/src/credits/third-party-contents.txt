@@ -17,7 +17,7 @@ part 1 as well.
 Generated from the installed dependency tree by
 scripts/check-third-party-notices.mjs. Do not edit it by hand.
 
-Part 1 — in the app (80 packages)
+Part 1 — in the app (79 packages)
   @capacitor-community/bluetooth-le 8.3.0 — MIT
   @capacitor/android 8.5.2 — MIT
   @capacitor/core 8.5.3 — MIT
@@ -25,18 +25,17 @@ Part 1 — in the app (80 packages)
   @capacitor/splash-screen 8.0.2 — MIT
   @mapbox/jsonlint-lines-primitives 2.0.3 — MIT
   @mapbox/point-geometry 1.1.0 — ISC
-  @mapbox/tiny-sdf 2.2.0 — BSD-2-Clause
+  @mapbox/tiny-sdf 2.3.0 — BSD-2-Clause
   @mapbox/unitbezier 1.0.0 — BSD-2-Clause
   @mapbox/vector-tile 3.0.0 — BSD-3-Clause
-  @maplibre/geojson-vt 6.1.1 — ISC
-  @maplibre/maplibre-gl-style-spec 26.4.4 — ISC
-  @maplibre/mlt 1.3.0 — (MIT OR Apache-2.0)
-  @maplibre/vt-pbf 4.3.2 — MIT
+  @maplibre/geojson-vt 7.1.1 — ISC
+  @maplibre/maplibre-gl-style-spec 27.6.0 — ISC
+  @maplibre/mlt 1.6.1 — (MIT OR Apache-2.0)
+  @maplibre/vt-pbf 4.3.5 — MIT
   @mediapipe/tasks-vision 1.1.1 — Apache-2.0
-  @noble/ciphers 2.4.0 — MIT
-  @noble/curves 2.4.0 — MIT
-  @noble/hashes 2.4.0 — MIT
-  @noble/post-quantum 0.7.1 — MIT
+  @noble/curves 2.5.2 — MIT
+  @noble/hashes 2.5.1 — MIT
+  @noble/post-quantum 0.8.1 — MIT
   @radix-ui/primitive 1.1.7 — MIT
   @radix-ui/react-alert-dialog 1.1.24 — MIT
   @radix-ui/react-compose-refs 1.1.5 — MIT
@@ -55,7 +54,7 @@ Part 1 — in the app (80 packages)
   @radix-ui/react-use-effect-event 0.0.5 — MIT
   @radix-ui/react-use-layout-effect 1.1.4 — MIT
   @types/geojson 7946.0.16 — MIT
-  @types/react 19.3.3 — MIT
+  @types/react 19.3.4 — MIT
   @types/react-dom 19.3.0 — MIT
   @types/web-bluetooth 0.0.20 — MIT
   aria-hidden 1.2.6 — MIT
@@ -65,20 +64,20 @@ Part 1 — in the app (80 packages)
   dexie 4.4.6 — Apache-2.0
   earcut 3.2.4 — ISC
   fflate 0.8.3 — MIT
-  framer-motion 14.3.0 — MIT
+  framer-motion 15.0.3 — MIT
   get-nonce 1.0.1 — MIT
   gl-matrix 3.4.4 — MIT
   json-stringify-pretty-compact 4.0.0 — MIT
   jsqr 1.4.0 — Apache-2.0
   kdbush 4.1.0 — ISC
   lucide-react 1.90.0 — ISC
-  maplibre-gl 6.12.0 — BSD-3-Clause
+  maplibre-gl 6.23.0 — BSD-3-Clause
   minimist 1.2.8 — MIT
-  motion 14.3.0 — MIT
-  motion-dom 14.3.0 — MIT
-  motion-utils 14.1.1 — MIT
+  motion 15.0.3 — MIT
+  motion-dom 15.0.3 — MIT
+  motion-utils 15.0.0 — MIT
   murmurhash-js 1.0.0 — MIT
-  pbf 5.1.2 — BSD-3-Clause
+  pbf 5.2.1 — BSD-3-Clause
   pmtiles 4.5.0 — BSD-3-Clause
   potpack 2.1.0 — ISC
   protocol-buffers-schema 3.6.1 — MIT
@@ -89,7 +88,6 @@ Part 1 — in the app (80 packages)
   react-remove-scroll-bar 2.3.8 — MIT
   react-style-singleton 2.2.3 — MIT
   require-from-string 2.0.2 — MIT
-  resolve-protobuf-schema 2.1.0 — MIT
   scheduler 0.28.0 — MIT
   three 0.187.0 — MIT
   tinyqueue 3.0.0 — ISC
@@ -98,6 +96,7 @@ Part 1 — in the app (80 packages)
   use-callback-ref 1.3.3 — MIT
   use-sidecar 1.1.3 — MIT
   valhalla-browser 0.2.1 — MIT
+  zustand 5.1.0 — MIT
 
 Part 2 — in the Android app only (50 libraries)
   androidx.activity:activity:1.11.0 — Apache-2.0

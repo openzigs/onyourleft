@@ -45,6 +45,7 @@ import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
 import { tap } from '../design/touch-lock-testing';
+import type { RecordingCheckpointStore } from '../recording/recorder';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import {
@@ -56,6 +57,7 @@ import { EMPTY_TAILOR_DRAFT } from '../workouts/tailor';
 import { workoutStub } from '../workouts/testing';
 import { createRideController, type RideController } from './controller';
 import { simulatedOpenTrainer } from './simulated-trainer-testing';
+import { WORKOUT_COMPLETE } from '../workout/workout-done-text';
 import { END_AND_SAVE, FINISH_AND_SAVE, KEEP_RIDING_WITHOUT } from './WorkoutPanel';
 
 const SET_TARGET_POWER = 0x05;
@@ -112,8 +114,26 @@ interface Rig {
   readonly ride: (count: number) => Promise<void>;
 }
 
-/** A paired trainer under control, a recording begun, and `id` started. */
-async function riding(id: string): Promise<Rig> {
+/**
+ * A recording whose checkpoints are kept nowhere: accepted and forgotten, as in
+ * `threshold-test-ride.store.test.tsx`. The ride is still recorded in memory.
+ */
+const UNKEPT_CHECKPOINTS: RecordingCheckpointStore = {
+  putRecordingSession: (record) => Promise.resolve(record.id),
+  appendRecordingChunk: () => Promise.resolve(0),
+  readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
+  recoverRecording: () => Promise.resolve(undefined),
+  deleteRecordingSession: () => Promise.resolve(false),
+};
+
+/**
+ * A paired trainer under control, a recording begun, and `id` started.
+ *
+ * `checkpoints: false` is for a long ride that reads no store back (#4583):
+ * each 5 s of ride is otherwise two transactions in the fake IndexedDB, which
+ * was over four fifths of the 58-minute case's time.
+ */
+async function riding(id: string, { checkpoints = true } = {}): Promise<Rig> {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
@@ -121,18 +141,20 @@ async function riding(id: string): Promise<Rig> {
   let saves = 0;
   const controller = createRideController({
     transport,
-    store: {
-      putRecordingSession: async (record) =>
-        harness.write(async (store) => store.putRecordingSession(record)),
-      appendRecordingChunk: async (chunk) =>
-        harness.write(async (store) => store.appendRecordingChunk(chunk)),
-      readRecordingSessions: async (owner) =>
-        harness.write(async (store) => store.readRecordingSessions(owner)),
-      recoverRecording: async (owner, recording) =>
-        harness.write(async (store) => store.recoverRecording(owner, recording)),
-      deleteRecordingSession: async (owner, recording) =>
-        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
-    },
+    store: checkpoints
+      ? {
+          putRecordingSession: async (record) =>
+            harness.write(async (store) => store.putRecordingSession(record)),
+          appendRecordingChunk: async (chunk) =>
+            harness.write(async (store) => store.appendRecordingChunk(chunk)),
+          readRecordingSessions: async (owner) =>
+            harness.write(async (store) => store.readRecordingSessions(owner)),
+          recoverRecording: async (owner, recording) =>
+            harness.write(async (store) => store.recoverRecording(owner, recording)),
+          deleteRecordingSession: async (owner, recording) =>
+            harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
+        }
+      : UNKEPT_CHECKPOINTS,
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('a-ride'),
     now: () => bench.now,
@@ -218,6 +240,28 @@ async function landed(on: Rig): Promise<void> {
 /** Whether the ride's end question (#2349) is open, at either step. */
 const asked = (): boolean => document.querySelector('[data-oyl-end-ride]') !== null;
 
+/**
+ * Every state of the document that says {@link WORKOUT_COMPLETE}, on the card or
+ * in a live region, from now on: one that is drawn while the trainer is let go
+ * is gone again by the time the ride is saved.
+ */
+function completions(): { readonly seen: string[]; readonly stop: () => void } {
+  const seen: string[] = [];
+  const look = (): void => {
+    const text = document.body.textContent;
+    if (text.includes(WORKOUT_COMPLETE)) seen.push(text);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  return {
+    seen,
+    stop: () => {
+      look();
+      observer.disconnect();
+    },
+  };
+}
+
 /** Whether `octets` is a target the trainer must hold: ERG above its floor. */
 const aboveTheFloor = (octets: readonly number[]): boolean =>
   octets[0] === SET_TARGET_POWER && (octets[1] ?? 0) + ((octets[2] ?? 0) << 8) > FLOOR;
@@ -237,7 +281,7 @@ describe('the effort ends: the trainer is released at once — D1, #3833', () =>
   });
 
   it('the 20-minute test: the effort ridden in full, then no target at all', async () => {
-    const on = await riding('twenty-minute-test');
+    const on = await riding('twenty-minute-test', { checkpoints: false });
     // #3686: the warm-up, the openers, easy, five hard minutes and easy again.
     const effortEndsAt = 600 + 360 + 300 + 300 + 600 + 1200;
     await rideTo(on, effortEndsAt - 5);
@@ -440,7 +484,7 @@ describe('an ordinary workout: End workout and save — D1, #3833', () => {
 
     const more = document.querySelector<HTMLDetailsElement>('[data-oyl-workout-more]');
     if (more === null) throw new Error('no More');
-    // Closed, its control is not in the document (`WorkoutPanel` §`KeepRidingWithout`).
+    // Closed, its control is not in the document (`WorkoutPanel` §`WorkoutMore`).
     expect(() => button(KEEP_RIDING_WITHOUT)).toThrow();
     more.open = true;
     more.dispatchEvent(new Event('toggle'));
@@ -493,6 +537,58 @@ describe('an ordinary workout: End workout and save — D1, #3833', () => {
     // And the controller's one-press save is refused without a workout.
     await on.controller.finishAndSave();
     expect(on.controller.getSnapshot().phase).toBe('recording');
+    on.controller.dispose();
+  });
+});
+
+describe('only a workout ridden to its end is complete — #3669', () => {
+  /** Press `name` in the ride's end question, which has buttons the page also has. */
+  const answer = async (name: string): Promise<void> => {
+    const found = queryAll<HTMLButtonElement>(
+      document.querySelector('[data-oyl-end-ride]') ?? document,
+      'button',
+    ).find((each) => each.textContent === name);
+    if (found === undefined) throw new Error(`the question has no “${name}”`);
+    await activateWithKeyboard(found);
+  };
+
+  it.each([
+    ['End workout and save', async () => activateWithKeyboard(button(END_AND_SAVE))],
+    [
+      'Stop, then Save ride',
+      async () => {
+        await activateWithKeyboard(button('Stop'));
+        await settle();
+        await answer('Save ride');
+      },
+    ],
+  ])('%s, part way through: never drawn or said as complete', async (_name, press) => {
+    const on = await riding('sweet-spot-3x12');
+    await rideTo(on, 30);
+    await rideScreen(on);
+    const watched = completions();
+    await press();
+    await landed(on);
+    await settle();
+    watched.stop();
+    expect(watched.seen).toEqual([]);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', saveState: 'saved' });
+    on.controller.dispose();
+  });
+
+  it('ridden to its last second on the same screen, it is both drawn and said', async () => {
+    const on = await riding('sweet-spot-3x12', { checkpoints: false });
+    const total = on.controller.getSnapshot().workout?.totalSeconds ?? 0;
+    await rideTo(on, total - 2);
+    await rideScreen(on);
+    const watched = completions();
+    await on.ride(4);
+    await settle();
+    watched.stop();
+    expect(watched.seen.length).toBeGreaterThan(0);
+    expect(document.querySelector('[data-oyl-announcer="ride"]')?.textContent).toContain(
+      WORKOUT_COMPLETE,
+    );
     on.controller.dispose();
   });
 });

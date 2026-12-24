@@ -15,7 +15,7 @@ import {
   FOOTWAY_MAX_LINES,
   FOOTWAY_MAX_METRES,
   FOOTWAY_STEP_METRES,
-  footwayNetwork,
+  footwayNetworkSteps,
   NO_PAVEMENT_DATA,
   pavementSides,
   ROAD_HALF_WIDTH_METRES,
@@ -28,6 +28,7 @@ import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { PLOT_METRES, siteAt, siteSpacing, villagePlots, type Site } from './settlements';
 import { atStartLine } from './simulation';
+import { finished } from './steps';
 import { streetsAt, type PavementMesh, type VillageStreet } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
@@ -330,7 +331,7 @@ function wanderer(): Float32Array {
 const LIMITS = { maxLines: FOOTWAY_MAX_LINES, maxMetres: FOOTWAY_MAX_METRES };
 
 function networkOf(paths: readonly PathFeature[], covered?: (x: number, z: number) => boolean) {
-  return footwayNetwork(corridorOf(paths, covered), FARMLAND, ORIGIN, LIMITS);
+  return finished(footwayNetworkSteps(corridorOf(paths, covered), FARMLAND, ORIGIN, LIMITS));
 }
 
 function* pointsOf(lines: readonly Float32Array[]): Generator<readonly [number, number]> {
@@ -405,19 +406,23 @@ describe('the walkable network — #1551', () => {
     const paths = [40, 10, 30, 20, 50].map((offset) =>
       sidewalk(besideRoad(1_000, 1_100, offset), 'path'),
     );
-    const two = footwayNetwork(corridorOf(paths), FARMLAND, ORIGIN, {
-      maxLines: 2,
-      maxMetres: FOOTWAY_MAX_METRES,
-    });
+    const two = finished(
+      footwayNetworkSteps(corridorOf(paths), FARMLAND, ORIGIN, {
+        maxLines: 2,
+        maxMetres: FOOTWAY_MAX_METRES,
+      }),
+    );
     expect(two.lines).toHaveLength(2);
     const offsets = two.lines.map((line) =>
       Math.round(distanceToDrawnRoad(FARMLAND, ORIGIN, line[0] as number, line[1] as number, 100)),
     );
     expect(offsets).toEqual([10, 20]);
-    const short = footwayNetwork(corridorOf(paths), FARMLAND, ORIGIN, {
-      maxLines: FOOTWAY_MAX_LINES,
-      maxMetres: 150,
-    });
+    const short = finished(
+      footwayNetworkSteps(corridorOf(paths), FARMLAND, ORIGIN, {
+        maxLines: FOOTWAY_MAX_LINES,
+        maxMetres: 150,
+      }),
+    );
     expect(short.totalMetres).toBeLessThanOrEqual(150);
     expect(short.totalMetres).toBeGreaterThan(140);
     expect(short.lines).toHaveLength(2);
@@ -442,7 +447,7 @@ describe('the walkable network — #1551', () => {
     // The route's own road and its grid are built by the ride whatever this does.
     distanceToDrawnRoad(long, origin, 0, 0, 1);
     const started = performance.now();
-    const network = footwayNetwork(corridor, long, origin, LIMITS);
+    const network = finished(footwayNetworkSteps(corridor, long, origin, LIMITS));
     const networkMs = performance.now() - started;
     pavementSides(corridor, long, origin);
     const milliseconds = performance.now() - started;

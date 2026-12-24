@@ -1396,9 +1396,9 @@ function placedBetween(
   // three of them were written here and then removed because no mutation could
   // turn any of them red:
   //
-  // - *A route of no length.* `routeProfile` refuses one outright — *"every
-  //   point of this route is in the same place"* — so {@link cellSpanMetres} is
-  //   always positive. `scatter.test.ts` asserts the refusal, against the
+  // - *A route of no length.* `routeProfile` refuses one outright — *"this
+  //   route is less than a metre long"* — so {@link cellSpanMetres} is always
+  //   positive. `scatter.test.ts` asserts the refusal, against the
   //   function that actually makes the promise.
   // - *A span of no length, or one that runs backwards.* The cell count below
   //   comes out zero, so the loop does not run.
@@ -1722,8 +1722,9 @@ function fillCell(
               uniform(base, STREAM_SCALE) * (SCATTER_SCALE_HIGHEST - SCATTER_SCALE_LOWEST)) *
             (stone ? STONE_SCALE : 1),
           // #3321: spruce over fir in the boreal belt, where the setting grows one.
+          // #4669: and a hardy bush over a tender one there.
           variant:
-            kind === 'tree-conifer'
+            kind === 'tree-conifer' || kind === 'shrub'
               ? regionalVariant(kind, setting, variant, place.latitude)
               : variant,
           // ⚠️ Always the key, `undefined` where nothing planted it — #3319:

@@ -38,18 +38,22 @@
 #   ios      since #1756, the one job on `macos-latest`: the iOS app built
 #            unsigned for the simulator, its built Info.plist read back, and
 #            the app launched in a booted simulator and still running 30 s on;
-#            since #3615 only when the change can affect the app
+#            since #3615 only on some changes, and since #4676 only on one to
+#            the native project, the install or what builds or selects it
 #   changes  since #3615, the filter that decides whether `ios` runs: a
-#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`;
-#            since #3767 also whether a PULL REQUEST runs `tests-1` to
-#            `tests-4` and `browser-1` to `browser-5`, through
-#            scripts/web-affected.sh (the merge queue and `main` always do)
+#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`
 #   bare-clone
 #            since #3874, `check:repo`: the bare-clone script checks and
 #            their suites, with no install, out of `checks`
 #   vps      since #3874, the hosted box's shell suites under
 #            apps/instance/deploy/vps/ and their shellcheck, with no install,
 #            out of `checks`, which was within a minute of its stop
+#
+# ⚠️ Since #4676 (the owner, 2026-12-22) `tests-1` to `tests-4` and `browser-1`
+# to `browser-5` do NOT run on a pull request, whatever it changes: the merge
+# queue runs them once, on the merged result, before anything lands. So a green "Repository rules" on a pull request
+# says nothing about the tests; its author runs them first (docs/agents/ci.md
+# section 4c "The full tests run in the merge queue -- #4676").
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -78,11 +82,20 @@ name: Repository rules
 # that someone with write access queued reaches it. One step below references a
 # secret -- the private-term list of `Commit identity` (#3205), which is no
 # credential -- and the token stays `contents: read`.
+#
+# `workflow_call` and no `push` since #4676: the queue's run is on the very
+# commit that lands, so a push to `main` runs this file again only when no
+# queue run of that commit succeeded. .github/workflows/after-merge.yml asks
+# that and calls this; `github.event_name` is still `push` in a called run, so
+# everything below that names a push is about that one.
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      PRIVATE_TERMS:
+        description: The private-term list of `Commit identity` (#3205)
+        required: false
 
 # Set explicitly and minimally at workflow level: every step below reads the
 # checked-out tree and writes nothing back.
@@ -102,8 +115,12 @@ permissions:
 # so the group never collides, and a cancelled run there is a required check
 # that reports `cancelled` and drops the pull request from the queue. The
 # queue removes an entry it no longer needs by itself.
+#
+# ⚠️ On a push the group is the COMMIT's (#4676), not the branch's: GitHub keeps
+# one waiting run to a group and cancels the older one, `cancel-in-progress` or
+# not, so with the branch's group two quick pushes left the first untested.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -142,7 +159,7 @@ jobs:
       # CI accumulating private knowledge is how a contributor's local green
       # becomes CI's red with no explanation.
       #
-      # ⚠️ One step below, `Checks, concurrently`, runs thirty-two §4a commands
+      # ⚠️ One step below, `Checks, concurrently`, runs thirty-three §4a commands
       # AT ONCE through scripts/run-concurrently.sh (#651), and a reviewer who
       # remembers one step per command is reading the old file. Those commands
       # are single-threaded and none makes a timing assertion, so side by side
@@ -153,7 +170,7 @@ jobs:
       # by itself, fails the step if ANY command failed, and prints each failed
       # command's whole output again at the end. Its own suite runs first,
       # before anything is trusted to it: a runner that swallowed a failure
-      # would make that step thirty-two gates removed, and look green.
+      # would make that step thirty-three gates removed, and look green.
       - name: Concurrency runner tests
         run: bash scripts/run-concurrently.test.sh
 
@@ -483,7 +500,8 @@ jobs:
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
           'runner acquisition script tests' 'bash scripts/never-acquired.test.sh'
           'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
-          'web change filter tests' 'bash scripts/web-affected.test.sh'
+          'queue proof lookup tests' 'bash scripts/queue-proved.test.sh'
+          'queue commit guard tests' 'bash scripts/not-queue-commit.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
           'box git wrapper tests' 'bash scripts/with-box-git.test.sh'
 
@@ -600,6 +618,15 @@ jobs:
       - name: Lint runner tests
         run: bash scripts/lint.test.sh
 
+      # #4676. The two Vitest files that pin the shape of these workflows, here
+      # because no pull request runs a Vitest shard and a workflow change is
+      # where a reviewer most needs them: 3 s of cases, nothing beside them.
+      # They run again in `tests-2` and `tests-3` in the queue; this step is a
+      # copy, so `check:test-split`, which divides the shards' run, neither
+      # counts it nor lets those shards leave them out.
+      - name: Workflow shape tests
+        run: pnpm run test:workflows
+
       # Two lanes since #3878: the job reached 431 and 452 s of the 420 s its
       # 720 s stop allows (nightly-split.test.ts holds every stop five minutes
       # clear), and the ESLint processes, one after another, were 248 to 357 s
@@ -660,7 +687,8 @@ jobs:
   # shards -- #3548" has the measurements.
   #
   # `check:test-split` (in the `checks` shard) is what holds that every test
-  # file runs exactly once across this workflow and the nightly one: it asks
+  # file runs exactly once across this workflow's shards and the nightly one
+  # (`lint`'s copy of two files, #4676, is outside it): it asks
   # Vitest what `test:a11y`, `test:required` and `test:uninstrumented` each
   # select and fails a file in none or in two, and since #2154 that the
   # required run's parts, `test:required:shard-1` to `-3`, are each
@@ -672,9 +700,8 @@ jobs:
   # gate, leaves these three jobs.
   tests-1:
     name: Tests (1 of 4)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop, and docs/agents/ci.md section 4c "Shards
     # -- #1285". ⚠️ NOT a bound on a Vitest hang: Vitest cannot interrupt a
@@ -766,9 +793,8 @@ jobs:
 
   tests-2:
     name: Tests (2 of 4)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -853,9 +879,8 @@ jobs:
 
   tests-3:
     name: Tests (3 of 4)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -898,9 +923,8 @@ jobs:
 
   tests-4:
     name: Tests (4 of 4)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -998,9 +1022,8 @@ jobs:
   # #2376" has the measurements.
   browser-1:
     name: Browser gate (1 of 5)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop. The stops nested inside this one, on the
     # slower runner (docs/agents/ci.md section 4c "Shards -- #1285" has the
@@ -1151,9 +1174,8 @@ jobs:
   # `test:browser:shard-2` runs the `chromium` project over its own spec files.
   browser-2:
     name: Browser gate (2 of 5)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1202,9 +1224,8 @@ jobs:
   # have the CPU to themselves.
   browser-3:
     name: Browser gate (3 of 5)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1251,9 +1272,8 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-4:
     name: Browser gate (4 of 5)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1300,9 +1320,8 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-5:
     name: Browser gate (5 of 5)
-    # #3767: on a pull request, only when the change can affect what it tests.
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
+    # #4676: not on a pull request; the merge queue runs it on every change.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1351,26 +1370,21 @@ jobs:
   # minutes ("The job was not acquired by Runner of type hosted even after
   # multiple attempts"), again and again, and each time the required check
   # went red on a change that could not touch the app. The owner's decision on
-  # #3615: build the iOS app only when the change CAN affect it.
+  # #3615: build the iOS app only when the change CAN affect it. His decision on
+  # #4676 (2026-12-22) narrowed the rule: `apps/web` and `packages/` source no
+  # longer counts, and a break it causes in the app is found by that night's
+  # build (nightly.yml) rather than before the merge.
   #
   # scripts/ios-affected.sh is the rule and says why each path is in it:
-  # apps/mobile, apps/web and packages/ (less Markdown outside apps/mobile),
-  # the install's manifests and lockfile, the root tsconfigs, ASSETS.toml,
-  # this file, ios-release.yml and the script itself. It diffs against the
+  # apps/mobile, the install's manifests, lockfile and settings, this file,
+  # ios-release.yml and the script itself. It diffs against the
   # test merge's first parent on a pull request, the queue's base on a merge
   # group and the commit before the push on `main`, and anything it cannot
   # read builds. Its suite runs in the `checks` shard.
   #
-  # Since #3767 it decides the Vitest and browser shards too, on a PULL REQUEST
-  # only: scripts/web-affected.sh writes `web=false` when the pull request's
-  # diff holds no path that can affect what they test (apps/web, apps/mobile,
-  # packages/, apps/instance outside deploy/ -- less its home deploy, which the
-  # instance's tests read -- the install, the root configuration, every
-  # workflow, and each document and script a test reads), and `web=true` on
-  # every other event. Those nine shards run on any answer but exactly 'false',
-  # and on any event but `pull_request` whatever it says: the merge queue and
-  # `main` test every change. Its suite, which derives the files the tests
-  # read, runs in the `checks` shard.
+  # ⚠️ It decides `ios` and nothing else. From #3767 to #4676 it also decided
+  # whether a pull request ran the Vitest and browser shards; no pull request
+  # runs them now, so there is nothing to decide and that script is gone.
   #
   # It is a shard like the others, in `rules`'s `needs:`, so a filter that
   # failed fails the required check rather than allowing a skip. It reads
@@ -1384,7 +1398,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
-      web: ${{ steps.web.outputs.web }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1403,26 +1416,20 @@ jobs:
           PUSH_BASE: ${{ github.event.before }}
         run: bash scripts/ios-affected.sh
 
-      # Writes `web=true` or `web=false`, and the reason to this job's summary.
-      # Every event but `pull_request` is `web=true` (#3767).
-      - name: Can this pull request affect the web tests and the browser gate
-        id: web
-        env:
-          EVENT: ${{ github.event_name }}
-        run: bash scripts/web-affected.sh
-
   # --- Shard 12 of 14: the iOS app, built and launched in a simulator (#1756) ---
   #
   # ADR 0018 D-5 puts the platform files in the pull request that can build
   # them, and an UNSIGNED simulator build needs no Apple account, so this job
   # builds `apps/mobile/ios/` on every pull request, merge-queue entry and push
-  # to `main` that can affect the app -- since #3615 not on the others: the
-  # `changes` job above decides, and when it says no this job is SKIPPED and
-  # `rules` below passes it as allowed. The filter is wide on purpose, because
-  # a change to the web build, a Capacitor plugin or the lockfile changes the
-  # app as surely as a change under `ios/` does. The nightly workflow and
-  # ios-release.yml build the app on every run, whatever changed. The job-level
-  # `if:` is the one this file admits beside `rules`'s (nightly-split.test.ts);
+  # to `main` that changes the native project, the install (a Capacitor plugin
+  # or the lockfile changes the app as surely as a change under `ios/` does) or
+  # what builds or selects it -- since #3615 not on the others: the `changes`
+  # job above decides, and when it says no this job is SKIPPED and `rules`
+  # below passes it as allowed. ⚠️ Since #4676 a change to `apps/web` or
+  # `packages/` source alone is one of the others, although the app is the web
+  # build: the nightly workflow and ios-release.yml build the app on every run,
+  # whatever changed, and are where such a break is found. The job-level `if:`
+  # is one of the few this file admits (nightly-split.test.ts lists them);
   # no step-level `if:` may skip a step of it. It is a shard, so it can block a
   # merge only through `rules` below, which `needs` it.
   #
@@ -1440,7 +1447,7 @@ jobs:
   # launch background in each appearance (#1759); and the app installed in a
   # booted iPad simulator is still running thirty seconds after launch.
   # apps/mobile/tools/ios-ci.mjs is all of them, and its suite
-  # (ios-ci.test.mjs) runs in `tests-2`.
+  # (ios-ci.test.mjs) runs in `tests-2`, and on a pull request in `lint` (#4676).
   ios:
     name: iOS simulator build
     needs: changes
@@ -1546,6 +1553,7 @@ jobs:
       #   a changed pin never starts from another pin's packages. The cache is
       #   saved only by a job that went on to succeed, and a pull request's
       #   save is visible to that pull request alone; `main`'s, to every run.
+      #   Since #4676 `main`'s is the nightly `ios` job's, the same step.
       #
       #   On a miss, `ios-ci.mjs resolve` asks `xcodebuild` for them up to
       #   three times, 30 s apart. A pin that does not exist fails all three.
@@ -1733,7 +1741,8 @@ jobs:
       # directory exists only once the script has written a verified package
       # into it, so a run that wrote none saves nothing; the cache is saved
       # only by a job that succeeded, and a pull request's save is visible to
-      # that pull request alone; `main`'s, to every run.
+      # that pull request alone; `main`'s, to every run. Since #4676 the save
+      # on `main` is after-merge.yml's `box-git` job's.
       #
       # An accepted risk (#3879, from #3888's security review): actions/cache
       # unpacks the archive into the directory BEFORE the script verifies the
@@ -1806,11 +1815,12 @@ jobs:
   #   or cancelled `ios` still fails; so does a skipped one on any other
   #   answer, an empty one included.
   #
-  #   And since #3767 the nine Vitest and browser shards, on a PULL REQUEST
-  #   only, when the same `changes` job succeeded AND its `web` output is
-  #   exactly 'false'. Under `merge_group` and `push` that part is empty, so
-  #   a skipped test shard fails the check there whatever the filter said.
-  #   Every other shard (`checks`, `lint`, `changes`) is as strict as before.
+  #   And since #4676 the nine Vitest and browser shards, named one by one, on
+  #   a PULL REQUEST only, whose own `if:` never runs them there, and only when
+  #   the `changes` job succeeded. Under `merge_group` and `push` that part is
+  #   empty, so a skipped test shard fails the check there. Every other shard
+  #   (`checks`, `lint`, `bare-clone`, `vps`, `changes`) must succeed on every
+  #   event.
   #
   #   And ONE `abandoned` is a pass, since #3924: NEVER_ACQUIRED names `ios`
   #   only on a MERGE-QUEUE run whose `ios` ended `abandoned` -- the result
@@ -1820,10 +1830,16 @@ jobs:
   #   step). The `macos-latest` pool gives up on a job after about fifteen
   #   minutes when it has no capacity, and on the queue that threw passing
   #   pull requests out (#3912, #3977). None of the app ran, and the queue
-  #   only takes a pull request whose own run passed this check, so its iOS
-  #   build had run there. A failed `ios`, a `cancelled` one (a runner took it
-  #   and it ran past its `timeout-minutes`), and an `abandoned` one on a pull
-  #   request or a push still fail. No timeout is raised by it.
+  #   only takes a pull request whose own run passed this check, and there an
+  #   `abandoned` `ios` fails and a skipped one is the filter's: the same rule
+  #   on both events, so the pull request that made the change had built it.
+  #   #4676 left that true, because `ios` still runs on a pull request.
+  #   A failed `ios`, a `cancelled` one (a runner took it and it ran past its
+  #   `timeout-minutes`), and an `abandoned` one on a pull request or a push
+  #   still fail. No timeout is raised by it.
+  #
+  #   After the verdict, scripts/not-queue-commit.sh refuses a pull request
+  #   whose head is a merge-queue commit (#4676).
   #
   #   `actions: read` is the lookup's: it lists this run attempt's jobs. It is
   #   this job's alone, and reads only.
@@ -1838,7 +1854,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # A checkout, one API call and one bash script: seconds. Five minutes is a stop.
+    # A checkout, two API calls and three bash scripts: seconds. Five minutes is a stop.
     timeout-minutes: 5
     steps:
       - name: Check out the repository
@@ -1861,5 +1877,19 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           NEVER_ACQUIRED: ${{ steps.acquired.outputs.shards }}
-          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
+          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
         run: bash scripts/check-shard-results.sh
+
+      # #4676. `main` matches this job's name on a commit, not on an event, and
+      # on a pull request the name comes without the tests. So a pull request
+      # whose head IS a merge-queue commit is refused: it could otherwise put a
+      # green one on a commit the queue is still testing. The script says what
+      # that covers and what it does not. Last, so it reads the queue as late
+      # as it can. The head is the payload's, empty on every other event, where
+      # the script asks nothing.
+      - name: The head is not a merge-queue commit
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/not-queue-commit.sh

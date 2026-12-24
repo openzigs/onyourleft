@@ -156,7 +156,9 @@ test.describe('an open-world ride in the realistic world — #3107', { tag: NIGH
           `to ${stretch.ridden.toFixed(0)} m in the ${stretch.world} world: ` +
           `${String(stretch.frames)} frames, ${String(stretch.buildings)} buildings at the most, ` +
           `${String(stretch.links)} links at ${JSON.stringify(stretch.linkedAt)}, ` +
-          `new programs ${JSON.stringify(stretch.newPrograms)}`,
+          `new programs ${JSON.stringify(stretch.newPrograms)}, ` +
+          `${String(stretch.shadeBakes)} windows of shade baked, the last with ` +
+          `${String(stretch.shadeBoxes)} buildings`,
       )
       .join('; ');
     console.log(`#3107 realistic: the warm-up linked ${String(warmUp)} programs; ${facts}`);
@@ -170,7 +172,16 @@ test.describe('an open-world ride in the realistic world — #3107', { tag: NIGH
     expect(before.buildings, 'no building is in reach of the start').toBe(0);
     expect(among.buildings, 'houses were drawn').toBeGreaterThan(0);
 
-    // And no program was built inside a frame of the ride.
+    // #4682: the shade is worked out on the device on a road no file was made
+    // for. Its first window was whole before the ride's first frame, the
+    // window followed the rider, and the houses that arrived mid-ride were
+    // cast into it: an open-world ride is the same case as a fixed route.
+    expect(before.shadeBakes, 'a window of shade was baked').toBeGreaterThanOrEqual(1);
+    expect(among.shadeBakes, 'the window followed the rider').toBeGreaterThan(before.shadeBakes);
+    expect(among.shadeBoxes, 'the houses cast into it').toBeGreaterThan(0);
+
+    // And no program was built inside a frame of the ride: the shade's three
+    // are among those the view was prepared with.
     for (const stretch of stretches) {
       expect(stretch.links, facts).toBe(0);
       expect(stretch.newPrograms, facts).toEqual([]);

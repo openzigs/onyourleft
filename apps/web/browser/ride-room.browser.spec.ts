@@ -1798,3 +1798,237 @@ test.describe('a room race’s standings in a laptop’s window, compact — #22
     expect(standings.places).toEqual(['2', '3', '4', '5', '6', '7', '8']);
   });
 });
+
+/**
+ * #4591 — a rider's own draft strength on a group ride in a room,
+ * `ride-harness.tsx` §`DRAFT_RIDE`: the room's row (*Follow* and *Report*)
+ * and, under it, the *Draft strength* slider and its figure.
+ *
+ * ## What is held
+ *
+ * On a tablet and in a laptop's window, with anchor positioning and without,
+ * with sounds off and on: the slider and its figure are on the stage, whole
+ * and uncovered; the slider is a 44 px target at least (SC 2.5.5, as #400's
+ * volume is); nothing scrolls; and every panel is whole, over no other panel
+ * and clear of the leaning rider — `roomWithSoundsFailures`, §"#1398"'s own
+ * measurement.
+ *
+ * On a phone's overlay, either way up, the slider is NOT DISPLAYED
+ * (`theme.css` §"#4591: NOT DRAWN ON A PHONE'S OVERLAY" records the
+ * measurements), and the same ride is held to the same measurement without
+ * it. That is the layout the owner ruled to keep (#4602, option (c),
+ * 2026-12-20): a phone rider sets the strength on the room panel before the
+ * ride, which §"#4602" below measures.
+ *
+ * ## The controls
+ *
+ * The same page with the slider's floor stripped measures under 44 px, so
+ * the target size is a measurement that can fail here. And with the phone's
+ * rule undone, the slider's row puts the actions panel over the rider at
+ * 360×752 and off the stage at 736×360 — on the fonts this was measured on —
+ * so "not displayed on a phone" is a measurement and not a preference.
+ */
+const DRAFT_RIDE = '?room=draft';
+const DRAFT_SLIDER = 'draft strength: Draft strength';
+const DRAFT_FIGURE = 'draft strength: figure 100 %';
+/** SC 2.5.5's target, which `theme.css` gives the slider as 2.75 rem. */
+const SLIDER_TARGET_PIXELS = 44;
+
+/** Where the slider is drawn: every overlay layout but a phone's two. */
+function draftSliderDrawn(viewport: Viewport): boolean {
+  return TABLET_VIEWPORTS.includes(viewport) || LAPTOP_VIEWPORTS.includes(viewport);
+}
+
+test.describe('a rider’s own draft strength on a group ride in a room — #4591', () => {
+  for (const query of [DRAFT_RIDE, `${DRAFT_RIDE}&sounds=on`]) {
+    for (const viewport of [...OVERLAY_VIEWPORTS, ...LAPTOP_VIEWPORTS]) {
+      const drawn = draftSliderDrawn(viewport);
+      test(`the slider ${drawn ? 'and its figure on the stage' : 'not displayed'}, every panel whole and clear of the rider — ${query} — ${viewport.name}`, async ({
+        browser,
+      }) => {
+        const page = await sharedRide(browser, viewport, query);
+        for (const [how, seen] of await bothWays(page)) {
+          const names = seen.items.map((each) => each.name);
+          // The state this is about: the room's row, and the slider under it.
+          expect(names, how).toContain('room: Follow the next rider near you');
+          expect(names, how).toContain(DRAFT_SLIDER);
+          if (query.includes('sounds')) expect(names, how).toContain('sound: Sound volume');
+          const slider = named(seen.items, DRAFT_SLIDER);
+          const figure = named(seen.items, DRAFT_FIGURE);
+          expect(seen.scrollY, how).toBe(0);
+          expect(seen.stageScrollTop, how).toBe(0);
+          expect(seen.pageOverflow, how).toBeLessThanOrEqual(0);
+          const failures = roomWithSoundsFailures(seen, viewport).filter(
+            // A laptop's window gives the room's readings way (#3295); §"#1356" holds which.
+            (each) => !LAPTOP_VIEWPORTS.includes(viewport) || !each.startsWith('reading: '),
+          );
+          if (!drawn) {
+            // Not displayed: laid out at no size, and nothing else moved for it.
+            for (const each of [slider, figure]) {
+              expect(each.box.width * each.box.height, `${how}: ${describeItem(each)}`).toBe(0);
+            }
+            expect(
+              failures.filter((each) => !each.startsWith('draft strength: ')),
+              how,
+            ).toEqual([]);
+            continue;
+          }
+          for (const each of [slider, figure]) {
+            expect(inside(each.box, viewport), `${how}: ${describeItem(each)}`).toBe(true);
+            expect(each.onTop, `${how}: ${describeItem(each)}`).toBe(true);
+          }
+          expect(slider.box.height, how).toBeGreaterThanOrEqual(
+            SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+          );
+          expect(slider.box.width, how).toBeGreaterThanOrEqual(
+            SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+          );
+          // The figure is beside the slider, never over it.
+          expect(overlap(slider.box, figure.box), how).toBe(false);
+          expect(failures, how).toEqual([]);
+        }
+      });
+    }
+  }
+
+  test('the control — with the slider’s floor stripped, it is under 44 px tall — 1280×800', async ({
+    page,
+  }) => {
+    const viewport = TABLET_VIEWPORTS.find(
+      (each) => each.width === 1280 && each.height === 800,
+    ) as Viewport;
+    await openRide(page, viewport, DRAFT_RIDE);
+    await page.addStyleTag({
+      content: '.oyl-hud__draft-strength input[type="range"] { min-height: 0 !important; }',
+    });
+    const slider = named((await measure(page)).items, DRAFT_SLIDER);
+    expect(slider.box.height).toBeLessThan(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+  });
+
+  for (const viewport of OVERLAY_VIEWPORTS.filter((each) =>
+    ['736×360', '360×752'].includes(`${String(each.width)}×${String(each.height)}`),
+  )) {
+    test(`the control — with the phone’s rule undone, the slider’s row does not fit — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, DRAFT_RIDE);
+      await page.addStyleTag({
+        content: '.oyl-game--riding .oyl-hud__draft-strength { display: flex !important; }',
+      });
+      const seen = await measure(page);
+      expect(named(seen.items, DRAFT_SLIDER).box.height).toBeGreaterThan(1);
+      expect(roomWithSoundsFailures(seen, viewport)).not.toEqual([]);
+    });
+  }
+});
+
+/**
+ * #4602 — a rider's own draft strength on the picker's room panel, before the
+ * ride, `ride-harness.tsx` §`PANEL_ROOM`: the owner's ruling of 2026-12-20,
+ * option (c). A phone's overlay draws no slider on the ride (§"#4591"), so
+ * this one is where a phone rider sets their strength.
+ *
+ * ## What is held
+ *
+ * At every overlay viewport — both phone layouts, upright and on its side,
+ * and the tablets: the panel offers one slider, which the accessibility tree
+ * names *Draft strength*; scrolled to, it is on the page whole, takes the
+ * pointer at its middle (nothing pinned is over it), is a 44 px target at
+ * least (SC 2.5.5) and the page does not scroll sideways for it; the keyboard
+ * alone moves it (an arrow a step, Home and End to its ends), with the figure
+ * beside it and what a screen reader says following; and *Ride in the room*
+ * then tells the room that strength, read off what the scripted room was
+ * sent. On the ride the HUD's slider stands at it where one is drawn, and on
+ * a phone none is displayed.
+ *
+ * ## The control
+ *
+ * The same page with the slider's floor stripped measures under 44 px, so the
+ * target size is a measurement that can fail here.
+ */
+const PANEL_ROOM = '?picker=chooser&room=panel';
+const PANEL_SLIDER_FLOOR = '.oyl-rooms__strength input[type="range"]';
+
+test.describe('a rider’s own draft strength on the room panel, before the ride — #4602', () => {
+  for (const viewport of OVERLAY_VIEWPORTS) {
+    test(`the panel’s slider is reachable, a 44 px target, worked from the keyboard, and the ride tells the room — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, PANEL_ROOM);
+      // The accessibility tree's own answer: one slider, by its name.
+      const slider = page.getByRole('slider', { name: 'Draft strength', exact: true });
+      await expect(slider).toHaveCount(1);
+      await expect(slider).toHaveValue('100');
+      await slider.scrollIntoViewIfNeeded();
+      const placed = await slider.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          left: box.left,
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+          width: box.width,
+          height: box.height,
+          // What a finger at its middle would land on.
+          takesThePointer:
+            document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) ===
+            element,
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(inside(placed, viewport), JSON.stringify(placed)).toBe(true);
+      expect(placed.takesThePointer).toBe(true);
+      expect(placed.sideways).toBeLessThanOrEqual(0);
+      expect(placed.height).toBeGreaterThanOrEqual(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+      expect(placed.width).toBeGreaterThanOrEqual(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+
+      // The keyboard alone: an arrow a step, Home and End to its ends.
+      await slider.focus();
+      await expect(slider).toBeFocused();
+      await page.keyboard.press('ArrowLeft');
+      await expect(slider).toHaveValue('95');
+      await expect(slider).toHaveAttribute('aria-valuetext', '95 %');
+      await page.keyboard.press('Home');
+      await expect(slider).toHaveValue('0');
+      await page.keyboard.press('End');
+      await expect(slider).toHaveValue('100');
+      for (let step = 0; step < 13; step += 1) await page.keyboard.press('ArrowLeft');
+      await expect(slider).toHaveValue('35');
+      await expect(slider).toHaveAttribute('aria-valuetext', '35 %');
+      // The same figure in text beside it.
+      await expect(page.locator('.oyl-rooms__strength .oyl-volume-row > span')).toHaveText('35 %');
+
+      // The ride started from the panel tells the room that strength, once.
+      await page.getByRole('button', { name: 'Ride in the room', exact: true }).click();
+      await page.waitForFunction(
+        () => document.documentElement.dataset.oylRoomStrengthSaid !== undefined,
+      );
+      expect(await page.evaluate(() => document.documentElement.dataset.oylRoomStrengthSaid)).toBe(
+        '35',
+      );
+      // On the ride: the HUD's slider at it where one is drawn, none on a phone.
+      const onTheHud = page.locator('.oyl-hud__draft-strength input[type="range"]');
+      await expect(onTheHud).toHaveCount(1);
+      if (draftSliderDrawn(viewport)) {
+        await expect(onTheHud).toHaveValue('35');
+        await expect(onTheHud).toBeVisible();
+      } else {
+        await expect(onTheHud).toBeHidden();
+      }
+    });
+  }
+
+  test('the control — with the slider’s floor stripped, it is under 44 px tall — 360×752', async ({
+    page,
+  }) => {
+    const viewport = OVERLAY_VIEWPORTS.find(
+      (each) => each.width === 360 && each.height === 752,
+    ) as Viewport;
+    await openRide(page, viewport, PANEL_ROOM);
+    await page.addStyleTag({ content: `${PANEL_SLIDER_FLOOR} { min-height: 0 !important; }` });
+    const slider = page.getByRole('slider', { name: 'Draft strength', exact: true });
+    await slider.scrollIntoViewIfNeeded();
+    const box = await slider.boundingBox();
+    expect(box?.height).toBeLessThan(SLIDER_TARGET_PIXELS - SUBPIXEL_TOLERANCE);
+  });
+});

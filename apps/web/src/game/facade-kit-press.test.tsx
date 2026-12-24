@@ -6,7 +6,7 @@
  * wraps of the downtown kit's pieces is most of what planning its footprints
  * costs, and only the realistic world draws them. So the press plans them for
  * a ride that asked for the realistic world and for no other. The options the
- * press hands `footprintPlans` are read here, and the plans the scene is given.
+ * press hands `footprintPlansSteps` are read here, and the plans the scene is given.
  */
 
 import { act } from 'react';
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
 
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import type { FootprintPlanOptions } from './footprint-buildings';
@@ -35,15 +35,15 @@ vi.mock('./scene', async (importOriginal) => {
   };
 });
 
-/** The options every `footprintPlans` call was handed, in order — #3334. */
+/** The options every `footprintPlansSteps` call was handed, in order — #3334. */
 const planned: (FootprintPlanOptions | undefined)[] = [];
 vi.mock('./footprint-buildings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./footprint-buildings')>();
   return {
     ...actual,
-    footprintPlans: (...args: Parameters<typeof actual.footprintPlans>) => {
+    footprintPlansSteps: (...args: Parameters<typeof actual.footprintPlansSteps>) => {
       planned.push(args[6]);
-      return actual.footprintPlans(...args);
+      return actual.footprintPlansSteps(...args);
     },
   };
 });
@@ -134,6 +134,9 @@ async function wrapsRidden(kind: UrbanStretchKind): Promise<number> {
     await Promise.resolve();
   });
   await settle();
+  // #4709: a realistic ride plans its town on the loading screen a slice a
+  // task, so its loop's first frame is asked for some tasks after the press.
+  await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
   await pump(4);
   const plans = inputs.find((input) => input.mappedBuildings !== undefined)?.mappedBuildings?.plans;
   expect(plans?.length).toBeGreaterThan(50);

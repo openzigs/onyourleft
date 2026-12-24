@@ -30,18 +30,14 @@
  */
 
 import type { GeographicPosition, RouteProfileOptions, RoutePoint } from '@onyourleft/domain';
-import {
-  altitudeMetres,
-  degreesLatitude,
-  degreesLongitude,
-  geographicPosition,
-  RouteError,
-  routeProfile,
-  UnitError,
-} from '@onyourleft/domain';
+import { RouteError, routeProfile, UnitError } from '@onyourleft/domain';
 
+import type { FaultList } from '../fault-list';
+import { faultList } from '../fault-list';
+import { DEGREES, MEASURE } from '../measures';
 import { ActivityXmlError } from '../xml/errors';
 import { parseXml } from '../xml/parse';
+import { pointCount } from '../xml/track';
 import { finiteNumber, quantity } from '../xml/values';
 import type { CoursePointKind, RouteCoursePoint } from './course-point';
 import { coursePointKindOfTcxType } from './course-point';
@@ -72,10 +68,11 @@ interface PartialCoursePoint extends PartialPlace {
 function placeOf(
   place: PartialPlace,
   element: string,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): GeographicPosition | undefined {
   if (place.latitude === undefined && place.longitude === undefined) return undefined;
   if (place.latitude === undefined || place.longitude === undefined) {
+    if (!faults.takes('invalid-value')) return undefined;
     faults.push(
       new ActivityXmlError(
         'invalid-value',
@@ -86,8 +83,11 @@ function placeOf(
     );
     return undefined;
   }
+  if (!DEGREES.admits(place.latitude, place.longitude) && !faults.takes('invalid-value')) {
+    return undefined;
+  }
   try {
-    return geographicPosition(degreesLatitude(place.latitude), degreesLongitude(place.longitude));
+    return DEGREES.make(place.latitude, place.longitude);
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -109,7 +109,7 @@ function readCoordinate(
   value: string,
   parent: string | undefined,
   owner: string,
-  faults: ActivityXmlError[],
+  faults: FaultList<ActivityXmlError>,
 ): boolean {
   if (parent !== 'Position') return false;
   if (local === 'LatitudeDegrees') {
@@ -137,16 +137,18 @@ function readCoordinate(
  * Read a TCX course (or a recorded ride's TCX) as a route and build its profile.
  *
  * @throws {ActivityXmlError} for a document that is not well-formed, that
- * carries a DOCTYPE, that ends mid-element, or whose root is not
- * `<TrainingCenterDatabase>`.
+ * carries a DOCTYPE, that ends mid-element, whose root is not
+ * `<TrainingCenterDatabase>`, or that holds more points than `MAXIMUM_POINTS`.
  * @throws {RouteError} for a well-formed document that does not describe a
  * route: no track points, none with a position, or no plausible elevation
  * anywhere.
  */
 export function decodeTcxRoute(text: string, options?: RouteProfileOptions): DecodedRoute {
-  const faults: ActivityXmlError[] = [];
+  const faults = faultList<ActivityXmlError>();
   const points: RoutePoint[] = [];
   const coursePoints: RouteCoursePoint[] = [];
+  /** The points and the course points together: both are held. */
+  const held = pointCount();
   const path: string[] = [];
   let characters = '';
   let rootChecked = false;
@@ -181,6 +183,7 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
       }
       if (containers !== 1) return;
       if (element.local === 'Trackpoint' && parent === 'Track') {
+        held.add(element.characterOffset);
         trackPoints += 1;
         point = {
           latitude: undefined,
@@ -190,6 +193,7 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
         };
       }
       if (element.local === 'CoursePoint' && parent === 'Course') {
+        held.add(element.characterOffset);
         coursePoint = {
           latitude: undefined,
           longitude: undefined,
@@ -217,7 +221,7 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
         if (local === 'AltitudeMeters' && parent === 'Trackpoint') {
           const elevation = quantity(
             value,
-            altitudeMetres,
+            MEASURE.altitude,
             'Trackpoint/AltitudeMeters',
             point.characterOffset,
             faults,
@@ -225,6 +229,8 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
           if (elevation !== undefined && !isPlausibleRouteElevation(elevation)) {
             // A height no road is at is dropped like one that is not a number
             // (#4284); the message names the range, never the height.
+            point.elevation = undefined;
+            if (!faults.takes('invalid-value')) return;
             faults.push(
               new ActivityXmlError(
                 'invalid-value',
@@ -233,7 +239,6 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
                   'can be at; the height is dropped',
               ),
             );
-            point.elevation = undefined;
             return;
           }
           point.elevation = elevation;
@@ -258,7 +263,7 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
         }
         if (local === 'PointType' && parent === 'CoursePoint') {
           const kind = coursePointKindOfTcxType(value);
-          if (kind === undefined) {
+          if (kind === undefined && faults.takes('invalid-value')) {
             faults.push(
               new ActivityXmlError(
                 'invalid-value',
@@ -301,5 +306,5 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
     );
   }
 
-  return { name, profile: routeProfile(points, options), coursePoints, faults };
+  return { name, profile: routeProfile(points, options), coursePoints, faults: [...faults] };
 }

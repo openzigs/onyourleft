@@ -45,6 +45,8 @@ import {
   BOLLARD_INSET_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOK_KIND,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
   LAMP_SETBACK_METRES,
   DOOR_PATH_TRIANGLES_PER_VILLAGE,
@@ -97,6 +99,8 @@ import {
   REALISTIC_BICYCLE_MAP_NAMES,
   REALISTIC_BROADLEAVES,
   REALISTIC_CONIFERS,
+  REALISTIC_GROWN_BARK,
+  REALISTIC_GROWN_LEAVES,
   REALISTIC_SKY,
   REALISTIC_BOUNDARY_PARTS,
   REALISTIC_CHAIN_LINK,
@@ -111,6 +115,7 @@ import {
   type RealisticModel,
   type StructureSurface,
 } from './realistic-assets';
+import { GROWN_BARK_NAMES } from './grown-maps';
 import { FOOTPRINT_SURFACES } from './footprint-buildings';
 import { HORIZON_AZIMUTH_BINS } from './realistic-light';
 import type { CameraPose } from './port';
@@ -1706,9 +1711,11 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     // files had, since no table lists them to be asked.
     const deleted = (asked: readonly string[]): string[] =>
       asked.filter((url) => /\/(island_tree_02|tree_small_02)/.test(url));
-    // Non-vacuity: four files a tree, four broadleaves; two firs of each making.
-    expect(broadleaves).toHaveLength(16);
-    expect(firsOf('generated')).toHaveLength(8);
+    // Non-vacuity: two levels a tree and two strips a SPECIES (#4640) —
+    // fifteen broadleaves of five, six generated conifers of two — and four
+    // files each of the two scanned firs.
+    expect(broadleaves).toHaveLength(15 * 2 + 5 * 2);
+    expect(firsOf('generated')).toHaveLength(6 * 2 + 2 * 2);
     expect(firsOf('scanned')).toHaveLength(8);
     expect(firsOf('generated').some((url) => firsOf('scanned').includes(url))).toBe(false);
     expect(deleted([realisticUrl('island_tree_02-middle.glb'), ...broadleaves])).toHaveLength(1);
@@ -1720,6 +1727,26 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     for (const url of firsOf('generated')) expect(product.asked, url).toContain(url);
     for (const url of firsOf('scanned')) expect(product.asked, url).not.toContain(url);
     expect(deleted(product.asked)).toEqual([]);
+    // #4640: one distant picture a species — seven strips and their normals,
+    // and none of a tree that is drawn far off as another's.
+    const strips = product.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url));
+    expect(strips.sort()).toEqual(
+      ['birch', 'fir', 'hornbeam', 'maple', 'oak', 'pine', 'plane']
+        .flatMap((species) => [
+          `generated_${species}_a-impostor-normals.ktx2`,
+          `generated_${species}_a-impostor.ktx2`,
+        ])
+        .map(realisticUrl)
+        .sort(),
+    );
+    // #4640: and no bark of a tree grown in code, since no setting plants one
+    // (`scenery-plan.ts` §`isPlantedShape`) — while the two grown bushes'
+    // leaves are still asked for.
+    for (const bark of GROWN_BARK_NAMES) {
+      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].colour));
+      expect(product.asked, bark).not.toContain(realisticUrl(REALISTIC_GROWN_BARK[bark].normal));
+    }
+    expect(product.asked).toContain(realisticUrl(REALISTIC_GROWN_LEAVES.colour));
 
     try {
       // #1294's own lever: the scanned firs beside the GENERATED broadleaves.
@@ -1743,7 +1770,8 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
 
     // A generated tree's file is as load-bearing as any other: without one
     // strip's normals there is no world, never one with a tree missing.
-    for (const strip of ['generated_oak_c-impostor-normals', 'generated_fir_b-impostor-normals']) {
+    // (#4640: of the trees that have strips — the first seed of a species.)
+    for (const strip of ['generated_oak_a-impostor-normals', 'generated_pine_a-impostor-normals']) {
       const outcome = await loadRealisticWorld(loaders(strip));
       expect(outcome).toMatchObject({ loaded: false });
       expect(outcome.loaded ? '' : outcome.detail).toMatch(new RegExp(strip));
@@ -3028,6 +3056,72 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
   });
 });
 
+describe('the vegetation belt names every plant that casts shade — #4682', () => {
+  const cast = (belt: RealisticVegetationBelt, items: readonly ScatterItem[]): BlobCasters => {
+    const into = blobCasters(64);
+    belt.castShade(items, POSE, into);
+    return into;
+  };
+
+  it('names every tree and shrub in view, the ones drawn as impostors too, and no rock', () => {
+    const belt = aBelt();
+    // Eight trees: `aBelt` draws two as meshes and six as impostors, and blobs go under two.
+    const trees = [150, 120, 90, 60, 40, 30, 20, 10].map((z) => item('tree-broadleaf', z));
+    const items = [...trees, item('tree-conifer', 70, -9), item('shrub', 25, 6), item('rock', 15)];
+    belt.update(items, POSE);
+    expect(castersAt(belt.grounded)).toEqual([10, 15, 20, 25]);
+    const list = cast(belt, items);
+    expect(castersAt(list)).toEqual([10, 20, 25, 30, 40, 60, 70, 90, 120, 150]);
+    for (const caster of list.casters.slice(0, list.count)) {
+      expect(caster.round).toBe(true);
+      expect(caster.halfAcross).toBeGreaterThan(0);
+      expect(caster.height).toBeGreaterThan(0);
+      expect(caster.strength).toBe(1);
+    }
+  });
+
+  it('sizes a caster as the ground blob under the same plant is sized', () => {
+    const belt = aBelt();
+    const tree = { ...item('tree-broadleaf', 20), y: 3.25, scale: 1.3 };
+    belt.update([tree], POSE);
+    const blob = belt.grounded.casters[0];
+    const shade = cast(belt, [tree]).casters[0];
+    expect(shade?.y).toBe(3.25);
+    expect(shade?.halfAcross).toBeCloseTo(blob?.halfAcross ?? 0, 9);
+    expect(shade?.halfAcross).toBeGreaterThan(0);
+    // Its height from the height it is DRAWN at, which a plant's own build makes
+    // a little more or less than its girth's scale.
+    const drawn = cast(belt, [{ ...tree, scale: 2.6 }]).casters[0];
+    expect(drawn?.height).toBeGreaterThan(shade?.height ?? 0);
+    expect(drawn?.halfAcross).toBeGreaterThan(shade?.halfAcross ?? 0);
+  });
+
+  it('names only what the belt draws: in view, and inside the rung’s budget', () => {
+    const belt = aBelt();
+    const items = [10, 20, 30, 40].map((z) => item('tree-broadleaf', z));
+    // Behind the rider past the cull, and far out to the side: `update` draws neither.
+    const unseen = [item('tree-broadleaf', -400), item('tree-broadleaf', 30, 5000)];
+    expect(castersAt(cast(belt, [...unseen, ...items]))).toEqual([10, 20, 30, 40]);
+    // The first two in the frame's order, as `update` admits them.
+    belt.setBudget(2);
+    expect(castersAt(cast(belt, [...unseen, ...items]))).toEqual([10, 20]);
+    belt.setBudget(Number.POSITIVE_INFINITY);
+    // And stops at the list's room.
+    const small = blobCasters(3);
+    belt.castShade(items, POSE, small);
+    expect(small.count).toBe(3);
+    // The count is written again each time, not added to.
+    belt.castShade(items.slice(0, 1), POSE, small);
+    expect(small.count).toBe(1);
+  });
+
+  it('names nothing while the stylised world is drawn', () => {
+    const belt = aBelt();
+    belt.setShown(false);
+    expect(cast(belt, [item('tree-broadleaf', 20)]).count).toBe(0);
+  });
+});
+
 describe('the structures the ground blobs go under — #620', () => {
   it('takes the structures the structure belts admit, with their footprints and heights', () => {
     const into = blobCasters(4);
@@ -3435,12 +3529,40 @@ describe('the realistic world breathes one air, and the stylised world none of i
     // renderer never binds or builds one — so the first that does (#629's
     // reflections, #701's post pass) is a red build here, not a fog that
     // quietly stops matching its own flat table.
+    //
+    // ⚠️ Since #4638 it builds ONE and binds it in one place: §`EdgeSmoother`'s
+    // target for an edge smoothing, then the canvas again. That target is
+    // marked so that three converts `fogColor` to the output space for it, as
+    // for the canvas (`edge-smoothing.test.ts` holds the mark), so the table
+    // is still right.
+    //
+    // ⚠️ Since #4682 it builds a SECOND kind and binds it in one more place:
+    // §`ShadeWindow`'s targets for the shade worked out on the device (ADR
+    // 0117 D-5), bound for one pass and then whatever was bound before. The
+    // reason it is on this list: nothing FOGGED is ever drawn into them. Their
+    // three programs are §`ShadeWindow`'s own (a wipe, the flat stand-ins and
+    // a softening), which read no fog, no light and no tone mapping, and the
+    // world's scene is never drawn into them, so the table is converted for
+    // no pass it is read in. `shade-drawing.test.ts` holds what those passes
+    // draw and that the bound target is put back.
+    //
+    // Exactly those six, in the order written (the shade's `shadeTarget` and
+    // its one `#draw`, then the smoothing's): any other target, or a bind
+    // anywhere else, is still a red build here.
     const renderer = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
     expect(
       renderTargetsIn(renderer),
-      'a render target in three-renderer.ts: convert #622’s fog table with the space three ' +
-        'converts fogColor with (getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
-    ).toEqual([]);
+      'a render target in three-renderer.ts beyond §ShadeWindow’s and §EdgeSmoother’s: convert ' +
+        '#622’s fog table with the space three converts fogColor with ' +
+        '(getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
+    ).toEqual([
+      'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
+      'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
+    ]);
   });
 
   it('reads the tripwire above off the parsed code: a comment is not a target, and transmission is — #708', () => {
@@ -3755,8 +3877,20 @@ describe('the street furniture — #1536', () => {
           expect(belt.drawnOf(kind), kind).toBe(expected);
           // Non-vacuity: every kind in a village's worth.
           expect(expected, kind).toBeGreaterThan(0);
-          triangles += expected * trianglesOf({ geometry: belt.shapeOf(kind) });
+          // #4668: but for those drawn as a look, which are painted and counted below.
+          const looked = FURNITURE_LOOKS.filter(
+            (look) => FURNITURE_LOOK_KIND[look] === kind,
+          ).reduce((sum, look) => sum + belt.lookDrawnOf(look), 0);
+          triangles += (expected - looked) * trianglesOf({ geometry: belt.shapeOf(kind) });
           drawn += expected;
+        }
+        if (surface === 'painted') {
+          for (const look of FURNITURE_LOOKS) {
+            const shape = belt.lookShapeOf(look);
+            // The stylised world draws no look, and nor does a belt with no scan of one.
+            if (shape === undefined) expect(belt.lookDrawnOf(look), look).toBe(0);
+            else triangles += belt.lookDrawnOf(look) * trianglesOf({ geometry: shape });
+          }
         }
         const mesh = belt.meshOf(surface);
         expect(trianglesOf(mesh), surface).toBe(triangles);

@@ -32,7 +32,7 @@ import {
 } from './segment';
 
 import type { SegmentDraft } from './segment';
-import type { GeographicPosition, Metres } from '../quantities';
+import type { GeographicPosition } from '../quantities';
 
 // A degree of latitude is about 111.19 km on the sphere this package uses, so
 // these two constants let a test say "300 m north" without a magic number.
@@ -540,8 +540,8 @@ describe('the ceiling on an endpoint reach (#304)', () => {
 
   it('still refuses a spacing that is not a non-negative finite number', () => {
     expect(() => endpointReachRadius(endpoint, metres(0))).not.toThrow();
-    expect(() => endpointReachRadius(endpoint, Number.NaN as Metres)).toThrow(UnitError);
-    expect(() => endpointReachRadius(endpoint, -1 as Metres)).toThrow(UnitError);
+    expect(() => endpointReachRadius(endpoint, Number.NaN)).toThrow(UnitError);
+    expect(() => endpointReachRadius(endpoint, -1)).toThrow(UnitError);
   });
 
   it('refuses a draft asking for a radius above the ceiling, naming the ceiling', () => {

@@ -510,6 +510,27 @@ const SEA_LEVEL_FOG_DENSITY = densityForOcclusion(FOG_OCCLUSION_AT_VIEW_END);
 const MINIMUM_FOG_DENSITY = densityForOcclusion(MINIMUM_VIEW_END_OCCLUSION);
 
 /**
+ * The thinnest a sea-level haze may be drawn, as a share of its own density:
+ * about **0.68**, where the corridor's cut end is exactly
+ * {@link MINIMUM_VIEW_END_OCCLUSION} faded. Derived, so it follows the two
+ * occlusions above. A realistic clear day is drawn at it (#4639,
+ * `realistic-look.ts` §`CLEAR_DAY_LIGHT`).
+ */
+export const CLEAREST_FOG_SHARE = MINIMUM_FOG_DENSITY / SEA_LEVEL_FOG_DENSITY;
+
+/**
+ * A route's haze `density` drawn at `share` of itself, and never so thin that
+ * the corridor's cut end is less than {@link MINIMUM_VIEW_END_OCCLUSION}
+ * faded: the floor {@link worldStyle} holds, held again after the thinning
+ * (#4639). {@link CLEAREST_FOG_SHARE} meets it at sea level; in thinner air
+ * the same share would pass it, 0.41 faded on the highest land there is.
+ * Never thicker than `density` itself.
+ */
+export function thinnedFogDensity(density: number, share: number): number {
+  return Math.max(density * share, Math.min(density, MINIMUM_FOG_DENSITY));
+}
+
+/**
  * The density that fades something at {@link VIEW_AHEAD_METRES} by `occlusion`.
  *
  * `FogExp2`'s factor is `1 − exp(−(density · depth)²)`, so a wanted occlusion

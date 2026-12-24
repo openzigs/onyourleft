@@ -78,11 +78,13 @@ and **collects a fault** when the file is readable up to a point.
 
 | Thrown | When |
 |---|---|
+| `file-too-large` | more than `MAXIMUM_FIT_FILE_BYTES` (32 MiB), the largest file read; nothing of it is read |
 | `file-too-short` | fewer bytes than the smallest legal header |
 | `bad-header-size` | the header's own size byte is not a size a header can have |
 | `bad-signature` | bytes 8..11 are not `.FIT` |
 | `bad-header-crc` | the 14-byte header's CRC does not match its first twelve bytes |
 | `bad-file-crc` | the trailing CRC does not match the bytes it covers |
+| `too-many-points` | `decodeFitRoute` only: more points than a route is read with (`MAXIMUM_POINTS`, 1 500 000) |
 
 | Collected | When |
 |---|---|
@@ -90,9 +92,15 @@ and **collects a fault** when the file is readable up to a point.
 | `truncated-record` | a message runs off the end of the available bytes |
 | `missing-file-crc` | the file ends without its two CRC bytes |
 | `undefined-local-message-type` | a data message names a local type no definition has bound |
+| `empty-definition` | a definition declares no field with a size. Said once for the file; the data messages against such a definition carry nothing and are left out, and every other message is read |
+| `too-many-messages` | more messages than an activity keeps (`MAXIMUM_FIT_MESSAGES`, 400 000), or more field descriptions (`MAXIMUM_FIT_FIELD_DESCRIPTIONS`, 1 024); the first ones are kept |
+| `too-many-developer-fields` | more developer field values than an activity keeps (`MAXIMUM_FIT_DEVELOPER_FIELDS`, 500 000). **Every message is kept**; the developer field values past the limit are left out |
 | `compressed-timestamp-without-reference` | a compressed-timestamp record arrived before any full timestamp |
 | `invalid-field-value` | a field decoded to a value `@onyourleft/domain` rejects |
 | `duplicate-file-id` | a second `file_id` arrived after the first; **the first is kept** |
+
+At most `MAXIMUM_FAULTS_PER_CODE` faults of each code are collected, the first ones found; the GPX
+and TCX decoders hold their fault lists to the same number.
 
 A truncated file therefore returns **the records that were readable, plus a fault naming the byte
 offset of the cut**. It never discards the ride and it never returns a silently empty activity — a
@@ -261,8 +269,8 @@ two tables agree. If they ever disagree, that test says so.
 **No number was taken from a Garmin SDK artefact, from `Profile.xlsx`, or from GPL/AGPL prior-art
 source.** Reading prior art to check a protocol detail is permitted by `docs/agents/scope-and-ip.md` §6; copying from
 it is not, and nothing was copied. That includes the sixteen-entry CRC nibble table the public
-documentation presents inside a C routine: the routine is expression, so `src/decode/crc.ts` derives
-the loop from the polynomial instead, and `crc.test.ts` regenerates the nibble table from the same
+documentation presents inside a C routine: the routine is expression, so `src/decode/crc.ts` works its
+own table out from the polynomial instead, and `crc.test.ts` regenerates the nibble table from the same
 polynomial and asserts the two agree.
 
 > ⚠️ **Two of the numbers below rest on the corpus alone**, and that is stated rather than hidden.
@@ -661,6 +669,26 @@ that is not a number, a timestamp with no zone, a heart rate `@onyourleft/domain
 A message never carries the value that caused it (ADR 0004 decision D). That matters more here than
 in the FIT decoder: an XML parse error naturally wants to quote the offending text, and the offending
 text in a GPX file is very often a coordinate.
+
+The reader's limits are constants of this package: a document of at most `MAXIMUM_XML_DOCUMENT_BYTES`
+(128 MiB, which holds a 48-hour ride at a point a second as either format; a longer one is
+`document-too-large`, thrown before any of it is read), elements nested at
+most `MAXIMUM_DEPTH` deep, and at most `MAXIMUM_ATTRIBUTES` (256) attributes on one start tag
+(`attribute-limit-exceeded`, thrown). A decoded activity lists at most `MAXIMUM_XML_LAPS` (100 000)
+laps, a GPX `<trkseg>` or `<rte>` being one: past that the points of later laps join the last lap
+listed, none is lost, and one `too-many-laps` fault is collected.
+
+GPX, TCX and a FIT file read as a route are all held to `MAXIMUM_POINTS` (1 500 000): one more is
+`too-many-points`, thrown at the point past the limit before it is made. `src/point-limit.ts` says how
+the number was chosen, and that no ride or route the other limits admit reaches it. A TCX or FIT
+route's course points count with its line's.
+
+A decoder keeps at most `MAXIMUM_FAULTS_PER_CODE` (1 000) faults of each code, the first ones, and
+past that it drops a bad value without making a fault, or an error of any kind, for it.
+
+`gpxRouteOutline` reads how long the line of a GPX route is, and whether `decodeGpxRoute` could build
+a profile from it: from the points that would, with no profile built, no point kept and no fault
+collected. It throws for a document that is not well-formed GPX, as `decodeGpxRoute` does.
 
 ## 8. Route export — #74, and the four questions it asks
 

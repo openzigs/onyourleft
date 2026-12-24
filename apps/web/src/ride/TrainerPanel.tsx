@@ -197,6 +197,21 @@ export interface TrainerPanelProps {
   readonly flatRoad: boolean;
 }
 
+/**
+ * The standard control point is used and the manufacturer's is passed over
+ * (#370). Exported for `WorkoutPanel.tsx`: while a workout owns the target it
+ * is said under that panel's *More* (#4589), and by one of the two only.
+ */
+export const VENDOR_ALSO_PRESENT =
+  'This trainer also carries its manufacturer’s own control point. The standard one is being used.';
+
+/** Whether {@link VENDOR_ALSO_PRESENT} is true of this trainer. */
+export function vendorAlsoPresent(trainer: TrainerSnapshot): boolean {
+  return (
+    trainer.controlChoice.kind === 'fitness-machine' && trainer.controlChoice.vendorAlsoPresent
+  );
+}
+
 /** The word a held *Set* is answered with — #655. Shown and spoken. */
 export const HELD_LABEL = 'Held';
 
@@ -300,13 +315,13 @@ export function TrainerPanel({
         trainer that behaves differently under two apps would want to quote, and
         the reason `TrainerControlChoice` carries `vendorAlsoPresent` at all
         rather than dropping it.
+
+        ⚠️ #4589: not while a workout owns the target. Two lines here pushed
+        the workout's own card off a landscape tablet; it is under the
+        workout's *More* then (`WorkoutPanel.tsx` §`WorkoutMore`).
       */}
-      {trainer.controlChoice.kind === 'fitness-machine' &&
-      trainer.controlChoice.vendorAlsoPresent ? (
-        <p className="oyl-muted">
-          This trainer also carries its manufacturer&rsquo;s own control point. The standard one is
-          being used.
-        </p>
+      {vendorAlsoPresent(trainer) && !workoutOwnsTarget ? (
+        <p className="oyl-muted">{VENDOR_ALSO_PRESENT}</p>
       ) : null}
 
       {/*

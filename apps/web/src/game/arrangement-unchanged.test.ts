@@ -436,11 +436,18 @@ describe('the arrangement a route produces — #341', () => {
     // 1 % longer or shorter, so a village's trees each side moved along by
     // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
     // below did not move.
-    expect(digest(wooded.map(serialise))).toBe('e67fb1ae');
+    // ⚠️ **#4631 moved this control, and it was `e67fb1ae` / `53e25351`,
+    // 6 983 natural items in 1 029 places until then**: nothing is in leaf
+    // over a pavement at head height (`walked-ground.ts`), so with the
+    // settlements' ground left wooded four firs that stood 1.7 m to 2.7 m
+    // behind a village's pavement, each with a skirt wider than that, are
+    // left out, in 22 sightings. The sweep above, where that ground is
+    // cleared already, is unmoved, and so are the structures.
+    expect(digest(wooded.map(serialise))).toBe('f2bd1adb');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
-    expect(digest(wooded.map(serialisePlan))).toBe('53e25351');
-    expect(natural.length).toBe(6983);
-    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1029);
+    expect(digest(wooded.map(serialisePlan))).toBe('39211790');
+    expect(natural.length).toBe(6961);
+    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1025);
     expect(wooded.length - natural.length).toBe(1901);
   });
 

@@ -13,7 +13,7 @@
  *   each unbroken run, and its **front paths** (#1564), between the pavement
  *   and the door (`streets.ts` §`DoorPath.walk`);
  * - the corridor's mapped **footways** (#1551's `footways.ts`
- *   §`footwayNetwork`, crossings already out), on the ground beside them;
+ *   §`footwayNetworkSteps`, crossings already out), on the ground beside them;
  * - since #2969, on a ride that asks (a built-in level's round, which has
  *   neither), both **verges** of the road ({@link vergeWalks}).
  *
@@ -90,7 +90,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 
 import { SIDE_ROAD_WIDTHS, mappedJunctions, type Junction, type SideRoad } from './cross-streets';
-import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetwork } from './footways';
+import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetworkSteps } from './footways';
 import { MOTIONS, STRIDE_PER_HEIGHT, wrappedPhase, type Gait, type Motion } from './gait';
 import { kindAt, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
@@ -98,6 +98,7 @@ import { distanceToDrawnRoad, drawnRoadPoints, nearestOnDrawnRoad } from './road
 import { scatterSeed } from './scatter';
 import { slotHash, uniformFrom } from './seeded';
 import { PLOT_METRES, VILLAGE_METRES } from './settlements';
+import { finished, type Steps } from './steps';
 import { WALK_FROM_KERB_METRES, type VillageStreet } from './streets';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
@@ -371,20 +372,34 @@ export function armLines(junctions: readonly Junction[]): readonly SideRoadLines
 /** The side of a cell of {@link besideSideRoads}' index, in metres. */
 const SIDE_ROAD_CELL_METRES = 32;
 
+/** Every segment of some side roads, and which of them are near each cell. @see besideSideRoads */
+interface FiledSideRoads {
+  /** Every segment, five floats: `ax, az, bx, bz, half`. */
+  readonly flat: readonly number[];
+  /** The segments within their half-width and the rule's reach of each cell, by `column,row`. */
+  readonly cells: ReadonlyMap<string, readonly number[]>;
+}
+
+/** The side roads {@link filedSideRoads} filed last, and what it made of them. */
+let filed: { readonly sides: readonly SideRoadLines[]; readonly index: FiledSideRoads } | undefined;
+
 /**
- * `road`, with every side road of `sides` read as more of it — #1619. Where a
- * side road is nearer than the main road, the answer is how far `(x, z)` is
- * from that side road's centreline less its half-width, plus the MAIN road's
- * half-width: so {@link PERSON_CLEARANCE_METRES} keeps a person a half-width
- * off a side road's edge exactly as it keeps them off the main road's, whatever
- * the side road's width. A side road is searched only out to the rule's own
- * reach ({@link PERSON_CLEARANCE_METRES} and a metre); past it the answer is
- * `road`'s. `road` itself where there is no side road.
+ * `sides`' segments filed by cell, for {@link besideSideRoads} — and the
+ * last filing handed back while `sides` holds the same side roads in the
+ * same order (#4709). A frame hands a new list of the same roads
+ * (`scene.ts` §`withinPeopleReach` filters them by the camera every frame),
+ * and a side road's segments are written once, so the filing depends on
+ * which roads they are and nothing else. Until #4709 every frame filed every
+ * segment again: 3.6 % of building a frame's scene in a grid of streets.
  */
-export function besideSideRoads(road: RoadDistance, sides: readonly SideRoadLines[]): RoadDistance {
-  if (sides.length === 0) return road;
-  const mainHalf = ROAD_WIDTH_METRES / 2;
-  // Every segment, five floats: `ax, az, bx, bz, half`.
+function filedSideRoads(sides: readonly SideRoadLines[]): FiledSideRoads {
+  if (
+    filed !== undefined &&
+    filed.sides.length === sides.length &&
+    sides.every((side, index) => side === filed?.sides[index])
+  ) {
+    return filed.index;
+  }
   const flat: number[] = [];
   const cells = new Map<string, number[]>();
   for (const side of sides) {
@@ -412,6 +427,25 @@ export function besideSideRoads(road: RoadDistance, sides: readonly SideRoadLine
       }
     }
   }
+  // A copy of the list: the caller's may be written to after this.
+  filed = { sides: [...sides], index: { flat, cells } };
+  return filed.index;
+}
+
+/**
+ * `road`, with every side road of `sides` read as more of it — #1619. Where a
+ * side road is nearer than the main road, the answer is how far `(x, z)` is
+ * from that side road's centreline less its half-width, plus the MAIN road's
+ * half-width: so {@link PERSON_CLEARANCE_METRES} keeps a person a half-width
+ * off a side road's edge exactly as it keeps them off the main road's, whatever
+ * the side road's width. A side road is searched only out to the rule's own
+ * reach ({@link PERSON_CLEARANCE_METRES} and a metre); past it the answer is
+ * `road`'s. `road` itself where there is no side road.
+ */
+export function besideSideRoads(road: RoadDistance, sides: readonly SideRoadLines[]): RoadDistance {
+  if (sides.length === 0) return road;
+  const mainHalf = ROAD_WIDTH_METRES / 2;
+  const { flat, cells } = filedSideRoads(sides);
   return (x, z, reach) => {
     let nearest = road(x, z, reach);
     const cell = cells.get(
@@ -685,13 +719,18 @@ const NO_FOOTWAY_WALKS: readonly WalkLine[] = [];
  * mapped sidewalk running on across a side street's mouth turns back at its
  * kerb. Built once per corridor. @see the header
  */
-export function footwayWalks(
+export function footwayWalks(...asked: Parameters<typeof footwayWalksSteps>): readonly WalkLine[] {
+  return finished(footwayWalksSteps(...asked));
+}
+
+/** {@link footwayWalks}, put down between footways, and kept for it once built — #4408. */
+export function* footwayWalksSteps(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
   land: LandClassMask,
   rule = true,
-): readonly WalkLine[] {
+): Steps<readonly WalkLine[]> {
   // #3107: no mapped footway, no walk — and no reading of the corridor's
   // junctions to break one over (`footway-surfaces.ts` §`footwaysInView`).
   if (corridor.paths.length === 0) return NO_FOOTWAY_WALKS;
@@ -700,7 +739,7 @@ export function footwayWalks(
     (entry) => entry.profile === profile && entry.land === land && entry.rule === rule,
   );
   if (found !== undefined) return found.lines;
-  const network = footwayNetwork(corridor, profile, origin, {
+  const network = yield* footwayNetworkSteps(corridor, profile, origin, {
     maxLines: FOOTWAY_MAX_LINES,
     maxMetres: FOOTWAY_MAX_METRES,
   });
@@ -709,7 +748,8 @@ export function footwayWalks(
     armLines(mappedJunctions(corridor, profile, origin, scatterSeed(profile), land)),
   );
   const lines: WalkLine[] = [];
-  network.lines.forEach((line, index) => {
+  for (const [index, line] of network.lines.entries()) {
+    yield undefined;
     const middle = Math.floor(line.length / 4) * 2;
     const x = line[middle] as number;
     const z = line[middle + 1] as number;
@@ -725,7 +765,7 @@ export function footwayWalks(
         rule,
       ),
     );
-  });
+  }
   cached.push({ profile, land, rule, lines });
   footwayLines.set(corridor, cached);
   return lines;

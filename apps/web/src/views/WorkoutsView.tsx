@@ -24,7 +24,7 @@ import type { WorkoutId, WorkoutRecord } from '@onyourleft/store';
 import { useOwnThresholds } from '../analysis/own-thresholds';
 import type { AnalysisPort } from '../analysis/store-port';
 import { ConfirmDialog } from '../design/ConfirmDialog';
-import { Button } from '../design/Button';
+import { Button, ButtonLink } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { FileDrop } from '../design/FileDrop';
 import { Reading } from '../design/Reading';
@@ -61,7 +61,10 @@ import {
   workoutRow,
   type WorkoutRow,
 } from '../workouts/library';
+import { deviceStorage } from '../game/hud/announce-preference';
+import { clearChangedBySync } from '../workouts/changed-by-sync';
 import { ProfileChart } from '../workouts/ProfileChart';
+import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT, type WorkoutPort } from '../workouts/store-port';
 import { exportedWorkout, workoutFromFile } from '../workouts/transfer';
 import { WorkoutCard } from '../workouts/WorkoutCard';
@@ -107,11 +110,9 @@ import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWo
  * that the pane always holds. A workout not in the list the screen read is
  * read on its own (`store-port.ts` §`getWorkout`, whose first caller this is).
  *
- * ⚠️ **Nothing here rides a workout.** Choosing one and running it against a
- * trainer is the ride screen's, and it is the remaining slice of #14: this
- * screen is the library and the builder. The loop that would run it exists and
- * is tested (`workout/session.ts`); what is missing is the control on the ride
- * screen that starts it.
+ * ⚠️ **Nothing here rides a workout.** *Ride it* (#2306, and #3667 for a saved
+ * one) is a link to the Ride screen with the workout offered first; the press
+ * there is the one that takes control of the trainer.
  */
 
 /** The words for a block kind, in the order the picker offers them (`library.ts` §`BLOCK_KIND_WORDS`). */
@@ -637,6 +638,8 @@ export function WorkoutsView({
     async (row: WorkoutRow): Promise<void> => {
       if (port === undefined) return;
       await port.store.deleteWorkout(port.athleteId, row.id as WorkoutId);
+      // Its mark as changed by a sync, if it had one, goes with it.
+      clearChangedBySync(deviceStorage(), row.id);
       setPendingDelete(undefined);
       setExported(undefined);
       setSaved(`Deleted “${row.name}”.`);
@@ -745,13 +748,24 @@ export function WorkoutsView({
       <p>Reading this workout…</p>
     ) : shown.kind === 'found' ? (
       <div className="oyl-selected">
-        <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
-          {shown.entry.row.name}
-        </h2>
+        {/*
+          #3667: the pane's one primary, beside the name, so that it is on the
+          first screen on a phone and does not push the profile down on a
+          tablet (#3666). It starts nothing. 48 px tall, the owner's ruling for
+          a control that starts the way to a ride.
+        */}
+        <div className="oyl-workout-lead">
+          <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
+            {shown.entry.row.name}
+          </h2>
+          <ButtonLink href={hrefForRidingSaved(shown.entry.record.id)} size="ride">
+            <ActionOn action="Ride it" name={shown.entry.row.name} />
+          </ButtonLink>
+        </div>
         {/*
           #3666: heading, facts, the profile with its scale, its zone key,
-          the blocks table, then the two occasional actions on one row. The
-          actions are not ride controls, so the picture rides above them
+          the blocks table, then the two occasional actions on one row. Those
+          are not ride controls, so the picture rides above them
           (until then it sat under them, #1043's "pushes none of them down").
         */}
         <dl className="oyl-activity-card__facts">
@@ -796,7 +810,7 @@ export function WorkoutsView({
                 onExport(shown.entry.record);
               }}
             >
-              Export<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+              <ActionOn action="Export" name={shown.entry.row.name} />
             </Button>
           )}
           {/* #3666: the destructive one last, two spacing steps after the other. */}
@@ -808,7 +822,7 @@ export function WorkoutsView({
               setPendingDelete(shown.entry.row);
             }}
           >
-            Delete<span className="oyl-visually-hidden">: {shown.entry.row.name}</span>
+            <ActionOn action="Delete" name={shown.entry.row.name} />
           </Button>
         </p>
         {exported === undefined ? null : (
@@ -1325,6 +1339,28 @@ function ListSwitch({ shown }: { readonly shown: WorkoutsList }): JSX.Element {
         </li>
       </ul>
     </nav>
+  );
+}
+
+/**
+ * A button's one word, named with the workout it acts on: *Ride it* reads as
+ * "Ride it: Tempo". ⚠️ The whole name is one hidden string (#4663): with only
+ * its end hidden, the browser puts a space between the two parts, because the
+ * hidden one is positioned, and it was read as "Ride it : Tempo". It still
+ * begins with the word on the button (WCAG 2.2 SC 2.5.3).
+ */
+function ActionOn({
+  action,
+  name,
+}: {
+  readonly action: string;
+  readonly name: string;
+}): JSX.Element {
+  return (
+    <>
+      <span aria-hidden="true">{action}</span>
+      <span className="oyl-visually-hidden">{`${action}: ${name}`}</span>
+    </>
   );
 }
 

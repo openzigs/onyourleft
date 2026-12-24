@@ -79,6 +79,20 @@ export interface PublishedRow {
 export interface PublishedResult {
   /** Finishers by place — a gap an erased rider left filled with "a rider" — then everyone who did not finish. */
   readonly rows: readonly PublishedRow[];
+  /**
+   * How the race drafted — #4591, the owner's ruling of 2026-12-20: *"the
+   * results show it"*. Whether the room drafted at all (#787), and the
+   * strength every rider was ridden at, in whole percent, fixed before the
+   * start. The room's own settings, as it was made.
+   */
+  readonly drafting: boolean;
+  readonly draftStrengthPercent: number;
+}
+
+/** A race's drafting, as its room was made — @see PublishedResult.drafting */
+export interface RaceDrafting {
+  readonly drafting: boolean;
+  readonly draftStrengthPercent: number;
 }
 
 /** What {@link publishRace} is told about the other riders. */
@@ -153,6 +167,7 @@ export function publishRace(
   viewing: Viewing,
   finishers = 0,
   hiddenOwners: ReadonlySet<string> = new Set(),
+  drafted: RaceDrafting = { drafting: true, draftStrengthPercent: 100 },
 ): PublishedResult {
   const row = (result: ResultForPublication): PublishedRow => {
     const you = result.athleteId === viewing.viewerAthleteId;
@@ -181,5 +196,5 @@ export function publishRace(
     const hidden = hiddenOwners.has(entry.athleteId) && entry.athleteId !== viewing.viewerAthleteId;
     return hidden ? nobody(entry.place) : row(entry);
   });
-  return { rows };
+  return { rows, drafting: drafted.drafting, draftStrengthPercent: drafted.draftStrengthPercent };
 }

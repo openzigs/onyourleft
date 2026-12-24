@@ -235,6 +235,13 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly sound?: ReactNode;
   /**
+   * The rider's own draft strength — #4591, the owner's ruling of 2026-12-20
+   * (`DraftStrengthControl.tsx`): a slider, on a group ride in a room that
+   * drafts. `undefined` on every other ride, a race in a room included. In
+   * the actions panel, under the room's row.
+   */
+  readonly draftStrength?: ReactNode;
+  /**
    * The paired side camera — #551: one line, and *Stop side camera* while the
    * phone films or the link is lost. `undefined` with no pairing.
    *
@@ -388,8 +395,8 @@ export interface HudPanelProps extends Omit<HudInput, 'units' | 'timeOfDay'> {
    */
   readonly attribution?: string | undefined;
   /**
-   * The corridor of map data this ride's world was given at the press —
-   * #2290. With it the plan view is a street map around the rider
+   * The corridor of map data this ride's world was given — at the press, or
+   * once a late read is taken up (#4408) — #2290. With it the plan view is a street map around the rider
    * (`StreetMap.tsx`), drawn from this and never from a request; `undefined`
    * on every ride with no corridor, which draws the route's outline as before.
    * A workout's strip still takes the panel while one runs. `GameView` hands
@@ -480,6 +487,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
   const {
     workout,
     sound,
+    draftStrength,
     sideCamera,
     simulated,
     ghostStop,
@@ -766,6 +774,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
               )}
             </div>
           )}
+          {draftStrength}
           {sound}
         </>
       )}

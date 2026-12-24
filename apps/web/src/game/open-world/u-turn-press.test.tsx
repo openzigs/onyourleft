@@ -133,14 +133,17 @@ const WATCH_BEFORE_METRES = 5;
 const WATCH_AFTER_METRES = 70;
 
 /**
- * Where a press's ride is split between its two cases, metres past the press:
- * **20**, past the half-turn (measured on 2026-11-25, the rider faces more
- * than 170° round by 13 to 14.3 m past every press), so the first case rides
- * the approach, the press and the half-turn, and the second the 50 m on. The
- * largest jumps are in both: measured the same day, at 15 to 39 m past most
- * presses and 69 m past the one at 64 m.
+ * Where a press's ride is split between its three cases, metres past the
+ * press: **20**, past the half-turn (measured on 2026-11-25, the rider faces
+ * more than 170° round by 13 to 14.3 m past every press), so the first case
+ * rides the press and the half-turn, and **45**, half way through the 50 m
+ * on, which the second and third ride. The largest jumps are in all of it:
+ * measured the same day, at 15 to 39 m past most presses and 69 m past the one
+ * at 64 m. #4701: the approach is the hook's and the 50 m on are two cases,
+ * where the first case rode the approach too and the second all 50 m, and
+ * took 4.9 s of a test's 5 s under coverage on CI.
  */
-const WATCH_SPLIT_METRES = 20;
+const WATCH_SPLITS_METRES = [20, 45] as const;
 
 /** The frame rate the press is watched at. */
 const FPS = 30;
@@ -324,29 +327,24 @@ interface PressRide {
   readonly pressAt: number;
   /** Every grade the trainer was asked for, and when. */
   readonly written: { grade: number; atMs: number }[];
-  /** The clock when ArrowDown was pressed. */
+  /** The clock when ArrowDown was pressed: not a number until it is. */
   pressedAtMs: number;
   /** The first frame {@link watched} reads, and the first drawn after the press. */
-  watchedFrom: number;
+  readonly watchedFrom: number;
   pressedFrame: number;
   /** #3090: the first frame drawn after a junction choice made on the half-turn, if one was. */
   chosenFrame?: number;
-  /** How many of its two stretches the cases have ridden. */
+  /** How many of its three stretches the cases have ridden. */
   ridden: number;
 }
 
 /**
- * Rides the real game screen up the major road, presses ArrowDown at
- * `pressAt` metres, and rides on to {@link WATCH_SPLIT_METRES} past it, every
- * frame from {@link WATCH_BEFORE_METRES} before it drawn at {@link FPS}.
- * #3090: with `choice`, presses its key `choice.afterMetres` past the press,
- * on the half-turn, and rides on from there.
+ * Rides the real game screen up the major road to `pressAt` metres, every
+ * frame from {@link WATCH_BEFORE_METRES} short of it drawn at {@link FPS}: a
+ * press's set-up, ridden in its describe's hook (#4701).
  */
-async function rideToThePress(
-  pressAt: number,
-  written: { grade: number; atMs: number }[] = [],
-  choice?: { readonly key: string; readonly afterMetres: number },
-): Promise<PressRide> {
+async function rideToWhereItIsPressed(pressAt: number): Promise<PressRide> {
+  const written: { grade: number; atMs: number }[] = [];
   mounted = await mount(
     <GameView
       port={port()}
@@ -374,16 +372,36 @@ async function rideToThePress(
   }
   expect(drawn.length).toBe(1);
   frameMs = APPROACH_FRAME_MS;
-  let watchedFrom: number | undefined;
-  const watchFrom = (): void => {
-    if (watchedFrom !== undefined || odometer() < pressAt - WATCH_BEFORE_METRES) return;
-    watchedFrom = drawn.length;
-    frameMs = 1000 / FPS;
-  };
+  for (let frame = 0; frame < 600 && odometer() < pressAt - WATCH_BEFORE_METRES; frame += 1) {
+    await pump();
+  }
+  const watchedFrom = drawn.length;
+  frameMs = 1000 / FPS;
   for (let frame = 0; frame < 600 && odometer() < pressAt; frame += 1) {
     await pump();
-    watchFrom();
   }
+  return {
+    pressAt,
+    written,
+    pressedAtMs: Number.NaN,
+    watchedFrom,
+    pressedFrame: Number.NaN,
+    ridden: 0,
+  };
+}
+
+/**
+ * The first stretch of `ride`: presses ArrowDown where the hook left it, and
+ * rides on to the first of {@link WATCH_SPLITS_METRES} past it. #3090: with
+ * `choice`, presses its key `choice.afterMetres` past the press, on the
+ * half-turn, and rides on from there.
+ */
+async function rideToThePress(
+  ride: PressRide | undefined,
+  choice?: { readonly key: string; readonly afterMetres: number },
+): Promise<PressRide> {
+  if (ride?.ridden !== 0) throw new Error('the hook did not ride to where it is pressed');
+  const { pressAt } = ride;
   const pressedFrame = drawn.length;
   await act(async () => {
     window.dispatchEvent(
@@ -391,14 +409,8 @@ async function rideToThePress(
     );
     await Promise.resolve();
   });
-  const ride: PressRide = {
-    pressAt,
-    written,
-    pressedAtMs: nowMs,
-    watchedFrom: watchedFrom ?? drawn.length,
-    pressedFrame,
-    ridden: 0,
-  };
+  ride.pressedAtMs = nowMs;
+  ride.pressedFrame = pressedFrame;
   if (choice !== undefined) {
     await rideOn(ride, choice.afterMetres);
     ride.chosenFrame = drawn.length;
@@ -409,7 +421,7 @@ async function rideToThePress(
       await Promise.resolve();
     });
   }
-  await rideOn(ride, WATCH_SPLIT_METRES);
+  await rideOn(ride, WATCH_SPLITS_METRES[0]);
   // The press was taken where it was meant to be, read off the frames: the
   // last drawn before it and the first after it, the frame it was handled
   // on, at or past `pressAt` by less than a metre.
@@ -434,17 +446,21 @@ async function rideOn(ride: PressRide, metres: number): Promise<void> {
 }
 
 /**
- * The second stretch of `ride`, on from {@link WATCH_SPLIT_METRES} to
- * {@link WATCH_AFTER_METRES} past the press. A case that finds the ride
- * elsewhere says so, rather than read another stretch's frames: the case
- * before it failed.
+ * The second or third stretch of `ride`, on from one of
+ * {@link WATCH_SPLITS_METRES} to the next, or to {@link WATCH_AFTER_METRES}
+ * past the press. A case that finds the ride elsewhere says so, rather than
+ * read another stretch's frames: the case before it failed.
  */
-async function rideOnFromThePress(ride: PressRide | undefined): Promise<PressRide> {
-  if (ride?.ridden !== 1) {
-    throw new Error('the case before this one did not ride to the press and through the half-turn');
+async function rideOnFromThePress(
+  ride: PressRide | undefined,
+  stretch: 'second' | 'third',
+): Promise<PressRide> {
+  const before = stretch === 'second' ? 1 : 2;
+  if (ride?.ridden !== before) {
+    throw new Error('the case before this one did not ride its stretch of the shared ride');
   }
-  await rideOn(ride, WATCH_AFTER_METRES);
-  ride.ridden = 2;
+  await rideOn(ride, stretch === 'second' ? WATCH_SPLITS_METRES[1] : WATCH_AFTER_METRES);
+  ride.ridden = before + 1;
   return ride;
 }
 
@@ -480,23 +496,27 @@ const turnBetween = (from: number, to: number): number =>
   Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 /**
- * The frames of the second stretch of a ride, from the two frames before it,
- * so that every frame's change from the one before is read by one of the two
- * cases.
+ * How many frames of the stretch before it a stretch is read from, so that
+ * every frame's change from the one before is read by one of the cases.
  */
-const SECOND_STRETCH_OVERLAP = 2;
+const STRETCH_OVERLAP = 2;
+
+/** Where the next stretch of `ride` is read from, once this one is ridden. */
+const nextStretchFrom = (): number => drawn.length - STRETCH_OVERLAP;
 
 describe('a U-turn press in an open-world ride, frame by frame — #3066', () => {
   describe.each(PRESS_AT_METRES)('pressed at %i m', (pressAt) => {
     let ride: PressRide | undefined;
     let split = 0;
-    beforeAll(freshRide);
+    beforeAll(async () => {
+      freshRide();
+      ride = await rideToWhereItIsPressed(pressAt);
+    });
     afterAll(endRide);
 
     it('moves neither the drawn rider nor the camera by a jump through the half-turn', async () => {
-      ride = await rideToThePress(pressAt);
-      const frames = watched(ride);
-      split = ride.watchedFrom + frames.length - SECOND_STRETCH_OVERLAP;
+      const frames = watched(await rideToThePress(ride));
+      split = nextStretchFrom();
       const rider = mostJump(frames.map((frame) => frame.rider));
       const camera = mostJump(frames.map((frame) => frame.camera));
       const facts = JSON.stringify({ pressAt, rider, camera });
@@ -504,8 +524,18 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
       expect(camera, facts).toBeLessThan(JUMP_METRES);
     });
 
-    it('moves neither by a jump on the way back, and turns the rider round', async () => {
-      const ridden = await rideOnFromThePress(ride);
+    it('moves neither by a jump on the way back', async () => {
+      const later = watched(await rideOnFromThePress(ride, 'second'), split);
+      split = nextStretchFrom();
+      const rider = mostJump(later.map((frame) => frame.rider));
+      const camera = mostJump(later.map((frame) => frame.camera));
+      const facts = JSON.stringify({ pressAt, rider, camera });
+      expect(rider, facts).toBeLessThan(JUMP_METRES);
+      expect(camera, facts).toBeLessThan(JUMP_METRES);
+    });
+
+    it('moves neither by a jump further on the way back, and turned the rider round', async () => {
+      const ridden = await rideOnFromThePress(ride, 'third');
       const later = watched(ridden, split);
       const rider = mostJump(later.map((frame) => frame.rider));
       const camera = mostJump(later.map((frame) => frame.camera));
@@ -533,29 +563,33 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
   describe.each(PRESS_AT_METRES)('pressed at %i m under reduced motion', (pressAt) => {
     let ride: PressRide | undefined;
     let split = 0;
-    beforeAll(() => {
+    beforeAll(async () => {
       freshRide();
       vi.stubGlobal('matchMedia', (query: string) => ({
         matches: query === '(prefers-reduced-motion: reduce)',
         addEventListener: () => undefined,
         removeEventListener: () => undefined,
       }));
+      ride = await rideToWhereItIsPressed(pressAt);
     });
     afterAll(endRide);
 
     it('does not teleport the drawn rider through the half-turn', async () => {
-      ride = await rideToThePress(pressAt);
-      const frames = watched(ride);
-      split = ride.watchedFrom + frames.length - SECOND_STRETCH_OVERLAP;
+      const frames = watched(await rideToThePress(ride));
+      split = nextStretchFrom();
       expect(mostJump(frames.map((frame) => frame.rider))).toBeLessThan(JUMP_METRES);
     });
 
-    it('does not teleport the drawn rider on the way back', async () => {
-      const ridden = await rideOnFromThePress(ride);
-      expect(mostJump(watched(ridden, split).map((frame) => frame.rider))).toBeLessThan(
-        JUMP_METRES,
-      );
-    });
+    for (const [stretch, name] of [
+      ['second', 'does not teleport the drawn rider on the way back'],
+      ['third', 'does not teleport the drawn rider further on the way back'],
+    ] as const) {
+      it(name, async () => {
+        const later = watched(await rideOnFromThePress(ride, stretch), split);
+        split = nextStretchFrom();
+        expect(mostJump(later.map((frame) => frame.rider))).toBeLessThan(JUMP_METRES);
+      });
+    }
   });
 
   // #3090: a rider who U-turns rides straight back into the prompt, which
@@ -567,15 +601,15 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
     (afterMetres) => {
       let ride: PressRide | undefined;
       let split = 0;
-      beforeAll(freshRide);
+      beforeAll(async () => {
+        freshRide();
+        ride = await rideToWhereItIsPressed(PRESS_BEFORE_CHOICE_AT_METRES);
+      });
       afterAll(endRide);
 
       it('keeps the half-turn through the choice, and moves neither by a jump', async () => {
-        ride = await rideToThePress(PRESS_BEFORE_CHOICE_AT_METRES, [], {
-          key: 'ArrowLeft',
-          afterMetres,
-        });
-        const chosen = ride.chosenFrame ?? Number.NaN;
+        const pressed = await rideToThePress(ride, { key: 'ArrowLeft', afterMetres });
+        const chosen = pressed.chosenFrame ?? Number.NaN;
         const last = drawn[chosen - 1]?.input;
         const next = drawn[chosen]?.input;
         // Control: the choice was made on the turn drawn, and swapped the view.
@@ -583,8 +617,8 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
         expect(next?.profile).not.toBe(last?.profile);
         // The half-turn is still drawn on the new view.
         expect(next?.drawnPath?.pressed).toBeDefined();
-        const frames = watched(ride);
-        split = ride.watchedFrom + frames.length - SECOND_STRETCH_OVERLAP;
+        const frames = watched(pressed);
+        split = nextStretchFrom();
         const rider = mostJump(frames.map((frame) => frame.rider));
         const camera = mostJump(frames.map((frame) => frame.camera));
         const facts = JSON.stringify({ afterMetres, rider, camera });
@@ -592,22 +626,30 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
         expect(camera, facts).toBeLessThan(JUMP_METRES);
       });
 
-      it('moves neither by a jump on the way back', async () => {
-        const ridden = await rideOnFromThePress(ride);
-        const later = watched(ridden, split);
-        const rider = mostJump(later.map((frame) => frame.rider));
-        const camera = mostJump(later.map((frame) => frame.camera));
-        const facts = JSON.stringify({ afterMetres, rider, camera });
-        expect(rider, facts).toBeLessThan(JUMP_METRES);
-        expect(camera, facts).toBeLessThan(JUMP_METRES);
-      });
+      for (const [stretch, name] of [
+        ['second', 'moves neither by a jump on the way back'],
+        ['third', 'moves neither by a jump further on the way back'],
+      ] as const) {
+        it(name, async () => {
+          const later = watched(await rideOnFromThePress(ride, stretch), split);
+          split = nextStretchFrom();
+          const rider = mostJump(later.map((frame) => frame.rider));
+          const camera = mostJump(later.map((frame) => frame.camera));
+          const facts = JSON.stringify({ afterMetres, rider, camera });
+          expect(rider, facts).toBeLessThan(JUMP_METRES);
+          expect(camera, facts).toBeLessThan(JUMP_METRES);
+        });
+      }
     },
   );
 
   describe('the grade', () => {
     let ride: PressRide | undefined;
     let checked = 0;
-    beforeAll(freshRide);
+    beforeAll(async () => {
+      freshRide();
+      ride = await rideToWhereItIsPressed(70);
+    });
     afterAll(endRide);
 
     /** Holds every write from the `checked`th after the press to 1 % a second from the one before. */
@@ -631,22 +673,27 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
     }
 
     it('walks the grade to the road back at 1 % a second through the half-turn: drawn only', async () => {
-      ride = await rideToThePress(70, []);
-      const after = ride.written.filter((write) => write.atMs >= (ride as PressRide).pressedAtMs);
+      const pressed = await rideToThePress(ride);
+      const after = pressed.written.filter((write) => write.atMs >= pressed.pressedAtMs);
       // Non-vacuity: the trainer was written to through the turn, and the
       // grade it was asked for changed.
       expect(after.length).toBeGreaterThan(3);
-      const before = ride.written.filter((write) => write.atMs < (ride as PressRide).pressedAtMs);
+      const before = pressed.written.filter((write) => write.atMs < pressed.pressedAtMs);
       expect(after.some((write) => write.grade !== before.at(-1)?.grade)).toBe(true);
-      expectWalked(ride);
+      expectWalked(pressed);
     });
 
-    it('walks it on at 1 % a second on the way back', async () => {
-      const ridden = await rideOnFromThePress(ride);
-      const written = checked;
-      expectWalked(ridden);
-      // Non-vacuity: the trainer was written to on this stretch too.
-      expect(checked).toBeGreaterThan(written);
-    });
+    for (const [stretch, name] of [
+      ['second', 'walks it on at 1 % a second on the way back'],
+      ['third', 'walks it on at 1 % a second further on the way back'],
+    ] as const) {
+      it(name, async () => {
+        const ridden = await rideOnFromThePress(ride, stretch);
+        const written = checked;
+        expectWalked(ridden);
+        // Non-vacuity: the trainer was written to on this stretch too.
+        expect(checked).toBeGreaterThan(written);
+      });
+    }
   });
 });

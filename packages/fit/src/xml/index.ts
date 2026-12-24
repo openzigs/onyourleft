@@ -28,7 +28,13 @@ export type { ActivityXmlFaultCode } from './errors';
 export { ActivityXmlError } from './errors';
 
 export type { XmlAttribute, XmlHandler, XmlName, XmlStartElement } from './parse';
-export { MAXIMUM_DEPTH, parseXml, XML_NAMESPACE } from './parse';
+export {
+  MAXIMUM_ATTRIBUTES,
+  MAXIMUM_DEPTH,
+  MAXIMUM_XML_DOCUMENT_BYTES,
+  parseXml,
+  XML_NAMESPACE,
+} from './parse';
 
 export type {
   TcxIntensity,
@@ -38,7 +44,7 @@ export type {
   TrackLap,
   TrackPoint,
 } from './track';
-export { trackPointsOf } from './track';
+export { MAXIMUM_XML_LAPS, trackPointsOf } from './track';
 
 export type { ExtensionChannel } from './extensions';
 export {

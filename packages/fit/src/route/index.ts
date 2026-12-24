@@ -3,7 +3,8 @@
 /** Route import — #89 (GPX), #2740 (TCX and FIT) — and route export — #74. */
 
 export type { DecodedRoute } from './gpx-route';
-export { decodeGpxRoute } from './gpx-route';
+export type { GpxRouteOutline } from './gpx-route';
+export { decodeGpxRoute, gpxRouteOutline } from './gpx-route';
 export { decodeTcxRoute } from './tcx-route';
 export { decodeFitRoute } from './fit-route';
 

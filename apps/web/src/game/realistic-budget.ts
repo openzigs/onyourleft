@@ -191,6 +191,73 @@ export const REALISTIC_TEXTURE_PIXELS = {
  * than it was before #1283. ⚠️ They went on 2026-11-26, on the owner's ruling
  * and without those rows: "The scanned broadleaves, removed" below.
  *
+ * ## Every tree made again, measured — #4640
+ *
+ * ⚠️ **The triangle figures in the two sections around this one are the
+ * trees' as they were until #4640**, which made the three kinds again with
+ * smaller leaves on more cards and a crown lit as one body, and added four
+ * kinds (`tools/realistic/generated-trees.ts`). **No ceiling here moved.**
+ * Read off the committed files on 2026-12-22, full detail and middle level:
+ *
+ * | Kind | Before | Since #4640 |
+ * |---|--:|--:|
+ * | Oak | 6 692 / 2 208 | **6 284 / 2 176** |
+ * | Hornbeam | 5 800 / 2 004 | **5 914 / 2 070** |
+ * | Fir | 4 792 / 878 | **4 792 / 844** |
+ * | Maple | | **5 632 / 1 942** |
+ * | Birch | | **6 176 / 2 190** |
+ * | Plane, a street's tree | | **5 734 / 2 070** |
+ * | Pine | | **3 072 / 1 164** |
+ *
+ * ⚠️ **What a leaf card costs is its area, not its triangles**: every
+ * fragment of a card is shaded, and the leaf texture then cuts most of them
+ * away. Card area a tree at its authored size, and the share of the texture
+ * that is leaf, read off the same files:
+ *
+ * | | Full detail, m² | Middle level, m² | Share that is leaf |
+ * |---|--:|--:|--:|
+ * | Oak, before | 103.0 | 93.9 | 0.40 |
+ * | Oak | **119.3** | **117.8** | **0.44** |
+ * | Hornbeam, before | 76.2 | 77.2 | 0.31 |
+ * | Hornbeam | **90.8** | **87.0** | **0.34** |
+ * | Fir, before | 195.5 | 128.6 | 0.23 |
+ * | Fir | **188.4** | **122.5** | **0.25** |
+ * | Maple | 123.0 | 120.8 | 0.51 |
+ * | Birch | 89.4 | 86.2 | 0.42 |
+ * | Plane | 92.6 | 87.9 | 0.34 |
+ * | Pine | 178.5 | 150.0 | 0.43 |
+ *
+ * So a broadleaf shades 13 % to 25 % more fragments at the same place on
+ * the screen than it did, and a fir about 5 % fewer: the fuller crown is paid for
+ * in fill, on the one or two trees at full detail and the four to six at
+ * the middle level (`tree-levels.ts`). ⚠️ **What that costs the tablet's GPU
+ * is not measured by anything in this repository**; the lever, if its
+ * reading says so, is a middle level's `leafGrowth`.
+ *
+ * The owner's page, same positions and camera, pinned Chromium on a Mac,
+ * `main` with #4669 first:
+ *
+ * | View | Draw calls | Triangles a frame |
+ * |---|--:|--:|
+ * | `at=2550`, no map | 35 → **32** | 154 240 → **153 966** |
+ * | `town=scenery&at=2300`, open country | 33 → **34** | 115 100 → **111 612** |
+ * | `town=scenery&at=948`, open country, near | 45 → **47** | 103 336 → **104 212** |
+ * | `town=scenery&at=1408`, a wood's edge | 48 → **49** | 105 993 → **107 307** |
+ * | `town=scenery&at=1705`, a park | 40 → **41** | 98 663 → **94 549** |
+ * | `town=pasture&at=1070`, pasture | 30 → **32** | 108 986 → **112 346** |
+ * | `town=settings&at=1300`, a suburb | 34 → **36** | 87 273 → **90 369** |
+ * | The frozen village frame | 46 → **45** | 162 834 → **165 006** |
+ *
+ * A mapped view draws one or two calls more because it plants more species,
+ * and a species is one distant picture, one instanced call
+ * (`realistic-assets.ts` §`RealisticModel.distantAs`). ⚠️ **With a distant
+ * picture a TREE those rows read 36, 55, 56, 48, 38 and 36, and the village
+ * frame 48**, which is why a species has one. The load holds 36 497 600
+ * bytes of texture where it held 32 771 512, and the committed tree files
+ * are 13 669 654 bytes in 56 files where they were 4 119 354 in 24: the
+ * realistic set is 54 193 141 bytes of {@link REALISTIC_BUILD_BYTES}, in 161
+ * files, once #4668's two are beside them.
+ *
  * ## The generated firs, measured — #1294
  *
  * Since #1294 a ride's conifers are generated too: two firs, the pinned
@@ -436,8 +503,10 @@ export const REALISTIC_BICYCLE_TRIANGLES = 12_000;
  *
  * ⚠️ **Each figure is the heaviest COMMITTED generated tree of its kind,
  * rounded up to the hundred, and not the class's ceiling** — a generated oak
- * is 6 692 at full detail and 2 208 at its middle level, a generated fir
- * 4 792 and 878 ({@link REALISTIC_TRIANGLES}, "measured"). So a grown tree
+ * was 6 692 at full detail and 2 208 at its middle level, a generated fir
+ * 4 792 and 878, when these were set ({@link REALISTIC_TRIANGLES},
+ * "measured"; since #4640 no committed tree is heavier, and no setting
+ * plants a grown TREE — `scenery-plan.ts` §`isPlantedShape`). So a grown tree
  * standing in any of `tree-levels.ts`' slots is no heavier than the tree
  * that could already stand there, the worst frame's vegetation is what it
  * was, and {@link REALISTIC_FRAME_TRIANGLES} and
@@ -626,6 +695,13 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
  * **35** calls, AT this ceiling (34 with `levers=-dressing`, measured
  * 2026-12-17 in the pinned Chromium). This ceiling was not raised.
  *
+ * ⚠️ **#4682: a frame that draws a piece of the shade's bake submits up to
+ * three calls more than its world's**, on six frames in each 24 m ridden
+ * (`three-renderer.ts` §`ShadeWindow`). They are drawn into the shade's own
+ * small targets before the world, not in it. This ceiling is the world's
+ * frame, held on a view that is not moving, which bakes nothing; it was not
+ * raised. `game.browser.spec.ts` §"#4682" counts a bake's frames.
+ *
  * ⚠️ **A browser-gate figure, not a device measurement.** The call count does
  * not depend on the GPU, so SwiftShader counts what the tablet would; what the
  * calls COST there is validation 0002 Part AH's row, which is the owner's.
@@ -678,6 +754,17 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * out or not at all. The ruling has the number follow a saving down in the
  * same pull request.
  *
+ * ⚠️ **46 → 45 with #4640**, which made every tree again and planted a
+ * street with its own tree, the plane, where it had the lime grown in code
+ * (`scenery-plan.ts`). Measured 2026-12-22 in the pinned Chromium: 45 calls
+ * and 165 006 triangles on the hold, 46 and 162 834 before. The trees
+ * nearest the rider are other shapes, so other meshes hold the vegetation
+ * belt's near and middle slots; which call went was not broken down.
+ * ⚠️ **With a distant picture a tree instead of one a species the same
+ * frame drew 48**, which is why a species has one (`realistic-assets.ts`
+ * §`RealisticModel.distantAs`). The ruling has the number follow a saving
+ * down in the same pull request.
+ *
  * ⚠️ **Not the village's real ceiling.** The tablet pair (#733 / #1537)
  * decides that when the device checks resume; the call count does not depend
  * on the GPU, so the pinned Chromium counts what the tablet would.
@@ -685,7 +772,7 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * @test-facing held by `realistic-town.browser.spec.ts` §"#1689", which counts the
  * frame at the WebGL entry points
  */
-export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
+export const REALISTIC_VILLAGE_DRAW_CALLS = 45;
 
 /**
  * The most draw calls the owner's page may make on its village frame **while
@@ -698,7 +785,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
  * ⚠️ **It applies only while Delivery runs** — owner ruling DL6b of
  * 2026-10-27 on the epic #1803, recorded as ADR 0059 D-3. A frame carrying no
  * round (`port.ts` §`SceneFrame.delivery` absent, every ordinary ride) is held
- * to the frozen 46, which this does not raise and does not replace:
+ * to the frozen 45, which this does not raise and does not replace:
  * {@link villageDrawCallCeiling} is the one place the choice is made. The
  * owner accepts the cost in dropped frames on the tablet for Delivery only,
  * while #1523 holds its GPU at its ceiling; that is why this is a second
@@ -724,6 +811,10 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
  * belt's three on top, unmoved. Measured 2026-12-01 in the pinned Chromium:
  * 49 calls and 199 894 triangles with 20 of each piece.
  *
+ * ⚠️ **49 → 48 with #4640**: the frozen frame's own 46 → 45, and the belt's
+ * three on top, unmoved. Measured 2026-12-22 in the pinned Chromium: 48
+ * calls and 202 626 triangles with 20 of each piece.
+ *
  * ⚠️ **The call count is the desktop half.** It does not depend on the GPU,
  * so the pinned Chromium counts what the tablet would; what the three calls
  * COST there — frames over 20 ms, the GPU's frequency — is #1815's tablet
@@ -734,7 +825,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
  * `realistic-budget-village.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
+export const DELIVERY_VILLAGE_DRAW_CALLS = 48;
 
 /**
  * The most triangles a Delivery village frame may submit — #2362, round 6 of
@@ -760,6 +851,17 @@ export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
  * product applies a triangle ceiling at run time
  */
 export const DELIVERY_VILLAGE_FRAME_TRIANGLES = 205_000;
+
+/**
+ * The most instances the Delivery belt's obstacle call draws once a round's
+ * moving cars are in it — #4554, ADR 0114 D-4.2: **20**, the obstacles
+ * {@link DELIVERY_VILLAGE_FRAME_TRIANGLES} was measured with. Every instance
+ * submits the whole roster, a moving car's as an obstacle's, so the ceiling
+ * holds whatever mixture they are. The obstacles come first and the cars take
+ * what is left (`three-renderer.ts` §`DeliveryBelt`). A level frame has at
+ * most five obstacles and `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, eight.
+ */
+export const DELIVERY_OBSTACLE_INSTANCES_MAX = 20;
 
 /**
  * The most triangles Delivery's car may be in the realistic world — #2540,
@@ -797,8 +899,12 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * 54 calls and 184 912 triangles. The tablet's reading above is the 58
  * frame's.
  *
+ * ⚠️ **54 → 53 with #4640**: the frozen frame's own 46 → 45, and the race's
+ * eight on top, unmoved. Measured 2026-12-22 in the pinned Chromium: 53
+ * calls and 187 408 triangles.
+ *
  * ⚠️ **A third village ceiling, not a reuse.** {@link REALISTIC_VILLAGE_DRAW_CALLS}
- * stays frozen at 46 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49;
+ * stays frozen at 45 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 48;
  * this neither reuses nor changes either, and it is never the stylised
  * world's {@link LAP_RACE_SCENE_DRAW_CALLS}. It applies only while a
  * realistic frame carries a lap race (`port.ts` §`SceneFrame.lapRace`);
@@ -833,7 +939,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * `realistic-budget-lap-race.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const LAP_RACE_VILLAGE_DRAW_CALLS = 54;
+export const LAP_RACE_VILLAGE_DRAW_CALLS = 53;
 
 /**
  * Which village ceiling a frame is held to — #1815, DL6b: the Delivery
@@ -875,8 +981,8 @@ export const STYLISED_SCENE_DRAW_CALLS = 11;
  * ⚠️ **The stylised world's, not the village's.** ADR 0060 D-14 Q5 chose the
  * stylised world first, so the ceiling sits beside that world's own budget,
  * {@link STYLISED_SCENE_DRAW_CALLS}, as Delivery's sits beside the village's.
- * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 46 and
- * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49: this neither reuses nor
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 45 and
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 48: this neither reuses nor
  * changes either, and {@link villageDrawCallCeiling} never returns it.
  *
  * ⚠️ **It applies only while a frame carries a lap race**
@@ -1715,6 +1821,15 @@ export const REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS = 1;
  * (`streets.ts` §`CITY_PAVEMENT_TRIANGLES_PER_PIECE`, 584 each), six at most
  * in a frame: 3 504, inside the two rows above. Not raised.
  *
+ * ⚠️ **#4668's looks are inside the furniture's row, and it did not move**
+ * (`streets.ts` §`FurnitureLook`): a look is a second shape for a piece of a
+ * kind, counted in that kind's capacity, and none is more triangles than the
+ * figure its kind has above — the street seat 108 for a bench's 108, the
+ * metal can 56 and the bike rack 56 for a bin's 64, the blank sign 60 and the
+ * marker post 24 for a bollard's 64, the park's lamp 208 for a lamp post's
+ * 223 (`realistic-roadside.test.ts` §"the street furniture's looks"). All are
+ * in the painted mesh, so the street's calls did not move either.
+ *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, by that constant's own
  * rule, all but the lamps' 8 640 and the litter's 640**: what a street is in BOTH worlds — the
  * stylised street's 25 024 — does not change with the world, as the
@@ -2220,6 +2335,25 @@ export const MAPPED_KIT_TRIANGLES = MAPPED_KIT_NEAR_MAX * REALISTIC_KIT_WRAP_TRI
  * `realistic-budget.test.ts`; the renderer spends it only on the realistic path
  */
 export const REALISTIC_RIDER_SILHOUETTE_BYTES = 128 * 1024;
+
+/**
+ * What the window of shade worked out on the device may hold on the GPU —
+ * #4682's own ceiling, inside {@link REALISTIC_TEXTURE_MEMORY_BYTES} (ADR 0117
+ * D-5.5): **4 MiB**. The window spends 3.75 MiB — three targets of 512² and
+ * three of 256², four bytes a texel, no mipmaps and no depth buffer
+ * (`shade-window.ts` §`shadeWindowBytes`) — and adds no build byte: it is
+ * drawn while the ride runs, never committed.
+ *
+ * ⚠️ **No triangles in the frame and no draw call in the world's**: the
+ * ground, the road and the paths read it in the programs they already run. A
+ * bake's own passes are three calls at most, on eight frames in every 24 m
+ * (`three-renderer.ts` §`ShadeWindow`).
+ *
+ * @test-facing held by `shade-window.test.ts` and `realistic-budget.test.ts`;
+ * the renderer spends it only on the realistic path, on a rung that draws the
+ * shade
+ */
+export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
 
 /**
  * The most bytes the realistic set may add to the build — and so to the APK,

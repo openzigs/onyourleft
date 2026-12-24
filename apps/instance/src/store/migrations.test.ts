@@ -464,6 +464,36 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('holds 0069’s draft strength to a whole percent’s range, full for a room that says none, as a CHECK (#4591)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      const read = () =>
+        database
+          .prepare(`SELECT draft_strength_percent FROM room_course WHERE room_id = 'room'`)
+          .all();
+      // The fixture's room names none, as every room made before 0069.
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
+      const set = (percent: unknown) => () =>
+        database
+          .prepare(`UPDATE room_course SET draft_strength_percent = ? WHERE room_id = 'room'`)
+          .run(percent as number);
+      for (const percent of [0, 35, 100]) {
+        expect(set(percent), String(percent)).not.toThrow();
+        expect(read()).toEqual([{ draft_strength_percent: percent }]);
+      }
+      for (const percent of [-1, 101, 1000]) {
+        expect(set(percent), String(percent)).toThrow(/CHECK constraint failed/);
+      }
+      expect(set(null)).toThrow(/NOT NULL constraint failed/);
+      expect(read()).toEqual([{ draft_strength_percent: 100 }]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('holds 0047’s pending claim together, its comparison code six digits, and one owner row, as CHECKs (#2782)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
@@ -1100,6 +1130,51 @@ describe('the migrations (#769)', () => {
     }
   });
 
+  it('ends every open room that names a built-in course when 0068 is undone, so a rolled-back instance reads no route by a digest that was its creator’s word (#4590)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    await withKysely(path, async (db) => {
+      while ((await appliedMigrations(db)).at(-1) !== '0068-room-built-in-course') {
+        await migrateDownOne(db);
+      }
+    });
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      for (const [id, code, closedAt, course] of [
+        ['named', 'd', 'NULL', `'circuit:fixture'`],
+        ['named-over', 'e', '40', `'preset:fixture'`],
+        ['route', 'f', 'NULL', 'NULL'],
+      ] as const) {
+        database.exec(
+          `INSERT INTO room (id, kind, visibility, route_sha256, physics_version) VALUES ('${id}', 'race', 'private', '${'b'.repeat(64)}', 1)`,
+        );
+        database.exec(
+          `INSERT INTO private_room (room_id, code_sha256, route_loop, created_at, closed_at, built_in_course) VALUES ('${id}', '${code.repeat(64)}', 0, 30, ${closedAt}, ${course})`,
+        );
+      }
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const read = openDatabase(path);
+    try {
+      expect(
+        read
+          .prepare(
+            `SELECT room_id, closed_at FROM private_room WHERE room_id != 'room' ORDER BY room_id`,
+          )
+          .all(),
+      ).toEqual([
+        { room_id: 'named', closed_at: 30 },
+        { room_id: 'named-over', closed_at: 40 },
+        { room_id: 'route', closed_at: null },
+      ]);
+    } finally {
+      read.close();
+    }
+  });
+
   it('refuses to undo 0039 while the leaderboard integrity log holds an entry, and changes nothing (#69)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
@@ -1435,12 +1510,9 @@ describe('the migrations (#769)', () => {
   it('takes the operator’s analysis settings away with 0043, row and all — every field back to .env — and puts the table back empty (#2609)', async () => {
     const path = await freshPath();
     await withKysely(path, (db) => migrateToLatest(db));
-    const settingsRead = () =>
-      withKysely(path, (db) =>
-        createSqlStore(db as unknown as Parameters<typeof createSqlStore>[0]).getAnalysisSetting(),
-      );
+    const settingsRead = () => withKysely(path, (db) => createSqlStore(db).getAnalysisSetting());
     await withKysely(path, (db) =>
-      createSqlStore(db as unknown as Parameters<typeof createSqlStore>[0]).putAnalysisSetting({
+      createSqlStore(db).putAnalysisSetting({
         localUrl: 'http://ollama:11434/v1',
         localModel: 'm',
         reasoningTokens: null,

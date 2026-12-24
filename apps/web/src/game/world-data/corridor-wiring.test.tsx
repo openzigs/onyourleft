@@ -3,7 +3,9 @@
 
 /**
  * #1539 through the real game: the chosen route's corridor reaches what
- * `sceneFrame` is handed, and a corridor that arrives during a ride does not.
+ * `sceneFrame` is handed, and one that arrives during a ride changes nothing
+ * that is drawn as it does (#4408; `realistic-corridor-wait.test.tsx` holds
+ * what the ride is handed then).
  *
  * ⚠️ **Why this file exists.** `GamePort.loadWorldCorridor` is an optional
  * member threaded through JSX, which `check:wiring` cannot follow (§Limits):
@@ -49,12 +51,12 @@ import type { SceneInput } from '../scene';
 import { CORRIDOR_HALF_WIDTH_METRES, type CorridorState, type WorldCorridor } from './corridor';
 
 const inputs: SceneInput[] = [];
-/** #1583: how many times `footprintPlans` had run when each scene frame began. */
+/** #1583: how many times `footprintPlansSteps` had run when each scene frame began. */
 let planCalls = 0;
 const planCallsAtFrame: number[] = [];
 /**
  * #1583: how many rings planning simplified, counted where the planner crosses
- * into another module. `footprintPlans`' counter above sees only callers that
+ * into another module. `footprintPlansSteps`' counter above sees only callers that
  * import it: a call from inside `footprint-buildings.ts` goes through the local
  * binding and is never counted. Every kept footprint passes through
  * `simplifyRing`, and nothing else in the game calls it, so a frame that plans
@@ -79,9 +81,9 @@ vi.mock('../footprint-buildings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../footprint-buildings')>();
   return {
     ...actual,
-    footprintPlans: (...args: Parameters<typeof actual.footprintPlans>) => {
+    footprintPlansSteps: (...args: Parameters<typeof actual.footprintPlansSteps>) => {
       planCalls += 1;
-      return actual.footprintPlans(...args);
+      return actual.footprintPlansSteps(...args);
     },
   };
 });
@@ -126,6 +128,12 @@ beforeEach(async () => {
     return pending.length;
   });
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  // #4408: a late corridor is planned in the browser's idle time, which jsdom
+  // has none of. Given as each await ends, so no frame below is spent on it.
+  vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
+    queueMicrotask(callback);
+    return 0;
+  });
   // jsdom's `Blob` has no `stream()`; the browser's and Node's do, and the
   // corridor's packing uses it. Node's is the one the store's own suite
   // keeps corridors in, so it is the honest stand-in here.
@@ -328,7 +336,7 @@ describe('the chosen route’s corridor reaches the scene — #1539', () => {
   });
 });
 
-describe('nothing changes during a ride — ADR 0054 D-2.4', () => {
+describe('nothing changes under the rider during a ride — ADR 0054 D-2.4, ADR 0116 D-2', () => {
   /** What a frame stands in the world, as one comparable string. */
   const structures = (frames: readonly SceneFrame[]): string =>
     JSON.stringify(
@@ -353,8 +361,8 @@ describe('nothing changes during a ride — ADR 0054 D-2.4', () => {
     await pump(4);
     midRide?.();
     await settle();
-    // 600 simulation steps: 30 s at the simulation's 20 Hz, in 250 ms frames.
-    await pump(120);
+    // 300 simulation steps: 15 s at the simulation's 20 Hz, in 250 ms frames.
+    await pump(60);
     mounted.unmount();
     mounted = undefined;
     pending = [];
@@ -362,7 +370,7 @@ describe('nothing changes during a ride — ADR 0054 D-2.4', () => {
     return frames;
   }
 
-  it('a read that finishes mid-ride leaves every frame as a ride with no corridor at all', async () => {
+  it('a read that finishes mid-ride is taken up, and every frame about the rider stays that of a ride with no corridor at all', async () => {
     const route = await savedRoute();
     const plain = await rideFor(route, undefined);
     inputs.length = 0;
@@ -400,16 +408,13 @@ describe('nothing changes during a ride — ADR 0054 D-2.4', () => {
       },
     );
     expect(finish).toBeDefined();
-    expect(withLate.length).toBeGreaterThan(100);
+    expect(withLate.length).toBeGreaterThan(50);
     expect(structures(withLate)).toBe(structures(plain));
-    for (const input of inputs) {
-      expect(input.worldCorridor).toBeUndefined();
-      // #1546: and no land-class mask, so the scene takes `NO_LAND_CLASS`.
-      expect(input.landClass).toBeUndefined();
-      // #1549: and no mapped buildings.
-      expect(input.mappedBuildings).toBeUndefined();
-      expect(input.mappedTown).toBeUndefined();
-    }
+    // It was taken up well before the last of them, with nothing of it by the rider.
+    const taken = inputs.findIndex((input) => input.worldCorridor !== undefined);
+    expect(taken).toBeGreaterThan(0);
+    expect(inputs.length - taken).toBeGreaterThan(20);
+    expect(inputs.at(-1)?.worldCorridor?.buildings).toEqual([]);
   });
 });
 

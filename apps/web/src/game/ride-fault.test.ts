@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { modeEndedText, rideFaultLog, rideStoppedText } from './ride-fault';
+import { lateSceneryFaultLog, modeEndedText, rideFaultLog, rideStoppedText } from './ride-fault';
 
 describe('what a fault in a frame says and logs — #3404', () => {
   it('names every mode it ended, in order', () => {
@@ -26,6 +26,14 @@ describe('what a fault in a frame says and logs — #3404', () => {
     expect(rideFaultLog([], 51.501364)).toBe(
       "On Your Left: a fault in the ride's frame (number) stopped the ride.",
     );
+  });
+
+  it('logs a late corridor that could not be planned the same way: by its class alone — #4408', () => {
+    const line = lateSceneryFaultLog(new RangeError('Placeholder Road at 51.501364'));
+    expect(line).toBe(
+      'On Your Left: a fault in planning the scenery (RangeError); the ride goes on without it.',
+    );
+    expect(lateSceneryFaultLog('Placeholder Road')).toContain('(string)');
   });
 
   it('says the trainer was asked to let go only when this ride was driving one', () => {

@@ -1222,7 +1222,7 @@ describe('a degenerate profile does not stop the ride', () => {
         { position: here, elevation: altitudeMetres(0) },
         { position: here, elevation: altitudeMetres(0) },
       ]),
-    ).toThrow(/no length/);
+    ).toThrow(/less than a metre long/);
     expect(cellSpanMetres(eastRoute({ latitude: 45, altitude: 0 }))).toBeGreaterThan(0);
   });
 
@@ -1233,31 +1233,28 @@ describe('a degenerate profile does not stop the ride', () => {
     expect(place(profile, 200, 100)).toEqual([]);
   });
 
-  it.each([true, false])(
-    'does not let a few centimetres of route cost a frame (loop: %s)',
-    (loop) => {
-      // ⚠️ **A `RouteProfile` is built from a file the rider supplied**, and
-      // `SECURITY.md` puts resource exhaustion from a parsed activity file in
-      // scope. A route half a metre long has a cell span to match, so a walk
-      // over the 460 m the corridor covers is nearly a thousand cells — every
-      // frame, on the thread GATT notifications arrive on. The route's own cell
-      // count is what bounds it.
-      const metresPerDegreeLongitude = 111_320 * Math.cos((45 * Math.PI) / 180);
-      const tiny = routeProfile(
-        [0, 0.5].map((offset) => ({
-          position: geographicPosition(
-            degreesLatitude(45),
-            degreesLongitude(offset / metresPerDegreeLongitude),
-          ),
-          elevation: altitudeMetres(0),
-        })),
-        { loop },
-      );
+  it.each([true, false])('does not let a metre of route cost a frame (loop: %s)', (loop) => {
+    // ⚠️ **A `RouteProfile` is built from a file the rider supplied**, and
+    // `SECURITY.md` puts resource exhaustion from a parsed activity file in
+    // scope. A route a metre long, the shortest there is, has a cell span to
+    // match, so a walk over the 460 m the corridor covers is hundreds of
+    // cells — every frame, on the thread GATT notifications arrive on. The route's own cell
+    // count is what bounds it.
+    const metresPerDegreeLongitude = 111_320 * Math.cos((45 * Math.PI) / 180);
+    const tiny = routeProfile(
+      [0, 1.01].map((offset) => ({
+        position: geographicPosition(
+          degreesLatitude(45),
+          degreesLongitude(offset / metresPerDegreeLongitude),
+        ),
+        elevation: altitudeMetres(0),
+      })),
+      { loop },
+    );
 
-      expect(tiny.totalDistance).toBeLessThan(1);
-      expect(place(tiny, -60, 400).length).toBeLessThanOrEqual(SCATTER_BANDS_PER_SIDE * 2);
-    },
-  );
+    expect(tiny.totalDistance).toBeLessThan(3);
+    expect(place(tiny, -60, 400).length).toBeLessThanOrEqual(SCATTER_BANDS_PER_SIDE * 2);
+  });
 
   it('stops at the end of a route that does not loop', () => {
     // A point-to-point route has no terrain past its end, the same reason

@@ -636,90 +636,101 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
     });
   });
 
-  it('keeps its lift over the ground along a whole ride, and builds a new piece only where the cover changes', () => {
-    // 12 paths along 500 m of the descent, ridden in 1 m steps (500 frames,
-    // coarse so the case stays quick; the drift is the same in kind): its ground
-    // curves and its rows slide with the rider, so the ground under a fixed
-    // point drifts past the hold in most frames. Each is a rewrite in place,
-    // not a new piece for the belt to merge and upload again.
-    const paths = Array.from({ length: 12 }, (_, index) => {
-      const road = drawnRoadFrame(DESCENT, DESCENT_ORIGIN, BACK - 300 + 50 * index);
-      if (road === undefined) throw new Error('no road');
-      const line: number[] = [];
-      for (let out = 12; out <= DOUBLED_BACK_LEGS_APART_METRES - 12; out += 2) {
-        line.push(road.x + road.normalX * out, road.z + road.normalZ * out);
-      }
-      return { kind: 'path' as const, kindDetail: 'path', line: Float32Array.from(line) };
-    });
-    const corridor: WorldCorridor = { ...FIELDS, paths };
-    const land = landClassMask(corridor);
-    const start = atStartLine(DESCENT);
-    const FRAMES = 500;
-    const belt = new FootwayBelt();
-    let geometry = belt.mesh.geometry;
-    let geometryReplaced = 0;
-    let held: readonly FootwayPiece[] = [];
-    let objectsChanged = 0;
-    let revisionsRaised = 0;
-    let lastRevisions = new Map<FootwayPiece, number>();
-    for (let frame = 0; frame < FRAMES; frame += 1) {
-      const scene = sceneFrame({
-        profile: DESCENT,
-        origin: DESCENT_ORIGIN,
-        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 1) } },
-        worldCorridor: corridor,
-        landClass: land,
-      });
-      const pieces = scene.footways;
-      belt.update(pieces);
-      if (belt.mesh.geometry !== geometry) {
-        geometryReplaced += 1;
-        geometry = belt.mesh.geometry;
-      }
-      if (!(pieces.length === held.length && pieces.every((piece, i) => piece === held[i]))) {
-        objectsChanged += 1;
-      }
-      const revisions = new Map(pieces.map((piece) => [piece, piece.revision]));
-      if (pieces.some((piece) => piece.revision !== (lastRevisions.get(piece) ?? piece.revision))) {
-        revisionsRaised += 1;
-      }
-      held = pieces;
-      lastRevisions = revisions;
-      if (frame % 25 === 0) {
-        // The belt's own buffer carries the heights as they are now, rewrites and all.
-        const uploaded = belt.mesh.geometry.getAttribute('position').array as Float32Array;
-        let at = 0;
-        for (const piece of pieces) {
-          expect(Array.from(uploaded.subarray(at, at + piece.positions.length))).toEqual(
-            Array.from(piece.positions),
-          );
-          at += piece.positions.length;
+  it.each([
+    ['first', 0],
+    ['second', 250],
+  ] as const)(
+    'keeps its lift over the ground along a whole ride’s %s half, and builds a new piece only where the cover changes',
+    (_half, first) => {
+      // 12 paths along 500 m of the descent, ridden in 1 m steps (250 frames a
+      // half, #4701; coarse so the case stays quick; the drift is the same in kind): its ground
+      // curves and its rows slide with the rider, so the ground under a fixed
+      // point drifts past the hold in most frames. Each is a rewrite in place,
+      // not a new piece for the belt to merge and upload again.
+      const paths = Array.from({ length: 12 }, (_, index) => {
+        const road = drawnRoadFrame(DESCENT, DESCENT_ORIGIN, BACK - 300 + 50 * index);
+        if (road === undefined) throw new Error('no road');
+        const line: number[] = [];
+        for (let out = 12; out <= DOUBLED_BACK_LEGS_APART_METRES - 12; out += 2) {
+          line.push(road.x + road.normalX * out, road.z + road.normalZ * out);
         }
-        const vertices = verticesOf(pieces);
-        const stood = standingOnGround(vertices, scene.terrain.mesh);
-        expect(stood).toHaveLength(vertices.length);
-        stood.forEach((ground, index) => {
-          const drawn = (vertices[index] as { y: number }).y - ground.y;
-          expect(drawn).toBeGreaterThanOrEqual(
-            FOOTWAY_LIFT_METRES - FOOTWAY_GROUND_HOLD_METRES - 1e-3,
-          );
-          expect(drawn).toBeLessThanOrEqual(
-            FOOTWAY_LIFT_METRES + FOOTWAY_GROUND_HOLD_METRES + 1e-3,
-          );
+        return { kind: 'path' as const, kindDetail: 'path', line: Float32Array.from(line) };
+      });
+      const corridor: WorldCorridor = { ...FIELDS, paths };
+      const land = landClassMask(corridor);
+      const start = atStartLine(DESCENT);
+      const FRAMES = 250;
+      const belt = new FootwayBelt();
+      let geometry = belt.mesh.geometry;
+      let geometryReplaced = 0;
+      let held: readonly FootwayPiece[] = [];
+      let objectsChanged = 0;
+      let revisionsRaised = 0;
+      let lastRevisions = new Map<FootwayPiece, number>();
+      for (let frame = 0; frame < FRAMES; frame += 1) {
+        const scene = sceneFrame({
+          profile: DESCENT,
+          origin: DESCENT_ORIGIN,
+          state: {
+            ...start,
+            ride: { ...start.ride, distance: metres(BACK - 200 + first + frame * 1) },
+          },
+          worldCorridor: corridor,
+          landClass: land,
         });
+        const pieces = scene.footways;
+        belt.update(pieces);
+        if (belt.mesh.geometry !== geometry) {
+          geometryReplaced += 1;
+          geometry = belt.mesh.geometry;
+        }
+        if (!(pieces.length === held.length && pieces.every((piece, i) => piece === held[i]))) {
+          objectsChanged += 1;
+        }
+        const revisions = new Map(pieces.map((piece) => [piece, piece.revision]));
+        if (
+          pieces.some((piece) => piece.revision !== (lastRevisions.get(piece) ?? piece.revision))
+        ) {
+          revisionsRaised += 1;
+        }
+        held = pieces;
+        lastRevisions = revisions;
+        if (frame % 25 === 0) {
+          // The belt's own buffer carries the heights as they are now, rewrites and all.
+          const uploaded = belt.mesh.geometry.getAttribute('position').array as Float32Array;
+          let at = 0;
+          for (const piece of pieces) {
+            expect(Array.from(uploaded.subarray(at, at + piece.positions.length))).toEqual(
+              Array.from(piece.positions),
+            );
+            at += piece.positions.length;
+          }
+          const vertices = verticesOf(pieces);
+          const stood = standingOnGround(vertices, scene.terrain.mesh);
+          expect(stood).toHaveLength(vertices.length);
+          stood.forEach((ground, index) => {
+            const drawn = (vertices[index] as { y: number }).y - ground.y;
+            expect(drawn).toBeGreaterThanOrEqual(
+              FOOTWAY_LIFT_METRES - FOOTWAY_GROUND_HOLD_METRES - 1e-3,
+            );
+            expect(drawn).toBeLessThanOrEqual(
+              FOOTWAY_LIFT_METRES + FOOTWAY_GROUND_HOLD_METRES + 1e-3,
+            );
+          });
+        }
       }
-    }
-    // The belt replaces its geometry (a merge and a whole upload) only where the
-    // set of pieces changes: 22 of the 500 frames here. A drift past the hold
-    // built as a new piece (the hold before the rewrite in place) replaced it in
-    // 335.
-    expect(geometryReplaced).toBeLessThanOrEqual(30);
-    // A new set of pieces is a chunk entering or leaving reach.
-    expect(objectsChanged).toBeLessThan(100);
-    // And the ground does drift past the hold, so this ride would have re-merged the belt in most frames.
-    expect(revisionsRaised).toBeGreaterThan(FRAMES / 4);
-    belt.dispose();
-  });
+      // The belt replaces its geometry (a merge and a whole upload) only where the
+      // set of pieces changes: 15 and 7 of the 250 frames here. A drift past the
+      // hold built as a new piece (the hold before the rewrite in place) replaced
+      // it in 335 of the 500.
+      expect(geometryReplaced).toBeLessThanOrEqual(20);
+      // A new set of pieces is a chunk entering or leaving reach.
+      expect(objectsChanged).toBeLessThan(50);
+      // And the ground does drift past the hold, so this ride would have re-merged the belt in most frames.
+      expect(revisionsRaised).toBeGreaterThan(FRAMES / 4);
+      belt.dispose();
+    },
+  );
 
   it('draws no vertex where the frame draws no ground', () => {
     // 600 m of path 20 m out, the camera at 600 m: the ground drawn reaches

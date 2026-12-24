@@ -30,8 +30,11 @@
  *    goes through `requestTrainerControl`, which is a thing the rider does —
  *    but one: a ride that ended with its control taken asks for it once to
  *    send its Stop (#4297, §`payOwedStop`), and a grant then clears it. Not
- *    while a game ride is open: its gradient handle would then write to a
- *    machine the rider never asked for, so the Stop is dropped (#4317).
+ *    on a reconnect while a game ride is open: its gradient handle would then
+ *    write to a machine the rider never asked for, so the Stop is dropped
+ *    (#4317). Any other time the Stop goes, and a game is refused the grant
+ *    until the rider asks, whether it opened before the machine answered or
+ *    after (#4551, #4646, {@link TrainerSnapshot.controlNotAskedFor}).
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
  *    which eases the machine by what this app last wrote to it (a flat road
@@ -63,7 +66,7 @@
  * the rider is pedalling again, easing back up (§`carryOnWorkout`); and a
  * ride that ended while it was away sends it the Stop it owes, a Request
  * Control and a Stop and never a target (#4297, §`payOwedStop`) — unless a
- * game ride is open then, when it is dropped and asks nothing (#4317).
+ * game ride is open then, when it is dropped and asks nothing (#4317, §`wire`).
  *
  * **No timers.** `tick(now)` is called by whatever owns the clock — a browser
  * interval in `useRideController`, a loop in a test. A controller that set its
@@ -106,6 +109,7 @@ import {
   deviceProvides,
   ForgetUnconfirmedError,
   isSensorError,
+  SensorError,
   type ConnectionState,
   type DeviceId,
   type MeasurementCapability,
@@ -128,6 +132,7 @@ import type {
 import type {
   ActivityId,
   AthleteId,
+  DraftStrengthFact,
   LapId,
   GroupRideFact,
   PacerModelFact,
@@ -165,10 +170,12 @@ import {
   type RideSaveStore,
 } from '../recording/finish';
 import {
+  blockCounts,
   blockLogFrom,
   logEnd,
   logTick,
   NO_BLOCKS,
+  type BlockCounts,
   type BlockLog,
 } from '../recording/workout-blocks';
 import {
@@ -182,6 +189,7 @@ import {
 } from '../recording/laps';
 import type { GhostOutcome } from '../game/ghost-outcome-kind';
 import { statedAverageHeartRate, type SavedRide } from './ride-result';
+import { noteDraftStrength } from './room-draft-record';
 import {
   endSoloDraftRide,
   NO_SOLO_DRAFT,
@@ -350,6 +358,16 @@ export interface TrainerSnapshot {
   readonly powerRange: SupportedPowerRange | undefined;
   /** Whether the machine has granted control and has not taken it back. */
   readonly hasControl: boolean;
+  /**
+   * `true` when {@link hasControl} comes from an owed Stop's own Request
+   * Control — #4551, #4646. The game then reads the trainer as one that has
+   * granted nothing (`game/trainer-port.ts` §`gameTrainerFrom`) until the
+   * rider's own request is granted. ⚠️ Meaningful only with
+   * {@link hasControl}: it is also `true` while that request waits for its
+   * answer and after a refusal. Optional only so a snapshot written by hand
+   * need not say.
+   */
+  readonly controlNotAskedFor?: boolean;
   /**
    * What #43's client believes the target to be — `none`, `confirmed` or
    * `unknown`. The screen renders `confirmed` and nothing else as a number the
@@ -521,6 +539,13 @@ export interface RideWorkoutSnapshot {
    * The session's `raisedFrom`, unchanged.
    */
   readonly raisedFromWatts?: number | undefined;
+  /**
+   * Whether {@link holdingWatts} is a step of a ramp up to the block's target
+   * (#4552), or the floor a pause left and the way back up has yet to begin
+   * (#4580), so the graph does not call it a different target. The session's
+   * `ramping`, unchanged. Optional, for a fixture with no ramp in it.
+   */
+  readonly ramping?: boolean | undefined;
   /** The block being ridden, in the words `library.ts` writes. */
   readonly nowRiding: string | undefined;
   /**
@@ -672,6 +697,11 @@ export interface RideWorkoutSnapshot {
    * switched off. {@link holdingWatts} is `undefined` while it does.
    */
   readonly flatRoad?: boolean | undefined;
+  /**
+   * What became of the blocks, from the block log this ride saves (#1319) —
+   * #3669. Only once {@link status} is `finished` and the log has closed.
+   */
+  readonly done?: BlockCounts | undefined;
 }
 
 /**
@@ -1258,6 +1288,12 @@ const TRAINER_DETACHED = 'the trainer is no longer connected to this app';
 const WORKOUT_OWNS_THE_TRAINER = 'a workout is driving the trainer';
 
 /**
+ * Why a game's gradient is refused on control that was granted for an owed
+ * Stop — #4551. For a log: `game/gradient.ts` §`faultText` words the code.
+ */
+const CONTROL_NOT_ASKED_FOR = 'the rider has not asked for control of the trainer';
+
+/**
  * How many times one ride lets the control client take control back by itself
  * on a `0xFF` Control Permission Lost — #4282.
  *
@@ -1494,8 +1530,12 @@ export interface RideController {
    * and the transport record its chooser made is forgotten too, once every
    * forget of that device already in progress is done (#714's review) — so a
    * refused Pair resolves only then.
+   *
+   * `chooser` `'list'` is the Devices screen's *Can't find your sensor?*
+   * (#3604): the platform's own list of scanned devices, where its preferred
+   * chooser is Apple's accessory sheet. Absent, the preferred one.
    */
-  pair(role: PairingRole): Promise<void>;
+  pair(role: PairingRole, chooser?: 'list'): Promise<void>;
   /**
    * Forget a paired device — the Devices screen's *Forget* (#659). Recording
    * continues; its channels go unpaired. The transport's `forget`, so the
@@ -1595,11 +1635,13 @@ export interface RideController {
   /**
    * A game ride has begun — #4317: `GameView` §`begin` calls it once per ride
    * it puts on the stage, and §`teardown`'s {@link noteGameRideEnded} closes
-   * it. While one is open a Stop an earlier ride owes is dropped rather than
-   * paid (§`payOwedStop`): paying it asks the machine for control, and the
-   * grant would outlast the Stop, so the game's gradient handle would read as
-   * ready and write to a trainer the rider never asked for (rule 2 at the top
-   * of the file). Writes nothing.
+   * it. While one is open a trainer that comes back is not sent the Stop an
+   * earlier ride owes (§`wire`): paying it asks the machine for control, and
+   * the grant would outlast the Stop, so the game's gradient handle would read
+   * as ready and write to a trainer the rider never asked for (rule 2 at the
+   * top of the file). A payment already asking when this is called completes,
+   * and its grant is kept from the game instead (#4551,
+   * {@link TrainerSnapshot.controlNotAskedFor}). Writes nothing.
    */
   noteGameRideBegan(): void;
   /**
@@ -1689,6 +1731,15 @@ export interface RideController {
    * unless a ride is recording or paused. Decides no write to the trainer.
    */
   noteRoute(route: RouteId): void;
+  /**
+   * The game stepped a ride in a room that drafts — #4591, the owner's ruling
+   * of 2026-12-20: the draft strength the rider is being ridden at, in whole
+   * percent, told on every frame. The lowest and the highest told while a
+   * ride is recording are kept, and the saved ride carries them as
+   * `RideFacts.draftStrength` (`room-draft-record.ts`). Ignored unless a ride
+   * is recording. Decides no write to the trainer.
+   */
+  noteRoomDraftStrength(percent: number): void;
   /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
@@ -2075,6 +2126,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   const presence = port === undefined ? undefined : (): RiderPresence => port.riderPresence();
 
   const listeners = new Set<() => void>();
+  /** The listeners whose fault has been logged, so one that always throws does not flood the log. */
+  const faultReported = new WeakSet<() => void>();
   const sensors = new Map<DeviceId, SensorEntry>();
   /** How many entries {@link attach} has listed this session. @see SensorEntry.pairing */
   let pairingsMade = 0;
@@ -2106,6 +2159,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let groupRide: GroupRideFact | undefined;
   /** The route the game rode in the ride being recorded — #4351. @see RideController.noteRoute */
   let gameRoute: RouteId | undefined;
+  /** The draft strength ridden in a room on the ride being recorded — #4591. @see RideController.noteRoomDraftStrength */
+  let roomDraftStrength: DraftStrengthFact | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -2355,10 +2410,32 @@ export function createRideController(options: RideControllerOptions): RideContro
   /**
    * Whether a game ride is open — #4317, from
    * {@link RideController.noteGameRideBegan} to
-   * {@link RideController.noteGameRideEnded}. While it is, {@link payOwedStop}
-   * drops the debt instead of paying it.
+   * {@link RideController.noteGameRideEnded}. While it is, {@link wire} drops
+   * the debt instead of paying it.
    */
   let gameRideOpen = false;
+  /**
+   * The control clients that hold control only because {@link payOwedStop}
+   * asked for it — #4551. FTMS has no way to hand control back but a Reset
+   * (rule 2 at the top of the file), so the client goes on holding it after the
+   * Stop; what must not follow is a game writing through it. Read by
+   * {@link TrainerSnapshot.controlNotAskedFor} and, per write, by {@link RideController.simulationControl}. Taken out by
+   * a grant the rider asked for ({@link RideController.requestTrainerControl})
+   * and by nothing else.
+   *
+   * ⚠️ **It belongs to the client and not to a game ride, by design** (#4646).
+   * It is set whether or not a game ride is open, for one opened just after the
+   * grant is the same machine nobody asked for; and it outlives the game ride
+   * it was set in, for the next one is no different. The press on *Ride* asks,
+   * and takes it out. It holds back gradients only: a Stop, an ease and a
+   * release never read it.
+   *
+   * ⚠️ Not `!askedForByTheRider.has(client)`: the end of a ride pays through a
+   * client the rider DID ask for earlier, before another app took it.
+   * A client whose request was refused stays in: control it then takes back by
+   * itself on a `0xFF` is not the rider's asking either.
+   */
+  const grantedForTheOwedStop = new WeakSet<TrainerControl>();
   /**
    * What a ride starts with on the trainer-control side — #4282 and #4297: a
    * fresh allowance of automatic re-acquires, no loss on record and no Stop
@@ -3013,6 +3090,12 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
   };
 
+  /**
+   * Tell every listener the snapshot moved. ⚠️ **Never throws**: this is called
+   * from the middle of every ending, so each listener is called on its own. A
+   * fault stops neither the caller nor the listeners after it, and is reported
+   * ({@link reportFault}), the first time for each listener.
+   */
   const changed = (): void => {
     syncKeepAlive();
     // The cache is dropped rather than recomputed: nothing has asked for a
@@ -3020,7 +3103,14 @@ export function createRideController(options: RideControllerOptions): RideContro
     // a second for four hours with nobody reading three of them.
     snapshot = undefined;
     for (const listener of [...listeners]) {
-      listener();
+      try {
+        listener();
+      } catch (error) {
+        if (!faultReported.has(listener)) {
+          faultReported.add(listener);
+          reportFault('a listener to the ride', error);
+        }
+      }
     }
   };
 
@@ -3040,6 +3130,12 @@ export function createRideController(options: RideControllerOptions): RideContro
     [...sensors.values()].find((entry) => entry.role === 'trainer');
 
   const control = (): TrainerControl | undefined => trainerEntry()?.trainer?.control;
+
+  /** @see grantedForTheOwedStop */
+  const controlIsForTheOwedStop = (): boolean => {
+    const client = control();
+    return client !== undefined && grantedForTheOwedStop.has(client);
+  };
 
   /**
    * Stop the hand-set target's writer, for good — #567. Writes nothing: the
@@ -3714,6 +3810,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         canSimulate: connection?.canSimulate ?? false,
         powerRange: connection?.powerRange,
         hasControl: control()?.hasControl() ?? false,
+        controlNotAskedFor: controlIsForTheOwedStop(),
         target: control()?.targetPower() ?? { kind: 'none' },
         requested,
         lost: controlLost,
@@ -4044,7 +4141,18 @@ export function createRideController(options: RideControllerOptions): RideContro
       stillWanted();
       // #4297: the trainer an ended ride owes a Stop is back.
       if (stopOwedTo === id) {
-        void payOwedStop(entry);
+        // ⚠️ #4317: dropped, not paid, while a game ride is open. A game ride
+        // with no recording under it does not pass through `start`, so nothing
+        // else drops the debt; paid, its Request Control would be a machine
+        // taken in the middle of a ride whose rider never asked for it. The end
+        // of the ride's RELEASE_INCOMPLETE stays on screen, as when the next
+        // ride drops it. Here and not in `payOwedStop` (#4551): the end of a
+        // ride has said nothing yet, so it always pays or says why not.
+        if (gameRideOpen) {
+          stopOwedTo = undefined;
+        } else {
+          void payOwedStop(entry);
+        }
       }
     }
   };
@@ -4368,6 +4476,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     pacerModel?: PacerModelFact,
     group?: GroupRideFact,
     route?: RouteId,
+    draftStrength?: DraftStrengthFact,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -4415,6 +4524,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(group === undefined ? {} : { groupRide: group }),
       // #4351: and the route the game rode. A recovered ride passes none.
       ...(route === undefined ? {} : { routeId: route }),
+      // #4591: and the draft strength it was ridden at in a room. A recovered ride passes none.
+      ...(draftStrength === undefined ? {} : { draftStrength }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -4509,6 +4620,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
       gameRoute,
+      roomDraftStrength,
     );
     // #2307: a test's estimate, from the blocks and power this save writes —
     // since #3834 by the read the ride's page makes, from the fact the ride
@@ -4734,6 +4846,13 @@ export function createRideController(options: RideControllerOptions): RideContro
      * is back and the workout carries on (@see carryOnWorkout).
      */
     readonly trainer: { current: TrainerConnection | undefined };
+    /**
+     * Set as {@link endWorkoutSession} ends it, and never cleared: no snapshot
+     * shows the workout from then on. Ending its session makes the player
+     * `finished` and publishes, as riding to the last second does, so without
+     * this a workout the rider ended early was drawn and said as complete — #3669.
+     */
+    ending?: true;
     /** @see RideWorkoutSnapshot.carryOn. `at` is when it carried on. */
     carryOn:
       | { readonly stage: 'reconnecting' | 'pedal' | 'asking' | 'refused' }
@@ -4865,9 +4984,9 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const EMPTY_BLOCK: WorkoutBlock = { kind: 'free-ride', seconds: seconds(1) };
 
-  /** What the screen reads about the workout, or `undefined` when none is loaded. */
+  /** What the screen reads about the workout, or `undefined` when none is loaded or it is being ended. */
   const workoutSnapshot = (): RideWorkoutSnapshot | undefined => {
-    if (workout === undefined) {
+    if (workout === undefined || workout.ending) {
       return undefined;
     }
     const state = workout.session.state();
@@ -4886,6 +5005,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       timeline: shown,
       holdingWatts: state.holding,
       raisedFromWatts: state.raisedFrom,
+      ramping: state.ramping,
       // #1307: the graph's one source for what the trainer holds, and the
       // readings it writes, all live — see each field.
       hasControl: control()?.hasControl() === true,
@@ -4913,6 +5033,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? undefined
           : blockText(shown.workout.blocks[segment.block] ?? EMPTY_BLOCK),
       cadence: segment?.cadence,
+      done: state.player.status === 'finished' ? blockCounts(workout.blocks) : undefined,
       fault: state.lastFault,
       // #1305's second pass: the session's, which words a relief that lowers
       // nothing as such.
@@ -5291,39 +5412,70 @@ export function createRideController(options: RideControllerOptions): RideContro
    * release would mark a trainer the next workout is about to drive.
    */
   const endWorkoutSession = (handover: 'release' | 'replace' = 'release'): void => {
-    if (workout === undefined) {
+    // Held here, and an ending already under way left to finish: ending the
+    // session publishes, and a listener may answer that by ending it again.
+    const current = workout;
+    if (current === undefined || current.ending) {
       return;
     }
     // #947: read before the session ends, which forgets the player's state.
-    if (workout.session.state().player.status === 'finished') {
+    if (current.session.state().player.status === 'finished') {
       workoutFinishedInRide = true;
     }
     // #1319: before the session ends too. The block being ridden is cut short
     // and the rest of the plan skipped — as the screen showed it, a revision
     // waiting for the next boundary included.
+    // ⚠️ Caught: this is bookkeeping, and it stands before the release.
     if (recorder !== undefined) {
-      const plan = workout.session.plan();
-      noteWorkoutBlocks(
-        workout,
-        logEnd(workout.blocks, plan.waiting ?? plan.riding, markOf(recorder)),
-      );
+      try {
+        const plan = current.session.plan();
+        noteWorkoutBlocks(
+          current,
+          logEnd(current.blocks, plan.waiting ?? plan.riding, markOf(recorder)),
+        );
+      } catch (error) {
+        reportFault("the workout's block log", error);
+      }
     }
-    if (handover === 'replace') {
-      workout.session.supersede();
-    } else {
-      workout.session.stop();
+    // Before the session ends, which publishes. `workout` itself stays until the
+    // release is on its way: the guards on other writers read it.
+    current.ending = true;
+    try {
+      if (handover === 'replace') {
+        current.session.supersede();
+      } else {
+        current.session.stop();
+      }
+      // #1244: AFTER the session has ended, so the release is already on its
+      // way and nothing here stands between a Stop and the trainer. A job in
+      // flight is cancelled, a waiting move is dropped, and what was decided is
+      // kept for the ride (P9).
+      if (current.replan !== undefined) {
+        current.replan.stop();
+        replanRecords = [...replanRecords, ...current.replan.records()].slice(
+          -RIDE_REPLAN_RECORDS_LIMIT,
+        );
+      }
+    } catch (error) {
+      // The trainer is let go here if the session did not get that far, on a
+      // hand-over too: the same one release, joined if it is on its way.
+      reportFault('the end of a workout', error);
+      const client = current.trainer.current?.control;
+      if (client?.hasControl() === true) {
+        // Recorded on `releaseFault` by `releaseTrainer`.
+        void releaseTrainer(client).catch(() => undefined);
+      }
+      if (handover === 'replace') {
+        throw error;
+      }
+    } finally {
+      // Whatever happened above: a workout left loaded would go on being
+      // treated as loaded. Only this one — a listener may have started another
+      // while this one ended.
+      if (workout === current) {
+        workout = undefined;
+      }
     }
-    // #1244: AFTER the session has ended, so the release is already on its
-    // way and nothing here stands between a Stop and the trainer. A job in
-    // flight is cancelled, a waiting move is dropped, and what was decided is
-    // kept for the ride (P9).
-    if (workout.replan !== undefined) {
-      workout.replan.stop();
-      replanRecords = [...replanRecords, ...workout.replan.records()].slice(
-        -RIDE_REPLAN_RECORDS_LIMIT,
-      );
-    }
-    workout = undefined;
     noteReplans();
   };
 
@@ -5433,7 +5585,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       };
     },
 
-    async pair(role): Promise<void> {
+    async pair(role, chooser): Promise<void> {
       pairingError = undefined;
       changed();
       // Every forget in progress now, and every one that starts before the
@@ -5447,6 +5599,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       try {
         const device = await transport.discover({
           capabilities: [...PAIRING_ROLE_CAPABILITIES[role]],
+          ...(chooser === undefined ? {} : { chooser }),
         });
         step = 'linking';
         chosen = device.name || chosen;
@@ -5866,6 +6019,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       gameRoute = route;
     },
 
+    noteRoomDraftStrength(percent: number): void {
+      // #4591. Recording only: road ridden while paused is not the saved ride's.
+      if (phase !== 'recording') return;
+      roomDraftStrength = noteDraftStrength(roomDraftStrength, percent);
+    },
+
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
       // #1318: whether a course is under the ride, followed with or without a
       // recording: the game ride has left the line and not yet ended or
@@ -6157,6 +6316,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       groupRide = undefined;
       // #4351: and the route it rode.
       gameRoute = undefined;
+      // #4591: and the draft strength it was ridden at in a room.
+      roomDraftStrength = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;
@@ -6434,6 +6595,8 @@ export function createRideController(options: RideControllerOptions): RideContro
         powerFloor: connection.powerRange.minimum,
         // #1240: H3's ceiling is never above the machine's own maximum.
         powerCeiling: connection.powerRange.maximum,
+        // #4647: so a ramp's step is never rounded up on the wire.
+        powerIncrement: connection.powerRange.increment,
         heartRateHold: holdContext,
         heartRateStrap: heartRateStrapPaired,
         // #3620: a trainer gone quiet eases the target when the metric grid
@@ -6638,6 +6801,8 @@ export function createRideController(options: RideControllerOptions): RideContro
         // #4297: nothing is owed to a trainer the rider has taken back — a
         // reconnect must not ask it for control and a Stop they did not press.
         clearOwedStop(client);
+        // #4551: and the control it holds is theirs from here, whatever asked first.
+        grantedForTheOwedStop.delete(client);
         // What the machine holds now is not known to be this app's last write:
         // a `0xFF` after a release is not reported as a loss, and another app
         // may have written in between (@see lastSetpoint).
@@ -6756,6 +6921,12 @@ export function createRideController(options: RideControllerOptions): RideContro
           // whole ride and a forget can begin during one.
           if (mustWaitForForget(client, 'gradient')) {
             return Promise.reject(new TargetHeldBack('forget-running', GRADIENT_WAITS_FOR_FORGET));
+          }
+          // #4551: as the client itself refuses one it holds no control for,
+          // because the rider has asked for none. Per write, for a handle taken
+          // before the owed Stop's grant landed.
+          if (grantedForTheOwedStop.has(client)) {
+            return Promise.reject(new SensorError('control-not-held', CONTROL_NOT_ASKED_FOR));
           }
           // #567: a gradient takes the machine out of ERG, so a hand-set
           // target's rescue writing a 0x05 under a game ride would put it back.
@@ -7054,21 +7225,14 @@ export function createRideController(options: RideControllerOptions): RideContro
    * ⚠️ Once its Request Control is sent, the Stop follows a grant whatever
    * happened to the debt meanwhile (#4361): a new ride that starts while the
    * machine answers drops the debt, and the grant then lands in that ride.
-   * Only a Forget, another pairing or a dispose stops it.
+   * Only a Forget, another pairing or a dispose stops it. A game ride open
+   * when the machine answers does not stop it either: the grant is kept from
+   * the game instead, that one and any opened later (#4551, #4646, @see
+   * grantedForTheOwedStop).
    */
   async function payOwedStop(entry: SensorEntry): Promise<void> {
     const id = entry.device.identity.id;
     if (stopOwedTo !== id || sensors.get(id) !== entry || disposed) {
-      return;
-    }
-    // ⚠️ #4317: dropped, not paid, while a game ride is open. A game ride with
-    // no recording under it does not pass through `start`, so nothing else
-    // drops the debt; paid, its Request Control would be granted and kept
-    // after the Stop, and the game's gradient handle would then reach a
-    // machine the rider never asked for control of. The end of the ride's
-    // RELEASE_INCOMPLETE stays on screen, as when the next ride drops it.
-    if (gameRideOpen) {
-      stopOwedTo = undefined;
       return;
     }
     const client = entry.trainer?.control;
@@ -7079,6 +7243,10 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
     try {
       if (!client.hasControl()) {
+        // #4551: before the request, not after the grant, so there is no moment
+        // at which the client holds control and the game may use it — and so
+        // that a grant the rider asked for first is not marked after it.
+        grantedForTheOwedStop.add(client);
         await client.requestControl();
       }
     } catch (error) {
@@ -7145,6 +7313,16 @@ function pacerModelToSave(
     position: ride.position,
     ...(ride.wind === undefined ? {} : { wind: ride.wind }),
   };
+}
+
+/**
+ * Log a fault the controller caught and went on from. The error's class and
+ * never its message, which can carry any number the code was handed — a
+ * coordinate among them (ADR 0004 D; `game/ride-fault.ts` §`rideFaultLog`).
+ */
+function reportFault(where: string, error: unknown): void {
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.error(`On Your Left: a fault in ${where} (${kind}) was caught.`);
 }
 
 /** The number a measurement carries, whichever capability it is. */

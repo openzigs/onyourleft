@@ -72,6 +72,35 @@ export const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
  */
 export const MAXIMUM_DEPTH = 256;
 
+/**
+ * How many attributes one start tag may carry, namespace declarations
+ * included: **256**.
+ *
+ * A GPX or TCX root element carries the most of any element in either format,
+ * about a dozen: a version, a creator, a schema location and a namespace
+ * declaration for each extension schema. A track point carries two. 256 is
+ * the same margin {@link MAXIMUM_DEPTH} has.
+ */
+export const MAXIMUM_ATTRIBUTES = 256;
+
+/**
+ * The longest document read, in UTF-16 code units: **128 MiB**.
+ *
+ * A document's length in code units is never more than its size in UTF-8
+ * bytes, so a file within this many bytes is always within it; a caller that
+ * holds the file's bytes checks them against the same number before it
+ * decodes them to text.
+ *
+ * How the number was chosen: the longest ride the app places on a timeline is
+ * 48 hours, 172 800 points at one a second, and a ride the app exports is a
+ * ride it must read again. Written the way this package writes them, with
+ * every channel it reads, a TCX is about 680 bytes a point and a GPX about
+ * 480, so that ride is 113 MiB of TCX or 80 MiB of GPX. 128 MiB is the next
+ * power of two above both. `apps/web/src/transfer/export-size.test.ts` holds
+ * the two numbers to each other.
+ */
+export const MAXIMUM_XML_DOCUMENT_BYTES = 128 * 1024 * 1024;
+
 /** An expanded name: the namespace URI a prefix resolved to, and the local name. */
 export interface XmlName {
   /** `undefined` when the element or attribute is in no namespace. */
@@ -180,6 +209,13 @@ class Parser {
   }
 
   run(): void {
+    if (this.#text.length > MAXIMUM_XML_DOCUMENT_BYTES) {
+      this.#fail(
+        'document-too-large',
+        `the document is longer than ${String(MAXIMUM_XML_DOCUMENT_BYTES)} characters, the ` +
+          'longest this reader takes',
+      );
+    }
     while (this.#offset < this.#text.length) {
       if (this.#at() === '<') {
         this.#readMarkup();
@@ -302,6 +338,13 @@ class Parser {
         break;
       }
       const attributeOffset = this.#offset;
+      if (rawAttributes.length >= MAXIMUM_ATTRIBUTES) {
+        this.#fail(
+          'attribute-limit-exceeded',
+          `a start tag carries more than ${String(MAXIMUM_ATTRIBUTES)} attributes, which no ` +
+            'activity file shape requires',
+        );
+      }
       const name = this.#readName();
       this.#skipWhitespace();
       if (this.#at() !== '=') {
@@ -424,7 +467,10 @@ class Parser {
   }
 
   #pop(prefix: string): void {
-    this.#namespaces.get(prefix)?.pop();
+    const bindings = this.#namespaces.get(prefix);
+    bindings?.pop();
+    // A prefix nothing in scope binds is not kept.
+    if (bindings?.length === 0) this.#namespaces.delete(prefix);
   }
 
   #resolve(prefix: string | undefined, offset: number, isElement: boolean): string | undefined {
@@ -455,25 +501,26 @@ class Parser {
    */
   #unescape(raw: string, rawOffset: number): string {
     if (!raw.includes('&')) return raw;
-    let output = '';
+    // Gathered and joined once, rather than grown a piece at a time.
+    const pieces: string[] = [];
     let index = 0;
     while (index < raw.length) {
       const ampersand = raw.indexOf('&', index);
       if (ampersand === -1) {
-        output += raw.slice(index);
+        pieces.push(raw.slice(index));
         break;
       }
-      output += raw.slice(index, ampersand);
+      if (ampersand > index) pieces.push(raw.slice(index, ampersand));
       const semicolon = raw.indexOf(';', ampersand);
       if (semicolon === -1) {
         this.#offset = rawOffset + ampersand;
         this.#fail('unknown-entity', 'an unterminated "&" appears in character data');
       }
       const name = raw.slice(ampersand + 1, semicolon);
-      output += this.#expand(name, rawOffset + ampersand);
+      pieces.push(this.#expand(name, rawOffset + ampersand));
       index = semicolon + 1;
     }
-    return output;
+    return pieces.join('');
   }
 
   #expand(name: string, offset: number): string {

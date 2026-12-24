@@ -771,6 +771,13 @@ describe('moving cars are scenery only — #3283', () => {
     };
     walk(src, '');
     // `port.ts` names only the frame's type, from `moving-car-frame.ts`, which imports nothing.
-    expect(importers.sort()).toEqual(['game/scene.ts', 'game/three-renderer.ts']);
+    // #4553: and a Delivery round's traffic, which drops some of them and decides nothing.
+    expect(importers.sort()).toEqual([
+      // #4554: where the camera's eye stands beside one, a drawing.
+      'game/delivery/camera-clear.ts',
+      'game/delivery/traffic.ts',
+      'game/scene.ts',
+      'game/three-renderer.ts',
+    ]);
   });
 });

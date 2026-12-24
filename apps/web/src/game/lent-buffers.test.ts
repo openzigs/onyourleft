@@ -31,7 +31,13 @@ import {
   type TerrainMesh,
 } from './landform';
 import type { SceneFrame } from './port';
-import { hillRoute, lakeValleyRoute, rollingRoute } from './route-fixtures-testing';
+import {
+  hillRoute,
+  lakeValleyRoute,
+  outAndBackRoute,
+  reversalRoute,
+  rollingRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
@@ -152,6 +158,102 @@ describe('a frame held across another build — #469', () => {
       new TerrainBelt().update(kept.terrain.mesh, 0x557744);
       new WaterBelt().update(kept.water.surface, worldStyle(profile), 0);
     }).not.toThrow();
+  });
+});
+
+describe('the index list of a frame that leaves quads out — #4599', () => {
+  // A turn back at one point: coming up to it, the frame leaves out the quads
+  // between its sheets of ground, and which ones moves with the rider.
+  const profile = reversalRoute(172, 'right');
+  const turn = profile.totalDistance / 2;
+  /** The row pairs a mesh leaves out. */
+  const leftOut = (mesh: TerrainMesh): number[] =>
+    Array.from(mesh.undrawn ?? [], (out, row) => (out === 1 ? row : -1)).filter((row) => row >= 0);
+  /** What the belt would draw: its index buffer's first `length` entries. */
+  const uploaded = (belt: TerrainBelt, length: number): number[] =>
+    Array.from((belt.mesh.geometry.getIndex()?.array ?? []).slice(0, length));
+
+  it('goes to the GPU again when the pairs left out move, though the array is the one lent before', () => {
+    const belt = new TerrainBelt();
+    const first = riding(profile, turn - 200).terrain.mesh;
+    const lent = first.indices;
+    const pairs = leftOut(first);
+    expect(pairs.length).toBeGreaterThan(0);
+    belt.update(first, 0x557744);
+    const index = belt.mesh.geometry.getIndex();
+    const version = index?.version ?? Number.NaN;
+
+    const next = riding(profile, turn - 100).terrain.mesh;
+    // The same array, rewritten: its identity says nothing changed.
+    expect(next.indices).toBe(lent);
+    expect(leftOut(next)).not.toEqual(pairs);
+    belt.update(next, 0x557744);
+    expect(index?.version).toBeGreaterThan(version);
+    expect(uploaded(belt, next.indices.length)).toEqual(Array.from(next.indices));
+  });
+
+  it('does not go again while the same pairs are left out', () => {
+    const belt = new TerrainBelt();
+    belt.update(riding(profile, turn - 200).terrain.mesh, 0x557744);
+    const index = belt.mesh.geometry.getIndex();
+    const version = index?.version;
+    const again = riding(profile, turn - 200).terrain.mesh;
+    expect(leftOut(again).length).toBeGreaterThan(0);
+    belt.update(again, 0x557744);
+    expect(index?.version).toBe(version);
+  });
+
+  it('goes again for a frame that leaves none out, and for the next that does', () => {
+    const belt = new TerrainBelt();
+    const before = riding(profile, turn - 200).terrain.mesh;
+    belt.update(before, 0x557744);
+    // Past the turn every row is drawn again, and the list is the shared one.
+    const whole = riding(profile, turn + 100).terrain.mesh;
+    expect(whole.undrawn).toBeUndefined();
+    expect(whole.indices.length).toBe(before.indices.length);
+    belt.update(whole, 0x557744);
+    expect(uploaded(belt, whole.indices.length)).toEqual(Array.from(whole.indices));
+    const back = riding(profile, turn - 200).terrain.mesh;
+    belt.update(back, 0x557744);
+    expect(uploaded(belt, back.indices.length)).toEqual(Array.from(back.indices));
+    expect(Array.from(back.indices)).not.toEqual(Array.from(whole.indices));
+  });
+
+  it('is said in full by the bytes the belt compares: the same bytes, the same list', () => {
+    // The belt uploads on the bytes alone, so a list that differed with the
+    // bytes the same — a riser drawn elsewhere — would never reach the GPU.
+    const lists = new Map<string, string>();
+    let seenAgain = 0;
+    const bytes = new Set<number>();
+    for (const route of [profile, reversalRoute(160, 'left'), outAndBackRoute({ offset: 1 })]) {
+      for (let from = -60; from <= -20; from += 1) {
+        const mesh = riding(route, route.totalDistance / 2 + from).terrain.mesh;
+        if (mesh.undrawn === undefined) continue;
+        for (const byte of mesh.undrawn) bytes.add(byte);
+        const said = mesh.undrawn.join();
+        const list = mesh.indices.join();
+        if (lists.has(said)) seenAgain += 1;
+        expect(lists.get(said) ?? list).toBe(list);
+        lists.set(said, list);
+      }
+    }
+    // Non-vacuity: some bytes came twice, and risers were among them.
+    expect(seenAgain).toBeGreaterThan(5);
+    expect(bytes.size).toBeGreaterThan(3);
+  });
+
+  it('is kept by a retained frame, with the pairs it leaves out', () => {
+    const built = riding(profile, turn - 200);
+    const kept = retainedFrame(built);
+    const indices = Array.from(built.terrain.mesh.indices);
+    const pairs = leftOut(built.terrain.mesh);
+    riding(profile, turn - 100);
+    // The borrowed list now holds the later frame's…
+    expect(Array.from(built.terrain.mesh.indices)).not.toEqual(indices);
+    expect(leftOut(built.terrain.mesh)).not.toEqual(pairs);
+    // …and the retained one still this frame's.
+    expect(Array.from(kept.terrain.mesh.indices)).toEqual(indices);
+    expect(leftOut(kept.terrain.mesh)).toEqual(pairs);
   });
 });
 

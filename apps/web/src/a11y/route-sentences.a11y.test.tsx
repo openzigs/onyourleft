@@ -412,6 +412,21 @@
  * profile and its block list now follow the form that adds a block. The six
  * sentences from "This workout" to it are collected after that form's, so the
  * record was re-recorded: those twelve lines moved, and nothing else changed.
+ *
+ * ⚠️ **Edited by #4663**, three lines, on the selected workout's walk: "Ride it",
+ * "Export" and "Delete" are each followed by their whole name ("Ride itRide it:
+ * …"), as a metric is by its reading. The word on the button is hidden from a
+ * screen reader and the name is one hidden string, so no word a rider reads or
+ * hears is gone; the collection takes both.
+ *
+ * ⚠️ **Edited by #4685, awaiting the owner's approval of its wording**, on
+ * Settings on both walks: one line REWORDED, because it had become false. Since
+ * #4589 a running workout's *Mute sounds* and volume are under its *More* and
+ * not on the ride screen. Named in {@link REWORDED_SINCE_3642}.
+ *
+ * ⚠️ **Edited by #4699, with the wording the owner approved**: the same
+ * line on both walks, which said that every ride has the two. A ride with no
+ * workout on the Ride screen has neither, and none of these sounds.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -931,6 +946,10 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.':
       'It fades out when you leave Home and never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.',
     'Play music in the menus': 'Play music on the Home screen',
+    // #4685: with a workout running the two are under its *More* (#4589).
+    // #4699: and a ride with no workout on the Ride screen has neither.
+    'Off unless you turn it on; while riding, a Mute sounds button and a volume slider are on the ride screen.':
+      'Off unless you turn it on; Mute sounds and the volume are in the trainer game, and under a workout’s More.',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

@@ -52,6 +52,8 @@ export interface RoomPlan {
   readonly rejoinWindowMs: number | null;
   /** Whether the room drafts its riders — #787, fixed when it was made. */
   readonly drafting: boolean;
+  /** The room's draft strength, 0 to 100 whole percent — #4591, fixed when it was made. */
+  readonly draftStrengthPercent: number;
   /** Who may start it, if it is a race: {@link RaceStarter}. */
   readonly startedBy: RaceStarter;
   /**
@@ -92,6 +94,7 @@ export function planFor(
     countdownMs: course.countdownMs,
     rejoinWindowMs: course.rejoinWindowMs,
     drafting: course.drafting !== false,
+    draftStrengthPercent: course.draftStrengthPercent ?? 100,
     startedBy,
     // #1910: a lap race's laps, items and seed, as the room was made with them.
     ...(course.lapRace === undefined ? {} : { lapRace: course.lapRace }),
@@ -140,6 +143,7 @@ export function settingsFromPlan(plan: RoomPlan): RoomSettings {
     ...(plan.countdownMs === null ? {} : { countdownMs: plan.countdownMs }),
     ...(plan.rejoinWindowMs === null ? {} : { rejoinWindowMs: plan.rejoinWindowMs }),
     drafting: plan.drafting,
+    draftStrengthPercent: plan.draftStrengthPercent,
     ...(plan.lapRace === undefined ? {} : { lapRace: plan.lapRace }),
   });
 }

@@ -40,16 +40,24 @@ import {
 } from './decorations';
 import { GlslProgram } from './glsl-program-testing';
 import { LITTER_CAPACITY, LITTER_KINDS } from './litter';
+import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { REALISTIC_ROADSIDE_MODELS } from './realistic-assets';
 import { REALISTIC_STREET_TRIANGLES } from './realistic-budget';
 import { roadsideFacts, type RoadsideFacts } from './realistic-bytes-testing';
+import { nearestOnDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import {
+  BENCH_SEAT_TOP_METRES,
+  BIN_BESIDE_METRES,
+  CITY_PAVEMENT_WIDTH_METRES,
   DOOR_PATH_TRIANGLES_PER_VILLAGE,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
+  FURNITURE_LOOK_KIND,
+  FURNITURE_LOOKS,
   FURNITURE_SURFACES,
+  KERB_LATERAL_METRES,
   LAMP_SETBACK_METRES,
   PAVEMENT_TRIANGLES_PER_VILLAGE,
   PAVEMENT_WIDTH_METRES,
@@ -76,8 +84,11 @@ import {
   realisticStructureGeometry,
 } from './three-renderer';
 import {
+  DUSK_LIT_ATTRIBUTE,
   FURNITURE_CAPACITY,
+  FURNITURE_LOOK_MODEL,
   FurnitureBelt,
+  PavementBelt,
   GANTRY_FOLD_GLSL,
   GANTRY_PART_ATTRIBUTE,
   GANTRY_SHAPE_ATTRIBUTE,
@@ -86,11 +97,39 @@ import {
   roadsideGeometryOf,
 } from './three-renderer';
 
+/**
+ * The triangles the painted mesh holds of the last frame's furniture — #4668:
+ * each piece as the shape it was drawn as, its look's where it wore one (in
+ * the painted mesh whatever its kind's own shape wears) and its kind's where
+ * it did not.
+ */
+function paintedTrianglesOf(belt: FurnitureBelt): number {
+  const count = (geometry: {
+    index: { count: number } | null;
+    getAttribute(name: string): { count: number };
+  }): number => (geometry.index?.count ?? geometry.getAttribute('position').count) / 3;
+  let triangles = 0;
+  for (const kind of FURNITURE_KINDS) {
+    const looks = FURNITURE_LOOKS.filter((look) => FURNITURE_LOOK_KIND[look] === kind);
+    let asItself = belt.drawnOf(kind);
+    for (const look of looks) {
+      const drawn = belt.lookDrawnOf(look);
+      asItself -= drawn;
+      if (drawn > 0) triangles += drawn * count(belt.lookShapeOf(look) as never);
+    }
+    if (kind !== 'bench') triangles += asItself * count(belt.shapeOf(kind));
+  }
+  return triangles;
+}
+
 const SHIPPED = fileURLToPath(new URL('../../public/realistic/', import.meta.url));
 const lamp: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.lamp));
 const barrier: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.barrier));
 const bag: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.bag));
 const tyre: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.tyre));
+// #4668: the two scanned looks.
+const seat: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.bench));
+const can: RoadsideFacts = roadsideFacts(join(SHIPPED, REALISTIC_ROADSIDE_MODELS.can));
 
 /** A texture three would have loaded: the fields a material and a release read. */
 function aTexture(): never {
@@ -129,6 +168,70 @@ describe('the realistic lamp post is Poly Haven’s street lamp — #1274', () =
   );
   const first = (streets[0] as VillageStreet).furniture[0] as FurnitureItem;
   const near = { x: first.x, z: first.z };
+
+  it('carries a piece’s attributes on each surface while it holds no piece, so the programs built before the ride are the ones a street is drawn with — #4709', () => {
+    // What three keys a program on, of a geometry (`WebGLPrograms.js`): which
+    // attributes it carries, and how many parts its colour has.
+    const keyed = (mesh: ReturnType<FurnitureBelt['meshOf']>): string[] =>
+      Object.entries(mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort();
+    for (const belt of [
+      new FurnitureBelt('realistic', planks, lamp),
+      new FurnitureBelt('stylised'),
+    ]) {
+      // As the view makes it, before any frame.
+      const made = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      // A ride's first frame with no street in reach, which `prepare` builds programs from.
+      belt.update([], near);
+      const empty = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      for (const surface of FURNITURE_SURFACES) {
+        expect(belt.meshOf(surface).visible, surface).toBe(false);
+        expect(belt.meshOf(surface).geometry.getAttribute('position').count, surface).toBe(0);
+      }
+      // And a village's street in reach: pieces on both surfaces.
+      belt.update(streets, near);
+      const held = FURNITURE_SURFACES.map((surface) => keyed(belt.meshOf(surface)));
+      for (const surface of FURNITURE_SURFACES) {
+        expect(belt.meshOf(surface).visible, surface).toBe(true);
+        expect(
+          belt.meshOf(surface).geometry.getAttribute('position').count,
+          surface,
+        ).toBeGreaterThan(0);
+      }
+      for (const each of held)
+        expect(each).toEqual(expect.arrayContaining(['position/3', 'normal/3']));
+      expect(made).toEqual(held);
+      expect(empty).toEqual(held);
+      belt.dispose();
+    }
+  });
+
+  it('carries a street’s attributes on the pavements’ mesh while it holds no street — #4709', () => {
+    const keyed = (belt: PavementBelt): string[] => [
+      ...Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      belt.mesh.geometry.index === null ? 'unindexed' : 'indexed',
+    ];
+    for (const belt of [new PavementBelt('realistic'), new PavementBelt('stylised')]) {
+      // As the view makes it, before any frame.
+      const made = keyed(belt);
+      // A ride's first frame with no street in view, which `prepare` builds programs from.
+      belt.update([]);
+      const empty = keyed(belt);
+      expect(belt.mesh.visible).toBe(false);
+      expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+      belt.update(streets);
+      expect(belt.mesh.visible).toBe(true);
+      expect(belt.mesh.geometry.getAttribute('position').count).toBeGreaterThan(0);
+      const held = keyed(belt);
+      expect(held).toEqual(['normal/3', 'position/3', 'uv/2', 'indexed']);
+      expect(made).toEqual(held);
+      expect(empty).toEqual(held);
+      belt.dispose();
+    }
+  });
 
   it('stands the committed lamp, its own triangles and colours, where a lamp post stands', () => {
     const belt = new FurnitureBelt('realistic', planks, lamp);
@@ -190,11 +293,7 @@ describe('the realistic lamp post is Poly Haven’s street lamp — #1274', () =
     expect(lampsInReach).toBeGreaterThan(1);
     expect(belt.drawnOf('lamp-post')).toBe(lampsInReach);
     const painted = belt.meshOf('painted');
-    const expected = (['lamp-post', 'bollard', 'bin'] as const).reduce(
-      (sum, kind) => sum + belt.drawnOf(kind) * trianglesOf(belt.shapeOf(kind)),
-      0,
-    );
-    expect(trianglesOf(painted.geometry)).toBe(expected);
+    expect(trianglesOf(painted.geometry)).toBe(paintedTrianglesOf(belt));
     expect(Array.isArray(painted.material)).toBe(false);
     expect((painted.material as unknown as { vertexColors: boolean }).vertexColors).toBe(true);
     belt.dispose();
@@ -558,10 +657,7 @@ describe('a village’s litter is Poly Haven’s, in the painted mesh — #1274,
     // Non-vacuity: this village has litter, and the frame draws it.
     expect(drawn).toBeGreaterThan(0);
     const painted = belt.meshOf('painted');
-    const furniture = (['lamp-post', 'bollard', 'bin'] as const).reduce(
-      (sum, kind) => sum + belt.drawnOf(kind) * trianglesOf(belt.shapeOf(kind)),
-      0,
-    );
+    const furniture = paintedTrianglesOf(belt);
     const pieces = LITTER_KINDS.reduce(
       (sum, kind) =>
         sum + belt.litterDrawnOf(kind) * trianglesOf(belt.litterShapeOf(kind) as never),
@@ -842,5 +938,265 @@ describe('the chain-link fence is drawn inside the field fence’s own draw — 
     belts.update([fence(30, true)], POSE);
     expect(mesh.count).toBe(1);
     belts.dispose();
+  });
+});
+
+describe('the street furniture’s looks, in the painted mesh — #4668', () => {
+  const farmland = northRoute(6_000, () => 40);
+  const streets = streetsAt(
+    farmland,
+    corridorOrigin(farmland),
+    scatterSeed(farmland),
+    0,
+    farmland.totalDistance,
+  );
+  // A camera on a village's bench: a bench, what stands beside it and a run's end are in reach.
+  const bench = streets
+    .flatMap((street) => street.furniture)
+    .find((item) => item.look === 'street-seat') as FurnitureItem;
+  const near = { x: bench.x, z: bench.z };
+  const scans = { 'street-seat': seat, 'metal-can': can } as const;
+  const withLooks = (): FurnitureBelt =>
+    new FurnitureBelt('realistic', planks, lamp, { bag, tyre }, scans);
+  const heights = (facts: RoadsideFacts): number[] =>
+    Array.from(
+      { length: facts.position.length / 3 },
+      (_, at) => facts.position[at * 3 + 1] as number,
+    );
+
+  it('reads the committed street seat as nine boxes with a seat a sitter’s hips meet, and no wider than a bin leaves room for', () => {
+    // Nine of the scan's objects, each the box it fills: twelve triangles a box.
+    expect(seat.triangles).toBe(9 * 12);
+    // Its seat's top is where the planks bench's is, so `still-people.ts` seats a sitter on either.
+    const tops = [...new Set(heights(seat).map((y) => Math.round(y * 100) / 100))];
+    expect(tops.some((y) => Math.abs(y - BENCH_SEAT_TOP_METRES) <= 0.03)).toBe(true);
+    // The bin, the can and the rack stand 1.6 m along from its middle: clear of its end.
+    expect(extent(seat, 0) / 2).toBeLessThan(BIN_BESIDE_METRES - 0.33);
+    expect(extent(seat, 0)).toBeGreaterThan(1.8);
+    // Standing on its base, about its own middle.
+    expect(Math.min(...heights(seat))).toBeCloseTo(0, 3);
+  });
+
+  it('reads the committed can as a body of revolution: eight sides, four rings and a lid', () => {
+    expect(can.triangles).toBe(3 * 8 * 2 + 8);
+    expect(Math.min(...heights(can))).toBeCloseTo(0, 3);
+    expect(extent(can, 1)).toBeGreaterThan(0.8);
+    expect(extent(can, 1)).toBeLessThan(1);
+    // Round: as wide one way as the other, and every ring's vertices as far from its axis.
+    expect(extent(can, 0)).toBeCloseTo(extent(can, 2), 1);
+    const radii = new Map<number, Set<number>>();
+    for (let at = 0; at < can.position.length; at += 3) {
+      const y = Math.round((can.position[at + 1] as number) * 1000);
+      const r = Math.round(
+        Math.hypot(can.position[at] as number, can.position[at + 2] as number) * 1000,
+      );
+      if (r === 0) continue;
+      radii.set(y, (radii.get(y) ?? new Set()).add(r));
+    }
+    expect(radii.size).toBe(4);
+    for (const ring of radii.values())
+      expect(Math.max(...ring) - Math.min(...ring)).toBeLessThanOrEqual(1);
+  });
+
+  it('has a shape for every look, none more triangles than the shape of its kind, each mergeable with a bollard', () => {
+    const belt = withLooks();
+    const names = (geometry: { attributes: object }): string[] =>
+      Object.keys(geometry.attributes).sort();
+    for (const look of FURNITURE_LOOKS) {
+      const shape = belt.lookShapeOf(look);
+      if (shape === undefined) throw new Error(`${look}: no shape`);
+      const kind = FURNITURE_LOOK_KIND[look];
+      // What `REALISTIC_STREET_TRIANGLES` counts a piece of that kind as: 223, 64, 108, 64.
+      expect(trianglesOf(shape), look).toBeLessThanOrEqual(trianglesOf(belt.shapeOf(kind)));
+      expect(trianglesOf(shape), look).toBeGreaterThan(12);
+      expect(names(shape), look).toEqual(names(belt.shapeOf('bollard')));
+      expect(shape.index, look).toBeNull();
+    }
+    expect(trianglesOf(belt.lookShapeOf('street-seat') as never)).toBe(seat.triangles);
+    expect(trianglesOf(belt.lookShapeOf('metal-can') as never)).toBe(can.triangles);
+    expect(Object.keys(FURNITURE_LOOK_MODEL).sort()).toEqual(['metal-can', 'street-seat']);
+    // The park's lamp glows at dusk as the street's does, and nothing else of the looks does.
+    const lit = (look: (typeof FURNITURE_LOOKS)[number]): number =>
+      Array.from(
+        (
+          belt.lookShapeOf(look) as never as { getAttribute(name: string): { array: Float32Array } }
+        ).getAttribute(DUSK_LIT_ATTRIBUTE).array,
+      ).filter((value) => value > 0).length;
+    expect(lit('park-lamp')).toBeGreaterThan(0);
+    for (const look of FURNITURE_LOOKS) if (look !== 'park-lamp') expect(lit(look), look).toBe(0);
+    belt.dispose();
+  });
+
+  it('draws a piece as its look in the painted mesh, in the same two calls, and counts it as its kind', () => {
+    const belt = withLooks();
+    const added: unknown[] = [];
+    belt.addTo({ add: (object: unknown) => added.push(object) } as never);
+    expect(added).toHaveLength(FURNITURE_SURFACES.length);
+    belt.update(streets, near);
+    const inReach = streets
+      .flatMap((street) => street.furniture)
+      .filter((item) => Math.hypot(item.x - near.x, item.z - near.z) <= FURNITURE_DRAW_METRES);
+    for (const look of ['street-seat', 'metal-can', 'blank-sign'] as const) {
+      const wearing = inReach.filter((item) => item.look === look).length;
+      // Non-vacuity: the frame holds one of each.
+      expect(wearing, look).toBeGreaterThan(0);
+      expect(belt.lookDrawnOf(look), look).toBe(wearing);
+    }
+    // Counted as its kind, so `FURNITURE_CAPACITY` bounds a kind whatever it looks like.
+    for (const kind of FURNITURE_KINDS) {
+      expect(belt.drawnOf(kind), kind).toBe(inReach.filter((item) => item.kind === kind).length);
+    }
+    // The street seat left the planks' mesh for the painted one.
+    const plain = belt.drawnOf('bench') - belt.lookDrawnOf('street-seat');
+    expect(plain).toBeGreaterThan(0);
+    expect(trianglesOf(belt.meshOf('planks').geometry)).toBe(
+      plain * trianglesOf(belt.shapeOf('bench')),
+    );
+    expect(trianglesOf(belt.meshOf('painted').geometry)).toBe(
+      paintedTrianglesOf(belt) +
+        LITTER_KINDS.reduce(
+          (sum, kind) =>
+            sum + belt.litterDrawnOf(kind) * trianglesOf(belt.litterShapeOf(kind) as never),
+          0,
+        ),
+    );
+    belt.dispose();
+  });
+
+  it('draws a city centre’s bike racks, and a park’s lamps and marker post, from the street a ride lays', () => {
+    const origin = corridorOrigin(farmland);
+    // The ground to the right of the road, past the pavement's back edge, is a park's.
+    const park: LandClassMask = {
+      ...NO_LAND_CLASS,
+      classAt: (x, z) => {
+        const at = nearestOnDrawnRoad(farmland, origin, x, z, 60);
+        return at !== undefined && at.lateral >= KERB_LATERAL_METRES + CITY_PAVEMENT_WIDTH_METRES
+          ? 'park'
+          : 'unknown';
+      },
+    };
+    const laid = streetsAt(farmland, origin, scatterSeed(farmland), 0, 300, undefined, park, {
+      classAt: () => 'city-centre',
+    });
+    const pieces = laid.flatMap((street) => street.furniture);
+    // The camera at the route's start, where the pavements have an end.
+    const post = pieces.find((item) => item.look === 'marker-post');
+    if (post === undefined) throw new Error('no marker post was laid');
+    const belt = withLooks();
+    belt.update(laid, post);
+    for (const look of ['bike-rack', 'park-lamp', 'marker-post'] as const) {
+      const wearing = pieces.filter(
+        (item) =>
+          item.look === look &&
+          Math.hypot(item.x - post.x, item.z - post.z) <= FURNITURE_DRAW_METRES,
+      ).length;
+      expect(wearing, look).toBeGreaterThan(0);
+      expect(belt.lookDrawnOf(look), look).toBe(wearing);
+    }
+    expect(trianglesOf(belt.meshOf('painted').geometry)).toBe(
+      paintedTrianglesOf(belt) +
+        LITTER_KINDS.reduce(
+          (sum, kind) =>
+            sum + belt.litterDrawnOf(kind) * trianglesOf(belt.litterShapeOf(kind) as never),
+          0,
+        ),
+    );
+    belt.dispose();
+  });
+
+  it('draws every piece as its kind again with the looks off, and as its look when they are back on', () => {
+    const belt = withLooks();
+    const control = new FurnitureBelt('realistic', planks, lamp, { bag, tyre });
+    belt.update(streets, near);
+    control.update(streets, near);
+    const on = trianglesOf(belt.meshOf('painted').geometry);
+    belt.setLooks(false);
+    belt.update(streets, near);
+    for (const look of FURNITURE_LOOKS) expect(belt.lookDrawnOf(look), look).toBe(0);
+    expect(trianglesOf(belt.meshOf('planks').geometry)).toBe(
+      belt.drawnOf('bench') * trianglesOf(belt.shapeOf('bench')),
+    );
+    const off = trianglesOf(belt.meshOf('painted').geometry);
+    expect(off).not.toBe(on);
+    // The four kinds, as a street was: what a belt whose pieces wore only the looks from numbers
+    // draws with those off too.
+    control.setLooks(false);
+    control.update(streets, near);
+    expect(off).toBe(trianglesOf(control.meshOf('painted').geometry));
+    belt.setLooks(true);
+    belt.update(streets, near);
+    expect(trianglesOf(belt.meshOf('painted').geometry)).toBe(on);
+    expect(belt.lookDrawnOf('street-seat')).toBeGreaterThan(0);
+    belt.dispose();
+    control.dispose();
+    // And where no piece changes mesh — every bench the planks one — the painted mesh is still
+    // built again: the same pieces in the same order, as other shapes.
+    const seatless = new FurnitureBelt(
+      'realistic',
+      planks,
+      lamp,
+      { bag, tyre },
+      { 'metal-can': can },
+    );
+    seatless.update(streets, near);
+    expect(seatless.lookDrawnOf('street-seat')).toBe(0);
+    expect(seatless.lookDrawnOf('metal-can') + seatless.lookDrawnOf('blank-sign')).toBeGreaterThan(
+      0,
+    );
+    const dressed = trianglesOf(seatless.meshOf('painted').geometry);
+    seatless.setLooks(false);
+    seatless.update(streets, near);
+    expect(trianglesOf(seatless.meshOf('painted').geometry)).toBe(off);
+    expect(dressed).toBeLessThan(off);
+    seatless.setLooks(true);
+    seatless.update(streets, near);
+    expect(trianglesOf(seatless.meshOf('painted').geometry)).toBe(dressed);
+    seatless.dispose();
+  });
+
+  it('draws no look without the roadside models, a scanned look as its kind where its own model is missing, and none in the stylised world', () => {
+    // Loaded without the roadside models (the owner's lever): the street before #1274, whole.
+    const bare = new FurnitureBelt('realistic', planks);
+    bare.update(streets, near);
+    for (const look of FURNITURE_LOOKS) {
+      expect(bare.lookShapeOf(look), look).toBeUndefined();
+      expect(bare.lookDrawnOf(look), look).toBe(0);
+    }
+    expect(trianglesOf(bare.meshOf('planks').geometry)).toBe(
+      bare.drawnOf('bench') * trianglesOf(bare.shapeOf('bench')),
+    );
+    // With them but for the seat's: the looks from numbers and the can, and every bench the planks one.
+    const seatless = new FurnitureBelt(
+      'realistic',
+      planks,
+      lamp,
+      { bag, tyre },
+      { 'metal-can': can },
+    );
+    expect(seatless.lookShapeOf('street-seat')).toBeUndefined();
+    expect(seatless.lookShapeOf('metal-can')).toBeDefined();
+    expect(seatless.lookShapeOf('blank-sign')).toBeDefined();
+    seatless.update(streets, near);
+    expect(seatless.lookDrawnOf('street-seat')).toBe(0);
+    expect(seatless.lookDrawnOf('blank-sign')).toBeGreaterThan(0);
+    expect(trianglesOf(seatless.meshOf('planks').geometry)).toBe(
+      seatless.drawnOf('bench') * trianglesOf(seatless.shapeOf('bench')),
+    );
+    seatless.dispose();
+    const stylised = new FurnitureBelt('stylised', undefined, lamp, { bag, tyre }, scans);
+    stylised.update(streets, near);
+    for (const look of FURNITURE_LOOKS) {
+      expect(stylised.lookShapeOf(look), look).toBeUndefined();
+      expect(stylised.lookDrawnOf(look), look).toBe(0);
+    }
+    // The four kinds, each its own shape: #1536's street.
+    expect(trianglesOf(stylised.meshOf('painted').geometry)).toBe(
+      (['lamp-post', 'bollard', 'bin'] as const).reduce(
+        (sum, kind) => sum + stylised.drawnOf(kind) * trianglesOf(stylised.shapeOf(kind)),
+        0,
+      ),
+    );
+    bare.dispose();
+    stylised.dispose();
   });
 });

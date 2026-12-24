@@ -138,6 +138,11 @@ const REPLANS_AVAILABLE =
  */
 const NO_THRESHOLD = new URLSearchParams(window.location.search).get('threshold') === 'none';
 const STARTING_POINT = new URLSearchParams(window.location.search).get('from');
+/**
+ * `rideview.html?ride=idle&sent=saved` — #3667: the saved workout sent here by
+ * *Ride it* on Workouts, so the idle screen shows it as the ready-to-ride card.
+ */
+const SENT_SAVED = new URLSearchParams(window.location.search).get('sent') === 'saved';
 
 const RIDER: AthleteRecord = {
   id: ATHLETE,
@@ -329,14 +334,17 @@ interface GraphFixture {
   readonly blocks: readonly WorkoutBlock[];
   readonly elapsedSeconds: number;
   readonly holdingWatts: number | undefined;
-  readonly nowRiding: string;
+  readonly nowRiding: string | undefined;
   readonly hold?: WorkoutHold;
   /** The confirmed target at a second of the workout; `undefined` where none is known. */
   readonly target: (at: number) => number | undefined;
   readonly heartRate?: (at: number) => number;
   /** As the real controller sets each — `ride/controller.ts` §`RideWorkoutSnapshot`. */
-  readonly status?: 'running' | 'paused';
+  readonly status?: 'running' | 'paused' | 'finished';
+  readonly done?: NonNullable<RideSnapshot['workout']>['done'];
   readonly hasControl?: boolean;
+  /** Why control went — `TrainerSnapshot.lost`, which draws *Control lost*. */
+  readonly lost?: RideSnapshot['trainer']['lost'];
   readonly refused?: boolean;
   readonly fault?: string;
   readonly raisedFromWatts?: number;
@@ -402,6 +410,11 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
    *   minimum is 150 W: no target was sent for it (#1305).
    * - `?workout=lost`: control lost in a 60 % block, and the workout has run
    *   on into a 100 % one. 150 W is only the last write.
+   * - `?workout=control-taken`: the moment control goes, as the controller
+   *   hands it over (#4699): the reason it went, and the workout PAUSED. The
+   *   *Control lost* notice stands in the Trainer group, and the card has its
+   *   *Paused* line and its *Next* line, so it is taller than
+   *   `lost`, which has neither.
    */
   paused: {
     name: 'Sweet spot, three by twelve',
@@ -462,6 +475,20 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     // Control went at 560 s: no confirmed target since.
     target: (at) => (at < 560 ? 150 : undefined),
   },
+  'control-taken': {
+    name: 'Two blocks',
+    blocks: [
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(900), target: thresholdShare(1) },
+    ],
+    elapsedSeconds: 312,
+    status: 'paused',
+    holdingWatts: 150,
+    hasControl: false,
+    lost: 'permission-lost',
+    nowRiding: '10 min at 60%',
+    target: () => 150,
+  },
   stepped: {
     name: 'Two-minute efforts',
     blocks: [
@@ -505,6 +532,33 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     holdingWatts: 263,
     nowRiding: '2 min at 105%',
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
+  },
+  /*
+   * #3669: `stepped` ridden to its end, after *Skip warm-up* and with the set
+   * eased once. The counts are the block log's, whose blocks are the plan's
+   * three and not its twelve steps (`ride/controller.test.ts` §"#3669").
+   */
+  finished: {
+    name: 'Two-minute efforts',
+    blocks: [
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.6) },
+      {
+        kind: 'intervals',
+        repeats: 5,
+        hardSeconds: seconds(120),
+        hardTarget: thresholdShare(1.05),
+        easySeconds: seconds(120),
+        easyTarget: thresholdShare(0.55),
+      },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 1800,
+    status: 'finished',
+    done: { ridden: 2, cutShort: 0, skipped: 1, eased: 1, of: 3 },
+    // What the release wrote: the floor, then the Stop.
+    holdingWatts: 0,
+    nowRiding: undefined,
+    target: () => 125,
   },
   /*
    * #3658: the widest the Now card's two readings can be — a four-digit
@@ -579,6 +633,7 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
     hasControl: fixture.hasControl ?? true,
     live: fixture.live ?? { power: last?.power, heartRate: last?.heartRate },
     refused: fixture.refused ?? false,
+    done: fixture.done,
   };
 }
 
@@ -708,6 +763,27 @@ const SIDE_PAIRING =
 const ERG_HELD = QUERY.get('erg') === 'held';
 
 /**
+ * `rideview.html?erg=none` — #4715: control lost on a trainer that reports it
+ * takes no power target, with a target it may still be holding, so the *No ERG*
+ * notice stands under *Ask the trainer for control*. With
+ * `&workout=control-taken`, the same mid-workout.
+ */
+const NO_ERG = QUERY.get('erg') === 'none';
+/**
+ * `rideview.html?erg=may-hold` — #4726: the same on a trainer that DOES take a
+ * power target, so the *ERG, optional* sentence, "The trainer may still be
+ * holding 150 W — this app can no longer tell.", stands under the button
+ * where the notice did. With `&workout=control-taken`, the same mid-workout.
+ */
+const MAY_HOLD = QUERY.get('erg') === 'may-hold';
+const LOST_WITH_A_TARGET = {
+  hasControl: false,
+  lost: 'permission-lost',
+  target: { kind: 'unknown', attempted: watts(150) },
+} as const;
+const NO_ERG_TRAINER = { ...LOST_WITH_A_TARGET, canSetPower: false } as const;
+
+/**
  * `rideview.html?sensors=none` — #1012: a ride RECORDING with nothing paired,
  * so the Live group shows the one sensor banner where the readings go. The
  * trainer is unpaired too — a paired trainer IS a paired sensor — so the
@@ -731,6 +807,13 @@ const WIDEST_READINGS = QUERY.get('readings') === 'widest';
  * behind by one case would zoom the next one's readings.
  */
 const ZOOMED = QUERY.get('zoom') === 'on';
+
+/**
+ * `rideview.html?vendor=also` — #4589: a trainer that also carries its
+ * manufacturer's own control point, as many do, so the sentence about it
+ * (`TrainerPanel.tsx` §`VENDOR_ALSO_PRESENT`) is wherever the screen puts it.
+ */
+const VENDOR_ALSO = QUERY.get('vendor') === 'also';
 
 /**
  * `rideview.html?ride=saved` — #1042: a ride stopped and SAVED, with its
@@ -848,8 +931,23 @@ const SAVED_TEST =
         : {};
 
 function snapshot(): RideSnapshot {
+  const base = ridingSnapshot();
   const riding = {
-    ...ridingSnapshot(),
+    ...base,
+    trainer: {
+      ...base.trainer,
+      ...(VENDOR_ALSO
+        ? {
+            controlChoice: {
+              kind: 'fitness-machine' as const,
+              service: '00001826-0000-1000-8000-00805f9b34fb',
+              controlPoint: '00002ad9-0000-1000-8000-00805f9b34fb',
+              vendorAlsoPresent: true,
+            },
+          }
+        : {}),
+      ...(NO_ERG ? NO_ERG_TRAINER : MAY_HOLD ? LOST_WITH_A_TARGET : {}),
+    },
     keepAliveFailed: KEEP_ALIVE_FAILED,
     notificationNotice: NOTIFICATION_REFUSED ? RIDE_NOTIFICATION_REFUSED : undefined,
     storage: STORAGE_FULL ? ('quota-exceeded' as const) : ('ok' as const),
@@ -998,8 +1096,20 @@ function snapshot(): RideSnapshot {
       // The panel's "Holding … W." line reads the trainer's own control.
       trainer:
         workout.hasControl === false
-          ? { ...riding.trainer, hasControl: false, target: { kind: 'none' } }
-          : riding.trainer,
+          ? {
+              ...riding.trainer,
+              hasControl: false,
+              lost: GRAPH_FIXTURE.lost,
+              target: NO_ERG || MAY_HOLD ? LOST_WITH_A_TARGET.target : { kind: 'none' },
+            }
+          : workout.status === 'finished'
+            ? // As the controller says it once the end of the workout let go.
+              {
+                ...riding.trainer,
+                target: { kind: 'unknown', attempted: watts(0) },
+                easedOffTo: watts(0),
+              }
+            : riding.trainer,
       metrics: riding.metrics.map((metric) => {
         const value =
           metric.id === 'power'
@@ -2152,8 +2262,9 @@ async function run(): Promise<void> {
   if (host === null) {
     throw new Error('rideview harness: #shell is missing from rideview.html');
   }
-  window.location.hash =
-    STARTING_POINT === null
+  window.location.hash = SENT_SAVED
+    ? `#/ride?workout=saved-${WORKOUT.id}`
+    : STARTING_POINT === null
       ? '#/ride'
       : `#/ride?workout=built-in%3Aramp-test&from=${encodeURIComponent(STARTING_POINT)}`;
   if (ZOOMED) {
@@ -2208,7 +2319,7 @@ async function run(): Promise<void> {
     await until('the sensor banner', () => document.querySelector('[data-oyl-sensor-banner]'));
   } else if (RIDE_STATE === 'saved') {
     await until('the result card', () => document.querySelector('[data-oyl-result-card]'));
-  } else if (RIDE_STATE === 'idle' && STARTING_POINT !== null) {
+  } else if (RIDE_STATE === 'idle' && (STARTING_POINT !== null || SENT_SAVED)) {
     // D4, #3836: idle with a test in the address, the ready-to-ride card's
     // *Start* is the screen's one primary, and *Start recording* is under
     // *More options*, not drawn until that is opened.

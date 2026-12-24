@@ -43,11 +43,23 @@
  * of the available data, and running out of bytes ends the loop with a fault
  * rather than an exception. Only the header — where nothing at all can be
  * believed — throws.
+ *
+ * ## A message is its fields, and a field has a size
+ *
+ * A definition may declare a field with a size of 0, and may declare no field
+ * at all. Neither carries a value. A zero-size field is left out of the
+ * definition. A definition left with nothing is bound like any other, so the
+ * local type's earlier definition is not left to misread what follows, and a
+ * data message against it is stepped over without being built or handed to
+ * `visit`: it has nothing in it. The first such definition is one
+ * `empty-definition` fault. So every message a caller is handed carries at
+ * least one field, and every field at least one byte.
  */
 
 import type { FitFieldValue } from './base-types';
 import { readFieldValue } from './base-types';
 import { fitCrc16, FIT_CRC_SIZE } from './crc';
+import { faultList } from '../fault-list';
 import { FitDecodeError } from './errors';
 
 /** The smallest legal file header: the 12-byte form, with no header CRC. */
@@ -55,6 +67,17 @@ export const FIT_LEGACY_HEADER_SIZE = 12;
 
 /** The preferred file header: 12 bytes plus the header's own CRC. */
 export const FIT_HEADER_SIZE = 14;
+
+/**
+ * The largest file read: **32 MiB**. A larger one is refused with
+ * `file-too-large` before any of it is read.
+ *
+ * How the number was chosen: the longest ride the app places on a timeline is
+ * 48 hours, 172 800 records at one a second, and 32 MiB is 194 bytes for each
+ * of them, seven times what a record with every channel this decoder reads
+ * takes. The largest committed fixture is under 5 MiB.
+ */
+export const MAXIMUM_FIT_FILE_BYTES = 32 * 1024 * 1024;
 
 /** `.FIT`, the four-byte data type signature at header offset 8. */
 const FIT_SIGNATURE = [0x2e, 0x46, 0x49, 0x54];
@@ -172,6 +195,14 @@ export interface FitContainerSummary {
 }
 
 function readHeader(bytes: Uint8Array, view: DataView): FitFileHeader {
+  if (bytes.length > MAXIMUM_FIT_FILE_BYTES) {
+    throw new FitDecodeError(
+      'file-too-large',
+      0,
+      `a FIT file of ${String(bytes.length)} bytes is larger than the ` +
+        `${String(MAXIMUM_FIT_FILE_BYTES)} bytes this decoder reads`,
+    );
+  }
   if (bytes.length < FIT_LEGACY_HEADER_SIZE) {
     throw new FitDecodeError(
       'file-too-short',
@@ -233,15 +264,16 @@ function readDefinition(
   const globalMessageNumber = view.getUint16(offset + 2, littleEndian);
   const fieldCount = view.getUint8(offset + 4);
 
+  // A field declared with a size of 0 has no bytes in any data message, so it
+  // has no value to read, and it is left out here.
   let cursor = offset + 5;
   if (cursor + fieldCount * 3 > end) return undefined;
   const fields: FitFieldDefinition[] = [];
   for (let index = 0; index < fieldCount; index += 1) {
-    fields.push({
-      number: view.getUint8(cursor),
-      size: view.getUint8(cursor + 1),
-      baseType: view.getUint8(cursor + 2),
-    });
+    const size = view.getUint8(cursor + 1);
+    if (size > 0) {
+      fields.push({ number: view.getUint8(cursor), size, baseType: view.getUint8(cursor + 2) });
+    }
     cursor += 3;
   }
 
@@ -252,11 +284,14 @@ function readDefinition(
     cursor += 1;
     if (cursor + developerFieldCount * 3 > end) return undefined;
     for (let index = 0; index < developerFieldCount; index += 1) {
-      developerFields.push({
-        number: view.getUint8(cursor),
-        size: view.getUint8(cursor + 1),
-        developerDataIndex: view.getUint8(cursor + 2),
-      });
+      const size = view.getUint8(cursor + 1);
+      if (size > 0) {
+        developerFields.push({
+          number: view.getUint8(cursor),
+          size,
+          developerDataIndex: view.getUint8(cursor + 2),
+        });
+      }
       cursor += 3;
     }
   }
@@ -317,8 +352,9 @@ export function expandCompressedTimestamp(previous: number, timeOffset: number):
  * the caller has simply moved the array somewhere else.
  *
  * @throws {FitDecodeError} when the header or a checksum makes the bytes
- * unbelievable — `file-too-short`, `bad-header-size`, `bad-signature`,
- * `bad-header-crc`, `bad-file-crc`. Everything else is a collected fault.
+ * unbelievable — `file-too-large`, `file-too-short`, `bad-header-size`,
+ * `bad-signature`, `bad-header-crc`, `bad-file-crc`. Everything else is a
+ * collected fault.
  */
 export function streamFitContainer(
   bytes: Uint8Array,
@@ -326,7 +362,7 @@ export function streamFitContainer(
 ): FitContainerSummary {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const header = readHeader(bytes, view);
-  const faults: FitDecodeError[] = [];
+  const faults = faultList<FitDecodeError>();
 
   const declaredEnd = header.headerSize + header.dataSize;
   const truncated = declaredEnd > bytes.length;
@@ -365,6 +401,7 @@ export function streamFitContainer(
 
   const definitions = new Map<number, FitMessageDefinition>();
   let lastFullTimestamp: number | undefined;
+  let emptyDefinitionSeen = false;
   let offset = header.headerSize;
 
   while (offset < end) {
@@ -376,7 +413,12 @@ export function streamFitContainer(
       const localMessageType =
         (recordHeader >> COMPRESSED_LOCAL_TYPE_SHIFT) & COMPRESSED_LOCAL_TYPE_MASK;
       const timeOffset = recordHeader & COMPRESSED_TIME_OFFSET_MASK;
-      if (lastFullTimestamp === undefined) {
+      // A message against a definition with no fields is its header byte.
+      if (definitions.get(localMessageType)?.bodySize === 0) continue;
+      if (
+        lastFullTimestamp === undefined &&
+        faults.takes('compressed-timestamp-without-reference')
+      ) {
         faults.push(
           new FitDecodeError(
             'compressed-timestamp-without-reference',
@@ -428,12 +470,31 @@ export function streamFitContainer(
         );
         break;
       }
+      if (read.definition.bodySize === 0 && !emptyDefinitionSeen) {
+        // Said once for the file, at the first one. The definition is still
+        // bound below, and its data messages are stepped over where they are
+        // met, so the rest of the file is read as it was written.
+        emptyDefinitionSeen = true;
+        faults.push(
+          new FitDecodeError(
+            'empty-definition',
+            recordStart,
+            `the definition message for local type ${String(localMessageType)} (global message ` +
+              `${String(read.definition.globalMessageNumber)}) beginning at byte ` +
+              `${String(recordStart)} declares no field with a size; its data messages carry ` +
+              'nothing and are left out',
+          ),
+        );
+      }
       // A plain write: a later definition rebinds the local message type, and
       // every data message after it is read against the new one.
       definitions.set(localMessageType, read.definition);
       offset = read.next;
       continue;
     }
+
+    // A message against a definition with no fields is its header byte.
+    if (definitions.get(localMessageType)?.bodySize === 0) continue;
 
     const read = readDataMessage(
       bytes,
@@ -455,7 +516,7 @@ export function streamFitContainer(
     offset = read.next;
   }
 
-  return { header, faults };
+  return { header, faults: [...faults] };
 }
 
 /**

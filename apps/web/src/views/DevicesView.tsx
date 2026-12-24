@@ -60,6 +60,12 @@ export interface DevicesViewProps {
    */
   readonly signal?: SignalStrengthPort | undefined;
   /**
+   * #3604: whether each kind of device also offers the platform's own list,
+   * beside Apple's accessory sheet — the iOS app on iOS 18 and later. Only the
+   * shell's branch reads it.
+   */
+  readonly listChooser?: boolean | undefined;
+  /**
    * Inside the shell: whether the rider has been told why Android asks for
    * Bluetooth — #1436. Absent, the screen reads on open, as before.
    * @see ../support/bluetooth-ask-port.ts
@@ -132,6 +138,7 @@ export function DevicesView({
   shell,
   controller,
   signal,
+  listChooser,
   bluetoothAsk,
   settings,
   steering,
@@ -146,6 +153,7 @@ export function DevicesView({
           port={shell}
           controller={controller}
           signal={signal}
+          listChooser={listChooser === true}
           ask={bluetoothAsk}
           settings={settings}
           steering={steering}
@@ -313,6 +321,7 @@ function ShellDevices({
   port,
   controller,
   signal,
+  listChooser,
   ask,
   settings,
   steering,
@@ -320,6 +329,7 @@ function ShellDevices({
   readonly port: ShellSupportPort;
   readonly controller: RideController | undefined;
   readonly signal: SignalStrengthPort | undefined;
+  readonly listChooser: boolean;
   readonly ask: BluetoothAskPort | undefined;
   readonly settings: SystemSettingsPort | undefined;
   readonly steering: SteeringController | undefined;
@@ -343,6 +353,7 @@ function ShellDevices({
       port={port}
       controller={controller}
       signal={signal}
+      listChooser={listChooser}
       settings={settings}
       steering={steering}
     />
@@ -375,12 +386,14 @@ function ShellDevicesAsked({
   port,
   controller,
   signal,
+  listChooser,
   settings,
   steering,
 }: {
   readonly port: ShellSupportPort;
   readonly controller: RideController | undefined;
   readonly signal: SignalStrengthPort | undefined;
+  readonly listChooser: boolean;
   readonly settings: SystemSettingsPort | undefined;
   readonly steering: SteeringController | undefined;
 }): JSX.Element {
@@ -411,6 +424,7 @@ function ShellDevicesAsked({
           summary="What this phone can and cannot do"
           limits={phoneLimits(shellKind(platformCapacitor()))}
           signal={signal}
+          listChooser={listChooser}
         >
           {notice}
         </PairingPanel>

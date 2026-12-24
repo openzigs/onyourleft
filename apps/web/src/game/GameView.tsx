@@ -71,6 +71,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { advanceCrank, cadenceTurns, turningCadence } from './bicycle';
 import { settleGhostOutcome, type GhostOutcome } from './ghost-outcome';
 import { gapAgainst, type ChasedGap, type TrainerLine } from './hud/fields';
+import { DraftStrengthControl } from './hud/DraftStrengthControl';
 import { HudPanel } from './hud/HudPanel';
 import { NO_SCREEN_LOCK, type ScreenLock, type ScreenLockSource } from './hud/wake-lock';
 import { DEFAULT_PACER_INTENSITY, pacerChoice } from './pacer-choice';
@@ -92,16 +93,21 @@ import {
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
+  smoothedRung,
+  startingEdgeSmoothing,
   startingRenderScaleCap,
   worldRung,
+  type EdgeSmoothing,
   type QualityLevel,
   type QualitySettings,
+  type RenderScaleDevice,
   type WorldQualityState,
 } from './quality';
 import {
   MODE_ENDED_LABEL,
   modeEndedText,
   RIDE_STOPPED_LABEL,
+  lateSceneryFaultLog,
   rideFaultLog,
   rideStoppedText,
   type RideMode,
@@ -148,7 +154,7 @@ import {
 import { DEFAULT_RIDING_POSITION, rideConditionsFor, type RidingPosition } from './rider';
 import { pacerBodyFor } from './rider-body';
 import { FramePacer } from './frame-pacer';
-import { movingCarMemory, sceneFrame, type MovingCarMemory } from './scene';
+import { movingCarMemory, sceneFrame, trafficRoadOf, type MovingCarMemory } from './scene';
 import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
@@ -166,7 +172,7 @@ import type { RoomRace, RoomReportReason } from '../net/room-session';
 import type { EnteredRoom, RoomsPort } from '../net/rooms-port';
 import { Button } from '../design/Button';
 import { RaceResult } from '../rooms/RaceResult';
-import { RoomPanel } from '../rooms/RoomPanel';
+import { RoomPanel, type RoomBuiltInCourses } from '../rooms/RoomPanel';
 import {
   voiceLinkShown,
   voiceNoticeAfter,
@@ -196,8 +202,6 @@ import {
 } from './room-ride';
 import { GameSimulation, ghostClock, SIMULATION_STEP_SECONDS, type GameState } from './simulation';
 import { corridorOrigin } from './terrain';
-import { routeStreetNameLabels } from './route-street-names';
-import type { StreetNameLabel } from './street-names';
 import type { DeliveryWeatherFrame, GameRenderer, GameView as RendererView } from './port';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { CaptureRecording } from './capture-recording';
@@ -281,7 +285,9 @@ import {
 } from './cue-preference';
 import { SoundControls } from './SoundControls';
 import {
+  BUILT_IN_CIRCUITS_TEXT,
   firstPreset,
+  PRESET_ROUTES_TEXT,
   RoutePicker,
   type DeliveryCourse,
   type PresetCard,
@@ -320,10 +326,14 @@ import {
 } from './hud/junction-text';
 import { OSM_ATTRIBUTION } from '../map/basemap';
 import { cornerCredit, HEIGHTS_UNAVAILABLE_NOTICE } from './open-world/heights-text';
-import { landClassMask, type LandClassMask } from './land-class';
-import { FOOTPRINT_MAX_VERTICES, footprintPlans, mappedTown } from './footprint-buildings';
-import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
-import { NO_URBAN_CLASS, urbanClassMap } from './urban-class';
+import {
+  prepareLateScenery,
+  rideScenerySteps,
+  type RideScenery,
+  type RideSceneryChoice,
+} from './late-scenery';
+import { clearLoadParts, loadPart } from './load-marks';
+import { finished, inTasks, nextTask } from './steps';
 import type { MappedTown } from './settlements';
 import {
   climbLeadIn,
@@ -361,6 +371,12 @@ import {
   type ListedLevel,
 } from './delivery/levels/levels';
 import { eyeLateralBesideParkedCars } from './delivery/camera-clear';
+import {
+  clearOfTraffic,
+  deliveryTraffic,
+  trafficSway,
+  type DeliveryTraffic,
+} from './delivery/traffic';
 import { levelStanding, readLevelProgress } from './delivery/level-progress';
 import { deliveryInView } from './delivery/in-view';
 import { noDeliveryCount } from './delivery/targets';
@@ -570,8 +586,8 @@ export interface GamePort {
   /**
    * The app's built-in lap-race circuits — #2293, ADR 0064: shipped in the
    * bundle (`circuits/circuits.ts` §`loadBuiltInCircuits`), each with an id
-   * in the `circuit:` namespace, raced solo against bots and never anything
-   * else. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * in the `circuit:` namespace, raced solo against bots — and, since #4590
+   * (ADR 0115), offered as a room's course. Absent, neither offers one. ⚠️ An optional member threaded
    * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
    * `check:wiring`; `circuits/circuits-wiring.test.tsx` is what goes red.
    */
@@ -580,8 +596,8 @@ export interface GamePort {
    * The app's built-in preset routes on famous US roads — #4335, ADR 0112:
    * shipped in the bundle (`presets/presets.ts` §`loadBuiltInPresets`), each
    * whole route and trainer segment with an id in the `preset:` namespace,
-   * ridden alone like one of the rider's own routes and never a room's
-   * course. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * ridden alone like one of the rider's own routes — and, since #4590 (ADR
+   * 0115), offered as a room's course. Absent, neither offers one. ⚠️ An optional member threaded
    * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
    * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
    */
@@ -680,9 +696,9 @@ export interface GamePort {
    * The chosen route's corridor of map features — #1539, ADR 0054 D-2: from
    * the store, or read once from the configured basemap archive. Called when
    * a route is chosen on the picker; `progress` is how far a read has got.
-   * The ride's world is fixed when it starts (ADR 0054 D-2.4): a corridor
-   * that arrives after the press is kept for the next ride and never drawn
-   * into this one, and the read is abandoned when the ride starts.
+   * A read still running when the ride starts runs on for that ride (#4408,
+   * ADR 0116): its corridor is drawn into the ride from past what the rider
+   * can see (`late-scenery.ts`), and the read is abandoned when the ride ends.
    *
    * Optional, as {@link riderGhostOffered} is: with no port, the game is
    * exactly today's. ⚠️ An optional member threaded through JSX, so a
@@ -943,7 +959,7 @@ export interface GameViewProps {
    * a race rides the world Settings chose, as Delivery does (ADR 0060 D-10,
    * ADR 0059 D-3): stylised first (D-14 Q5), and now the realistic world
    * too, held there to `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-   * and never to the village's frozen 46 (D-10.3). A race rides without the
+   * and never to the village's frozen 45 (D-10.3). A race rides without the
    * pacer a rider chose. Absent — the product — the chooser's *Ride a lap
    * race* decides (#1907), offered on a loop only. A test sets it.
    *
@@ -1570,6 +1586,11 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
   begin?.();
 }
 
+/** Whether a rung draws the cars driving on the road: it draws people, and the parked cars (#4554). */
+function drawsMovingCars(rung: QualitySettings): boolean {
+  return rung.world === 'realistic' && rung.people > 0 && rung.scenery.parkedCars;
+}
+
 /**
  * The settings a ride draws with — #475. On the realistic ladder,
  * `quality.ts` §`worldRung`; on the stylised one, `rungFor` as before, which is
@@ -1580,14 +1601,21 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
  * #3358: and with the device's render-scale ceiling applied on every one of
  * them, so a measurement at 0.83 is 0.83 from the first frame to the last.
  * `quality.ts` §`RENDER_SCALE_STORAGE_KEY`.
+ *
+ * #4638: and with the device's starting edge smoothing, under that ceiling.
+ * `quality.ts` §`smoothedRung`.
  */
 function rungOf(
   world: WorldQualityState,
   shadowMap: boolean,
   renderScaleCap: number | undefined,
+  edgeSmoothing: EdgeSmoothing,
 ): QualitySettings {
   return capRenderScale(
-    world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+    smoothedRung(
+      world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+      edgeSmoothing,
+    ),
     renderScaleCap,
   );
 }
@@ -1610,12 +1638,14 @@ export const DRAWN_LINE_WARM_DELAY_MS = 250;
 const HUD_BOXES_MS = 500;
 
 /**
- * Whether a ride on `route`, started from the chooser with these choices, is
- * drawn along the route's drawn path (`drawn-line.ts`) — #2470. The chooser
+ * Whether a ride on `route`, started from the chooser with these choices,
+ * reads the route's drawn path (`drawn-line.ts`) — #2470. The chooser
  * builds the path only for such a ride. A built-in level is always a
- * Delivery round and a built-in circuit always a lap race; a Delivery round
- * and a lap race on a loop ridden outside a room are drawn beside the road,
- * where the game's own events meet the rider (`scene.ts` §`easingLine`).
+ * Delivery round and a built-in circuit always a lap race; a lap race on a
+ * loop ridden outside a room is drawn beside the road, where the game's own
+ * events meet the rider (`scene.ts` §`easingLine`). A Delivery round's rider
+ * is too, but since #4554 its traffic is planned on the path when it begins
+ * (`scene.ts` §`trafficRoadOf`), which may be mid-ride, as a town loads.
  * This decides as `begin` does with its `deliveryWanted` and `raceChoice`.
  *
  * ⚠️ **A ride in a room is still warmed.** A group ride is drawn along the
@@ -1623,7 +1653,7 @@ const HUD_BOXES_MS = 500;
  * joined it. And the chooser builds the PICKED route, which a rider in a
  * room rides alone (`begin`'s `roomId`).
  */
-export function drawnAlongPath(
+export function readsDrawnPath(
   route: RidableRoute,
   choice: {
     readonly delivery: boolean;
@@ -1631,7 +1661,8 @@ export function drawnAlongPath(
     readonly roomId: string | undefined;
   },
 ): boolean {
-  if (isLevelRouteId(route.id) || isCircuitRouteId(route.id) || choice.delivery) return false;
+  if (isLevelRouteId(route.id) || choice.delivery) return true;
+  if (isCircuitRouteId(route.id)) return false;
   return !(
     choice.lapRace !== undefined &&
     route.profile.loop &&
@@ -1753,9 +1784,21 @@ interface PreviewAsked {
    * the corridor again, and it starts as soon as its routes are read: long
    * before that read ends, so with nothing handed over a preview rode with no
    * map data at all (no mapped buildings, no street names). As an ordinary
-   * press does (ADR 0054 D-2.4), it rides what was ready when it was pressed.
+   * press does (ADR 0054 D-2.4), it starts with what was ready when it was pressed.
    */
   readonly corridor?: CorridorState | undefined;
+}
+
+/** The picker's corridor read, and what stops it. */
+interface PickerRead {
+  readonly read: CorridorRead;
+  readonly controller: AbortController;
+}
+
+/** A read that was still running when its ride started — #4408, ADR 0116. */
+interface LateRead extends PickerRead {
+  /** The read is answered with a corridor: the ride takes it up once it is planned. */
+  readonly takeUp: (corridor: WorldCorridor) => void;
 }
 
 /**
@@ -1893,25 +1936,50 @@ function GameScreen({
   const [routes, setRoutes] = useState<readonly RidableRoute[] | undefined>(undefined);
   /**
    * The app's built-in lap-race circuits — #2293, ADR 0064: `GamePort.listCircuits`,
-   * read with the routes. Never in {@link routes}: a room's course list is
-   * the rider's routes, and a circuit is never a room's course (D-8.1).
+   * read with the routes. Never in {@link routes}, which are the rider's own:
+   * since #4590 (ADR 0115) the room panel is handed them beside those
+   * ({@link roomCourses}).
    */
   const [circuits, setCircuits] = useState<readonly RidableRoute[]>([]);
   /**
    * The app's built-in preset routes — #4335, ADR 0112: `GamePort.listPresets`,
-   * read with the routes. Never in {@link routes}, for the circuits' reason: a
-   * room's course list is the rider's routes, and a preset is never a room's
-   * course (D-8.1).
+   * read with the routes. Never in {@link routes}, for the circuits' reason;
+   * the room panel is handed them too ({@link roomCourses}).
    */
   const [presetsListed, setPresets] = useState<readonly PresetCard[]>([]);
-  // In the shell's room none is offered at all (ADR 0112 D-8.1, ADR 0060
-  // D-11.3): a preset is ridden alone, and this list is the only way one
-  // reaches `begin`.
+  // In the shell's room the chooser offers none: its cards are ridden alone,
+  // and this list is the only way a preset's own card reaches `begin`. A
+  // room on a preset is made on the room panel (#4590, ADR 0115) and ridden
+  // as `room:<id>`.
   const presets = useMemo(
     () => (props.roomId === undefined ? presetsListed : []),
     [props.roomId, presetsListed],
   );
   const presetRoutes = useMemo(() => presets.map((card) => card.route), [presets]);
+  /**
+   * #4590, ADR 0115: the built-in courses the room panel offers after the
+   * rider's own routes, grouped as the chooser groups them — the circuits,
+   * then the presets, flat or rolling before climbs, each trainer segment
+   * after its whole route. A Delivery level's road is not among them (D-6).
+   */
+  const roomCourses = useMemo(
+    (): RoomBuiltInCourses => ({
+      credit: OSM_ATTRIBUTION,
+      groups: [
+        { label: BUILT_IN_CIRCUITS_TEXT.heading, routes: circuits },
+        ...(
+          [
+            ['flat-or-rolling', PRESET_ROUTES_TEXT.flat],
+            ['climb', PRESET_ROUTES_TEXT.climbs],
+          ] as const
+        ).map(([group, label]) => ({
+          label: `${PRESET_ROUTES_TEXT.heading}: ${label}`,
+          routes: presetsListed.filter((card) => card.group === group).map((card) => card.route),
+        })),
+      ],
+    }),
+    [circuits, presetsListed],
+  );
   const [chosen, setChosen] = useState<RidableRoute | undefined>(undefined);
   /**
    * #2896: the open-world ride, while its start is read and once it is a
@@ -2290,10 +2358,33 @@ function GameScreen({
    */
   const [entered, setEnteredState] = useState<EnteredRoom | undefined>(undefined);
   const enteredRef = useRef<EnteredRoom | undefined>(undefined);
-  const setEntered = useCallback((room: EnteredRoom | undefined) => {
-    enteredRef.current = room;
-    setEnteredState(room);
+  /**
+   * The rider's own draft strength for the room entered, in whole percent —
+   * #4602, the owner's ruling of 2026-12-20 (option (c)): set on the room
+   * panel before the ride, because a phone's ride draws no slider, and what a
+   * group ride started from the panel joins its room holding ({@link begin}).
+   * Full until the rider moves it, and full again in another room. A ref
+   * beside it for {@link begin}, which reads it at the press. ⚠️ It is the
+   * PANEL's figure and nothing else writes it: a move on the ride's HUD is
+   * not carried back, and it is stored nowhere (ADR 0038's 2026-12-20 entry:
+   * a rider's strength is not remembered between rides), so a ride from the
+   * panel starts at what the panel shows.
+   */
+  const [roomStrength, setRoomStrengthState] = useState(100);
+  const roomStrengthRef = useRef(100);
+  const setRoomStrength = useCallback((percent: number) => {
+    roomStrengthRef.current = percent;
+    setRoomStrengthState(percent);
   }, []);
+  const setEntered = useCallback(
+    (room: EnteredRoom | undefined) => {
+      // #4602: a strength is set for ONE room; another starts at full.
+      if (room?.roomId !== enteredRef.current?.roomId) setRoomStrength(100);
+      enteredRef.current = room;
+      setEnteredState(room);
+    },
+    [setRoomStrength],
+  );
   /**
    * A race this ride was in that the room said is over — #785: its result is
    * shown on the picker once the ride ends, and never before the room says so.
@@ -2724,6 +2815,13 @@ function GameScreen({
    * @see quality.ts startingRenderScaleCap
    */
   const renderScaleCapRef = useRef<number | undefined>(undefined);
+  /**
+   * The edge smoothing this ride draws with, read at the start of each ride
+   * beside {@link renderScaleCapRef} — #4638: `fxaa` in the Android app on a
+   * screen of two pixels a CSS pixel or more, `none` everywhere else.
+   * @see quality.ts startingEdgeSmoothing
+   */
+  const edgeSmoothingRef = useRef<EdgeSmoothing>('none');
   const gradientFaultRef = useRef<string | undefined>(undefined);
   /**
    * The running workout's eased sentence last seen, so one is said once — #585.
@@ -2928,7 +3026,21 @@ function GameScreen({
    * rather than on every render.
    */
   const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
+  /**
+   * #4554, ADR 0114: the round's moving cars, planned once as it begins from
+   * what it placed (`delivery/traffic.ts`), on a ride with a map; none
+   * otherwise. Read by the frame alone: nothing that steps the round, scores
+   * it, speaks or writes to the trainer sees one.
+   */
+  const roundTrafficRef = useRef<DeliveryTraffic | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
+  /**
+   * A view being built a part a task for a ride held on its loading screen —
+   * #4709 (`port.ts` §`GameRenderer.createInParts`). The ride's, as
+   * {@link viewRef} is: set from the ask until the view is taken or refused,
+   * so no second one is asked for, and stopped by `teardown` alone.
+   */
+  const viewBuildRef = useRef<{ stopped: boolean } | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
    * THIS view, so a ride's first shown frame never builds a program or uploads
@@ -2974,6 +3086,13 @@ function GameScreen({
    * {@link scatterItemsRef} is and for its reason.
    */
   const peopleRef = useRef<number>(qualitySettings(INITIAL_QUALITY.level).people);
+  /**
+   * #4554: whether the rung draws moving cars at all — it draws people and the
+   * parked cars. Off, a round's rider is not moved clear of a car nobody sees.
+   */
+  const roundCarsDrawnRef = useRef<boolean>(
+    drawsMovingCars(qualitySettings(INITIAL_QUALITY.level)),
+  );
   /**
    * The rung's frame cap — #476 — held the way {@link scatterItemsRef} is, for
    * the same reason: the loop does not re-run on a rung change.
@@ -3381,7 +3500,7 @@ function GameScreen({
 
   /**
    * What the picker says about the chosen route's corridor — #1539. Shown
-   * while choosing, and read at the press into {@link worldCorridorRef}.
+   * while choosing, and planned at the press into {@link rideSceneryRef}.
    */
   const [corridorState, setCorridorState] = useState<CorridorState | undefined>(undefined);
   const corridorStateRef = useRef<CorridorState | undefined>(undefined);
@@ -3392,17 +3511,26 @@ function GameScreen({
    * length. Ended by an answer other than `reading`, or by the read being
    * abandoned; an ended one may stay here, and waits on nothing.
    */
-  const corridorReadRef = useRef<CorridorRead | undefined>(undefined);
+  const corridorReadRef = useRef<PickerRead | undefined>(undefined);
   /**
-   * The corridor THIS ride's world was given — #1539, ADR 0054 D-2.4. Set once,
-   * at the press, from whatever was ready then, and never during the ride: a
-   * read that finishes mid-ride changes the picker's line, not the world.
+   * What THIS ride's world is drawn from, planned from its corridor — #1539,
+   * #1546, #1549, #1550, #3245 (`late-scenery.ts` §`RideScenery`). Set at the
+   * press from whatever was ready then (ADR 0054 D-2.4) and, on a ride whose
+   * read was still running, once more when that read is answered (ADR 0116).
+   * `undefined` on a ride with no map data.
    */
-  const worldCorridorRef = useRef<WorldCorridor | undefined>(undefined);
-  // #1552: whether THIS ride was given a corridor, as state set beside
-  // `setChosen` so the credit's render depends on it explicitly rather than on
-  // the ref having been written before `setPhase` re-rendered.
-  const [rideHasCorridor, setRideHasCorridor] = useState(false);
+  const rideSceneryRef = useRef<RideScenery | undefined>(undefined);
+  /**
+   * #4408: the picker's read that was still running when this ride started,
+   * which the ride now owns: its answer is this ride's, and `teardown` stops
+   * it. Held to the end of the ride, and `undefined` on a ride with none.
+   */
+  const lateReadRef = useRef<LateRead | undefined>(undefined);
+  // #1552: the corridor THIS ride was given, as it was read, as state so the
+  // credit's render and the street map's depend on it explicitly rather than
+  // on the ref having been written before `setPhase` re-rendered. #4408: the
+  // whole of it, where the world of a ride that got it late leaves a box out.
+  const [rideCorridor, setRideCorridor] = useState<WorldCorridor | undefined>(undefined);
   // #2293: whether THIS ride is on a built-in circuit, set beside the one above
   // for the same reason: the credit's render reads it (ADR 0064 D-5.3).
   const [rideOnBuiltIn, setRideOnBuiltIn] = useState(false);
@@ -3412,7 +3540,7 @@ function GameScreen({
    * the address names a `level:` route (the Delivery picker's link). Its
    * route is a card in the chooser and its corridor is its own file's
    * (`levels.ts` §`levelCorridor`, D-2.4): no archive, no store. Never in
-   * {@link routes}, so it is never a room's course (D-8.1).
+   * {@link routes}, and no level is offered as a room's course (ADR 0115 D-6).
    */
   const [level, setLevel] = useState<
     | { readonly file: LevelFile; readonly route: RidableRoute; readonly corridor: WorldCorridor }
@@ -3448,18 +3576,6 @@ function GameScreen({
       globalThis.removeEventListener('hashchange', onAddress);
     };
   }, [phase]);
-  /** #1546: what the ground is in {@link worldCorridorRef}, built once from it at the press. */
-  const landClassRef = useRef<LandClassMask | undefined>(undefined);
-  /** #1549: the buildings planned from {@link worldCorridorRef}'s footprints, once, at the press. */
-  const mappedBuildingsRef = useRef<MappedBuildings | undefined>(undefined);
-  /** #1550, #1583: the lots' town, built from the same plans as {@link mappedBuildingsRef}, at the press. */
-  const mappedTownRef = useRef<MappedTown | undefined>(undefined);
-  /**
-   * #3245: where a saved route ride paints the name of the street it is on,
-   * placed once at the press from {@link worldCorridorRef}'s named streets.
-   * `undefined` with no corridor, or none of the route's streets named.
-   */
-  const routeStreetNamesRef = useRef<readonly StreetNameLabel[] | undefined>(undefined);
 
   useEffect(() => {
     if (port === undefined) {
@@ -3700,7 +3816,13 @@ function GameScreen({
     lockRef.current = NO_SCREEN_LOCK;
     viewRef.current?.destroy();
     viewRef.current = undefined;
+    // #4709: and a view still being built is built no further.
+    if (viewBuildRef.current !== undefined) viewBuildRef.current.stopped = true;
+    viewBuildRef.current = undefined;
     simulationRef.current = undefined;
+    // #4408: a read this ride took with it, and the planning of its answer, end with the ride.
+    lateReadRef.current?.controller.abort();
+    lateReadRef.current = undefined;
     // ⚠️ **`outcomeRef` is deliberately NOT cleared here, and `ghostRef` never
     // was.** Both belong to the *ride*, and `start` is where a ride begins —
     // this callback releases resources. Clearing it in both places made each
@@ -3712,10 +3834,11 @@ function GameScreen({
   }, []);
 
   // #1539: the chosen route's corridor, asked for while the rider chooses and
-  // abandoned when they stop choosing (a ride starts, or the screen goes) —
-  // ADR 0054 D-2.4: no request for the world while a ride is recording. The
-  // port decides whether anything is requested at all (the world chosen, the
-  // tiles switch, the store); this only says which route and when to stop.
+  // abandoned when they choose another or the screen goes. #4408, ADR 0116: a
+  // ride that starts without it takes a read still running with it
+  // (`lateReadRef`). The port decides whether anything is requested at all
+  // (the world chosen, the tiles switch, the store); this only says which
+  // route and when to stop.
   const choosing = phase === 'choosing';
   // #2710: whether AI bots may be offered, asked of the instance each time the
   // chooser is shown. A rider with no instance asks nothing (no port).
@@ -3848,9 +3971,15 @@ function GameScreen({
     if (isOpenWorldRouteId(corridorRoute.id)) return;
     const controller = new AbortController();
     const read = corridorRead(corridorRoute.id);
-    corridorReadRef.current = read;
+    corridorReadRef.current = { read, controller };
     const shown = (next: CorridorState): void => {
       if (controller.signal.aborted) return;
+      // #4408: a ride has started without it, and it is that ride's now.
+      const late = lateReadRef.current;
+      if (late?.read === read) {
+        if (next.kind === 'ready') late.takeUp(next.corridor);
+        return;
+      }
       corridorStateRef.current = next;
       setCorridorState(next);
       // #4367: ready, off or unavailable is the read's answer; a ride waiting
@@ -3859,6 +3988,7 @@ function GameScreen({
     };
     void port.loadWorldCorridor(corridorRoute, controller.signal, shown).then(shown);
     return () => {
+      if (lateReadRef.current?.read === read) return;
       controller.abort();
       // Abandoned — the screen left, or another route chosen: nothing waits on it.
       read.end();
@@ -3871,11 +4001,11 @@ function GameScreen({
   // rider's choice settles, it is waiting for the ride's first frame rather
   // than stalling it; flicking through the picker builds nothing. Cached
   // against the profile object, which is the one `start` rides. #2470: and
-  // only for a ride drawn along it — not a Delivery round or a lap race, the
-  // choices read as the chooser hands them to `start`.
+  // only for a ride that reads it — not a lap race — the choices read as the
+  // chooser hands them to `start`.
   const warmsPath =
     corridorRoute !== undefined &&
-    drawnAlongPath(corridorRoute, {
+    readsDrawnPath(corridorRoute, {
       delivery:
         props.delivery ??
         ((withDelivery && readRealisticWorldChoice(deviceStorage())) ||
@@ -4138,10 +4268,46 @@ function GameScreen({
       let fellBack: string | undefined;
       /** Stage 2's wait, for a ride whose world loaded. */
       let held: WorldWait | undefined;
+      /** #4709: the scenery a held ride planned on its loading screen. */
+      let plannedOnScreen: RideScenery | undefined;
+      /** #4709: that plan, where it was begun beside the file load. */
+      let plannedBesideFiles: Promise<RideScenery | undefined> | undefined;
+      /** #4709: ends the measure of a held ride's whole load. @see load-marks.ts */
+      let loadTimed: (() => void) | undefined;
+      /**
+       * The corridor ready for this route now (ADR 0054 D-2.4). A preview
+       * rides the corridor its picker had ready (@see PreviewAsked.corridor)
+       * where its own screen's read has not ended.
+       */
+      const corridorAtStart = (): WorldCorridor | undefined => {
+        const ready =
+          corridorStateRef.current?.kind === 'ready'
+            ? corridorStateRef.current
+            : (preview?.corridor ?? corridorStateRef.current);
+        return ready?.kind === 'ready' && ready.corridor.routeId === route.id
+          ? ready.corridor
+          : undefined;
+      };
+      /** What of the ride's scenery depends on the ride, in the world it starts in. */
+      const sceneryChoiceIn = (realisticWorld: boolean): RideSceneryChoice => ({
+        // #3334: wraps of the downtown kit's pieces are planned only for a ride that asked
+        // for the realistic world, the one world that draws them.
+        facadeKit: realisticWorld,
+        // #3245: none on a built-in circuit or level, whose line is ours.
+        // ⚠️ `onLevel` names none today without this guard: a level's corridor
+        // is its own file's (`levels.ts` §`levelCorridor`), with no street at
+        // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
+        // does not rest on what a level file happens to hold.
+        streetNames: !onCircuit && !onLevel,
+      });
       const loadRenderer = props.renderer;
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
         worldWaitRef.current = files;
+        // #4709: each part of this load, timed where the browser's tools read it.
+        clearLoadParts();
+        loadTimed = loadPart('whole');
+        const filesTimed = loadPart('files');
         const leave = new AbortController();
         worldLeaveRef.current = leave;
         setWorldLoading({ simpleOffered: false, onlyScenery: false });
@@ -4152,6 +4318,33 @@ function GameScreen({
             shown === undefined ? shown : { ...shown, simpleOffered: true },
           );
         }, SIMPLE_WORLD_OFFERED_AFTER_MS);
+        // #4709: the town's plan begun beside the file load, where the
+        // route's map data is here before the files are — the usual case,
+        // since the chooser began its read. The plan needs the route and its
+        // corridor and nothing of the world's, and at full speed the main
+        // thread is idle for more than half of the file load; until this it
+        // began only once the files were in. The same steps a slice a task,
+        // for a realistic ride, and taken in stage 2 below only for the
+        // corridor the ride is given. Stopped by leaving, by *Start in the
+        // simple world* and by a load that fails: none of them draws it.
+        const stageOneOrTwo = (): boolean =>
+          !unmountedRef.current &&
+          (worldWaitRef.current === files || (held !== undefined && worldWaitRef.current === held));
+        void corridorReadEnded(() => corridorReadRef.current?.read, route.id).then(() => {
+          // A read that ends with no corridor begins nothing: the road takes
+          // up what arrives later (#4408). One that ends after this wait is
+          // over is stopped before its first step, by `inTasks`' own ask.
+          const corridor = corridorAtStart();
+          if (corridor === undefined) return;
+          const planTimed = loadPart('plan');
+          plannedBesideFiles = inTasks(
+            rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+            () => !stageOneOrTwo(),
+          )
+            // A plan that throws is planned again in stage 2, and throws there.
+            .catch(() => undefined)
+            .finally(planTimed);
+        });
         // #2289's review: a load that REJECTS takes D-7's fallback too, as a
         // failed one does — and so does a renderer that does not arrive.
         let arrivedRenderer: GameRenderer | undefined;
@@ -4172,9 +4365,9 @@ function GameScreen({
             // below must not land on a later ride's.
             if (worldWaitRef.current !== files) return;
             // #4367: and the route's map data, whose read the chooser began
-            // and which runs on under this screen. The world is fixed at the
-            // start (ADR 0054 D-2.4), so a ride pressed before it arrived had
-            // no corridor for its whole length. A read that answers with none
+            // and which runs on under this screen. A ride starts with what is
+            // ready (ADR 0054 D-2.4), so one pressed before it arrived had no
+            // corridor at its start. A read that answers with none
             // starts the ride at once, and one is waited on only for a world
             // that loaded: the stylised fallback starts as it did.
             if (outcome.loaded) {
@@ -4186,7 +4379,7 @@ function GameScreen({
               setWorldLoading((shown) =>
                 shown === undefined ? shown : { ...shown, onlyScenery: true },
               );
-              await corridorReadEnded(() => corridorReadRef.current, route.id);
+              await corridorReadEnded(() => corridorReadRef.current?.read, route.id);
             }
             files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
           } catch (error: unknown) {
@@ -4197,6 +4390,7 @@ function GameScreen({
           }
         })();
         const ended = await files.ended;
+        filesTimed();
         if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
         // #4375: stage 1 is over, so leaving from here on aborts nothing.
         if (worldLeaveRef.current === leave) worldLeaveRef.current = undefined;
@@ -4209,8 +4403,9 @@ function GameScreen({
           arrivedRenderer === undefined ? undefined : { renderer: arrivedRenderer };
         if (ended.kind === 'loaded' || ended.kind === 'without-scenery') {
           // Stage 2: the loading screen stays up until the first frame is
-          // prepared. *Start without scenery* has done its part: the corridor
-          // is fixed below from what is ready now, which is none (D-2.4).
+          // prepared. *Start without scenery* has done its part: the ride
+          // starts with what is ready now, which is none, and takes the
+          // corridor up on the road when it arrives (#4408).
           held = worldWait();
           worldWaitRef.current = held;
           // PR #4402's review (WCAG 2.4.3): *Start without scenery* goes and
@@ -4229,6 +4424,32 @@ function GameScreen({
           setWorldLoading((shown) =>
             shown === undefined ? shown : { ...shown, onlyScenery: false },
           );
+          // #4709: the town's plan, here on the loading screen and a slice a
+          // task, where it ran in one go in the task that ended the file
+          // load: with the load's own end, 1.4 s of a made-up street grid's
+          // load with no frame, on a desktop slowed six times. Planned from
+          // the corridor the ride below is given, and taken there only for
+          // that corridor. Left meanwhile, nothing more is planned and
+          // nothing starts. Where the plan was begun beside the file load
+          // (above), its end is waited for here and nothing is planned twice.
+          const corridor = corridorAtStart();
+          if (corridor !== undefined) {
+            const waiting = held;
+            const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
+            const begun = plannedBesideFiles === undefined ? undefined : await plannedBesideFiles;
+            if (left()) return;
+            if (begun?.corridor === corridor) {
+              plannedOnScreen = begun;
+            } else {
+              const planTimed = loadPart('plan');
+              plannedOnScreen = await inTasks(
+                rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+                left,
+              );
+              planTimed();
+            }
+            if (left()) return;
+          }
         } else {
           // D-7's fallback, said; or the rider's own *Start in the simple
           // world*, which is not news to them. The stylised world from the
@@ -4315,10 +4536,13 @@ function GameScreen({
       // fallback always landed — the stylised top, with no map.
       shadowMapRef.current = !realisticAsked && readShadowMapChoice(deviceStorage());
       // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
-      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
+      const device: RenderScaleDevice = {
         shell: shellKind(platformCapacitor()),
         devicePixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
-      });
+      };
+      renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), device);
+      // #4638: and the Android app, on a screen of that many pixels, smoothed.
+      edgeSmoothingRef.current = startingEdgeSmoothing(deviceStorage(), device);
       slopesRef.current = slopesOf(profile);
       slopeAnnouncedRef.current = undefined;
       // ⚠️ **Read at the start of the ride and held for its length**, which is
@@ -4618,6 +4842,14 @@ function GameScreen({
           // fetched and checked for it (`net/rooms-port.ts`), or it is left.
           routeSha256:
             entered !== undefined && entered.roomId === roomId ? entered.routeSha256 : undefined,
+          // #4602: the strength the room panel stood at for the room it
+          // entered. The session holds it from its first welcome and tells
+          // the room — in a group ride that drafts, where the panel offers
+          // it; anywhere else it keeps none (`net/room-session.ts`).
+          draftStrengthPercent:
+            entered !== undefined && entered.roomId === roomId
+              ? roomStrengthRef.current
+              : undefined,
           // #782's review (N5): the weight the rider DECLARED, or none. A
           // rider with none is not ticketed at a default (ADR 0028 D-1: the
           // room races the declared mass); the room refuses as
@@ -4640,75 +4872,62 @@ function GameScreen({
       // about a pacer — so the first frame of every paced ride would have drawn
       // no bot and shown a dash where the gap goes. Reading the one object that
       // has the answer is cheaper than teaching a second one to guess it.
-      // #1539: the world this ride is drawn from is fixed HERE, at the start,
-      // from what was ready for this route — and never changed during it
-      // (ADR 0054 D-2.4). Leaving `choosing` below abandons a read still
-      // running; one that ends anyway changes nothing this ride draws.
-      // A preview rides the corridor its picker had ready (@see PreviewAsked.corridor)
-      // where its own screen's read has not ended.
-      const ready =
-        corridorStateRef.current?.kind === 'ready'
-          ? corridorStateRef.current
-          : (preview?.corridor ?? corridorStateRef.current);
-      worldCorridorRef.current =
-        ready?.kind === 'ready' && ready.corridor.routeId === route.id ? ready.corridor : undefined;
-      setRideHasCorridor(worldCorridorRef.current !== undefined);
+      // #1539: the world this ride starts in is drawn from what was ready for
+      // this route HERE, at the start (ADR 0054 D-2.4). #4408, ADR 0116: with
+      // nothing ready and the read still running, the ride takes the read with
+      // it, and its answer up once, past what the rider can see.
+      const given = corridorAtStart();
+      setRideCorridor(given);
       // #2293, ADR 0064 D-5.3: the road this ride draws is a circuit's line,
       // drawn from OpenStreetMap, so the credit is owed in every world; and
       // #2362, ADR 0065 D-6.5, a level's line and its buildings, the same.
       // #4335, ADR 0112 D-5.3: and a preset's line, the same, in every world.
-      setRideOnBuiltIn(onCircuit || onLevel || onPreset);
-      // #1546: the mask every placement rule reads, built ONCE, here — never
-      // per frame — and `scene.ts` takes `NO_LAND_CLASS` when there is none.
-      landClassRef.current =
-        worldCorridorRef.current === undefined
+      // #4590, ADR 0115 D-5: and a room's road, when the room names a
+      // built-in course: it is that course's line, read from this bundle.
+      setRideOnBuiltIn(
+        onCircuit ||
+          onLevel ||
+          onPreset ||
+          (entered?.builtInCourse !== undefined && route.id === roomRouteId(entered.roomId)),
+      );
+      // #1540, #1546, #1549, #1583, #1633, #3245: the mask every placement
+      // rule reads, how built-up each stretch is, every mapped footprint
+      // planned, and the route's street names placed, ONCE, here
+      // (`late-scenery.ts`) — so no scene frame plans. #1540 states <= 400 ms
+      // for a dense town.
+      const sceneryChoice = sceneryChoiceIn(realistic);
+      // #4709: a held ride planned it on its loading screen, a slice a task;
+      // every other ride plans it here, in one go.
+      rideSceneryRef.current =
+        given === undefined
           ? undefined
-          : landClassMask(worldCorridorRef.current);
-      // #1540, #1549, #1583: and every mapped footprint planned, from the same
-      // corridor and mask, ONCE, here — #1540 states <= 400 ms for a dense town.
-      // The belt's index and the lots' town are both built from these plans, so
-      // no scene frame plans.
-      // #1633: and how built-up each stretch of the route is, from the same
-      // corridor and mask, ONCE, here — `NO_URBAN_CLASS`, every stretch
-      // `unknown`, with no corridor — handed to the footprints' planning.
-      const urban =
-        worldCorridorRef.current === undefined || landClassRef.current === undefined
-          ? NO_URBAN_CLASS
-          : urbanClassMap(worldCorridorRef.current, landClassRef.current, route.profile);
-      // #3245: and the names of the streets a saved route is on, placed ONCE,
-      // here, from the same corridor. None where the world is not drawn from
-      // it, and none on a built-in circuit or level, whose line is ours.
-      // ⚠️ `onLevel` names none today without this guard: a level's corridor
-      // is its own file's (`levels.ts` §`levelCorridor`), with no street at
-      // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
-      // does not rest on what a level file happens to hold.
-      const routeLabels =
-        worldCorridorRef.current === undefined || onCircuit || onLevel
-          ? []
-          : routeStreetNameLabels(
-              worldCorridorRef.current.streets,
-              route.profile,
-              corridorOrigin(route.profile),
-            );
-      routeStreetNamesRef.current = routeLabels.length === 0 ? undefined : routeLabels;
-      if (worldCorridorRef.current === undefined || landClassRef.current === undefined) {
-        mappedBuildingsRef.current = undefined;
-        mappedTownRef.current = undefined;
-      } else {
-        const { plans } = footprintPlans(
-          worldCorridorRef.current,
-          landClassRef.current,
-          route.profile,
-          corridorOrigin(route.profile),
-          FOOTPRINT_MAX_VERTICES,
-          urban,
-          // #3334: wraps of the downtown kit's pieces are planned only for a ride that asked
-          // for the realistic world, the one world that draws them.
-          { facadeKit: realistic },
-        );
-        mappedBuildingsRef.current = mappedBuildingsOf(plans);
-        // #1637: carrying the urban class, which the lots and the streets read.
-        mappedTownRef.current = mappedTown(worldCorridorRef.current, plans, urban);
+          : plannedOnScreen?.corridor === given
+            ? plannedOnScreen
+            : finished(rideScenerySteps(given, route.profile, sceneryChoice));
+      const running = corridorReadRef.current;
+      if (given === undefined && running?.read.routeId === route.id && !running.read.ended) {
+        lateReadRef.current = {
+          ...running,
+          takeUp: (corridor) => {
+            prepareLateScenery({
+              corridor,
+              profile: route.profile,
+              choice: sceneryChoice,
+              rider: () => simulation.state.ride.distance,
+              signal: running.controller.signal,
+            })
+              .then((scenery) => {
+                if (scenery === undefined) return;
+                rideSceneryRef.current = scenery;
+                setRideCorridor(corridor);
+              })
+              // A corridor that cannot be planned leaves the ride as it
+              // started, without scenery, and nothing is owed to the rider.
+              .catch((error: unknown) => {
+                console.error(lateSceneryFaultLog(error));
+              });
+          },
+        };
       }
       // #1816: a Delivery round, at the press — solo only (DL9: a ride in a
       // room never runs one), and only where the town has mapped houses to
@@ -4730,6 +4949,7 @@ function GameScreen({
       deliveryOwedRef.current = NOTHING_OWED;
       throwAskedRef.current = undefined;
       deliveryRef.current = undefined;
+      roundTrafficRef.current = undefined;
       // #2454's review: a ride ended while down starts the next one upright.
       crashRef.current = undefined;
       crashShownRef.current = undefined;
@@ -4740,7 +4960,10 @@ function GameScreen({
       // #2392: the round, its houses picked from where the rider is when it
       // begins — at the press on a stylised ride, and once the realistic world
       // has loaded or failed to on a realistic one. @see deliveryWaitingRef
-      const buildings = mappedBuildingsRef.current;
+      // #4408, ADR 0116 D-5: from the start's map alone. A corridor taken up
+      // later brings scenery and begins no round.
+      const atStart = rideSceneryRef.current;
+      const buildings = atStart?.buildings;
       const beginRound = (): void => {
         // #2392: the town's wait is over, so its notice goes, and its sentence
         // is no longer owed if it has not been said: it is no longer true.
@@ -4782,6 +5005,19 @@ function GameScreen({
                         id: levelRidden.file.id,
                       },
               });
+        // #4554: and its traffic, ruled on once from what it placed.
+        roundTrafficRef.current =
+          deliveryRef.current === undefined || atStart === undefined
+            ? undefined
+            : deliveryTraffic(
+                trafficRoadOf({
+                  profile,
+                  origin: corridorOrigin(profile),
+                  worldCorridor: atStart.corridor,
+                  mappedTown: atStart.town,
+                }),
+                deliveryRef.current,
+              );
         // #3153: the round a capture's seed picked, for its log.
         const picked = deliveryRef.current;
         if (picked !== undefined && captureScene?.seed !== undefined) {
@@ -4940,6 +5176,7 @@ function GameScreen({
       window.clearTimeout(simpleOfferRef.current);
       simpleOfferRef.current = undefined;
       setWorldLoading(undefined);
+      loadTimed?.();
     },
     [
       port,
@@ -5165,11 +5402,15 @@ function GameScreen({
           if (cancelled) {
             return;
           }
-          if (viewRef.current === undefined) {
-            const view = renderer.create(
-              canvas,
-              rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+          const rung = (): QualitySettings =>
+            rungOf(
+              qualityRef.current,
+              shadowMapRef.current,
+              renderScaleCapRef.current,
+              edgeSmoothingRef.current,
             );
+          /** Takes a view just built as the ride's, dressed before its first frame. */
+          const take = (view: RendererView): void => {
             viewRef.current = view;
             // #623: dressed before its first frame. @see kitColourRef
             view.setRiderKit(kitColourRef.current);
@@ -5188,7 +5429,12 @@ function GameScreen({
               // #2289: the ride's first frames upload the world; they are not counted.
               qualityRef.current = realisticWorldArrived(qualityRef.current);
               view.setQuality(
-                rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+                rungOf(
+                  qualityRef.current,
+                  shadowMapRef.current,
+                  renderScaleCapRef.current,
+                  edgeSmoothingRef.current,
+                ),
               );
               // #2663's guarantee, kept: a view is prepared with the world it
               // holds before it draws it, and a warm-up of the world it held
@@ -5200,7 +5446,45 @@ function GameScreen({
               // #2392: the town is here, so the round begins from where the rider is.
               beginWaitingRound(deliveryWaitingRef);
             }
+          };
+          if (viewRef.current !== undefined || viewBuildRef.current !== undefined) {
+            return;
           }
+          // #4709: a ride held on its loading screen has its view built a
+          // part a task, so the screen is painted and its buttons answer
+          // meanwhile; the loop builds no frame until the view is here. It is
+          // the ride's, not this run's: only `teardown` stops it (the end of
+          // the ride, and so the stage unmounting), because a view destroyed
+          // half-built takes its canvas's context with it.
+          if (worldHeldRef.current !== undefined && renderer.createInParts !== undefined) {
+            const build = { stopped: false };
+            viewBuildRef.current = build;
+            const viewTimed = loadPart('view');
+            void renderer
+              .createInParts(canvas, rung(), () => build.stopped)
+              .then((view) => {
+                viewTimed();
+                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                if (view === undefined) return;
+                if (build.stopped || viewRef.current !== undefined) {
+                  view.destroy();
+                  return;
+                }
+                // *Start in the simple world*, pressed while it was built:
+                // the rung the ride is on now, as a view built now would be.
+                if (!qualityRef.current.realistic) view.setQuality(rung());
+                take(view);
+              })
+              .catch(() => {
+                // Built in parts it failed: in one go, as every view was
+                // until #4709, so the ride is not left without a world.
+                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                if (build.stopped || viewRef.current !== undefined) return;
+                take(renderer.create(canvas, rung()));
+              });
+            return;
+          }
+          take(renderer.create(canvas, rung()));
         },
         () => {
           // #2392's review: `three` failed to arrive, so no view and no realistic
@@ -5408,6 +5692,18 @@ function GameScreen({
       ) {
         roomRecordAskedRef.current = true;
         void trainerPortRef.current?.recordRoomRide?.();
+      }
+      // #4591, the owner's ruling of 2026-12-20: the draft strength this
+      // frame is ridden at in a room that drafts, to the recording under the
+      // ride, so the saved ride says the strength ridden and its range.
+      // Nothing here reaches the gradient below or any trainer write. Held
+      // for its world or not: the recording takes it only while it records
+      // (`controller.ts` §`noteRoomDraftStrength`) — one started on the Ride
+      // screen carries on under a held ride — and what it is told then is
+      // what the room rides the seat at.
+      const strengthRidden = room?.draftStrength();
+      if (strengthRidden !== undefined) {
+        trainerPortRef.current?.roomDraftStepped?.(strengthRidden.percent);
       }
       // #875: the room's voice link, from its welcome, and when it came — a
       // render scheduled whenever it changes (#876), held on the line or not.
@@ -6445,6 +6741,19 @@ function GameScreen({
         const deliverySteered = steeredLateralFor(deliveryRef.current?.steer, {
           inRoom: roomRef.current !== undefined,
         });
+        // #4554, ADR 0114: the round's oncoming cars where the rider is drawn,
+        // and the rider drawn clear of them. A drawing: the round keeps the
+        // lane it steered to, and reads neither.
+        const roundTraffic =
+          deliverySteered === undefined ||
+          ghostRef.current !== undefined ||
+          !roundCarsDrawnRef.current
+            ? undefined
+            : roundTrafficRef.current?.oncomingAt(roundDrawnDistance);
+        const roundLateral =
+          deliverySteered === undefined || roundTraffic === undefined
+            ? deliverySteered
+            : clearOfTraffic(roundTraffic, roundDrawnDistance, deliverySteered);
         // #2456: the sideways speed the steering is moving the rider at, which
         // the drawn sway follows; nought on a ride nobody steers.
         const steeringSpeed =
@@ -6452,13 +6761,23 @@ function GameScreen({
           roomRaceDrawn?.steeringSpeed ??
           (deliverySteered === undefined || deliveryRef.current === undefined
             ? 0
-            : sidewaysSpeedOf(deliveryRef.current.steer));
+            : // #4554: and the ease clear of a car, turned into as a lane change
+              // is, less what of a lane change the ease holds back.
+              trafficSway(
+                roundTraffic ?? [],
+                roundDrawnDistance,
+                deliverySteered,
+                sidewaysSpeedOf(deliveryRef.current.steer),
+                simulation.state.ride.speed,
+              ));
         const swaySeconds = steeredSwayAt === undefined ? 0 : (at - steeredSwayAt) / 1000;
         const swayBefore = steeredSway;
         steeredSway = dampedSway(steeredSway, steeringSpeed, swaySeconds);
         steeredSwayAt = at;
         // #2494: how fast the sway moved over the frame, which turns the bars.
         const steeredSwayRate = swaySeconds > 0 ? (steeredSway - swayBefore) / swaySeconds : 0;
+        const scenery = rideSceneryRef.current;
+        const streetNames = scenery?.streetNames ?? [];
         const unturned = sceneFrame({
           // #2982: the view followed this frame, and every distance on it read at
           // the view's own: an open-world ride's odometer less its origin.
@@ -6516,15 +6835,17 @@ function GameScreen({
           parkedCars: deliveryRef.current === undefined,
           // #3283: cars driving on the road, on a free ride or a workout,
           // and since #4363 beside the pacer and in a group ride, as the
-          // cyclists above — never in a room, a lap race, a Delivery round, or
-          // beside a ghost. Scenery only: no simulation, event or trainer
-          // reads one.
+          // cyclists above, and since #4554 in a Delivery round (ADR 0114) —
+          // never in a room, a lap race, or beside a ghost. Scenery only: no
+          // simulation, event or trainer reads one.
           movingCars:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
-            deliveryRef.current === undefined &&
             ghostRef.current === undefined,
+          // #4554: and a round's are the ones it did not rule out. Nothing
+          // else a steered rider's frame may carry.
+          roundTraffic,
           // #4363: a group ride's frame, the one ride that draws bots and
           // steers the rider that the two above may put anything on the road for.
           groupRide: racing === undefined && grouping !== undefined,
@@ -6557,19 +6878,20 @@ function GameScreen({
                           rider.distanceMetres + roomRaceDrawn.offsetOf(rider.riderId),
                       })),
               }),
-          // #1539: the corridor fixed at the start of the ride, or none.
-          ...(worldCorridorRef.current === undefined
+          // #1539: the corridor this ride was given, or none.
+          ...(scenery === undefined
             ? {}
-            : { worldCorridor: worldCorridorRef.current }),
-          ...(landClassRef.current === undefined ? {} : { landClass: landClassRef.current }),
-          ...(mappedBuildingsRef.current === undefined
-            ? {}
-            : { mappedBuildings: mappedBuildingsRef.current }),
+            : {
+                worldCorridor: scenery.corridor,
+                landClass: scenery.land,
+                mappedBuildings: scenery.buildings,
+              }),
           // #3245: a saved route's street names, on every frame of a ride that
           // names one (#3107: so the belt is made ready on its first frame).
-          ...(routeStreetNamesRef.current === undefined
-            ? {}
-            : { streetNames: routeStreetNamesRef.current }),
+          // #4408: and an empty list on every frame of a ride that may yet get
+          // its map, for the same reason: `three-renderer.ts` §`#stage` then
+          // links the mapped buildings' programs behind the loading screen.
+          ...(streetNames.length === 0 && lateReadRef.current === undefined ? {} : { streetNames }),
           // #2902: an open-world ride's mapped buildings, planned round the
           // rider from its tiles as it goes (`open-world/tile-buildings.ts`),
           // and ranked by the ways on from the next junction too.
@@ -6607,13 +6929,13 @@ function GameScreen({
                 // street is cut so the piece past one is laid alike on each way.
                 junctionsSeen: road.follower.junctionsSeen(),
               }),
-          ...(mappedTownRef.current === undefined ? {} : { mappedTown: mappedTownRef.current }),
+          ...(scenery === undefined ? {} : { mappedTown: scenery.town }),
           // #1853: where the round has steered the rider, the place the
           // obstacles meet them; none on a ride with no round, or in a room
           // (DL9). Optional the unsafe way round (`scene.ts`), so
           // `delivery-wiring.test.tsx` reads it back off every frame's input.
           steeredLateral:
-            raceDrawn?.steeredLateral ?? roomRaceDrawn?.steeredLateral ?? deliverySteered,
+            raceDrawn?.steeredLateral ?? roomRaceDrawn?.steeredLateral ?? roundLateral,
           // #2456: and how fast it is drawn moving there, which turns and leans
           // the bicycle into a lane change. Optional the unsafe way round too,
           // so the wiring tests read it back off the frames of a lane change.
@@ -6621,18 +6943,19 @@ function GameScreen({
           // #2494: and how fast that is changing, which turns the bars into
           // the move and out of it. Optional the unsafe way round too.
           steeredSwayRate,
-          // #2396: and the camera's eye moved off any parked car it is
-          // alongside, so it never passes through one. A drawing only.
-          // Optional the unsafe way round (`scene.ts`), so
+          // #2396: and the camera's eye moved off any parked car, and since
+          // #4554 any moving one, it is alongside, so it never passes through
+          // one. A drawing only. Optional the unsafe way round (`scene.ts`), so
           // `delivery-wiring.test.tsx` reads it back off every frame's input.
           cameraLateral:
-            deliverySteered === undefined || deliveryRef.current === undefined
+            roundLateral === undefined || deliveryRef.current === undefined
               ? undefined
               : eyeLateralBesideParkedCars(
                   deliveryRef.current.obstacles,
                   roundDrawnDistance,
-                  deliverySteered,
+                  roundLateral,
                   deliveryRef.current.obstacleState,
+                  roundTraffic,
                 ),
           ...(raceDrawn === undefined
             ? {}
@@ -6862,10 +7185,27 @@ function GameScreen({
           // overtook readies nothing; this one is defence in depth.
           prepareRoundRef.current += 1;
           const round = prepareRoundRef.current;
-          void view.prepare(frame).then(() => {
+          const settled = (): void => {
             // #2663: a warm-up the world's arrival overtook readies nothing.
             if (prepareRoundRef.current === round) preparedViewRef.current = view;
-          });
+          };
+          if (worldHeldRef.current === undefined) {
+            void view.prepare(frame).then(settled);
+          } else {
+            // #4709: a held ride's first frame is staged a task after it was
+            // built. Its scene and its staging were one task behind the
+            // loading screen, the longest left there (300 ms on a desktop
+            // slowed six times); the screen is now painted between the two.
+            // The frame's arrays are lent until the next frame is built, and
+            // none is while this view is the one being prepared (`waiting`,
+            // and the hold in `tick`). If the ride was overtaken meanwhile —
+            // the rider chose the simple world, or left — this frame stages
+            // nothing: the loop builds another for the new round, or none.
+            void nextTask().then(() => {
+              if (prepareRoundRef.current !== round || viewRef.current !== view) return;
+              return view.prepare(frame).then(settled);
+            });
+          }
         }
       }
 
@@ -6957,6 +7297,7 @@ function GameScreen({
       }
       if (deliveryRef.current !== undefined) {
         deliveryRef.current = undefined;
+        roundTrafficRef.current = undefined;
         throwAskedRef.current = undefined;
         crashRef.current = undefined;
         crashShownRef.current = undefined;
@@ -7017,10 +7358,13 @@ function GameScreen({
         if (view !== undefined && view === preparedViewRef.current) {
           holding.end({ kind: 'prepared' });
         } else if (view !== undefined && view !== preparingViewRef.current) {
+          const frameTimed = loadPart('first-frame');
           try {
             if (!rideFrame(true)) return;
           } catch (error: unknown) {
             if (!frameFailed(error)) return;
+          } finally {
+            frameTimed();
           }
         }
         // The wait is no part of the ride: no countdown, step or frame time counts it.
@@ -7062,6 +7406,7 @@ function GameScreen({
       { realistic: realisticRung, quality: { level: qualityLevel, pressure: 0 } },
       shadowMapRef.current,
       renderScaleCapRef.current,
+      edgeSmoothingRef.current,
     );
     // ⚠️ Both halves of the rung, from one place. The renderer stops submitting
     // the instances and `sceneFrame` stops placing them — #245, and
@@ -7069,6 +7414,7 @@ function GameScreen({
     scatterItemsRef.current = settings.scatterItems;
     structureItemsRef.current = settings.structureItems;
     peopleRef.current = settings.people;
+    roundCarsDrawnRef.current = drawsMovingCars(settings);
     // #476: the loop reads this on its next animation frame.
     frameCapRef.current = settings.frameCap;
     viewRef.current?.setQuality(settings);
@@ -7500,6 +7846,8 @@ function GameScreen({
           shared by its code. Ridden with no ghost, no pacer and no wind — a
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
+          #4590, ADR 0115: or on a built-in course, the circuits and the
+          presets, which the panel lists after the rider's own routes.
           #2579: not on Delivery's own setup, whose round is ridden solo
           (DL9), unless a room is already entered; the whole setup offers it.
         */}
@@ -7507,10 +7855,13 @@ function GameScreen({
           <RoomPanel
             rooms={props.rooms}
             routes={routes ?? []}
+            builtIn={roomCourses}
             weightDeclared={!riderMassFor(props.riderMass).assumed}
             position={position}
             entered={entered}
             onEnter={setEntered}
+            draftStrength={roomStrength}
+            onDraftStrength={setRoomStrength}
             onRide={(room) => {
               void start(
                 {
@@ -8041,6 +8392,21 @@ function GameScreen({
                 onReport: (seat: number, reason: RoomReportReason) => room.report(seat, reason),
               };
         })()}
+        // #4591, the owner's ruling of 2026-12-20: the rider's own draft
+        // strength, on a group ride in a room that drafts — and only there:
+        // the session says whether it is the rider's to move.
+        draftStrength={(() => {
+          const room = roomRef.current;
+          const strength = room?.draftStrength();
+          return room === undefined || strength?.adjustable !== true ? undefined : (
+            <DraftStrengthControl
+              percent={strength.percent}
+              onChange={(percent) => {
+                room.setDraftStrength(percent);
+              }}
+            />
+          );
+        })()}
         paused={phase === 'paused'}
         // #1244: *Keep the plan*, only while an accepted re-plan waits for
         // the workout's next block. The controller's own `keepThePlan`.
@@ -8131,7 +8497,8 @@ function GameScreen({
             : simulatedRideSentences(simulated)
         }
         // #1552, ADR 0054 D-3.6: the OpenStreetMap credit, for the WHOLE ride
-        // whose world was given a corridor at the start — never per frame,
+        // whose world was given a corridor — from the moment it was, for the one
+        // that gets it late (#4408, ADR 0116 D-4) — and never per frame,
         // because the notice is for the work, not for what is in view. Keyed
         // on the corridor this ride was given, never on "the realistic world
         // is chosen": a corridor is `ready` only with a covered tile
@@ -8149,7 +8516,7 @@ function GameScreen({
         // #2899, ADR 0087 D-8: and the terrain's, while an open-world road's
         // heights are read from the archive.
         attribution={cornerCredit(
-          rideHasCorridor || rideOnBuiltIn || rideRoad?.follower !== undefined
+          rideCorridor !== undefined || rideOnBuiltIn || rideRoad?.follower !== undefined
             ? OSM_ATTRIBUTION
             : undefined,
           rideRoad?.follower?.realHeights === true,
@@ -8157,21 +8524,15 @@ function GameScreen({
         // #2290: and the plan view draws that corridor as a street map around
         // the rider — on exactly the rides that carry the corridor's credit
         // (a stylised-world ride on a circuit carries the credit and draws no
-        // map), from the corridor fixed at the press, so it makes no request
-        // during the ride.
+        // map), from the corridor the ride was given, so it makes no request of
+        // its own. #4408: the whole of a late one: it is a map, not scenery.
         // #3106: and on an open-world ride, the streets the ride holds round
         // the rider (`open-world/street-corridor.ts`): the ones the scene
         // draws and the junction prompt offers, so the rider can see the
         // network on the map too. Read from the blocks already held, so this
         // asks for nothing either; a new corridor when a block is read or let
         // go, which the map follows.
-        corridor={
-          rideRoad?.follower === undefined
-            ? rideHasCorridor
-              ? worldCorridorRef.current
-              : undefined
-            : rideRoad.follower.streets()
-        }
+        corridor={rideRoad?.follower === undefined ? rideCorridor : rideRoad.follower.streets()}
         onPause={() => {
           // #2656: the ride's pause, not only the game's. The simulation stops
           // with the loop, and the recording with the controller's own

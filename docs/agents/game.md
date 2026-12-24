@@ -887,7 +887,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the arithmetic that makes its sky and sun one sky —
                         and since #622 its air: the fog leaning towards the
                         sky in the direction looked, a valley haze, and why
-                        there is no grade.
+                        there was no grade until #4639 (`realistic-look.ts`:
+                        the clear day's light, the grade inside AgX, the
+                        road's hue and the surfaces' variation, ADR 0117).
+                        Since #4682 `shade-window.ts` is its soft shade,
+                        worked out on the device (ADR 0117 D-5): two small
+                        textures in a window that follows the rider, drawn
+                        again every 24 m one piece a frame from the plants
+                        and buildings the frame already lists, read by the
+                        ground's, the road's and the paths' programs. Not a
+                        shadow map. Its render targets are the second entry
+                        on #703's reviewed list (`realistic-renderer.test.ts`).
+                        ⚠️ Baked on the realistic ladder's TOP rung only
+                        (`quality.ts` §`QualitySettings.deviceShade`): the
+                        first step down gives it up and compiles nothing,
+                        its programs reading one texel that says "no shade";
+                        the last rung builds its code out with the surface
+                        detail.
                         ⚠️ **Since #618 its textures stay compressed on the
                         GPU** (ADR 0026 D-8's 2026-09-27 amendment): KTX2,
                         transcoded by three's `KTX2Loader` to ETC2 and ASTC on
@@ -1118,7 +1134,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58, 54 since #3319), never the village's frozen 46, and its
+                        (approved 58, 54 since #3319, 53 since #4640), never the village's frozen 45, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1568,7 +1584,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 46 and Delivery's 49
+                        choice is made. The village's 45 and Delivery's 48
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1675,6 +1691,31 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         writes, each grade and its time, equal, and the same
                         pair saved by the real ride controller reads back the
                         same channels
+    src/game/delivery/traffic.ts
+                        which of `moving-cars.ts`' cars a round has, and where
+                        its rider is drawn while one passes (#4553, #4554,
+                        ADR 0114): SCENERY, read by nothing that decides the
+                        round. ⚠️ **It only drops the model's cars**, never
+                        adds or moves one: off every obstacle's stretch
+                        (`obstacles.ts` §`obstacleReach`, which a NEW KIND of
+                        obstacle must state), off an oncoming-side house's
+                        window and 40 m lead (one that must NOT get a parcel
+                        too), wherever the ease or a tight bend would bring the
+                        rider and a car or an obstacle together, and at a
+                        route's own ends (ADR 0114's Amendments).
+                        §`clearOfTraffic` is the ease, left lane to middle, a
+                        function of the drawn distance; §`trafficSway` leans
+                        the bicycle by what of a lane change is drawn. `GameView`
+                        plans it once a round and hands each frame its oncoming
+                        cars (`scene.ts` §`SceneInput.roundTraffic`; crossing
+                        ones are #4555), on a rung that draws them, or the
+                        rider is not eased. Drawn by `DeliveryBelt` as
+                        instances of the obstacles' call, no call of their own,
+                        obstacles and cars together ≤
+                        `DELIVERY_OBSTACLE_INSTANCES_MAX` (20);
+                        `camera-clear.ts` holds the eye off them. ⚠️ **Nothing
+                        flows back**: `delivery-wiring.test.tsx` rides one
+                        round with and without them, step for step the same
     src/game/delivery/in-view.ts
                         what a Delivery frame draws (#1814): a marker on each
                         house still EXPECTING a parcel, a parcel only while it
@@ -1691,12 +1732,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         whatever the count, the obstacles' three shapes sharing
                         one by a vertex-kind collapse, and a view builds the
                         belt only on the first frame that carries a round, so
-                        an ordinary ride's village frame stays at 46 (50 until #3319).
+                        an ordinary ride's village frame stays at 45 (50 until #3319, 46 until #4640).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 46 (50 until #3319), for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 45 (50 until #3319, 46 until #4640), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 49 (the 46 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 48 (the 45 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
@@ -2197,6 +2238,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         point closed round the road's end (§`retracedRoles`),
                         or drawn 1.5 m under where it only lies alongside
                         (#2469).
+                        ⚠️ Since #4599 no quad is drawn between two sheets of
+                        that ground — a sunk row and a drawn one, or turned
+                        rows and a row that is not their anchor.
+                        `TerrainMesh.undrawn` names the row pairs; the
+                        frame's index list is then LENT, with those quads
+                        emptied, so the renderer compares the pairs and not
+                        the array (`TerrainBelt.update`); and a reader that
+                        walks the mesh's quads by row (`groundTop`,
+                        `ground-blob.ts`) skips them, or it stands scenery
+                        on ground that is not drawn. ⚠️ Only a byte of 1
+                        there is a pair left out: a higher one draws its pair
+                        and says that a riser, an upright strip, stands in
+                        its unused slots and fills the step between the turned
+                        ground and its anchor's (§`undrawnPairs`). Left open,
+                        that step was a hole in the view 15 m ahead. Most of
+                        it is gone before that: §`meetAnchor` brings the
+                        turned ground to its anchor's height at both ends.
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band
@@ -2400,6 +2458,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore
+    src/game/late-scenery.ts
+                        a corridor that arrives after the ride has started
+                        (#4408, ADR 0116): planned in idle time, four
+                        milliseconds at a time, through the planners the press
+                        runs in one go, and taken up once, less a box round the
+                        rider (`world-data/corridor-outside.ts`,
+                        `LATE_SCENERY_CLEAR_METRES` past the road ridden
+                        meanwhile), so that no frame changes. ⚠️ **A planner the
+                        press runs is written as `…Steps`** (`steps.ts`) with
+                        its old name over it: a new one with a long loop needs
+                        the same, or a late corridor holds a frame. A cache the
+                        first frame would fill is filled in `lateScenerySteps`,
+                        and so is the street map's, which a render would
     src/game/land-class.ts
                         what the ground is where map data was read (#1546) — a
                         sparse 5 m mask built ONCE at the press from the ride's
@@ -2538,6 +2609,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         alone — by the cell, 40 m up the road, the car beside
                         the rider stood on empty arches on a dense street. It
                         hands back the same list until a level changes.
+                        ⚠️ **A car the drawn ground no longer reaches keeps
+                        how it stood (#4720)**: a plan stands a car on the
+                        ground its frame draws, which begins 60 m behind the
+                        rider, and a car past that end was stood at the
+                        ground's EDGE, which moves with the rider: 0.64 m a
+                        plan on a 4 % climb. `parkedCarsStoodAsBefore` gives
+                        it the plan before's height and pitch
+                        (`parked-cars-standing.test.ts`).
                         Drawn by `three-renderer.ts`
                         §`ParkedCarBelt`: ONE merged mesh and one call of its
                         own, each car its OWN body's triangles (never the
@@ -2667,9 +2746,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         gap along the road, or where the rider's own line comes
                         within it at an apex; the cyclists are never moved.
                         Only on a route ride with map data, at a rung that
-                        draws people, and never in a lap race, a room, a
-                        Delivery round, beside a ghost, or on an open-world
-                        ride (#2916). #4363: beside the pacer and in a group
+                        draws people, and never in a lap race, a room, beside
+                        a ghost, or on an open-world ride (#2916); a Delivery
+                        round has its own pick of them
+                        (`delivery/traffic.ts`, #4554). #4363: beside the pacer and in a group
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
@@ -2685,7 +2765,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         frame (`realistic-budget.ts`
                         §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
                         said by `SceneInput.movingCars` (`GameView`: a free ride,
-                        a workout, the pacer, a group ride — `groupRide`).
+                        a workout, the pacer, a group ride — `groupRide` — and
+                        a Delivery round).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -3223,13 +3304,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sidewalk is mapped on (3–12 m out, within 20°), which
                         `streets.ts` lays a village's pavement on where read
                         (`unknown`, and #1535's own rule, where not); and
-                        `footwayNetwork`, 2 m polylines off the carriageway
+                        `footwayNetworkSteps`, 2 m polylines off the carriageway
                         and inside the corridor, which #1541's people walk
                         (`people.ts`). No crossing is either. It still
                         draws nothing: since #2972 `footway-surfaces.ts` does
     src/game/footway-surfaces.ts
                         the mapped footways DRAWN (#2972, the owner's ruling
-                        of 2026-11-15) — `footwayNetwork`'s lines as ribbons
+                        of 2026-11-15) — `footwayNetworkSteps`'s lines as ribbons
                         on the ground by kind (paved footway, cycleway, park
                         path, steps in treads), and a zebra wherever a mapped
                         `crossing` crosses the drawn road. ⚠️ A ribbon is kept
@@ -3248,7 +3329,33 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         drawn in ONE call by `three-renderer.ts`
                         §`FootwayBelt`, realistic world only, on the ground as
                         the side roads are. Lever `-footways`, page
-                        `town=footways`
+                        `town=footways`. Since #4631 `footwayGround`: the
+                        corridor's ribbons as ground, indexed once, which
+                        `walked-ground.ts` asks
+    src/game/walked-ground.ts
+                        nothing grows on what a person walks, rides or drives
+                        on (#4631, the owner's finding of 2026-12-22: trees in
+                        walkways) — the ONE check `scene.ts` §`scenery` puts
+                        every tree, shrub and rock of every placer through
+                        first (`scatter.ts`, `street-trees.ts`,
+                        `town-trees.ts`, `lot-gardens.ts`): off every pass of
+                        the ridden road, every mapped footway, cycleway, park
+                        path and steps, and every pavement and door path in
+                        view, by all it has in leaf at or below head height
+                        (`LOW_REACH_METRES`, each shape's measured outline,
+                        held to the models by `walked-ground.test.ts`) and
+                        never less than `TRUNK_CLEAR_METRES`. A PLANTED tree
+                        on a footway is moved straight back from the road, up
+                        to `PLANTED_SHIFT_MOST_METRES`; one with nowhere to
+                        go, and anything natural, is left out. ⚠️ It reads the
+                        CORRIDOR's footways, not the pieces a frame has in
+                        reach, so no tree is cleared as the rider nears. Side
+                        roads, rail, driveways and aprons stay
+                        `clearOfSideRoads`' and `clearOfMappedBuildings`'.
+                        `trees-on-surfaces.test.ts` counts every tree of every
+                        frame against every surface, on the rides of
+                        `trees-on-surfaces-rides-testing.ts`. Lever
+                        `-walked-ground`, page `town=footways`
     src/game/litter.ts  a village's litter (#1274, owner ruling 2026-11-05) —
                         Poly Haven's `trashbag` beside some bins and one
                         `old_tyre` laid flat by a lamp post, placed from the
@@ -3258,6 +3365,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mesh and admitted only beside an anchor the frame
                         draws, so 0 calls; ≤ `LITTER_CAPACITY` a frame,
                         inside `REALISTIC_STREET_TRIANGLES`. Lever `-litter`
+    src/game/streets.ts §`FurnitureLook`
+                        a street's furniture drawn as a second shape (#4668):
+                        a street seat, a metal can, a bike rack, a blank sign,
+                        and beside a park its lamp and a marker post. A look
+                        is never a piece more: the kinds, their places and the
+                        stylised world are unmoved. Realistic only, in
+                        `FurnitureBelt`'s painted mesh, counted as its kind
+                        and no heavier, so 0 calls and no ceiling moved; off
+                        with the litter's rung (`FurnitureBelt.setLooks`)
     src/game/chain-link.ts
                         the chain-link fence (#1274, owner ruling 2026-11-05)
                         — along mapped `industrial`, `school` and `pitch`
@@ -3482,7 +3598,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rider had no stub and no street. And a
                         **fork** — a street leaving the route at under 30°,
                         which has no stub — is drawn from the verge, not from
-                        the 23.5 m hand-over a stub covers.
+                        the 23.5 m hand-over a stub covers. ⚠️ Since #4592
+                        not where the road bends away from it
+                        (`cross-streets.ts` §`bendsAwayFrom`: the route's own
+                        street carried straight on past a bend, or a fork
+                        just before one): that is a junction with a stub, at
+                        15° or more, reaching 23.5 m off 40 m along.
                         ⚠️ **Since #3107 an open-world ride reads them a
                         slice a frame**: `NearbyStreetScan` here and
                         `cross-streets.ts` §`JunctionScan`, one of each a ride

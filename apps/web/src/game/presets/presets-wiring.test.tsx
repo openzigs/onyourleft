@@ -7,7 +7,8 @@
  * climbs; the suggested first ride is offered first to a rider with no route
  * of their own; a trainer segment is offered beside its route and ridden from
  * its start to its end; a ride on a preset carries the OpenStreetMap credit
- * for the whole ride in both worlds; a room's course list never holds one;
+ * for the whole ride in both worlds; a room's course list holds them after
+ * the rider's own routes (#4590, ADR 0115, superseding D-8.1's room clause);
  * and `main.tsx` supplies them (ADR 0112 D-3, D-5, D-8, D-10).
  *
  * ⚠️ **Synthetic fixture presets, never a shipped one** (D-6.4): a frame drawn
@@ -543,9 +544,13 @@ describe('what a preset is not offered, and not asked for — #4335, ADR 0112 D-
   });
 });
 
-describe('a room’s course list never holds a preset — ADR 0060 D-11.3', () => {
+describe('a room’s course list holds the presets — #4590, ADR 0115', () => {
+  const asked: string[] = [];
   const ROOMS: RoomsPort = {
-    create: () => Promise.resolve({ kind: 'unreachable' }),
+    create: (request) => {
+      asked.push(request.route.id);
+      return Promise.resolve({ kind: 'unreachable' });
+    },
     join: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
     listPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-public-rooms' }),
     joinPublic: () => Promise.resolve({ kind: 'refused', reason: 'no-such-room' }),
@@ -555,22 +560,55 @@ describe('a room’s course list never holds a preset — ADR 0060 D-11.3', () =
     noticePage: () => undefined,
   };
 
-  it('offers the rider’s own routes to make a room on, and no preset', async () => {
+  const groups = (): (readonly [string, readonly string[]])[] =>
+    queryAll<HTMLOptGroupElement>(
+      mounted?.container.querySelector('.oyl-rooms__make') ?? document.body,
+      'optgroup',
+    ).map((group) => [
+      group.label,
+      queryAll<HTMLOptionElement>(group, 'option').map((option) => option.value),
+    ]);
+
+  it('offers the rider’s own routes, then the presets as the chooser groups them, each segment after its route', async () => {
     await open(port([OWN], CARDS), { rooms: ROOMS });
-    const make = mounted?.container.querySelector('.oyl-rooms__make');
-    expect(make).not.toBeNull();
-    const options = queryAll<HTMLOptionElement>(make ?? document.body, 'option').map(
-      (option) => option.value,
-    );
-    expect(options).toStrictEqual([OWN.id]);
-    for (const each of CARDS) expect(make?.textContent).not.toContain(each.route.name);
+    expect(groups()).toStrictEqual([
+      ['Your routes', [OWN.id]],
+      [
+        `${PRESET_ROUTES_TEXT.heading}: ${PRESET_ROUTES_TEXT.flat}`,
+        [SUGGESTED.route.id, LOOP.route.id],
+      ],
+      [
+        `${PRESET_ROUTES_TEXT.heading}: ${PRESET_ROUTES_TEXT.climbs}`,
+        [CLIMB.route.id, SEGMENT.route.id],
+      ],
+    ]);
   });
 
-  it('with no routes of the rider’s own, still offers none, presets or not', async () => {
+  it('with no routes of the rider’s own, offers the presets, and asks for a room on the one chosen by its id', async () => {
+    asked.length = 0;
     await open(port([], CARDS), { rooms: ROOMS });
     const make = mounted?.container.querySelector('.oyl-rooms__make');
-    expect(make?.textContent).toContain('Save a route first');
-    expect(queryAll(make ?? document.body, 'option')).toHaveLength(0);
+    expect(make?.textContent).not.toContain('Save a route first');
+    expect(groups().flatMap(([, ids]) => ids)).toStrictEqual([
+      SUGGESTED.route.id,
+      LOOP.route.id,
+      CLIMB.route.id,
+      SEGMENT.route.id,
+    ]);
+    const button = queryAll<HTMLButtonElement>(make ?? document.body, 'button').find(
+      (each) => each.textContent === 'Make a room',
+    );
+    await act(async () => {
+      button?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(asked).toStrictEqual([SUGGESTED.route.id]);
+  });
+
+  it('offers them to make a room on in the shell’s room too, where the chooser offers none', async () => {
+    await open(port([OWN], CARDS), { rooms: ROOMS, roomId: 'room-from-the-shell' });
+    expect(groups().flatMap(([, ids]) => ids)).toContain(CLIMB.route.id);
   });
 });
 

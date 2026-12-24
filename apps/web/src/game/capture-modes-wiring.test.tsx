@@ -23,7 +23,7 @@ import { kilograms } from '@onyourleft/domain';
 
 import { installCaptureClock, type CaptureClockControl } from '../../tools/capture/capture-clock';
 import { captureHash, captureRideName } from '../../tools/capture/capture-args';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import {
   CAPTURE_MODE,
@@ -238,15 +238,17 @@ function capture(
   scene: string,
   steps: number,
   onFrame?: (frame: number) => boolean | void,
+  stepMs = STEP_MS,
 ): Promise<readonly CaptureEvent[]> {
-  return tracked((signal) => captureFor(signal, scene, steps, onFrame));
+  return tracked((signal) => captureFor(signal, scene, steps, onFrame, stepMs));
 }
 
 async function captureFor(
   signal: AbortSignal,
   scene: string,
   steps: number,
-  onFrame?: (frame: number) => boolean | void,
+  onFrame: ((frame: number) => boolean | void) | undefined,
+  stepMs: number,
 ): Promise<readonly CaptureEvent[]> {
   const on = stage();
   globalThis.location.hash = captureHash(scene);
@@ -271,6 +273,12 @@ async function captureFor(
     await Promise.resolve();
   });
   await settle();
+  // #4709: a level's town is planned on the loading screen a slice a task,
+  // so the frames below are tried from the stage, not from the press.
+  await settledWhen(
+    () => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null,
+    'the ride on its stage',
+  );
   for (let tries = 0; tries < 40 && (published()?.drawn ?? 0) === 0; tries += 1) {
     await act(async () => {
       on.clock.frame();
@@ -284,7 +292,7 @@ async function captureFor(
     const before = published()?.drawn ?? 0;
     let ran = 0;
     await act(async () => {
-      ran = on.clock.step(STEP_MS);
+      ran = on.clock.step(stepMs);
       await Promise.resolve();
     });
     await settle();
@@ -328,16 +336,22 @@ describe('a Delivery scene — #3153', () => {
 
   it('reads none of the rider’s week or levels, and writes none (no rider data in a capture)', async () => {
     // The rider's device is on day 4 of a week and has finished no level; the
-    // round is ridden to its end, where a round writes both. Its last house is
-    // settled some 260 frames in: the capture stops a few frames after the HUD
+    // round is ridden to its end, where a round writes both, at two frames a
+    // second (#4701: half the file's rate; nothing here is read between two
+    // frames). Its last house is settled some 130 frames in: the capture stops a few frames after the HUD
     // reads none left, rather than riding on to a fixed count.
     localStorage.setItem(LEVEL_PROGRESS_STORAGE_KEY, NO_LEVELS);
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     let ended: number | undefined;
-    const events = await capture('delivery', 400, (frame) => {
-      if (ended === undefined && /^0\sleft/u.test(field('Houses') ?? '')) ended = frame;
-      return ended !== undefined && frame >= ended + 8;
-    });
+    const events = await capture(
+      'delivery',
+      200,
+      (frame) => {
+        if (ended === undefined && /^0\sleft/u.test(field('Houses') ?? '')) ended = frame;
+        return ended !== undefined && frame >= ended + 8;
+      },
+      STEP_MS * 2,
+    );
     expect(ended, 'the round reached its end').toBeDefined();
     expect(events.filter((event) => event.kind === 'score').length).toBeGreaterThan(0);
     // Not the rider's week, nor their levels: written to none of them. (The
@@ -529,6 +543,12 @@ describe('every other ride draws its own seed — #3153', () => {
       await Promise.resolve();
     });
     await settle();
+    // #4709: a level's town is planned on the loading screen a slice a task,
+    // so the steps below are counted from the stage, not from the press.
+    await settledWhen(
+      () => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null,
+      'the ride on its stage',
+    );
     for (let frame = 0; frame < steps; frame += 1) {
       await act(async () => {
         on.clock.step(STEP_MS);

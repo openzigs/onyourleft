@@ -108,10 +108,10 @@ import { writeRealisticWorldChoice } from '../game/world-preference';
 import { REALISTIC_LOADING_TEXT } from '../game/realistic-start';
 import type { WorldCorridor } from '../game/world-data/corridor';
 import { athleteKeysFrom, syncWithInstance, type SyncTransport } from '../instance/sync';
-import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summary';
+import { rideSummaryOf } from '../ride-analysis/ride-summary';
 import { createRideController } from '../ride/controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { exportActivity } from './export-activity';
 import { exportEverything } from './export-everything';
@@ -510,6 +510,9 @@ async function rideFor(signal: AbortSignal, course: Course): Promise<Ridden> {
     await Promise.resolve();
   });
   await settle();
+  // #4709: a level's town is planned on the loading screen a slice a task, so
+  // the loop's first frame is asked for some tasks after the press.
+  await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
   // #4362: a realistic ride waits for its first frame to be prepared, at the
   // press's instant, so the scripted frames below are the ride's own.
   for (
@@ -1189,9 +1192,10 @@ describe('a Delivery ride keeps no target — #1817, ADR 0059 D-4', () => {
         verifier: webCryptoVerifier,
         now: () => NOW,
         timeZone: 'Europe/London',
-        rideSummary: rideSummaryOf(store as unknown as RideSummaryStore, ATHLETE_A),
+        rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
+        storage: { getItem: () => null, setItem: () => undefined },
       }),
     );
     // Not vacuous: the ride was pushed, its FIT inside the request.
@@ -1350,9 +1354,10 @@ describe('a ride on a built-in level keeps no target either — #2362, ADR 0065 
         verifier: webCryptoVerifier,
         now: () => NOW,
         timeZone: 'Europe/London',
-        rideSummary: rideSummaryOf(store as unknown as RideSummaryStore, ATHLETE_A),
+        rideSummary: rideSummaryOf(store, ATHLETE_A),
         athleteKeys: () => athleteKeysFrom(instance.sealed),
         newDocumentId: () => crypto.randomUUID(),
+        storage: { getItem: () => null, setItem: () => undefined },
       }),
     );
     expect(report.pushed).toBe(1);

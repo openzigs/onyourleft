@@ -80,7 +80,7 @@ import {
 } from './route-fixtures-testing';
 import { sceneFrame, sideRoadNaturalMargin, type SceneInput } from './scene';
 import { SCENERY_MODELS, STYLISED_FOLD_MODELS } from './scenery-models';
-import { drawnScale } from './scenery-plan';
+import { drawnScale, instanceLean, LEAN_BOUND_RADIANS, leanShift } from './scenery-plan';
 import { GROWN_SPECIES, growTree } from './grown-trees';
 import { REALISTIC_CHAIN_LINK } from './realistic-assets';
 import { chainLinkFacts } from './realistic-bytes-testing';
@@ -195,13 +195,15 @@ describe('the bounds — every shape a kind is drawn as fits inside its reach', 
     expect(REALISTIC_VEGETATION['tree-conifer']).toBe(REALISTIC_CONIFERS.generated);
     // Every committed natural model, so a table that forgot one is a red count
     // rather than a shape nobody checked: the stylised kit's, and the realistic
-    // world's four generated broadleaves, two generated firs, two shrubs and a
-    // rock, with the two scanned firs — 11, where it was 13 with the two
-    // scanned broadleaves #1293 deleted.
+    // world's fifteen generated broadleaves, six generated conifers, six
+    // shrubs and six rocks, with the two scanned firs — 35: 20 until #4640's
+    // eleven more broadleaves and four more conifers, 11 until #4669's four
+    // shrubs and five rocks, where it was 13 with the two scanned broadleaves
+    // #1293 deleted.
     const stylisedFiles = readdirSync(STYLISED_MODELS).filter(
       (file) => file.endsWith('.glb') && !file.startsWith('building-'),
     ).length;
-    expect(checked).toBe(stylisedFiles + 11);
+    expect(checked).toBe(stylisedFiles + 35);
   });
 
   it('holds the stylised house, fitted and centred, as a box turned with the item', () => {
@@ -1188,7 +1190,168 @@ describe('every guard reads the size an item is DRAWN at — #3252’s review', 
     const wide = sideRoadNaturalMargin(found.tree);
     const plain = sideRoadNaturalMargin(bare);
     expect(wide).toBeGreaterThan(plain * 1.05);
-    // The sway is added once, not scaled: the difference is the reach's alone.
-    expect(wide - plain).toBeCloseTo(Math.hypot(reach, reach) * (found.across - 1), 6);
+    // The sway is added once, not scaled: the difference is the reach's — and,
+    // since #4669, how far the park tree's lean carries its top.
+    const top = sceneryReach('tree-broadleaf', 'realistic').top * drawnScale(found.tree).up;
+    expect(wide - plain).toBeCloseTo(
+      Math.hypot(reach, reach) * (found.across - 1) + leanShift(found.tree, top),
+      6,
+    );
+    expect(leanShift(bare, top)).toBe(0);
+  });
+});
+
+describe('every guard allows for a lean — #4669', () => {
+  const BOUND = LEAN_BOUND_RADIANS['tree-broadleaf'];
+  /** A park tree that leans by nearly all its bound, standing square to the axes. */
+  const leaning = (() => {
+    for (let place = 0; place < 20_000; place += 1) {
+      const tree: ScatterItem = {
+        ...item('tree-broadleaf', 200 + place * 1.37, 0, 300 + place * 0.61),
+        setting: 'park',
+      };
+      if (instanceLean(tree, { tilt: 0, azimuth: 0 }).tilt > BOUND * 0.92) return tree;
+    }
+    throw new Error('no park tree leans enough');
+  })();
+  const lean = { ...instanceLean(leaning, { tilt: 0, azimuth: 0 }) };
+  const drawn = { ...drawnScale(leaning) };
+  const reach = sceneryReach('tree-broadleaf', 'realistic');
+  const shift = leanShift(leaning, reach.top * drawn.up);
+  /** The same place in a garden, where nothing leans: its own size, its own box. */
+  const plumb: ScatterItem = { ...leaning, setting: 'garden' };
+  const plumbDrawn = { ...drawnScale(plumb) };
+
+  /** A camera `clear` metres off the −x face of `tree`'s unleaned box, looking along it. */
+  const beside = (tree: ScatterItem, across: number, clear: number): NearPyramid => {
+    const flat = nearPyramid(
+      { eye: { x: 0, y: 2, z: tree.z }, target: { x: 0, y: 2, z: tree.z + 25 } },
+      16 / 10,
+    );
+    // How far the pyramid itself reaches toward the tree, from its eye.
+    const half = Math.max(...flat.points.map((point) => point.x));
+    const x = tree.x - reach.x * across - half - clear;
+    return nearPyramid(
+      { eye: { x, y: 2, z: tree.z }, target: { x, y: 2, z: tree.z + 25 } },
+      16 / 10,
+    );
+  };
+
+  it('non-vacuity: the tree leans, and its top moves further than the test’s margins', () => {
+    expect(lean.tilt).toBeGreaterThan((2.7 * Math.PI) / 180);
+    expect(shift).toBeGreaterThan(0.2);
+    expect(shift).toBeCloseTo(Math.sin(lean.tilt) * reach.top * drawn.up, 12);
+    expect(instanceLean(plumb, { tilt: 0, azimuth: 0 }).tilt).toBe(0);
+  });
+
+  it('widens the box a leaning tree is found by, by how far its top moves, and no further', () => {
+    expect(intrudes(leaning, beside(leaning, drawn.across, shift * 0.5), 'realistic')).toBe(true);
+    expect(intrudes(leaning, beside(leaning, drawn.across, shift * 0.95), 'realistic')).toBe(true);
+    expect(intrudes(leaning, beside(leaning, drawn.across, shift * 1.05), 'realistic')).toBe(false);
+    // CONTROL: a tree that stands plumb is clear at the same margin off its own box…
+    expect(intrudes(plumb, beside(plumb, plumbDrawn.across, shift * 0.5), 'realistic')).toBe(false);
+    expect(intrudes(plumb, beside(plumb, plumbDrawn.across, -0.01), 'realistic')).toBe(true);
+    // …and the stylised world, which leans nothing, is found by its box alone.
+    const kit = sceneryReach('tree-broadleaf', 'stylised');
+    const stylised = (clear: number): NearPyramid => {
+      const half = Math.max(
+        ...nearPyramid(
+          { eye: { x: 0, y: 2, z: 0 }, target: { x: 0, y: 2, z: 25 } },
+          16 / 10,
+        ).points.map((point) => point.x),
+      );
+      const x = leaning.x - kit.x * drawn.across - half - clear;
+      return nearPyramid(
+        { eye: { x, y: 2, z: leaning.z }, target: { x, y: 2, z: leaning.z + 25 } },
+        16 / 10,
+      );
+    };
+    expect(intrudes(leaning, stylised(shift * 0.5), 'stylised')).toBe(false);
+    expect(intrudes(leaning, stylised(-0.01), 'stylised')).toBe(true);
+  });
+
+  /**
+   * Where the shape-frame point `(x, y, z)` of `tree` is drawn: scaled, turned
+   * about the vertical by its rotation, then tipped about the horizontal axis
+   * `(cos a, 0, sin a)` by its lean — written out here by Rodrigues' formula.
+   * ⚠️ This file may not import three (`three-seam.test.ts`), so this is
+   * arithmetic of its own; `scenery-shapes.test.ts` §"#4669" holds the same
+   * cut to the matrix `RealisticVegetationBelt` itself writes.
+   */
+  const drawnAt = (
+    tree: ScatterItem,
+    x: number,
+    y: number,
+    z: number,
+    tipped: boolean,
+  ): { x: number; y: number; z: number } => {
+    const size = drawnScale(tree);
+    const [sx, sy, sz] = [x * size.across, y * size.up, z * size.across];
+    const cos = Math.cos(tree.rotation);
+    const sin = Math.sin(tree.rotation);
+    const v = [sx * cos + sz * sin, sy, -sx * sin + sz * cos] as const;
+    const own = instanceLean(tree, { tilt: 0, azimuth: 0 });
+    const t = tipped ? own.tilt : 0;
+    const k = [Math.cos(own.azimuth), 0, Math.sin(own.azimuth)] as const;
+    const dot = k[0] * v[0] + k[2] * v[2];
+    const cross = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
+    const turned = v.map(
+      (value, axis) =>
+        value * Math.cos(t) +
+        (cross[axis] ?? 0) * Math.sin(t) +
+        (k[axis] ?? 0) * dot * (1 - Math.cos(t)),
+    );
+    return {
+      x: tree.x + (turned[0] ?? 0),
+      y: tree.y + (turned[1] ?? 0),
+      z: tree.z + (turned[2] ?? 0),
+    };
+  };
+  /** A camera with `point` just inside it, looking square to the way the tree leans. */
+  const lookingAt = (point: { x: number; y: number; z: number }): CameraRig => {
+    const along = { x: Math.cos(lean.azimuth), z: Math.sin(lean.azimuth) };
+    const eye = { x: point.x - along.x * 0.08, y: point.y, z: point.z - along.z * 0.08 };
+    return { eye, target: { x: eye.x + along.x * 25, y: eye.y, z: eye.z + along.z * 25 } };
+  };
+  /** A leaf of two centimetres near the top of the crown, off its trunk, in the shape's frame. */
+  const AT = [0.3, 4.4, 0.2] as const;
+  const leaf = Float32Array.from([
+    ...[AT[0] - 0.01, AT[1], AT[2]],
+    ...[AT[0] + 0.01, AT[1], AT[2]],
+    ...[AT[0], AT[1] + 0.02, AT[2] + 0.01],
+  ]);
+  const turned: ScatterItem = { ...leaning, rotation: 0.7 };
+
+  it('cuts a leaf where the renderer draws it leaning, and not where it would hang plumb', () => {
+    const tipped = drawnAt(turned, AT[0], AT[1], AT[2], true);
+    const hung = drawnAt(turned, AT[0], AT[1], AT[2], false);
+    // Its lean moved it a hand's breadth and more, sideways to the camera.
+    expect(Math.hypot(tipped.x - hung.x, tipped.z - hung.z)).toBeGreaterThan(0.19);
+    const where = nearPyramid(lookingAt(tipped), 16 / 10);
+    const wherePlumb = nearPyramid(lookingAt(hung), 16 / 10);
+    expect(shapeMeets(turned, leaf, where, 'realistic')).toBe(true);
+    expect(shapeMeets(turned, leaf, wherePlumb, 'realistic')).toBe(false);
+    // CONTROL: the stylised world leans nothing, so there it is the other way round…
+    expect(shapeMeets(turned, leaf, where, 'stylised')).toBe(false);
+    expect(shapeMeets(turned, leaf, wherePlumb, 'stylised')).toBe(true);
+    // …as is a garden's tree of the same shape, in the realistic one.
+    const garden: ScatterItem = { ...turned, setting: 'garden' };
+    const gardenAt = drawnAt(garden, AT[0], AT[1], AT[2], false);
+    expect(shapeMeets(garden, leaf, nearPyramid(lookingAt(gardenAt), 16 / 10), 'realistic')).toBe(
+      true,
+    );
+  });
+
+  it('drops the leaning tree from a frame whose camera its leaf is in — the path a frame takes', () => {
+    const tipped = drawnAt(turned, AT[0], AT[1], AT[2], true);
+    const hung = drawnAt(turned, AT[0], AT[1], AT[2], false);
+    const shapes = (): readonly ShapeTriangles[] => [leaf];
+    const items = [turned];
+    expect(clearOfTheCamera(items, lookingAt(tipped), 16 / 10, 'realistic', shapes)).toEqual([]);
+    // Where it would hang plumb there is nothing: kept, and the very array.
+    expect(clearOfTheCamera(items, lookingAt(hung), 16 / 10, 'realistic', shapes)).toBe(items);
+    // CONTROL: the stylised world's frame is cut where the leaf hangs plumb.
+    expect(clearOfTheCamera(items, lookingAt(hung), 16 / 10, 'stylised', shapes)).toEqual([]);
+    expect(clearOfTheCamera(items, lookingAt(tipped), 16 / 10, 'stylised', shapes)).toBe(items);
   });
 });

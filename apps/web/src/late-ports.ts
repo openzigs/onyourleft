@@ -43,12 +43,7 @@
 
 import { readMaskingGuard } from '@onyourleft/analysis';
 import { unixSeconds } from '@onyourleft/domain';
-import {
-  ensureDeviceSigningKey,
-  ensureTrimKey,
-  webCryptoSha256,
-  type openActivityStore,
-} from '@onyourleft/store';
+import { ensureDeviceSigningKey, webCryptoSha256, type openActivityStore } from '@onyourleft/store';
 
 import type { riderAnalysisPort } from './camera/analysis-transport';
 import {
@@ -91,6 +86,7 @@ import { documentForegroundPort } from './net/foreground-port';
 import { createRoomPort, type RoomPort } from './net/room-port';
 import { createRoomsPort, type RoomsPort } from './net/rooms-port';
 import { rideInProgress, type RideController } from './ride/controller';
+import { loadBuiltInCourse } from './rooms/built-in-course';
 import {
   createHostedSettingsPort,
   readHostedOffer,
@@ -485,7 +481,8 @@ function buildRoomsPort(c: LateContext): RoomsPort {
     loadedFrom: c.loadedFrom,
     signingKey: () => ensureDeviceSigningKey(c.store(), LOCAL_ATHLETE),
     zones: () => c.store().listPrivacyZones(LOCAL_ATHLETE),
-    trimKey: () => ensureTrimKey(c.store(), LOCAL_ATHLETE),
+    // #4590, ADR 0115: a room on a built-in course is read from this bundle.
+    builtInCourse: (id) => loadBuiltInCourse(id),
   });
 }
 

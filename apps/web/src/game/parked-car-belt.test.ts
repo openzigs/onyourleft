@@ -14,7 +14,8 @@
  * - a car is drawn where the frame says, facing the way it says, inside the
  *   box the planner keeps clear (`parked-cars.ts` §`PARKED_CAR_BOX`), in its
  *   own paint;
- * - the mesh is rebuilt only when the frame's cars are not the last frame's.
+ * - the mesh is rebuilt only when the frame's cars are not the last frame's;
+ * - a rebuild bakes only the cars the mesh before it did not hold (#4709).
  *
  * Nothing here may import three (`three-seam.test.ts`): the loader's scene is
  * made from the file's own nodes, as `delivery-car.test.ts` makes it.
@@ -25,6 +26,12 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { metres } from '@onyourleft/domain';
+
+import { footprintPlans } from './footprint-buildings';
+import { neighbourhoodFixture } from './footprint-fixtures-testing';
+import { landClassMask } from './land-class';
+import { mappedBuildingsOf } from './mapped-buildings';
 import {
   PARKED_CAR_BOX,
   PARKED_CARS_MAX,
@@ -43,9 +50,16 @@ import {
   REALISTIC_PARKED_CAR_TRIANGLES,
 } from './realistic-budget';
 import { deliveryCarFacts, type CarNodeFacts } from './realistic-bytes-testing';
+import { northRoute } from './route-fixtures-testing';
+import { sceneFrame } from './scene';
+import { atStartLine } from './simulation';
+import { corridorOrigin } from './terrain';
 import {
   DELIVERY_CAR_ATLAS_GLSL,
   DELIVERY_REALISTIC_OBSTACLE_TRIANGLES,
+  PARKED_CAR_HOLD_METRES,
+  PARKED_CAR_HOLD_PITCH,
+  PARKED_CAR_HOLD_REACH_METRES,
   PARKED_CAR_PAINT_GLSL,
   PARKED_CAR_PAINTS,
   ParkedCarBelt,
@@ -413,6 +427,323 @@ describe('the parked cars’ belt — #3278', () => {
     belt.dispose();
   });
 
+  /** Every corner's position, normal, colour and uv, as the mesh holds them. */
+  function held(belt: ParkedCarBelt): readonly (readonly number[])[] {
+    return ['position', 'normal', 'color', 'uv'].map((name) =>
+      Array.from(belt.mesh.geometry.getAttribute(name).array),
+    );
+  }
+
+  /** The same cars in a belt that has held none before: every car baked. */
+  function fresh(cars: readonly ParkedCar[]): readonly (readonly number[])[] {
+    const belt = new ParkedCarBelt(WORN);
+    belt.update({ cars });
+    const corners = held(belt);
+    belt.dispose();
+    return corners;
+  }
+
+  it('bakes only the cars its last mesh did not hold, and holds the same corners — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    // A street of cars, each its own body, heading and slope.
+    const street = Array.from({ length: PARKED_CARS_NEAR_MAX }, (_, at) =>
+      car({
+        x: at % 2 === 0 ? 6 : -6,
+        y: at * 0.25,
+        z: at * 5.4,
+        heading: at * 0.3,
+        pitch: at * 0.01,
+        look: lookOf(at % REALISTIC_DELIVERY_CAR_BODIES.length),
+        level: at < 4 ? 'near' : 'far',
+      }),
+    );
+    belt.update({ cars: street });
+    expect(belt.bakedCars).toBe(street.length);
+    // The rider passes one car: it loses its wheels, and the next gains its own.
+    const passed = street.map((each, at): ParkedCar => {
+      if (at === 0) return { ...each, level: 'far' };
+      if (at === 4) return { ...each, level: 'near' };
+      return each;
+    });
+    belt.update({ cars: passed });
+    expect(belt.stats.rebuilds).toBe(2);
+    // Two cars changed level, so two were baked: not the street again.
+    expect(belt.bakedCars).toBe(street.length + 2);
+    expect(held(belt)).toEqual(fresh(passed));
+    // The next cell's plan names the same cars as new objects, in another order.
+    const replanned = [...passed].reverse().map((each) => ({ ...each }));
+    belt.update({ cars: replanned });
+    expect(belt.stats.rebuilds).toBe(3);
+    expect(belt.bakedCars).toBe(street.length + 2);
+    expect(held(belt)).toEqual(fresh(replanned));
+    belt.dispose();
+  });
+
+  it('keeps a car’s corners by the level it is DRAWN at, which the near cap may lower — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    // One car more than the cap names itself near: the last is drawn without its wheels.
+    const cars = Array.from({ length: PARKED_CARS_NEAR_MAX + 1 }, (_, at) =>
+      car({ z: at * 6, level: 'near' }),
+    );
+    belt.update({ cars });
+    expect(belt.stats.near).toBe(PARKED_CARS_NEAR_MAX);
+    // The same cars, the last one first: now it has its wheels and another has not.
+    const turned = [cars[cars.length - 1] as ParkedCar, ...cars.slice(0, -1)];
+    belt.update({ cars: turned });
+    expect(belt.stats.near).toBe(PARKED_CARS_NEAR_MAX);
+    expect(held(belt)).toEqual(fresh(turned));
+    // Each of the two was baked again at its new level, and no other car was.
+    expect(belt.bakedCars).toBe(cars.length + 2);
+    belt.dispose();
+  });
+
+  it('bakes a car again where any one thing its corners depend on has changed — #4709', () => {
+    // One at a time: a car named again at a new cell may differ in its height alone.
+    const changes: readonly Partial<ParkedCar>[] = [
+      { x: 1.5 },
+      { y: 0.4 },
+      { z: 2.5 },
+      { heading: 0.7 },
+      { pitch: 0.05 },
+      { look: lookOf(0, 1) },
+      { look: lookOf(1, 0) },
+    ];
+    for (const change of changes) {
+      const belt = new ParkedCarBelt(WORN);
+      const before = [car({ look: lookOf(0, 0) })];
+      const after = [car({ look: lookOf(0, 0), ...change })];
+      const name = JSON.stringify(change);
+      belt.update({ cars: before });
+      belt.update({ cars: after });
+      expect(belt.bakedCars, name).toBe(2);
+      expect(held(belt), name).toEqual(fresh(after));
+      expect(held(belt), name).not.toEqual(fresh(before));
+      belt.dispose();
+    }
+  });
+
+  /** How far the farthest-moved corner of `belt`'s mesh is from the same corner of a fresh bake of `cars`. */
+  function farthestFrom(belt: ParkedCarBelt, cars: readonly ParkedCar[]): number {
+    const drawn = held(belt)[0] as readonly number[];
+    const planned = fresh(cars)[0] as readonly number[];
+    expect(drawn.length).toBe(planned.length);
+    let farthest = 0;
+    for (let at = 0; at < drawn.length; at += 3) {
+      farthest = Math.max(
+        farthest,
+        Math.hypot(
+          (drawn[at] as number) - (planned[at] as number),
+          (drawn[at + 1] as number) - (planned[at + 1] as number),
+          (drawn[at + 2] as number) - (planned[at + 2] as number),
+        ),
+      );
+    }
+    return farthest;
+  }
+
+  /** The most a held car's corner may be from where the frame's plan stands it: 9.8 mm. */
+  const HOLD_METRES = PARKED_CAR_HOLD_METRES + PARKED_CAR_HOLD_REACH_METRES * PARKED_CAR_HOLD_PITCH;
+
+  it('keeps a car’s corners while its height and its pitch are within the hold of what they were baked at, and bakes it again past either — #4709', () => {
+    const baked = car({ x: 6, y: 12, z: 40, heading: 0.7, pitch: 0.04, look: lookOf(1) });
+    const within: readonly Partial<ParkedCar>[] = [
+      { y: baked.y + PARKED_CAR_HOLD_METRES * 0.9 },
+      { y: baked.y - PARKED_CAR_HOLD_METRES * 0.9 },
+      { pitch: baked.pitch + PARKED_CAR_HOLD_PITCH * 0.9 },
+      { pitch: baked.pitch - PARKED_CAR_HOLD_PITCH * 0.9 },
+      {
+        y: baked.y + PARKED_CAR_HOLD_METRES * 0.9,
+        pitch: baked.pitch - PARKED_CAR_HOLD_PITCH * 0.9,
+      },
+    ];
+    for (const change of within) {
+      const belt = new ParkedCarBelt(WORN);
+      const name = JSON.stringify(change);
+      belt.update({ cars: [baked] });
+      // The next cell's plan: the same car, a new object, a hair off.
+      const planned = [{ ...baked, ...change }];
+      belt.update({ cars: planned });
+      expect(belt.stats.rebuilds, name).toBe(2);
+      expect(belt.bakedCars, name).toBe(1);
+      // Drawn as it was baked, which is not where the plan stands it — but within the hold of it.
+      expect(held(belt), name).toEqual(fresh([baked]));
+      expect(farthestFrom(belt, planned), name).toBeGreaterThan(PARKED_CAR_HOLD_METRES * 0.5);
+      expect(farthestFrom(belt, planned), name).toBeLessThanOrEqual(HOLD_METRES);
+      belt.dispose();
+    }
+    const past: readonly Partial<ParkedCar>[] = [
+      { y: baked.y + PARKED_CAR_HOLD_METRES * 1.1 },
+      { y: baked.y - PARKED_CAR_HOLD_METRES * 1.1 },
+      { pitch: baked.pitch + PARKED_CAR_HOLD_PITCH * 1.1 },
+      { pitch: baked.pitch - PARKED_CAR_HOLD_PITCH * 1.1 },
+    ];
+    for (const change of past) {
+      const belt = new ParkedCarBelt(WORN);
+      const name = JSON.stringify(change);
+      belt.update({ cars: [baked] });
+      const planned = [{ ...baked, ...change }];
+      belt.update({ cars: planned });
+      expect(belt.bakedCars, name).toBe(2);
+      expect(held(belt), name).toEqual(fresh(planned));
+      belt.dispose();
+    }
+  });
+
+  it('holds every corner of every body within 9.8 mm of where the plan stands it, at both levels and both holds’ ends — #4709', () => {
+    expect(HOLD_METRES).toBeCloseTo(0.0098, 6);
+    // The farthest any committed corner is from the line a car is pitched about, its wheels' too.
+    let reach = 0;
+    for (const node of CAR.nodes) {
+      const [, ty, tz] = node.translation;
+      const position = node.geometry.position;
+      for (let at = 0; at < position.length; at += 3) {
+        reach = Math.max(
+          reach,
+          Math.hypot((position[at + 1] as number) + ty, (position[at + 2] as number) + tz),
+        );
+      }
+    }
+    expect(reach).toBeGreaterThan(2);
+    expect(reach).toBeLessThanOrEqual(PARKED_CAR_HOLD_REACH_METRES);
+    let worst = 0;
+    for (const [body] of REALISTIC_DELIVERY_CAR_BODIES.entries()) {
+      for (const level of ['near', 'far'] as const) {
+        for (const pitch of [0, 0.08, -0.12]) {
+          for (const [up, tip] of [
+            [1, 1],
+            [1, -1],
+            [-1, 1],
+            [-1, -1],
+          ] as const) {
+            const belt = new ParkedCarBelt(WORN);
+            const baked = car({
+              x: -30,
+              y: 4,
+              z: 75,
+              heading: 2.1,
+              pitch,
+              level,
+              look: lookOf(body),
+            });
+            belt.update({ cars: [baked] });
+            const planned = [
+              {
+                ...baked,
+                y: baked.y + up * PARKED_CAR_HOLD_METRES * 0.999,
+                pitch: baked.pitch + tip * PARKED_CAR_HOLD_PITCH * 0.999,
+              },
+            ];
+            belt.update({ cars: planned });
+            expect(belt.bakedCars).toBe(1);
+            worst = Math.max(worst, farthestFrom(belt, planned));
+            belt.dispose();
+          }
+        }
+      }
+    }
+    expect(worst).toBeLessThanOrEqual(HOLD_METRES);
+    // Non-vacuity: the hold is nearly spent at a bumper, so the bound is not slack by much.
+    expect(worst).toBeGreaterThan(HOLD_METRES * 0.85);
+  });
+
+  it('holds a car against the height it was baked at, not the plan before, so a creep never adds up — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    const baked = car({ y: 3, pitch: 0.02 });
+    belt.update({ cars: [baked] });
+    // Twenty cells, each plan 2 mm higher and 0.0007 rad steeper than the last: 4 cm and 0.014 rad in all.
+    let rebakes = 0;
+    for (let cell = 1; cell <= 20; cell += 1) {
+      const planned = [{ ...baked, y: baked.y + cell * 0.002, pitch: baked.pitch + cell * 0.0007 }];
+      const before = belt.bakedCars;
+      belt.update({ cars: planned });
+      rebakes += belt.bakedCars - before;
+      expect(farthestFrom(belt, planned), `cell ${String(cell)}`).toBeLessThanOrEqual(HOLD_METRES);
+    }
+    // Held for two cells of every three: baked again each time the creep passes the hold.
+    expect(rebakes).toBeGreaterThanOrEqual(6);
+    expect(rebakes).toBeLessThanOrEqual(7);
+    belt.dispose();
+  });
+
+  it.each([
+    ['a 4 % climb', (along: number): number => 10 + along * 0.04],
+    ['rolling ground', (along: number): number => 10 + 12 * Math.sin(along / 90) + along * 0.02],
+  ])(
+    'bakes few of the cars a new cell names again on %s, and draws each within the hold of its plan — #4709',
+    (_name, elevation) => {
+      // The street grid of `neighbourhoodFixture`, on a road that is not level:
+      // every plan stands its cars on the frame's ground again.
+      const town = neighbourhoodFixture();
+      const profile = northRoute(3_000, elevation);
+      const origin = corridorOrigin(profile);
+      const land = landClassMask(town.corridor);
+      const mapped = mappedBuildingsOf(footprintPlans(town.corridor, land, profile, origin).plans);
+      const start = atStartLine(profile);
+      const belt = new ParkedCarBelt(WORN);
+      const place = (each: ParkedCar): string =>
+        `${String(each.x)},${String(each.z)},${String(each.look)},${each.level}`;
+      let last: readonly ParkedCar[] | undefined;
+      let plans = 0;
+      let namedAgain = 0;
+      let moved = 0;
+      let bakedAgain = 0;
+      let worst = 0;
+      // 120 m of it, a frame every 4 m: a new cell every 16 m, and a car's level between.
+      for (let distance = 1_000; distance < 1_120; distance += 4) {
+        const cars = sceneFrame({
+          profile,
+          origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+          worldCorridor: town.corridor,
+          landClass: land,
+          mappedBuildings: mapped,
+          parkedCars: true,
+        }).parkedCars?.cars;
+        if (cars === undefined || cars === last) continue;
+        const before = new Map((last ?? []).map((each) => [place(each), each]));
+        const known = cars.filter((each) => before.has(place(each)));
+        const bakes = belt.bakedCars;
+        belt.update({ cars });
+        if (last !== undefined) {
+          plans += 1;
+          namedAgain += known.length;
+          moved += known.filter((each) => {
+            const was = before.get(place(each)) as ParkedCar;
+            return was.y !== each.y || was.pitch !== each.pitch;
+          }).length;
+          // Every bake is either a car this mesh's last did not hold, or one named again.
+          bakedAgain += belt.bakedCars - bakes - (cars.length - known.length);
+        }
+        worst = Math.max(worst, farthestFrom(belt, cars));
+        last = cars;
+      }
+      belt.dispose();
+      // The fixture: a street of cars in every plan, and hundreds of them stood
+      // a hair higher or lower than the plan before stood them.
+      expect(plans).toBeGreaterThan(10);
+      expect(namedAgain).toBeGreaterThan(400);
+      expect(moved).toBeGreaterThan(namedAgain * 0.15);
+      // Few of those are baked again: only the cars a plan stood somewhere else.
+      expect(bakedAgain).toBeLessThan(moved * 0.2);
+      // And no corner of any car in any mesh is farther than the hold from where its plan stands it.
+      expect(worst).toBeLessThanOrEqual(HOLD_METRES);
+    },
+  );
+
+  it('forgets a car’s corners with the mesh that held it — #4709', () => {
+    const belt = new ParkedCarBelt(WORN);
+    const here = [car(), car({ z: 9, level: 'far' })];
+    const there = [car({ z: 40 })];
+    belt.update({ cars: here });
+    belt.update({ cars: there });
+    expect(belt.bakedCars).toBe(3);
+    // Back where it was: the mesh between held neither car, so both are baked again.
+    belt.update({ cars: [...here] });
+    expect(belt.bakedCars).toBe(5);
+    expect(held(belt)).toEqual(fresh(here));
+    belt.dispose();
+  });
+
   it('wears the cars’ atlas, its alpha saying where the paint shows, in a program of its own', () => {
     const belt = new ParkedCarBelt(WORN);
     const material = belt.mesh.material as unknown as {
@@ -478,6 +809,31 @@ describe('the parked cars’ belt — #3278', () => {
       (other.mesh.material as unknown as typeof material).onBeforeCompile(moved, undefined);
     }).toThrow(/#3278's parked cars' paint/);
     other.dispose();
+    belt.dispose();
+  });
+
+  it('carries a car’s attributes while it holds no car, so the program built before the ride is the one a car is drawn with — #4709', () => {
+    // What three keys a program on, of a geometry (`WebGLPrograms.js`): which
+    // attributes it carries, and how many parts its colour has.
+    const keyed = (belt: ParkedCarBelt): string[] =>
+      Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort();
+    const belt = new ParkedCarBelt(WORN);
+    // As the view makes it, before any frame: hidden, and nothing to draw.
+    const made = keyed(belt);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+    // A ride's first frame with no car in reach, which `prepare` builds programs from.
+    belt.update({ cars: [] });
+    const empty = keyed(belt);
+    expect(belt.mesh.visible).toBe(false);
+    // And a street of cars.
+    belt.update({ cars: [car(), car({ z: 20, level: 'far' })] });
+    expect(belt.stats.cars).toBe(2);
+    const held = keyed(belt);
+    expect(held).toEqual(['color/3', 'normal/3', 'position/3', 'uv/2']);
+    expect(made).toEqual(held);
+    expect(empty).toEqual(held);
     belt.dispose();
   });
 });

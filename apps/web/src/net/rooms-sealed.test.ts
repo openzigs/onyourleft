@@ -22,7 +22,7 @@
  */
 
 import { unixSeconds } from '@onyourleft/domain';
-import { ensureDeviceSigningKey } from '@onyourleft/store';
+import { circuitRouteId, ensureDeviceSigningKey } from '@onyourleft/store';
 import { createStoreHarness, type StoreHarness } from '@onyourleft/store/testing';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -39,10 +39,11 @@ import { createBlocksPort } from '../instance/blocks-port';
 import { createModerationPort } from '../instance/moderation-port';
 import { INSTANCE_ACCOUNT_STORAGE_KEY } from '../instance/sign-in';
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
+import { circuitRoute } from '../game/route-fixtures-testing';
+import { loadBuiltInCourse, type BuiltInCourseSources } from '../rooms/built-in-course';
 import { northProfile } from '../rooms/rooms-testing';
 import { createRoomPort } from './room-port';
 import { createRoomsPort } from './rooms-port';
-import { testTrimKey } from '../detail/trim-key-testing';
 
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
@@ -69,6 +70,8 @@ interface IdentityInstance {
     }) => Promise<T>,
   ): Promise<T>;
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
+  /** The routes the instance holds for its rooms, by digest. */
+  readonly roomRoutes: { readonly size: number };
   call(
     method: string,
     path: string,
@@ -86,6 +89,27 @@ interface IdentityTesting {
 }
 
 const ROUTE = { id: 'route-1', profile: northProfile(3_000) };
+
+/** A synthetic built-in circuit (#4590): no shipped file is read here. */
+const CIRCUIT = {
+  id: circuitRouteId('fixture'),
+  name: 'Fixture Circuit',
+  profile: circuitRoute(40, (along) => 2 * Math.sin(along / 40)),
+  attempts: 0,
+};
+/** A bundle that holds the circuit, one that holds another version of it, and one from before it. */
+const BUNDLE: BuiltInCourseSources = {
+  circuits: () => Promise.resolve([CIRCUIT]),
+  presets: () => Promise.resolve([]),
+};
+const REVISED_BUNDLE: BuiltInCourseSources = {
+  circuits: () => Promise.resolve([{ ...CIRCUIT, profile: circuitRoute(45) }]),
+  presets: () => Promise.resolve([]),
+};
+const OLDER_BUNDLE: BuiltInCourseSources = {
+  circuits: () => Promise.resolve([]),
+  presets: () => Promise.resolve([]),
+};
 
 let testing: IdentityTesting;
 const worlds: IdentityInstance[] = [];
@@ -137,7 +161,12 @@ function memoryStorage(): InstanceStorage & { readonly map: Map<string, string> 
 }
 
 /** A rider's device, signed in to `w` with its card: what `main.tsx` builds, over a test store. */
-async function rider(w: IdentityInstance, send: InstanceSend, name: string) {
+async function rider(
+  w: IdentityInstance,
+  send: InstanceSend,
+  name: string,
+  bundle: BuiltInCourseSources = OLDER_BUNDLE,
+) {
   const store = createStoreHarness();
   harnesses.push(store);
   const storage = memoryStorage();
@@ -163,7 +192,7 @@ async function rider(w: IdentityInstance, send: InstanceSend, name: string) {
       signingKey: dependencies.signingKey,
       send,
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
+      builtInCourse: (id) => loadBuiltInCourse(id, bundle),
     });
   return { storage, dependencies, port, rooms };
 }
@@ -228,6 +257,53 @@ describe('a device with the card reaches phase 2 sealed (#1210, ADR 0047 D-7)', 
     expect(paths(send).filter((path) => path === 'POST /v1/sealed').length).toBeGreaterThanOrEqual(
       4,
     );
+  });
+
+  it('makes a room on a built-in course, and another rider’s app rides the same road from its own bundle — #4590, ADR 0115', async () => {
+    const w = await world();
+    const send = wire(w);
+    const anna = await rider(w, send, 'Anna', BUNDLE);
+    const bea = await rider(w, send, 'Bea', BUNDLE);
+    send.mockClear();
+
+    // The real port against the real instance: nothing between them is scripted.
+    const made = await anna.rooms().create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: { id: CIRCUIT.id, profile: CIRCUIT.profile },
+    });
+    expect(made.kind, JSON.stringify(made)).toBe('created');
+    if (made.kind !== 'created') return;
+    expect(made.room.builtInCourse).toBe(CIRCUIT.id);
+    // The instance was sent no route, and holds none.
+    expect(w.roomRoutes.size).toBe(0);
+
+    // Read back through the instance by the other rider: the id it stored,
+    // the digest it repeated, and the road from Bea's own bundle.
+    const joined = await bea.rooms().join(made.room.code ?? '');
+    expect(joined.kind, JSON.stringify(joined)).toBe('joined');
+    if (joined.kind !== 'joined') return;
+    expect(joined.room.roomId).toBe(made.room.roomId);
+    expect(joined.room.builtInCourse).toBe(CIRCUIT.id);
+    expect(joined.room.routeSha256).toBe(made.room.routeSha256);
+    expect(joined.room.profile.totalDistance).toBe(made.room.profile.totalDistance);
+    expect(joined.room.profile.positions).toEqual(made.room.profile.positions);
+
+    // An app with another version of the course, and one from before it, ride nothing.
+    const cara = await rider(w, send, 'Cara', REVISED_BUNDLE);
+    expect(await cara.rooms().join(made.room.code ?? '')).toEqual({
+      kind: 'refused',
+      reason: 'course-differs',
+    });
+    const dana = await rider(w, send, 'Dana');
+    expect(await dana.rooms().join(made.room.code ?? '')).toEqual({
+      kind: 'refused',
+      reason: 'course-not-in-this-app',
+    });
+
+    // The two new fields crossed the wire sealed, as every room request does.
+    expect(plaintextPhaseTwo(send)).toEqual([]);
   });
 
   it('reads the account summary sealed, and signs out sealed so the session is ended', async () => {

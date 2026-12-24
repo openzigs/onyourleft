@@ -18,6 +18,7 @@
  * client → room   line-press { sequence, atMs, press }                       a group line only
  * client → room   line-pace  { sequence, atMs, step }                        a led group line only
  * client → room   line-order { sequence, atMs, frontFirst: [riderId, …] }    a led group line only
+ * client → room   draft-strength { sequence, atMs, percent }                  a group ride that drafts only
  * room → client   frame   { tick, ackSequence?, riders: [[id, dm, cm/s, draft %, flags, …lap]], itemEvents?, line? }   every 1 s
  * room → client   countdown { startsInMs }                                  a race only
  * room → client   name    { riderId, displayName }                           a race only
@@ -91,8 +92,17 @@
  * a malformed message and be left with only its close code. ⚠️ Unlike every
  * version before it, version 6 does NOT refuse the version before it: see
  * {@link ACCEPTED_PROTOCOL_VERSIONS}.
+ *
+ * **7** since #4591 (ADR 0038's amendment of 2026-12-20): a draft strength. A
+ * welcome says the one its rider is ridden at
+ * ({@link RoomConfig.draftStrengthPercent}), and in a
+ * group ride that drafts a client may send its rider's own
+ * ({@link DraftStrength}). A version-6 build would refuse the welcome's new
+ * key as unknown, so a room never sends it one: versions 5 and 6 are still
+ * seated ({@link ACCEPTED_PROTOCOL_VERSIONS}), are ridden at the room's
+ * strength, and are corrected by the room's frames as ever.
  */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /**
  * The versions a room seats (#3749, the owner's ruling of 2026-12-05): 6 and
@@ -103,11 +113,22 @@ export const PROTOCOL_VERSION = 6;
  * version 5 says hello again as version 5, which such an instance never
  * refuses `instance-full`. ⚠️ Version 5 is to be dropped after the next store
  * release, in a change of its own.
+ *
+ * And 7 with them since #4591: a room tells a version-5 or version-6 client
+ * nothing of a draft strength, which neither could decode
+ * ({@link DRAFT_STRENGTH_PROTOCOL_VERSION}).
  */
-export const ACCEPTED_PROTOCOL_VERSIONS: readonly number[] = [5, PROTOCOL_VERSION];
+export const ACCEPTED_PROTOCOL_VERSIONS: readonly number[] = [5, 6, PROTOCOL_VERSION];
 
 /** The first version that decodes a `refuse` naming `instance-full` (#3749). */
 export const INSTANCE_FULL_PROTOCOL_VERSION = 6;
+
+/**
+ * The first version whose welcome may carry
+ * {@link RoomConfig.draftStrengthPercent}, and that sends a
+ * {@link DraftStrength} (#4591).
+ */
+export const DRAFT_STRENGTH_PROTOCOL_VERSION = 7;
 
 /** Where a rider's hands are, fixed by the race — `@onyourleft/physics`' `RidingPosition`. */
 export type RidingPosition = 'upright' | 'hoods' | 'drops';
@@ -158,6 +179,32 @@ export interface LaneChange {
   readonly atMs: number;
   /** `0` to `schema.ts` §`LANE_COUNT` − 1; the middle lane is where a race starts. */
   readonly lane: number;
+}
+
+/**
+ * A group ride's input: ride this rider at this draft strength from now —
+ * #4591, the owner's ruling of 2026-12-20 (ADR 0038's amendment of that date).
+ *
+ * ⚠️ **It names no rider.** The room attaches it from the connection it
+ * arrived on, as it does a {@link Report}, so no rider can state another's.
+ * ⚠️ **An input, never an outcome**: it carries what the rider asked for, and
+ * the room decides what `k` that makes (ADR 0038 D-4). A room takes it only
+ * in a group ride that drafts; in a race the strength is the room's
+ * ({@link RoomConfig.draftStrengthPercent}) and this changes nothing.
+ */
+export interface DraftStrength {
+  readonly type: 'draft-strength';
+  /** Increasing per rider, as a {@link Report}'s; the room admits one only past the last it admitted. */
+  readonly sequence: number;
+  /** The client's own clock when the rider moved the control, in milliseconds. */
+  readonly atMs: number;
+  /**
+   * The strength, in whole percent: `0` is no draft and
+   * `schema.ts` §`MAXIMUM_DRAFT_STRENGTH_PERCENT` is the model's own. A whole
+   * number, so a room and a client divide the same integer by 100 and reach
+   * the same bits.
+   */
+  readonly percent: number;
 }
 
 /**
@@ -297,6 +344,22 @@ export interface RoomConfig {
    * is every rider at `k = 1`, through the same code (ADR 0038).
    */
   readonly drafting: Drafting;
+  /**
+   * The draft strength the welcomed rider is ridden at, in whole percent —
+   * #4591, the owner's ruling of 2026-12-20. In a **race** it is the room's,
+   * what every rider is ridden at: chosen by whoever made the room, fixed for
+   * it, and said here so every rider knows before the start. In a **group
+   * ride** it is THIS RIDER's: the room's (full) on a new seat, and on a
+   * rejoin the strength the seat kept — so a session that never held it (an
+   * app started again, a second device) shows, predicts and records what the
+   * room rides. That rider may then change it ({@link DraftStrength}). With
+   * {@link drafting} `off` it changes nothing.
+   *
+   * Absent from a room on an earlier version, and never sent to a client
+   * below {@link DRAFT_STRENGTH_PROTOCOL_VERSION}: absent is full strength,
+   * and a room that does not say it takes no {@link DraftStrength}.
+   */
+  readonly draftStrengthPercent?: number;
   /**
    * Present in a lap race, and only there (#1908): a lap race is a `race` on
    * a loop route whose welcome carries this. One field holding both settings,
@@ -628,7 +691,7 @@ export interface VoiceLink {
 
 /** What a client may send. */
 export type ClientMessage =
-  Hello | Report | ItemUse | LaneChange | LinePress | LinePace | LineOrder;
+  Hello | Report | ItemUse | LaneChange | LinePress | LinePace | LineOrder | DraftStrength;
 
 /** What a room may send. */
 export type RoomMessage =

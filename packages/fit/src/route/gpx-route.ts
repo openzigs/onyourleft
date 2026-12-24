@@ -20,13 +20,27 @@
  * and the refusals below.
  */
 
-import type { RouteProfile, RouteProfileOptions, RoutePoint } from '@onyourleft/domain';
-import { RouteError, routeProfile } from '@onyourleft/domain';
+import type {
+  GeographicPosition,
+  RouteProfile,
+  RouteProfileOptions,
+  RoutePoint,
+} from '@onyourleft/domain';
+import {
+  degreesLatitude,
+  degreesLongitude,
+  distanceBetween,
+  geographicPosition,
+  MINIMUM_ROUTE_METRES,
+  RouteError,
+  routeProfile,
+} from '@onyourleft/domain';
 
 import type { FitDecodeError } from '../decode/errors';
-import type { ActivityXmlError } from '../xml/errors';
+import { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
-import { trackPointsOf } from '../xml/track';
+import { parseXml } from '../xml/parse';
+import { pointCount, trackPointsOf } from '../xml/track';
 import type { RouteCoursePoint } from './course-point';
 import { isPlausibleRouteElevation } from './plausible-elevation';
 
@@ -67,7 +81,8 @@ export interface DecodedRoute {
  * Read a GPX route and build its profile.
  *
  * @throws {ActivityXmlError} for a document that is not well-formed, that
- * carries a DOCTYPE, that ends mid-element, or whose root is not `<gpx>`.
+ * carries a DOCTYPE, that ends mid-element, whose root is not `<gpx>`, or that
+ * holds more points than `MAXIMUM_POINTS`.
  * @throws {RouteError} for a well-formed document that does not describe a
  * route — see {@link RouteErrorCode}. #89's fourth criterion is that this is
  * *"an actionable message naming the problem, not a crash and not a silently
@@ -112,5 +127,187 @@ export function decodeGpxRoute(text: string, options?: RouteProfileOptions): Dec
     profile: routeProfile(points, options),
     coursePoints: [],
     faults,
+  };
+}
+
+/** A `lat` or `lon` attribute as a number in its range, or `undefined`. */
+function coordinateOf(text: string | undefined, most: number): number | undefined {
+  if (text === undefined) return undefined;
+  const trimmed = text.trim();
+  if (trimmed === '') return undefined;
+  const value = Number(trimmed);
+  return value >= -most && value <= most ? value : undefined;
+}
+
+/** One line of the document, the tracks' or the routes', up to its last whole segment. */
+interface Line {
+  last: GeographicPosition | undefined;
+  metres: number;
+  /** Whether any of its places carries a height a road can be at. */
+  elevated: boolean;
+}
+
+function emptyLine(): Line {
+  return { last: undefined, metres: 0, elevated: false };
+}
+
+/**
+ * The segment being read: what each line's sum would be were it to end here,
+ * from the segment's first place on; `last` is `undefined` before it.
+ *
+ * It carries the line's own sum on rather than starting one of its own,
+ * because a sum of sums rounds differently from the one `routeProfile` keeps,
+ * and at `MINIMUM_ROUTE_METRES` that is one of them taking a route the other
+ * refuses. Both lines' sums, because it is the tag that closes a segment that
+ * says which it joins. A sum is handed to its line only then, so a segment that
+ * is never closed adds nothing, as `decodeGpx` has it.
+ */
+interface Segment {
+  last: GeographicPosition | undefined;
+  trackMetres: number;
+  routeMetres: number;
+  elevated: boolean;
+}
+
+function metresTo(line: Line, position: GeographicPosition): number {
+  return line.last === undefined ? line.metres : line.metres + distanceBetween(line.last, position);
+}
+
+/** A height {@link decodeGpxRoute} would build a profile from, read from an `<ele>`. */
+function isRouteElevation(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed !== '' && isPlausibleRouteElevation(Number(trimmed));
+}
+
+/** What {@link gpxRouteOutline} reads of a route. */
+export interface GpxRouteOutline {
+  /** The length of the line, in metres; `0` for fewer than two places. */
+  readonly lengthMetres: number;
+  /**
+   * Whether the line is one a profile can be built from: two places or more,
+   * `MINIMUM_ROUTE_METRES` of line through them at least, and a height a road
+   * can be at on one at least.
+   *
+   * `false` is a document {@link decodeGpxRoute} refuses with `too-few-points`,
+   * `no-distance` or `no-elevation`, whatever its options.
+   */
+  readonly rideable: boolean;
+}
+
+/**
+ * The length of the line a GPX route draws, and whether a profile can be built
+ * from it, with no profile built.
+ *
+ * The points {@link decodeGpxRoute} would build its profile from — every one
+ * that is a place, in order, a `<trk>` before any `<rte>` — and the sum its
+ * profile would measure, added up in the same order, so a caller that only has
+ * to decide whether a route is one it will take does not pay for the profile.
+ *
+ * It reads the document with the same reader and for these answers only: a
+ * point's place is read from its `lat` and `lon`, its height from its `<ele>`,
+ * and no other value of the document is. Nothing is kept but the running sum
+ * and whether a height was met, and a value that cannot be read is passed over where `decodeGpx`
+ * would record a fault.
+ * `gpx-route.test.ts` holds the two to the same line.
+ *
+ * @throws {ActivityXmlError} exactly as {@link decodeGpxRoute} does.
+ */
+export function gpxRouteOutline(text: string): GpxRouteOutline {
+  const track = emptyLine();
+  const route = emptyLine();
+  const held = pointCount();
+  let trackSegments = 0;
+  // The same three pieces of state `decodeGpx` walks with: the segment being
+  // filled, the point being read, and whether the root has been checked.
+  let segment: Segment | undefined;
+  let point: { position: GeographicPosition | undefined; elevated: boolean } | undefined;
+  let characters = '';
+  let rootChecked = false;
+
+  parseXml(text, {
+    startElement(element) {
+      if (!rootChecked) {
+        rootChecked = true;
+        if (element.local !== 'gpx') {
+          throw new ActivityXmlError(
+            'wrong-root-element',
+            element.characterOffset,
+            'the document’s root element is not <gpx>, so it is not a GPX file',
+          );
+        }
+      }
+      characters = '';
+      if (element.local === 'trkseg' || element.local === 'rte') {
+        segment = { last: undefined, trackMetres: 0, routeMetres: 0, elevated: false };
+      }
+      if (element.local === 'trkpt' || element.local === 'rtept') {
+        if (segment !== undefined) held.add(element.characterOffset);
+        let latitude: string | undefined;
+        let longitude: string | undefined;
+        for (const attribute of element.attributes) {
+          if (attribute.local === 'lat') latitude ??= attribute.value;
+          else if (attribute.local === 'lon') longitude ??= attribute.value;
+        }
+        const north = coordinateOf(latitude, 90);
+        const east = coordinateOf(longitude, 180);
+        point = {
+          position:
+            north === undefined || east === undefined
+              ? undefined
+              : geographicPosition(degreesLatitude(north), degreesLongitude(east)),
+          elevated: false,
+        };
+      }
+    },
+
+    text(value) {
+      if (point !== undefined) characters += value;
+    },
+
+    endElement(element) {
+      const local = element.local;
+      const value = characters;
+      characters = '';
+      if (point !== undefined) {
+        // The last <ele> of a point is its height, as `decodeGpx` has it.
+        if (local === 'ele') point.elevated = isRouteElevation(value);
+        if (local === 'trkpt' || local === 'rtept') {
+          if (segment !== undefined && point.position !== undefined) {
+            if (segment.last === undefined) {
+              // Segments follow one another on one line, as laps' points do.
+              segment.trackMetres = metresTo(track, point.position);
+              segment.routeMetres = metresTo(route, point.position);
+            } else {
+              const step = distanceBetween(segment.last, point.position);
+              segment.trackMetres += step;
+              segment.routeMetres += step;
+            }
+            segment.last = point.position;
+            segment.elevated ||= point.elevated;
+          }
+          point = undefined;
+        }
+        return;
+      }
+      if (segment !== undefined && (local === 'trkseg' || local === 'rte')) {
+        const whole = local === 'rte' ? route : track;
+        if (segment.last !== undefined) {
+          whole.metres = local === 'rte' ? segment.routeMetres : segment.trackMetres;
+          whole.last = segment.last;
+          whole.elevated ||= segment.elevated;
+        }
+      }
+      if (local === 'trkseg' || local === 'rte') {
+        if (local === 'trkseg') trackSegments += 1;
+        segment = undefined;
+      }
+    },
+  });
+
+  const line = trackSegments > 0 ? track : route;
+  return {
+    lengthMetres: line.metres,
+    // A line this long has two places on it.
+    rideable: line.metres >= MINIMUM_ROUTE_METRES && line.elevated,
   };
 }

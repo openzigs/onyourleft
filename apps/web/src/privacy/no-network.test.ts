@@ -122,6 +122,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
+import { couldImport } from '../camera/import-walk-testing';
 import { basemapOrigin, readBasemapConfig } from '../map/basemap';
 import { readTerrainConfig } from '../terrain/config';
 import { readRoutingGraphConfig } from '../routing/browser-graph';
@@ -1194,6 +1195,23 @@ describe('the pose worker’s network fence — #530', () => {
       .map((statement) => (statement.moduleSpecifier as ts.StringLiteral).text);
   }
 
+  /** Whether `source` imports MediaPipe, parsed only where its text could. */
+  function importsMediaPipe(source: string): boolean {
+    return (
+      couldImport(source, ['@mediapipe/']) &&
+      importsOf(source).some((each) => each.startsWith('@mediapipe/'))
+    );
+  }
+
+  it.each([
+    ['plainly', "import { x } from '@mediapipe/tasks-vision';", true],
+    ['with an escape in its name', "import '@media\\x70ipe/tasks-vision';", true],
+    ['only in a comment', "// import '@mediapipe/tasks-vision';", false],
+    ['nowhere', "import './pose-fence';", false],
+  ])('reads a file that names MediaPipe %s (#4701)', (_how, source, expected) => {
+    expect(importsMediaPipe(source)).toBe(expected);
+  });
+
   it('imports the fence before anything else, and before MediaPipe above all', () => {
     const imports = importsOf(readFileSync(WORKER, 'utf8'));
     expect(imports[0]).toBe('./pose-fence');
@@ -1213,11 +1231,12 @@ describe('the pose worker’s network fence — #530', () => {
   // runners, a job over 1 000 s) — 96 % of that default. 15 s is about three times the slowest, so
   // a slow-down is red. It is not a hang guard: this case is synchronous and Vitest cannot
   // interrupt one, so a genuine hang is caught only by the job’s own stop (docs/agents/ci.md §4c).
+  //
+  // Since #4701 only a file that could name MediaPipe is parsed, not all of
+  // them: it had passed 15 s on the nightly run as the client grew.
   it('is the only place in the client MediaPipe is imported', () => {
     const importers = scannable()
-      .filter((file) =>
-        importsOf(readFileSync(file, 'utf8')).some((each) => each.startsWith('@mediapipe/')),
-      )
+      .filter((file) => importsMediaPipe(readFileSync(file, 'utf8')))
       .map((file) => relative(SOURCE_ROOT, file));
     // Anywhere else, the library would run in a scope with no fence.
     expect(importers).toEqual([join('camera', 'pose-worker.ts')]);

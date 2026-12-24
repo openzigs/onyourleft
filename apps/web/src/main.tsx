@@ -141,6 +141,7 @@ import type { EffortPort } from './efforts/store-port';
 import type { MatchPort } from './segments/match-port';
 import type { SegmentPort } from './segments/store-port';
 import type { RoutePort } from './routes/store-port';
+import { changedBySyncEraser } from './workouts/changed-by-sync';
 import type { WorkoutPort } from './workouts/store-port';
 import type { DetailPort } from './detail/store-port';
 import { browserBasemapConfig } from './map/basemap';
@@ -277,6 +278,12 @@ interface ClientPlatform {
    * `undefined` in a browser: Web Bluetooth gives none for a connected device.
    */
   readonly signal: SignalStrengthPort | undefined;
+  /**
+   * #3604: whether the Devices screen offers the plugin's own list beside
+   * Apple's accessory sheet — `true` in the iOS app on iOS 18 and later only,
+   * where the sheet is the transport's preferred chooser (ADR 0111).
+   */
+  readonly listChooser: boolean;
   /**
    * #1436, inside the shell only: whether the rider has been told why Android
    * asks for Bluetooth, and the way to Android's settings after a denial.
@@ -415,12 +422,22 @@ async function buildPlatform(
     // #2669. ONE memory, which the transport asks about, the controller
     // writes and *Erase everything* forgets (`deviceRememberedSensors`).
     const rememberedSensors = deviceRememberedSensors();
+    // #3604, ADR 0111: Apple's accessory sheet, in the iOS app only. Asked
+    // once, here, whether this iOS has it (18 and later); the transport asks
+    // the same object, so the screen's second button and the transport's
+    // choice of chooser cannot disagree.
+    const accessorySheet =
+      bluetooth === 'ios'
+        ? mobile.createAccessorySheet(mobile.capacitorAccessorySetupPlugin(), globalThis.document)
+        : undefined;
+    const listChooser = accessorySheet === undefined ? false : await accessorySheet.available();
     const transport = mobile.createCapacitorTransport({
       plugin,
       platform: bluetooth,
       profiles: rideProfiles(),
       now: browserClock,
       remembered: transportSeed(rememberedSensors),
+      accessorySheet,
     });
     // ⚠️ #284. `permissionNotice` and `mayShowDeviceList` are #87's answer to
     // "what does a rider see when Bluetooth will not work", and until this line
@@ -520,6 +537,7 @@ async function buildPlatform(
       rideController,
       shell,
       signal,
+      listChooser,
       bluetoothAsk: deviceBluetoothAsk(deviceStorage()),
       systemSettings,
       launch,
@@ -542,6 +560,7 @@ async function buildPlatform(
       rideController: undefined,
       shell: undefined,
       signal: undefined,
+      listChooser: false,
       bluetoothAsk: undefined,
       systemSettings: undefined,
       launch: NO_LAUNCH,
@@ -574,6 +593,7 @@ async function buildPlatform(
     // global.
     shell: undefined,
     signal: undefined,
+    listChooser: false,
     bluetoothAsk: undefined,
     systemSettings: undefined,
     launch: NO_LAUNCH,
@@ -734,7 +754,8 @@ function buildRoutePort(corridors: WorldCorridorPort): RoutePort {
  * ⚠️ **One for the tab**, so the game and the two screens that save a route
  * share what this device last saw the archive answer with. Every gate is
  * read at each call: the realistic world, the map-tiles switch, the archive,
- * and whether a ride is recording (`rideInProgress`), which stops a read.
+ * and whether a ride is recording (`rideInProgress`), which no read begins
+ * during; one already running for the ride that started runs on (ADR 0116 D-3).
  * Nothing is logged: the read's failures are in `describeCorridorFailure`'s
  * words if a caller ever passes `log`, and none does yet.
  */
@@ -1127,6 +1148,10 @@ function buildTransferPort(
     trainerTargets: deviceTrainerTargets(),
     // #2669: the sensors the shell remembers, by Bluetooth address.
     rememberedSensors: deviceRememberedSensors(),
+    // The marks on workouts a sync changed go with the workouts.
+    changedWorkouts: changedBySyncEraser(
+      typeof localStorage === 'undefined' ? undefined : localStorage,
+    ),
     // #1063: snapshots held in memory for a ride not yet saved go with an erase.
     ...(heldSnapshots === undefined ? {} : { heldSnapshots }),
     // #1763: the iOS restoration hold and the recording id it names.
@@ -1394,7 +1419,7 @@ function buildUpdateWatcher(
  * The rider's own computer, looked up on every call rather than once — #387,
  * and since #553 the transport it goes through.
  *
- * ⚠️ **Inside the Android shell the request is Capacitor's native HTTP**, not
+ * ⚠️ **Inside either native shell the request is Capacitor's native HTTP**, not
  * the WebView's `fetch`: validation 0002 Part AF measured the WebView blocking
  * plain `http:` to the rider's computer as mixed content, and the owner ruled
  * (#553) that it goes native, only to a private address written as numbers.
@@ -1406,7 +1431,7 @@ async function buildRiderAnalysis(): Promise<() => ReturnType<typeof riderAnalys
   // The shell-or-browser choice is `riderAnalysisSource`'s, where a test can
   // see it; this passes the platform read and nothing else.
   return riderAnalysisSource(
-    isNativeShell(platformCapacitor()),
+    platformCapacitor(),
     async () => (await import('@onyourleft/mobile')).capacitorAnalysisPost(),
     readAnalysisEndpoint,
   );
@@ -1687,6 +1712,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           {...(storage === undefined ? {} : { storage })}
           {...(platform.shell === undefined ? {} : { shell: platform.shell })}
           {...(platform.signal === undefined ? {} : { signal: platform.signal })}
+          {...(platform.listChooser ? { listChooser: true } : {})}
           {...(platform.battery === undefined ? {} : { battery: platform.battery })}
           {...(platform.bluetoothAsk === undefined ? {} : { bluetoothAsk: platform.bluetoothAsk })}
           {...(platform.systemSettings === undefined

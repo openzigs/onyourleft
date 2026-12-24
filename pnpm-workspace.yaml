@@ -53,14 +53,16 @@ engineStrict: true
 #                the native-project tooling, not in the app) pins 7.0.6; three
 #                Windows command-injection advisories, the critical one fixed in
 #                7.1.0 and the last in 7.1.1 (#3813). eslint already has 7.1.2.
-#   tar          @capacitor/cli (dev, as above) asks ^7.5.3; the 7.x line has
-#                22 high advisories fixed only in 8.0.0 and later (#3813). The
-#                CLI extracts its own bundled templates with `extract({file,
-#                cwd})`, which 8.x keeps; `check:capacitor` runs that path.
+#
+# ⚠️ plist has no floor on purpose, so `pnpm audit` still names one high advisory,
+# GHSA-rwwr-mcmf-whxp (#4673). It is in `parseBinary`, which the 3.1.1 installed
+# here does not have. @capacitor/cli, native-run and simple-plist (dev, as above)
+# all ask 3.x, and forcing 5.x breaks native-run: 5.x returns a <data> value as a
+# Uint8Array, not a Buffer, so it can no longer read an iPhone's or iPad's pair
+# record and `cap run ios` fails on a device, which no build or test here shows.
 overrides:
   'undici@>=8 <8.12.2': 8.13.1
   zod@<4.6.6: 4.6.7
   handlebars@<4.7.10: 4.7.10
   source-map-js@<1.2.2: 1.2.4
   cross-spawn@<7.1.1: 7.1.2
-  tar@<8.0.2: 8.1.5

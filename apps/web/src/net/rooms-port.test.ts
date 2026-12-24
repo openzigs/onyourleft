@@ -13,7 +13,6 @@ import {
 import { NO_CARD_DEVICE } from '../instance/testing';
 import { routeDigest } from '../rooms/share';
 import { createRoomsPort } from './rooms-port';
-import { testTrimKey } from '../detail/trim-key-testing';
 
 function port(
   instance: ScriptedInstance,
@@ -24,7 +23,7 @@ function port(
     ...NO_CARD_DEVICE,
     storage,
     zones: () => Promise.resolve(zones),
-    trimKey: testTrimKey,
+    builtInCourse: () => Promise.resolve(undefined),
     send: instance.send,
   });
 }
@@ -78,6 +77,29 @@ describe('making a room — #784', () => {
     });
     expect(answer).toEqual({ kind: 'refused', reason: 'start-in-a-zone' });
     expect(instance.seen).toEqual([]);
+  });
+
+  it('refuses a route that starts between a zone’s radius and its widest edge, before any request', async () => {
+    // 330 m from the centre of a 300 m zone, whose edge is drawn at up to 337.5 m.
+    const instance = new ScriptedInstance();
+    const answer = await port(instance, [zoneNorth(-330)]).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(answer).toEqual({ kind: 'refused', reason: 'start-in-a-zone' });
+    expect(instance.seen).toEqual([]);
+    // Past that edge the same route is sent.
+    const clear = new ScriptedInstance();
+    const made = await port(clear, [zoneNorth(-345)]).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(made.kind).toBe('created');
+    expect(clear.seen).toHaveLength(1);
   });
 
   it('refuses a route through a zone, and one ending in one, before any request', async () => {
@@ -141,7 +163,7 @@ describe('making a room — #784', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(
@@ -298,7 +320,7 @@ describe('blocking a rider from a race’s result — #1516', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: instance.send,
     });
     expect(await empty.blockRider('room-xyz', 1)).toEqual({
@@ -322,7 +344,7 @@ describe('the notice page the references link to — #1381', () => {
       ...NO_CARD_DEVICE,
       storage: { ...signedInStorage(), getItem: () => null },
       zones: () => Promise.resolve([]),
-      trimKey: testTrimKey,
+      builtInCourse: () => Promise.resolve(undefined),
       send: new ScriptedInstance().send,
     });
     expect(empty.noticePage()).toBeUndefined();
@@ -516,6 +538,209 @@ describe('a private lap race — #1912', () => {
         kind: 'refused',
         reason: 'instance-refused',
       });
+    }
+  });
+});
+
+describe('a room’s draft strength over the rooms routes — #4591', () => {
+  const ROW = {
+    place: 1,
+    displayName: 'Ann',
+    you: false,
+    finishMs: 60_000,
+    wattsPerKilogram: 4.2,
+    flags: [],
+  } as const;
+
+  it('names a race’s strength in the create only when it is not full, and keeps it with the room entered', async () => {
+    for (const [asked, sent] of [
+      [50, 50],
+      [0, 0],
+      [100, undefined],
+      [undefined, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      const answer = await port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        ...(asked === undefined ? {} : { draftStrengthPercent: asked }),
+      });
+      const body = instance.seen[0]?.body as Record<string, unknown>;
+      // An instance before #4591 refuses a body naming the field, so full strength names none.
+      expect('draftStrengthPercent' in body, String(asked)).toBe(sent !== undefined);
+      expect(body.draftStrengthPercent, String(asked)).toBe(sent);
+      expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+        sent ?? 100,
+      );
+    }
+  });
+
+  // The review of #4601: the form offers the slider whatever the instance is.
+  it('says an instance from before draft strengths is too old for a race below 100 %, not that it refused', async () => {
+    const instance = new ScriptedInstance();
+    const race = (draftStrengthPercent: number) =>
+      port(instance).create({
+        kind: 'race',
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        draftStrengthPercent,
+      });
+    const refusing = (fields: unknown, status = 400) => ({
+      status,
+      body: { error: { code: 'validation_failed', message: 'Invalid.', fields } },
+    });
+    // As an instance that reads no such field answers: it names the field.
+    const unread = { field: 'draftStrengthPercent', problem: 'is not part of a room' };
+    for (const fields of [[unread], [{ field: 'grades', problem: 'x' }, unread]]) {
+      instance.created = refusing(fields);
+      expect(await race(50)).toStrictEqual({
+        kind: 'refused',
+        reason: 'instance-without-draft-strength',
+      });
+    }
+    // Any other field it names is an ordinary refusal, as is another status.
+    instance.created = refusing([{ field: 'grades', problem: 'x' }]);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    instance.created = refusing([unread], 409);
+    expect(await race(50)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+    // And a body that named no strength was not refused for one.
+    instance.created = refusing([unread]);
+    expect(await race(100)).toStrictEqual({ kind: 'refused', reason: 'instance-refused' });
+  });
+
+  it('never names a strength for a group ride, where each rider has their own', async () => {
+    const instance = new ScriptedInstance();
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      draftStrengthPercent: 50,
+      route: ROUTE,
+    });
+    expect(answer.kind).toBe('created');
+    expect(instance.seen[0]?.body).not.toHaveProperty('draftStrengthPercent');
+    expect(answer.kind === 'created' ? answer.room.draftStrengthPercent : 'not made').toBe(
+      undefined,
+    );
+  });
+
+  it('reads a joined room’s strength, and takes one that is not a whole percent from 0 to 100 as not said', async () => {
+    const { gpx, sha256 } = await roomRoute();
+    for (const [said, read] of [
+      [35, 35],
+      [0, 0],
+      [100, 100],
+      [undefined, undefined],
+      [101, undefined],
+      [-1, undefined],
+      [12.5, undefined],
+      ['50', undefined],
+      [null, undefined],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      instance.offer('room-xyz', 'race', gpx, sha256);
+      instance.joined = {
+        status: 200,
+        body: {
+          ...(instance.joined.body as object),
+          ...(said === undefined ? {} : { draftStrengthPercent: said }),
+        },
+      };
+      const answer = await port(instance).join('ABCDE-FGHJK-MNPQR');
+      expect(answer.kind, String(said)).toBe('joined');
+      expect(answer.kind === 'joined' ? answer.room.draftStrengthPercent : 'not joined').toBe(read);
+    }
+  });
+
+  it('reads how a race drafted off its result, and says nothing where the instance says nothing', async () => {
+    const instance = new ScriptedInstance();
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: true, draftStrengthPercent: 50 },
+    };
+    expect(await port(instance).results('room-xyz')).toEqual({
+      kind: 'result',
+      rows: [ROW],
+      draft: { drafting: true, strengthPercent: 50 },
+    });
+    instance.results = {
+      status: 200,
+      body: { rows: [ROW], drafting: false, draftStrengthPercent: 100 },
+    };
+    expect(await port(instance).results('room-xyz')).toMatchObject({
+      draft: { drafting: false, strengthPercent: 100 },
+    });
+    // A build before #4591, and a strength that does not read: the rows, and no draft.
+    for (const extra of [{}, { drafting: true }, { drafting: true, draftStrengthPercent: 250 }]) {
+      instance.results = { status: 200, body: { rows: [ROW], ...extra } };
+      const answer = await port(instance).results('room-xyz');
+      expect(answer).toEqual({ kind: 'result', rows: [ROW] });
+    }
+  });
+});
+
+describe('a room made on this device, and a room joined — #4716', () => {
+  const LISTED = {
+    roomId: 'room-pub',
+    kind: 'group',
+    ridingPosition: 'hoods',
+    drafting: true,
+    loop: false,
+    startsAt: 1_790_001_800,
+    lengthMetres: 3_000,
+    climbMetres: 24,
+  } as const;
+
+  it('marks every room it made as made here: a group ride, a race and a listed room', async () => {
+    for (const [kind, startsAt] of [
+      ['group', undefined],
+      ['race', undefined],
+      ['group', LISTED.startsAt],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      if (startsAt !== undefined) {
+        instance.created = { status: 200, body: { roomId: 'room-pub', routeSha256: 'x' } };
+      }
+      const answer = await port(instance).create({
+        kind,
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        startsAt,
+      });
+      expect(answer.kind, kind).toBe('created');
+      expect(answer.kind === 'created' ? answer.room.madeHere : 'not made', kind).toBe(true);
+    }
+  });
+
+  it('marks no room it joined, its own maker’s included: by the code, and from the listing', async () => {
+    const { gpx, sha256 } = await roomRoute();
+    for (const creator of [false, true]) {
+      const instance = new ScriptedInstance();
+      instance.offer('room-xyz', 'group', gpx, sha256, true, creator);
+      const answer = await port(instance).join('ABCDE-FGHJK-MNPQR');
+      expect(answer.kind, String(creator)).toBe('joined');
+      const room = answer.kind === 'joined' ? answer.room : undefined;
+      expect(room?.madeIt, String(creator)).toBe(creator);
+      expect(room?.madeHere, String(creator)).toBeUndefined();
+      // The scripted answer names no strength, as an instance before #4591 does:
+      // that absence is what the room panel reads, so it is kept as absence.
+      expect(room?.draftStrengthPercent, String(creator)).toBeUndefined();
+
+      const listing = new ScriptedInstance();
+      listing.list(LISTED, gpx, sha256);
+      listing.joinedPublic = {
+        status: 200,
+        body: { ...(listing.joinedPublic.body as object), creator },
+      };
+      const listed = await port(listing).joinPublic(LISTED);
+      expect(listed.kind, String(creator)).toBe('joined');
+      const fromTheListing = listed.kind === 'joined' ? listed.room : undefined;
+      expect(fromTheListing?.madeIt, String(creator)).toBe(creator);
+      expect(fromTheListing?.madeHere, String(creator)).toBeUndefined();
     }
   });
 });

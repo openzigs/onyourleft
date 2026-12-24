@@ -176,11 +176,13 @@ describe('making a public room — #788', () => {
     // A private room first: it is not one of the three.
     await madeRoom(w, anna.token);
     for (let n = 0; n < PUBLIC_ROOMS_PER_ATHLETE_PER_DAY; n += 1) {
-      await madePublicRoom(w, anna.token, 30, { gpx: `${roomBody().gpx as string}${String(n)}` });
+      await madePublicRoom(w, anna.token, 30, {
+        gpx: `${roomBody().gpx as string}<!-- ${String(n)} -->`,
+      });
     }
     const fourth = await w.call('POST', '/v1/rooms', {
       token: anna.token,
-      body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}-4` }),
+      body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}<!-- 4 -->` }),
     });
     expect(fourth.status).toBe(429);
     // Nothing of the fourth is kept: not a room, not its route (the
@@ -195,7 +197,7 @@ describe('making a public room — #788', () => {
       (
         await w.call('POST', '/v1/rooms', {
           token: anna.token,
-          body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}-5` }),
+          body: publicRoomBody(w, 30, { gpx: `${roomBody().gpx as string}<!-- 5 -->` }),
         })
       ).status,
     ).toBe(200);
@@ -268,10 +270,22 @@ describe('the listing — #788, ADR 0028 D-7.1', () => {
         (name) => made[name],
       ),
     );
+    // #4591: each race's own draft strength, and full for one that named none.
+    w.clock.ms += 1000;
+    const weak = await madePublicRoom(w, (await adultIn(w)).token, 0, {
+      startsAt: base + 120 * 60,
+      draftStrengthPercent: 35,
+    });
+    const strengths = new Map(
+      (await listed(w, viewer.token)).map((each) => [each.roomId, each.draftStrengthPercent]),
+    );
+    expect(strengths.get(weak.roomId)).toBe(35);
+    expect(strengths.get(made.middle as string)).toBe(100);
     // What a listed room says — and no slot, flag or score besides.
     for (const room of rooms) {
       expect(Object.keys(room).sort()).toEqual([
         'climbMetres',
+        'draftStrengthPercent',
         'drafting',
         'kind',
         'lengthMetres',
@@ -347,6 +361,7 @@ describe('joining from the listing — #788', () => {
       kind: 'race',
       ridingPosition: 'hoods',
       drafting: true,
+      draftStrengthPercent: 100,
       loop: false,
       routeSha256: room.routeSha256,
       creator: false,

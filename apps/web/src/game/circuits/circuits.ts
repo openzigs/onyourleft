@@ -7,8 +7,9 @@
  * Each file under `data/` becomes a ridable route whose id is in the
  * `circuit:` namespace (`@onyourleft/store` §`circuitRouteId`), which no saved
  * route's id may carry. So a circuit is never a `RouteRecord`: it is not
- * saved, synced, exported or shared, and it is never a room's course (D-8.1,
- * D-8.2). The files are in the app bundle, each its own chunk loaded on first
+ * saved, synced, exported or shared (D-8.2). Since #4590 (ADR 0115) it may be
+ * a room's course, which names it by that id and sends none of it. The
+ * files are in the app bundle, each its own chunk loaded on first
  * use, so a race on one needs no instance and no network (D-8.3).
  *
  * `main.tsx` hands {@link loadBuiltInCircuits} to the game as

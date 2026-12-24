@@ -92,7 +92,7 @@ import {
 } from '../src/game/bicycle';
 import { hitLook, lapRaceInView, laneLateral } from '../src/game/lap-race/in-view';
 import type { CameraPose, GameView, RiderMarker, SceneFrame } from '../src/game/port';
-import type { WorldStyle } from '../src/game/world';
+import { groundColourIn, SNOW_BAND_METRES, type WorldStyle } from '../src/game/world';
 
 import {
   chaseRider,
@@ -111,6 +111,8 @@ import {
 } from './rider-fade-probe';
 import { retainedFrame } from '../src/game/frame-testing';
 import {
+  EDGE_LINE_WIDTH_METRES,
+  ROAD_COLOUR,
   ROAD_WIDTH_METRES,
   corridorOrigin,
   drawnRoadFrame,
@@ -128,6 +130,7 @@ import {
   qualitySettings,
   REALISTIC_LADDER,
   RIDER_SHADOW_MAP_RUNG,
+  type EdgeSmoothing,
   type QualitySettings,
 } from '../src/game/quality';
 import {
@@ -218,6 +221,16 @@ import {
   valleyHazeFactor,
   type LinearColour,
 } from '../src/game/realistic-light';
+import {
+  agxToneMapped,
+  CLEAR_DAY_LIGHT,
+  GRASS_TONE_FADE_METRES,
+  SNOW_GRAIN_FADE_METRES,
+  tarmacColour,
+  TARMAC_TONE_FADE_METRES,
+  VERGE_BREAKUP_FADE_METRES,
+} from '../src/game/realistic-look';
+import type { ParkedCar } from '../src/game/parked-cars';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -267,6 +280,9 @@ import {
   roadWearOf,
   groundBlendOf,
   realisticSurfacesOf,
+  shadeBakedWhole,
+  shadeFilePicture,
+  shadeWindowOf,
   realisticSurfaceUniformsOf,
   impostorsLitOf,
   foliageStillOf,
@@ -277,6 +293,7 @@ import {
   logosShownOf,
   furnitureCountsOf,
   furnitureShownOf,
+  parkedCarStatsOf,
   doorPathsDrawnOf,
   doorPathsShownOf,
   pavementsShownOf,
@@ -333,6 +350,13 @@ import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
 import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import {
+  CROWN_MIDDLE_SHARE,
+  SHADE_PIECES,
+  sunAxes,
+  type ShadeFile,
+  type ShadeVector,
+} from '../src/game/shade-window';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import {
@@ -373,7 +397,12 @@ import {
   trianglesInMultiDraw,
   watchMultiDraws,
 } from './realistic/draws';
-import { FRESNEL_CONTROL, FRESNEL_REFERENCE, WATER_BAND_ROWS } from './realistic-surfaces-fixture';
+import {
+  ASPHALT_MEAN,
+  FRESNEL_CONTROL,
+  FRESNEL_REFERENCE,
+  WATER_BAND_ROWS,
+} from './realistic-surfaces-fixture';
 import {
   scatterSeed,
   STRUCTURE_KINDS,
@@ -683,6 +712,8 @@ declare global {
        * buffer — #424's first criterion. @see riderExtent
        */
       readonly riderFrame: { readonly landscape: RiderExtent; readonly portrait: RiderExtent };
+      /** #4638: each edge smoothing's frame against the unsmoothed one. @see smoothedFrames */
+      readonly edgeSmoothing: readonly SmoothedFrame[];
       /**
        * #783: a remote rider's name, and where the renderer drew that rider,
        * at the same two shapes. @see nameTagProbe
@@ -1304,6 +1335,143 @@ function riderExtent(width: number, height: number): RiderExtent {
     right: (highColumn + 1) / width,
     pixels,
   };
+}
+
+/** One edge smoothing's frame against the same frame drawn straight to the canvas — #4638. */
+export interface SmoothedFrame {
+  readonly mode: EdgeSmoothing;
+  /** The pixels read: the whole frame. */
+  readonly pixels: number;
+  /** How many differ from the unsmoothed frame's in red, green or blue. */
+  readonly changed: number;
+  /** The mean of red, green and blue over the frame: the unsmoothed frame's, then this one's. */
+  readonly meanLevel: readonly [number, number];
+  /** The largest difference in one channel of one pixel in the frame's top tenth, which is sky. */
+  readonly skyDifference: number;
+  /**
+   * The largest difference between the two frames' mean levels in any one of
+   * {@link SMOOTHED_BANDS} bands across the frame. A smoothing moves a level
+   * along an edge and hands it to the pixel beside it, so a band keeps its
+   * own; a frame toned or fogged another way does not.
+   */
+  readonly bandDifference: number;
+}
+
+/** How many bands {@link SmoothedFrame.bandDifference} cuts a frame into, sky to near road. */
+const SMOOTHED_BANDS = 12;
+
+/**
+ * **A frame drawn through a smoothing's target is the canvas's own picture,
+ * with its edges smoothed** — #4638, in a real context.
+ *
+ * `three-renderer.ts` §`EdgeSmoother` draws the world into a render target
+ * and then one pass to the canvas, and three treats a target differently from
+ * the canvas three ways (no tone mapping, a linear colour space, fog and every
+ * other unlit colour converted). Its target is marked the way three marks a
+ * WebXR layer's so that none of the three applies, and that mark is three's
+ * INTERNAL contract: a three upgrade that stops honouring it leaves every
+ * jsdom test green over a frame of another brightness. So the same frame is
+ * drawn straight to the canvas and through each smoothing, and what moved is
+ * counted: a smoothing changes the pixels along an edge and no others.
+ *
+ * With the rider and nothing else that moves, as {@link riderExtent}: the
+ * rider, the road's edges and the horizon are the edges, and the sky over
+ * them is the flat field no smoothing has a reason to touch.
+ */
+function smoothedFrames(width: number, height: number): readonly SmoothedFrame[] {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const view = threeGameRenderer.create(canvas, NO_RIDER_SHADOWS);
+  view.resize(width, height);
+  const profile = levelRoute();
+  const start = atStartLine(profile);
+  const whole = sceneFrame({
+    profile,
+    origin: corridorOrigin(profile),
+    state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+  });
+  const frame: SceneFrame = { ...whole, scatter: [] };
+  const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+  if (gl === null) {
+    view.destroy();
+    return [];
+  }
+  const measured = smoothingsAgainstPlain(view, gl, frame, NO_RIDER_SHADOWS, width, height);
+  view.destroy();
+  return measured;
+}
+
+/**
+ * `frame` drawn on `rung` straight to the canvas and through each smoothing,
+ * and what moved. The view is left on `rung` with no smoothing. The realistic
+ * load calls it with its own view, because only that world is toned (AgX) and
+ * fogged from #703's table, and only that world is smoothed on a rider's
+ * device (`quality.ts` §`smoothedRung`).
+ */
+function smoothingsAgainstPlain(
+  view: ReturnType<typeof threeGameRenderer.create>,
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+  frame: SceneFrame,
+  rung: QualitySettings,
+  width: number,
+  height: number,
+): readonly SmoothedFrame[] {
+  // Twice each, and only the second read. @see riderExtent
+  const drawn = (mode: EdgeSmoothing): Uint8Array => {
+    view.setQuality({ ...rung, edgeSmoothing: mode });
+    view.render(frame);
+    view.render(frame);
+    return readRegion(gl, 0, 0, width, height);
+  };
+  const plain = drawn('none');
+  const level = (pixels: Uint8Array): number => {
+    let sum = 0;
+    for (let at = 0; at < pixels.length; at += 4) {
+      sum += (pixels[at] as number) + (pixels[at + 1] as number) + (pixels[at + 2] as number);
+    }
+    return sum / ((pixels.length / 4) * 3);
+  };
+  const bands = (pixels: Uint8Array): number[] =>
+    Array.from({ length: SMOOTHED_BANDS }, (_, band) =>
+      level(
+        pixels.subarray(
+          Math.floor((height * band) / SMOOTHED_BANDS) * width * 4,
+          Math.floor((height * (band + 1)) / SMOOTHED_BANDS) * width * 4,
+        ),
+      ),
+    );
+  const plainBands = bands(plain);
+  // `readPixels` rows run from the BOTTOM, so the top tenth is the last rows.
+  const skyFrom = Math.floor(height * 0.9) * width * 4;
+  const measured = (['fxaa', 'msaa'] as const).map((mode): SmoothedFrame => {
+    const smoothed = drawn(mode);
+    let changed = 0;
+    let skyDifference = 0;
+    for (let at = 0; at < smoothed.length; at += 4) {
+      let most = 0;
+      for (let channel = 0; channel < 3; channel += 1) {
+        most = Math.max(
+          most,
+          Math.abs((smoothed[at + channel] as number) - (plain[at + channel] as number)),
+        );
+      }
+      if (most > 0) changed += 1;
+      if (at >= skyFrom) skyDifference = Math.max(skyDifference, most);
+    }
+    return {
+      mode,
+      pixels: width * height,
+      changed,
+      meanLevel: [level(plain), level(smoothed)],
+      skyDifference,
+      bandDifference: Math.max(
+        ...bands(smoothed).map((each, band) => Math.abs(each - (plainBands[band] as number))),
+      ),
+    };
+  });
+  view.setQuality(rung);
+  return measured;
 }
 
 /**
@@ -7759,6 +7927,203 @@ async function worldArrivalProbe(
   };
 }
 
+/** @see streetArrivalProbe */
+export interface StreetArrivalMeasurement {
+  readonly measured: boolean;
+  /** Pieces of street furniture drawn on the last frame before the street's: none. */
+  readonly piecesBefore: number;
+  /** Pieces drawn on the street's frame, by kind. */
+  readonly pieces: Readonly<Record<string, number>>;
+  /** Parked cars drawn on the street's frame. */
+  readonly cars: number;
+  /** Programs linked inside the street's frame by a view prepared first, as `GameView` prepares it. */
+  readonly preparedLinks: number;
+  /** And by a view drawn at once: the control, whose street's frame must build some. */
+  readonly unpreparedLinks: number;
+  /** Programs linked while the prepared view was prepared: all of them, before the ride. */
+  readonly linksInPrepare: number;
+  /** Pixels of the street's frame, and how many the two views' pictures of it disagree about. */
+  readonly pixels: number;
+  readonly pixelsDiffering: number;
+  /** How many differ from the picture's first pixel: that it is a picture. */
+  readonly pixelsDrawn: number;
+  /** The comparison's control: how many the same view's frame before the street's differs by. */
+  readonly pixelsMovedOn: number;
+}
+
+const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
+  measured: false,
+  piecesBefore: 0,
+  pieces: {},
+  cars: 0,
+  preparedLinks: 0,
+  unpreparedLinks: 0,
+  linksInPrepare: 0,
+  pixels: 0,
+  pixelsDiffering: 0,
+  pixelsDrawn: 0,
+  pixelsMovedOn: 0,
+};
+
+/**
+ * **A street's furniture and a parked car coming into view mid-ride** —
+ * #4709, the browser half of its warm-up.
+ *
+ * On the ride screen a program was linked inside the frame the first piece of
+ * street furniture came into reach, one a surface, and inside the frame of
+ * the first parked car: `prepare` had built a program for each furniture mesh
+ * while it had no attribute, which is not the program a piece is drawn with,
+ * and the parked cars' belt was not made until its first car. Two fresh
+ * realistic views here, each on its own canvas and so its own context
+ * ({@link rideStartProbe} says why), ride open country — no street in reach,
+ * and a parked cars' view with no car, as a ride with a mapped corridor hands
+ * every frame — and then draw ONE frame beside a village with a car parked at
+ * its kerb:
+ *
+ * - **the control** draws at once, and must link programs inside the
+ *   street's frame — the stall's cause, reproduced;
+ * - **the product's order** awaits `prepare` with the open country's frame,
+ *   as `GameView` does, and must link NONE in the street's.
+ *
+ * Links are counted at WebGL's own `linkProgram`. Milliseconds are not
+ * asserted: a software rasteriser's are not the tablet's.
+ *
+ * ## And the view built a part a task draws the control's picture — #4709
+ *
+ * Behind a realistic ride's loading screen `GameView` now asks for its view
+ * in parts (`threeGameRenderer.createInParts`: the realistic belts one a
+ * task) and `prepare` writes its programs a slice a task, where both were
+ * one task each and froze the screen. So the product's half here is built
+ * that way, and the control is built in one go and never prepared: the
+ * street's frame is read back from each, and the two pictures must agree
+ * pixel for pixel. A belt built in another order would draw in another
+ * order, because every belt's mesh stands at the origin and three breaks
+ * that tie by the order they were made in; and a program prepared against
+ * another set of lamps would be built again inside the street's frame, which
+ * the link count above already holds at none. No view is built for this that
+ * was not built before: the nightly's load pays nothing more for it.
+ */
+async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
+  const WIDTH = 320;
+  const HEIGHT = 180;
+  const profile = northRouteForHarness();
+  const origin = corridorOrigin(profile);
+  const seed = scatterSeed(profile);
+  const { sites } = siteSpacing(profile);
+  const villages = [...Array(sites).keys()]
+    .map((index) => siteAt(profile, seed, index))
+    .filter((site) => site?.kind === 'village');
+  const paved = pavedPlotAlong(villages, seed);
+  if (paved === undefined) return NO_STREET_ARRIVAL;
+  const start = atStartLine(profile);
+  const frameAt = (distance: number, cars: readonly ParkedCar[] = []): SceneFrame => ({
+    ...lentSceneFrame({
+      profile,
+      origin,
+      state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+    }),
+    // A ride with a mapped corridor hands every frame its view, empty or not.
+    parkedCars: { cars },
+  });
+  // Open country: the first stretch of the road with no street in view at all.
+  let open = -1;
+  for (let distance = 200; distance < profile.totalDistance - 200 && open < 0; distance += 50) {
+    if (frameAt(distance).streets.length === 0 && frameAt(distance + 2).streets.length === 0) {
+      open = distance;
+    }
+  }
+  if (open < 0) return NO_STREET_ARRIVAL;
+  const beside = paved.along - 20;
+  const arriving = async (prepared: boolean) =>
+    countingLinks(async (links) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      const rung = REALISTIC_LADDER[0] as QualitySettings;
+      // #4709: the product's half is built a part a task, as a ride behind its loading screen is.
+      const view = prepared
+        ? await threeGameRenderer.createInParts?.(canvas, rung, () => false)
+        : threeGameRenderer.create(canvas, rung);
+      if (view === undefined) return undefined;
+      view.resize(WIDTH, HEIGHT);
+      const gl = canvas.getContext('webgl2');
+      const read = (): Uint8Array =>
+        gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
+      const beforePrepare = links();
+      if (prepared) {
+        // As `GameView` does: the first frame it builds is the one it prepares with.
+        await view.prepare(frameAt(open));
+      }
+      const linksInPrepare = links() - beforePrepare;
+      view.render(frameAt(open + 1));
+      view.render(frameAt(open + 2));
+      // Read back, which waits for the GPU as well.
+      const openCountry = read();
+      const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
+      // The street's frame: the village's furniture, and a car at its kerb.
+      const kerb = onTheRoad(frameAt(beside), 20, KERB_LATERAL_METRES - 1.2);
+      const car: ParkedCar = {
+        x: kerb.x,
+        y: kerb.y,
+        z: kerb.z,
+        heading: 0,
+        pitch: 0,
+        spot: 'kerb',
+        level: 'near',
+        look: 0,
+      };
+      const linked = links();
+      view.render(frameAt(beside, [car]));
+      const street = read();
+      const streetLinks = links() - linked;
+      const drawn = {
+        world: drawnWorldOf(view),
+        before,
+        pieces: { ...furnitureCountsOf(view) },
+        cars: parkedCarStatsOf(view)?.cars ?? 0,
+        streetLinks,
+        linksInPrepare,
+        openCountry,
+        street,
+      };
+      view.destroy();
+      return drawn;
+    });
+  // The control first, as in `rideStartProbe`.
+  const unprepared = await arriving(false);
+  const prepared = await arriving(true);
+  if (unprepared === undefined || prepared === undefined) return NO_STREET_ARRIVAL;
+  const first = prepared.street.slice(0, 4);
+  let pixelsDrawn = 0;
+  for (let at = 0; at < prepared.street.length; at += 4) {
+    if (
+      prepared.street[at] !== first[0] ||
+      prepared.street[at + 1] !== first[1] ||
+      prepared.street[at + 2] !== first[2]
+    ) {
+      pixelsDrawn += 1;
+    }
+  }
+  return {
+    // Both halves drew the realistic world and were read back, or neither measured it.
+    measured:
+      unprepared.world === 'realistic' &&
+      prepared.world === 'realistic' &&
+      prepared.street.length === WIDTH * HEIGHT * 4 &&
+      unprepared.street.length === prepared.street.length,
+    piecesBefore: prepared.before,
+    pieces: prepared.pieces,
+    cars: prepared.cars,
+    preparedLinks: prepared.streetLinks,
+    unpreparedLinks: unprepared.streetLinks,
+    linksInPrepare: prepared.linksInPrepare,
+    pixels: prepared.street.length / 4,
+    pixelsDiffering: pixelsChanged(unprepared.street, prepared.street),
+    pixelsDrawn,
+    pixelsMovedOn: pixelsChanged(prepared.openCountry, prepared.street),
+  };
+}
+
 /** @see presenceCostProbe */
 export interface PresenceCostMeasurement {
   readonly measured: boolean;
@@ -8713,12 +9078,18 @@ function foliageOrderOf(pieces: readonly DrawnPiece[]): FoliageOrder {
 
 /** What {@link groundBlobProbe} measures — #620. Every colour is a mean of sRGB bytes. */
 export interface GroundBlobMeasurement {
-  /** The ground at the tree's blob's middle, and 5 m from it, with the blobs drawn. */
+  /** The ground at the tree's blob's middle, and 5 m from it, with the blobs drawn, on evened ground. */
   readonly probe: readonly number[];
   readonly reference: readonly number[];
   /** The same two points with the blobs hidden — the control. */
   readonly probeHidden: readonly number[];
   readonly referenceHidden: readonly number[];
+  /**
+   * The widest any channel ranges over the two strips the control is read
+   * from, in bytes: that the ground WAS evened, and that nothing stands in
+   * front of it — #4702.
+   */
+  readonly evenedRange: number;
   /** How far the probe is from the blob's middle as a share of its rim, and whether no tree covers it. */
   readonly probeRim: number;
   readonly probeClear: boolean;
@@ -8800,6 +9171,7 @@ const NO_GROUNDING: GroundBlobMeasurement = {
   reference: [],
   probeHidden: [],
   referenceHidden: [],
+  evenedRange: 255,
   probeRim: 0,
   probeClear: false,
   referenceRim: 0,
@@ -8816,6 +9188,53 @@ const NO_GROUNDING: GroundBlobMeasurement = {
   triangles: 0,
   woodedBlobs: 0,
   woodedTriangles: 0,
+};
+
+/**
+ * One block of ground read off the drawing buffer — #4728. Every figure is of
+ * sRGB bytes, and the last three are shares of the block's mean luminance, so
+ * that white ground and green are compared like for like.
+ */
+export interface GroundGrain {
+  /** The block's mean colour. */
+  readonly mean: readonly number[];
+  /**
+   * How far a pixel's colour is from the block's own colour at that pixel's
+   * brightness, in the channel that is furthest, as a mean over the block:
+   * the grain's COLOUR. Ground that is only lighter and darker reads nought.
+   */
+  readonly tint: number;
+  /** The mean step in luminance between a pixel and the next one along its row: streaks a pixel wide. */
+  readonly streaks: number;
+  /** The mean step in luminance between a pixel and the one eight along its row: soft unevenness. */
+  readonly unevenness: number;
+}
+
+/** What {@link nearSnowProbe} measures — #4728. */
+export interface NearSnowMeasurement {
+  /** Metres in front of the camera the block's middle is. */
+  readonly metres: number;
+  /** Whether the whole block is in the frame. */
+  readonly inFrame: boolean;
+  /** The block under full snow, as the product draws it. */
+  readonly snow: GroundGrain;
+  /** THE CONTROL: the same block of the same frame with no snow — the grass. */
+  readonly grass: GroundGrain;
+  /** The snow again with every photograph at its mean and the surface detail off: a flat sheet. */
+  readonly evened: GroundGrain;
+  /** The widest any channel ranges over the evened block, in bytes: that nothing but ground is in it. */
+  readonly evenedRange: number;
+}
+
+const NO_GRAIN: GroundGrain = { mean: [], tint: 0, streaks: 0, unevenness: 0 };
+
+const NO_NEAR_SNOW: NearSnowMeasurement = {
+  metres: 0,
+  inFrame: false,
+  snow: NO_GRAIN,
+  grass: NO_GRAIN,
+  evened: NO_GRAIN,
+  evenedRange: 255,
 };
 
 /**
@@ -9490,6 +9909,12 @@ export interface RealisticMeasurement {
   readonly surfacePrograms: SurfaceProgramMeasurement;
   /** #1523: the bounded surfaces against the unbounded, read back. @see surfaceBoundsProbe */
   readonly surfaceBounds: SurfaceBoundsMeasurement;
+  /** #4639: the road's hue, the tarmac's tone and the grass, read off the buffer. @see surfaceLookProbe */
+  readonly surfaceLook: SurfaceLookMeasurement;
+  /** #4682: the shade worked out on the device, read off the buffer. @see shadeProbe */
+  readonly shade: ShadeMeasurement;
+  /** #4723: each distance fade of the road and the ground, read at known distances. @see distanceFadeProbe */
+  readonly distanceFades: DistanceFadeMeasurement;
   /** #1523: the wooded frame with the firs' depth pre-pass and without, read back. @see firPrepassProbe */
   readonly firPrepass: FirPrepassMeasurement;
   /** #1534: the vegetation drawn on a village's ground, cleared and not. @see settlementClearingProbe */
@@ -9500,6 +9925,8 @@ export interface RealisticMeasurement {
   readonly logos: LogoMeasurement;
   /** #629: a lake's near and grazing water, reflecting and held. @see waterReflectionProbe */
   readonly waterReflection: WaterReflectionMeasurement;
+  /** #4638: each edge smoothing's realistic frame against the unsmoothed one. @see smoothingsAgainstPlain */
+  readonly edgeSmoothing: readonly SmoothedFrame[];
   /**
    * #622: visible meshes that three fogs, in the realistic frame and in the
    * same frame drawn stylised — how many breathe the realistic air, and how
@@ -9520,6 +9947,11 @@ export interface RealisticMeasurement {
    * at once and after `prepare`. @see worldArrivalProbe
    */
   readonly worldArrival: RideStartMeasurement;
+  /**
+   * #4709: a street's furniture and a parked car coming into view, on a view
+   * drawn at once and on one prepared first. @see streetArrivalProbe
+   */
+  readonly streetArrival: StreetArrivalMeasurement;
   /**
    * #618: milliseconds from asking for the world to the first realistic frame
    * finished on this machine's GPU — the load, a view, and the frame that
@@ -9690,6 +10122,8 @@ export interface RealisticMeasurement {
   readonly tint: TintMeasurement;
   /** #620: the ground under a tree's blob and 5 m from it, with and without the blobs. @see groundBlobProbe */
   readonly grounding: GroundBlobMeasurement;
+  /** #4728: the snow beside the rider, read back, against the grass there. @see nearSnowProbe */
+  readonly nearSnow: NearSnowMeasurement;
   /** #624: the front tyre's tread, read back, with and without its normal map. @see treadProbe */
   readonly tread: TreadMeasurement;
   /** #623: the rider's back, read back, with the kit and in its mean colour. @see kitProbe */
@@ -9910,8 +10344,11 @@ const WEAR_PROBE_AHEAD: readonly number[] = [14, 15, 16, 17, 18, 19, 20, 21, 22,
  * 7.7 % with the wear off, which is no control at all. On a slant the strip
  * crosses the tile's columns as it goes, and the photograph averages out.
  */
-function slantedLevelRoute(grade = 0): ReturnType<typeof northRoute> {
-  const bearing = (WEAR_PROBE_BEARING_DEGREES * Math.PI) / 180;
+function slantedLevelRoute(
+  grade = 0,
+  bearingDegrees = WEAR_PROBE_BEARING_DEGREES,
+): ReturnType<typeof northRoute> {
+  const bearing = (bearingDegrees * Math.PI) / 180;
   const metresPerDegree = 111_320;
   const points: RoutePoint[] = [];
   for (let along = 0; along <= 2_000; along += 10) {
@@ -10281,10 +10718,20 @@ const NO_SURFACE_PROGRAMS: SurfaceProgramMeasurement = {
   roadWearOff: NO_SURFACES,
 };
 
+/** The realistic surfaces as the product builds them: every shader, bounded. */
+const SURFACES_DRAWN: RealisticSurfaces = {
+  groundBlend: true,
+  roadWear: true,
+  bounded: true,
+  tarmacHue: true,
+  variation: true,
+  shade: true,
+};
+
 /** @see SurfaceProgramMeasurement */
 function surfaceProgramProbe(view: GameView, frame: SceneFrame): SurfaceProgramMeasurement {
   const read = (groundBlend: boolean, roadWear: boolean): SurfaceUniforms => {
-    realisticSurfacesOf(view, { groundBlend, roadWear, bounded: true });
+    realisticSurfacesOf(view, { ...SURFACES_DRAWN, groundBlend, roadWear });
     view.render(frame);
     return realisticSurfaceUniformsOf(view) ?? NO_SURFACES;
   };
@@ -10378,7 +10825,7 @@ function surfaceBoundsProbe(
     view.render(frame);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
-  const product: RealisticSurfaces = { groundBlend: true, roadWear: true, bounded: true };
+  const product = SURFACES_DRAWN;
   const read = (frame: SceneFrame | undefined): SurfaceBoundsFrame => {
     if (frame === undefined) return NO_BOUNDS_FRAME;
     const reference = whole(frame, { ...product, bounded: false });
@@ -10434,6 +10881,809 @@ function surfaceBoundsProbe(
   const road = read({ ...riding(route, distance), markers: [], scatter: [] });
   const bank = read(steepBankFrame(riding));
   return { measured: true, distance, patchAhead, road, bank };
+}
+
+/**
+ * #4639 — one level road frame drawn three ways and read back whole: as the
+ * product draws it, with the photograph's hue out (`tarmacHue: false`) and
+ * with the surfaces' variation out (`variation: false`). Everything else in
+ * the three frames is the same, so what differs between two of them is what
+ * that part DREW, which a program's key and its uniforms cannot say.
+ */
+export interface SurfaceLookMeasurement {
+  readonly measured: boolean;
+  /**
+   * The carriageway's albedo with the hue over without it, a channel each: the
+   * light, the exposure and the grain are the same in both and cancel.
+   */
+  readonly hue: LinearColour;
+  /** The same ratio by `tarmacColour`, from the level tint and {@link ASPHALT_MEAN}. */
+  readonly huePredicted: LinearColour;
+  /** Paint: how many samples were read, and the most any channel of any moved with the hue. */
+  readonly paintSamples: number;
+  readonly paintLargest: number;
+  /** Of the carriageway's samples, the share the variation moved in any channel. */
+  readonly tarmacToned: number;
+  /**
+   * What the variation does to the ground's blue over its red, as a share of
+   * what it was, in the worn band and past it: earth is far less blue.
+   */
+  readonly wornBlue: number;
+  readonly grassBlue: number;
+  /** The most it moved any grass sample past the worn band, as a share of its luminance. */
+  readonly grassLargest: number;
+}
+
+const NO_SURFACE_LOOK: SurfaceLookMeasurement = {
+  measured: false,
+  hue: [0, 0, 0],
+  huePredicted: [0, 0, 0],
+  paintSamples: 0,
+  paintLargest: 0,
+  tarmacToned: 0,
+  wornBlue: 0,
+  grassBlue: 0,
+  grassLargest: 0,
+};
+
+/** How bright a drawn sample is for {@link surfaceLookProbe} to call it paint: tarmac reads about 0.08. */
+const PAINT_LUMINANCE = 0.45;
+
+/** The scene colour that the graded AgX draws as `drawn`, by a damped fixed point in log space. */
+function beforeToneMapping(drawn: LinearColour): LinearColour {
+  let scene: LinearColour = [0.1, 0.1, 0.1];
+  for (let step = 0; step < 80; step += 1) {
+    const at = agxToneMapped(scene, 1, true);
+    scene = [0, 1, 2].map(
+      (channel) =>
+        (scene[channel] as number) *
+        Math.sqrt(Math.max(1e-6, drawn[channel] as number) / Math.max(1e-6, at[channel] as number)),
+    ) as unknown as LinearColour;
+  }
+  return scene;
+}
+
+/** @see SurfaceLookMeasurement */
+function surfaceLookProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  riding: (profile: ReturnType<typeof northRoute>, distance: number) => SceneFrame,
+): SurfaceLookMeasurement {
+  const frame: SceneFrame = { ...riding(slantedLevelRoute(), 400), markers: [], scatter: [] };
+  const whole = (surfaces: RealisticSurfaces): Uint8Array => {
+    realisticSurfacesOf(view, surfaces);
+    view.render(frame);
+    view.render(frame);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  // The street's pavements lie over the band the grass is worn in.
+  pavementsShownOf(view, false);
+  const noHue = whole({ ...SURFACES_DRAWN, tarmacHue: false });
+  const noVariation = whole({ ...SURFACES_DRAWN, variation: false });
+  // Last, so every probe after this one draws the product's surfaces.
+  const product = whole(SURFACES_DRAWN);
+  pavementsShownOf(view, true);
+
+  const byteAt = (ahead: number, across: number): number => {
+    const { x, y } = pixelFor(frame, canvas, onTheRoad(frame, ahead, across));
+    return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+  };
+  const range = (from: number, to: number, step: number): number[] =>
+    Array.from({ length: Math.round((to - from) / step) + 1 }, (_, index) => from + index * step);
+  const samples = (aheads: readonly number[], acrosses: readonly number[]): number[] =>
+    aheads.flatMap((ahead) => acrosses.map((across) => byteAt(ahead, across)));
+  const channels = [0, 1, 2] as const;
+  const colour = (pixels: Uint8Array, at: number): LinearColour =>
+    channels.map((channel) =>
+      srgbByteToLinear(pixels[at + channel] ?? 0),
+    ) as unknown as LinearColour;
+  const mean = (pixels: Uint8Array, places: readonly number[]): LinearColour =>
+    channels.map(
+      (channel) => places.reduce((sum, at) => sum + colour(pixels, at)[channel], 0) / places.length,
+    ) as unknown as LinearColour;
+  const luma = (each: LinearColour): number =>
+    0.2126 * each[0] + 0.7152 * each[1] + 0.0722 * each[2];
+  const step = (a: Uint8Array, b: Uint8Array, at: number): number =>
+    Math.max(
+      ...channels.map((channel) => Math.abs((a[at + channel] ?? 0) - (b[at + channel] ?? 0))),
+    );
+  const shareMoved = (at: number): number =>
+    Math.abs(luma(colour(product, at)) / luma(colour(noVariation, at)) - 1);
+
+  // The left lane between its paint, the lane the rider is not in.
+  const lane = samples(range(8, 40, 0.5), range(-2.6, -0.8, 0.2));
+  const drawn = beforeToneMapping(mean(product, lane));
+  const plain = beforeToneMapping(mean(noHue, lane));
+  const tint = channels.map((channel) =>
+    srgbByteToLinear((ROAD_COLOUR >> (16 - channel * 8)) & 0xff),
+  ) as unknown as LinearColour;
+  const predicted = tarmacColour(tint, ASPHALT_MEAN);
+  // Both edge lines, and of what stands there only what is white: no grass is.
+  const line = (ROAD_WIDTH_METRES - EDGE_LINE_WIDTH_METRES) / 2;
+  const edgeLine = samples(range(8, 30, 0.25), [-line, line]).filter(
+    (at) => luma(colour(noHue, at)) > PAINT_LUMINANCE,
+  );
+
+  const blueOverRed = (each: LinearColour): number => each[2] / each[0];
+  const blueMoved = (places: readonly number[]): number =>
+    blueOverRed(beforeToneMapping(mean(product, places))) /
+    blueOverRed(beforeToneMapping(mean(noVariation, places)));
+  const edge = ROAD_WIDTH_METRES / 2;
+  const ground = range(8, 30, 1);
+  // In the worn band, and in the grass well past it. ⚠️ Beside the EDGE: a band
+  // measured from the road's centre line lies wholly under the tarmac.
+  const worn = samples(ground, [-(edge + 0.6), -(edge + 1)]);
+  const grass = samples(ground, [-(edge + 6), -(edge + 7)]);
+  return {
+    measured: true,
+    hue: channels.map((channel) => drawn[channel] / plain[channel]) as unknown as LinearColour,
+    huePredicted: channels.map(
+      (channel) => predicted[channel] / tint[channel],
+    ) as unknown as LinearColour,
+    paintSamples: edgeLine.length,
+    paintLargest: Math.max(...edgeLine.map((at) => step(product, noHue, at))),
+    tarmacToned: lane.filter((at) => step(product, noVariation, at) > 0).length / lane.length,
+    wornBlue: blueMoved(worn),
+    grassBlue: blueMoved(grass),
+    grassLargest: Math.max(...grass.map(shareMoved)),
+  };
+}
+
+/** One strip of ground read off frames that differ in one thing — #4723. @see distanceFadeProbe */
+export interface FadeStation {
+  /**
+   * Metres in front of the camera along its line of sight of the ground drawn
+   * at the MIDDLE of the strip's row of pixels, which is where a fragment is
+   * shaded: what its view depth is. Not the point the strip was asked for,
+   * which far away is a row or more nearer. Where the ground is not level
+   * across the strip, the nearest of its middle and its two ends.
+   */
+  readonly metres: number;
+  /** The most any channel of any pixel of the strip differs between the two frames, in bytes. */
+  readonly most: number;
+  /** How many of the strip's pixels differ at all. */
+  readonly changed: number;
+  /**
+   * How many pixels the strip has that no nearer strip of the same read has:
+   * every pixel of the drawing buffer is counted once.
+   */
+  readonly pixels: number;
+  /** Whether the whole strip is in the frame. */
+  readonly inFrame: boolean;
+}
+
+/** One distance fade, read at strips nearer than it begins and further than it ends — #4723. */
+export interface FadeMeasurement {
+  /** Where the program says the fade begins and where it is complete, in metres in front of the camera. */
+  readonly metres: readonly [number, number];
+  readonly stations: readonly FadeStation[];
+}
+
+/** What {@link distanceFadeProbe} measures — #4723. */
+export interface DistanceFadeMeasurement {
+  /** The carriageway, with the surfaces' variation and without: the tarmac's tone. */
+  readonly tarmac: FadeMeasurement;
+  /** The grass past the worn verge, with the variation and without: the grass's tone. */
+  readonly grass: FadeMeasurement;
+  /**
+   * The worn verge on black ground, where it is all that is drawn, from where
+   * the rider is against from {@link FADE_SHIFT_METRES} further up the road:
+   * the verge's break-up, which is new every metre.
+   */
+  readonly verge: FadeMeasurement;
+  /** The ground under full snow, with its own photograph and with another in its place: the snow's grain. */
+  readonly snow: FadeMeasurement;
+  /** THE CONTROL for {@link snow}: the same strips with no snow, the two photographs again. */
+  readonly snowless: readonly FadeStation[];
+}
+
+const NO_FADE: FadeMeasurement = { metres: [0, 0], stations: [] };
+
+const NO_DISTANCE_FADES: DistanceFadeMeasurement = {
+  tarmac: NO_FADE,
+  grass: NO_FADE,
+  verge: NO_FADE,
+  snow: NO_FADE,
+  snowless: [],
+};
+
+/**
+ * How far up the road the second rider of {@link distanceFadeProbe} stands
+ * from the first: over half a cycle of the verge's break-up (0.9 cycles a
+ * metre), so its noise is new.
+ */
+const FADE_SHIFT_METRES = 0.6;
+
+/**
+ * How many times the page's own frame {@link distanceFadeProbe} draws on,
+ * each way: **2**, so 1 280 × 720. On the page's 640 × 360 a row of pixels
+ * 165 m out is 50 m of road, and the tarmac past its fade's end was four
+ * pixels (#4737's review). Here it is 38, of which a fade that never begins
+ * moves 10. ⚠️ Not 3: that read 100 and moved 34, and the probe then took
+ * 22.8 s of the page's load on CI's runner, where at the page's own frame
+ * it took 2.3 s. The load's budget is not this probe's to spend.
+ */
+const FADE_FRAME_SCALE = 2;
+
+/** Metres up the road from the rider, `count` of them from `from` every `step`. */
+const stationsAhead = (from: number, step: number, count: number): number[] =>
+  Array.from({ length: count }, (_, index) => from + index * step);
+
+/**
+ * Each distance fade of the road's and the ground's programs, read at known
+ * distances — #4723.
+ *
+ * ⚠️ **Why this exists.** Four fades read the fragment's depth as
+ * `-vViewPosition.z`. three hands the fragment its view position already
+ * negated, so that is under zero for everything on screen and none of the
+ * four ever began. Their tests held the program's text and each function's
+ * arithmetic, and passed. This draws the frame and reads it.
+ *
+ * The level road with nothing standing beside it and NO FOG (the frame's
+ * world is handed with a fog density of nought), so that what a term draws
+ * 200 m away reaches the screen as strongly as what it draws beside the
+ * camera. Each strip is part of one row of pixels about a point on the ground,
+ * on a frame {@link FADE_FRAME_SCALE} times the page's each way. Its metres
+ * are the depth along the camera's line of sight of the ground at the MIDDLE
+ * of that row, worked out from the camera's rig: a fragment is shaded at its
+ * pixel's middle, so that is what `vViewPosition.z` is for every pixel of
+ * a strip of level ground (and the nearest of the strip's middle and ends
+ * where the ground beside the road is not level). ⚠️ Far away that is not
+ * the point asked for: a row is tens of metres of ground, and the middle of
+ * the row a point rounds to is the same distance or further, never nearer.
+ * So past each fade's end a point is
+ * asked for every metre, each pixel is counted ONCE whatever the number of
+ * points that land on it, and a strip is past the end only if its row's
+ * middle is. A fade is read as the difference between frames that differ in
+ * the one thing it fades:
+ *
+ * - **the tarmac's tone, the grass's tone**: the surfaces' variation built
+ *   in, and not ({@link realisticSurfacesOf}), on mid-grey ground, which
+ *   the tone moves the most bytes of. Past a fade's end the term is skipped,
+ *   so the two frames are the same there to the byte.
+ * - **the verge's break-up**: on BLACK ground, evened, the worn verge's
+ *   earth is the only thing the ground's program draws, and the break-up is
+ *   29 % of it either way. Two riders {@link FADE_SHIFT_METRES} apart: on a
+ *   level, straight road that moves every pixel's ground the same way and
+ *   changes nothing else, so what differs is the break-up's noise.
+ * - **the snow's grain**: the ground under full snow with its own
+ *   photograph, and with its normal map put in the photograph's place. Past
+ *   the fade's end the snow is drawn from the photograph's mean over itself,
+ *   which is 1 whatever the photograph, so the two frames are the same.
+ *   THE CONTROL is the same pair with no snow.
+ *
+ * ⚠️ **These terms are faint, and that is measured**: in the product's own
+ * air and on its own green the tones move a byte or two beside the camera.
+ * So the spec holds counts of changed pixels and exact equality past a
+ * fade's end, never a size in bytes.
+ */
+function distanceFadeProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  base: SceneFrame,
+  further: SceneFrame,
+  top: QualitySettings,
+  page: { readonly width: number; readonly height: number },
+): DistanceFadeMeasurement {
+  const bare = (frame: SceneFrame, groundColour: number): SceneFrame => ({
+    ...frame,
+    markers: [],
+    scatter: [],
+    streets: [],
+    world: { ...frame.world, fogDensity: 0, groundColour },
+  });
+  // Sized through the view (@see realisticProbe), and put back before this returns.
+  view.resize(page.width * FADE_FRAME_SCALE, page.height * FADE_FRAME_SCALE);
+  const grey = bare(base, 0x808080);
+  const { eye, target } = cameraRig(grey.camera);
+  const sight = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  const forward = {
+    x: (target.x - eye.x) / sight,
+    y: (target.y - eye.y) / sight,
+    z: (target.z - eye.z) / sight,
+  };
+  // The camera's up, per metre of depth, as `inTheFrame` has it: only its
+  // height matters here, because the camera's right is level.
+  const upY = grey.camera.headingX * forward.x + grey.camera.headingZ * forward.z;
+  const halfTangent = verticalHalfTangent(canvas.width / canvas.height);
+  const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+  // How much of a metre up the level road is a metre of depth.
+  const level = Math.hypot(forward.x, forward.z);
+  const depthOf = (point: { readonly x: number; readonly y: number; readonly z: number }): number =>
+    (point.x - eye.x) * forward.x + (point.y - eye.y) * forward.y + (point.z - eye.z) * forward.z;
+  const onGround = (ahead: number, across: number) => {
+    const flat = onTheRoad(grey, ahead, across);
+    return groundUnder(grey.terrain.mesh, grey.corridor.centre, flat.x, flat.z, under)
+      ? { ...flat, y: under.y }
+      : flat;
+  };
+  /**
+   * Strips about points `aheads` metres up the road and `across` metres right
+   * of its centre line, `reach` metres wide either side. `seen` is the pixels
+   * of the buffer an earlier strip of the same read has: a strip keeps only
+   * its new ones, and a strip with none is left out.
+   */
+  const stations = (
+    across: number,
+    reach: number,
+    aheads: readonly number[],
+    seen = new Set<number>(),
+  ) =>
+    aheads.flatMap((ahead) => {
+      const asked = onGround(ahead, across);
+      const y = Math.round(pixelFor(grey, canvas, asked).y);
+      // The ground at the row's MIDDLE, which is what is drawn in it: the ray
+      // through `y + 0.5` meets ground of a height this far out.
+      const rise = ((2 * (y + 0.5)) / canvas.height - 1) * halfTangent;
+      const depthAt = (height: number): number => (height - eye.y) / (forward.y + rise * upY);
+      // And the strip is laid out THERE, not at the point asked for: far away
+      // the two are a row apart, where a metre is fewer pixels, and a strip as
+      // wide as the nearer point's would spill onto the paint beside the lane.
+      const there = ahead + (depthAt(asked.y) - depthOf(asked)) / level;
+      const drawn = onGround(there, across);
+      const centre = pixelFor(grey, canvas, drawn);
+      const edge = pixelFor(grey, canvas, {
+        ...onTheRoad(grey, there, across + reach),
+        y: drawn.y,
+      });
+      // Ground is not level away from the road, and higher ground in a row is
+      // nearer ground: the strip's metres are its NEAREST, of its middle and
+      // its two ends, so that "past a fade's end" is true of all of it.
+      const metres = Math.min(
+        depthAt(drawn.y),
+        depthAt(onGround(there, across - reach).y),
+        depthAt(onGround(there, across + reach).y),
+      );
+      // `reach` metres either side as whole pixels, the outermost one's far
+      // edge within the reach; at least the one pixel.
+      const half = Math.max(
+        0,
+        Math.min(12 * FADE_FRAME_SCALE, Math.floor(Math.abs(edge.x - centre.x) - 0.5)),
+      );
+      const x = Math.round(centre.x) - half;
+      const width = half * 2 + 1;
+      const inFrame = x >= 0 && y >= 0 && x + width <= canvas.width && y < canvas.height;
+      const columns: number[] = [];
+      for (let column = x; column < x + width; column += 1) {
+        const pixel = y * canvas.width + column;
+        if (seen.has(pixel)) continue;
+        seen.add(pixel);
+        columns.push(column);
+      }
+      return columns.length === 0 ? [] : [{ metres, y, columns, inFrame }];
+    });
+  // A scene is settled on the page's own frame and drawn ONCE on the large
+  // one before it is read: what settles (a program built, a window baked) does
+  // not depend on the frame's size, and a large frame is four of the page's to
+  // draw. Four large frames a scene made this probe three times its cost.
+  const whole = (scene: SceneFrame): Uint8Array => {
+    view.resize(page.width, page.height);
+    for (let at = 0; at < 3; at += 1) view.render(scene);
+    view.resize(page.width * FADE_FRAME_SCALE, page.height * FADE_FRAME_SCALE);
+    view.render(scene);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  const compared = (
+    places: ReturnType<typeof stations>,
+    one: Uint8Array,
+    other: Uint8Array,
+  ): FadeStation[] =>
+    places.map(({ metres, y, columns, inFrame }) => {
+      let most = 0;
+      let changed = 0;
+      if (inFrame) {
+        for (const column of columns) {
+          const index = (y * canvas.width + column) * 4;
+          let apart = 0;
+          for (let channel = 0; channel < 3; channel += 1) {
+            apart = Math.max(
+              apart,
+              Math.abs((one[index + channel] ?? 0) - (other[index + channel] ?? 0)),
+            );
+          }
+          most = Math.max(most, apart);
+          if (apart > 0) changed += 1;
+        }
+      }
+      return { metres, most, changed, pixels: columns.length, inFrame };
+    });
+  // Past a fade's end, a point every metre from the end itself: a strip is
+  // kept where it lands on a row no nearer point did, and the spec takes as
+  // "past the end" the strips whose own metres are.
+  const past = (fade: readonly [number, number], until: number): number[] =>
+    stationsAhead(fade[1], 1, until - fade[1] + 1);
+  // The left lane, clear of the rider, of both painted lines and of the verge.
+  // Past the fade's end both lanes, and each from 0.3 m off the centre line to
+  // 3.1 m: a lane is only a few pixels wide out there, and that far up the
+  // road it is seen over the rider's head. The grass right of the road,
+  // past the worn verge, and a wider strip of it where it is far and a metre
+  // is a pixel or two. The worn verge beside the road's left edge.
+  const laneSeen = new Set<number>();
+  const lane = [
+    ...stations(-1.7, 1, [6, 12, 20, 30, 45], laneSeen),
+    ...stations(-1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
+    ...stations(1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
+  ];
+  const fieldSeen = new Set<number>();
+  const field = [
+    ...stations(10, 2.5, [6, 12, 20, 30, 45, 60, 80], fieldSeen),
+    ...stations(20, 10, past(GRASS_TONE_FADE_METRES, 600), fieldSeen),
+  ];
+  // The worn verge left of the road: 1.2 m off its edge and 0.3 m either side
+  // near the camera, and past the fade's end both verges, 1.5 m off and 0.6 m
+  // either side, because a verge is a few pixels wide out there.
+  // ⚠️ Not nearer the road: the ground falls a quarter of a metre in the first
+  // 0.7 m beside it, and from this camera, 2 m up, the road's edge hides that
+  // bank on the far side: a point on it is drawn over by the edge line. And
+  // not past 150 m up the road: the landform's far end is in those rows, and
+  // it moves with the rider.
+  const edge = ROAD_WIDTH_METRES / 2;
+  const wornSeen = new Set<number>();
+  const wornFar = past(VERGE_BREAKUP_FADE_METRES, 150);
+  const worn = [
+    ...stations(-(edge + 1.2), 0.3, [4, 6, 8, 10, 12, 14], wornSeen),
+    ...stations(-(edge + 1.5), 0.6, wornFar, wornSeen),
+    ...stations(edge + 1.5, 0.6, wornFar, wornSeen),
+  ];
+  const snowy = stations(8, 1.2, [2, 4, 6, 12, 20, ...past(SNOW_GRAIN_FADE_METRES, 120)]);
+
+  realisticSurfacesOf(view, { ...SURFACES_DRAWN, variation: false });
+  const plain = whole(grey);
+  realisticSurfacesOf(view, SURFACES_DRAWN);
+  const varied = whole(grey);
+
+  // 16 is past every map's smallest mip: the normal map is flat, so the light is too.
+  view.setQuality({ ...top, textureLodBias: 16 });
+  const earth = whole(bare(base, 0x000000));
+  const earthFurther = whole(bare(further, 0x000000));
+  view.setQuality(top);
+
+  // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
+  const snow = { ...grey.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snowed: SceneFrame = {
+    ...grey,
+    world: { ...grey.world, snow, groundColour: groundColourIn({ snow }, 0) },
+  };
+  const ownSnowed = whole(snowed);
+  // Read after the surfaces are put back, which builds the ground's material again.
+  const ground = (
+    view as unknown as { readonly terrainMesh?: { material: { map: unknown; normalMap: unknown } } }
+  ).terrainMesh?.material;
+  let otherSnowed = ownSnowed;
+  let otherGrass = varied;
+  if (ground !== undefined) {
+    const own = ground.map;
+    ground.map = ground.normalMap;
+    otherSnowed = whole(snowed);
+    otherGrass = whole(grey);
+    ground.map = own;
+  }
+  // Compared BEFORE the view is put back: a strip's pixels are found by the
+  // width of the buffer they were read from.
+  const measured: DistanceFadeMeasurement = {
+    tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
+    grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
+    verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
+    snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
+    snowless: compared(snowy, varied, otherGrass),
+  };
+  view.resize(page.width, page.height);
+  view.render(base);
+  return measured;
+}
+
+/**
+ * #4682 — one tree beside a level road, and the shade worked out on the
+ * device read off the drawing buffer: the same frame drawn with the shade and
+ * without it (`shade: false`), under two windows baked 20 m apart, and with a
+ * file's two textures in the window's place (ADR 0117 D-5.6).
+ *
+ * Everything else in each pair of frames is the same, so what differs is what
+ * the shade DREW, which no uniform and no program key can say.
+ */
+export interface ShadeMeasurement {
+  readonly measured: boolean;
+  /** The plants the bake held as casters, and the whole bakes the window had made by the end. */
+  readonly casters: number;
+  readonly bakes: number;
+  /**
+   * The left lane under the tree's shade: how many samples were read, and
+   * their luminance with the shade over without it.
+   */
+  readonly shadedSamples: number;
+  readonly shaded: number;
+  /**
+   * Road and ground well clear of the tree: how many samples were read, and
+   * the most any channel of any moved with the shade.
+   */
+  readonly openSamples: number;
+  readonly openLargest: number;
+  /**
+   * The ground about the shade, its soft rim included, drawn under a window
+   * baked 10 m behind this frame and under one baked 10 m ahead of it: how
+   * many samples lie on the rim, and the most any channel of any sample moved
+   * between the two windows.
+   */
+  readonly rimSamples: number;
+  readonly rebakeLargest: number;
+  /**
+   * What a bake costs the frames it is spread over: the draw calls each of
+   * the ten frames after the camera moved 30 m submitted beyond a frame with
+   * no bake in it, counted at the WebGL calls. A bake is eight of them.
+   */
+  readonly bakeCalls: readonly number[];
+  /** The crown the bake cast, and where the middle of its shadow falls from the tree, in metres. */
+  readonly crown: { readonly radius: number; readonly height: number };
+  readonly fall: { readonly ahead: number; readonly across: number };
+  /**
+   * A file whose sun texture shades everything left of the road's centre line
+   * and nothing right of it: the left lane's luminance with it over without
+   * any shade, the most any channel moved on the right, and how many bakes the
+   * device made while the file covered the rider.
+   */
+  readonly fileShaded: number;
+  readonly fileOpenLargest: number;
+  readonly fileBakes: number;
+}
+
+const NO_SHADE: ShadeMeasurement = {
+  measured: false,
+  casters: 0,
+  bakes: 0,
+  shadedSamples: 0,
+  shaded: 1,
+  openSamples: 0,
+  openLargest: 0,
+  rimSamples: 0,
+  rebakeLargest: 0,
+  bakeCalls: [],
+  crown: { radius: 0, height: 0 },
+  fall: { ahead: 0, across: 0 },
+  fileShaded: 1,
+  fileOpenLargest: 0,
+  fileBakes: 0,
+};
+
+/**
+ * Where {@link shadeProbe}'s tree stands: 18 m up the road and 4 m left of its
+ * centre line, half a metre off the tarmac, twice as big as it grows, so that
+ * the middle of its shadow reaches the lane beside it. Left, because the rider
+ * and the camera hold the right-hand lane (#546) and the shade is read off the
+ * lane they are not in. ⚠️ Off the LANE and not off the verge: the chase
+ * camera is a metre and a half up, so at 18 m a verge 10 cm off the road's
+ * level is read more than a metre from where it was asked for.
+ */
+const SHADE_TREE = { ahead: 18, across: -4, scale: 2 } as const;
+
+/**
+ * The bearing {@link shadeProbe} rides on, in degrees: **217**, the wear
+ * probe's road ridden the other way. That is 8° off the sun's own bearing
+ * (`world.ts` §`SUN_AZIMUTH_DEGREES`), so a tree's shadow is thrown towards
+ * the camera and lies on the ground in front of it. ⚠️ On the wear probe's
+ * 37° the shadow falls behind the tree, and the camera reads the tree's own
+ * crown where the shade is: measured, a sixth darker and not two thirds.
+ */
+const SHADE_PROBE_BEARING_DEGREES = 217;
+
+/** How many texels square each of {@link shadeProbe}'s file's two textures is. */
+const SHADE_FILE_TEXELS = 256;
+
+/** How much ground each of them covers, in metres: the rider is at its middle. */
+const SHADE_FILE_SPAN_METRES = 320;
+
+/** @see ShadeMeasurement */
+function shadeProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  riding: (profile: ReturnType<typeof northRoute>, distance: number) => SceneFrame,
+): ShadeMeasurement {
+  const route = slantedLevelRoute(0, SHADE_PROBE_BEARING_DEGREES);
+  const bare: SceneFrame = { ...riding(route, 400), markers: [], scatter: [] };
+  const stand = onTheRoad(bare, SHADE_TREE.ahead, SHADE_TREE.across);
+  const tree: ScatterItem = {
+    kind: 'tree-broadleaf',
+    x: stand.x,
+    y: stand.y,
+    z: stand.z,
+    rotation: 0,
+    scale: SHADE_TREE.scale,
+    variant: 0,
+  };
+  const at = (distance: number): SceneFrame => ({
+    ...riding(route, distance),
+    markers: [],
+    scatter: [tree],
+  });
+  const frame = at(400);
+  const drawn = (): Uint8Array => {
+    // More than twice: the tree's hand-over between levels has settled.
+    for (let render = 0; render < 4; render += 1) view.render(frame);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  /** A window with nothing baked, then one baked whole about the camera at `distance`. */
+  const bakedAt = (distance: number): void => {
+    realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
+    realisticSurfacesOf(view, SURFACES_DRAWN);
+    const from = at(distance);
+    for (let piece = 0; piece <= SHADE_PIECES.length; piece += 1) view.render(from);
+  };
+  pavementsShownOf(view, false);
+  // The product's way: a piece of a bake a frame.
+  shadeBakedWhole(false);
+  bakedAt(390);
+  const baked = shadeWindowOf(view);
+  if (baked === undefined) {
+    pavementsShownOf(view, true);
+    shadeBakedWhole(true);
+    return NO_SHADE;
+  }
+  const behind = drawn();
+  bakedAt(410);
+  const ahead = drawn();
+  const caster = baked.crowns.casters[0];
+  const casters = baked.crowns.count;
+  // 30 m on, which is past `SHADE_REBAKE_METRES`: the bake's eight frames and two after them.
+  const frameCalls: number[] = [];
+  countingDrawCalls((calls) => {
+    const on = at(440);
+    for (let render = 0; render < SHADE_PIECES.length + 2; render += 1) {
+      const before = calls();
+      view.render(on);
+      frameCalls.push(calls() - before);
+    }
+  });
+  const steady = frameCalls.at(-1) ?? 0;
+  const bakeCalls = frameCalls.map((calls) => calls - steady);
+
+  // A file whose sun texture is all shade left of the centre line: each texel
+  // is a line down the sun, and it is shaded if that line meets the road's
+  // level left of the line.
+  const sun = frame.world.sun;
+  const axes = sunAxes(sun);
+  const pose = frame.camera;
+  const origin = onTheRoad(frame, 0, 0);
+  const span = SHADE_FILE_SPAN_METRES;
+  const texels = SHADE_FILE_TEXELS;
+  const along = (v: ShadeVector, x: number, y: number, z: number): number =>
+    v.x * x + v.y * y + v.z * z;
+  const minU = along(axes.u, pose.x, pose.y, pose.z) - span / 2;
+  const minV = along(axes.v, pose.x, pose.y, pose.z) - span / 2;
+  const sunBytes = new Uint8Array(new ArrayBuffer(texels * texels * 4));
+  for (let row = 0; row < texels; row += 1) {
+    for (let column = 0; column < texels; column += 1) {
+      const u = minU + ((column + 0.5) / texels) * span;
+      const v = minV + ((row + 0.5) / texels) * span;
+      // The point of the texel's line at the road's level.
+      const lift =
+        (origin.y - (u * axes.u.y + v * axes.v.y)) / (axes.toward.y === 0 ? 1 : axes.toward.y);
+      const x = u * axes.u.x + v * axes.v.x + lift * axes.toward.x;
+      const z = u * axes.u.z + v * axes.v.z + lift * axes.toward.z;
+      // Its distance right of the centre line, as `onTheRoad` has `across`.
+      const across = -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX;
+      sunBytes[(row * texels + column) * 4] = across < 0 ? 255 : 0;
+    }
+  }
+  const file: ShadeFile = {
+    toward: [axes.toward.x, axes.toward.y, axes.toward.z],
+    sun: {
+      u: [axes.u.x, axes.u.y, axes.u.z],
+      v: [axes.v.x, axes.v.y, axes.v.z],
+      minU,
+      minV,
+      span,
+    },
+    above: { minX: pose.x - span / 2, minZ: pose.z - span / 2, span },
+  };
+  const pictures = {
+    sun: shadeFilePicture(sunBytes, texels),
+    // Nothing overhead: a file's shade from the sun alone.
+    above: shadeFilePicture(new Uint8Array(new ArrayBuffer(4)), 1),
+  };
+  const bakesBefore = baked.schedule.bakes;
+  baked.setFile(file, pictures);
+  const fromFile = drawn();
+  const fileBakes = baked.schedule.bakes - bakesBefore;
+  baked.setFile(undefined);
+  pictures.sun.dispose();
+  pictures.above.dispose();
+
+  realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
+  const without = drawn();
+  // Last, so every probe after this one draws the product's surfaces, each
+  // bake whole on its frame as this page has them.
+  realisticSurfacesOf(view, SURFACES_DRAWN);
+  pavementsShownOf(view, true);
+  shadeBakedWhole(true);
+  // And the frame the probe before this one left: no scenery. The trees hand
+  // over between their levels across frames, and a probe that reads its second
+  // frame must not start from this one's tree.
+  view.render(bare);
+  view.render(bare);
+  const bakes = baked.schedule.bakes;
+  if (caster === undefined || casters === 0) return { ...NO_SHADE, bakes, bakeCalls };
+
+  const byteAt = (up: number, across: number): number => {
+    const { x, y } = pixelFor(frame, canvas, onTheRoad(frame, up, across));
+    return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+  };
+  const range = (from: number, to: number, step: number): number[] =>
+    Array.from(
+      { length: Math.max(0, Math.round((to - from) / step) + 1) },
+      (_, index) => from + index * step,
+    );
+  const channels = [0, 1, 2] as const;
+  const luminance = (pixels: Uint8Array, places: readonly number[]): number =>
+    places.reduce(
+      (sum, place) =>
+        sum +
+        0.2126 * srgbByteToLinear(pixels[place] ?? 0) +
+        0.7152 * srgbByteToLinear(pixels[place + 1] ?? 0) +
+        0.0722 * srgbByteToLinear(pixels[place + 2] ?? 0),
+      0,
+    ) / Math.max(1, places.length);
+  const largest = (a: Uint8Array, b: Uint8Array, places: readonly number[]): number =>
+    places.reduce(
+      (most, place) =>
+        Math.max(
+          most,
+          ...channels.map((channel) =>
+            Math.abs((a[place + channel] ?? 0) - (b[place + channel] ?? 0)),
+          ),
+        ),
+      0,
+    );
+
+  // Where the middle of the crown's shadow falls, in the road's own terms:
+  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
+  const fall = (caster.height * CROWN_MIDDLE_SHARE) / sun.y;
+  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
+  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
+  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
+  const radius = caster.halfAcross;
+  // What lies within `reach` of that middle, from `left` as far right as the lane's own paint.
+  const places = (reach: number, left: number): number[] =>
+    range(middle.up - reach, middle.up + reach, 0.25).flatMap((up) =>
+      range(Math.max(middle.across - reach, left), Math.min(middle.across + reach, -0.8), 0.1)
+        .filter((across) => Math.hypot(up - middle.up, across - middle.across) <= reach)
+        .map((across) => byteAt(up, across)),
+    );
+  // The lane well inside the crown's shadow, and the lane and the verge out past its soft rim.
+  const shaded = places(radius * 0.5, -3.2);
+  const about = places(radius * 1.8, Number.NEGATIVE_INFINITY);
+  const share = (place: number): number =>
+    luminance(ahead, [place]) / Math.max(1e-6, luminance(without, [place]));
+  const deepest = Math.min(...about.map(share), 1);
+  const rim = about.filter((place) => {
+    const taken = (1 - share(place)) / Math.max(1e-6, 1 - deepest);
+    return taken > 0.2 && taken < 0.8;
+  });
+  // The far side of the road from the tree, past the camera's own lane.
+  const open = range(8, 30, 1).flatMap((up) =>
+    range(5, 9, 0.5).map((across) => byteAt(up, across)),
+  );
+  const lane = range(8, 30, 0.5).flatMap((up) =>
+    range(-3, -1.6, 0.2).map((across) => byteAt(up, across)),
+  );
+  return {
+    measured: true,
+    casters,
+    bakes,
+    shadedSamples: shaded.length,
+    shaded: luminance(ahead, shaded) / Math.max(1e-6, luminance(without, shaded)),
+    openSamples: open.length,
+    openLargest: largest(ahead, without, open),
+    rimSamples: rim.length,
+    rebakeLargest: largest(behind, ahead, about),
+    bakeCalls,
+    crown: { radius, height: caster.height },
+    fall: { ahead: fallAhead, across: fallAcross },
+    fileShaded: luminance(fromFile, lane) / Math.max(1e-6, luminance(without, lane)),
+    fileOpenLargest: largest(fromFile, without, open),
+    fileBakes,
+  };
 }
 
 /**
@@ -11790,11 +13040,15 @@ const NO_REALISTIC: RealisticMeasurement = {
   groundBlend: NO_GROUND_BLEND,
   surfacePrograms: NO_SURFACE_PROGRAMS,
   surfaceBounds: NO_SURFACE_BOUNDS,
+  surfaceLook: NO_SURFACE_LOOK,
+  shade: NO_SHADE,
+  distanceFades: NO_DISTANCE_FADES,
   firPrepass: NO_FIR_PREPASS,
   settlementClearing: NO_SETTLEMENT_CLEARING,
   gantry: NO_GANTRY,
   logos: NO_LOGO,
   waterReflection: NO_WATER_REFLECTION,
+  edgeSmoothing: [],
   atmosphere: {
     realisticTaught: 0,
     realisticUntaught: 0,
@@ -11804,6 +13058,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   },
   textures: NO_TEXTURES,
   worldArrival: NO_RIDE_START,
+  streetArrival: NO_STREET_ARRIVAL,
   firstFrameMs: 0,
   fallbackWorld: '',
   failedLoad: { loaded: false, offline: false },
@@ -11890,6 +13145,7 @@ const NO_REALISTIC: RealisticMeasurement = {
     houseTints: [],
   },
   grounding: NO_GROUNDING,
+  nearSnow: NO_NEAR_SNOW,
   tread: NO_TREAD,
   kit: NO_KIT,
   horizon: [],
@@ -12108,11 +13364,21 @@ function airValleyRoute(): ReturnType<typeof northRoute> {
   });
 }
 
-/** Where on the valley's floor the air is read: the road's middle, this far along the route. */
-const AIR_PROBE_ALONG_METRES = 760;
-
 /** Where the rider is for #622's probe: on the descent, above the middle of the route's elevation. */
 const AIR_RIDER_ALONG_METRES = 520;
+
+/**
+ * Where on the valley's floor the air is read: the road's middle, this far
+ * along the route. 240 m ahead of the rider in the haze #622 was written in,
+ * and — #4639 — as much further as a clear day's haze is thinner
+ * (`realistic-look.ts` §`CLEAR_DAY_LIGHT.fog`): about 353 m ahead, still on
+ * the floor, which runs to 1 300 m. So the fog has taken what it had taken of
+ * the road there, and the lean the probe predicts is still several bytes: at
+ * 240 m in a haze of 0.62, a little thinner than today's, the fog had taken
+ * 38 % and the away probe's largest predicted shift was 3.4 bytes, under the 4
+ * the spec asks of it (`game.browser.spec.ts` §`AIR_SHIFT_FLOOR`).
+ */
+const AIR_PROBE_ALONG_METRES = AIR_RIDER_ALONG_METRES + 240 / CLEAR_DAY_LIGHT.fog;
 
 /** The mean output-space colour of a square of the drawing buffer. */
 function outputAround(
@@ -12150,8 +13416,8 @@ function tableOf(flat: readonly number[]): LinearColour[] {
 /**
  * The realistic air, read off a real drawing buffer — #622.
  *
- * One point on a valley floor — the road's middle, 240 m ahead of a rider on
- * the descent and about 90 m below the eye — read in two frames that differ ONLY in which way the sun
+ * One point on a valley floor — the road's middle, {@link AIR_PROBE_ALONG_METRES}
+ * along, ahead of a rider on the descent and about 90 m below the eye — read in two frames that differ ONLY in which way the sun
  * stands: turned towards the point, and turned away from it, at the same
  * elevation. The road there is lit as facing straight up
  * (`photographicRoadMaterial`), so a sun turned about the vertical lights it
@@ -12356,7 +13622,7 @@ export interface TintMeasurement {
  * - **Two broadleaf trees** of one variant, 20 m up a level road, turned
  *   alike, drawn at the middle level (two trees level with the rider and off
  *   the frame take the first two ranks, as #617's probe places them) — ONE AT
- *   A TIME, the second under a metre from where the first stood, so the two
+ *   A TIME, the second under half a metre from where the first stood, so the two
  *   are seen from one angle in one light and differ only in which item they
  *   are. Side by side in one frame they read 9 % apart with no tint at all.
  * - **Two houses** of one shape, 40 m ahead either side of the road, turned
@@ -12419,15 +13685,17 @@ function tintProbe(
   const tintsOf = (items: readonly ScatterItem[], bound: TintBound): InstanceTint[] =>
     items.map((item) => instanceTint(item.x, item.z, bound));
 
-  // The trees: ONE at a time, 20 m ahead, and the second a few centimetres
+  // The trees: ONE at a time, 20 m ahead, and the second under half a metre
   // from where the first stood — another item with its own tint, seen from
-  // the same angle in the same light. Two trees side by side are seen from
+  // the same angle in the same light. Up to a metre apart, as they were until
+  // #4640, that angle showed: untinted, the remade oak read 2.2 % apart under
+  // #4639's grade, over the control's 2 %, and 1.4 % this close. Two trees side by side are seen from
   // either side and lit at different angles to the canopy, and read 9 %
   // apart UNTINTED on the pinned Chromium, which buries the tint. Two fillers
   // off the frame take ranks 0 and 1, so the tree is rank 2: the middle level.
   const fillers = [fromRider(0, -12), fromRider(0, -13)];
   const trees = widestPair(
-    (nudge) => [fromRider(20, nudge / 2), fromRider(20, -nudge / 2)] as const,
+    (nudge) => [fromRider(20, nudge / 4), fromRider(20, -nudge / 4)] as const,
     FOLIAGE_TINT,
   );
   const settle = (scene: SceneFrame): void => {
@@ -12552,9 +13820,20 @@ function tintProbe(
  *   read off the blob's own instance matrix, so the probe is where the product
  *   put it — at the point nearest the middle no tree covers; and the reference
  *   the ground 5 m from it, outside both blobs, off the road, clear of the
- *   trees and at nearly the probe's depth. Both read with the blobs drawn,
- *   and — **the control** — hidden, where the two must agree to 3 %: what is
- *   measured with them drawn is the blob, not the ground.
+ *   trees, lying as the probe's ground does and seen from nearest its side.
+ *   Both read with the blobs drawn, and — **the control** — hidden, where the
+ *   two must agree to 3 %: what is measured with them drawn is the blob, not
+ *   the ground.
+ * - ⚠️ **Those four are read on EVENED ground** (#4702): the ladder's top with
+ *   every photograph at its mean (`textureLodBias`) and the surface detail
+ *   off, which takes the grass's tone and the device-made shade with it. On
+ *   the product's ground the control passed by luck. Two terms partly
+ *   cancelled: about −7 % from which texels of the grass's photograph each
+ *   strip fell on, and +4 % from the grass's tone, the bank the reference
+ *   stood on and the side each was seen from. #4639's light and grade
+ *   stretched the sum, and the photograph itself is BC7 on CI's Linux and ASTC
+ *   on a Mac, so the same frame read 0.968 there and 0.973 here. Evened, both
+ *   draw the same bytes.
  * - **The road's edge**: a point on the verge 0.5 m off it, abreast of B's
  *   blob, drawn and hidden, which must darken: a blob reaches the road's edge.
  *   ⚠️ **Nothing here asserts that it stops there, and that is measured**: on
@@ -12572,6 +13851,7 @@ function groundBlobProbe(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
+  top: QualitySettings,
 ): Omit<GroundBlobMeasurement, 'woodedBlobs' | 'woodedTriangles'> {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -12611,22 +13891,36 @@ function groundBlobProbe(
     scatter: [tree(7, -9, 1.4), tree(18, -6, 1.4)],
     streets: [],
   };
-  // A strip 21 pixels wide and 3 tall on the ground — wide, because the
-  // ground's photograph varies pixel to pixel and a mean over 63 of them is
-  // what lets the control hold to 3 % (over 27 it read 3.4 % apart); short, because ground is foreshortened
-  // up the screen. The road-edge points are read 3 × 3: they are 0.5 m either
-  // side of an edge.
-  const meanAround = (point: { x: number; y: number; z: number }, halfWidth = STRIP): number[] => {
+  // A strip 21 pixels wide and 3 tall on the ground: short, because ground is
+  // foreshortened up the screen. The road-edge points are read 3 × 3: they are
+  // 0.5 m either side of an edge.
+  const stripAround = (
+    point: { x: number; y: number; z: number },
+    halfWidth: number,
+  ): Uint8Array => {
     const at = pixelFor(scene, canvas, point);
     const width = halfWidth * 2 + 1;
-    const pixels = readRegion(gl, Math.round(at.x) - halfWidth, Math.round(at.y) - 1, width, 3);
+    return readRegion(gl, Math.round(at.x) - halfWidth, Math.round(at.y) - 1, width, 3);
+  };
+  const meanAround = (point: { x: number; y: number; z: number }, halfWidth = STRIP): number[] => {
+    const pixels = stripAround(point, halfWidth);
     const sum = [0, 0, 0];
     for (let index = 0; index < pixels.length; index += 4) {
       for (let channel = 0; channel < 3; channel += 1) {
         (sum[channel] as number) += pixels[index + channel] ?? 0;
       }
     }
-    return sum.map((channel) => channel / (width * 3));
+    return sum.map((channel) => channel / (pixels.length / 4));
+  };
+  /** The widest any one channel ranges over the strip at `point`, in bytes. */
+  const rangeAround = (point: { x: number; y: number; z: number }): number => {
+    const pixels = stripAround(point, STRIP);
+    return Math.max(
+      ...[0, 1, 2].map((channel) => {
+        const bytes = pixels.filter((_, index) => index % 4 === channel);
+        return Math.max(...bytes) - Math.min(...bytes);
+      }),
+    );
   };
   const settle = (): void => {
     for (let at = 0; at < 4; at += 1) view.render(scene);
@@ -12711,27 +14005,40 @@ function groundBlobProbe(
   // trees, and off the road and its verge.
   const lateralOf = (point: { x: number; z: number }): number =>
     Math.abs((point.x - pose.x) * right.x + (point.z - pose.z) * right.z);
-  // Straight across the view first — the same row of ground, so the same
-  // mottle and the same depth — then eight directions between.
-  const directions = [
-    right,
-    { x: -right.x, z: -right.z },
-    ...Array.from({ length: 8 }, (_, step) => ({
-      x: Math.cos(((step + 0.5) / 8) * 2 * Math.PI),
-      z: Math.sin(((step + 0.5) / 8) * 2 * Math.PI),
-    })),
-  ];
-  const candidates = directions
-    .map((direction) =>
-      grounded({ x: probePoint.x + 5 * direction.x, z: probePoint.z + 5 * direction.z }),
+  // The one seen from most nearly the probe's own side: nearest its column of
+  // the screen, because even flat, even ground is drawn about a byte brighter
+  // every 100 pixels across this frame (#4702), and a byte here is 2 % of the
+  // luminance. And on ground that lies as the probe's does, not on the bank
+  // past 13 m.
+  const column = pixelFor(scene, canvas, probePoint).x;
+  const offColumn = (point: { x: number; y: number; z: number }): number =>
+    Math.abs(pixelFor(scene, canvas, point).x - column);
+  const lie = (point: { x: number; z: number }): { nx: number; ny: number; nz: number } => {
+    const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+    groundUnder(frame.terrain.mesh, frame.corridor.centre, point.x, point.z, under);
+    return under;
+  };
+  const probeLie = lie(probePoint);
+  const liesAsTheProbe = (point: { x: number; z: number }): boolean => {
+    const { nx, ny, nz } = lie(point);
+    return nx * probeLie.nx + ny * probeLie.ny + nz * probeLie.nz > 0.9999;
+  };
+  const candidates = Array.from({ length: 72 }, (_, step) => (step / 72) * 2 * Math.PI)
+    .map((angle) =>
+      grounded({
+        x: probePoint.x + 5 * Math.cos(angle),
+        z: probePoint.z + 5 * Math.sin(angle),
+      }),
     )
     .filter(
       (point) =>
         a.rim(point.x, point.z) >= 1.2 &&
         b.rim(point.x, point.z) >= 1.2 &&
         lateralOf(point) >= 6.5 &&
+        liesAsTheProbe(point) &&
         clearOfTrees(point),
-    );
+    )
+    .sort((p, q) => offColumn(p) - offColumn(q));
   const reference = candidates[0] ?? grounded({ x: probePoint.x, z: probePoint.z + 5 });
   // The road's edge abreast of B's middle: its distance up the road from the
   // centreline point abreast of the camera.
@@ -12740,12 +14047,7 @@ function groundBlobProbe(
   const vergeAt = onTheRoad(scene, aheadOfB, -(3.5 + 0.5));
   const verge = { ...vergeAt, y: groundAt(vergeAt.x, vergeAt.z, vergeAt.y) };
 
-  const read = (): number[][] => [
-    meanAround(probePoint),
-    meanAround(reference),
-    meanAround(verge, 1),
-  ];
-  const [probe, referenceShown, vergeShown] = read();
+  const vergeShown = meanAround(verge, 1);
   let drawCalls = 0;
   let drawCallsHidden = 0;
   countingNonEmptyDrawCalls((calls) => {
@@ -12760,22 +14062,38 @@ function groundBlobProbe(
     drawCallsHidden = calls() - middle;
   });
   settle();
-  const [probeHidden, referenceHidden, vergeHidden] = read();
+  const vergeHidden = meanAround(verge, 1);
   showGroundBlobsOf(view, true);
   view.render(scene);
   const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded);
+
+  // The probe and the reference, last, on evened ground. 16 is past every
+  // map's smallest mip, so each photograph is drawn as its mean.
+  view.setQuality({ ...top, surfaceDetail: false, textureLodBias: 16 });
+  settle();
+  const probe = meanAround(probePoint);
+  const referenceShown = meanAround(reference);
+  showGroundBlobsOf(view, false);
+  settle();
+  const probeHidden = meanAround(probePoint);
+  const referenceHidden = meanAround(reference);
+  const evenedRange = Math.max(rangeAround(probePoint), rangeAround(reference));
+  showGroundBlobsOf(view, true);
+  view.setQuality(top);
+  view.render(scene);
   return {
-    probe: probe ?? [],
-    reference: referenceShown ?? [],
-    probeHidden: probeHidden ?? [],
-    referenceHidden: referenceHidden ?? [],
+    probe,
+    reference: referenceShown,
+    probeHidden,
+    referenceHidden,
+    evenedRange,
     probeRim: a.rim(probePoint.x, probePoint.z),
     probeClear: clearOfTrees(probePoint),
     referenceRim: a.rim(reference.x, reference.z),
     referenceClear: clearOfTrees(reference),
     referenceMetres: Math.hypot(reference.x - probePoint.x, reference.z - probePoint.z),
-    verge: vergeShown ?? [],
-    vergeHidden: vergeHidden ?? [],
+    verge: vergeShown,
+    vergeHidden,
     vergeRim: b.rim(verge.x, verge.z),
     edgeClear: clearOfTrees(verge, 1),
     clip,
@@ -12783,6 +14101,134 @@ function groundBlobProbe(
     drawCallsHidden,
     blobs: drawn.blobs,
     triangles: drawn.triangles,
+  };
+}
+
+/**
+ * The snow beside the rider, as drawn — #4728.
+ *
+ * The level road with nothing standing beside it, and one block of ground
+ * {@link NEAR_SNOW_BLOCK} pixels about a point 3 m up the road from the rider
+ * and 8 m right of its centre line: past the verge and its worn band, and
+ * near enough the camera that the snow's grain is all but whole
+ * (`realistic-look.ts` §`SNOW_GRAIN_FADE_METRES`: 7.6 m, about 1 % faded).
+ * The block is read three times off the same frame:
+ *
+ * - **under full snow**, as the product draws it. The world is handed as one
+ *   above its snow line, so the season is not involved;
+ * - **with no snow** — THE CONTROL: the grass, whose grain is coloured and a
+ *   pixel wide. It shows the block's figures see what the snow must not have;
+ * - **under snow, evened**: every photograph at its mean and the surface
+ *   detail off, which is the flat white sheet the snow must not become.
+ *
+ * ⚠️ The grain's own blur and colour are the photograph's, which is BC7 on
+ * CI's Linux and ASTC on a Mac (#4702): the spec holds ratios between the
+ * three reads of one machine's frame, never a byte from another's.
+ */
+function nearSnowProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  base: SceneFrame,
+  top: QualitySettings,
+): NearSnowMeasurement {
+  const frame: SceneFrame = { ...base, markers: [], scatter: [], streets: [] };
+  const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+  const beside = onTheRoad(frame, 3, 8);
+  const point = groundUnder(frame.terrain.mesh, frame.corridor.centre, beside.x, beside.z, under)
+    ? { ...beside, y: under.y }
+    : beside;
+  const { eye, target } = cameraRig(frame.camera);
+  const sight = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  const metres =
+    ((point.x - eye.x) * (target.x - eye.x) +
+      (point.y - eye.y) * (target.y - eye.y) +
+      (point.z - eye.z) * (target.z - eye.z)) /
+    sight;
+  const centre = pixelFor(frame, canvas, point);
+  const left = Math.round(centre.x) - Math.floor(NEAR_SNOW_BLOCK.width / 2);
+  const bottom = Math.round(centre.y) - Math.floor(NEAR_SNOW_BLOCK.height / 2);
+  const inFrame =
+    left >= 0 &&
+    bottom >= 0 &&
+    left + NEAR_SNOW_BLOCK.width <= canvas.width &&
+    bottom + NEAR_SNOW_BLOCK.height <= canvas.height;
+  // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
+  const snow = { ...frame.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snowed: SceneFrame = {
+    ...frame,
+    world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
+  };
+  const read = (scene: SceneFrame): Uint8Array => {
+    for (let at = 0; at < 4; at += 1) view.render(scene);
+    return readRegion(gl, left, bottom, NEAR_SNOW_BLOCK.width, NEAR_SNOW_BLOCK.height);
+  };
+  const lying = groundGrain(read(snowed), NEAR_SNOW_BLOCK.width);
+  const grass = groundGrain(read(frame), NEAR_SNOW_BLOCK.width);
+  // 16 is past every map's smallest mip, so each photograph is drawn as its mean.
+  view.setQuality({ ...top, surfaceDetail: false, textureLodBias: 16 });
+  const evenedPixels = read(snowed);
+  view.setQuality(top);
+  view.render(frame);
+  return {
+    metres,
+    inFrame,
+    snow: lying,
+    grass,
+    evened: groundGrain(evenedPixels, NEAR_SNOW_BLOCK.width),
+    evenedRange: Math.max(
+      ...[0, 1, 2].map((channel) => {
+        const bytes = evenedPixels.filter((_, index) => index % 4 === channel);
+        return Math.max(...bytes) - Math.min(...bytes);
+      }),
+    ),
+  };
+}
+
+/** The block {@link nearSnowProbe} reads, in pixels: wide, because ground is foreshortened up the screen. */
+const NEAR_SNOW_BLOCK = { width: 48, height: 8 } as const;
+
+/** How far along a row {@link GroundGrain.unevenness} steps, in pixels. */
+const UNEVENNESS_STEP = 8;
+
+/** {@link GroundGrain} of a block of RGBA bytes `width` pixels wide. */
+function groundGrain(pixels: Uint8Array, width: number): GroundGrain {
+  const count = pixels.length / 4;
+  const luminanceAt = (pixel: number): number =>
+    0.2126 * (pixels[pixel * 4] ?? 0) +
+    0.7152 * (pixels[pixel * 4 + 1] ?? 0) +
+    0.0722 * (pixels[pixel * 4 + 2] ?? 0);
+  const mean = [0, 1, 2].map((channel) => {
+    let sum = 0;
+    for (let pixel = 0; pixel < count; pixel += 1) sum += pixels[pixel * 4 + channel] ?? 0;
+    return sum / count;
+  });
+  const meanLuminance =
+    0.2126 * (mean[0] ?? 0) + 0.7152 * (mean[1] ?? 0) + 0.0722 * (mean[2] ?? 0) || 1;
+  let tint = 0;
+  for (let pixel = 0; pixel < count; pixel += 1) {
+    const brightness = luminanceAt(pixel) / meanLuminance;
+    tint += Math.max(
+      ...[0, 1, 2].map((channel) =>
+        Math.abs((pixels[pixel * 4 + channel] ?? 0) - brightness * (mean[channel] ?? 0)),
+      ),
+    );
+  }
+  const stepped = (step: number): number => {
+    let sum = 0;
+    let steps = 0;
+    for (let pixel = 0; pixel < count; pixel += 1) {
+      if ((pixel % width) + step >= width) continue;
+      sum += Math.abs(luminanceAt(pixel + step) - luminanceAt(pixel));
+      steps += 1;
+    }
+    return steps === 0 ? 0 : sum / steps / meanLuminance;
+  };
+  return {
+    mean,
+    tint: tint / count / meanLuminance,
+    streaks: stepped(1),
+    unevenness: stepped(UNEVENNESS_STEP),
   };
 }
 
@@ -13122,6 +14568,28 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const surfaceBounds = surfaceBoundsProbe(view, gl, canvas, riding);
   phaseEnds('realistic: surface bounds — #1523');
 
+  // #4639: the same road with the hue out and with the variation out.
+  const surfaceLook = surfaceLookProbe(view, gl, canvas, riding);
+  phaseEnds('realistic: surface look — #4639');
+
+  // #4723: each distance fade of the road and the ground, at known distances.
+  // Before the shade's probe, which bakes a window of its own: this one
+  // builds the surfaces again, and that leaves a window with nothing baked.
+  const distanceFades = distanceFadeProbe(
+    view,
+    gl,
+    canvas,
+    riding(level, 400),
+    riding(level, 400 + FADE_SHIFT_METRES),
+    top,
+    { width: WIDTH, height: HEIGHT },
+  );
+  phaseEnds('realistic: distance fades — #4723');
+
+  // #4682: one tree's shade, under two windows, and a file's.
+  const shade = shadeProbe(view, gl, canvas, riding);
+  phaseEnds('realistic: shade — #4682');
+
   // #1523: the firs' depth pre-pass draws the picture the firs drew without it.
   const firPrepass = firPrepassProbe(view, gl, canvas, wooded);
   phaseEnds('realistic: fir depth pre-pass — #1523');
@@ -13142,6 +14610,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // #629: the water, on the lake.
   const waterReflection = waterReflectionProbe(view, gl, canvas, riding);
   phaseEnds('realistic: water reflection — #629');
+
+  // #4638: the wooded frame through each smoothing — toned, and fogged from #703's table.
+  const edgeSmoothing = smoothingsAgainstPlain(view, gl, wooded, top, WIDTH, HEIGHT);
+  phaseEnds('realistic: edge smoothing — #4638');
 
   const climbLuminance = roadLuminance(riding(climb, 400));
   const descentLuminance = roadLuminance(riding(descent, 400));
@@ -13513,7 +14985,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400));
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top);
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
@@ -13523,6 +14995,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     woodedTriangles: woodedBlobs.triangles,
   };
   phaseEnds('realistic: ground blobs');
+
+  // #4728, on the same view and the same road: the snow beside the rider.
+  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top);
+  phaseEnds('realistic: near snow — #4728');
 
   // The same frame in the stylised world, on a view of its own: how much of the
   // picture the realistic world actually changed.
@@ -13693,6 +15169,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   );
   phaseEnds('realistic: the world arriving mid-ride — #2663');
 
+  // #4709: and a street's furniture and a parked car arriving, on fresh views.
+  const streetArrival = await streetArrivalProbe();
+  phaseEnds('realistic: a street arriving mid-ride — #4709');
+
   console.log(
     `realistic: loaded in ${loadMs.toFixed(0)} ms; a frame ${realisticFrameMs.toFixed(1)} ms against ` +
       `${stylisedFrameMs.toFixed(1)} ms stylised (SwiftShader); ${String(drawCalls)} draw calls; ` +
@@ -13710,14 +15190,19 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     groundBlend,
     surfacePrograms,
     surfaceBounds,
+    surfaceLook,
+    shade,
+    distanceFades,
     firPrepass,
     settlementClearing,
     gantry,
     logos,
     waterReflection,
+    edgeSmoothing,
     waterReflectsAfterStepDown,
     textures,
     worldArrival,
+    streetArrival,
     firstFrameMs,
     fallbackWorld,
     failedLoad: failed.loaded
@@ -13781,6 +15266,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     ...NO_TOWN,
     tint,
     grounding,
+    nearSnow,
     tread,
     kit: { ...kit, dressedWithNoDrawing },
     horizon,
@@ -14261,6 +15747,7 @@ function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameH
     roadFarPixel: NOWHERE,
     roadProbeRows: [0, 0],
     riderFrame: { landscape: NO_RIDER, portrait: NO_RIDER },
+    edgeSmoothing: [],
     nameTag: { landscape: NO_NAME_TAG, portrait: NO_NAME_TAG },
     line: {
       on: NO_LINE,
@@ -14639,6 +16126,12 @@ async function run(): Promise<void> {
   // the same place and for exactly the same reason. A harness that skipped it
   // would draw the primitive world and every assertion below would pass.
   await loadSceneryModels();
+  // #4682: every probe on this page moves the camera and reads a frame or two
+  // later, many counting its draw calls. A bake of the shade spread over eight
+  // frames would be in one of two frames compared and not the other, so here
+  // each is done whole on the frame it is due; `shadeProbe` reads the
+  // product's way, a piece a frame.
+  shadeBakedWhole(true);
   // #966: and the wordmark, on the same seam `main.tsx` loads it on.
   await loadGameWordmark();
   // #966's review: and the picture the orientation reading is compared with.
@@ -14719,6 +16212,7 @@ async function run(): Promise<void> {
   let roadFarPixel: Pixel = NOWHERE;
   let roadProbeRows: readonly [number, number] = [0, 0];
   let riderFrame = { landscape: NO_RIDER, portrait: NO_RIDER };
+  let edgeSmoothing: readonly SmoothedFrame[] = [];
   let nameTag = { landscape: NO_NAME_TAG, portrait: NO_NAME_TAG };
   let line = {
     on: NO_LINE,
@@ -15394,6 +16888,9 @@ async function run(): Promise<void> {
       // criterion's own frame; 10 : 16 is a tablet held upright.
       riderFrame = { landscape: riderExtent(640, 360), portrait: riderExtent(400, 640) };
       phaseEnds('default: rider extent');
+      // #4638, on a canvas of its own. @see smoothedFrames
+      edgeSmoothing = smoothedFrames(640, 360);
+      phaseEnds('default: edge smoothing');
       // #783, on canvases of their own, at the same two shapes. @see nameTagProbe
       nameTag = { landscape: nameTagProbe(640, 360), portrait: nameTagProbe(400, 640) };
       phaseEnds('default: a name over a remote rider');
@@ -15452,6 +16949,7 @@ async function run(): Promise<void> {
     roadFarPixel,
     roadProbeRows,
     riderFrame,
+    edgeSmoothing,
     nameTag,
     line,
     bend,

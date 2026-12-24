@@ -65,7 +65,7 @@ function modelTick(
     advance(
       ride,
       { ...STEP, power: watts(powers[index] as number) },
-      ridingConditions(kilograms(70), 'hoods', k[index] as number),
+      ridingConditions(kilograms(70), 'hoods', k[index]),
     ),
   );
 }

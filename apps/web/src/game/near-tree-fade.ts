@@ -42,7 +42,10 @@
  *   — its cull, which drops a tree whole in one frame, no longer pops one on
  *   any frame a device or a window can draw. `near-tree-fade.test.ts` rides
  *   the same routes and holds it. At 8 : 1, a frame nothing can produce, the
- *   farthest was 5.07 m.
+ *   farthest was 5.07 m. ⚠️ **4.42 m at 6 : 1 since #4640's trees** (measured
+ *   2026-12-22): a tree wider for its height is cut further off, and what
+ *   keeps this true is the trees' shape, not this number —
+ *   `tools/realistic/generated-trees.ts` §`FIR` says what it took.
  *
  * ⚠️ **It is the distance from the EYE, not from the rider**, and in plan:
  * the eye stands `camera.ts` §`CAMERA_BEHIND_METRES` behind the pose along its

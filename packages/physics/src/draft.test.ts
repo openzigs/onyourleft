@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DRAFT_REACH_METRES,
   DRAFT_TABLE,
+  draftAtStrength,
   draftFactor,
   fieldDraftFactors,
   LEVEL_METRES,
@@ -195,6 +196,50 @@ describe('the check ADR 0038 D-3 held the table to — errs toward less draft, b
 
   it('models the middle rider of the 3-rider line as 0.641 × 0.976', () => {
     expect(fieldDraftFactors([0, 0.05, 0.1])[1]).toBe(0.641 * 0.976);
+  });
+});
+
+describe('a draft strength scales the share of drag removed — #4591, ADR 0038’s 2026-12-20 amendment', () => {
+  it('is riding alone at 0, the model’s own k at 1, and half the benefit at one half', () => {
+    expect(draftAtStrength(0.641, 0)).toBe(1);
+    expect(draftAtStrength(0.641, 1)).toBe(0.641);
+    expect(draftAtStrength(0.641, 0.5)).toBe(1 - 0.5 * (1 - 0.641));
+    expect(draftAtStrength(0.641, 0.5)).toBeCloseTo(0.8205, 12);
+  });
+
+  it('returns every k of the table bit for bit at full strength, the deepest included', () => {
+    for (const row of DRAFT_TABLE.trailing) {
+      for (const k of row) expect(draftAtStrength(k, 1)).toBe(k);
+    }
+    // The floor of D-3.6: below one half, where 1 − (1 − k) is not k.
+    const floor = 0.425 * 0.976;
+    expect(1 - (1 - floor)).not.toBe(floor);
+    expect(draftAtStrength(floor, 1)).toBe(floor);
+  });
+
+  it('never shelters more as the strength falls, and stays inside [k, 1]', () => {
+    const k = 0.425 * 0.976;
+    let last = k;
+    for (let percent = 100; percent >= 0; percent -= 1) {
+      const at = draftAtStrength(k, percent / 100);
+      expect(at).toBeGreaterThanOrEqual(last);
+      expect(at).toBeLessThanOrEqual(1);
+      last = at;
+    }
+    expect(last).toBe(1);
+  });
+
+  it('leaves a rider alone alone, at any strength', () => {
+    expect(draftAtStrength(1, 0.37)).toBe(1);
+  });
+
+  it('refuses a strength outside 0 to 1 or not a number, and a k that is not a multiplier', () => {
+    for (const strength of [-0.01, 1.01, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => draftAtStrength(0.7, strength)).toThrow(PhysicsError);
+    }
+    for (const k of [0, -0.5, 1.2, Number.NaN]) {
+      expect(() => draftAtStrength(k, 0.5)).toThrow(PhysicsError);
+    }
   });
 });
 

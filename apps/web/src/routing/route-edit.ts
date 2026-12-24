@@ -31,7 +31,13 @@
  * per sample on a 100 m stretch in a long route). Inside a short stretch the
  * spacing can be 7.5 m against 10 m, so a consumer that indexes by
  * `index * resolution` (`gridAt`, the racing line, landform) can drift by up to
- * about half a sample per edit.
+ * half a sample per edit, and by nearly a whole one where the new stretch is
+ * shorter than half a sample.
+ *
+ * ⚠️ **On a line spaced under a metre it is nearly two samples, about 20 m.**
+ * Such a line is thinned as it is edited ({@link replaceStretch}), and what is
+ * left over at each of its ends is a piece shorter than a sample. Each piece
+ * can put a distance out by nearly a whole sample, and so can the new stretch.
  *
  * ⚠️ **Kept gradients near a seam describe the old line.** A kept sample keeps
  * its gradient byte for byte, but a gradient is fitted over a window of heights,
@@ -59,7 +65,10 @@ import {
   gradePercent,
   LOOP_CLOSURE_METRES,
   metres,
+  MINIMUM_ROUTE_METRES,
+  PROFILE_RESOLUTION_METRES,
   recordedAscent,
+  routeLengthMetres,
   routeProfile,
   RouteError,
   unixSeconds,
@@ -299,6 +308,33 @@ export type StretchStart = number | 'new-start';
 export type StretchEnd = number | 'new-end';
 
 /**
+ * The spacing a new stretch of `profile` is sampled at: the route's own, or
+ * {@link PROFILE_RESOLUTION_METRES} where that is under a metre.
+ *
+ * In practice only a route saved before `routeProfile` refused a line under
+ * {@link MINIMUM_ROUTE_METRES}, or one edited from such a route, is spaced that
+ * finely: the spacing was the length of the line. A route barely over a metre
+ * long can come out of an edit so too, because a stretch is a whole number of
+ * samples: 1.002 m given an end at 2.6 m is spaced at 0.87 m. Neither spacing
+ * says how a road should be sampled, and a stretch of any length sampled at it
+ * is slow to build or is refused for the samples it would be.
+ */
+function stretchSpacing(profile: RouteProfile): number {
+  return profile.resolution >= MINIMUM_ROUTE_METRES
+    ? profile.resolution
+    : PROFILE_RESOLUTION_METRES;
+}
+
+/** Every `step`th index from `from` towards `to`, either way, and `to` itself. */
+function indicesTowards(from: number, to: number, step: number): number[] {
+  const indices: number[] = [];
+  const way = Math.sign(to - from);
+  for (let index = from; (to - index) * way > 0; index += step * way) indices.push(index);
+  indices.push(to);
+  return indices;
+}
+
+/**
  * Replace the line between `from` and `to` with `stretch`, and keep the rest.
  *
  * `from` and `to` are samples of the line; the samples before `from` and after
@@ -314,9 +350,17 @@ export type StretchEnd = number | 'new-end';
  * (`recordedAscent`, the same run rule a route's profile uses), because a
  * climb that runs across a seam is one climb.
  *
+ * ⚠️ **A line spaced under a metre is thinned as it is kept.** The new stretch
+ * is then sampled at a wider spacing than the line's ({@link stretchSpacing}),
+ * and a profile has one spacing for all of it, so the kept samples are taken at
+ * the new one: each still exactly as it was, the stretch's two ends and the
+ * route's two ends always among them. No other route loses a sample.
+ *
  * @param loop whether the result is a loop. Kept from the line by default
  * when both ends are kept, and `false` when either end is new.
- * @throws {RouteError} `no-distance` when the result would have no length.
+ * @throws {RouteError} `no-distance` when the stretch is under
+ * {@link MINIMUM_ROUTE_METRES} long. Its message says it is the new part that is
+ * too short, or the route where the whole result would be under that too.
  */
 export function replaceStretch(
   line: EditedLine,
@@ -335,20 +379,37 @@ export function replaceStretch(
   ) {
     throw new RouteError('invalid-option', 'a stretch must start before it ends, on the route');
   }
-  // Kept: samples [0, keepBefore) and [keepAfter, last].
-  const keepBefore = from === 'new-start' ? 0 : from + 1;
-  const keepAfter = to === 'new-end' ? last + 1 : to;
+  const wanted = stretchSpacing(profile);
+  // 1 for every line but one spaced under a metre.
+  const every = Math.round(wanted / profile.resolution);
+  // ⚠️ The spacing the kept samples come out at, not the one wanted: every 11th
+  // sample at 0.95 m is 10.45 m, and beside a stretch sampled at 10 m the
+  // difference adds up along the line. Infinite steps are a line spaced at 0.
+  const spacing = Number.isFinite(every) ? every * profile.resolution : wanted;
+  const before = from === 'new-start' ? [] : indicesTowards(from, 0, every).reverse();
+  const after = to === 'new-end' ? [] : indicesTowards(to, last, every);
 
-  const drawn = routeProfile(stretch.points, { resolutionMetres: profile.resolution });
+  const keptLength =
+    (from === 'new-start' ? 0 : from * profile.resolution) +
+    (to === 'new-end' ? 0 : (last - to) * profile.resolution);
+  const newLength = routeLengthMetres(stretch.points);
+  // A whole route that short is `routeProfile`'s to refuse, in its own words (#4731).
+  if (newLength < MINIMUM_ROUTE_METRES && keptLength + newLength >= MINIMUM_ROUTE_METRES) {
+    throw new RouteError(
+      'no-distance',
+      'the new part is less than a metre long, which is too short to follow',
+    );
+  }
+  const drawn = routeProfile(stretch.points, { resolutionMetres: spacing });
   // The stretch's own first and last samples are the kept ones at either end.
   const inner = {
     start: from === 'new-start' ? 0 : 1,
     end: drawn.positions.length - (to === 'new-end' ? 0 : 1),
   };
   const splice = <T>(kept: readonly T[], made: readonly T[]): T[] => [
-    ...kept.slice(0, keepBefore),
+    ...before.map((index) => kept[index]!),
     ...made.slice(inner.start, inner.end),
-    ...kept.slice(keepAfter),
+    ...after.map((index) => kept[index]!),
   ];
 
   const positions = splice(profile.positions, drawn.positions);
@@ -365,9 +426,6 @@ export function replaceStretch(
     drawn.positions.map(() => !stretch.measured),
   );
 
-  const keptLength =
-    (keepBefore === 0 ? 0 : (keepBefore - 1) * profile.resolution) +
-    (keepAfter > last ? 0 : (last - keepAfter) * profile.resolution);
   const total = keptLength + drawn.totalDistance;
   if (positions.length < 2 || total <= 0) {
     throw new RouteError('no-distance', 'the edited route would have no length');

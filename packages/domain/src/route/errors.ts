@@ -25,14 +25,16 @@
 export type RouteErrorCode =
   /** Fewer than two points with a position, so there is no path to measure. */
   | 'too-few-points'
-  /** Every point is at the same place, so the route has no length. */
+  /** The line is under `MINIMUM_ROUTE_METRES` long, which is too short to follow. */
   | 'no-distance'
   /** No point carries an elevation, so there is no profile to build. */
   | 'no-elevation'
   /** A construction option is outside what the profile can honour. */
   | 'invalid-option'
   /** `loop` was asserted for a route whose two ends are not the same place. */
-  | 'not-a-loop';
+  | 'not-a-loop'
+  /** The line is longer than the longest route a profile is built for. */
+  | 'too-long';
 
 /** Raised while building a route profile. @see RouteErrorCode */
 export class RouteError extends Error {

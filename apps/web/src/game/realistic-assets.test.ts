@@ -30,6 +30,7 @@ import {
   realisticWorldNotice,
 } from './realistic-assets';
 import { SCATTER_KINDS } from './scatter';
+import { SCENERY_PLAN } from './scenery-plan';
 
 const COMMITTED = readdirSync(fileURLToPath(new URL('../../public/realistic/', import.meta.url)));
 
@@ -110,17 +111,55 @@ describe('the kinds layer 2 replaces — ADR 0026 D-12, #474', () => {
     }
   });
 
-  it('gives every tree an impostor and nothing else one', () => {
+  it('gives every tree an impostor — its own, or the first seed of its species’ — and nothing else one', () => {
     for (const trees of REALISTIC_TREE_SETS) {
       for (const kind of REALISTIC_VEGETATION_KINDS) {
-        for (const model of realisticVegetation(trees)[kind]) {
-          expect(model.impostor !== undefined, model.name).toBe(kind.startsWith('tree-'));
+        const models = realisticVegetation(trees)[kind];
+        for (const model of models) {
+          // #4640: a strip of its own, or the name of the tree whose it is drawn as.
+          expect(model.impostor !== undefined || model.distantAs !== undefined, model.name).toBe(
+            kind.startsWith('tree-'),
+          );
+          expect(model.impostor !== undefined && model.distantAs !== undefined).toBe(false);
           // #630: and its normals, exactly when it has a strip.
           expect(model.impostorNormals !== undefined, model.name).toBe(
             model.impostor !== undefined,
           );
+          if (model.distantAs === undefined) continue;
+          // The picture is a tree of the same kind and the same species (its
+          // name but for the seed's letter), listed BEFORE it — the loader
+          // reads them in order — and with a strip of its own.
+          const at = models.findIndex((each) => each.name === model.distantAs);
+          expect(at, model.name).toBeGreaterThanOrEqual(0);
+          expect(at, model.name).toBeLessThan(models.indexOf(model));
+          expect(models[at]?.impostor, model.name).toBeDefined();
+          expect(model.distantAs.slice(0, -1), model.name).toBe(model.name.slice(0, -1));
         }
       }
+    }
+  });
+
+  it('keeps one distant picture a species: seven strips for twenty-one generated trees — #4640', () => {
+    const generated = [...REALISTIC_BROADLEAVES.generated, ...REALISTIC_CONIFERS.generated];
+    expect(generated).toHaveLength(21);
+    const pictures = generated.filter((model) => model.impostor !== undefined);
+    expect(pictures.map((model) => model.name).sort()).toEqual([
+      'generated_birch_a',
+      'generated_fir_a',
+      'generated_hornbeam_a',
+      'generated_maple_a',
+      'generated_oak_a',
+      'generated_pine_a',
+      'generated_plane_a',
+    ]);
+    // No strip is committed for a tree that is drawn as another's.
+    for (const model of generated) {
+      expect(COMMITTED.includes(`${model.name}-impostor.ktx2`), model.name).toBe(
+        model.distantAs === undefined,
+      );
+      expect(COMMITTED.includes(`${model.name}-impostor-normals.ktx2`), model.name).toBe(
+        model.distantAs === undefined,
+      );
     }
   });
 
@@ -145,9 +184,14 @@ describe('the sets of trees — #1283, #1294, ADR 0049 D-1', () => {
     expect(REALISTIC_VEGETATION['tree-broadleaf']).toBe(REALISTIC_BROADLEAVES.generated);
     // #1294: and its conifers are the generated firs.
     expect(REALISTIC_VEGETATION['tree-conifer']).toBe(REALISTIC_CONIFERS.generated);
+    // #4640: three firs and three pines, the two firs there were still first.
     expect(REALISTIC_CONIFERS.generated.map((model) => model.name)).toEqual([
       'generated_fir_a',
       'generated_fir_b',
+      'generated_fir_c',
+      'generated_pine_a',
+      'generated_pine_b',
+      'generated_pine_c',
     ]);
     // The scanned firs are the conifers every realistic world drew until #1294.
     expect(REALISTIC_CONIFERS.scanned.map((model) => model.name)).toEqual([
@@ -162,6 +206,8 @@ describe('the sets of trees — #1283, #1294, ADR 0049 D-1', () => {
       ...REALISTIC_CONIFERS.generated,
     ]) {
       for (const file of [model.file, model.impostor, model.impostorNormals, model.middle]) {
+        // A tree drawn far off as another's has no strip to name (#4640).
+        if (file === undefined) continue;
         expect(realisticFiles(), model.name).toContain(file);
         expect(COMMITTED, model.name).toContain(file);
       }
@@ -215,16 +261,25 @@ describe('the sets of trees — #1283, #1294, ADR 0049 D-1', () => {
     const firs = (making: 'generated' | 'scanned'): string[] =>
       REALISTIC_CONIFERS[making].map((each) => each.name);
     expect(firs('generated').some((name) => firs('scanned').includes(name))).toBe(false);
-    // As many generated firs as scanned ones: a tree is a draw call a level a
-    // SHAPE, and the firs add none (#1289's review, #1294).
-    expect(REALISTIC_CONIFERS.generated).toHaveLength(REALISTIC_CONIFERS.scanned.length);
+    // As many generated firs as scanned ones where there is no map: a tree
+    // is a draw call a level a SHAPE, and the firs add none (#1289's review,
+    // #1294). #4640's third fir and its pines are a mapped setting's alone.
+    expect(new Set(SCENERY_PLAN.wild['tree-conifer']).size).toBe(REALISTIC_CONIFERS.scanned.length);
+    expect([...new Set(SCENERY_PLAN.wild['tree-conifer'])]).toEqual(
+      REALISTIC_CONIFERS.generated.slice(0, 2).map((model) => model.name),
+    );
   });
 
   it('gives a rider more shapes than the scans did, two species turn about', () => {
-    const names = REALISTIC_BROADLEAVES.generated.map((model) => model.name);
+    const every = REALISTIC_BROADLEAVES.generated.map((model) => model.name);
+    expect(new Set(every).size).toBe(every.length);
+    for (const name of every) expect(name).toMatch(/^generated_[a-z]+_[a-z]$/);
+    // The four the world with no map draws, which come first (#4640 added
+    // eleven after them, which a mapped setting plants by its own table).
+    const names = every.slice(0, 4);
     // The scans were two trees (`island_tree_02`, `tree_small_02`), until #1293.
     expect(names.length).toBeGreaterThan(2);
-    expect(new Set(names).size).toBe(names.length);
+    expect([...new Set(SCENERY_PLAN.wild['tree-broadleaf'])]).toEqual(names);
     // An item's variant picks modulo the count, so neighbouring slots are
     // different SPECIES: no two of one stand side by side in the table.
     const species = names.map((name) => name.split('_')[1]);
@@ -232,7 +287,6 @@ describe('the sets of trees — #1283, #1294, ADR 0049 D-1', () => {
     species.forEach((each, at) => {
       expect(each, names[at]).not.toBe(species[(at + 1) % species.length]);
     });
-    for (const name of names) expect(name).toMatch(/^generated_[a-z]+_[a-z]$/);
   });
 });
 

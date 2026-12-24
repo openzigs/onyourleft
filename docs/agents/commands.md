@@ -207,8 +207,8 @@ bash scripts/run-concurrently.test.sh
 # run before pushing: there is nothing for it to read outside a workflow run.
 # SKIP_ALLOWED (#3615) names the shards whose `skipped` passes: `rules.yml` sets
 # it to `ios` only when the change filter succeeded and said `ios=false`, and
-# (#3767) adds the nine Vitest and browser shards only on a pull request whose
-# filter succeeded and said `web=false`. NEVER_ACQUIRED (#3924) names the
+# (#4676) adds the nine Vitest and browser shards only on a pull request, which
+# never runs them, when that filter succeeded. NEVER_ACQUIRED (#3924) names the
 # shards whose `abandoned` (no runner took the job) passes: `rules.yml` sets it
 # from never-acquired.sh.
 NEEDS='{"checks":{"result":"success","outputs":{}}}' bash scripts/check-shard-results.sh
@@ -223,19 +223,21 @@ bash scripts/check-shard-results.test.sh
 # Bash and `gh` only. Its suite stubs `gh`.
 bash scripts/never-acquired.test.sh
 
-# The iOS change filter (#3615, §4c §"The iOS shard"): can this change affect
-# the iOS app? Paths on stdin, `true` or `false` out. In CI it reads the diff
+# Did the merge queue already pass this commit (#4676, §4c §"After a merge")?
+# after-merge.yml runs it on a push to `main` and calls rules.yml unless it
+# writes `proved=true`. Bash and `gh` only. Its suite stubs `gh`.
+bash scripts/queue-proved.test.sh
+
+# Is a pull request's head a merge-queue commit (#4676, §4c)? The last step of
+# the `Repository rules` job; it fails when it is, or when it cannot tell. Bash
+# and `gh` only. Its suite stubs `gh`.
+bash scripts/not-queue-commit.test.sh
+
+# The iOS change filter (#3615, #4676, §4c §"The iOS shard"): does this change
+# ask for the iOS build? Paths on stdin, `true` or `false` out. In CI it reads the diff
 # itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
 git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
 bash scripts/ios-affected.test.sh
-
-# The web change filter (#3767, §4c §"The web shards on a pull request"): can
-# this pull request affect what the Vitest and browser shards test? Paths on
-# stdin, `true` or `false` out. In CI it writes `web=` for those nine shards'
-# `if:`, and `web=true` on every event but `pull_request`. Its suite also
-# derives the files the tests read and fails on one the rule leaves out.
-git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/web-affected.sh --classify
-bash scripts/web-affected.test.sh
 
 # The same two digests, printed for reading by eye.
 shasum -a 256 LICENSE LICENSES/Apache-2.0.txt
@@ -378,6 +380,11 @@ bash scripts/check-test-split.test.sh
 # these files: `test:required` and `test:coverage` exclude them, so they are
 # not in the report.
 pnpm run test:a11y
+
+# The two Vitest files that pin the shape of rules.yml, nightly.yml and
+# after-merge.yml (#4676). A copy: `test` runs them too. CI's `lint` job runs
+# this on every pull request, which runs no other Vitest file. Seconds.
+pnpm run test:workflows
 
 # What proves that gate selects every accessibility test there is (#142). Runs
 # `vitest list` with the same selector `test:a11y` uses — read out of
@@ -526,10 +533,11 @@ pnpm run test:browser
 pnpm run test:browser:nightly
 
 # The nightly checks as CI runs them, in five jobs (#1675, #1698, §4c §"Four
-# nightly browser shards"): the first every nightly spec but the realistic
-# page's, then `realistic.browser.spec.ts`; `realistic-trees.browser.spec.ts`
-# with, since #1626, `realistic-wreath.browser.spec.ts` and, since #3286,
-# `realistic-field-life.browser.spec.ts`;
+# nightly browser shards"): the first `game.browser.spec.ts`, alone since
+# #4701, then `realistic.browser.spec.ts`; `realistic-trees.browser.spec.ts`
+# with, since #1626, `realistic-wreath.browser.spec.ts`, since #3286,
+# `realistic-field-life.browser.spec.ts` and, since #4701, the five other
+# default-world files;
 # `realistic-town.browser.spec.ts`; and `realistic-mapped.browser.spec.ts`
 # with, since #1815, `realistic-delivery.browser.spec.ts` — a job each, on one
 # worker under the same

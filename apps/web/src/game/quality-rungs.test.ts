@@ -84,8 +84,9 @@ function changed(above: QualitySettings, below: QualitySettings): string[] {
 const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }[] = [
   {
     to: 'realistic, no cyclists or litter',
-    // #382 and #390: the work that is not the world goes with the first of it.
-    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'capture', 'presence'],
+    // #382 and #390: the work that is not the world goes with the first of it;
+    // #4682: and the shade worked out on the device, before any of the world it shades.
+    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'capture', 'presence', 'deviceShade'],
   },
   {
     to: 'realistic, no park dressing or decorations',
@@ -469,7 +470,7 @@ describe('the far band of people, on a rung that draws it — #3282', () => {
   const view: PeopleInView = { near: [], far: [person(80, 80), person(120, 120)] };
 
   it('draws the impostors until the rung sheds them, and again once it does not', () => {
-    const belt = new PeopleBelt(undefined, () => undefined as never);
+    const belt = new PeopleBelt(undefined, undefined);
     belt.update(view);
     // Non-vacuity: the far band is drawn on the top rung.
     expect(belt.impostors.count).toBe(2);

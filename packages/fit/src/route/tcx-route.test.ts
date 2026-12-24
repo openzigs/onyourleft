@@ -165,6 +165,22 @@ describe('a document that is not a route', () => {
     expect((error as RouteError).message).toContain('<Track>');
   });
 
+  it.each([
+    ['on the antimeridian', ['0', '180'], ['0', '-180']],
+    ['at a pole', ['90', '0'], ['90', '1']],
+    ['a hair apart', ['0.5', '0.5'], ['0.5', '0.5000000001']],
+  ])('one place written as two has no length: %s', (_what, ...places) => {
+    const track = places.map(
+      ([latitude = '', longitude = '']) =>
+        `<Trackpoint><Position><LatitudeDegrees>${latitude}</LatitudeDegrees>` +
+        `<LongitudeDegrees>${longitude}</LongitudeDegrees></Position>` +
+        '<AltitudeMeters>3</AltitudeMeters></Trackpoint>',
+    );
+    const error = raised(() => decodeTcxRoute(course(`<Track>${track.join('')}</Track>`)));
+    expect(error).toBeInstanceOf(RouteError);
+    expect((error as RouteError).code).toBe('no-distance');
+  });
+
   it('track points with no positions say how many there were', () => {
     const error = raised(() =>
       decodeTcxRoute(

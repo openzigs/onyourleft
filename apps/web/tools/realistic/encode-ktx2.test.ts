@@ -154,8 +154,9 @@ describe('a GLB with its maps encoded as KTX2 — #618', () => {
     // Two scanned firs, two shrubs and the rock — and since #1283 the four
     // generated broadleaves' full levels, and since #1294 the two generated
     // firs'. A middle level and the rider embed none. It was 13 until #1293
-    // deleted the two scanned broadleaves.
-    expect(withMaps).toBe(11);
+    // deleted the two scanned broadleaves, 11 until #4669's four shrubs and
+    // five rocks, and 20 until #4640's fifteen more generated trees.
+    expect(withMaps).toBe(35);
   });
 });
 

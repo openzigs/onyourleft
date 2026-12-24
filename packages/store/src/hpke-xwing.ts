@@ -7,10 +7,12 @@
  *
  * ## The owner's six conditions (ADR 0109 D-2, Q2), and where each is held
  *
- * 1. The four packages (`@noble/post-quantum`, `@noble/curves`,
- *    `@noble/hashes`, `@noble/ciphers`) are pinned exactly in
+ * 1. The three packages (`@noble/post-quantum`, and the two it depends on,
+ *    `@noble/curves` and `@noble/hashes`) are pinned exactly in
  *    `packages/store/package.json`; a bump is a security change, read as a
- *    source diff.
+ *    source diff. ADR 0109 D-2 named four: `@noble/post-quantum` 0.8.0
+ *    stopped depending on `@noble/ciphers`, and that pin went with the ADR's
+ *    amendment of 2026-12-23 (#4735).
  * 2. **This is the only file that imports the library**, statically or
  *    dynamically, and nothing in `apps/instance` does: `eslint.config.js`
  *    §`NOBLE_IMPORT_FILE` refuses it anywhere else.
@@ -28,13 +30,26 @@
  * used once and dropped (ADR 0047 D-2); the instance's long-lived private key
  * is only ever used by Node's native code on the box.
  *
+ * ## One module of the library is imported, and only what it runs is checked
+ *
+ * `@noble/post-quantum/hybrid.js`, for `ml_kem768_x25519`. What that export
+ * runs is what the vectors in `hpke-xwing.test.ts` check on every test run.
+ * The three packages hold far more (signatures, other curves, other hashes):
+ * all of it installed and pinned, none of it checked here. **A module of
+ * these packages that is not loaded today must be read and tested before
+ * anything imports it.** So must an export that module imports and X-Wing
+ * does not use, SHA-256 and the NIST curves among them. Only this file could
+ * import either (condition 2), and `apps/web/tools/noble-pins.test.ts` fails
+ * when the specifiers it imports change.
+ *
  * ## Loaded only when a sealed request is made
  *
- * The library is imported dynamically, on the first encapsulation, so the
- * ~17 KB it costs (ADR 0109 D-6) is not in the app's first load. An import
- * that FAILS — a chunk the network dropped — is not kept (#3935): the next
- * encapsulation imports again, rather than every `v: 2` request failing until
- * the app is reloaded ({@link loadOnce}).
+ * The library is imported dynamically, on the first encapsulation, so its
+ * chunk is not in the app's first load. The chunk is 20.3 KB gzipped with
+ * `@noble/post-quantum` 0.8.1 (#4651; ADR 0109 D-6 as amended on
+ * 2026-12-23). An import that FAILS — a chunk the network dropped — is not
+ * kept (#3935): the next encapsulation imports again, rather than every
+ * `v: 2` request failing until the app is reloaded ({@link loadOnce}).
  *
  * ## What is test-only here
  *

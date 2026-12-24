@@ -12,11 +12,34 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0117 is [ADR 0117](../adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)**,
+  taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
+  realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's
+  hue at the gradient tint's luminance, and soft shade worked out on the device (#4682).
+  **Accepted** the same day in the maintainer's session, on the owner's standing permission
+  ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470)). It supersedes in part ADR 0026
+  D-9 and one sentence of its *What does not change*; ADR 0026 gained one dated `## Amendments`
+  pointer. It followed **0116**, which #4408's pull request #4636 claimed while open and has since
+  written. The next free number is **0118**.
+  ⚠️ **0116 is [ADR 0116](../adr/0116-a-late-corridor-is-taken-up-while-the-ride-runs.md)**, taken by
+  [#4408](https://github.com/openzigs/onyourleft/issues/4408) on 2026-12-22 for a route's map data that
+  finishes loading after the ride has started being taken up during it, past what the rider can see,
+  on the owner's ruling of that day. **Accepted** by the owner the same day: its D-1 is the ruling, and
+  its D-7 records the four questions and their answers. It supersedes ADR 0054 D-2.4 in part; ADR 0054 and ADR 0026 each gained one
+  dated `## Amendments` pointer. The next free number was then 0117.
+  ⚠️ **0115 is [ADR 0115](../adr/0115-every-built-in-course-may-be-a-rooms-course.md)**, taken by
+  [#4590](https://github.com/openzigs/onyourleft/issues/4590) on 2026-12-20 for every built-in
+  course being allowed as a room's course, named to the instance by its id and never sent, on the
+  owner's ruling of that day. **Accepted** by the owner the same day: its D-1 is the ruling, and its D-9 records the three
+  questions put to the owner and their answers. It supersedes in part ADR 0060 D-11.3, ADR 0064 D-8.1, ADR 0065 D-8.1, ADR 0112
+  D-8.1 and ADR 0028 D-7.1, each for its room clause only, and a statement of fact in ADR 0104 D-7
+  row 4; each gained one dated `## Amendments` pointer. 0111 is still claimed by the open pull
+  request #4323. The next free number was then 0116.
   ⚠️ **0114 is [ADR 0114](../adr/0114-scenery-traffic-in-a-delivery-round-and-a-slow-car-ahead-as-a-scored-hazard.md)**,
   taken by [#2971](https://github.com/openzigs/onyourleft/issues/2971) on 2026-12-17 for driving
   traffic in a Delivery round as scenery the rider is drawn clear of, and a slow car ahead as a
   scored hazard, superseding ADR 0065 D-10.2 in part. **Accepted** by the owner the same day; ADR
-  0065 gained its dated `## Amendments` pointer. The next free number is **0115**.
+  0065 gained its dated `## Amendments` pointer. The next free number was then **0115**.
   ⚠️ **0113 is [ADR 0113](../adr/0113-the-animals-in-the-fields-may-stand-on-open-rural-ground-no-land-use-maps.md)**,
   taken by [#4366](https://github.com/openzigs/onyourleft/issues/4366) on 2026-12-14 for the animals
   in the fields standing on open rural ground no land use maps, and on mapped farmland, superseding
@@ -64,7 +87,15 @@ It has the same authority as the root file. Where the text below says "this file
   claimed by an open pull request (0098 later merged, see its entry). ⚠️ **0110 is claimed by the open
   pull request #4044** ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), Accepted
   2026-12-09: the AI pacer and the AI bots on the hosted instance's key, superseding ADR 0071 D-5.1 and
-  ADR 0072 D-8.1 in part. The next free number is **0111**.
+  ADR 0072 D-8.1 in part. The next free number was then **0111**, which ADR 0111 below took.
+  ⚠️ **0111 is [ADR 0111](../adr/0111-ios-18-pairs-sensors-through-accessorysetupkit.md)**, taken by
+  [#3604](https://github.com/openzigs/onyourleft/issues/3604) on 2026-12-12: iOS 18 and later pairs
+  sensors through AccessorySetupKit's sheet, with the plugin's list as fallback, superseding the
+  owner's D-7 on #15 for iOS pairing only. **Accepted** by the owner on 2026-12-22, in its pull
+  request #4323, with Q1 to Q6 answered as recommended; ADR 0018 gained its dated `## Amendments`
+  pointer. It merged after ADRs 0112 to 0115 above had been taken, so the entries above that say
+  0111 is claimed by the open pull request #4323 were true when written, and it does not move the
+  next free number, which is **0116**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.

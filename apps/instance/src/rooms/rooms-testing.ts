@@ -11,7 +11,8 @@ import { NO_LEGAL_SETTINGS } from '../legal.ts';
 
 /**
  * A route's GPX, as a rider's app would send it — three points, no name, no
- * times. The instance never parses it: it is relayed by content hash.
+ * times. The instance reads its length and nothing else: it is relayed by
+ * content hash.
  */
 export const ROOM_GPX =
   '<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="On Your Left" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>' +

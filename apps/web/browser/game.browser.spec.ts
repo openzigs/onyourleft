@@ -31,6 +31,8 @@ import { MINIMUM_RIDER_FRAME_SHARE, riderFrameBox } from '../src/game/camera';
 
 import type {
   BendMeasurement,
+  FadeMeasurement,
+  FadeStation,
   LineMeasurement,
   NearFieldMeasurement,
   StreetNearFieldMeasurement,
@@ -67,8 +69,8 @@ import {
   REALISTIC_SURFACES,
   REALISTIC_VEGETATION,
   REALISTIC_VEGETATION_KINDS,
-  grownMapFiles,
 } from '../src/game/realistic-assets';
+import { plantedGrownMapFiles } from '../src/game/grown-maps-testing';
 import { modelFacts } from '../src/game/realistic-bytes-testing';
 import { readGlb } from '../src/game/model-bytes-testing';
 import { MIXED_TOWN_EDGE_RUNG } from '../src/game/footprint-fixtures-testing';
@@ -84,6 +86,7 @@ import {
   STYLISED_SCENE_DRAW_CALLS,
   stylisedSceneDrawCallCeiling,
 } from '../src/game/realistic-budget';
+import { SHADE_PIECES } from '../src/game/shade-window';
 import { MAXIMUM_DRAWN_SET } from '../src/net/interest';
 import { SIDE_ROAD_FRAME_TRIANGLES } from '../src/game/cross-streets';
 import { FURNITURE_SURFACES } from '../src/game/streets';
@@ -135,6 +138,14 @@ interface GameHarnessResult {
   readonly roadFarPixel: Pixel;
   readonly roadProbeRows: readonly [number, number];
   readonly riderFrame: { readonly landscape: RiderExtent; readonly portrait: RiderExtent };
+  /** #4638. @see game-harness.ts §`smoothedFrames` */
+  readonly edgeSmoothing: readonly {
+    readonly mode: 'none' | 'fxaa' | 'msaa';
+    readonly pixels: number;
+    readonly changed: number;
+    readonly meanLevel: readonly [number, number];
+    readonly skyDifference: number;
+  }[];
   /** #783. @see game-harness.ts §`nameTagProbe` */
   readonly nameTag: {
     readonly landscape: NameTagMeasurement;
@@ -902,6 +913,14 @@ async function harness(
  * load took 169 s on the 7763 after it (41158480746), 61 % of this budget.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
+
+/**
+ * How far any band of a smoothed realistic frame may sit from the unsmoothed
+ * one's level — #4638: **1** of 255. Measured in the pinned Chromium on a Mac:
+ * 0.18 under `fxaa`, 0.07 under `msaa`.
+ */
+const SMOOTHED_BAND_LEVELS = 1;
+
 /**
  * `?realistic&trees` — 79 s to 80 s alone on the last three of #651's runs, so
  * 120 s was 1.5 times. ⚠️ **160 s since #682**: on 36405580515 it took 105 s,
@@ -1248,6 +1267,44 @@ const GROUND_BLOB_STATED = 0.3;
 const GROUND_BLOB_WINDOW = [GROUND_BLOB_STATED - 0.05, GROUND_BLOB_STATED + 0.05] as const;
 
 /**
+ * How far any channel may range over the two strips the control is read from,
+ * in bytes, for the ground there to count as evened — #4702. Measured on the
+ * pinned Chromium on 2026-12-23: 1 evened, 16 on the product's ground.
+ */
+const EVENED_RANGE_MAXIMUM = 4;
+
+/**
+ * What the snow beside the rider may have of the grass's own grain there, and
+ * must keep of it — #4728. Each is a share of the same block's figure with no
+ * snow, read off the same frame, so that a machine's own texture format
+ * (BC7 on CI's Linux, ASTC on a Mac) is in both halves. Set between what the
+ * pinned Chromium read on 2026-12-23 for the product and for each fault:
+ *
+ * | figure | grass | snow | the fault, and what it read |
+ * |---|---|---|---|
+ * | tint | 0.0397 | 0.0024 | the grass's colour kept in the snow's grain: 0.0263 |
+ * | streaks | 0.0244 | 0.0048 | the grain read with no blur: 0.0123 |
+ * | unevenness | 0.0453 | 0.0136 | no grain in the snow at all: 0.0036 |
+ *
+ * So the ceilings stand at 0.0048 and 0.0076 and the floor at 0.0068 on that
+ * machine. ⚠️ CHOSEN, about half way in ratio between the product and the
+ * fault: nothing but these readings says where a rider would see the line.
+ *
+ * ⚠️ **The snow's figures are this page's, not a rider's.** The grain is read
+ * a number of mip levels down that follows the drawing buffer's height
+ * (`realistic-look.ts` §`snowGrainBlurLevels`): 3 on a buffer 800 pixels
+ * tall, and 1.85 on this page's 360, where the same patch on the screen is
+ * fewer pixels wide. So the streaks and the unevenness, which are counted in
+ * pixels, read higher here than they did when the levels were 3 on every
+ * buffer (0.0028 and 0.0088), and the two bounds were set again from the
+ * readings above. They hold the three named faults and not the number of
+ * levels: with `SNOW_GRAIN_BLUR_LEVELS` at 2 or at 4 this case stays green.
+ */
+const NEAR_SNOW_TINT_SHARE = 0.12;
+const NEAR_SNOW_STREAK_SHARE = 0.31;
+const NEAR_SNOW_UNEVENNESS_SHARE = 0.15;
+
+/**
  * #621's margins, read back off the drawing buffer. The control's is the
  * issue's own: two instances of one shape drawn untinted differ by under 2 %
  * in their widest channel. The product's is set under what the pinned Chromium
@@ -1402,8 +1459,9 @@ function realisticImageCount(): number {
     REALISTIC_RIDER_MAP_NAMES.length +
     // #966: the wordmark; #3279: the road signs' atlas.
     2 +
-    // #3322: the grown species' leaf atlas and barks, once an image.
-    grownMapFiles().length +
+    // #3322, #4640: the grown species' leaf atlas, and the bark of a species
+    // some setting plants — what a load asks for, not every file committed.
+    plantedGrownMapFiles().length +
     models.reduce(
       (sum, model) =>
         sum +
@@ -3560,6 +3618,41 @@ test.describe('the rider is prominent — #424', () => {
 });
 
 /**
+ * #4638 — **a frame drawn through an edge smoothing's target is the canvas's
+ * own picture with its edges smoothed.** `edge-smoothing.test.ts` holds that
+ * the target carries the mark; only a real context can say that three still
+ * honours it, and three's handling of that mark is not a public contract.
+ * `game-harness.ts` §`smoothedFrames` draws one frame straight to the canvas
+ * and through each smoothing, and counts what moved.
+ *
+ * ⚠️ What this cannot say: what either costs on a tablet. That is validation
+ * 0002 Part AH §"#4638's rows".
+ */
+test.describe('an edge smoothing keeps the picture and moves only its edges — #4638', () => {
+  paysForTheLoad('', PLAIN_LOAD_BUDGET_MS);
+
+  test('each smoothing changes some pixels and few, and leaves the sky and the frame’s brightness alone', async ({
+    harnessRun,
+  }) => {
+    const { edgeSmoothing } = await harness(harnessRun);
+    expect(edgeSmoothing.map((frame) => frame.mode)).toEqual(['fxaa', 'msaa']);
+    for (const frame of edgeSmoothing) {
+      expect(frame.pixels, frame.mode).toBe(640 * 360);
+      // Non-vacuity: a pass that never ran changes nothing.
+      expect(frame.changed, frame.mode).toBeGreaterThan(0);
+      // Its edges and no more: 2.4 % of the frame under `fxaa` and 1.8 % under
+      // `msaa` in the pinned Chromium on a Mac. A target three drew into as a
+      // target, and not as the canvas, moves every pixel.
+      expect(frame.changed / frame.pixels, frame.mode).toBeLessThan(0.1);
+      // The sky has no edge in it, so it is the canvas's own bytes: 0 measured.
+      expect(frame.skyDifference, frame.mode).toBeLessThanOrEqual(1);
+      // And the frame is as bright as it was: 0.06 and 0.02 of 255 measured.
+      expect(Math.abs(frame.meanLevel[1] - frame.meanLevel[0]), frame.mode).toBeLessThan(0.5);
+    }
+  });
+});
+
+/**
  * #783 — another rider's name lands over the rider the RENDERER drew.
  *
  * A name is DOM laid over the world (`name-tags.ts`), placed by `camera.ts`
@@ -3905,6 +3998,117 @@ const SURFACE_BOUNDS_TOLERANCE = 0;
 const SURFACE_CONTROL_PIXELS = 1_000;
 
 /**
+ * #4639: how far each channel of the road's drawn hue may stand from
+ * `tarmacColour`'s: **0.1**. Measured on 2026-12-22 (a Mac): 1.314 / 0.991 /
+ * 0.587 against 1.363 / 0.989 / 0.551 predicted. A road in its slate-blue tint
+ * reads 1 / 1 / 1, and one halfway there 0.18 and 0.22 out.
+ */
+const ROAD_HUE_TOLERANCE = 0.1;
+
+/** #4682: the fewest samples a read of the shade is taken over. */
+const SHADE_PROBE_SAMPLES = 20;
+
+/**
+ * #4682: the most of its unshaded luminance a lane under a whole shadow may
+ * keep, **0.5**. A whole shadow takes 0.8 of the sun (`shade-window.ts`
+ * §`SHADE_FLECK_FLOOR`) and the sun is most of a clear day's light on a level
+ * road: it read 0.32 in the pinned Chromium on 2026-12-23.
+ */
+const SHADE_DRAWN_SHARE = 0.5;
+
+/**
+ * #4682: how much lighter than the file's whole shadow the ground deep in a
+ * tree's own may be, as a share of its unshaded luminance: **0.05**, the
+ * softened texture's last few hundredths short of whole.
+ */
+const SHADE_WHOLE_TOLERANCE = 0.05;
+
+/** #4682: the most draw calls a piece of a bake adds to its frame: a cast's wipe, crowns and boxes. */
+const SHADE_BAKE_MOST_CALLS = 3;
+
+/** #4682: the least it keeps, **0.1**: the sky's light still reaches under a tree. */
+const SHADE_DEEPEST_SHARE = 0.1;
+
+/**
+ * #4682: the most any channel of a sample may move between two windows baked
+ * 20 m apart, in bytes: **2**. The two windows' corners differ by whole
+ * texels, so each reads the same texels at the same place; what is left is
+ * the rounding of two different window corners in the programs' floats.
+ */
+const SHADE_REBAKE_TOLERANCE = 2;
+
+/**
+ * #4723: the fewest pixels to read past a fade's end before "not one of them
+ * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
+ * counts each pixel of the drawing buffer once, however many of its points
+ * land on it (#4737's review: the first version asked for a point every 5 m
+ * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
+ * The fewest any of the four reads is 38, the tarmac's and the verge's: a
+ * lane is a few pixels wide out there. Half of that, so that a change to the frame that
+ * halves what is read is seen here and not as a check gone quiet.
+ */
+const FADE_FAR_PIXELS = 19;
+
+/**
+ * #4723: how near the camera the snow's grain is read as "still there", in
+ * metres: **12**. Its fade begins at 6 m, which is nearer than the camera
+ * sees any ground, so there is no strip from before it begins; at 12 m 82 %
+ * of the grain is left.
+ */
+const SNOW_GRAIN_NEAR_METRES = 12;
+
+/**
+ * #4723: what the strips nearer than a fade begins and those further than it
+ * ends say, as counts of pixels, each pixel once. Counts and not sizes: the
+ * terms these fades hold move a byte or two (`game-harness.ts`
+ * §`distanceFadeProbe`). A strip's metres are the depth of the ground drawn in
+ * its row of pixels, so "further than it ends" is true of every pixel counted.
+ */
+const fadeRead = (fade: FadeMeasurement, nearerThan: number = fade.metres[0]) => {
+  const sums = (stations: readonly FadeStation[]) => ({
+    // A strip is pixels of one row, and no two strips of a read share a pixel.
+    strips: stations.length,
+    pixels: stations.reduce((sum, each) => sum + each.pixels, 0),
+    changed: stations.reduce((sum, each) => sum + each.changed, 0),
+  });
+  return {
+    inFrame: fade.stations.length > 0 && fade.stations.every((each) => each.inFrame),
+    near: sums(fade.stations.filter((each) => each.metres < nearerThan)),
+    far: sums(fade.stations.filter((each) => each.metres > fade.metres[1])),
+  };
+};
+
+/**
+ * #4723: one fade's strips as a line of the log: metres, the most bytes moved,
+ * pixels moved of pixels read; and after them the totals the test holds.
+ */
+const fadeLine = (
+  name: string,
+  stations: readonly FadeStation[],
+  read?: ReturnType<typeof fadeRead>,
+): string =>
+  `#4723 ${name}: ` +
+  stations
+    .map(
+      (each) =>
+        `${each.metres.toFixed(0)} m ${String(each.most)} (${String(each.changed)}/${String(each.pixels)})`,
+    )
+    .join(', ') +
+  (read === undefined
+    ? ''
+    : `; nearer ${String(read.near.changed)} of ${String(read.near.pixels)}, past the end ` +
+      `${String(read.far.changed)} of ${String(read.far.pixels)} pixels in ${String(read.far.strips)} strips`);
+
+/** #4639: the least share of the carriageway's samples the tarmac's tone must move: 0.30 measured, 0 undrawn. */
+const TARMAC_TONED_SHARE = 0.1;
+
+/** #4639: the least the grass's tone must move some sample past the worn band, as a share: 0.047 measured, 0 undrawn. */
+const GRASS_TONED_SHARE = 0.02;
+
+/** #4639: the least the grass's blue over red must fall in the worn band, against the grass past it: 0.10 measured, 0 unworn. */
+const WORN_BLUE_FALL = 0.04;
+
+/**
  * #1523: how far, in steps of one channel of one pixel, the wooded frame drawn
  * with the firs' depth pre-pass may differ from the same frame drawn without
  * it: **none**. Both passes are one program (`three-renderer.ts`
@@ -3960,6 +4164,29 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
         `realistic frame (${String(room.without)} without); every one drawn would add ` +
         `${String(room.withoutTheRule - room.without)}, against ${String(REALISTIC_REMOTE_TRIANGLES)}`,
     );
+  });
+
+  /**
+   * **A smoothed REALISTIC frame keeps its tone and its haze — #4638.** The
+   * required case above draws the stylised world, which three neither tones
+   * nor fogs from #703's table, and which no device smooths. This is the
+   * picture a rider is shown: the wooded frame at the top rung, straight to
+   * the canvas and through each smoothing. Every leaf is an edge, so how many
+   * pixels moved says little here; what must hold is the level of every band
+   * of the frame, from the sky through the haze to the near road.
+   */
+  test('keeps the realistic world’s tone and haze through each edge smoothing — #4638', async ({
+    harnessRun,
+  }) => {
+    const { edgeSmoothing } = await realistic(harnessRun);
+    console.log(`#4638 realistic, smoothed against plain: ${JSON.stringify(edgeSmoothing)}`);
+    expect(edgeSmoothing.map((frame) => frame.mode)).toEqual(['fxaa', 'msaa']);
+    for (const frame of edgeSmoothing) {
+      expect(frame.pixels, frame.mode).toBe(640 * 360);
+      // Non-vacuity: a pass that never ran changes nothing.
+      expect(frame.changed, frame.mode).toBeGreaterThan(0);
+      expect(frame.bandDifference, frame.mode).toBeLessThan(SMOOTHED_BAND_LEVELS);
+    }
   });
 
   test('draws none of a lap race’s five bots near the rider unlit — #3176', async ({
@@ -4026,6 +4253,77 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       description: measured,
     });
     console.log(`the realistic world arriving mid-ride — ${measured}`);
+  });
+
+  /**
+   * **No program built when a street comes into view — #4709.** On the ride
+   * screen in a made-up city centre two programs were linked 39.5 s and
+   * 41.2 s into the ride, one for each of the street furniture's meshes, and
+   * another on the first parked car: 20 ms a frame alone and 195 to 282 ms
+   * with the graphics process busy. `game-harness.ts` §`streetArrivalProbe`
+   * rides two fresh realistic views through open country and then draws one
+   * frame beside a village with a car at its kerb: at once — the control,
+   * which must build programs inside that frame — and after `prepare`, which
+   * must build none: the programs `prepare` built for the furniture's empty
+   * meshes and the parked cars' are the ones their pieces are drawn with.
+   */
+  test('builds no GPU program in the frame a street’s furniture and a parked car come into view — #4709', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realistic(harnessRun);
+    expect(arrival.measured).toBe(true);
+    // The fixture: nothing of a street before its frame, and in it furniture
+    // on both surfaces' meshes and a parked car.
+    expect(arrival.piecesBefore).toBe(0);
+    const painted =
+      (arrival.pieces['lamp-post'] ?? 0) +
+      (arrival.pieces.bollard ?? 0) +
+      (arrival.pieces.bin ?? 0);
+    expect(painted).toBeGreaterThan(0);
+    expect(arrival.pieces.bench ?? 0).toBeGreaterThan(0);
+    expect(arrival.cars).toBe(1);
+    // The control reproduces the cause: the street's frame builds programs.
+    expect(arrival.unpreparedLinks).toBeGreaterThan(0);
+    // And `prepare` had built every one of them.
+    expect(arrival.preparedLinks).toBe(0);
+    const measured =
+      `pieces ${JSON.stringify(arrival.pieces)} and ${String(arrival.cars)} parked car in the ` +
+      `street's frame, ${String(arrival.piecesBefore)} before it; drawn at once it linked ` +
+      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}`;
+    testInfo.annotations.push({ type: 'a street arriving mid-ride', description: measured });
+    console.log(`a street arriving mid-ride — ${measured}`);
+  });
+
+  /**
+   * **A view built a part a task draws what a view built in one go draws —
+   * #4709.** Behind a realistic ride's loading screen the view was built in
+   * one task and its programs were written in the next with no frame
+   * between: seconds of a frozen screen on a tablet. `GameView` now asks for
+   * the view a part a task and `prepare` writes the programs a slice a task.
+   * `game-harness.ts` §`streetArrivalProbe` builds its prepared view that
+   * way and its control in one go with no `prepare`, and reads the street's
+   * frame back from both.
+   */
+  test('draws the same picture with a view built and prepared a part a task as with one built in one go — #4709', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realistic(harnessRun);
+    expect(arrival.measured).toBe(true);
+    // Non-vacuity: the programs were built in `prepare`, the picture is one,
+    // and the same comparison sees a picture that is another.
+    expect(arrival.linksInPrepare).toBeGreaterThan(20);
+    expect(arrival.pixelsDrawn).toBeGreaterThan(arrival.pixels / 4);
+    expect(arrival.pixelsMovedOn).toBeGreaterThan(arrival.pixels / 100);
+    // The same picture, pixel for pixel, and nothing left to build in the ride.
+    expect(arrival.pixelsDiffering).toBe(0);
+    expect(arrival.preparedLinks).toBe(0);
+    const measured =
+      `built and prepared in parts: ${String(arrival.linksInPrepare)} programs linked in prepare ` +
+      `and ${String(arrival.preparedLinks)} in the street's frame; ${String(arrival.pixelsDiffering)} ` +
+      `of ${String(arrival.pixels)} pixels differ from the view built in one go ` +
+      `(${String(arrival.pixelsDrawn)} drawn, ${String(arrival.pixelsMovedOn)} differ from the frame before)`;
+    testInfo.annotations.push({ type: 'a view built in parts', description: measured });
+    console.log(`a view built in parts — ${measured}`);
   });
 
   test('is drawn only when it is loaded, and otherwise falls back and says so — D-7', async ({
@@ -4736,8 +5034,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     harnessRun,
   }) => {
     // A tree 7 m ahead: the ground in its blob's core against the ground 5 m
-    // away, drawn and hidden; and a tree whose blob reaches the road's edge,
-    // read on the verge beside it. @see groundBlobProbe
+    // away, drawn and hidden, both on evened ground; and a tree whose blob
+    // reaches the road's edge, read on the verge beside it. @see groundBlobProbe
     const { grounding } = await realistic(harnessRun);
     const mean = (rgb: readonly number[]): number =>
       ((rgb[0] ?? 0) + (rgb[1] ?? 0) + (rgb[2] ?? 0)) / 3;
@@ -4761,7 +5059,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       `#620: probe ${JSON.stringify(grounding.probe.map(Math.round))} against ` +
         `${JSON.stringify(grounding.reference.map(Math.round))} ${grounding.referenceMetres.toFixed(1)} m ` +
         `away (rims ${grounding.probeRim.toFixed(2)}, ${grounding.referenceRim.toFixed(2)}); luminance ratio ${ratio.toFixed(3)}, ` +
-        `control ${controlRatio.toFixed(3)}; encoded darkening ${darkening.toFixed(3)} against ` +
+        `control ${controlRatio.toFixed(3)} (evened to ${String(grounding.evenedRange)} bytes); encoded darkening ${darkening.toFixed(3)} against ` +
         `${String(GROUND_BLOB_DARKNESS)} stated, window [${GROUND_BLOB_WINDOW[0].toFixed(2)}, ` +
         `${GROUND_BLOB_WINDOW[1].toFixed(2)}] → ratio [${ratioAt(GROUND_BLOB_WINDOW[1]).toFixed(3)}, ` +
         `${ratioAt(GROUND_BLOB_WINDOW[0]).toFixed(3)}]; verge ${mean(grounding.verge).toFixed(1)} ` +
@@ -4780,6 +5078,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // THE CONTROL: with the blobs hidden the two points read alike, so what
     // separates them below is the blob, not the ground's texture or light.
     expect(Math.abs(controlRatio - 1)).toBeLessThan(0.03);
+    // And not by luck (#4702): on the product's ground each strip reads
+    // whichever part of a photograph it falls on, and the two can agree or not.
+    // So the ground is evened for these reads, and here is that it was.
+    expect(grounding.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
     // The strength, BOTH sides: the encoded darkening at the middle within
     // the window about the stated 0.3 — neither a blob too faint to read nor
     // one darker than it says.
@@ -4835,6 +5137,48 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grounding.woodedBlobs).toBeGreaterThan(0);
     expect(grounding.woodedTriangles).toBe(2 * grounding.woodedBlobs);
     expect(grounding.woodedTriangles).toBeLessThanOrEqual(124);
+  });
+
+  test('draws the snow beside the rider with no colour of its own and no streaks, and not as a flat sheet — #4728', async ({
+    harnessRun,
+  }) => {
+    // One block of ground 3 m up the road from the rider and 8 m right of its
+    // centre line, read off the same frame under full snow, with no snow (the
+    // grass, the control) and under snow with every photograph at its mean
+    // (the flat sheet). @see nearSnowProbe
+    const { nearSnow } = await realistic(harnessRun);
+    const { snow, grass, evened } = nearSnow;
+    const figures = (name: string, grain: typeof snow): string =>
+      `${name} ${JSON.stringify(grain.mean.map(Math.round))} tint ${grain.tint.toFixed(4)}, ` +
+      `streaks ${grain.streaks.toFixed(4)}, unevenness ${grain.unevenness.toFixed(4)}`;
+    console.log(
+      `#4728: ${nearSnow.metres.toFixed(1)} m from the camera; ${figures('snow', snow)}; ` +
+        `${figures('grass', grass)}; ${figures('evened', evened)} ` +
+        `(range ${String(nearSnow.evenedRange)} bytes)`,
+    );
+    // Non-vacuity: the block is in the frame, beside the camera, where the
+    // snow's grain is all but whole (it is gone by SNOW_GRAIN_FADE_METRES[1]),
+    // and nothing but ground is in it: evened, every pixel of it is the same.
+    expect(nearSnow.inFrame).toBe(true);
+    expect(nearSnow.metres).toBeGreaterThan(0);
+    expect(nearSnow.metres).toBeLessThan(10);
+    expect(nearSnow.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
+    // And snow was drawn: lighter in every channel than the grass at its lightest.
+    expect(Math.min(...snow.mean)).toBeGreaterThan(Math.max(...grass.mean) * 1.5);
+    // THE CONTROL: the grass there has a grain with a colour and a pixel-wide
+    // streak to it, so each figure below sees what the snow must not have.
+    expect(grass.tint).toBeGreaterThan(0.02);
+    expect(grass.streaks).toBeGreaterThan(0.01);
+    // No colour of its own: what is left is what the light and the normal map
+    // give any ground. Read 0.0024 against the grass's 0.0397; with the grass's
+    // colour kept in the snow's grain it read 0.0263.
+    expect.soft(snow.tint).toBeLessThan(grass.tint * NEAR_SNOW_TINT_SHARE);
+    // No streaks: 0.0048 against the grass's 0.0244; read with no blur, 0.0123.
+    expect.soft(snow.streaks).toBeLessThan(grass.streaks * NEAR_SNOW_STREAK_SHARE);
+    // And not a flat sheet: 0.0136 against the grass's 0.0453; with the grain
+    // taken out of the snow altogether it read 0.0036, and evened it is nought.
+    expect.soft(snow.unevenness).toBeGreaterThan(grass.unevenness * NEAR_SNOW_UNEVENNESS_SHARE);
+    expect(evened.unevenness).toBeLessThan(snow.unevenness / 4);
   });
 
   test('compiles every shader it draws with — #501, the realistic half', async ({ harnessRun }) => {
@@ -5096,6 +5440,147 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // left out: not one pixel may move, on the road or on the bank.
     expect(road.largest).toBeLessThanOrEqual(SURFACE_BOUNDS_TOLERANCE);
     expect(bank.largest).toBeLessThanOrEqual(SURFACE_BOUNDS_TOLERANCE);
+  });
+
+  test('draws the road in its photograph’s hue, spares the paint, tones the tarmac and wears the grass at the road’s edge — #4639', async ({
+    harnessRun,
+  }) => {
+    const { surfaceLook: look } = await realistic(harnessRun);
+    console.log(`#4639 surfaces: ${JSON.stringify(look)}`);
+    expect(look.measured).toBe(true);
+    // The carriageway: the tint at its own luminance in the photograph's hue,
+    // as `tarmacColour` has it from the photograph's own file. The light and
+    // the grain cancel; what is left is the sheen, which is in both frames and
+    // draws every ratio a little towards 1, and the bytes' rounding.
+    for (const channel of [0, 1, 2] as const) {
+      expect(
+        Math.abs(look.hue[channel] - look.huePredicted[channel]),
+        `the road's hue, channel ${String(channel)}`,
+      ).toBeLessThan(ROAD_HUE_TOLERANCE);
+    }
+    // Non-vacuity: a road left in its tint is far outside that, both ways.
+    expect(look.huePredicted[0]).toBeGreaterThan(1 + 2 * ROAD_HUE_TOLERANCE);
+    expect(look.huePredicted[2]).toBeLessThan(1 - 2 * ROAD_HUE_TOLERANCE);
+    // The paint is no tarmac: not one byte of it moves with the hue.
+    expect(look.paintSamples).toBeGreaterThan(50);
+    expect(look.paintLargest).toBe(0);
+    // The tarmac's tone is drawn. It moves the road by 3 % at the most, a byte
+    // or two, so it is counted and not sized; its bound is the unit suite's.
+    expect(look.tarmacToned).toBeGreaterThan(TARMAC_TONED_SHARE);
+    // The grass's tone is drawn past the worn band, and is a tone: its blue
+    // over red hardly moves there.
+    expect(look.grassLargest).toBeGreaterThan(GRASS_TONED_SHARE);
+    expect(Math.abs(look.grassBlue - 1)).toBeLessThan(WORN_BLUE_FALL);
+    // And beside the road's EDGE the grass is worn towards earth.
+    expect(look.grassBlue - look.wornBlue).toBeGreaterThan(WORN_BLUE_FALL);
+  });
+
+  test('draws the snow’s grain beside the camera and none of it past 30 m, read off strips at known distances — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const snow = fadeRead(fades.snow, SNOW_GRAIN_NEAR_METRES);
+    const snowless = fadeRead({ metres: fades.snow.metres, stations: fades.snowless });
+    console.log(
+      `${fadeLine('snow', fades.snow.stations, snow)}\n` +
+        fadeLine('no snow', fades.snowless, snowless),
+    );
+    expect(snow.inFrame).toBe(true);
+    // THE CONTROLS. Another photograph is another picture: under the snow
+    // beside the camera, and with no snow at every distance. So the swap
+    // works, and the far strips are of ground that a photograph is drawn on.
+    expect(snow.near.changed).toBeGreaterThan(0);
+    expect(snowless.far.changed).toBeGreaterThan(0);
+    // Past the fade's end the snow is drawn from the photograph's mean over
+    // itself, which is 1 whatever the photograph: not one byte moves. A fade
+    // that never begins leaves the grain there, and this is red.
+    expect(snow.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(snow.far.changed).toBe(0);
+  });
+
+  test('tones the tarmac near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const tarmac = fadeRead(fades.tarmac);
+    console.log(fadeLine('tarmac', fades.tarmac.stations, tarmac));
+    expect(tarmac.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
+    expect(tarmac.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the road is the road without it to
+    // the byte. A fade that never begins tones the road there, 10 pixels of
+    // the 38 measured, each by one level, and this is red.
+    expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(tarmac.far.changed).toBe(0);
+  });
+
+  test('tones the grass near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const grass = fadeRead(fades.grass);
+    console.log(fadeLine('grass', fades.grass.stations, grass));
+    expect(grass.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the grass.
+    expect(grass.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the grass is the grass without it
+    // to the byte. A fade that never begins tones the grass there, 7 pixels
+    // of the 60 measured, and this is red.
+    expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(grass.far.changed).toBe(0);
+  });
+
+  test('breaks the worn verge up near the camera and draws it even past where the break-up fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const verge = fadeRead(fades.verge);
+    console.log(fadeLine('verge', fades.verge.stations, verge));
+    expect(verge.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins, 0.6 m up the road is another
+    // piece of the break-up's noise, and the verge is drawn differently.
+    expect(verge.near.changed).toBeGreaterThan(0);
+    // Past its end the break-up is its mean wherever the rider is: not one
+    // byte moves. A fade that never begins leaves the noise there, 24 pixels
+    // of the 38 measured, and this is red.
+    expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(verge.far.changed).toBe(0);
+  });
+
+  test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({
+    harnessRun,
+  }) => {
+    const { shade } = await realistic(harnessRun);
+    console.log(`#4682 shade: ${JSON.stringify(shade)}`);
+    expect(shade.measured).toBe(true);
+    // The bake held the one tree of the frame, and every window asked for was baked whole.
+    expect(shade.casters).toBe(1);
+    expect(shade.bakes).toBeGreaterThanOrEqual(2);
+    // A file's two textures in the window's place: a whole shadow where the
+    // file has one, nothing where it has none, and no bake while it covers the rider.
+    expect(shade.fileShaded).toBeLessThan(SHADE_DRAWN_SHARE);
+    expect(shade.fileShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
+    expect(shade.fileOpenLargest).toBe(0);
+    expect(shade.fileBakes).toBe(0);
+    // Under the tree the ground is as dark as under the file's whole shadow or
+    // darker, the leaves overhead taking some of the sky's light too, and is no hole.
+    expect(shade.shadedSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.shaded).toBeLessThan(shade.fileShaded + SHADE_WHOLE_TOLERANCE);
+    expect(shade.shaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
+    // Clear of it not one byte moves: the shade is where a caster is and nowhere else.
+    expect(shade.openSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.openLargest).toBe(0);
+    // The window moved 20 m and the shade did not: its soft rim is in the
+    // samples, and no sample of it moves by more than a byte's rounding.
+    expect(shade.rimSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.rebakeLargest).toBeLessThanOrEqual(SHADE_REBAKE_TOLERANCE);
+    // What a bake costs: its passes on six frames of its eight, none of them
+    // more than a cast's three calls, and nothing once it is shown.
+    expect(shade.bakeCalls).toHaveLength(SHADE_PIECES.length + 2);
+    expect(shade.bakeCalls.filter((calls) => calls !== 0)).toHaveLength(6);
+    expect(Math.max(...shade.bakeCalls)).toBeLessThanOrEqual(SHADE_BAKE_MOST_CALLS);
+    expect(Math.min(...shade.bakeCalls)).toBe(0);
+    expect(shade.bakeCalls.slice(SHADE_PIECES.length - 1)).toEqual([0, 0, 0]);
   });
 
   test('draws the firs the same after their depth pre-pass as without it — and draws none with the EQUAL test alone — #1523', async ({

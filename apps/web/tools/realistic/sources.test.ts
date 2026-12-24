@@ -46,6 +46,10 @@ import {
   polyHavenFiles,
   reportFaults,
   RIDER_BUILD_TARGETS,
+  ROCK_SCANS,
+  SHRUB_OCCLUSION_SHARE,
+  SHRUB_SCANS,
+  shrubCutOutFile,
   safeRelativePath,
   shippedFiles,
   SOURCES,
@@ -80,9 +84,15 @@ import {
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_DELIVERY_CAR_BODIES,
   REALISTIC_RIDER_PACK,
+  REALISTIC_ROCKS,
+  REALISTIC_SHRUBS,
   REALISTIC_STRUCTURE_SURFACES,
   TOWN_STRUCTURE_SURFACES,
 } from '../../src/game/realistic-assets';
+import { REALISTIC_TRIANGLES } from '../../src/game/realistic-budget';
+import { GROWN_NORMAL_LEAN } from '../../src/game/grown-trees';
+import { readGlb } from '../../src/game/model-bytes-testing';
+import { accessorValues } from '../../src/game/realistic-bytes-testing';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
 import { FIELD_LIFE_NODES, FIELD_LIFE_SHAPE_TRIANGLES } from '../../src/game/field-life-shapes';
 
@@ -770,6 +780,237 @@ describe('the digest of a run that reads two sources — #623', () => {
   });
 });
 
+describe('more shrubs and rocks, found and then improved — #4669', () => {
+  const lock = JSON.parse(readFileSync(join(PIPELINE, 'inputs.lock.json'), 'utf8')) as {
+    sources: {
+      id: string;
+      licence?: string;
+      evidence?: string;
+      authors?: string;
+      files?: { path: string }[];
+    }[];
+  };
+  const outputOf = (file: string) => OUTPUTS.find((output) => output.file === file);
+
+  it('takes each from Poly Haven as a 1K model, and pins it in the lock as CC0 with its authors', () => {
+    const ids = [...new Set([...SHRUB_SCANS, ...ROCK_SCANS].map((scan) => scan.id))];
+    expect(ids.sort()).toEqual([
+      'didelta_spinosa',
+      'fern_02',
+      'othonna_cerarioides',
+      'rock_moss_set_01',
+      'rock_moss_set_02',
+    ]);
+    const shrubs = new Set(SHRUB_SCANS.map((scan) => scan.id));
+    for (const id of ids) {
+      const source = SOURCES.find((each) => each.id === id);
+      expect(source?.licencePage, id).toBe(`https://polyhaven.com/a/${id}`);
+      expect(source?.licence, id).toBe('CC0-1.0');
+      // A shrub's scan also brings the opacity map its glTF leaves out.
+      expect(source?.origin, id).toEqual({
+        from: 'polyhaven',
+        select: shrubs.has(id)
+          ? { type: 'model', resolution: '1k', maps: ['Alpha'] }
+          : { type: 'model', resolution: '1k' },
+      });
+      // One source a scan, though two shrubs are objects of one.
+      expect(
+        SOURCES.filter((each) => each.id === id),
+        id,
+      ).toHaveLength(1);
+      const pinned = lock.sources.find((each) => each.id === id);
+      expect(
+        (pinned?.files ?? []).some((file) => file.path === shrubCutOutFile(id)),
+        id,
+      ).toBe(shrubs.has(id));
+      expect(pinned?.licence, id).toBe('CC0-1.0');
+      expect(pinned?.evidence, id).toContain('CC0');
+      expect((pinned?.authors ?? '').length, id).toBeGreaterThan(3);
+    }
+  });
+
+  it('makes one file of each shrub with the tree script, inside the shrub’s class, by how its foliage is cut', () => {
+    expect(SHRUB_SCANS.map((scan) => scan.foliage).sort()).toEqual([
+      'all',
+      'auto',
+      'auto',
+      'solid',
+    ]);
+    expect(SHRUB_OCCLUSION_SHARE).toBe(0.5);
+    for (const scan of SHRUB_SCANS) {
+      const output = outputOf(`${scan.object}.glb`);
+      expect(output?.from, scan.object).toBe(scan.id);
+      // Half its baked occlusion, its own opacity map, and its normals rounded.
+      expect(output?.recipe, scan.object).toEqual({
+        how: 'blender',
+        script: 'blender/process_tree.py',
+        args: [
+          scan.object,
+          String(scan.triangles),
+          'none',
+          scan.foliage,
+          'maps',
+          '0.5',
+          `${scan.id}_alpha_1k.jpg`,
+          'rounded',
+        ],
+        images: 'ktx2',
+      });
+      expect(output?.modified, scan.object).toContain(
+        'ambient occlusion baked into a vertex colour and 0.5 of it kept',
+      );
+      expect(output?.modified, scan.object).toContain(
+        `its leaves cut out by the scan's own opacity map (${scan.id}_alpha_1k.jpg)`,
+      );
+      expect(output?.modified, scan.object).toContain(
+        "its normals rounded to the plant's own shape",
+      );
+      expect(scan.triangles, scan.object).toBeLessThanOrEqual(REALISTIC_TRIANGLES.shrub);
+      // What was done to it, in words: the object kept and how it was cut down.
+      expect(output?.modified, scan.object).toContain(`one object of the pack (${scan.object})`);
+      expect(output?.modified, scan.object).toContain(
+        scan.foliage === 'solid'
+          ? `welded and collapse-decimated to about ${String(scan.triangles)} triangles`
+          : 'foliage thinned by whole cards and each survivor grown',
+      );
+      expect((output?.modified ?? '').includes('its wood collapse-decimated'), scan.object).toBe(
+        scan.foliage === 'auto',
+      );
+      expect(output?.modified, scan.object).toContain('ambient occlusion baked');
+    }
+    // The script reads the mode it is handed, and refuses one it does not know.
+    const script = readFileSync(join(PIPELINE, 'blender/process_tree.py'), 'utf8');
+    expect(script).toContain('SOLID = args[6] == "solid"');
+    expect(script).toContain('if args[6] not in ("auto", "all", "solid"):');
+    // And the three it is handed after the maps: each optional, each refused if malformed.
+    expect(script).toContain('AO_SHARE = float(args[8]) if len(args) >= 9 else 1.0');
+    expect(script).toContain('if not 0.0 < AO_SHARE <= 1.0:');
+    expect(script).toContain(
+      'CUT_OUT = os.path.join(os.path.dirname(IN_GLTF), args[9]) if len(args) >= 10 else None',
+    );
+    expect(script).toContain('ROUNDED = len(args) >= 11');
+    expect(script).toContain('if ROUNDED and args[10] != "rounded":');
+    // The cut-out is linked AFTER the bake: a card's corners are in what it cuts away.
+    expect(script.indexOf('bpy.ops.object.bake(type="AO")')).toBeLessThan(
+      script.indexOf('material.node_tree.links.new(node.outputs["Alpha"], shader.inputs["Alpha"])'),
+    );
+    // A rounded normal leans as far as a generated bush's card does, and no further.
+    expect(script).toContain(
+      `ROUND_LEAN_UP, ROUND_LEAN_DOWN = ${String(GROWN_NORMAL_LEAN.up)}, ${String(GROWN_NORMAL_LEAN.down)}`,
+    );
+    // CONTROL: the two shrubs that came before it are made as they were, to the letter.
+    for (const object of ['shrub_02_a', 'shrub_02_c']) {
+      const before = outputOf(`${object}.glb`);
+      expect(before?.recipe).toMatchObject({ args: [object, '6000', 'none', 'all'] });
+      expect(
+        (before?.modified ?? '').startsWith(
+          `one object of the pack (${object}); foliage thinned by whole cards and each survivor grown, textures downsized to 512 px and roughness maps dropped, ambient occlusion baked into a vertex colour; then its embedded maps encoded as KTX2`,
+        ),
+        object,
+      ).toBe(true);
+    }
+  });
+
+  /** What a committed shrub's file holds: its parts, and how its normals stand to its own axis. */
+  const shrubFile = (file: string) => {
+    const { json, binary } = readGlb(join(PIPELINE, '../../public/realistic', file));
+    const document = json as { materials?: readonly { readonly alphaMode?: string }[] } & {
+      meshes?: typeof json.meshes;
+    };
+    const primitives = (document.meshes ?? []).flatMap((mesh) => mesh.primitives);
+    let lowest = Infinity;
+    let highest = -Infinity;
+    let away = 0;
+    let offAxis = 0;
+    for (const primitive of primitives) {
+      const normals = accessorValues(json, binary, primitive.attributes['NORMAL'] ?? -1).values;
+      const places = accessorValues(json, binary, primitive.attributes['POSITION'] ?? -1).values;
+      // A plant stands on its origin, its axis the file's y.
+      for (let at = 0; at < normals.length; at += 3) {
+        const [x = 0, y = 0, z = 0] = normals.subarray(at, at + 3);
+        const level = Math.hypot(x, z);
+        lowest = Math.min(lowest, y / level);
+        highest = Math.max(highest, y / level);
+        const reach = Math.hypot(places[at] ?? 0, places[at + 2] ?? 0);
+        if (reach < 1e-3) continue;
+        offAxis += 1;
+        const along = (x * (places[at] ?? 0) + z * (places[at + 2] ?? 0)) / (level * reach);
+        if (along > 0.999) away += 1;
+      }
+    }
+    return {
+      parts: primitives.length,
+      materials: (document.materials ?? []).map((material) => material.alphaMode ?? 'OPAQUE'),
+      lowest,
+      highest,
+      away: away / offAxis,
+    };
+  };
+
+  it('ships each shrub as ONE cut-out part, its normals away from its axis and no further off level than a generated bush’s', () => {
+    for (const scan of SHRUB_SCANS) {
+      const shrub = shrubFile(`${scan.object}.glb`);
+      // One material where the scans had up to three: one draw call a shrub.
+      expect(shrub.parts, scan.object).toBe(1);
+      // Its colour map's alpha is read: the runtime cuts it out (`three-renderer.ts` §`foliage`).
+      expect(shrub.materials, scan.object).toEqual(['BLEND']);
+      expect(shrub.away, scan.object).toBeGreaterThan(0.999);
+      // To a hundredth: Blender keeps a custom normal as two 16-bit angles.
+      expect(shrub.lowest, scan.object).toBeGreaterThanOrEqual(-GROWN_NORMAL_LEAN.down - 0.01);
+      expect(shrub.highest, scan.object).toBeLessThanOrEqual(GROWN_NORMAL_LEAN.up + 0.01);
+    }
+    // CONTROL: a shrub made before #4669 keeps the scan's own normals, and its glTF's whole cards.
+    const before = shrubFile('shrub_02_a.glb');
+    expect(before.materials).toEqual(['MASK']);
+    expect(before.away).toBeLessThan(0.5);
+    expect(before.highest).toBeGreaterThan(1);
+  });
+
+  it('makes one file of each rock with the rock script, lighter than the boulder, a group from several stones', () => {
+    const script = readFileSync(join(PIPELINE, 'blender/process_rock.py'), 'utf8');
+    const layout = /GROUP_LAYOUT = \(\n((?: {4}\(.*\),\n)+)\)/.exec(script)?.[1] ?? '';
+    const placed = layout.trim().split('\n').length;
+    for (const scan of ROCK_SCANS) {
+      const output = outputOf(`${scan.file}.glb`);
+      expect(output?.from, scan.file).toBe(scan.id);
+      expect(output?.recipe, scan.file).toEqual({
+        how: 'blender',
+        script: 'blender/process_rock.py',
+        args: [scan.objects.join('+'), String(scan.triangles)],
+        images: 'ktx2',
+      });
+      expect(scan.triangles, scan.file).toBeLessThanOrEqual(2_400);
+      expect(scan.triangles, scan.file).toBeLessThanOrEqual(REALISTIC_TRIANGLES.rock);
+      expect(output?.modified, scan.file).toContain(scan.words);
+      expect(output?.modified, scan.file).toContain('ambient occlusion baked');
+      // Every stone after the first has a place the script gives it.
+      expect(scan.objects.length - 1, scan.file).toBeLessThanOrEqual(placed);
+      for (const object of scan.objects)
+        expect(object.startsWith(`${scan.id}_`), object).toBe(true);
+    }
+    const groups = ROCK_SCANS.filter((scan) => scan.objects.length > 1);
+    expect(groups.map((scan) => scan.file)).toEqual(['rock_stone_group']);
+    expect(groups[0]?.objects).toHaveLength(5);
+    expect(placed).toBe(4);
+  });
+
+  it('is what the game draws: every scan a shape the realistic world loads, and no other new one', () => {
+    expect(REALISTIC_SHRUBS.map((model) => model.file)).toEqual([
+      'shrub_02_a.glb',
+      'shrub_02_c.glb',
+      ...SHRUB_SCANS.map((scan) => `${scan.object}.glb`),
+    ]);
+    expect(REALISTIC_ROCKS.map((model) => model.file)).toEqual([
+      'boulder_01.glb',
+      ...ROCK_SCANS.map((scan) => `${scan.file}.glb`),
+    ]);
+    for (const model of [...REALISTIC_SHRUBS, ...REALISTIC_ROCKS]) {
+      expect(`${model.name}.glb`).toBe(model.file);
+      expect(shippedFiles(), model.file).toContain(model.file);
+    }
+  });
+});
+
 describe('what --check requires of a run’s report — #900 item 2', () => {
   it('names only outputs a Blender run makes, whose script writes the count', () => {
     const files = Object.keys(EXPECTED_REPORTS);
@@ -1125,8 +1366,17 @@ describe('the generated trees in the pipeline’s table — #1283, ADR 0049 D-1'
       expect([...bark].sort(), each.id).toEqual([...fetched(each.bark.source)].sort());
       expect([...leaf].sort(), each.id).toEqual([...fetched(each.sprig.source)].sort());
     }
-    // The fir's five maps, by the names Poly Haven gives them.
-    expect(fromPolyHaven).toBe(1);
+    // The fir's five maps and, since #4640, the pine's, by the names Poly Haven gives them.
+    expect(fromPolyHaven).toBe(2);
+    const pine = GENERATED_SPECIES.find((each) => each.id === 'pine');
+    if (pine === undefined) throw new Error('there is a pine');
+    expect(generatedTreeMaps(pine)).toEqual({
+      barkColour: 'pine_tree_01/pine_tree_01_bark_diff_1k.jpg',
+      barkNormal: 'pine_tree_01/pine_tree_01_bark_nor_gl_1k.jpg',
+      leafColour: 'pine_tree_01/pine_tree_01_twig_diff_1k.jpg',
+      leafOpacity: 'pine_tree_01/pine_tree_01_twig_alpha_1k.jpg',
+      leafNormal: 'pine_tree_01/pine_tree_01_twig_nor_gl_1k.jpg',
+    });
     const fir = GENERATED_SPECIES.find((each) => each.id === 'fir');
     if (fir === undefined) throw new Error('there is a fir');
     expect(POLY_HAVEN_TREE_RESOLUTION).toBe('1k');
@@ -1153,15 +1403,21 @@ describe('the generated trees in the pipeline’s table — #1283, ADR 0049 D-1'
       expect(full?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'full' });
       expect(middle?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'middle' });
       if (full === undefined || middle === undefined) throw new Error(`${each.name}: no output`);
-      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual([
-        `${each.name}-impostor.ktx2`,
-        `${each.name}-impostor-normals.ktx2`,
-      ]);
+      // #4640: only of the tree that is its species' distant picture.
+      const strips = each.distantAs === undefined;
+      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual(
+        strips ? [`${each.name}-impostor.ktx2`, `${each.name}-impostor-normals.ktx2`] : [],
+      );
       // A strip is a cut-out read as `TextureLoader` read it; its normals are data.
-      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual([
-        { encoding: 'colour-alpha', origin: 'bottom-left' },
-        { encoding: 'normal', origin: 'bottom-left' },
-      ]);
+      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual(
+        strips
+          ? [
+              { encoding: 'colour-alpha', origin: 'bottom-left' },
+              { encoding: 'normal', origin: 'bottom-left' },
+            ]
+          : [],
+      );
+      expect(shippedFiles().includes(`${each.name}-impostor.ktx2`), each.name).toBe(strips);
       expect(alsoWritten(middle.recipe)).toEqual([]);
       // A full level's maps are encoded; a middle level has none to encode.
       expect(full.recipe).toMatchObject({ images: 'ktx2' });

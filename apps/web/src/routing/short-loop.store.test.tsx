@@ -68,7 +68,6 @@ import {
 } from '../testing/mount';
 import { RouteBuilderView, SAVED_LOOP_TEXT } from '../views/RouteBuilderView';
 import { IS_A_LOOP_TEXT } from './loop';
-import { testTrimKey } from '../detail/trim-key-testing';
 
 const BASEMAP = { archiveUrl: 'https://tiles.example.org/b.pmtiles', attribution: OSM_ATTRIBUTION };
 
@@ -291,7 +290,7 @@ describe('a short loop drawn on the planner — #2102', () => {
           ...NO_CARD_DEVICE,
           storage: localStorage,
           zones: () => Promise.resolve([]),
-          trimKey: testTrimKey,
+          builtInCourse: () => Promise.resolve(undefined),
           send: instance.send,
         })}
         room={createRoomPort({

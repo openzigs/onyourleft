@@ -61,7 +61,8 @@
  * ## What this page does NOT prove
  *
  * That the ride screen **looks right** — there is no reference image and ADR
- * 0009 forbids deriving one from another product. It renders **no WebGL**: no
+ * 0009 forbids deriving one from another product. It renders **no WebGL**
+ * (but for `?corridor=late`): no
  * renderer is handed to the shell, so the canvas is the shipping element with
  * the shipping box and nothing drawn in it; `game.html` owns the scene. And it
  * says nothing about a real tablet: 1280×800 in a headless Chromium has no
@@ -118,7 +119,7 @@ import { COLLAPSIBLE_PANELS, writeRideChrome } from '../src/game/hud/ride-chrome
 import { writeRealisticWorldChoice } from '../src/game/world-preference';
 import { longestReplanSentence } from './replan-longest';
 import { RELEASE_INCOMPLETE } from '../src/workout/session';
-import type { WorkoutGraphInput } from '../src/workout/workout-graph';
+import { withTraceSample, type WorkoutGraphInput } from '../src/workout/workout-graph';
 import { MAXIMUM_ROUTE_NAME_LENGTH } from '../src/routes/save';
 import { AppShell } from '../src/shell/AppShell';
 import { viewGroupsLoaded } from './views-loaded';
@@ -601,7 +602,7 @@ function restoreTheList(): void {
 }
 
 /**
- * `ride.html?corridor=archive` / `?corridor=none` — #1552: the ride's route
+ * `ride.html?corridor=archive` / `?corridor=none` / `?corridor=late` — #1552, #4408: the ride's route
  * read through the product's corridor port, so its world has map data or has
  * none, and the ride screen credits OpenStreetMap or does not. @see ride-corridor.ts
  */
@@ -955,6 +956,17 @@ const BLANK_WORLD: GameRenderer = {
   }),
 };
 
+/**
+ * `?corridor=late`'s renderer: the product's own, loaded as `main.tsx` loads
+ * it — #4408. The one ride on this page that draws its world, because what it
+ * holds is that renderer being handed a corridor in the middle of a ride.
+ */
+async function productRenderer(): Promise<GameRenderer> {
+  const renderer = await import('../src/game/three-renderer');
+  await Promise.all([renderer.loadSceneryModels(), renderer.loadGameWordmark()]);
+  return renderer.threeGameRenderer;
+}
+
 const RIDE_TOTALS_NOW: RideTotals = NO_CALORIES
   ? {
       ...RIDE_TOTALS,
@@ -1096,19 +1108,66 @@ const IN_A_RACE = ROOM_QUERY === 'race' || RACE_VOICE || WITH_STANDINGS;
  * slot holds `ROOM_LOST_TEXT`, the longest sentence that slot carries.
  */
 const ROOM_NOTICE = ROOM_QUERY === 'paused' || ROOM_QUERY === 'lost' ? ROOM_QUERY : undefined;
-const RACE_ROOM = IN_A_RACE || ROOM_NOTICE !== undefined ? new ScriptedRoom() : undefined;
+/**
+ * `ride.html?room=draft` — #4591: a GROUP ride in a room that drafts, its
+ * welcome saying the room's draft strength, so the actions panel carries the
+ * rider's own *Draft strength* slider; the room sends a frame a second with
+ * one rider near, followed, so *Follow* and *Report* stand on the room's row
+ * above it — the row at its fullest on a group ride.
+ * `ride-room.browser.spec.ts` §"#4591" measures it, with sounds on too.
+ */
+const DRAFT_RIDE = ROOM_QUERY === 'draft';
+/**
+ * `ride.html?picker=chooser&room=panel` — #4602, the owner's ruling of
+ * 2026-12-20: the picker's room panel with a GROUP ride that drafts entered
+ * by its code, so the panel carries the rider's own *Draft strength* slider —
+ * the one place a phone rider sets it, since a phone's overlay draws none
+ * (§`DRAFT_RIDE`). The page stops there, as every `?picker=chooser` does, and
+ * the room is played on: when the spec presses *Ride in the room*, the
+ * scripted room welcomes the rider onto a new seat at the room's own 100 %,
+ * and every strength it is told up to the ride's first report is published
+ * on the document, once (`data-oyl-room-strength-said`, in order,
+ * comma-separated; empty for none).
+ * `ride-room.browser.spec.ts` §"#4602" measures the slider and reads that.
+ */
+const PANEL_ROOM = AT_THE_PICKER && ROOM_QUERY === 'panel';
+const RACE_ROOM =
+  IN_A_RACE || ROOM_NOTICE !== undefined || DRAFT_RIDE || PANEL_ROOM
+    ? new ScriptedRoom()
+    : undefined;
 const RACE_PORTS =
   RACE_ROOM === undefined
     ? {}
     : {
         room: roomPortOver(() => RACE_ROOM.link(), {}),
-        roomId: 'harness-race',
+        // #4602: the panel's room is entered on the panel, so the shell is handed none.
+        ...(PANEL_ROOM ? {} : { roomId: 'harness-race' }),
         // The owner's ruling of 2026-09-30: only its maker is offered *Start the race*.
         madeTheRoom: IN_A_RACE,
         riderMass: kilograms(72),
         rooms: {
           create: () => Promise.resolve({ kind: 'unreachable' as const }),
-          join: () => Promise.resolve({ kind: 'unreachable' as const }),
+          join: () =>
+            Promise.resolve(
+              PANEL_ROOM
+                ? {
+                    kind: 'joined' as const,
+                    room: {
+                      roomId: 'harness-panel',
+                      kind: 'group' as const,
+                      ridingPosition: 'hoods' as const,
+                      drafting: true,
+                      // #4716: what an instance since #4591 answers a join to a
+                      // group ride, and what the panel's slider is offered by.
+                      draftStrengthPercent: 100,
+                      madeIt: false,
+                      profile: route(),
+                      // The scripted room's own `welcome.routeRef` (`net/testing.ts`).
+                      routeSha256: 'a'.repeat(64),
+                    },
+                  }
+                : { kind: 'unreachable' as const },
+            ),
           listPublic: () => Promise.resolve({ kind: 'unreachable' as const }),
           joinPublic: () => Promise.resolve({ kind: 'unreachable' as const }),
           start: () => Promise.resolve({ kind: 'started' as const }),
@@ -1217,6 +1276,51 @@ const GRAPH: WorkoutGraphInput | undefined =
     : undefined;
 
 /**
+ * `&tick` with a `?graph=` — #3662: the strip's workout moves on a second
+ * every second, with a sample added, as the game's capture hands it over:
+ * a NEW object once a second and the same object between, so a frame that
+ * renders the HUD hands the strip the same workout. What
+ * `ride-workout.browser.spec.ts` §"#3662 frames" rides for twenty seconds.
+ */
+const GRAPH_TICKS = new URLSearchParams(window.location.search).has('tick');
+let graphNow: WorkoutGraphInput | undefined = GRAPH;
+if (GRAPH_TICKS && GRAPH !== undefined) {
+  window.setInterval(() => {
+    const was = graphNow ?? GRAPH;
+    const at = was.elapsedSeconds + 1;
+    const trace = was.trace ?? [];
+    const last = trace.at(-1);
+    graphNow = {
+      ...was,
+      elapsedSeconds: at,
+      trace:
+        last === undefined
+          ? trace
+          : withTraceSample(trace, {
+              ...last,
+              at,
+              power: 173 + Math.round(8 * Math.sin(at / 9)),
+            }),
+    };
+  }, 1000);
+}
+
+/**
+ * #3662: every long task (over 50 ms) the page has run since it loaded, in
+ * milliseconds, on `window.oylLongTasks` — what the frame cases in
+ * `ride-workout.browser.spec.ts` count. No browser spec measured this before.
+ */
+const LONG_TASKS: number[] = [];
+(window as unknown as { oylLongTasks?: number[] }).oylLongTasks = LONG_TASKS;
+if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      LONG_TASKS.push(entry.duration);
+    }
+  }).observe({ type: 'longtask', buffered: true });
+}
+
+/**
  * `ride.html?lap=riding` and `?lap=ended` — #1312: the ride is on a LOOP.
  *
  * - `riding`: the recording has a lap open, so the elevation strip's sentence
@@ -1287,7 +1391,7 @@ const TRAINER: GameTrainerPort = {
   rideLapSeconds: () => (LAP === 'ended' || LAP === 'riding' ? 59 * 60 + 59 : undefined),
   // #2263: the lap in progress's average power, as wide as the laps' own.
   rideLapAveragePower: () => (LAP === 'ended' || LAP === 'riding' ? watts(342) : undefined),
-  runningWorkout: () => GRAPH,
+  runningWorkout: () => graphNow,
   // #1244: a re-plan waiting, which is what puts *Keep the plan* on the HUD.
   workoutPlanChange: () => (GRAPH_REPLAN ? { waiting: REPLAN_WAITING, quiet: false } : undefined),
   keepThePlan: () => undefined,
@@ -1512,6 +1616,13 @@ function measure(): StageMeasurement {
   // #1816: a Delivery round's throws, a row of their own under Pause.
   for (const control of document.querySelectorAll('.oyl-hud__throws button')) {
     items.push(item(`throw: ${textOf(control)}`, control));
+  }
+  // #4591: a group ride's own draft strength, its slider and the figure beside it.
+  for (const control of document.querySelectorAll('.oyl-hud__draft-strength input')) {
+    items.push(item(`draft strength: ${textOf(control.closest('label') ?? control)}`, control));
+  }
+  for (const figure of document.querySelectorAll('.oyl-hud__draft-strength-value')) {
+    items.push(item(`draft strength: figure ${textOf(figure)}`, figure));
   }
   // #400: the mute and the volume, when the rider turned sounds on.
   for (const control of document.querySelectorAll('.oyl-sound button, .oyl-sound input')) {
@@ -1835,6 +1946,7 @@ async function run(): Promise<void> {
           game={GAME}
           gameTrainer={TRAINER}
           {...(DROPPED ? { gameRenderer: () => Promise.resolve(BLANK_WORLD) } : {})}
+          {...(CORRIDOR_KIND === 'late' ? { gameRenderer: productRenderer } : {})}
           {...(SIDE_PAIRING === undefined ? {} : { sidePairing: SIDE_PAIRING })}
           {...(TACTICS === undefined ? {} : { tactics: TACTICS })}
           {...RACE_PORTS}
@@ -1852,6 +1964,39 @@ async function run(): Promise<void> {
     // #940: the chooser is what is measured, so the page stops here.
     if (PICKER === 'list') {
       restoreTheList();
+    }
+    if (PANEL_ROOM && RACE_ROOM !== undefined) {
+      // #4602: a group ride that drafts, joined by its code as a rider joins one.
+      const code = await until('the room code box', () =>
+        labelled<HTMLInputElement>('input', 'Room code'),
+      );
+      type(code, 'HARNESS');
+      (
+        await until('Join the room', () => labelled<HTMLButtonElement>('button', 'Join the room'))
+      ).click();
+      await until('the room panel’s draft strength slider', () =>
+        document.querySelector('.oyl-rooms__strength input[type="range"]'),
+      );
+      // The room, played on once the spec rides in it: a new seat at the
+      // room's own strength, and what the room is then told, published.
+      const room = RACE_ROOM;
+      const asked = setInterval(() => {
+        if (room.sockets.length === 0) return;
+        clearInterval(asked);
+        room.accept();
+        room.welcome(0, 'ride', 'on', undefined, undefined, 100);
+        // Published once, at the ride's first report, and the watch stops
+        // there: the panel's strength is said before that report, so the
+        // list is whole. A strength moved later on the ride is not shown.
+        const said = setInterval(() => {
+          const reported = room.socket.sent.some((message) => message.type === 'report');
+          if (!reported) return;
+          clearInterval(said);
+          document.documentElement.dataset.oylRoomStrengthSaid = room.socket.sent
+            .flatMap((message) => (message.type === 'draft-strength' ? [message.percent] : []))
+            .join(',');
+        }, 50);
+      }, 50);
     }
     // The store's bound, for the spec, which does not import the client.
     document.documentElement.dataset.oylMaximumRouteName = String(MAXIMUM_ROUTE_NAME_LENGTH);
@@ -1930,10 +2075,14 @@ async function run(): Promise<void> {
     );
     type(intensity, '1');
   }
-  // #1552: the corridor's read, settled on the picker before the press — the
-  // world is fixed at the press (ADR 0054 D-2.4), so a ride started mid-read
-  // is a ride with no map data.
-  if (CORRIDOR_KIND !== undefined) {
+  // #1552: the corridor's read, settled on the picker before the press — a
+  // ride started mid-read has no map data near the rider (ADR 0116 D-2).
+  // #4408: `late` is that ride — pressed once the read is running and unanswered.
+  if (CORRIDOR_KIND === 'late') {
+    await until('the archive to be asked for a tile', () =>
+      CORRIDOR?.asked() === true ? true : undefined,
+    );
+  } else if (CORRIDOR_KIND !== undefined) {
     const settled =
       CORRIDOR_KIND === 'archive' ? 'Towns from map data: ready' : 'Towns from map data: off';
     await until(`the picker to say "${settled}"`, () =>
@@ -1981,6 +2130,7 @@ async function run(): Promise<void> {
       'on',
       LAP_RACE ? { laps: 3, items: 'on' } : undefined,
       RACE_VOICE ? 'https://discord.gg/example' : undefined,
+      DRAFT_RIDE ? 100 : undefined,
     );
     if (RACE_VOICE) {
       await until('the voice link', () =>
@@ -2000,6 +2150,36 @@ async function run(): Promise<void> {
         [...document.querySelectorAll('.oyl-hud__notices')].find((each) =>
           (each.textContent ?? '').includes(words),
         ),
+      );
+    } else if (DRAFT_RIDE) {
+      // #4591: one rider just ahead, carried on a frame a second (#3853's
+      // reason), followed, and the rider's own draft strength on the HUD.
+      const frameAt = (tick: number) => [
+        frameRider(
+          0,
+          400 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000,
+          RACE_FRAME_SPEED,
+          20,
+        ),
+        frameRider(
+          1,
+          404 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000,
+          RACE_FRAME_SPEED,
+        ),
+      ];
+      RACE_ROOM.frame(1, frameAt(1));
+      let tick = 1;
+      setInterval(() => {
+        tick += 1;
+        RACE_ROOM.frame(tick, frameAt(tick));
+      }, FRAME_INTERVAL_MS);
+      const follow = await until('Follow', () =>
+        labelled<HTMLButtonElement>('button', 'Follow the next rider near you'),
+      );
+      follow.click();
+      await until('Report', () => labelled<HTMLButtonElement>('.oyl-hud__report', 'Report'));
+      await until('the draft strength slider', () =>
+        document.querySelector('.oyl-hud__draft-strength input[type="range"]'),
       );
     } else if (WITH_STANDINGS) {
       // #1347: nine riders, this one fifth; 32 scalars is the longest name a

@@ -22,7 +22,7 @@
  * | `clock` | #4388: the second of the ride's clock a held frame is drawn at, which is the moment the field animals are held at (`field-life-motion.ts`), for stills of one frame at several moments. REFUSED without `at`: a ridden page's clock runs | seconds, at least 0; default 0 |
  * | `panel` | the on-screen controls | `1` (default), `0` for a clean screenshot |
  * | `layers` | layers switched OFF, for their share of the GPU (#616) | `-sky`, `-surfaces`, `-vegetation`, `-impostors`, `-structures`, `-water`, `-riders`, `-grounding`, comma-separated; default none |
- * | `levers` | #619's levers switched OFF, for a before/after pair at one rung — since #622 its air and since #1274 its crag, for a by-eye pair, since #1294 the generated firs, for both (#1283's own lever, the generated trees, went with the scanned broadleaves in #1293), since #1523 the ground blend and the road wear, for a cost pair, #1523's bounds on both, for a before/after pair, since #1534 the villages' cleared ground, for both, since #1523 the firs' depth pre-pass, for a before/after pair, since #1541 the people, for both, since #1542 the countryside's planting, field boundaries, ground clutter, broken roadside hedge and small stones, for both, since #1622 the holiday decorations, for any `date` without its holiday, since #1659 the mapped windows' reveals, for both, since #1658 the mapped walls' overhang shadows, for both, since #1634 the urban class (an untagged footprint's storeys), for both, since #1660 the split roofs of L-, T- and U-shaped houses, for both, since #1782 the mapped houses' US archetypes, for both, since #1785 the archetypes' roof variants, for both, since #1786 the archetypes' dormers, for both, since #1784 the archetypes' porches and eaves, for both, since #1783 the commercial and multi-family archetypes, for both, since #1790 the mapped roof shapes, roof directions and storeys, for both, since #1791 the mapped building type, for both, since #2021 the mapped places of worship's steeples, for both, since #1794 the mapped churches' naves and spires, for both, since #1795 the mapped town halls and schools, for both, since #2023 the untagged footprints' inferred garages and sheds, for both, since #2024 their inferred barns and pole buildings, for both, since #2026 their inferred shops, for both, since #2975 the map's shops, cafés and fuel stations, for both, since #1792 the mapped colours and materials, for both, since #1793 the mapped houses' start years, for both, since #1661 the mapped facades' weathering, for both, since #1663 the mapped facades' lintels, quoins and string courses, for both, since #1626 the mapped doors' winter wreath, for a cost pair, since #1662 the rooms behind mapped glass, for both, since #1665 the village lots' weathering and rooms, for both, since #545 the trees' fade near the camera, for a by-eye pair, since #1274 the roadside models (the lamp posts and the gantries' barriers), for a by-eye pair, since the owner's ruling of 2026-11-05 on #1274 a village's litter and the chain-link fence, for a by-eye pair, since #2685 the golf courses' and cemeteries' ground and what stands on it, for a by-eye pair, since #2972 the mapped footways and zebras, for both, since #2973 the mapped streets off the route, for both, since #3251 the house models' style by setting, for both, and since #3278 the parked cars on the mapped driveways, aprons and side streets, for both, since #3283 the pacer, for a by-eye pair of the moving cars, and since #3286 the cows, sheep and bales on the mapped meadows and farmland, for both, and since #2389 the course dressing, for both | `-foliage-order`, `-texture-bias`, `-air`, `-crag`, `-generated-trees`, `-generated-conifers`, `-ground-blend`, `-road-wear`, `-surface-bounds`, `-settlement-clearing`, `-fir-prepass`, `-people`, `-land-planting`, `-land-boundaries`, `-ground-clutter`, `-hedge-breaks`, `-small-stones`, `-decorations`, `-dressing`, `-window-reveals`, `-overhang-shadows`, `-urban-class`, `-split-roofs`, `-house-archetypes`, `-roof-variants`, `-dormer-variants`, `-archetype-porches`, `-commercial-archetypes`, `-mapped-roof-shape`, `-building-type`, `-steeples`, `-landmark-churches`, `-landmark-civic`, `-inferred-outbuildings`, `-inferred-barns`, `-inferred-commercial`, `-map-pois`, `-mapped-paint`, `-start-year`, `-weathering`, `-facade-trims`, `-facade-wreath`, `-window-rooms`, `-lot-realism`, `-near-tree-fade`, `-roadside-models`, `-litter`, `-chain-link`, `-park-dressing`, `-footways`, `-nearby-streets`, `-house-styles`, `-pacer`, `-parked-cars`, `-field-life`, comma-separated; default none |
+ * | `levers` | #619's levers switched OFF, for a before/after pair at one rung — since #622 its air and since #1274 its crag, for a by-eye pair, since #1294 the generated firs, for both (#1283's own lever, the generated trees, went with the scanned broadleaves in #1293), since #1523 the ground blend and the road wear, for a cost pair, #1523's bounds on both, for a before/after pair, since #1534 the villages' cleared ground, for both, since #1523 the firs' depth pre-pass, for a before/after pair, since #1541 the people, for both, since #1542 the countryside's planting, field boundaries, ground clutter, broken roadside hedge and small stones, for both, since #1622 the holiday decorations, for any `date` without its holiday, since #1659 the mapped windows' reveals, for both, since #1658 the mapped walls' overhang shadows, for both, since #1634 the urban class (an untagged footprint's storeys), for both, since #1660 the split roofs of L-, T- and U-shaped houses, for both, since #1782 the mapped houses' US archetypes, for both, since #1785 the archetypes' roof variants, for both, since #1786 the archetypes' dormers, for both, since #1784 the archetypes' porches and eaves, for both, since #1783 the commercial and multi-family archetypes, for both, since #1790 the mapped roof shapes, roof directions and storeys, for both, since #1791 the mapped building type, for both, since #2021 the mapped places of worship's steeples, for both, since #1794 the mapped churches' naves and spires, for both, since #1795 the mapped town halls and schools, for both, since #2023 the untagged footprints' inferred garages and sheds, for both, since #2024 their inferred barns and pole buildings, for both, since #2026 their inferred shops, for both, since #2975 the map's shops, cafés and fuel stations, for both, since #1792 the mapped colours and materials, for both, since #1793 the mapped houses' start years, for both, since #1661 the mapped facades' weathering, for both, since #1663 the mapped facades' lintels, quoins and string courses, for both, since #1626 the mapped doors' winter wreath, for a cost pair, since #1662 the rooms behind mapped glass, for both, since #1665 the village lots' weathering and rooms, for both, since #545 the trees' fade near the camera, for a by-eye pair, since #1274 the roadside models (the lamp posts and the gantries' barriers), for a by-eye pair, since the owner's ruling of 2026-11-05 on #1274 a village's litter and the chain-link fence, for a by-eye pair, since #2685 the golf courses' and cemeteries' ground and what stands on it, for a by-eye pair, since #2972 the mapped footways and zebras, for both, since #2973 the mapped streets off the route, for both, since #3251 the house models' style by setting, for both, and since #3278 the parked cars on the mapped driveways, aprons and side streets, for both, since #3283 the pacer, for a by-eye pair of the moving cars, and since #3286 the cows, sheep and bales on the mapped meadows and farmland, for both, and since #2389 the course dressing, for both, and since #4631 the rule that keeps trees off the footways and pavements, for a by-eye pair, and since #4639 the realistic world's look (the clear day's light and the grade), the road's own hue and the surfaces' variation, for both, since #4682 the shade worked out on the device, for both | `-foliage-order`, `-texture-bias`, `-air`, `-crag`, `-generated-trees`, `-generated-conifers`, `-ground-blend`, `-road-wear`, `-surface-bounds`, `-settlement-clearing`, `-fir-prepass`, `-people`, `-land-planting`, `-land-boundaries`, `-ground-clutter`, `-hedge-breaks`, `-small-stones`, `-decorations`, `-dressing`, `-window-reveals`, `-overhang-shadows`, `-urban-class`, `-split-roofs`, `-house-archetypes`, `-roof-variants`, `-dormer-variants`, `-archetype-porches`, `-commercial-archetypes`, `-mapped-roof-shape`, `-building-type`, `-steeples`, `-landmark-churches`, `-landmark-civic`, `-inferred-outbuildings`, `-inferred-barns`, `-inferred-commercial`, `-map-pois`, `-mapped-paint`, `-start-year`, `-weathering`, `-facade-trims`, `-facade-wreath`, `-window-rooms`, `-lot-realism`, `-near-tree-fade`, `-roadside-models`, `-litter`, `-chain-link`, `-park-dressing`, `-footways`, `-nearby-streets`, `-house-styles`, `-pacer`, `-parked-cars`, `-field-life`, `-walked-ground`, `-clear-light`, `-tarmac-hue`, `-surface-variation`, `-shade`, comma-separated; default none |
  * | `facing` | which way the route is turned, relative to the sun (#702, `route.ts` §"Which way it faces") | `sun`, `away`; default the route unturned, which looks 110° to 160° away from the sun |
  * | `town` | ride through a mapped town instead of `route.ts`' road (#1581): `footprint-fixtures-testing.ts` §`mixedTownFixture`'s mixed footprints, planned, drawn and lotted as a ride's corridor is, from 900 m to 2 100 m; since #1585 `richmond`, `footprint-fixtures-testing.ts` §`richmondStreetFixture`'s narrow lots drawn as house models beside square ones drawn as extrusions, from 900 m to 1 500 m; since #1542 `countryside`, `footprint-fixtures-testing.ts` §`countrysideFixture`'s fields, woods and a park, from 900 m to 2 100 m, for #1542's levers; since #1635 `terrace`, `footprint-fixtures-testing.ts` §`terraceStreetFixture`'s rows of terraced houses, from 900 m to 2 100 m, with `levers=-urban-class` its control; since #1636 `city`, `testing/urban-fixtures.ts` §`cityCentreFixture`'s city centre, its route-facing ground floors shop fronts and a nine-storey tower a curtain wall, from 900 m to 2 100 m; since #1637 `city-street`, `footprint-fixtures-testing.ts` §`cityStreetscapeFixture`'s city centre, its street and its terraced blocks, from 900 m to 2 100 m, whose before is `levers=-urban-class`; since #1782 `houses`, `footprint-fixtures-testing.ts` §`houseStreetFixture`'s street of each US house archetype in turn and its rural farmhouses, from 900 m to 2 100 m, whose before is `levers=-house-archetypes`; since #1783 `commercial`, `footprint-fixtures-testing.ts` §`commercialStreetFixture`'s main street of brick blocks and its strip of stores and garden apartments, from 900 m to 2 700 m, whose before is `levers=-commercial-archetypes`; since #1790 `roofs`, `footprint-fixtures-testing.ts` §`mappedRoofStreetFixture`'s street of houses each tagged with a `roof:shape`, a roof direction or `building:levels`, from 1 000 m to 1 500 m, whose before is `levers=-mapped-roof-shape`; since #1791 `typed`, `footprint-fixtures-testing.ts` §`typedStreetFixture`'s street of a footprint for each mapped building type — a house, a bungalow, a terrace, apartments, garages, a shed, a barn, a shop, a warehouse, a church and a school — from 900 m to 1 900 m, whose before is `levers=-building-type`; since #2023 `untagged`, `footprint-fixtures-testing.ts` §`untaggedStreetFixture`'s street of untagged footprints behind and beside houses — garages and sheds the rule infers, and the footprints it must not — from 1 000 m to 2 100 m, whose before is `levers=-inferred-outbuildings`, and since #2024 its rural stretch of barns, a pole building and the footprints that rule must not call, from 2 150 m to 2 950 m, whose before is `levers=-inferred-barns`, and since #2026 its main street of big untagged footprints, from 380 m to 720 m, whose before is `levers=-inferred-commercial` (the page rides from 900 m: hold `at` on them); since #1792 `painted`, `footprint-fixtures-testing.ts` §`mappedPaintStreetFixture`'s street of houses each tagged with a `building:material`, a `roof:material`, a `building:colour` or a `roof:colour`, from 1 000 m to 1 500 m, whose before is `levers=-mapped-paint`; since #1793 `dated`, `footprint-fixtures-testing.ts` §`datedStreetFixture`'s rural road of houses each tagged with a start year, from 1 700 m to 2 100 m, whose before is `levers=-start-year`; since #1794 `churches`, `footprint-fixtures-testing.ts` §`churchStreetFixture`'s street of mapped churches — a rectangle, an L, a cross, one whose mapped height is its spire's, a wide one, and a chapel and a triangle a nave does not fit — from 1 000 m to 1 450 m, whose before is `levers=-landmark-churches`; since #1795 `civic`, `footprint-fixtures-testing.ts` §`civicStreetFixture`'s street of mapped town halls and schools — a hipped and a flat-roofed town hall, a school, and a small town hall and a thin school the block does not fit — from 1 000 m to 1 300 m, whose before is `levers=-landmark-civic`; since #1274 `grounds`, `footprint-fixtures-testing.ts` §`fencedGroundsFixture`'s industrial estate, school, pitches and fields, from 900 m to 2 100 m, whose before is `levers=-chain-link`; since #2362 `level`, the synthetic fixture level (`delivery/levels/fixtures/fixture-level.json`), its line and its own file's footprints drawn as a ride on a level draws them, from 900 m to 2 000 m, for Delivery's frame on a level (`realistic-delivery.browser.spec.ts`); since #2685 `parks`, `footprint-fixtures-testing.ts` §`parksFixture`'s golf course, cemeteries and a plain park, from 900 m to 2 100 m, whose before is `levers=-park-dressing`; since #2660 `rail`, `footprint-fixtures-testing.ts` §`railFixture`'s level crossings at 1 200 m and 1 700 m and a railway on a bridge at 2 000 m, which has none, and since #3270 a bridge mapped short at 600 m and a double track at 800 m; since #2696 `yards`, `footprint-fixtures-testing.ts` §`yardsFixture`'s houses each touching a garden, a lawn, a village green and allotments, kept, and one touching a park, dropped, from 1 000 m to 1 240 m; since #2972 `footways`, `footprint-fixtures-testing.ts` §`footwaysFixture`'s suburb of sidewalks both sides, a cycleway and a zebra crossing at 1 200 m, from 950 m to 1 550 m, and its park's path, footway and steps on the left from 1 650 m to 2 150 m, whose before is `levers=-footways`; since #2973 `streets`, `footprint-fixtures-testing.ts` §`neighbourhoodFixture`'s grid of streets, houses, driveways and a parking aisle, from 900 m to 2 100 m, whose before is `levers=-nearby-streets`; since #2974 `water`, `footprint-fixtures-testing.ts` §`waterFixture`'s stream, river and ditch beside the road, a drain across it, and back-garden pools and a fountain, from 900 m to 2 100 m; since #2695 `tracks`, `footprint-fixtures-testing.ts` §`tracksFixture`'s farm track at 1 100 m, bridleway at 1 250 m and a tarmac street at 1 400 m, the control; since #2975 `pois`, `footprint-fixtures-testing.ts` §`poiStreetFixture`'s street of footprints the map's POIs make a shop, a café or a fuel station — a shop, a café, their untyped twin with none, two fuel stations' canopies, a `retail` kiosk, a footprint too big for a canopy, a house and a garage that keep their looks, and a block of flats with a café below — from 1 000 m to 1 600 m, whose before is `levers=-map-pois`; since #2688 `fields`, `footprint-fixtures-testing.ts` §`fieldsFixture`'s soccer pitch, baseball diamond, tennis and basketball courts, playground and a pitch with no sport, from 1 000 m to 1 650 m, whose before is `levers=-park-dressing`; since #3252 `scenery`, `footprint-fixtures-testing.ts` §`sceneryFixture`'s allotments, park, houses beside a highway, fields and woods — every setting `scenery-plan.ts` names, a timber fence, a noise barrier and since #3320 a garden’s clipped hedge — from 900 m to 2 300 m; since #3287 `settings`, `footprint-fixtures-testing.ts` §`settingsFixture`'s road of lots through a rural stretch to 1 100 m, a suburban one to 1 600 m and a commercial one to 2 100 m, for the stylised world's buildings by setting (`world=stylised`, `at=1000`, `at=1300` and `at=1800`); since #3286 `pasture`, `footprint-fixtures-testing.ts` §`pastureFixture`'s meadow, grassland and arable fields with a wood between, from 900 m to 2 200 m, whose before is `levers=-field-life` | `mixed`, `richmond`, `countryside`, `terrace`, `city`, `city-street`, `houses`, `commercial`, `roofs`, `typed`, `untagged`, `painted`, `dated`, `churches`, `civic`, `grounds`, `level`, `parks`, `rail`, `yards`, `footways`, `streets`, `water`, `tracks`, `pois`, `fields`, `scenery`, `settings`, `pasture`; default none |
  * | `date` | the rider's local day the ride starts on (#1622), in either world: its holiday (`season.ts` §`holidayOn`) and the route's season. A malformed or impossible day is REFUSED | `YYYY-MM-DD`; default this device's own day |
@@ -33,6 +33,8 @@
  * | `race` | #1972: a lap race's worst case on every frame, for #1903's tablet reading (`realistic-budget.ts` §`LAP_RACE_SCENE_DRAW_CALLS`): the rider and seven bots, five of the eight hit, every pick-up point of a three-lap race of 40 m laps and ten puddles (`realistic/lap-race.ts`), drawn by the product's own belt. With `world=stylised`, in the scenery-free STYLISED frame, and REFUSED beside `route`; since #1971 in the realistic world too, on the route's own frame with its scenery (`route=village` is #1689's hold), held to §`LAP_RACE_VILLAGE_DRAW_CALLS`. REFUSED beside `delivery` and `town` in both | `worst`; default none |
  * | `look` | #3281: an ordinary ride's light and weather on every frame (`port.ts` §`SceneFrame.weather`, `ride-sky.ts` §`rideWeatherOf`), the rider's choice before the ride, for the owner's photographs of each look and the frame check in rain at dusk: drawn as a re-lighting, no call and no triangle, but for rain's falling streaks, one call (PR #3409). A frame carrying a round (`delivery`) draws the round's weather instead, as the product does | `overcast`, `rain`, `dusk`, `rain-dusk`; default none, clear daylight |
  * | `cityfar` | #1638: a CANDIDATE for a city centre's far-level cap (`realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`, off in the product): a refill draws up to this many mapped buildings, every one past `MAPPED_BUILDING_MAX`'s 36 a `city-centre` building at its far level, for validation 0002 AE5's third row. A candidate to measure, never the cap: the cap is the number the tablet's rows support, which the owner rules on #1638. REFUSED unless `town=city`, the one town with a city-centre run | a whole number from 37 to 144 (`CITY_FAR_MOST`); default none, the product's cap |
+ * | `smooth` | #4638: the frame's edge smoothing, in place of the rung's own (`quality.ts` §`QualitySettings.edgeSmoothing`, `none` on every rung of the ladder: the Android app's starting `fxaa` at 0.83 is `smooth=fxaa&scale=0.83` here, §`smoothedRung`), for the tablet's cost rows and the by-eye pictures: `fxaa`, one pass over the finished frame; `msaa`, two samples a pixel (`three-renderer.ts` §`EdgeSmoother`). One draw call and two triangles more than the world, either way | `none`, `fxaa`, `msaa`; default the rung's own |
+ * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
  *
  * ⚠️ **Unknown parameters and values are REFUSED**, as #457's page refused
  * them: a typo in a soak URL would otherwise measure the default under another
@@ -55,6 +57,7 @@ import {
   type Season,
 } from '../../src/game/season';
 import type { NearTreeFade } from '../../src/game/near-tree-fade';
+import type { EdgeSmoothing } from '../../src/game/quality';
 import { MAPPED_BUILDING_MAX } from '../../src/game/realistic-budget';
 import type { DepthPrepassMode, RealisticSurfaces } from '../../src/game/three-renderer';
 
@@ -580,12 +583,46 @@ export type Layer = (typeof LAYERS)[number];
  *   belt's one call, so off is the proof that it costs no call on a frame
  *   whose holiday is drawn, and the owner's BY-EYE pair. The product always
  *   places it, on a rung that draws the holiday's decorations.
+ *
+ * - `walked-ground` — #4631: the rule that keeps every tree, shrub and rock
+ *   off the mapped footways, the pavements, the door paths and the road
+ *   (`walked-ground.ts`). Off stands each one where its placer put it
+ *   (`scene.ts` §`SceneInput.walkedGroundOff`), on a sidewalk if that is
+ *   where: the owner's BY-EYE before. Pair it with `town=footways`, whose
+ *   suburb's verge trees stood on its sidewalks and its cycleway. Any rung,
+ *   either world. The product always applies the rule.
+ *
+ * - `clear-light` — #4639: the realistic world's look, the light of a clear
+ *   day and the grade inside AgX (`realistic-look.ts`). Off is ADR 0026 D-9's
+ *   solved light under three's own AgX
+ *   (`three-renderer.ts` §`realisticLookOf`), the world before it: the owner's
+ *   BY-EYE before and the tablet's COST pair. Any road, any realistic rung.
+ *   The product always draws the look.
+ *
+ * - `tarmac-hue` — #4639: the road's tint drawn in the asphalt photograph's
+ *   own hue. Off builds the road without it
+ *   (`three-renderer.ts` §`RealisticSurfaces.tarmacHue`), in the tint's slate
+ *   blue: the owner's BY-EYE before. Any road. The product always draws it.
+ *
+ * - `surface-variation` — #4639: the tarmac's tone, the grass's tone and the
+ *   verge worn to dry earth. Off builds the road and the ground without them
+ *   (`RealisticSurfaces.variation`), the code out of both programs: the
+ *   owner's BY-EYE before and the tablet's COST pair. The product draws them
+ *   on every realistic rung that has the surface detail.
+ *
+ * - `shade` — #4682: the soft shade worked out on the device, in a window
+ *   that follows the rider (`shade-window.ts`, ADR 0117 D-5). Off builds the
+ *   road and the ground without its code and bakes nothing
+ *   (`RealisticSurfaces.shade`): the owner's BY-EYE before and the tablet's
+ *   COST pair. The product draws it on every realistic rung that has the
+ *   surface detail.
  */
 export const LEVERS = [
   'air',
   'archetype-porches',
   'building-type',
   'chain-link',
+  'clear-light',
   'commercial-archetypes',
   'crag',
   'decorations',
@@ -628,15 +665,19 @@ export const LEVERS = [
   'roadside-models',
   'roof-variants',
   'settlement-clearing',
+  'shade',
   'shop-aprons',
   'small-stones',
   'split-roofs',
   'start-year',
   'steeples',
   'surface-bounds',
+  'surface-variation',
+  'tarmac-hue',
   'texture-bias',
   'urban-class',
   'village-models',
+  'walked-ground',
   'weathering',
   'window-reveals',
   'window-rooms',
@@ -754,6 +795,10 @@ export interface RealisticPageConfig {
    * §`MAPPED_BUILDING_MAX_CITY_FAR`), which is off.
    */
   readonly cityFar: number | undefined;
+  /** #4638: the edge smoothing drawn in place of the rung's own. `undefined` is the rung's. */
+  readonly smooth: EdgeSmoothing | undefined;
+  /** #4638: a ceiling on the drawn rung's render scale, in (0, 1]. `undefined` is none. */
+  readonly scale: number | undefined;
 }
 
 /** The ride the owner is asked to look at: the realistic world, the ladder running. */
@@ -779,6 +824,8 @@ export const DEFAULT_CONFIG: RealisticPageConfig = {
   weather: undefined,
   look: undefined,
   cityFar: undefined,
+  smooth: undefined,
+  scale: undefined,
 };
 
 const KNOWN = new Set([
@@ -803,6 +850,8 @@ const KNOWN = new Set([
   'look',
   'race',
   'cityfar',
+  'smooth',
+  'scale',
 ]);
 
 /**
@@ -871,6 +920,36 @@ export function rungWithLevers<R extends { readonly textureLodBias: number }>(
 }
 
 /**
+ * The edge smoothings `?smooth=` takes — #4638: `quality.ts`
+ * §`EDGE_SMOOTHINGS`, written out, and `config.test.ts` holds the two equal.
+ *
+ * ⚠️ **Written out because this module may import nothing but types from
+ * `quality.ts`.** The realistic specs import this module into Playwright's
+ * Node, and `quality.ts` reaches the scenery's model files, which Node cannot
+ * load: with a value imported from it every one of those specs fails to load
+ * and its shard reports "No tests found" (#4638's first push did exactly
+ * that). {@link rungWithLevers} is generic for the same reason.
+ */
+export const SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const satisfies readonly EdgeSmoothing[];
+
+/**
+ * A rung with this run's pixels — #4638: `?scale=`'s ceiling on its render
+ * scale, as the product caps one (`quality.ts` §`capRenderScale`, which
+ * `config.test.ts` holds this equal to on every rung), and `?smooth=`'s edge
+ * smoothing in place of its own. The rung itself, the same object, when the
+ * URL names neither, so every other run hands the view exactly what it did.
+ */
+export function rungWithPixels<
+  R extends { readonly renderScale: number; readonly edgeSmoothing: EdgeSmoothing },
+>(rung: R, { smooth, scale }: Pick<RealisticPageConfig, 'smooth' | 'scale'>): R {
+  const capped =
+    scale === undefined || rung.renderScale <= scale ? rung : { ...rung, renderScale: scale };
+  return smooth === undefined || capped.edgeSmoothing === smooth
+    ? capped
+    : { ...capped, edgeSmoothing: smooth };
+}
+
+/**
  * Which trees this run loads — #1283, #1294: the generated ones, as the
  * product does; or with `generated-conifers` off the scanned firs beside the
  * generated broadleaves. `realistic-harness.ts` hands it to
@@ -927,7 +1006,9 @@ export function townWithChainLink<T extends { readonly chainLinkAt?: unknown }>(
 /**
  * Which of the realistic surfaces' shaders this run builds — #1523: both,
  * bounded, as the product does, unless `ground-blend`, `road-wear` or
- * `surface-bounds` is off.
+ * `surface-bounds` is off; and since #4639 the road's own hue and the
+ * surfaces' variation, unless `tarmac-hue` or `surface-variation` is; and
+ * since #4682 the shade, unless `shade` is.
  * `realistic-harness.ts` hands it to `three-renderer.ts` §`realisticSurfacesOf`.
  */
 export function surfacesWithLevers(leversOff: readonly Lever[]): RealisticSurfaces {
@@ -935,7 +1016,17 @@ export function surfacesWithLevers(leversOff: readonly Lever[]): RealisticSurfac
     groundBlend: !leversOff.includes('ground-blend'),
     roadWear: !leversOff.includes('road-wear'),
     bounded: !leversOff.includes('surface-bounds'),
+    // #4639: the road's own hue, and the surfaces' variation.
+    tarmacHue: !leversOff.includes('tarmac-hue'),
+    variation: !leversOff.includes('surface-variation'),
+    // #4682: the shade worked out on the device.
+    shade: !leversOff.includes('shade'),
   };
+}
+
+/** Whether this run draws the realistic world's look — #4639: unless `clear-light` is off. */
+export function lookWithLevers(leversOff: readonly Lever[]): boolean {
+  return !leversOff.includes('clear-light');
 }
 
 /**
@@ -1314,7 +1405,24 @@ export function parseConfig(search: string): RealisticPageConfig {
       ? oneOf('look', ['overcast', 'rain', 'dusk', 'rain-dusk'] as const, 'dusk')
       : undefined,
     cityFar: params.has('cityfar') ? cityFarFrom(params) : undefined,
+    smooth: params.has('smooth') ? oneOf('smooth', SMOOTHINGS, 'none') : undefined,
+    scale: params.has('scale') ? scaleFrom(params.get('scale') ?? '') : undefined,
   };
+}
+
+/**
+ * `?scale=0.83` — #4638: a render-scale ceiling, a number above 0 and at most
+ * 1 as `quality.ts` §`readRenderScaleCap` takes one. Anything else REFUSED: a
+ * typo would otherwise measure full resolution under a smaller one's name.
+ */
+function scaleFrom(value: string): number {
+  const scale = value.trim() === '' ? Number.NaN : Number(value);
+  if (!(scale > 0 && scale <= 1)) {
+    throw new Error(
+      `realistic: scale is a render-scale ceiling above 0 and at most 1, not "${value}"`,
+    );
+  }
+  return scale;
 }
 
 /**
@@ -1507,6 +1615,8 @@ export function configQuery(config: RealisticPageConfig): string {
   if (config.weather !== undefined) params.set('weather', config.weather);
   if (config.look !== undefined) params.set('look', config.look);
   if (config.cityFar !== undefined) params.set('cityfar', String(config.cityFar));
+  if (config.smooth !== undefined) params.set('smooth', config.smooth);
+  if (config.scale !== undefined) params.set('scale', String(config.scale));
   const query = params.toString();
   return query === '' ? '' : `?${query}`;
 }

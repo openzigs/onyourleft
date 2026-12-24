@@ -9,7 +9,7 @@
  * failing the other is exactly the failure #89 describes.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   degreesLatitude,
@@ -24,13 +24,18 @@ import {
   DESPIKE_WINDOW_METRES,
   GRADIENT_WINDOW_METRES,
   LOOP_CLOSURE_METRES,
+  MAXIMUM_PROFILE_SAMPLES,
+  MAXIMUM_ROUTE_METRES,
+  MINIMUM_ROUTE_METRES,
   PROFILE_RESOLUTION_METRES,
   distanceOnRoute,
   elevationAt,
   gradeAt,
   positionAt,
+  routeLengthMetres,
   routeProfile,
   type RoutePoint,
+  type RouteProfile,
 } from './profile';
 
 const METRES_PER_DEGREE_LATITUDE = 111_194.9;
@@ -341,7 +346,9 @@ describe('what it refuses, and what it says', () => {
       position: ORIGIN,
       elevation: altitudeMetres(10),
     }));
-    expect(() => routeProfile(stationary)).toThrow(/no length/);
+    expect(refusalOf(() => routeProfile(stationary)).message).toBe(
+      'this route is less than a metre long, which is too short to follow',
+    );
   });
 
   it('a route with no elevation anywhere', () => {
@@ -357,6 +364,159 @@ describe('what it refuses, and what it says', () => {
     expect(() => routeProfile(points, { gradientWindowMetres: Number.POSITIVE_INFINITY })).toThrow(
       /gradientWindowMetres/,
     );
+  });
+});
+
+/** Points along the equator at the longitudes given, all at one height. */
+function alongTheEquator(longitudes: readonly number[]): RoutePoint[] {
+  return longitudes.map((longitude) => ({
+    position: geographicPosition(degreesLatitude(0), degreesLongitude(longitude)),
+    elevation: altitudeMetres(1),
+  }));
+}
+
+/** Catches what `routeProfile` throws, so a test can read its code and its words. */
+function refusalOf(build: () => unknown): RouteError {
+  try {
+    build();
+  } catch (error: unknown) {
+    if (error instanceof RouteError) return error;
+    throw error;
+  }
+  throw new Error('the route was built, and it should have been refused');
+}
+
+describe('the shortest line a profile is built for', () => {
+  const place = (latitude: number, longitude: number): RoutePoint => ({
+    position: geographicPosition(degreesLatitude(latitude), degreesLongitude(longitude)),
+    elevation: altitudeMetres(1),
+  });
+
+  it.each([
+    ['on the antimeridian, written from each side', place(0, 180), place(0, -180)],
+    ['at a pole, at two longitudes', place(90, 0), place(90, 1)],
+    ['a hair apart', place(0, 0), place(1e-9, 0)],
+  ])('refuses one place written as two: %s', (_what, from, to) => {
+    // The sum is not nought, which is why nought is not what it is held to.
+    expect(routeLengthMetres([from, to])).toBeGreaterThan(0);
+    for (const loop of [false, true]) {
+      expect(refusalOf(() => routeProfile([from, to], { loop })).code).toBe('no-distance');
+    }
+  });
+
+  it('refuses a line just under it and builds one just over it', () => {
+    const under = [ORIGIN, eastOf(ORIGIN, MINIMUM_ROUTE_METRES * 0.99)];
+    const over = [ORIGIN, eastOf(ORIGIN, MINIMUM_ROUTE_METRES * 1.01)];
+    const points = (line: readonly GeographicPosition[]): RoutePoint[] =>
+      line.map((position) => ({ position, elevation: altitudeMetres(1) }));
+    expect(refusalOf(() => routeProfile(points(under))).code).toBe('no-distance');
+    expect(routeProfile(points(over)).totalDistance).toBeCloseTo(1.01, 3);
+  });
+
+  it('measures the line without a loop’s closing gap, so `loop` does not decide it', () => {
+    const points = [ORIGIN, eastOf(ORIGIN, 0.7)].map((position) => ({
+      position,
+      elevation: altitudeMetres(1),
+    }));
+    expect(refusalOf(() => routeProfile(points, { loop: true })).code).toBe('no-distance');
+    expect(refusalOf(() => routeProfile(points, { loop: false })).code).toBe('no-distance');
+  });
+
+  it('fits the slope of the shortest line over the whole default window', () => {
+    // Two samples a metre apart, a rise of 0.1 m between them. Fifty samples to
+    // each side, the ends repeated: Σt over 1..50 is 1 275 and Σt² over the
+    // window is 85 850.
+    const points = [ORIGIN, eastOf(ORIGIN, 1.0001)].map((position, index) => ({
+      position,
+      elevation: altitudeMetres(index * 0.1),
+    }));
+    const profile = routeProfile(points);
+    expect(profile.elevations).toHaveLength(2);
+    expect(profile.grades[0]).toBeCloseTo((100 * 0.1 * 1275) / 85_850, 4);
+  });
+});
+
+describe('how far a window reaches', () => {
+  const hill = (distance: number): number => 50 + 40 * Math.sin(distance / 500);
+
+  it('is no further than the grid itself, however wide a window is asked for', () => {
+    // 301 samples, 10 m apart: a reach of 301 to each side is 6 020 m of window.
+    const points = straightRoute(3000, 10, hill);
+    const build = (gradientWindowMetres: number): RouteProfile =>
+      routeProfile(points, { gradientWindowMetres });
+    expect(build(6_020).positions).toHaveLength(301);
+    expect(build(20_000)).toEqual(build(6_020));
+    // And it is the grid's own size that says so, not a number for every route.
+    expect(build(6_020)).not.toEqual(build(4_000));
+  });
+
+  it('is bounded for the despike as for the gradient', () => {
+    // Past the grid the median is the same however many repeats it counts, so
+    // what is held here is how many samples it sorts.
+    const points = straightRoute(3000, 10, hill);
+    const sort = vi.spyOn(Array.prototype, 'sort');
+    try {
+      const wide = routeProfile(points, { despikeWindowMetres: 20_000 });
+      const sorted = sort.mock.contexts.map((window) => (window as unknown[]).length);
+      expect(new Set(sorted)).toEqual(new Set([2 * 301 + 1]));
+      expect(wide).toEqual(routeProfile(points, { despikeWindowMetres: 6_020 }));
+    } finally {
+      sort.mockRestore();
+    }
+  });
+});
+
+describe('the longest route a profile is built for', () => {
+  // A spacing this coarse keeps every case here a handful of samples, whether
+  // or not the length is bounded, so what is under test is the refusal and
+  // never how long a large profile takes.
+  const COARSE = { resolutionMetres: 1_000_000, gradientWindowMetres: 3_000_000 };
+
+  it('refuses a line longer than the bound, by its own code', () => {
+    // Two points, 170 degrees of longitude apart: about 18 900 km.
+    const refusal = refusalOf(() => routeProfile(alongTheEquator([0, 170]), COARSE));
+    expect(refusal.code).toBe('too-long');
+    expect(refusal.message).toMatch(/at most 8000 km/);
+  });
+
+  it('measures the whole line, not the distance between its ends', () => {
+    // Eleven legs of about 1 000 km, back and forth.
+    const there = [0, 9, 0, 9, 0, 9, 0, 9, 0, 9, 0, 9];
+    const points = alongTheEquator(there);
+    expect(routeLengthMetres(points)).toBeGreaterThan(MAXIMUM_ROUTE_METRES);
+    expect(refusalOf(() => routeProfile(points, COARSE)).code).toBe('too-long');
+  });
+
+  it('says how long the line is and never where it is', () => {
+    const refusal = refusalOf(() => routeProfile(alongTheEquator([0, 170]), COARSE));
+    expect(refusal.message).toMatch(/\d+ km long/);
+    expect(refusal.message).not.toMatch(/170/);
+  });
+
+  it('builds a route just inside the bound', () => {
+    // 71 degrees of longitude on the equator: about 7 900 km.
+    const points = alongTheEquator([0, 71]);
+    expect(routeLengthMetres(points)).toBeLessThan(MAXIMUM_ROUTE_METRES);
+    const profile = routeProfile(points, COARSE);
+    expect(profile.totalDistance).toBeCloseTo(routeLengthMetres(points), 6);
+  });
+
+  it('builds a 1 200 km route at the default spacing, longer than any ride of a day', () => {
+    const profile = routeProfile(alongTheEquator([0, 5.4, 10.8]));
+    expect(profile.totalDistance).toBeGreaterThan(1_200_000);
+    expect(profile.elevations.length).toBeGreaterThan(120_000);
+    expect(profile.elevations.length).toBeLessThan(MAXIMUM_PROFILE_SAMPLES);
+  });
+
+  it('refuses a spacing so fine that a route inside the bound would be more samples than a profile holds', () => {
+    // About 806 km at one metre is just over the 800 001 samples a profile
+    // holds, so this stays a bounded build even with the check taken out.
+    const points = alongTheEquator([0, 7.25]);
+    expect(routeLengthMetres(points)).toBeGreaterThan(MAXIMUM_PROFILE_SAMPLES);
+    expect(routeLengthMetres(points)).toBeLessThan(MAXIMUM_PROFILE_SAMPLES * 1.02);
+    const refusal = refusalOf(() => routeProfile(points, { resolutionMetres: 1 }));
+    expect(refusal.code).toBe('invalid-option');
+    expect(refusal.message).toMatch(/resolutionMetres/);
   });
 });
 

@@ -63,6 +63,7 @@ import {
 } from '../instance/instance-transport';
 import {
   RoomSession,
+  type RoomDraftStrength,
   type RoomLapRace,
   type RoomLink,
   type RoomRace,
@@ -96,6 +97,15 @@ export interface RoomJoin {
    * Absent for a room this device did not fetch a route for.
    */
   readonly routeSha256?: string | undefined;
+  /**
+   * The draft strength the rider set on the room panel before the ride, in
+   * whole percent — #4602, the owner's ruling of 2026-12-20: a phone's
+   * overlay has no slider, so this is where a phone rider's strength comes
+   * from. The session's wish from its first welcome, kept only in a group
+   * ride that drafts. Absent, the ride starts at what its seat is welcomed at.
+   * @see RoomSessionOptions.draftStrengthPercent
+   */
+  readonly draftStrengthPercent?: number | undefined;
 }
 
 /** One room, joined: kept joined until {@link RoomConnection.leave}. */
@@ -122,6 +132,19 @@ export interface RoomConnection {
    * room's newest frame, `1` alone or with drafting off. The room corrects it.
    */
   draftFactor(): number;
+  /**
+   * The draft strength this rider is ridden at, and whether they may move it
+   * — #4591: the room's and fixed in a race, the rider's own in a group ride
+   * that drafts. `undefined` in a room with drafting off, one that says no
+   * strength, and while not joined. @see RoomSession.draftStrength
+   */
+  draftStrength(): RoomDraftStrength | undefined;
+  /**
+   * The rider moved their draft strength to `percent`, a whole number from 0
+   * to 100 — #4591: an input the room validates again. Changes nothing where
+   * {@link draftStrength} is not `adjustable`.
+   */
+  setDraftStrength(percent: number): void;
   /**
    * A lap race, as the room has said it — #1911: its laps and items, and its
    * newest frame's offsets, lanes, held items, laps and item events.
@@ -310,6 +333,7 @@ export function roomPortOver(
         physicsVersion: PHYSICS_VERSION,
         sample: request.sample,
         routeSha256: request.routeSha256,
+        draftStrengthPercent: request.draftStrengthPercent,
         acceptFrame: options.acceptFrame,
         visible: () => options.foreground?.isForeground() ?? true,
         wallNow: options.wallNow ?? (() => Date.now()),
@@ -336,6 +360,10 @@ export function roomPortOver(
         own: () => session.own(),
         standings: () => session.standings(),
         draftFactor: () => session.draftFactor(),
+        draftStrength: () => session.draftStrength(),
+        setDraftStrength: (percent) => {
+          session.setDraftStrength(percent);
+        },
         lapRace: () => session.lapRace(),
         useItem: () => session.useItem(),
         changeLane: (lane) => session.changeLane(lane),

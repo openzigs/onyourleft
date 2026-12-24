@@ -49,6 +49,17 @@ export type ActivityXmlFaultCode =
   | 'bad-character-reference'
   /** Elements nested deeper than the parser will go. */
   | 'depth-limit-exceeded'
+  /** A start tag with more attributes than the parser will read. */
+  | 'attribute-limit-exceeded'
+  /** A document longer than the parser will read. Thrown before any of it is. */
+  | 'document-too-large'
+  /**
+   * More points than a decoder holds. Thrown at the first one past the limit,
+   * before it is made.
+   *
+   * @see MAXIMUM_POINTS
+   */
+  | 'too-many-points'
   /** An element carries the same attribute name twice. */
   | 'duplicate-attribute'
   /** A namespace prefix nothing in scope has bound. */
@@ -62,7 +73,12 @@ export type ActivityXmlFaultCode =
   /** A number that is not a number, or one the domain rejects. */
   | 'invalid-value'
   /** A timestamp that is not an ISO 8601 instant. */
-  | 'invalid-timestamp';
+  | 'invalid-timestamp'
+  /**
+   * More laps or segments than a decoded activity lists. Once; the points of
+   * the later ones are kept, in the last lap listed.
+   */
+  | 'too-many-laps';
 
 /** A GPX or TCX fault, with the character offset it was found at. */
 export class ActivityXmlError extends Error {
