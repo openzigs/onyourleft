@@ -31,7 +31,7 @@
  *
  * | layer | stylised | realistic |
  * |---|---|---|
- * | `sky` | the sky dome and the background colour | the photographed sky as background AND as the environment map that lights every PBR material |
+ * | `sky` | the sky dome and the background colour | the photographed sky, drawn after the world since #4750 (`three-renderer.ts` §`SkyBackdrop`) or as the background on its control, AND as the environment map that lights every PBR material |
  * | `surfaces` | the road, the ground, the hills on the horizon, and since #1565 the cross streets, in the road's own material, and since #2699 the overpasses' embankments, in the ground's | the same meshes, in their photographed materials, and since #2972 the mapped footways and zebras |
  * | `vegetation` | the trees, shrubs and rocks | their near meshes |
  * | `impostors` | — (there are none) | the far trees' billboards |
@@ -86,6 +86,7 @@ import {
   RoadSignBelt,
   ScatterBelt,
   SideRoadBelt,
+  SkyBackdrop,
   SkyDome,
   StreetNameBelt,
   TerrainBelt,
@@ -153,6 +154,8 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   Ownership
 >([
   [SkyDome, 'sky'],
+  // #4750: the photographed sky, which is a mesh of the scene's since then.
+  [SkyBackdrop, 'sky'],
   [HorizonRing, 'surfaces'],
   [TerrainBelt, 'surfaces'],
   // #1565: the cross streets, which wear the road's own material.
