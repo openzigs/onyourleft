@@ -66,6 +66,7 @@ import {
   ContactShadowBelt,
   DecorationBelt,
   FieldLifeBelt,
+  GroundCoverBelt,
   FootwayBelt,
   FurnitureBelt,
   GantryBelt,
@@ -181,6 +182,9 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   // cost pair is the `-field-life` lever, which plans none. The owner's
   // finding of 2026-11-28 on #3384: unowned, its mesh made every layer fail.
   [FieldLifeBelt, 'structures'],
+  // #4642: the tufts, flowers, leaves and stones beside the road, realistic
+  // only, with the plants. Its own cost pair is the `-ground-cover` lever.
+  [GroundCoverBelt, 'vegetation'],
   // The same finding's other unowned meshes, each realistic only and each a
   // built thing standing in the world: the mapped buildings' three meshes
   // (#1549, #1585, #3334), the golf courses' and cemeteries' dressing

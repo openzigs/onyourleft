@@ -30,7 +30,7 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
 
 /**
  * What one held frame at `at=2550` makes, counted at the WebGL draw calls:
- * **32** since #4640 (below), and **35** since #2389, whose course dressing stands a station in view there
+ * **33** since #4642 (below), **32** since #4640, and **35** since #2389, whose course dressing stands a station in view there
  * (nine pieces, in the decoration belt's one call: 34 with `levers=-dressing`,
  * measured 2026-12-17 in the pinned Chromium). Before it **34**, with the generated firs and with the scanned ones alike (two shapes
  * stand where two stood, and they add no call), on a Mac, 2026-10-24 — 31,
@@ -45,13 +45,20 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
  * the hornbeam's, the fir's) and not six (`realistic-assets.ts`
  * §`RealisticModel.distantAs`).
  *
+ * ⚠️ **33 since #4642**, measured 2026-12-24 in the pinned Chromium: the
+ * ground cover beside the road is one instanced call of its own
+ * (`three-renderer.ts` §`GroundCoverBelt`), on the top rung, which this held
+ * frame is drawn at. With `levers=-ground-cover`, and at every rung below
+ * the top, the frame makes the 32 it made
+ * (`realistic.browser.spec.ts` holds the pair on the rung walk).
+ *
  * ⚠️ **The page's mean read 32 to 35 for this frame until #1294**, because
  * its window also held the warm-up and the page's first render, which makes
  * 60 calls (`realistic-harness.ts` §`RealisticSample.drawCalls`). The window
  * now starts where the warm-up ends, so a held frame's mean IS its count, and
  * the tree levers' case holds the two equal.
  */
-export const FRAME_DRAW_CALLS_AT_2550 = 32;
+export const FRAME_DRAW_CALLS_AT_2550 = 33;
 
 /**
  * A sixteenth of the default 1280 × 720 page, and the same 16:9 shape — #1915,

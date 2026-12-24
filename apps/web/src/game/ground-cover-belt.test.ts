@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The ground cover's belt — #4642 (`three-renderer.ts` §`GroundCoverBelt`),
+ * read back off the one instanced mesh it fills: what the GPU is handed for a
+ * real frame's cover, and where that puts each card on the frame's ground.
+ *
+ * No test here draws a pixel: `browser/realistic.browser.spec.ts` holds the
+ * drawn frame's calls and triangles, and the program linking on a real GPU.
+ */
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  COVER_ATLAS_COLUMNS,
+  COVER_CARD_GLSL,
+  COVER_SCALE_GLSL,
+  COVER_TILES,
+  GROUND_COVER_CARD_TRIANGLES,
+  GROUND_COVER_MAX,
+  LYING_TILES,
+  coverLyingCorner,
+  coverScale,
+  coverShown,
+  coverStandingCorner,
+  coverTint,
+  type GroundCoverInView,
+} from './ground-cover';
+import { groundHeightReader } from './landform';
+import {
+  REALISTIC_GROUND_COVER_DRAW_CALLS,
+  REALISTIC_GROUND_COVER_TRIANGLES,
+} from './realistic-budget';
+import { rollingRoute } from './route-fixtures-testing';
+import { NO_SEASON, type Season } from './season';
+import { corridorOrigin } from './terrain';
+import {
+  GroundCoverBelt,
+  groundCoverBeltFor,
+  isConstructedMaterial,
+  receivesShade,
+} from './three-renderer';
+import { censusFrame } from './trees-on-surfaces-testing';
+
+const AUTUMN: Season = { holiday: undefined, nature: { autumn: 1, winter: 0 } };
+const WINTER: Season = { holiday: undefined, nature: { autumn: 0, winter: 1 } };
+/** A ground colour, packed sRGB as `world.ts` hands it. */
+const GROUND = 0x5c7a3a;
+
+const profile = rollingRoute();
+const input = { profile, origin: corridorOrigin(profile), groundCover: true };
+/** The frame at `distance` metres, and its cover. */
+function frameAt(distance: number) {
+  const frame = censusFrame(input, distance);
+  const cover = frame.groundCover;
+  if (cover === undefined || cover.list.pieces.length < 300) {
+    throw new Error('the fixture frame carries too little cover to hold anything by');
+  }
+  return { frame, cover };
+}
+
+/** An attribute, as much of it as is read here: the seam admits one importer of three. */
+type Floats = NonNullable<GroundCoverBelt['mesh']['instanceColor']>;
+
+const attribute = (belt: GroundCoverBelt, name: string): Floats =>
+  belt.mesh.geometry.getAttribute(name) as Floats;
+
+/** three's `DoubleSide`. */
+const DOUBLE_SIDE = 2;
+
+/** A packed sRGB colour in linear light, as three decodes it. */
+const linear = (packed: number): readonly [number, number, number] => {
+  const decode = (channel: number): number => {
+    const c = channel / 255;
+    return c < 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return [decode((packed >> 16) & 255), decode((packed >> 8) & 255), decode(packed & 255)];
+};
+
+/** The card of instance `at`, as the shader is handed it. */
+function cardOf(belt: GroundCoverBelt, at: number) {
+  const place = attribute(belt, 'oylCoverPlace');
+  const shape = attribute(belt, 'oylCoverShape');
+  const stand = attribute(belt, 'oylCoverStand');
+  return {
+    x: place.getX(at),
+    z: place.getY(at),
+    along: place.getZ(at),
+    reach: place.getW(at),
+    width: shape.getX(at),
+    height: shape.getY(at),
+    yaw: shape.getZ(at),
+    tile: COVER_TILES[shape.getW(at)],
+    y: stand.getX(at),
+    slopeX: stand.getY(at),
+    slopeZ: stand.getZ(at),
+    show: stand.getW(at),
+  };
+}
+
+/** The uniforms and the program text the material hands three, over three's own program. */
+function compiled(belt: GroundCoverBelt) {
+  const stage = (which: 'vertex' | 'fragment'): string => {
+    const source = readFileSync(
+      fileURLToPath(
+        new URL(
+          '../../node_modules/three/src/renderers/shaders/ShaderLib/meshphysical.glsl.js',
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    );
+    const found = new RegExp(`export const ${which} = /\\* glsl \\*/\`([\\s\\S]*?)\`;`).exec(
+      source,
+    );
+    if (found?.[1] === undefined) throw new Error(`three's meshphysical has no ${which} stage`);
+    return found[1];
+  };
+  const shader = {
+    uniforms: {} as Record<string, { value: unknown }>,
+    vertexShader: stage('vertex'),
+    fragmentShader: stage('fragment'),
+  };
+  (
+    belt.mesh.material as unknown as { onBeforeCompile(shader: unknown, renderer: unknown): void }
+  ).onBeforeCompile(shader, undefined);
+  return shader;
+}
+
+describe('the ground cover’s belt — #4642', () => {
+  it('is one instanced mesh of a two-triangle card, so one draw call and 920 triangles at the most', () => {
+    const belt = new GroundCoverBelt();
+    const added: unknown[] = [];
+    belt.addTo({ add: (mesh: unknown) => added.push(mesh) } as never);
+    expect(added).toStrictEqual([belt.mesh]);
+    expect(added).toHaveLength(REALISTIC_GROUND_COVER_DRAW_CALLS);
+    expect(belt.mesh.isInstancedMesh).toBe(true);
+    expect(belt.mesh.geometry.getIndex()?.count).toBe(GROUND_COVER_CARD_TRIANGLES * 3);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBe(4);
+    // Every per-card attribute has room for the most cards, and no more.
+    for (const name of ['oylCoverPlace', 'oylCoverShape', 'oylCoverStand']) {
+      expect(attribute(belt, name).count).toBe(GROUND_COVER_MAX);
+      expect(attribute(belt, name).itemSize).toBe(4);
+    }
+    expect(belt.mesh.instanceColor?.count).toBe(GROUND_COVER_MAX);
+    expect(belt.mesh.instanceMatrix.count * GROUND_COVER_CARD_TRIANGLES).toBe(
+      REALISTIC_GROUND_COVER_TRIANGLES,
+    );
+    // It is along the road about the rider: no sphere about it culls it.
+    expect(belt.mesh.frustumCulled).toBe(false);
+    belt.dispose();
+  });
+
+  it('is hidden and draws nothing until a frame hands it cover, and again when one hands it none', () => {
+    const belt = new GroundCoverBelt();
+    expect(belt.mesh.visible).toBe(false);
+    expect(belt.mesh.count).toBe(0);
+    expect(belt.stats).toEqual({ pieces: 0, triangles: 0 });
+    const { frame, cover } = frameAt(800);
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(belt.mesh.visible).toBe(true);
+    expect(belt.mesh.count).toBeGreaterThan(250);
+    expect(belt.mesh.count).toBeLessThanOrEqual(GROUND_COVER_MAX);
+    expect(belt.stats).toEqual({
+      pieces: belt.mesh.count,
+      triangles: belt.mesh.count * GROUND_COVER_CARD_TRIANGLES,
+    });
+    expect(belt.stats.triangles).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
+    // A rung that draws none, or the lever: the view hands it `undefined`.
+    belt.update(undefined, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(belt.mesh.visible).toBe(false);
+    expect(belt.mesh.count).toBe(0);
+    expect(belt.stats).toEqual({ pieces: 0, triangles: 0 });
+    // And a frame whose list is empty (a village's own ground).
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(belt.mesh.visible).toBe(true);
+    const none: GroundCoverInView = { list: { riderChunk: 200, pieces: [] }, riderAlong: 800 };
+    belt.update(none, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(belt.mesh.visible).toBe(false);
+    belt.dispose();
+  });
+
+  it('hands the GPU each piece the season shows: where it is, its shape, its tile and its tint', () => {
+    const belt = new GroundCoverBelt();
+    const { frame, cover } = frameAt(800);
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    const shown = cover.list.pieces.filter(
+      (piece) => coverShown(piece, NO_SEASON.nature, 0) !== undefined,
+    );
+    expect(belt.mesh.count).toBe(shown.length);
+    // Summer hides most of the fallen leaves, so the list is longer than the cards.
+    expect(shown.length).toBeLessThan(cover.list.pieces.length);
+    const ground = linear(GROUND);
+    const tints = belt.mesh.instanceColor as Floats;
+    const tiles = new Set<string>();
+    shown.forEach((piece, at) => {
+      const card = cardOf(belt, at);
+      const tile = coverShown(piece, NO_SEASON.nature, 0);
+      expect(card.x).toBeCloseTo(piece.x, 3);
+      expect(card.z).toBeCloseTo(piece.z, 3);
+      expect(card.reach).toBeCloseTo(piece.reach, 4);
+      expect(card.width).toBeCloseTo(piece.width, 5);
+      expect(card.tile).toBe(tile);
+      if (tile === undefined) throw new Error('a shown piece has a tile');
+      tiles.add(tile);
+      // A lying tile's card has no height: it is what tells the shader to lay it.
+      expect(card.height > 0).toBe(!LYING_TILES.has(tile));
+      const tint = coverTint(tile, piece.roll, ground);
+      expect(tints.getX(at)).toBeCloseTo(tint[0], 5);
+      expect(tints.getY(at)).toBeCloseTo(tint[1], 5);
+      expect(tints.getZ(at)).toBeCloseTo(tint[2], 5);
+    });
+    // Tufts, flowers and stones, all in one call.
+    for (const tile of ['tuft', 'tuft-broad', 'tuft-dry', 'flowers-white', 'stones']) {
+      expect(tiles.has(tile), tile).toBe(true);
+    }
+    belt.dispose();
+  });
+
+  it('stands every card it draws on the frame’s own ground, by what the shader is handed', () => {
+    const belt = new GroundCoverBelt();
+    const { frame, cover } = frameAt(800);
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    const ground = groundHeightReader(frame.terrain.mesh);
+    const rider = compiled(belt).uniforms['oylCoverRider']?.value as number;
+    let drawn = 0;
+    let standing = 0;
+    for (let at = 0; at < belt.mesh.count; at += 1) {
+      const card = cardOf(belt, at);
+      const size = coverScale(card.along - rider, card.reach) * card.show;
+      if (!(size > 0)) continue;
+      drawn += 1;
+      const foot = [card.x, card.y, card.z] as const;
+      const shape = [card.width, card.height, card.yaw] as const;
+      const slope = [card.slopeX, card.slopeZ, size] as const;
+      if (card.height > 0) {
+        standing += 1;
+        // The middle of its foot: sunk by its sink at this size, on the ground.
+        const left = coverStandingCorner([-0.5, 0, 0], foot, shape, slope);
+        const right = coverStandingCorner([0.5, 0, 0], foot, shape, slope);
+        const middle = (left[1] + right[1]) / 2;
+        expect(middle).toBeLessThanOrEqual(ground(card.x, card.z) + 1e-3);
+        expect(middle).toBeGreaterThan(ground(card.x, card.z) - 0.04);
+        // And its top is its height above that, at this size.
+        const top = coverStandingCorner([0.5, 1, 0], foot, shape, slope);
+        expect(top[1] - right[1]).toBeCloseTo(card.height * size, 5);
+      } else {
+        // The middle of a lying card is the mean of its corners: just over the ground.
+        const corners = [
+          [-0.5, 0, 0],
+          [0.5, 0, 0],
+          [0.5, 1, 0],
+          [-0.5, 1, 0],
+        ].map((corner) => coverLyingCorner(corner as never, foot, shape, slope));
+        const middle = corners.reduce((sum, corner) => sum + corner[1], 0) / 4;
+        expect(middle).toBeGreaterThan(ground(card.x, card.z));
+        expect(middle).toBeLessThan(ground(card.x, card.z) + 0.03);
+      }
+    }
+    expect(drawn).toBeGreaterThan(150);
+    expect(standing).toBeGreaterThan(100);
+    expect(drawn - standing).toBeGreaterThan(5);
+    belt.dispose();
+  });
+
+  it('fades by the rider’s place alone: one uniform a frame, and the cards’ places untouched', () => {
+    const belt = new GroundCoverBelt();
+    const here = frameAt(800.5);
+    belt.update(here.cover, here.frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    const uniforms = compiled(belt).uniforms;
+    const place = attribute(belt, 'oylCoverPlace');
+    const shape = attribute(belt, 'oylCoverShape');
+    const stand = attribute(belt, 'oylCoverStand');
+    const written = { place: place.version, shape: shape.version, stand: stand.version };
+    const firstAlong = place.getZ(0);
+    const riderBefore = uniforms['oylCoverRider']?.value as number;
+    // The cards' own distances are from the length of road the rider is in,
+    // so a long ride's stay exact in a float.
+    const piece = here.cover.list.pieces.find(
+      (each) => coverShown(each, NO_SEASON.nature, 0) !== undefined,
+    );
+    expect(firstAlong).toBeCloseTo((piece?.along ?? 0) - 800, 3);
+    expect(riderBefore).toBeCloseTo(0.5, 6);
+    // Three metres on, in the same length of road: the scene hands the same list.
+    const there = frameAt(803.5);
+    expect(there.cover.list).toBe(here.cover.list);
+    belt.update(there.cover, there.frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(3.5, 6);
+    expect(place.version).toBe(written.place);
+    expect(shape.version).toBe(written.shape);
+    expect(place.getZ(0)).toBe(firstAlong);
+    // The heights are this frame's ground's, read again.
+    expect(stand.version).toBe(written.stand + 1);
+    // The next length of road: a new list, and the cards are written again.
+    const next = frameAt(804.5);
+    belt.update(next.cover, next.frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(place.version).toBe(written.place + 1);
+    expect(shape.version).toBe(written.shape + 1);
+    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(0.5, 6);
+    belt.dispose();
+  });
+
+  it('draws by the season it is told and the snow on the ground: leaves in autumn, little under snow', () => {
+    const belt = new GroundCoverBelt();
+    const { frame, cover } = frameAt(800);
+    const tilesDrawn = (): Map<string, number> => {
+      const tiles = new Map<string, number>();
+      for (let at = 0; at < belt.mesh.count; at += 1) {
+        const tile = cardOf(belt, at).tile ?? 'none';
+        tiles.set(tile, (tiles.get(tile) ?? 0) + 1);
+      }
+      return tiles;
+    };
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    const summer = tilesDrawn();
+    const summerCards = belt.mesh.count;
+    belt.update(cover, frame.terrain.mesh, AUTUMN, 0, GROUND);
+    const autumn = tilesDrawn();
+    expect(autumn.get('leaves') ?? 0).toBeGreaterThan((summer.get('leaves') ?? 0) * 4);
+    expect(
+      (summer.get('flowers-white') ?? 0) + (summer.get('flowers-yellow') ?? 0),
+    ).toBeGreaterThan(20);
+    for (const flower of ['flowers-white', 'flowers-yellow', 'flowers-violet']) {
+      expect(autumn.get(flower) ?? 0).toBe(0);
+    }
+    expect(autumn.get('tuft-dry') ?? 0).toBeGreaterThan((summer.get('tuft-dry') ?? 0) * 2);
+    // Full snow: no flower or leaf, and a sixth of the rest, all of it dry.
+    belt.update(cover, frame.terrain.mesh, WINTER, 1, GROUND);
+    const snow = tilesDrawn();
+    expect([...snow.keys()].sort()).toEqual(['stones', 'tuft-dry']);
+    expect(belt.mesh.count).toBeLessThan(summerCards * 0.25);
+    expect(belt.mesh.count).toBeGreaterThan(10);
+    expect(belt.stats.pieces).toBe(belt.mesh.count);
+    // The ground's colour changing alone writes the tints again.
+    const tints = belt.mesh.instanceColor as Floats;
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    const before = tints.version;
+    // A green tuft, which takes the ground's own colour.
+    let tuft = 0;
+    while (cardOf(belt, tuft).tile !== 'tuft') tuft += 1;
+    const green = tints.getY(tuft);
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, 0x8a9a4a);
+    expect(tints.version).toBe(before + 1);
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, 0x8a9a4a);
+    expect(tints.version).toBe(before + 1);
+    expect(tints.getY(tuft)).not.toBe(green);
+    belt.dispose();
+  });
+
+  it('wears one material this file made, cut out by alpha, lit on both faces, in the air and the shade', () => {
+    const belt = new GroundCoverBelt();
+    const material = belt.mesh.material as unknown as {
+      map: { image: { width: number; height: number }; generateMipmaps: boolean } | null;
+      alphaTest: number;
+      transparent: boolean;
+      depthWrite: boolean;
+      side: number;
+      customProgramCacheKey(): string;
+    };
+    expect(isConstructedMaterial(belt.mesh.material as never)).toBe(true);
+    expect(receivesShade(belt.mesh.material as never)).toBe(true);
+    expect(material.map?.image.width).toBe(512);
+    expect(material.map?.image.height).toBe(256);
+    expect(material.map?.generateMipmaps).toBe(true);
+    // Alpha-tested, not blended: it writes depth and sorts with nothing.
+    expect(material.alphaTest).toBeGreaterThan(0);
+    expect(material.transparent).toBe(false);
+    expect(material.depthWrite).toBe(true);
+    expect(material.side).toBe(DOUBLE_SIDE);
+    // A program of its own, with the air's and the shade's in its key.
+    expect(material.customProgramCacheKey()).toBe('oyl-ground-cover|oyl-atmosphere|oyl-shade');
+    belt.dispose();
+  });
+
+  it('splices its card into three’s own program, after the shade’s own line', () => {
+    const belt = new GroundCoverBelt();
+    const shader = compiled(belt);
+    expect(shader.uniforms['oylCoverRider']).toBeDefined();
+    expect(shader.vertexShader).toContain(COVER_SCALE_GLSL);
+    expect(shader.vertexShader).toContain(COVER_CARD_GLSL);
+    for (const declared of ['oylCoverPlace', 'oylCoverShape', 'oylCoverStand']) {
+      expect(shader.vertexShader).toContain(`attribute vec4 ${declared};`);
+    }
+    // The card's corner is what three projects: written into `transformed`
+    // before `project_vertex`, so the fog and the depth are the card's own.
+    const corner = shader.vertexShader.indexOf('transformed = oylCoverShape.y > 0.0');
+    expect(corner).toBeGreaterThan(shader.vertexShader.indexOf('#include <begin_vertex>'));
+    expect(corner).toBeLessThan(shader.vertexShader.indexOf('#include <project_vertex>'));
+    // ⚠️ The shade is read at the card's FOOT, and the shade's own line
+    // (which reads the quad's raw corner) comes first, so the foot wins.
+    const shade = shader.vertexShader.indexOf('vOylShadeWorld = ( modelMatrix');
+    const foot = shader.vertexShader.indexOf('vOylShadeWorld = oylFoot;');
+    expect(shade).toBeGreaterThan(-1);
+    expect(foot).toBeGreaterThan(shade);
+    // The ground's normal, and no turning it round on a back face.
+    expect(shader.vertexShader).toContain(
+      'objectNormal = normalize( vec3( -oylCoverStand.y, 1.0, -oylCoverStand.z ) );',
+    );
+    expect(shader.fragmentShader).toContain(
+      '#include <normal_fragment_begin>\nnormal = normalize( vNormal );',
+    );
+    // Its tile of the picture: four to a row.
+    expect(shader.vertexShader).toContain(
+      `mod( oylCoverShape.w, ${String(COVER_ATLAS_COLUMNS)}.0 )`,
+    );
+    belt.dispose();
+  });
+
+  it('is built on the first realistic frame, whatever the rung or the frame, so its program is compiled before the ride', () => {
+    const added: unknown[] = [];
+    const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
+    const belt = groundCoverBeltFor(scene, true);
+    expect(belt).toBeInstanceOf(GroundCoverBelt);
+    expect(added).toStrictEqual([belt?.mesh]);
+    expect(belt?.mesh.visible).toBe(false);
+    // The frame the view then hands it on a rung that draws none.
+    const { frame } = frameAt(800);
+    belt?.update(undefined, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(belt?.mesh.visible).toBe(false);
+    belt?.dispose();
+    // And none where no realistic world is drawn.
+    expect(groundCoverBeltFor(scene, false)).toBeUndefined();
+    expect(added).toHaveLength(1);
+  });
+});

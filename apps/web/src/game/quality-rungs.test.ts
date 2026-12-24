@@ -86,7 +86,15 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
     to: 'realistic, no cyclists or litter',
     // #382 and #390: the work that is not the world goes with the first of it;
     // #4682: and the shade worked out on the device, before any of the world it shades.
-    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'capture', 'presence', 'deviceShade'],
+    // #4642: and the ground cover beside the road, which #631 asked for on the top rung only.
+    sheds: [
+      'scenery.sceneryCyclists',
+      'scenery.litter',
+      'scenery.groundCover',
+      'capture',
+      'presence',
+      'deviceShade',
+    ],
   },
   {
     to: 'realistic, no park dressing or decorations',
@@ -142,6 +150,7 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
       'scenery.parkedCars',
       'scenery.fieldLife',
       'scenery.signalPosts',
+      'scenery.groundCover',
       'nearestTrees',
       'mappedBuildingReach',
     ],
@@ -308,6 +317,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   ParkedCarBelt: ['scenery.parkedCars'],
   FieldLifeBelt: ['scenery.fieldLife'],
   SignalPostBelt: ['scenery.signalPosts'],
+  GroundCoverBelt: ['scenery.groundCover'],
   PeopleBelt: ['scenery.farPeople', 'scenery.sceneryCyclists'],
   RealisticRiderBelt: ['scenery.sceneryCyclists'],
   // What no rung sheds.

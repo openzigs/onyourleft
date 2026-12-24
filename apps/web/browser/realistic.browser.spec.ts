@@ -54,6 +54,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { MOVING_CARS_MAX } from '../src/game/moving-cars';
 import {
   REALISTIC_PARKED_CAR_TRIANGLES,
+  REALISTIC_GROUND_COVER_DRAW_CALLS,
+  REALISTIC_GROUND_COVER_TRIANGLES,
   REALISTIC_WOODED_DRAW_CALLS,
 } from '../src/game/realistic-budget';
 
@@ -61,6 +63,7 @@ import { NIGHTLY } from './nightly';
 import { LAYERS } from './realistic/config';
 import { realisticRoute, routeDigest } from '../src/demo/synthetic-road';
 import {
+  FRAME_DRAW_CALLS_AT_2550,
   frameReading,
   HELD,
   REALISTIC_LOAD_BUDGET_MS,
@@ -68,6 +71,15 @@ import {
   SIXTEENTH_PAGE,
 } from './realistic-ride';
 import { holdsEveryRung } from './realistic-rungs';
+
+/**
+ * The least of the wooded hold's 1280 × 720 frame the ground cover must
+ * change, in pixels — #4642: **4 000**, under a third of the 12 992 measured
+ * 2026-12-24 in the pinned Chromium (332 pieces, on the page's default
+ * date). A belt that drew nothing, or drew its cards under the ground, would
+ * change none.
+ */
+const COVER_PIXELS_AT_LEAST = 4_000;
 
 /** How far the draw-call count and three's may differ on one frame (#616). */
 const AGREEMENT = 0.01;
@@ -117,7 +129,14 @@ const costsNothing = (run: Ridden, july: Ridden): void => {
   expect(july.files.length).toBeGreaterThan(10);
   // A season is uniforms on materials already drawn, and no call of its own.
   expect(run.result.lastFrame.calls).toBe(july.result.lastFrame.calls);
-  expect(run.result.lastFrame.triangles).toBe(july.result.lastFrame.triangles);
+  // #4642: but for the ground cover, whose cards ARE the season's — flowers
+  // in July, fallen leaves in October, little under snow — in the one call it
+  // makes either way, and never more than its ceiling.
+  const cover = (ridden: Ridden): number => ridden.page.groundCover?.triangles ?? 0;
+  expect(cover(run)).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
+  expect(run.result.lastFrame.triangles - cover(run)).toBe(
+    july.result.lastFrame.triangles - cover(july),
+  );
   expect(run.result.drawCalls).toBe(july.result.drawCalls);
   // No texture, no sky and no model is added: the same files, the same bytes held.
   expect(run.files).toEqual(july.files);
@@ -179,12 +198,35 @@ test.describe('the realistic page’s instruments — #616', { tag: NIGHTLY }, (
       rigged: 0,
     });
 
+    // #4642, on the same load: the ground cover beside the road, in its one
+    // call and inside its ceiling, and enough of it to be a verge.
+    const cover = all.page.groundCover;
+    console.log(`#4642 wooded at=2550: ${JSON.stringify(cover)}`);
+    expect(cover?.pieces ?? 0).toBeGreaterThan(200);
+    expect(cover?.triangles).toBe((cover?.pieces ?? 0) * 2);
+    expect(cover?.triangles ?? Infinity).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
+    expect(all.result.lastFrame.calls).toBe(FRAME_DRAW_CALLS_AT_2550);
+    // And read back off the canvas, which is where a rider sees it: the same
+    // frame drawn without the cover, with it and without it again. The cover
+    // IS pixels of the picture; and taken off, the frame is the one before
+    // it to the pixel — the control, and what the ladder's rung 1 leaves.
+    const coverSeen = await page.evaluate(() => window.__oylRealisticCoverSeen?.());
+    console.log(`#4642 wooded at=2550, the cover on the canvas: ${JSON.stringify(coverSeen)}`);
+    expect(coverSeen?.seen.changed ?? 0).toBeGreaterThan(COVER_PIXELS_AT_LEAST);
+    expect(coverSeen?.left.changed).toBe(0);
+
     // #3282, on the same load: the held frame at every realistic rung. A wood
-    // has no village, so nothing rungs 1 and 2 shed — litter, park dressing,
-    // decorations, people, parked cars — stands in it, and they draw what the
-    // top does; the trees (rung 3) and the scenery budget (rung 4) fall.
+    // has no village, so of what rungs 1 and 2 shed — litter, park dressing,
+    // decorations, people, parked cars — nothing stands in it but, since
+    // #4642, the ground cover, which rung 1 sheds; rung 2 draws what rung 1
+    // does; the trees (rung 3) and the scenery budget (rung 4) fall.
     // @see realistic-rungs.ts
-    await holdsEveryRung(page, 'wooded at=2550', [3, 4]);
+    const rungs = await holdsEveryRung(page, 'wooded at=2550', [1, 3, 4]);
+    // #4642: the ladder switches the cover off, and with it off the frame is
+    // the one before it, call for call and triangle for triangle: rung 1 is
+    // the top rung less the cover's one call and exactly its triangles.
+    expect((rungs[0]?.calls ?? 0) - (rungs[1]?.calls ?? 0)).toBe(REALISTIC_GROUND_COVER_DRAW_CALLS);
+    expect((rungs[0]?.triangles ?? 0) - (rungs[1]?.triangles ?? 0)).toBe(cover?.triangles);
 
     // The control.
     const without = await ride(page, `${HELD}&layers=-vegetation`);

@@ -1009,6 +1009,22 @@ import {
   type SunStyle,
   type WorldStyle,
 } from './world';
+import {
+  COVER_ATLAS_COLUMNS,
+  COVER_ATLAS_ROWS,
+  COVER_CARD_GLSL,
+  COVER_SCALE_GLSL,
+  COVER_STAND_FLOATS,
+  GROUND_COVER_CARD_TRIANGLES,
+  GROUND_COVER_MAX,
+  coverAtlas,
+  coverCards,
+  standCover,
+  writeCover,
+  type CoverCards,
+  type CoverList,
+  type GroundCoverInView,
+} from './ground-cover';
 import { NO_SEASON, type Holiday, type Season } from './season';
 import { finished, inTasks, LOADING_SLICE_MS, nextTask, taskBreaks, type Steps } from './steps';
 import {
@@ -22620,6 +22636,303 @@ export function fieldLifeBeltFor(
   return belt;
 }
 
+/** What a {@link GroundCoverBelt} drew last. @see groundCoverStatsOf */
+export interface GroundCoverStats {
+  /** The cards handed to the GPU: every piece of the frame's list the season shows. */
+  readonly pieces: number;
+  /** Their triangles, two a card. */
+  readonly triangles: number;
+}
+
+/** The quad every card is: across from -0.5 to 0.5, up from 0 to 1. @see coverStandingCorner */
+function coverCardGeometry(): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0]), 3),
+  );
+  geometry.setAttribute(
+    'normal',
+    new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3),
+  );
+  geometry.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  return geometry;
+}
+
+/** What the cards' vertex shader declares. */
+const COVER_VERTEX_PARS = `attribute vec4 oylCoverPlace;
+attribute vec4 oylCoverShape;
+attribute vec4 oylCoverStand;
+uniform float oylCoverRider;
+${COVER_SCALE_GLSL}
+${COVER_CARD_GLSL}`;
+
+/**
+ * A card's corner, in the corridor's metres: `transformed` is what three
+ * projects, fogs and hands the shade, and the mesh and its instances are
+ * left where they are, so nothing downstream of it is replaced.
+ *
+ * `vOylShadeWorld` is the card's FOOT: the shade is worked out on the ground
+ * (`shade-window.ts`), and a tuft is in the shade its foot is in.
+ */
+const COVER_VERTEX = `{
+	float oylSize = oylCoverScale( oylCoverPlace.z - oylCoverRider, oylCoverPlace.w ) * oylCoverStand.w;
+	vec3 oylFoot = vec3( oylCoverPlace.x, oylCoverStand.x, oylCoverPlace.y );
+	vec3 oylGround = vec3( oylCoverStand.y, oylCoverStand.z, oylSize );
+	transformed = oylCoverShape.y > 0.0
+		? oylCoverStanding( position, oylFoot, oylCoverShape.xyz, oylGround )
+		: oylCoverLying( position, oylFoot, oylCoverShape.xyz, oylGround );
+	vOylShadeWorld = oylFoot;
+}`;
+
+/** The card's tile of the picture: {@link COVER_ATLAS_COLUMNS} to a row, from the bottom. */
+const COVER_UV_VERTEX = `vMapUv = ( uv + vec2( mod( oylCoverShape.w, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylCoverShape.w / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );`;
+
+/**
+ * The ground cover's material — #4642: one tile of {@link coverAtlas} a card,
+ * cut out by its alpha, lit as the ground under it is.
+ *
+ * - **The ground's normal, on both faces.** A card's own normal is level, so
+ *   a tuft facing the sun would be lit at noon's strength at dusk and one
+ *   facing away would be black; with the ground's normal a tuft is as bright
+ *   as the grass it stands in. three turns a back face's normal round, which
+ *   would light the far side of every card from below, so that is undone.
+ * - **The air and the shade**, as the ground has them, so a tuft under a tree
+ *   is in its shade and one at 30 m is in the same haze as its verge.
+ * - **Alpha-tested, not blended**: it writes depth, sorts with nothing and
+ *   is drawn with the opaque things.
+ */
+function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStandardMaterial {
+  const material = constructed(
+    new MeshStandardMaterial({
+      color: 0xffffff,
+      map: atlas,
+      roughness: 1,
+      metalness: 0,
+      // Low, so a blade a pixel wide at 20 m is still there in the smaller mip levels.
+      alphaTest: 0.25,
+      side: DoubleSide,
+    }),
+  );
+  const spliced = "#4642's ground cover";
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms['oylCoverRider'] = rider;
+    let vertex = replacedOrThrown(
+      shader.vertexShader,
+      '#include <common>',
+      `#include <common>\n${COVER_VERTEX_PARS}`,
+      'vertex',
+      spliced,
+    );
+    vertex = replacedOrThrown(
+      vertex,
+      '#include <uv_vertex>',
+      `#include <uv_vertex>\n${COVER_UV_VERTEX}`,
+      'vertex',
+      spliced,
+    );
+    vertex = replacedOrThrown(
+      vertex,
+      '#include <beginnormal_vertex>',
+      '#include <beginnormal_vertex>\nobjectNormal = normalize( vec3( -oylCoverStand.y, 1.0, -oylCoverStand.z ) );',
+      'vertex',
+      spliced,
+    );
+    shader.vertexShader = replacedOrThrown(
+      vertex,
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\n${COVER_VERTEX}`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <normal_fragment_begin>',
+      '#include <normal_fragment_begin>\nnormal = normalize( vNormal );\nnonPerturbedNormal = normal;',
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => 'oyl-ground-cover';
+  return withShade(withAtmosphere(material));
+}
+
+/** A scratch colour for the ground's, so the conversion allocates nothing. */
+const COVER_GROUND_SCRATCH = new Color();
+
+/**
+ * The tufts, flowers, fallen leaves and stones beside the road — #4642
+ * (`ground-cover.ts`): **one instanced draw call** of two-triangle cards,
+ * `realistic-budget.ts` §`REALISTIC_GROUND_COVER_TRIANGLES` at the most, the
+ * realistic world's alone.
+ *
+ * ## What is written when
+ *
+ * - **When the rider enters another four metres of road, or the season
+ *   changes**: every card's place, shape and tint (`writeCover`). The scene
+ *   hands the SAME list for as long as the rider stays in one length, so this
+ *   is one comparison on every other frame.
+ * - **Every frame**: each card's height on this frame's ground and the
+ *   ground's slope there (`standCover`), four floats a card, and the rider's
+ *   distance along the road, one uniform. A card grows out of its own foot
+ *   and shrinks back into it in the shader, by that uniform.
+ *
+ * Its program is its own, and is compiled with the scene's others by
+ * `ThreeGameView.prepare` (@see groundCoverBeltFor).
+ */
+export class GroundCoverBelt {
+  readonly #mesh: InstancedMesh;
+  readonly #atlas: DataTexture;
+  readonly #place: InstancedBufferAttribute;
+  readonly #shape: InstancedBufferAttribute;
+  readonly #stand: InstancedBufferAttribute;
+  readonly #cards: CoverCards = coverCards();
+  readonly #rider = { value: 0 };
+  /** What the cards were last written from. */
+  #list: CoverList | undefined;
+  #autumn = Number.NaN;
+  #winter = Number.NaN;
+  #snow = Number.NaN;
+  #ground = Number.NaN;
+  #stats: GroundCoverStats = NO_GROUND_COVER;
+
+  constructor() {
+    const picture = coverAtlas();
+    this.#atlas = new DataTexture(
+      picture.data,
+      picture.width,
+      picture.height,
+      RGBAFormat,
+      UnsignedByteType,
+    );
+    this.#atlas.colorSpace = SRGBColorSpace;
+    this.#atlas.magFilter = LinearFilter;
+    this.#atlas.minFilter = LinearMipmapLinearFilter;
+    this.#atlas.generateMipmaps = true;
+    this.#atlas.wrapS = ClampToEdgeWrapping;
+    this.#atlas.wrapT = ClampToEdgeWrapping;
+    this.#atlas.needsUpdate = true;
+    const geometry = coverCardGeometry();
+    this.#place = new InstancedBufferAttribute(this.#cards.place, 4);
+    this.#shape = new InstancedBufferAttribute(this.#cards.shape, 4);
+    this.#stand = new InstancedBufferAttribute(
+      new Float32Array(GROUND_COVER_MAX * COVER_STAND_FLOATS),
+      COVER_STAND_FLOATS,
+    );
+    this.#stand.setUsage(DynamicDrawUsage);
+    geometry.setAttribute('oylCoverPlace', this.#place);
+    geometry.setAttribute('oylCoverShape', this.#shape);
+    geometry.setAttribute('oylCoverStand', this.#stand);
+    this.#mesh = new InstancedMesh(
+      geometry,
+      groundCoverMaterial(this.#atlas, this.#rider),
+      GROUND_COVER_MAX,
+    );
+    // The tint is three's own instance colour, so no shader of this file's reads it.
+    this.#mesh.instanceColor = new InstancedBufferAttribute(this.#cards.tint, 3);
+    // Along the road about the rider: a sphere about them all culls nothing, and it is one call.
+    this.#mesh.frustumCulled = false;
+    this.#mesh.count = 0;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** @test-facing held by `ground-cover-belt.test.ts`; nothing in the render path needs to ask */
+  get mesh(): InstancedMesh {
+    return this.#mesh;
+  }
+
+  /** @see groundCoverStatsOf */
+  get stats(): GroundCoverStats {
+    return this.#stats;
+  }
+
+  /**
+   * Draws `view`'s pieces on `ground`, in the season the view was told, under
+   * `snow` of snow cover and tinted to the ground's own colour (`colour`, as
+   * `TerrainBelt.update` is handed it); `undefined` hides the belt, which
+   * then costs no call.
+   */
+  update(
+    view: GroundCoverInView | undefined,
+    ground: TerrainMesh,
+    season: Season,
+    snow: number,
+    colour: number,
+  ): void {
+    if (view === undefined || view.list.pieces.length === 0) {
+      this.#mesh.visible = false;
+      this.#mesh.count = 0;
+      this.#stats = NO_GROUND_COVER;
+      return;
+    }
+    const { autumn, winter } = season.nature;
+    if (
+      view.list !== this.#list ||
+      autumn !== this.#autumn ||
+      winter !== this.#winter ||
+      snow !== this.#snow ||
+      colour !== this.#ground
+    ) {
+      this.#list = view.list;
+      this.#autumn = autumn;
+      this.#winter = winter;
+      this.#snow = snow;
+      this.#ground = colour;
+      const tint = COVER_GROUND_SCRATCH.setHex(colour);
+      writeCover(view.list, season.nature, snow, [tint.r, tint.g, tint.b], this.#cards);
+      this.#place.needsUpdate = true;
+      this.#shape.needsUpdate = true;
+      if (this.#mesh.instanceColor !== null) this.#mesh.instanceColor.needsUpdate = true;
+      const pieces = this.#cards.pieces.length;
+      this.#stats = { pieces, triangles: pieces * GROUND_COVER_CARD_TRIANGLES };
+    }
+    const count = this.#cards.pieces.length;
+    this.#mesh.count = count;
+    this.#mesh.visible = count > 0;
+    if (count === 0) return;
+    standCover(ground, this.#cards.pieces, this.#stand.array as Float32Array);
+    this.#stand.needsUpdate = true;
+    this.#rider.value = view.riderAlong - this.#cards.base;
+  }
+
+  dispose(): void {
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
+    this.#atlas.dispose();
+    this.#mesh.dispose();
+  }
+}
+
+/** A belt that draws nothing. */
+const NO_GROUND_COVER: GroundCoverStats = Object.freeze({ pieces: 0, triangles: 0 });
+
+/**
+ * The belt a view draws its ground cover with, added to `scene`, or
+ * `undefined` where the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whatever the rung, and whether or not the frame carries any** —
+ * {@link fieldLifeBeltFor}'s rule, for its reason: `ThreeGameView.prepare`
+ * compiles what is in the scene when it runs, and this belt's program is its
+ * own. Built on the first frame of a rung that draws it, the program would be
+ * compiled mid-ride where the quality ladder stepped UP to that rung. An
+ * empty belt is one hidden mesh, drawn nothing and written nothing.
+ *
+ * Exported for `ground-cover-belt.test.ts`, which holds this condition: no
+ * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
+ * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
+ */
+export function groundCoverBeltFor(scene: Scene, realistic: boolean): GroundCoverBelt | undefined {
+  if (!realistic) return undefined;
+  const belt = new GroundCoverBelt();
+  belt.addTo(scene);
+  return belt;
+}
+
 /** No field life: a frame that carries none. @see FieldLifeBelt.update */
 const NO_FIELD_PIECES: readonly FieldLife[] = [];
 
@@ -33698,6 +34011,19 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
 }
 
 /**
+ * What a view's ground cover belt drew last — #4642: `undefined` where the
+ * view has built none (the stylised world, or no frame drawn yet), and all
+ * noughts on a rung that draws none.
+ *
+ * @test-facing read by the realistic page (`browser/realistic-harness.ts`),
+ * which publishes it for the browser gate and the cost pair; nothing in the
+ * render path needs to ask
+ */
+export function groundCoverStatsOf(view: GameView): GroundCoverStats | undefined {
+  return view instanceof ThreeGameView ? view.groundCoverStats : undefined;
+}
+
+/**
  * What a view's field life's belt drew on its last frame — #3286, for the
  * browser gate's counts. `undefined` before a realistic frame; all noughts
  * until one carries a piece on a rung that draws field life.
@@ -34827,6 +35153,8 @@ class ThreeGameView implements GameView {
   #parkedCars: ParkedCarBelt | undefined;
   /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
   #fieldLife: FieldLifeBelt | undefined;
+  /** #4642: the tufts, flowers, leaves and stones beside the road. @see groundCoverBeltFor */
+  #groundCover: GroundCoverBelt | undefined;
   /** #4365: the traffic lights' belt, built on the first realistic frame that carries a light. */
   #signalPosts: SignalPostBelt | undefined;
   /** #3052: the open world's street names, once a frame has carried one. */
@@ -35112,6 +35440,16 @@ class ThreeGameView implements GameView {
         : undefined,
       frame.water.seconds,
     );
+    // #4642: and the small things on the ground beside the road, on a rung
+    // that draws them, on this frame's ground and under its snow.
+    this.#updateGroundCover(
+      this.#drawing === 'realistic' && this.#quality.scenery.groundCover
+        ? frame.groundCover
+        : undefined,
+      frame.terrain.mesh,
+      snowCover,
+      ground,
+    );
     // #4365: and the traffic lights at the mapped signals, on a rung that
     // draws them — scenery, the realistic world's alone.
     this.#updateSignalPosts(
@@ -35351,6 +35689,29 @@ class ThreeGameView implements GameView {
   /** @see parkedCarStatsOf */
   get parkedCarStats(): ParkedCarStats | undefined {
     return this.#parkedCars?.stats;
+  }
+
+  /** @see groundCoverStatsOf */
+  get groundCoverStats(): GroundCoverStats | undefined {
+    return this.#groundCover?.stats;
+  }
+
+  /**
+   * The ground cover about the rider — #4642: the belt handed this frame's
+   * ground, the season this view was last told ({@link setSeason}), the snow
+   * on the ground and the ground's colour; hidden on every frame with none.
+   *
+   * ⚠️ **When it is built is {@link groundCoverBeltFor}'s to say**: on the
+   * first realistic frame, whatever the rung.
+   */
+  #updateGroundCover(
+    view: GroundCoverInView | undefined,
+    ground: TerrainMesh,
+    snow: number,
+    colour: number,
+  ): void {
+    this.#groundCover ??= groundCoverBeltFor(this.#scene, this.#drawing === 'realistic');
+    this.#groundCover?.update(view, ground, this.#season, snow, colour);
   }
 
   /**
@@ -36470,6 +36831,7 @@ class ThreeGameView implements GameView {
     this.#parkDressing?.dispose();
     this.#parkedCars?.dispose();
     this.#fieldLife?.dispose();
+    this.#groundCover?.dispose();
     this.#signalPosts?.dispose();
     this.#streetNames?.dispose();
     this.#sideRoads.dispose();
