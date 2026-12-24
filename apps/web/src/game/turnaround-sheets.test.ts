@@ -1395,6 +1395,56 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
     expect(bare).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['172° to the right', { profile: reversalRoute(172, 'right') }],
+    ['172° to the left', { profile: reversalRoute(172, 'left') }],
+    ['163° to the right', { profile: reversalRoute(163, 'right') }],
+  ] as const)(
+    'reads the ground beside the far end of the corridor, 300 m to 200 m before a turn of %s — #4703',
+    (_name, fixture) => {
+      // The corridor's last row is laid along the edge of the rider's pass's
+      // ground (`landform.ts` §`joinFarEnd`), up to 90 m past its own
+      // cross-section, and the reader asks a pair of rows only between their
+      // cross-sections: streets, footways, parked cars and buildings there
+      // stood on nothing, over ground that was drawn. Every triangle that
+      // pair draws face up is asked at its middle.
+      const turn = fixture.profile.totalDistance / 2;
+      let square = 0;
+      const unread: string[] = [];
+      for (let from = -300; from <= -200; from += 10) {
+        const frame = frameAt(fixture, turn + from);
+        const mesh = frame.terrain.mesh;
+        const drawn = drawnOf(frame);
+        const points: number[] = [];
+        const heights: number[] = [];
+        for (let triangle = 0; triangle < drawn.count; triangle += 1) {
+          if (drawn.row[triangle] !== mesh.rows - 2) continue;
+          const up = normalOf(drawn, triangle)[1];
+          // Half a square metre in plan or more: a point well inside it.
+          if (!(up > 1)) continue;
+          const middle = (k: number): number =>
+            ((drawn.corners[triangle * 9 + k] as number) +
+              (drawn.corners[triangle * 9 + 3 + k] as number) +
+              (drawn.corners[triangle * 9 + 6 + k] as number)) /
+            3;
+          points.push(middle(0), middle(2));
+          heights.push(middle(1));
+          square += up / 2;
+        }
+        const read = groundHeightsUnder(mesh, points, new Float64Array(heights.length));
+        heights.forEach((height, point) => {
+          // Or higher: another pass's ground may lie over it.
+          if (!((read[point] as number) > height - 0.01)) {
+            unread.push(`${String(from)} m: ${String(read[point])} for ${String(height)}`);
+          }
+        });
+      }
+      expect(unread).toEqual([]);
+      // Non-vacuity: a wedge of ground, and not the 2 m between two rows.
+      expect(square).toBeGreaterThan(20_000);
+    },
+  );
+
   it('lays a blob shadow on drawn ground, and on none where none is drawn', () => {
     const fixture = { profile: reversalRoute(172, 'right') };
     const turn = fixture.profile.totalDistance / 2;

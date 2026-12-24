@@ -204,7 +204,7 @@ import {
   routeDigest,
   villageRoute,
 } from '../src/demo/synthetic-road';
-import { outAndBackRoute } from '../src/game/route-fixtures-testing';
+import { outAndBackRoute, reversalRoute } from '../src/game/route-fixtures-testing';
 import { climbBendRoute } from '../src/game/road-signs-fixtures-testing';
 import { fixtureLevelTown, plannedTown } from './realistic/town';
 import fixtureLevel from '../src/game/delivery/levels/fixtures/fixture-level.json';
@@ -776,7 +776,13 @@ async function run(): Promise<void> {
         : // #3279: a climb, its top and a tight bend, for the road signs' frames.
           config.route === 'signs'
           ? climbBendRoute()
-          : realisticRoute(config.facing, config.place));
+          : // #4703: a turnaround at one point, as sharp as the URL says.
+            config.route === 'reversal'
+            ? reversalRoute(
+                Math.abs(config.turn ?? 172),
+                (config.turn ?? 172) < 0 ? 'left' : 'right',
+              )
+            : realisticRoute(config.facing, config.place));
   const origin = mixed?.origin ?? corridorOrigin(profile);
   publish({ routeDigest: routeDigest(profile) });
   const town = ((): Parameters<typeof rideFrame>[0]['town'] => {

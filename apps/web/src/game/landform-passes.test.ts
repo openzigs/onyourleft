@@ -29,7 +29,12 @@ import {
   fannedPairs,
   terrainCorridor,
 } from './landform';
-import { outAndBackRoute, sampledCornerRoute } from './route-fixtures-testing';
+import {
+  crossingRoute,
+  hairpinRoute,
+  outAndBackRoute,
+  sampledCornerRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import {
   corridorOrigin,
@@ -144,6 +149,48 @@ describe('the passes’ order — #2205', () => {
     );
     expect(body).toMatch(/const retraced = lent\.roles;/);
   });
+});
+
+describe('a ride with no turnaround is built as it was — #4703', () => {
+  it.each([
+    // From where the corridor's end first comes round beside the way in.
+    ['a hairpin to the left', hairpinRoute(8, 'left'), 70, 180],
+    ['a road that crosses itself', crossingRoute(), 10, 90],
+  ] as const)(
+    'keeps the ground a whole clearance off the corridor’s last point, the road going on from it: %s',
+    (_name, route, from, to) => {
+      // Only a frame that holds two passes of one road ends its corridor's
+      // road square (`landform.ts` §`terrainCorridor`, `endsOnRoad`). On any
+      // other, ground let past that end stands on the road there, 1 m from
+      // its centreline on this hairpin and 2 cm at this crossing.
+      const columns = TERRAIN_COLUMN_OFFSETS.length;
+      const onTheRoad: string[] = [];
+      let nearest = Number.POSITIVE_INFINITY;
+      for (let odometer = from; odometer <= to; odometer += 10) {
+        const { centre, retraced } = roadCorridor(route, corridorOrigin(route), odometer);
+        expect(retraced.includes(1)).toBe(false);
+        const { vertices } = frameAt(route, odometer);
+        const end = centre[centre.length - 1] as CorridorPoint;
+        centre.forEach((point, row) => {
+          // The end's own rows, whose verge stands beside it.
+          if (end.along - point.along < 20) return;
+          for (let vertex = row * 2 * columns; vertex < (row + 1) * 2 * columns; vertex += 1) {
+            const gap = Math.hypot(
+              (vertices[vertex * 3] as number) - end.x,
+              (vertices[vertex * 3 + 2] as number) - end.z,
+            );
+            nearest = Math.min(nearest, gap);
+            if (gap < ROAD_CLEARANCE_METRES - 1e-3) {
+              onTheRoad.push(`${String(odometer)} m: row ${String(row)}, ${gap.toFixed(2)} m`);
+            }
+          }
+        });
+      }
+      expect(onTheRoad).toEqual([]);
+      // Non-vacuity: other rows' ground does come up to the end.
+      expect(nearest).toBeLessThan(8);
+    },
+  );
 });
 
 describe('the ground beside a pass whose road is not drawn — #4594', () => {

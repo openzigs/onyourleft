@@ -28,7 +28,8 @@
  * | `date` | the rider's local day the ride starts on (#1622), in either world: its holiday (`season.ts` §`holidayOn`) and the route's season. A malformed or impossible day is REFUSED | `YYYY-MM-DD`; default this device's own day |
  * | `decorations` | #1624's probe: one small box on every decoration anchor of every village in reach, for either holiday, in place of the product's table (`decorations.ts` §`HOLIDAY_DECORATIONS`: since #1625 Halloween's pumpkins, and nothing yet for winter lights). Pair it with a `date` in a holiday and `route=village`; `levers=-decorations` is its control | `probe`; default the product's table |
  * | `place` | where every road is ridden (#1623), for the route's own season: `south`, the same road mirrored into the southern hemisphere; `nordic`, far enough north that a winter's snow lies to sea level (`route.ts` §`PLACES`) | `south`, `nordic`; default 51.5° N, every road where it was |
- * | `route` | which of `route.ts`' roads is ridden (#1559): absent, the valley road every Part Z and Part AH row was taken on; `village`, `route.ts` §`villageRoute`, a level road through two villages, for validation 0002 AE2 (`at=820` holds the first one's church and shops in frame); since #1996 `out-and-back`, `route-fixtures-testing.ts` §`outAndBackRoute`, a road ridden out and back again, turning at half its length (`at=1475` holds the turning point 30 m ahead, `at=1512` just past it); since #3279 `signs`, `road-signs-fixtures-testing.ts` §`climbBendRoute`, an 8 % climb, a level top and a tight bend (`at=380` holds the climb's sign ahead, `at=1000` the summit board, `at=1600` the chevrons). Refused beside `town`, which is a road of its own | `village`, `out-and-back`, `signs`; default none |
+ * | `route` | which of `route.ts`' roads is ridden (#1559): absent, the valley road every Part Z and Part AH row was taken on; `village`, `route.ts` §`villageRoute`, a level road through two villages, for validation 0002 AE2 (`at=820` holds the first one's church and shops in frame); since #1996 `out-and-back`, `route-fixtures-testing.ts` §`outAndBackRoute`, a road ridden out and back again, turning at half its length (`at=1475` holds the turning point 30 m ahead, `at=1512` just past it); since #3279 `signs`, `road-signs-fixtures-testing.ts` §`climbBendRoute`, an 8 % climb, a level top and a tight bend (`at=380` holds the climb's sign ahead, `at=1000` the summit board, `at=1600` the chevrons); since #4703 `reversal`, `route-fixtures-testing.ts` §`reversalRoute`, a road that turns back at ONE point 1 000 m along it, through `turn`'s degrees. Refused beside `town`, which is a road of its own | `village`, `out-and-back`, `signs`, `reversal`; default none |
+ * | `turn` | #4703: how sharply `route=reversal` turns back, in whole degrees, to the right, or to the left below nought. REFUSED without that road, and outside 90 to 179 either way: 180 has no hand | `163`, `-163`; default `172` |
  * | `delivery` | #1815: a Delivery round's worst case on every frame, for the two village ceilings (`realistic-budget.ts` §`DELIVERY_VILLAGE_DRAW_CALLS`): this many parcels, house markers and obstacles each, placed on the road ahead of the rider (`realistic/delivery.ts`) and drawn by the product's own belt. Pair it with `route=village` and the frozen frame's query; absent, the frame carries no round, as an ordinary ride's does. More than the belt's 32 is REFUSED, because it would draw 32 under the name of more | `1` to `32`; default none |
  * | `race` | #1972: a lap race's worst case on every frame, for #1903's tablet reading (`realistic-budget.ts` §`LAP_RACE_SCENE_DRAW_CALLS`): the rider and seven bots, five of the eight hit, every pick-up point of a three-lap race of 40 m laps and ten puddles (`realistic/lap-race.ts`), drawn by the product's own belt. With `world=stylised`, in the scenery-free STYLISED frame, and REFUSED beside `route`; since #1971 in the realistic world too, on the route's own frame with its scenery (`route=village` is #1689's hold), held to §`LAP_RACE_VILLAGE_DRAW_CALLS`. REFUSED beside `delivery` and `town` in both | `worst`; default none |
  * | `look` | #3281: an ordinary ride's light and weather on every frame (`port.ts` §`SceneFrame.weather`, `ride-sky.ts` §`rideWeatherOf`), the rider's choice before the ride, for the owner's photographs of each look and the frame check in rain at dusk: drawn as a re-lighting, no call and no triangle, but for rain's falling streaks, one call (PR #3409). A frame carrying a round (`delivery`) draws the round's weather instead, as the product does | `overcast`, `rain`, `dusk`, `rain-dusk`; default none, clear daylight |
@@ -754,10 +755,16 @@ export interface RealisticPageConfig {
   /**
    * #1559: `route.ts` §`villageRoute` instead of its default road, for
    * validation 0002 AE2; since #1996 `out-and-back`, for the turning point's
-   * frames; since #3279 `signs`, for the road signs' frames. `undefined` is
-   * the default road, unchanged.
+   * frames; since #3279 `signs`, for the road signs' frames; since #4703
+   * `reversal`, for a turnaround at one point. `undefined` is the default
+   * road, unchanged.
    */
-  readonly route: 'village' | 'out-and-back' | 'signs' | undefined;
+  readonly route: 'village' | 'out-and-back' | 'signs' | 'reversal' | undefined;
+  /**
+   * #4703: the degrees `route=reversal` turns through, to the left where they
+   * are below nought. `undefined` is the fixture's own 172° to the right.
+   */
+  readonly turn: number | undefined;
   /**
    * #1622: the rider's local day the ride starts on. `undefined` is this
    * device's own day, as a ride reads it (`season.ts` §`deviceToday`).
@@ -826,6 +833,7 @@ export const DEFAULT_CONFIG: RealisticPageConfig = {
   facing: undefined,
   town: undefined,
   route: undefined,
+  turn: undefined,
   date: undefined,
   decorations: undefined,
   place: undefined,
@@ -852,6 +860,7 @@ const KNOWN = new Set([
   'facing',
   'town',
   'route',
+  'turn',
   'date',
   'decorations',
   'place',
@@ -1401,6 +1410,7 @@ export function parseConfig(search: string): RealisticPageConfig {
         )
       : undefined,
     route: params.has('route') ? routeFrom(params) : undefined,
+    turn: params.has('turn') ? turnFrom(params) : undefined,
     date: params.has('date') ? dateFrom(params.get('date') ?? '') : undefined,
     decorations: params.has('decorations')
       ? oneOf('decorations', ['probe'] as const, 'probe')
@@ -1575,20 +1585,33 @@ export function decorationsWithConfig(config: Pick<RealisticPageConfig, 'decorat
 }
 
 /**
- * `?route=village` — #1559, `?route=out-and-back` — #1996, and `?route=signs` — #3279. Refused beside
+ * `?route=village` — #1559, `?route=out-and-back` — #1996, `?route=signs` — #3279, and `?route=reversal` — #4703. Refused beside
  * `town`, which rides a road of its own: a URL naming both would measure one
  * of them under the other's name.
  */
-function routeFrom(params: URLSearchParams): 'village' | 'out-and-back' | 'signs' {
+function routeFrom(params: URLSearchParams): 'village' | 'out-and-back' | 'signs' | 'reversal' {
   const value = params.get('route');
-  if (value !== 'village' && value !== 'out-and-back' && value !== 'signs')
+  if (value !== 'village' && value !== 'out-and-back' && value !== 'signs' && value !== 'reversal')
     throw new Error(
-      `realistic: route is one of village, out-and-back, signs, not "${String(value)}"`,
+      `realistic: route is one of village, out-and-back, signs, reversal, not "${String(value)}"`,
     );
   if (params.has('town')) {
     throw new Error('realistic: route and town are two roads; name one of them, not both');
   }
   return value;
+}
+
+/** `?turn=163` — #4703: the degrees {@link routeFrom}'s `reversal` turns back through, left below nought. */
+function turnFrom(params: URLSearchParams): number {
+  const value = params.get('turn') ?? '';
+  if (params.get('route') !== 'reversal') {
+    throw new Error('realistic: turn is how sharply route=reversal turns back; ask for both');
+  }
+  const degrees = Number(value);
+  if (!/^-?\d+$/.test(value) || Math.abs(degrees) < 90 || Math.abs(degrees) > 179) {
+    throw new Error(`realistic: turn is whole degrees from 90 to 179, either way, not "${value}"`);
+  }
+  return degrees;
 }
 
 /** The query string that reproduces a configuration — the inverse of {@link parseConfig}. */
@@ -1611,6 +1634,7 @@ export function configQuery(config: RealisticPageConfig): string {
   if (config.facing !== undefined) params.set('facing', config.facing);
   if (config.town !== undefined) params.set('town', config.town);
   if (config.route !== undefined) params.set('route', config.route);
+  if (config.turn !== undefined) params.set('turn', String(config.turn));
   if (config.date !== undefined) {
     const { year, month, day } = config.date;
     params.set(

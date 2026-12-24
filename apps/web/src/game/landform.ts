@@ -2572,6 +2572,13 @@ function rowCrossings(mesh: TerrainMesh): Float64Array {
  * every item and placing none differently. A fan never moves column 0, the
  * road's edge ({@link closeFan} moves from column 3 out), so two rows whose
  * road edges are one point are not a fan's.
+ *
+ * ⚠️ **And the corridor's last pair, where its last row was laid along
+ * another leg's edge** — #4703, {@link joinFarEnd}. Its columns stand up to
+ * 90 m past its own cross-section, so for the pair's drawn ground the reader
+ * found none: 13 126 m² of it 230 m before `reversalRoute(172)`'s turn. Read
+ * off the row itself, by how far its outermost column is from the line of its
+ * road's edge and its verge's foot.
  */
 let fannedRows = new Uint8Array(0);
 
@@ -2594,8 +2601,31 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
       if (row > 0) fannedRows[row - 1] = 1;
       if (row + 2 < rows) fannedRows[row + 1] = 1;
     }
+    if (rows > 1 && offItsCrossSection(vertices, rows - 1, side)) fannedRows[rows - 2] = 1;
   }
   return fannedRows;
+}
+
+/**
+ * How far off its row's cross-section an outermost column counts as moved, in
+ * metres: **0.5** — #4703. The line is read off two Float32 points 0.6 m apart
+ * and followed 420 m out, so an ordinary row's is off it too: up to 0.12 m on
+ * the fixtures, 3 km from the origin. A row taken for a moved one further out
+ * costs the reader its triangles and changes no answer.
+ */
+const OFF_CROSS_SECTION_METRES = 0.5;
+
+/** Whether `side`'s outermost column of `row` was moved off the row's cross-section. @see fannedPairs */
+function offItsCrossSection(vertices: Float32Array, row: number, side: number): boolean {
+  const edge = (row * 2 + side) * COLUMNS * 3;
+  const outermost = edge + (COLUMNS - 1) * 3;
+  const x = vertices[edge] as number;
+  const z = vertices[edge + 2] as number;
+  const nx = (vertices[edge + 3] as number) - x;
+  const nz = (vertices[edge + 5] as number) - z;
+  const off =
+    ((vertices[outermost] as number) - x) * nz - ((vertices[outermost + 2] as number) - z) * nx;
+  return Math.abs(off) > OFF_CROSS_SECTION_METRES * Math.sqrt(nx * nx + nz * nz);
 }
 
 /**
