@@ -51,14 +51,21 @@ const STEP_METRES = 0.25;
 /** How far over or under a side road a thing may be and still stand on it, in metres. */
 const SAME_LEVEL_METRES = 2.5;
 
+/**
+ * How far inside a box's faces it is read, in metres: a wall on the road's edge
+ * and a surface that ends at that edge touch, and neither is on the other.
+ */
+const TOUCH_METRES = 0.01;
+
 /** A box's footprint: along its axis every quarter metre, at its two faces and its middle. */
 function boxPoints(part: Omit<BridgePart, 'finish'>): readonly (readonly [number, number])[] {
   const flat = Math.hypot(part.axisX, part.axisZ);
   const points: [number, number][] = [];
   const steps = Math.max(1, Math.ceil(part.length / STEP_METRES));
+  const half = part.width / 2 - TOUCH_METRES;
   for (let step = 0; step <= steps; step += 1) {
     const t = -part.length / 2 + (part.length * step) / steps;
-    for (const across of [-part.width / 2, 0, part.width / 2]) {
+    for (const across of [-half, 0, half]) {
       points.push([
         part.x + part.axisX * t - (part.axisZ / flat) * across,
         part.z + part.axisZ * t + (part.axisX / flat) * across,

@@ -26,9 +26,13 @@
  *   bridge within the tolerance: the bridge is taken for the ridden road's;
  * - two carriageways nearer each other than {@link SPAN_NEARER_METRES}, one on
  *   a bridge and one not: the bridge wins;
- * - a street on the ground that crosses the ridden bridge in one unbroken line
- *   with no vertex of the bridge's on it: it is read as passing under, though
- *   a map that lost the shared vertex draws a crossroads the same way.
+ * - a street on the ground that crosses the ridden bridge where **neither**
+ *   line has a vertex: it is read as passing under. ⚠️ That is not rare to
+ *   lose. Our z15 tiles are simplified, and the junction's vertex is gone from
+ *   a line at 52 to 65 % of junctions (ADR 0091, spike 0040 §3), a straight
+ *   bridge being where it goes. So a vertex of **either** line on the other is
+ *   read as the junction ({@link sharesAVertexWithABridge}); a crossroads of
+ *   two straight streets that lost it from both keeps its wall.
  *
  * Pure, and names no rendering library.
  */
@@ -36,7 +40,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 import type { StreetGrade } from '@onyourleft/map-features';
 
-import { nearestOnDrawnRoad } from './road-grid';
+import { nearestOnDrawnRoad, squaredToSegment } from './road-grid';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -68,9 +72,9 @@ export const SPAN_NEARER_METRES = 0.5;
 export const UNDER_BRIDGE_END_METRES = 4;
 
 /**
- * How near a vertex of the bridge's a vertex of a street must be for the two
- * to share it, in metres: **0.5** — #4821, a tile's grid and a rounding. One
- * node on both is a junction on the bridge, never a street under it.
+ * How near one line a vertex of the other must be for the two to meet there,
+ * in metres: **0.5** — #4821, a tile's grid and a rounding. A node on either
+ * is a junction on the bridge, never a street under it.
  */
 const SHARED_VERTEX_METRES = 0.5;
 
@@ -293,8 +297,29 @@ export function gradeBeside(
   return tunnel <= most ? 'tunnel' : undefined;
 }
 
-/** Whether a vertex of `line` within `reach` of `(x, z)` is one of a bridge's too. */
-function sharesABridgeVertex(
+/** Whether `(x, z)` is within {@link SHARED_VERTEX_METRES} of the segment `(ax, az)`–`(bx, bz)`. */
+function isOnSegment(
+  x: number,
+  z: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  return (
+    squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz) <=
+    SHARED_VERTEX_METRES * SHARED_VERTEX_METRES
+  );
+}
+
+/**
+ * Whether `line` and a bridge meet at a vertex within `reach` of `(x, z)`: one
+ * of either's that is on the other. Not one of both's, because a tile drops
+ * the vertex from whichever line runs straight through. @see the header
+ */
+function sharesAVertexWithABridge(
   streets: GradedStreets,
   line: ArrayLike<number>,
   x: number,
@@ -302,17 +327,31 @@ function sharesABridgeVertex(
   reach: number,
 ): boolean {
   const { segments, grades, cells } = streets;
-  for (let at = 0; at + 1 < line.length; at += 2) {
-    const vx = line[at] as number;
-    const vz = line[at + 1] as number;
-    if (!(Math.hypot(vx - x, vz - z) <= reach)) continue;
-    for (const segment of cells.get(`${String(cellOf(vx))},${String(cellOf(vz))}`) ?? []) {
-      if (grades[segment] !== 'bridge') continue;
-      for (const end of [0, 2]) {
-        const ex = segments[segment * 4 + end] as number;
-        const ez = segments[segment * 4 + end + 1] as number;
-        if (Math.hypot(ex - vx, ez - vz) <= SHARED_VERTEX_METRES) return true;
+  const isNear = (vx: number, vz: number): boolean => Math.hypot(vx - x, vz - z) <= reach;
+  const bridges = new Set<number>();
+  for (let column = cellOf(x - reach); column <= cellOf(x + reach); column += 1) {
+    for (let row = cellOf(z - reach); row <= cellOf(z + reach); row += 1) {
+      for (const segment of cells.get(`${String(column)},${String(row)}`) ?? []) {
+        if (grades[segment] === 'bridge') bridges.add(segment);
       }
+    }
+  }
+  for (const segment of bridges) {
+    const ax = segments[segment * 4] as number;
+    const az = segments[segment * 4 + 1] as number;
+    const bx = segments[segment * 4 + 2] as number;
+    const bz = segments[segment * 4 + 3] as number;
+    const startsNear = isNear(ax, az);
+    const endsNear = isNear(bx, bz);
+    for (let at = 0; at + 1 < line.length; at += 2) {
+      const vx = line[at] as number;
+      const vz = line[at + 1] as number;
+      if (isNear(vx, vz) && isOnSegment(vx, vz, ax, az, bx, bz)) return true;
+      if (at + 3 >= line.length) continue;
+      const wx = line[at + 2] as number;
+      const wz = line[at + 3] as number;
+      if (startsNear && isOnSegment(ax, az, vx, vz, wx, wz)) return true;
+      if (endsNear && isOnSegment(bx, bz, vx, vz, wx, wz)) return true;
     }
   }
   return false;
@@ -323,8 +362,8 @@ function sharesABridgeVertex(
  * — where `points` (`x, z` pairs along `line`) are within a junction's reach of
  * the drawn road from the point `first` to the point `last`. It does where it
  * comes in on one side of the road and goes out on the other, crosses more than
- * {@link UNDER_BRIDGE_END_METRES} from either end of the bridge, and has no
- * vertex of the bridge's there. A way that ENDS at the bridge joins it, and is
+ * {@link UNDER_BRIDGE_END_METRES} from either end of the bridge, and neither it
+ * nor the bridge has a vertex on the other there. A way that ENDS at the bridge joins it, and is
  * a junction. @see the header for what the map cannot tell apart
  */
 function passesUnderRiddenBridge(
@@ -364,7 +403,7 @@ function passesUnderRiddenBridge(
   for (const off of [0, -UNDER_BRIDGE_END_METRES, UNDER_BRIDGE_END_METRES]) {
     if (gradeBeside(corridor, profile, origin, crossing.along + off) !== 'bridge') return false;
   }
-  return !sharesABridgeVertex(
+  return !sharesAVertexWithABridge(
     streets,
     line,
     points[at * 2] as number,

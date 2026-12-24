@@ -2418,9 +2418,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nearer by over 0.5 m, so a parallel bridge walls
                         nothing. `clearRunsUnderRiddenBridge` takes a
                         through way on the ground, crossing over 4 m inside
-                        both ends of the ridden bridge and sharing no vertex
-                        with it, off the junctions of `cross-streets.ts` and
-                        `nearby-streets.ts`. ⚠️ Its header lists what the
+                        both ends of the ridden bridge with no vertex of
+                        either on the other, off the junctions of
+                        `cross-streets.ts` and `nearby-streets.ts`. ⚠️ Its header lists what the
                         map cannot tell apart: read it before changing either
     src/game/parapet-mouths.ts, wall-gaps.ts
                         where the ridden road's walls are left open (#4821):

@@ -10,12 +10,27 @@
  * (`parapet-mouths-testing.ts`).
  */
 
-import { metres, type RouteProfile } from '@onyourleft/domain';
-import { NO_ROAD_FIELDS, type PathFeature, type StreetGrade } from '@onyourleft/map-features';
+import {
+  altitudeMetres,
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  routeProfile,
+  type GeographicPosition,
+  type RouteProfile,
+} from '@onyourleft/domain';
+import {
+  METRES_PER_DEGREE_LATITUDE,
+  NO_ROAD_FIELDS,
+  type PathFeature,
+  type StreetGrade,
+} from '@onyourleft/map-features';
 import { describe, expect, it } from 'vitest';
 
 import { footprintPlans } from './footprint-buildings';
-import { besideRoad, houseStreetFixture } from './footprint-fixtures-testing';
+import { besideRoad, houseStreetFixture, ringBeside } from './footprint-fixtures-testing';
+import type { TurnedJunction } from './junction-surface';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import {
@@ -37,7 +52,13 @@ import {
   wallsOutside,
   type RoadsideSite,
 } from './roadside-safety';
-import { bentValleyRoute, circuitRoute, northRoute, valleyRoute } from './route-fixtures-testing';
+import {
+  bentValleyRoute,
+  circuitRoute,
+  hillRoute,
+  northRoute,
+  valleyRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
@@ -460,6 +481,58 @@ describe('what passes under or over the bridge is no junction — #4821', () => 
     expect(arms(frameAt(LEVEL, RIDER, corridorOf(LEVEL, [through(1_085)])))).toBe(1);
   });
 
+  it('takes it for a crossroads where the map kept the vertex on one of the two lines only', () => {
+    // A straight bridge comes out of the tiles as its two ends, and the
+    // junction's vertex is gone from it (ADR 0091, spike 0040 §3).
+    const straight = street(
+      LEVEL,
+      [
+        [BRIDGE.from, 0],
+        [BRIDGE.to, 0],
+      ],
+      'bridge',
+    );
+    const world = (bridge: CorridorStreet, crossing: CorridorStreet): WorldCorridor =>
+      corridorOf(LEVEL, [
+        RIDDEN[0] as CorridorStreet,
+        bridge,
+        RIDDEN[2] as CorridorStreet,
+        crossing,
+      ]);
+    const kept = (lean: number): CorridorStreet =>
+      street(LEVEL, [
+        [1_080, -90],
+        [1_080, 0],
+        [1_080 + lean, 90],
+      ]);
+    for (const [bridge, crossing] of [
+      // The street's own vertex, straight through it and bending at it.
+      [straight, kept(0)],
+      [straight, kept(30)],
+      // And the bridge's alone, which has one every 10 m.
+      [RIDDEN[1] as CorridorStreet, through(1_080)],
+    ] as const) {
+      const frame = frameAt(LEVEL, RIDER, world(bridge, crossing));
+      expect(arms(frame)).toBe(1);
+      expect(standingOnSideRoads(frame)).toStrictEqual([]);
+      expect(wallsOn(LEVEL, frame, 1)).toHaveLength(2);
+      expectOpening(frame, -1, 1_080 - MINOR_MOUTH, 1_080 + MINOR_MOUTH);
+    }
+    // ⚠️ What the map cannot tell apart: with the vertex gone from both, or the
+    // street's nearest one off the bridge, it passes under.
+    const beside = street(LEVEL, [
+      [1_080, -90],
+      [1_080, 2],
+      [1_080, 90],
+    ]);
+    for (const crossing of [through(1_080), beside]) {
+      const under = frameAt(LEVEL, RIDER, world(straight, crossing));
+      expect(arms(under)).toBe(0);
+      expectWhole(under, 1);
+      expectWhole(under, -1);
+    }
+  });
+
   it('leaves it unbroken over a railway under the road, and under an overpass', () => {
     const rail = {
       kindDetail: 'rail' as const,
@@ -747,6 +820,226 @@ describe('a path or a driveway joins the road on the bridge — #4821', () => {
         { profile, origin, sideRoads: [] },
       ),
     ).toBe(NO_WALL_GAPS);
+  });
+});
+
+/** The place on the map `lateral` metres off {@link LEVEL} at `along`: `terrain.ts` §`localGroundPosition`, inverted. */
+function placeBeside(along: number, lateral: number): GeographicPosition {
+  const origin = corridorOrigin(LEVEL);
+  const [x, z] = besideRoad(LEVEL, origin, along, lateral);
+  const perDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((origin.latitude * Math.PI) / 180);
+  return geographicPosition(
+    degreesLatitude(origin.latitude + z / METRES_PER_DEGREE_LATITUDE),
+    // `x` is metres west.
+    degreesLongitude(origin.longitude - x / perDegreeLongitude),
+  );
+}
+
+/**
+ * What `scene.ts` §`openAtMouths` hands on, read back out of whole frames: a
+ * thing left out of its list opens nothing, whatever `wallGaps` makes of it.
+ */
+describe('a frame’s own walls are open for everything the frame draws joining the road — #4821', () => {
+  it('for a mapped house’s driveway', () => {
+    const { profile, origin, corridor } = houseStreetFixture();
+    const { plans } = footprintPlans(corridor, landClassMask(corridor), profile, origin);
+    const bridge = street(
+      profile,
+      [
+        [1_000, 0],
+        [1_200, 0],
+      ],
+      'bridge',
+    );
+    const world: WorldCorridor = { ...corridor, streets: [bridge] };
+    const housed = frameAt(profile, 960, world, { mappedBuildings: mappedBuildingsOf(plans) });
+    const plain = frameAt(profile, 960, world);
+    let drives = 0;
+    for (const { driveway } of plans) {
+      const places = Array.from({ length: driveway.length / 2 }, (_, at) =>
+        nearestOnDrawnRoad(
+          profile,
+          origin,
+          driveway[at * 2] as number,
+          driveway[at * 2 + 1] as number,
+          60,
+        ),
+      ).filter((near) => near !== undefined);
+      // The corners of the paving's end at the road.
+      const ends = places.filter((near) => near.distance < 4);
+      const along = ends.reduce((sum, near) => sum + near.along, 0) / ends.length;
+      if (ends.length < 2 || along < 1_010 || along > 1_190) continue;
+      drives += 1;
+      const side = (ends[0]?.lateral ?? 0) > 0 ? 1 : -1;
+      const walledAt = (frame: SceneFrame): boolean =>
+        wallsOn(profile, frame, side).some((wall) => wall.from <= along && wall.to >= along);
+      expect(walledAt(housed)).toBe(false);
+      expect(walledAt(plain)).toBe(true);
+    }
+    expect(drives).toBeGreaterThan(3);
+  });
+
+  it('for a way out of an open-world junction', () => {
+    const places: (readonly [number, number])[] = [];
+    for (let along = 980; along < 1_080; along += 10) places.push([along, 0]);
+    for (let out = 0; out <= 300; out += 10) places.push([1_080, out]);
+    const profile = routeProfile(
+      places.map(([along, lateral]) => ({
+        position: placeBeside(along, lateral),
+        elevation: altitudeMetres(40),
+      })),
+      { loop: false },
+    );
+    const frame = frameAt(LEVEL, RIDER, onBridge([]), {
+      waysOut: [{ profile, fromMetres: 100 }],
+    });
+    // The way, and nothing else, is drawn off the road.
+    const out = frame.sideRoads.filter((road) => road.junction.source === 'street');
+    expect(out.length).toBeGreaterThan(0);
+    expect(arms(frame)).toBe(0);
+    expect(standingOnSideRoads(frame)).toStrictEqual([]);
+    expect(wallsOn(LEVEL, frame, 1)).toHaveLength(2);
+    expectWhole(frame, -1);
+    // Control: the walls with no way there stand on it.
+    const plain = frameAt(LEVEL, RIDER, onBridge([]));
+    expect(standingOnSideRoads(plain, out)).not.toStrictEqual([]);
+  });
+
+  it('for the surface of a junction the route turns at', () => {
+    const turned: TurnedJunction = {
+      junction: 1_080,
+      position: placeBeside(1_080, 0),
+      taken: { toward: placeBeside(1_095, 0), width: 7 },
+      ways: [{ toward: placeBeside(1_080, 15), width: 5.5 }],
+    };
+    const plain = frameAt(LEVEL, RIDER, onBridge([]));
+    const frame = frameAt(LEVEL, RIDER, onBridge([]), { junctionsTurned: [turned] });
+    expect(frame.sideRoads.length).toBe(plain.sideRoads.length + 1);
+    expect(standingOnSideRoads(plain, frame.sideRoads)).not.toStrictEqual([]);
+    expect(standingOnSideRoads(frame)).toStrictEqual([]);
+    expect(wallsOn(LEVEL, frame, 1)).toHaveLength(2);
+    expectWhole(frame, -1);
+  });
+
+  it('for a footway only while the frame draws footways', () => {
+    const world = onBridge([], {
+      paths: [
+        path(LEVEL, [
+          [1_080, 0],
+          [1_080, 60],
+        ]),
+      ],
+    });
+    expect(wallsOn(LEVEL, frameAt(LEVEL, RIDER, world), 1)).toHaveLength(2);
+    const off = frameAt(LEVEL, RIDER, world, { footwaysOff: true });
+    expectWhole(off, 1);
+    expectWhole(off, -1);
+  });
+
+  it('and its guard rail starts past the mouth, where the end of the wall is gone', () => {
+    const profile = hillRoute();
+    const bridge = street(
+      profile,
+      [
+        [660, 0],
+        [730, 0],
+      ],
+      'bridge',
+    );
+    const drive = street(
+      profile,
+      [
+        [724, 0],
+        [724, 60],
+      ],
+      'ground',
+      'driveway',
+    );
+    /** Where the wall on the right ends, and the first rail after 700 m starts. */
+    const read = (streets: readonly CorridorStreet[]): { wall: number; rail: number } => {
+      const frame = frameAt(profile, 600, corridorOf(profile, streets));
+      const starts = (frame.guardRails ?? []).flatMap((part) => {
+        const half = part.length / 2;
+        const near = nearestOnDrawnRoad(
+          profile,
+          corridorOrigin(profile),
+          part.x - part.axisX * half,
+          part.z - part.axisZ * half,
+          20,
+        );
+        // A beam, and not a post.
+        return near === undefined || part.length < 2 || near.along < 700 ? [] : [near.along];
+      });
+      expect(standingOnSideRoads(frame)).toStrictEqual([]);
+      return {
+        wall: Math.max(...wallsOn(profile, frame, 1).map((wall) => wall.to)),
+        rail: Math.min(...starts),
+      };
+    };
+    const whole = read([bridge]);
+    // Control: with the wall whole, the rail runs on into its end.
+    expect(whole.rail).toBeLessThan(whole.wall);
+    const cut = read([bridge, drive]);
+    expect(cut.wall).toBeLessThan(724 - 1.75);
+    // Past the paving, and from the ground the end of the wall stood on.
+    expect(cut.rail).toBeGreaterThan(724 + 1.75);
+    expect(cut.rail).toBeLessThan(whole.rail - 0.5);
+  });
+
+  it('and never more boxes than the belt has, where a cut makes more of them', () => {
+    const { profile: beside, origin, corridor } = houseStreetFixture();
+    const plan = footprintPlans(corridor, landClassMask(corridor), beside, origin).plans[0];
+    if (plan === undefined) throw new Error('the street has no house');
+    // Two rivers' bridges are 84 boxes, and four streets under the road 44.
+    const river = (along: number) => ({
+      kind: 'river' as const,
+      line: street(LEVEL, [
+        [along, -300],
+        [along, 300],
+      ]).line,
+    });
+    const under = (along: number, kind: 'major_road' | 'minor_road', detail: string) => ({
+      ...street(
+        LEVEL,
+        [
+          [along, -30],
+          [along, 30],
+        ],
+        'tunnel',
+        detail,
+      ),
+      kind,
+    });
+    const world = corridorOf(
+      LEVEL,
+      [
+        under(1_050, 'major_road', 'primary'),
+        under(1_150, 'major_road', 'primary'),
+        under(1_180, 'major_road', 'primary'),
+        under(1_210, 'minor_road', 'service'),
+      ],
+      {
+        coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+        waterLines: [river(1_000), river(1_100)],
+      },
+    );
+    // Paving whose corner only just reaches the wall over the first of them: an
+    // opening narrower than a piece, which cuts that piece in two.
+    const driveway = ringBeside(LEVEL, corridorOrigin(LEVEL), [
+      [1_050, 4.4],
+      [1_055, 12],
+      [1_045, 12],
+    ]);
+    const landClass = landClassMask(world);
+    const plain = frameAt(LEVEL, RIDER, world, { landClass });
+    expect(plain.water.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
+    const cut = frameAt(LEVEL, RIDER, world, {
+      landClass,
+      mappedBuildings: mappedBuildingsOf([{ ...plan, driveway }]),
+    });
+    expect(cut.water.bridges).not.toStrictEqual(plain.water.bridges);
+    expect(cut.water.bridges).toHaveLength(MAXIMUM_BRIDGE_PARTS);
   });
 });
 

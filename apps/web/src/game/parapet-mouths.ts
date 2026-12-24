@@ -76,6 +76,21 @@ const WALL_MIDDLE_METRES = (WALL_INNER_METRES + WALL_OUTER_METRES) / 2;
 /** The lines along the wall a side road's surface is looked for on. */
 const WALL_LINES: readonly number[] = [WALL_INNER_METRES, WALL_MIDDLE_METRES, WALL_OUTER_METRES];
 
+/**
+ * How far in under a wall's road face a surface must reach somewhere to be a
+ * mouth, in metres: **0.01**. A turned junction's surface
+ * (`junction-surface.ts`) runs along the road's own edge on the side no street
+ * leaves by. The wall stands on that edge, and the two only touch.
+ */
+const WALL_TOUCH_METRES = 0.01;
+
+/** {@link WALL_LINES}, the first past a touch: a stretch covered on none of them is no mouth. */
+const WALL_LINES_INSIDE: readonly number[] = [
+  WALL_INNER_METRES + WALL_TOUCH_METRES,
+  WALL_MIDDLE_METRES,
+  WALL_OUTER_METRES,
+];
+
 /** How far apart a side road's mouth is read along the road, in metres. */
 const MOUTH_STEP_METRES = 0.25;
 
@@ -152,20 +167,23 @@ function mouthsOf(road: SideRoad, profile: RouteProfile, origin: CorridorOrigin)
   for (const { from, to } of joined(beside)) {
     for (const side of SIDES) {
       const open: WallStretch[] = [];
+      const inside: number[] = [];
       for (let along = from; along <= to; along += MOUTH_STEP_METRES) {
         const at = frameAt(profile, origin, along);
         if (at === undefined) continue;
-        const on = WALL_LINES.some((lateral) =>
+        const covers = (lateral: number): boolean =>
           coversPoint(
             positions,
             indices,
             at.x + at.normalX * lateral * side,
             at.z + at.normalZ * lateral * side,
-          ),
-        );
-        if (on) open.push({ from: along - MOUTH_STEP_METRES, to: along + MOUTH_STEP_METRES });
+          );
+        if (!WALL_LINES.some(covers)) continue;
+        open.push({ from: along - MOUTH_STEP_METRES, to: along + MOUTH_STEP_METRES });
+        if (WALL_LINES_INSIDE.some(covers)) inside.push(along);
       }
       for (const run of joined(open)) {
+        if (!inside.some((along) => along > run.from && along < run.to)) continue;
         mouths.push({
           side,
           from: run.from - MOUTH_CORNER_METRES,
