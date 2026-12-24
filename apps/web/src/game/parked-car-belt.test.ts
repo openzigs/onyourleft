@@ -64,6 +64,7 @@ import {
   PARKED_CAR_PAINTS,
   ParkedCarBelt,
   deliveryCarGeometryOf,
+  parkedCarBeltFor,
   parkedCarWorstTriangles,
   type DeliveryCarGeometry,
 } from './three-renderer';
@@ -835,6 +836,43 @@ describe('the parked cars’ belt — #3278', () => {
     expect(made).toEqual(held);
     expect(empty).toEqual(held);
     belt.dispose();
+  });
+
+  it('is built, and in the scene, before a frame carries a car or a parked cars’ view — whatever the rung — #4721', () => {
+    // `ThreeGameView.prepare` compiles what is in the scene when it runs, so
+    // the belt has to be there on a frame that carries no car and no parked
+    // cars' view: a ride whose first car is a moving one, a rung that draws
+    // none (the ladder may step up to one mid-ride), a ride prepared before
+    // it has a corridor. This is the condition the view builds its belt by,
+    // and it is not asked what the frame carries.
+    const keyed = (belt: ParkedCarBelt): string[] =>
+      Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort();
+    const added: unknown[] = [];
+    const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
+    const belt = parkedCarBeltFor(scene, WORN, true);
+    expect(belt).toBeInstanceOf(ParkedCarBelt);
+    expect(added).toStrictEqual([belt?.mesh]);
+    expect(belt?.mesh.visible).toBe(false);
+    // The frame the view then hands it: no view and no moving car, as on a
+    // ride with neither yet and on a rung that draws none.
+    belt?.update(undefined, undefined);
+    expect(belt?.mesh.visible).toBe(false);
+    expect(belt?.stats).toMatchObject({ cars: 0, moving: 0, triangles: 0 });
+    const empty = keyed(belt as ParkedCarBelt);
+    // And the ride's first car, a moving one: drawn by the mesh `prepare`
+    // compiled, with the attributes it was compiled with.
+    belt?.update(undefined, [moving()]);
+    expect(belt?.mesh.visible).toBe(true);
+    expect(belt?.stats).toMatchObject({ cars: 1, moving: 1 });
+    expect(empty).toEqual(['color/3', 'normal/3', 'position/3', 'uv/2']);
+    expect(keyed(belt as ParkedCarBelt)).toEqual(empty);
+    belt?.dispose();
+    // And none where there is nothing to build it from, or no realistic world drawn.
+    expect(parkedCarBeltFor(scene, undefined, true)).toBeUndefined();
+    expect(parkedCarBeltFor(scene, WORN, false)).toBeUndefined();
+    expect(added).toHaveLength(1);
   });
 });
 

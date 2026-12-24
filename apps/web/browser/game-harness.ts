@@ -231,6 +231,10 @@ import {
   VERGE_BREAKUP_FADE_METRES,
 } from '../src/game/realistic-look';
 import type { ParkedCar } from '../src/game/parked-cars';
+import type { MovingCar } from '../src/game/moving-car-frame';
+import type { FootwayPiece } from '../src/game/footway-surfaces';
+import type { Embankment } from '../src/game/overpasses';
+import type { DressingPiece } from '../src/game/course-dressing';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -310,6 +314,7 @@ import {
   mappedBuildingStatsOf,
   setMappedBuildingsMerged,
   setMappedFacadeShown,
+  programsOf,
   sideRoadMeshOf,
   sideRoadsShownOf,
   wordmarkOrientationOf,
@@ -7991,10 +7996,22 @@ export interface StreetArrivalMeasurement {
   readonly piecesBefore: number;
   /** Pieces drawn on the street's frame, by kind. */
   readonly pieces: Readonly<Record<string, number>>;
-  /** Parked cars drawn on the street's frame. */
-  readonly cars: number;
+  /**
+   * Moving cars drawn on the street's frame — #4721: the ride's first car, on
+   * a ride whose frames had carried no parked cars' view.
+   */
+  readonly movingCars: number;
+  /**
+   * Side road triangles drawn on the last frame before the street's, none, and
+   * on the street's frame — #4721: the village's crossroads, the side roads'
+   * belt's first piece.
+   */
+  readonly sideRoadTrianglesBefore: number;
+  readonly sideRoadTriangles: number;
   /** Programs linked inside the street's frame by a view prepared first, as `GameView` prepares it. */
   readonly preparedLinks: number;
+  /** three's name for each of them, with its place in the renderer's list (`programsOf`). */
+  readonly preparedPrograms: readonly string[];
   /** And by a view drawn at once: the control, whose street's frame must build some. */
   readonly unpreparedLinks: number;
   /** Programs linked while the prepared view was prepared: all of them, before the ride. */
@@ -8006,21 +8023,86 @@ export interface StreetArrivalMeasurement {
   readonly pixelsDrawn: number;
   /** The comparison's control: how many the same view's frame before the street's differs by. */
   readonly pixelsMovedOn: number;
+  /** The prepared view's picture of the street's frame, hashed. @see BeltArrival.picture */
+  readonly picture: number;
+  /**
+   * #4721: each belt's first piece, brought into view a frame at a time after
+   * the street's, the rider standing where the street's frame left them.
+   */
+  readonly arrivals: readonly BeltArrival[];
+}
+
+/** The belts whose first piece {@link streetArrivalProbe} brings into view, in the order it does — #4721. */
+export const BELT_ARRIVALS = [
+  'a parked car',
+  'an embankment',
+  'a footway',
+  'course dressing',
+] as const;
+
+/** One belt's first piece coming into view, on both of {@link streetArrivalProbe}'s views — #4721. */
+export interface BeltArrival {
+  readonly belt: (typeof BELT_ARRIVALS)[number];
+  /** Programs linked inside the piece's frame by the view prepared first: none. */
+  readonly preparedLinks: number;
+  /** three's name for each of them, with its place in the renderer's list (`programsOf`). */
+  readonly preparedPrograms: readonly string[];
+  /** And by the view drawn at once, which has drawn every frame before this one too. */
+  readonly unpreparedLinks: number;
+  /** How many pixels the piece changed of the frame before it, on the prepared view: that it was drawn. */
+  readonly pixelsChanged: number;
+  /** How many pixels the two views' pictures of the piece's frame disagree about. */
+  readonly pixelsDiffering: number;
+  /** The prepared view's picture of the frame, hashed: the same number is the same picture. */
+  readonly picture: number;
 }
 
 const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
   measured: false,
   piecesBefore: 0,
   pieces: {},
-  cars: 0,
+  movingCars: 0,
+  sideRoadTrianglesBefore: 0,
+  sideRoadTriangles: 0,
   preparedLinks: 0,
+  preparedPrograms: [],
   unpreparedLinks: 0,
   linksInPrepare: 0,
   pixels: 0,
   pixelsDiffering: 0,
   pixelsDrawn: 0,
   pixelsMovedOn: 0,
+  picture: 0,
+  arrivals: [],
 };
+
+/** A picture's bytes as one number (FNV-1a, 32 bits): two pictures with the same are the same. */
+function pictureHash(pixels: Uint8Array): number {
+  let hash = 0x811c9dc5;
+  for (const byte of pixels) hash = Math.imul(hash ^ byte, 0x01000193);
+  return hash >>> 0;
+}
+
+/**
+ * A level slab `half` metres each way about `(x, z)` at height `y`, as two
+ * triangles facing up and two facing down, so whichever side a material draws
+ * is in the picture: `x, y, z` a corner.
+ */
+function slabAt(
+  at: { readonly x: number; readonly y: number; readonly z: number },
+  half: number,
+): { readonly positions: Float32Array; readonly indices: Uint32Array } {
+  const { x, y, z } = at;
+  return {
+    positions: new Float32Array([
+      ...[x - half, y, z - half],
+      ...[x + half, y, z - half],
+      ...[x + half, y, z + half],
+      ...[x - half, y, z + half],
+    ]),
+    indices: new Uint32Array([0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3]),
+  };
+}
 
 /**
  * **A street's furniture and a parked car coming into view mid-ride** —
@@ -8033,9 +8115,8 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  * and the parked cars' belt was not made until its first car. Two fresh
  * realistic views here, each on its own canvas and so its own context
  * ({@link rideStartProbe} says why), ride open country — no street in reach,
- * and a parked cars' view with no car, as a ride with a mapped corridor hands
- * every frame — and then draw ONE frame beside a village with a car parked at
- * its kerb:
+ * and since #4721 no parked cars' view and no car — and then draw ONE frame
+ * beside a village with a car driving towards the rider:
  *
  * - **the control** draws at once, and must link programs inside the
  *   street's frame — the stall's cause, reproduced;
@@ -8044,6 +8125,27 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  *
  * Links are counted at WebGL's own `linkProgram`. Milliseconds are not
  * asserted: a software rasteriser's are not the tablet's.
+ *
+ * ## And each belt's first piece — #4721
+ *
+ * #4709 left four belts unprobed that start with a mesh of no attribute, and
+ * a ride whose first car is a moving one. So the street's frame now carries
+ * that ride's first car — a moving one, on frames that never carried a
+ * parked cars' view — beside the village's crossroads, which is the side
+ * roads' belt's first piece (`sideRoadTriangles`). And {@link BELT_ARRIVALS}
+ * follow it a frame each, the rider standing still, each one more thing in
+ * view: the first parked car, an overpass's embankment, a mapped footway and
+ * a piece of course dressing, each made up here and stood by the drawn road.
+ * Each frame's links are counted on both views and its picture read back:
+ * the piece is in the picture (it changes pixels of the frame before), the
+ * prepared view links none, and the two views draw it alike.
+ *
+ * What it found on `main`, the furniture and the pavements already warmed:
+ * the first moving car linked one program and the first footway one; the
+ * first side road, embankment and piece of dressing linked none. A side
+ * road and an embankment wear the road's and the ground's material, so the
+ * control links none for them either — that they are drawn is what the
+ * pixels say.
  *
  * ## And the view built a part a task draws the control's picture — #4709
  *
@@ -8058,7 +8160,8 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  * that tie by the order they were made in; and a program prepared against
  * another set of lamps would be built again inside the street's frame, which
  * the link count above already holds at none. No view is built for this that
- * was not built before: the nightly's load pays nothing more for it.
+ * was not built before: the nightly's load pays nothing more for it, and
+ * #4721's four frames a view are drawn by the same two.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;
@@ -8073,15 +8176,14 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const paved = pavedPlotAlong(villages, seed);
   if (paved === undefined) return NO_STREET_ARRIVAL;
   const start = atStartLine(profile);
-  const frameAt = (distance: number, cars: readonly ParkedCar[] = []): SceneFrame => ({
-    ...lentSceneFrame({
+  // #4721: no parked cars' view on any frame until a step hands one, so the
+  // ride's first car is a moving one and the belt has no view to be built on.
+  const frameAt = (distance: number): SceneFrame =>
+    lentSceneFrame({
       profile,
       origin,
       state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
-    }),
-    // A ride with a mapped corridor hands every frame its view, empty or not.
-    parkedCars: { cars },
-  });
+    });
   // Open country: the first stretch of the road with no street in view at all.
   let open = -1;
   for (let distance = 200; distance < profile.totalDistance - 200 && open < 0; distance += 50) {
@@ -8091,6 +8193,80 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   }
   if (open < 0) return NO_STREET_ARRIVAL;
   const beside = paved.along - 20;
+  // What comes into view, each stood by the drawn road of the street's frame
+  // (`onTheRoad` answers in numbers, so the lent frame may be built again).
+  const streetFrame = frameAt(beside);
+  const lane = onTheRoad(streetFrame, 26, -1.8);
+  const kerb = onTheRoad(streetFrame, 20, KERB_LATERAL_METRES - 1.2);
+  const bank = onTheRoad(streetFrame, 16, -9);
+  const path = onTheRoad(streetFrame, 9, -5);
+  const flag = onTheRoad(streetFrame, 14, 4.5);
+  // Nothing of these belts' own in the street's frame, or a step below is not a first piece.
+  const clear =
+    streetFrame.terrain.embankments.length === 0 &&
+    streetFrame.footways.length === 0 &&
+    (streetFrame.dressing?.length ?? 0) === 0;
+  // The ride's first car: one driving towards the rider, and no parked cars' view.
+  const driving: MovingCar = {
+    kind: 'oncoming',
+    x: lane.x,
+    y: lane.y,
+    z: lane.z,
+    heading: Math.PI,
+    pitch: 0,
+    look: 0,
+    travelled: 0,
+    speed: 8,
+    curvature: 0,
+  };
+  const car: ParkedCar = {
+    x: kerb.x,
+    y: kerb.y,
+    z: kerb.z,
+    heading: 0,
+    pitch: 0,
+    spot: 'kerb',
+    level: 'near',
+    look: 0,
+  };
+  // An overpass's bank, a slab of the ground's own over the verge.
+  const bankSlab = slabAt({ ...bank, y: bank.y + 1.2 }, 3);
+  const embankment: Embankment = {
+    ...bankSlab,
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    colours: new Float32Array(12).fill(0.5),
+    fields: new Float32Array([beside, -9, beside, -9, beside, -9, beside, -9]),
+  };
+  const footway: FootwayPiece = {
+    kind: 'footway',
+    ...slabAt({ ...path, y: path.y + 0.4 }, 1.5),
+    colours: new Float32Array(12).fill(0.6),
+    revision: 0,
+  };
+  const dressing: DressingPiece = {
+    kind: 'flag',
+    x: flag.x,
+    y: flag.y,
+    z: flag.z,
+    rotation: 0,
+    along: beside + 14,
+    side: 1,
+    height: 4.2,
+    palette: 0,
+    rank: 0,
+  };
+  // The street's frame, and then each belt's first piece on top of the last.
+  const streetWith = (pieces: number): SceneFrame => {
+    const frame = frameAt(beside);
+    return {
+      ...frame,
+      movingCars: [driving],
+      ...(pieces >= 1 ? { parkedCars: { cars: [car] } } : {}),
+      ...(pieces >= 2 ? { terrain: { ...frame.terrain, embankments: [embankment] } } : {}),
+      ...(pieces >= 3 ? { footways: [footway] } : {}),
+      ...(pieces >= 4 ? { dressing: [dressing] } : {}),
+    };
+  };
   const arriving = async (prepared: boolean) =>
     countingLinks(async (links) => {
       const canvas = document.createElement('canvas');
@@ -8117,31 +8293,48 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       // Read back, which waits for the GPU as well.
       const openCountry = read();
       const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
-      // The street's frame: the village's furniture, and a car at its kerb.
-      const kerb = onTheRoad(frameAt(beside), 20, KERB_LATERAL_METRES - 1.2);
-      const car: ParkedCar = {
-        x: kerb.x,
-        y: kerb.y,
-        z: kerb.z,
-        heading: 0,
-        pitch: 0,
-        spot: 'kerb',
-        level: 'near',
-        look: 0,
+      const sideRoadTriangles = (): number => {
+        const mesh = sideRoadMeshOf(view)?.sideRoads;
+        return mesh?.visible === true ? (mesh.geometry.index?.count ?? 0) / 3 : 0;
       };
+      const sideRoadsBefore = sideRoadTriangles();
+      // Which programs a frame built: three's name for each the renderer did not hold before it.
+      const built = (held: ReadonlySet<string>): string[] =>
+        (programsOf(view)?.names ?? []).filter((name) => !held.has(name));
+      // The street's frame: the village's furniture and its crossroads' side
+      // road, and the ride's first car, driving.
+      let held = new Set(programsOf(view)?.names ?? []);
       const linked = links();
-      view.render(frameAt(beside, [car]));
+      view.render(streetWith(0));
       const street = read();
       const streetLinks = links() - linked;
+      const streetPrograms = built(held);
+      const pieces = { ...furnitureCountsOf(view) };
+      const movingCars = parkedCarStatsOf(view)?.moving ?? 0;
+      const sideRoads = sideRoadTriangles();
+      // #4721: and each belt's first piece, a frame each, the rider where they are.
+      const steps: { links: number; programs: string[]; picture: Uint8Array }[] = [];
+      for (let step = 1; step <= BELT_ARRIVALS.length; step += 1) {
+        held = new Set(programsOf(view)?.names ?? []);
+        const from = links();
+        view.render(streetWith(step));
+        // Read back before the count is taken: it waits for the GPU as well.
+        const picture = read();
+        steps.push({ links: links() - from, programs: built(held), picture });
+      }
       const drawn = {
         world: drawnWorldOf(view),
         before,
-        pieces: { ...furnitureCountsOf(view) },
-        cars: parkedCarStatsOf(view)?.cars ?? 0,
+        pieces,
+        movingCars,
+        sideRoadsBefore,
+        sideRoads,
         streetLinks,
+        streetPrograms,
         linksInPrepare,
         openCountry,
         street,
+        steps,
       };
       view.destroy();
       return drawn;
@@ -8170,14 +8363,33 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       unprepared.street.length === prepared.street.length,
     piecesBefore: prepared.before,
     pieces: prepared.pieces,
-    cars: prepared.cars,
+    movingCars: prepared.movingCars,
+    sideRoadTrianglesBefore: prepared.sideRoadsBefore,
+    sideRoadTriangles: prepared.sideRoads,
     preparedLinks: prepared.streetLinks,
+    preparedPrograms: prepared.streetPrograms,
     unpreparedLinks: unprepared.streetLinks,
     linksInPrepare: prepared.linksInPrepare,
     pixels: prepared.street.length / 4,
     pixelsDiffering: pixelsChanged(unprepared.street, prepared.street),
     pixelsDrawn,
     pixelsMovedOn: pixelsChanged(prepared.openCountry, prepared.street),
+    picture: pictureHash(prepared.street),
+    arrivals: clear
+      ? BELT_ARRIVALS.map((belt, step) => {
+          const now = prepared.steps[step]?.picture ?? new Uint8Array(0);
+          const last = step === 0 ? prepared.street : prepared.steps[step - 1]?.picture;
+          return {
+            belt,
+            preparedLinks: prepared.steps[step]?.links ?? Number.NaN,
+            preparedPrograms: prepared.steps[step]?.programs ?? [],
+            unpreparedLinks: unprepared.steps[step]?.links ?? Number.NaN,
+            pixelsChanged: pixelsChanged(last ?? now, now),
+            pixelsDiffering: pixelsChanged(unprepared.steps[step]?.picture ?? now, now),
+            picture: pictureHash(now),
+          };
+        })
+      : [],
   };
 }
 
