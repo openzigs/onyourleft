@@ -105,6 +105,7 @@ import { corridorOrigin, drawnRoadFrame } from './terrain';
 import { sceneFrame } from './scene';
 import { REALISTIC_HORIZON_HAZE_SHARE } from './realistic-light';
 import { seasonOn, type Season } from './season';
+import { snowEven, snowLine } from './snow-patches';
 import { atStartLine } from './simulation';
 import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
@@ -117,7 +118,13 @@ import {
   vergeSlushIn,
 } from './world';
 import { FOLIAGE_TINT, packedInstanceTint } from './instance-tint';
-import { COVER_ATLAS_COLUMNS, COVER_ATLAS_ROWS, COVER_TILE_PIXELS } from './ground-cover';
+import {
+  COVER_ATLAS_COLUMNS,
+  COVER_ATLAS_ROWS,
+  COVER_TILE_PIXELS,
+  coverCards,
+  writeCover,
+} from './ground-cover';
 import {
   MAPPED_BUILDING_MAX,
   REALISTIC_GROUND_COVER_BYTES,
@@ -5091,15 +5098,16 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
     // build reuses it, and built by the SAME module graph as the renderer
     // `loadedOn` imported fresh, whose terrain checks that lease.
     const scene = await import('./scene');
-    const framed = (): ReturnType<typeof sceneFrame> =>
+    const framed = (along = 1_300, groundCover = false): ReturnType<typeof sceneFrame> =>
       scene.sceneFrame({
         profile: town.profile,
         origin: town.origin,
-        state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+        state: { ...start, ride: { ...start.ride, distance: metres(along) } },
         worldCorridor: town.corridor,
         landClass: land,
         mappedBuildings: buildings,
         structureItems: REALISTIC_STRUCTURE_ITEMS,
+        groundCover,
       });
     const frame = framed();
     const on = (month: number, day: number): Season =>
@@ -5207,6 +5215,66 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       // #4710: and the ground's photograph is told the same snow the colour was mixed by.
       expect(snowCoverIn(frame.world, 1)).toBeGreaterThan(0.5);
       expect(groundSnow(realistic)).toBe(snowCoverIn(frame.world, 1));
+
+      // #4759: part of it lies in patches, laid by the ground's program: it is
+      // handed the line for this day's cover and the ground's bare colour, and
+      // is built with them; a day of all of it, or of none, is not.
+      const patchy = (): boolean =>
+        Object.hasOwn(
+          ((realistic as unknown as StagedView).terrainMesh.material as { defines?: object })
+            .defines ?? {},
+          'SNOW_PATCHES',
+        );
+      expect(snowCoverIn(frame.world, 1)).toBe(1);
+      expect(patchy()).toBe(false);
+      const thaw = [on(2, 20), on(2, 25), on(3, 1), on(3, 5), on(3, 10)].find((season) => {
+        const cover = snowCoverIn(frame.world, season.nature.winter);
+        return cover > 0.2 && cover < 0.8;
+      });
+      if (thaw === undefined) throw new Error('no day of part snow on this route');
+      const part = snowCoverIn(frame.world, thaw.nature.winter);
+      realistic.setSeason(thaw);
+      realistic.render(framed());
+      expect(patchy()).toBe(true);
+      expect(groundUniform(realistic, 'oylSnowLine')).toBe(snowLine(part));
+      expect(groundUniform(realistic, 'oylSnowEven')).toBe(snowEven(part));
+      expect(groundUniform(realistic, 'oylSnowOver')).toBe(1 / part);
+      expect(groundUniform(realistic, 'oylSnowPixel')).toBeGreaterThan(0);
+      expect((groundUniform(realistic, 'oylBareGround') as { getHex(): number }).getHex()).toBe(
+        frame.world.snow.bareColour,
+      );
+      // And so do the plants beside the road, read back off the cards drawn:
+      // each under the snow that lies where it stands, in the bare ground's
+      // colour. Told the even cover, or the ground's mixed colour, they are
+      // other cards and other tints.
+      type Linear = { readonly r: number; readonly g: number; readonly b: number };
+      const plantsOf = ({ r, g, b }: Linear, inPatches: boolean) => {
+        if (planted.groundCover === undefined) throw new Error('the frame carries no plants');
+        const cards = coverCards();
+        writeCover(planted.groundCover.list, thaw.nature, part, [r, g, b], cards, inPatches);
+        const count = cards.pieces.length;
+        return { count, tints: [...cards.tint.subarray(0, count * 3)] };
+      };
+      // Where the town's edge has the most growing.
+      const planted = framed(700, true);
+      const told = vi.spyOn(renderer.GroundCoverBelt.prototype, 'update');
+      undo.push(() => told.mockRestore());
+      realistic.render(planted);
+      const belt = told.mock.contexts.at(-1) as InstanceType<typeof renderer.GroundCoverBelt>;
+      const drawn = {
+        count: belt.mesh.count,
+        tints: [...(belt.mesh.instanceColor?.array ?? [])].slice(0, belt.mesh.count * 3),
+      };
+      const bareColour = groundUniform(realistic, 'oylBareGround') as Linear;
+      const mixed = ((realistic as unknown as StagedView).terrainMesh.material as { color: Linear })
+        .color;
+      expect(drawn.count).toBeGreaterThan(100);
+      expect(drawn).toEqual(plantsOf(bareColour, true));
+      expect(plantsOf(bareColour, false).count).not.toBe(drawn.count);
+      expect(plantsOf(mixed, true).tints).not.toEqual(drawn.tints);
+      realistic.setSeason(winter);
+      realistic.render(framed());
+      expect(patchy()).toBe(false);
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.

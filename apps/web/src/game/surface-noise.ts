@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { noiseCorner, noiseCornerByte, SURFACE_NOISE_CELLS } from './noise-corners';
 import {
   GRASS_TONE_SCALES,
   GRASS_TONE_SHARES,
@@ -28,7 +29,8 @@ import {
  * asked for is moved within its cell by the noise's own ease (`3f² − 2f³`),
  * so one linearly filtered read IS the eased blend of the four corners. It
  * holds the shader's own hash, worked out in the shader's 32 bits, of the
- * corners from −{@link SURFACE_NOISE_CELLS}/2 up to it; past them it repeats.
+ * corners from −{@link SURFACE_NOISE_CELLS}/2 up to it; past them it repeats
+ * (`noise-corners.ts`, which the plants under part snow read as well).
  * What the hash gave further out was never one picture: at a large corner
  * number its last bits decide it, and those are the graphics chip's.
  *
@@ -41,6 +43,8 @@ import {
  * out by 300 m, the tarmac's every 582 m and fades out by 160 m. Of the
  * reads off red the finest, the ragged line of the road's worn edge, comes
  * round every 83 m, in a band 1.4 m wide that has faded out by 90 m.
+ * Part snow's patches (`snow-patches.ts`) are seen out to the hills: their two
+ * scales come round every 2.3 km and 5.7 km, and together only every 51 km.
  *
  * Why not at the ground's vertices, which #4688 asked first: they stand 9 m
  * apart at 18 m from the road, 20 m at 40 m, 45 m at 90 m and 100 m at 200 m
@@ -50,8 +54,7 @@ import {
  * Pure: no three, no DOM. `three-renderer.ts` §`withSurfaceNoise` draws it.
  */
 
-/** The table's width and height in texels, and in the noise's cells: a power of two, so that it wraps exactly. */
-export const SURFACE_NOISE_CELLS = 256;
+export { SURFACE_NOISE_CELLS };
 
 /** What the table holds on the GPU, in bytes: four a texel and no mipmap, since every reader fades by hand. */
 export const SURFACE_NOISE_BYTES = SURFACE_NOISE_CELLS * SURFACE_NOISE_CELLS * 4;
@@ -64,29 +67,12 @@ export const SURFACE_NOISE_BYTES = SURFACE_NOISE_CELLS * SURFACE_NOISE_CELLS * 4
 export const GRASS_TONE_TEXELS = 8;
 export const TARMAC_TONE_TEXELS = 4;
 
-/** `three-renderer.ts` §`DETAIL_HASH`'s `oylHash`, at 32 bits as the shader works it out. */
-function hash(x: number, y: number): number {
-  const f = Math.fround;
-  const fract = (value: number): number => f(value - Math.floor(value));
-  const a = fract(f(x * f(123.34)));
-  const b = fract(f(y * f(456.21)));
-  const add = f(45.32);
-  const d = f(f(a * f(a + add)) + f(b * f(b + add)));
-  return fract(f(f(a + d) * f(b + d)));
-}
-
 /** The corners' numbers, 0 to 1: the corner `(x, y)` is at `x` and `y` modulo the table's width. */
 function corners(): Float32Array {
   const cells = SURFACE_NOISE_CELLS;
-  const held = new Float32Array(cells * cells);
-  for (let row = 0; row < cells; row += 1) {
-    for (let column = 0; column < cells; column += 1) {
-      const x = column < cells / 2 ? column : column - cells;
-      const y = row < cells / 2 ? row : row - cells;
-      held[row * cells + column] = hash(x, y);
-    }
-  }
-  return held;
+  return Float32Array.from({ length: cells * cells }, (_, at) =>
+    noiseCorner(at % cells, Math.floor(at / cells)),
+  );
 }
 
 /** One axis of a tone's scale: for each texel, the two corners it lies between and its eased share of the second. */
@@ -115,7 +101,7 @@ export function surfaceNoiseTable(): Uint8Array<ArrayBuffer> {
   const held = corners();
   const table = new Uint8Array(SURFACE_NOISE_BYTES).fill(255);
   for (let at = 0; at < held.length; at += 1) {
-    table[at * 4] = Math.round((held[at] as number) * 255);
+    table[at * 4] = noiseCornerByte(at % cells, Math.floor(at / cells));
   }
   [
     { scales: GRASS_TONE_SCALES, shares: GRASS_TONE_SHARES, texels: GRASS_TONE_TEXELS },

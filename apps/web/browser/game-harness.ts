@@ -92,6 +92,7 @@ import {
 } from '../src/game/bicycle';
 import { hitLook, lapRaceInView, laneLateral } from '../src/game/lap-race/in-view';
 import type { CameraPose, GameView, RiderMarker, SceneFrame } from '../src/game/port';
+import { snowLyingAt } from '../src/game/snow-patches';
 import { groundColourIn, SNOW_BAND_METRES, type WorldStyle } from '../src/game/world';
 
 import {
@@ -9692,6 +9693,12 @@ export interface NearSnowMeasurement {
   readonly evenedRange: number;
 }
 
+/** What {@link partSnowProbe} measures — #4759. */
+export interface PartSnowMeasurement {
+  /** How white the ground beside the road is where it is read, by the plants' arithmetic, and how light it was drawn, in bytes. */
+  readonly places: readonly { readonly lying: number; readonly light: number }[];
+}
+
 const NO_GRAIN: GroundGrain = { mean: [], tint: 0, streaks: 0, unevenness: 0 };
 
 const NO_NEAR_SNOW: NearSnowMeasurement = {
@@ -10606,6 +10613,8 @@ export interface RealisticMeasurement {
   readonly grounding: GroundBlobMeasurement;
   /** #4728: the snow beside the rider, read back, against the grass there. @see nearSnowProbe */
   readonly nearSnow: NearSnowMeasurement;
+  /** #4759: half-covered ground beside the road, read back place by place. @see partSnowProbe */
+  readonly partSnow: PartSnowMeasurement;
   /** #624: the front tyre's tread, read back, with and without its normal map. @see treadProbe */
   readonly tread: TreadMeasurement;
   /** #623: the rider's back, read back, with the kit and in its mean colour. @see kitProbe */
@@ -13777,6 +13786,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   },
   grounding: NO_GROUNDING,
   nearSnow: NO_NEAR_SNOW,
+  partSnow: { places: [] },
   tread: NO_TREAD,
   kit: NO_KIT,
   horizon: [],
@@ -14829,6 +14839,74 @@ function nearSnowProbe(
   };
 }
 
+/**
+ * Part snow, as drawn — #4759: the level road under half a cover, from two
+ * places on it, with nothing standing beside it: 400 m from the route's start,
+ * and 1 700 m, past the last corner the noise's table has once
+ * (`noise-corners.ts`), where the plants' noise and the ground's once parted. Ground beside the
+ * road is read every 2 m up it and at three offsets either side, all inside
+ * `snow-patches.ts` §`SNOW_LIE_METRES`, where the noise alone says what is
+ * white. Each reading is handed back beside what §`snowLyingAt` says of the
+ * place: what `ground-cover.ts` stands the plants by, on the CPU. So it is
+ * the shader's noise against the twin's, and the ground's frame against the
+ * plants', which no suite without a GPU can hold.
+ */
+function partSnowProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  bases: readonly SceneFrame[],
+  size: { readonly width: number; readonly height: number },
+): PartSnowMeasurement {
+  const cover = 0.5;
+  const places: { lying: number; light: number }[] = [];
+  const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+  for (const base of bases) {
+    const snow = {
+      ...base.world.snow,
+      aboveSnowMetres: cover * SNOW_BAND_METRES,
+      winterLoweringMetres: 0,
+    };
+    const frame: SceneFrame = {
+      ...base,
+      markers: [],
+      scatter: [],
+      streets: [],
+      groundCover: undefined,
+      world: { ...base.world, snow, groundColour: groundColourIn({ snow }, 0) },
+    };
+    drawnUnread(view, frame, 3, size);
+    view.render(frame);
+    for (let ahead = 4; ahead <= 24; ahead += 2) {
+      for (const across of [-11, -9, -7, 7, 9, 11]) {
+        const { x, z } = onTheRoad(frame, ahead, across);
+        if (!groundUnder(frame.terrain.mesh, frame.corridor.centre, x, z, under)) continue;
+        const at = pixelFor(frame, canvas, { x, y: under.y, z });
+        const left = Math.round(at.x) - 3;
+        const bottom = Math.round(at.y) - 1;
+        // The block read covers a metre or two up the road, so a place at a
+        // patch's edge is read half off it: only ones alike all round are.
+        const lying = snowLyingAt(x, z, cover);
+        const alike = [-2, 0, 2].every((up) =>
+          [-0.5, 0.5].every((aside) => {
+            const near = onTheRoad(frame, ahead + up, across + aside);
+            return Math.abs(snowLyingAt(near.x, near.z, cover) - lying) < 0.03;
+          }),
+        );
+        if (!alike) continue;
+        if (left < 0 || bottom < 0 || left + 7 > canvas.width || bottom + 3 > canvas.height)
+          continue;
+        const [r = 0, g = 0, b = 0] = groundGrain(readRegion(gl, left, bottom, 7, 3), 7).mean;
+        places.push({
+          lying,
+          light: 0.2126 * r + 0.7152 * g + 0.0722 * b,
+        });
+      }
+    }
+  }
+  return { places };
+}
+
 /** The block {@link nearSnowProbe} reads, in pixels: wide, because ground is foreshortened up the screen. */
 const NEAR_SNOW_BLOCK = { width: 48, height: 8 } as const;
 
@@ -15658,6 +15736,13 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   });
   phaseEnds('realistic: near snow — #4728');
 
+  // #4759, on the same view and the same road: half of it under snow, in patches.
+  const partSnow = partSnowProbe(view, gl, canvas, [riding(level, 400), riding(level, 1_700)], {
+    width: WIDTH,
+    height: HEIGHT,
+  });
+  phaseEnds('realistic: part snow — #4759');
+
   // The same frame in the stylised world, on a view of its own: how much of the
   // picture the realistic world actually changed.
   const plainCanvas = canvasOf();
@@ -15951,6 +16036,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     tint,
     grounding,
     nearSnow,
+    partSnow,
     tread,
     kit: { ...kit, dressedWithNoDrawing },
     horizon,

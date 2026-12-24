@@ -385,6 +385,14 @@ export interface QualitySettings {
    * change a stylised pixel through it — `game.browser.spec.ts` §"#619" holds
    * a stylised frame at a bias of 1 identical to the same frame at 0.
    *
+   * ⚠️ **One read does not come out coarser by it: the ground's near read
+   * under snow** (#4728). That is read mip levels down already, by a number
+   * that follows the drawing buffer, and this rung's bias is taken off it
+   * first (`realistic-look.ts` §`snowGrainLevelsFor`): under full snow it is
+   * as wide a blur on the screen on every rung, and under part snow that is so of the white
+   * patches and not of the bare ground between them. So a snowy ground on the
+   * floor rung saves none of this bandwidth beside the rider.
+   *
    * ## ⚠️ Provenance — the issue's own figure, not a measurement
    *
    * #619 names "one mip lower". What it saves on the Pixel Tablet is the
