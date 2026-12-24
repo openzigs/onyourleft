@@ -753,10 +753,10 @@ describe('the scenery stands on the ground — #458', () => {
           // the ground at its middle by that, and never above it.
           const footprint = groundedFootprintOf(each);
           if (footprint?.cut !== undefined) {
-            // #4775: a house model's level floor is no more than its cut under
-            // the ground at its point, and no more than its footing above it.
+            // #4775: a house model's level floor is no more than its deeper cut
+            // under the ground at its point, and no more than its footing above it.
             expect(ground - each.y, `${each.kind} at ${String(at)}`).toBeLessThan(
-              footprint.cut + tolerance,
+              (footprint.cutBehind ?? footprint.cut) + tolerance,
             );
             expect(each.y - ground, `${each.kind} at ${String(at)}`).toBeLessThan(
               footprint.depth + tolerance,
@@ -798,7 +798,7 @@ describe('the scenery stands on the ground — #458', () => {
       }
     }
     expect(stood).toBeGreaterThan(500);
-    expect(modelled).toBeGreaterThan(50);
+    expect(modelled).toBeGreaterThan(40);
     expect(worst).toBeGreaterThan(0);
   });
 });

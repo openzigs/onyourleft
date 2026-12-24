@@ -378,9 +378,9 @@ describe('the arrangement a route produces — #341', () => {
     // on a footing (`landform.ts` §`footedOn`, `house-footing.test.ts`) and
     // no longer stands on the ground under its point with a corner over air;
     // a plot whose ground falls too far under its model is its kind, lowered
-    // as #2761 lowers one. With those two kinds' heights left out of the
-    // digest it is `e5700379` before and after, measured on both.
-    expect(digest(placed.map(serialise))).toBe('d58a35bf');
+    // as #2761 lowers one. With those two kinds' heights written as `h` in
+    // the digest it is `3b41d2bb` before and after, measured on both.
+    expect(digest(placed.map(serialise))).toBe('f67b3bff');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -472,9 +472,9 @@ describe('the arrangement a route produces — #341', () => {
     // the middle of the line between its ends' ground (`62241eb9` before and
     // after with those kinds' heights left out).
     // ⚠️ **And `ffc790da` until #4775**, for the sweep's reason: the heights
-    // of its houses and rows of shops (`84b9106c` before and after with
-    // those two kinds' heights left out).
-    expect(digest(wooded.map(serialise))).toBe('1e1ba14e');
+    // of its houses and rows of shops (`320c99ae` before and after with
+    // those two kinds' heights written as `h`).
+    expect(digest(wooded.map(serialise))).toBe('dcebd2d6');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('39211790');
     expect(natural.length).toBe(6961);

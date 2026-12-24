@@ -2603,15 +2603,44 @@ export interface GroundedFootprint {
    * below its floor; without it, as #2761 stands one.
    */
   readonly cut?: number;
+  /**
+   * The same at its two BACK corners, where it is more than `cut`: a house
+   * whose ground floor is raised over its base may have the ground behind it
+   * up to just under that floor, where its front has a door at the foot of
+   * its steps. `cut` where it is not given.
+   */
+  readonly cutBehind?: number;
+}
+
+/**
+ * The floor of a building on a footing — #4775, the one rule the frame
+ * ({@link footedOn}) and the plan (`settlements.ts` §`modelStands`) both
+ * apply: on the `lowest` ground under it while that buries its front no
+ * more than `cut` and its back no more than `cutBehind`, otherwise that far
+ * under the higher of them — and never further above the lowest than its
+ * footing reaches, `depth`, so nothing under it is over air.
+ *
+ * `front` and `behind` are the highest ground at its two front corners and
+ * its two back ones; `-Infinity` for a pair with no ground under it.
+ */
+export function footedFloor(
+  lowest: number,
+  front: number,
+  behind: number,
+  depth: number,
+  cut: number,
+  cutBehind: number,
+): number {
+  return Math.min(Math.max(lowest, front - cut, behind - cutBehind), lowest + depth);
 }
 
 /**
  * Where a building with a footing stands on this frame's ground — #4775, as
- * a house on a sloping plot does: its floor level, on the lowest ground under
- * its corners and its point where that buries no corner more than `cut`, and
- * otherwise `cut` under the highest, its low side then on its footing — but
- * never higher than its footing reaches the lowest ground, so no corner is
- * over air whatever the ground does.
+ * a house on a sloping plot does: its floor level, by {@link footedFloor}
+ * over the ground under its four corners and its point — its low side on its
+ * footing, its front in the ground by no more than `cut` and its back by no
+ * more than `footprint.cutBehind`, and no corner over air whatever the
+ * ground does.
  *
  * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
  * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
@@ -2641,7 +2670,8 @@ function footedOn(
   const cos = Math.cos(rotation);
   const sin = Math.sin(rotation);
   let lowest = middle;
-  let highest = middle;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
   for (let corner = 0; corner < 4; corner += 1) {
     const ahead = corner < 2 ? footprint.back : footprint.front;
     const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
@@ -2656,9 +2686,13 @@ function footedOn(
     );
     // Over no ground it is `NaN`, which is neither lower nor higher.
     if (ground < lowest) lowest = ground;
-    if (ground > highest) highest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else if (ground > front) {
+      front = ground;
+    }
   }
-  return Math.min(Math.max(lowest, highest - cut), lowest + footprint.depth);
+  return footedFloor(lowest, front, behind, footprint.depth, cut, footprint.cutBehind ?? cut);
 }
 
 /**

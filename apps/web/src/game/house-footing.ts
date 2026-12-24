@@ -13,14 +13,17 @@
  * the house's own outline, its porch's and its steps' — carried straight
  * down {@link HOUSE_FOOTING_METRES}, in the wall's own texture at its foot.
  *
- * - **How it stands** is `landform.ts` §`footedOn`, by the two lengths here
+ * - **How it stands** is `landform.ts` §`footedOn`, by the lengths here
  *   (`settlements.ts` §`groundedFootprintOf`): its floor no more than
- *   {@link HOUSE_CUT_METRES} under the highest ground at a corner. A plot
- *   whose ground falls further than the two hold is planned as its kind —
- *   the 9 m procedural house, which has a foundation of its own
- *   (`settlements.ts` §`modelStands`) — and where a frame draws other ground
- *   than a plot was planned on, the floor stays within the footing's reach
- *   of the lowest ground and the uphill side is cut in deeper.
+ *   {@link HOUSE_CUT_METRES} under the ground at its door end and no more
+ *   than {@link HOUSE_CUT_BEHIND_METRES} under the ground behind it. A plot
+ *   whose ground falls further behind it than its footing reaches, or rises
+ *   so far behind it that its door end would stand more than
+ *   {@link HOUSE_DOOR_FOOTING_METRES} up, is planned as its kind — the 9 m
+ *   procedural house, which has a foundation of its own (`settlements.ts`
+ *   §`modelStands`) — and where a frame draws other ground than a plot was
+ *   planned on, the floor stays within the footing's reach of the lowest
+ *   ground and the uphill side is cut in deeper.
  * - **What it costs** is two triangles an edge, in the model's own mesh and
  *   material: no draw call, and priced with the model in the structure term
  *   (`three-renderer.ts` §`VillageHouseBelt`).
@@ -32,19 +35,39 @@
 /**
  * How far below its floor a house model's footing reaches, in metres: **2**.
  * A daylight basement's height under the low end of a house 10 m tall and
- * 20 m long; the tallest that does not read as a tower under it. *This
- * repository's choice*, with {@link HOUSE_CUT_METRES}: between them a model
- * stands on ground that falls 2.3 m under it, which is 100 of the 113 plots
- * measured on the five made-up routes of #4775.
+ * 20 m long; the tallest that does not read as a tower under it, and it is
+ * under the BACK of a house whose ground falls away from the road, the end a
+ * rider does not see first. *This repository's choice.*
  */
 export const HOUSE_FOOTING_METRES = 2;
 
 /**
- * How far above its floor the ground may stand at a house model's uphill
- * corner, in metres: **0.3**, a doorstep. More would bury the foot of a door
- * or a ground-floor window on the models whose ground floor is at `y = 0`.
+ * How far above a house model's base the ground may stand at its door end,
+ * in metres: **0.3**, a doorstep. More would bury the foot of a shop's door,
+ * which is at `y = 0`, and the lower steps of a house's.
  */
 export const HOUSE_CUT_METRES = 0.3;
+
+/**
+ * How far above a HOUSE's base the ground may stand behind it, in metres:
+ * **0.9**. Every residential model stands on a raised base: its porch deck,
+ * the level of its ground floor, is 1.0 m over `y = 0` (held over the
+ * shipped models by `house-footing.test.ts`), its door at the head of its
+ * steps and its windows above that. So a house whose plot rises behind it is
+ * cut into the rise as far as just under its floor, and its door stays near
+ * the ground in front of it. A shop's floor is at `y = 0`: it has
+ * {@link HOUSE_CUT_METRES} all round.
+ */
+export const HOUSE_CUT_BEHIND_METRES = 0.9;
+
+/**
+ * The most footing a house model's DOOR END may be planned on, in metres:
+ * **0.6**, three more steps than the model has. Above that the steps end in
+ * the air against a blank wall, at the end of the house a rider sees first:
+ * a plot that would need more is planned as its kind (`settlements.ts`
+ * §`modelStands`). *This repository's choice.*
+ */
+export const HOUSE_DOOR_FOOTING_METRES = 0.6;
 
 /** How near `y = 0` a vertex is on the ground the model stands on, in metres. */
 const ON_THE_GROUND_METRES = 0.02;

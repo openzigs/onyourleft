@@ -96,7 +96,12 @@ import {
   LOT_PORCH_FRONT_METRES,
   isBuiltKind,
 } from './buildings';
-import { HOUSE_CUT_METRES, HOUSE_FOOTING_METRES } from './house-footing';
+import {
+  HOUSE_CUT_BEHIND_METRES,
+  HOUSE_CUT_METRES,
+  HOUSE_DOOR_FOOTING_METRES,
+  HOUSE_FOOTING_METRES,
+} from './house-footing';
 import {
   HOUSE_MODELS,
   MAIN_STREET_MODEL,
@@ -117,6 +122,7 @@ import {
 import {
   ROAD_CLEARANCE_METRES,
   FIELD_SPAN_METRES,
+  footedFloor,
   terrainHeightAt,
   type GroundedFootprint,
   type GroundedRuns,
@@ -633,8 +639,9 @@ const MODEL_FOOTINGS = new Map<string, (GroundedFootprint | undefined)[]>();
 /**
  * The outline a plot's house model is stood on — #4775: the model's own
  * ground on the plot ({@link plotModelFootprint}), a level floor with
- * `house-footing.ts` §`HOUSE_FOOTING_METRES` of footing under it and no more
- * than §`HOUSE_CUT_METRES` of it in the ground. `undefined` for a model that
+ * `house-footing.ts` §`HOUSE_FOOTING_METRES` of footing under it, no more
+ * than §`HOUSE_CUT_METRES` of its door end in the ground and, for a house,
+ * §`HOUSE_CUT_BEHIND_METRES` of its back. `undefined` for a model that
  * is not one of `house-models.ts` §`HOUSE_MODELS` or a kind with no outline:
  * the item is stood on the ground under its point, as before.
  */
@@ -644,13 +651,14 @@ function modelFootingOf(kind: ScatterItem['kind'], house: number): GroundedFootp
     const shape = (
       STRUCTURE_FOOTPRINTS as Readonly<Record<string, { readonly front: number } | undefined>>
     )[kind];
-    footings = HOUSE_MODELS.map((_, index) =>
+    footings = HOUSE_MODELS.map((model, index) =>
       shape === undefined
         ? undefined
         : {
             ...plotModelFootprint(index, shape.front),
             depth: HOUSE_FOOTING_METRES,
             cut: HOUSE_CUT_METRES,
+            cutBehind: model.use === 'residential' ? HOUSE_CUT_BEHIND_METRES : HOUSE_CUT_METRES,
           },
     );
     MODEL_FOOTINGS.set(kind, footings);
@@ -2611,9 +2619,12 @@ function pushFootprint(
  * ({@link plotModelFootprint}), off every stretch of the road by
  * {@link ROAD_CLEARANCE_METRES}, as {@link structuresAt} holds every
  * structure, its back end out of the water, as {@link buildable} holds
- * its front, and since #4775 on ground that falls no more than
- * {@link MODEL_PLOT_FALL_METRES} under its four corners. A plot where any
- * fails is drawn as its kind in both worlds: the 9 m house, the smaller
+ * its front, and since #4775 on ground its footing holds: where the floor
+ * `landform.ts` §`footedFloor` gives it over its four corners is within its
+ * footing's reach of the lowest of them, less
+ * {@link MODEL_PLOT_MARGIN_METRES}, and no more than `house-footing.ts`
+ * §`HOUSE_DOOR_FOOTING_METRES` over the ground at its door end. A plot where
+ * any fails is drawn as its kind in both worlds: the 9 m house, the smaller
  * building, which has a foundation of its own ({@link groundedFootprintOf}).
  */
 function modelStands(
@@ -2637,31 +2648,49 @@ function modelStands(
   ) {
     return false;
   }
-  // #4775: and on ground its footing reaches. Its four corners, where the
+  // #4775: and on ground its footing holds. Its four corners, where the
   // plot was planned: along the road either side of it, and its front and
   // back ends from the road.
+  const footing = plot.house === undefined ? undefined : modelFootingOf(item.kind, plot.house);
+  if (footing?.cut === undefined) return true;
   let lowest = Number.POSITIVE_INFINITY;
-  let highest = Number.NEGATIVE_INFINITY;
+  let doorEnd = Number.POSITIVE_INFINITY;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
   for (let corner = 0; corner < 4; corner += 1) {
     const along = plot.along + (corner % 2 === 0 ? -model.x : model.x);
     const lateral = plot.lateral - (corner < 2 ? model.back : model.front);
     const ground = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
     if (ground < lowest) lowest = ground;
-    if (ground > highest) highest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else {
+      if (ground > front) front = ground;
+      if (ground < doorEnd) doorEnd = ground;
+    }
   }
-  return highest - lowest <= MODEL_PLOT_FALL_METRES;
+  const floor = footedFloor(
+    lowest,
+    front,
+    behind,
+    footing.depth,
+    footing.cut,
+    footing.cutBehind ?? footing.cut,
+  );
+  return (
+    floor - lowest <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
+    floor - doorEnd <= HOUSE_DOOR_FOOTING_METRES
+  );
 }
 
 /**
- * The most a plot's ground may fall under a house model's four corners and
- * the model still be planned on it, in metres — #4775: what its footing and
- * its cut hold between them (`house-footing.ts`), less **0.3**. The ground a
- * frame draws is not to the centimetre the ground a plot is planned on (its
- * rows are a road's width apart and turn with the road), and a model planned
- * to the limit would be left out of the frames that drew its ground a little
- * steeper, and come and go.
+ * How far short of its footing's reach a house model is planned, in metres —
+ * #4775: **0.3**. The ground a frame draws is not to the centimetre the
+ * ground a plot is planned on (its rows are a road's width apart and turn
+ * with the road), and a model planned to the limit would stand at the end of
+ * its footing in the frames that drew its ground a little steeper.
  */
-export const MODEL_PLOT_FALL_METRES = HOUSE_FOOTING_METRES + HOUSE_CUT_METRES - 0.3;
+export const MODEL_PLOT_MARGIN_METRES = 0.3;
 
 /** Whether a point in plan stands on a piece of a settlement's ground. */
 export function onSettlementGround(

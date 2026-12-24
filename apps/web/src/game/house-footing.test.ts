@@ -20,13 +20,15 @@ import { metres, type RouteProfile } from '@onyourleft/domain';
 
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import {
+  HOUSE_CUT_BEHIND_METRES,
   HOUSE_CUT_METRES,
+  HOUSE_DOOR_FOOTING_METRES,
   HOUSE_FOOTING_METRES,
   withHouseFooting,
   type FootedGeometry,
 } from './house-footing';
 import { footedOver, footingCorners } from './house-footing-testing';
-import { HOUSE_MODELS, VILLAGE_HOUSE_MODELS } from './house-models';
+import { HOUSE_MODELS, MAIN_STREET_MODEL, VILLAGE_HOUSE_MODELS } from './house-models';
 import { groundHeightReader, standingOnGround } from './landform';
 import { readGlb } from './model-bytes-testing';
 import type { CameraPose, SceneFrame } from './port';
@@ -45,7 +47,7 @@ import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import {
   groundedFootprintOf,
-  MODEL_PLOT_FALL_METRES,
+  MODEL_PLOT_MARGIN_METRES,
   STRUCTURE_FOOTPRINTS,
   structuresAt,
 } from './settlements';
@@ -283,10 +285,11 @@ function outlineOf(item: ScatterItem): {
   front: number;
   depth: number;
   cut: number;
+  cutBehind: number;
 } {
   const outline = groundedFootprintOf(item);
   if (outline?.cut === undefined) throw new Error('not a house model on a footing');
-  return { ...outline, cut: outline.cut };
+  return { ...outline, cut: outline.cut, cutBehind: outline.cutBehind ?? outline.cut };
 }
 
 describe('where a frame stands a village’s house models — #4775', () => {
@@ -311,7 +314,14 @@ describe('where a frame stands a village’s house models — #4775', () => {
       front,
       depth: HOUSE_FOOTING_METRES,
       cut: HOUSE_CUT_METRES,
+      // A house: its ground floor is raised, and the ground behind may reach it.
+      cutBehind: HOUSE_CUT_BEHIND_METRES,
     });
+    // A shop's floor is on the ground: a doorstep all round.
+    expect(HOUSE_MODELS[MAIN_STREET_MODEL]?.use).toBe('commercial');
+    expect(
+      groundedFootprintOf({ ...item, kind: 'shop-row', house: MAIN_STREET_MODEL })?.cutBehind,
+    ).toBe(HOUSE_CUT_METRES);
     // The same object every time: nothing is made a frame for it.
     expect(groundedFootprintOf(item)).toBe(groundedFootprintOf({ ...item, x: 5 }));
     const kind: ScatterItem = { ...item, x: 1 };
@@ -322,10 +332,41 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(groundedFootprintOf({ ...item, house: 999 })).toBeUndefined();
   });
 
-  it('holds 2 m of footing and 0.3 m of cut, and a plan to 0.3 m less than the two', () => {
+  it('holds 2 m of footing, a doorstep of cut at the door end, 0.9 m behind a house, and a plan to 0.6 m under a door and 0.3 m short of the footing', () => {
     expect(HOUSE_FOOTING_METRES).toBe(2);
     expect(HOUSE_CUT_METRES).toBe(0.3);
-    expect(MODEL_PLOT_FALL_METRES).toBeCloseTo(2, 12);
+    expect(HOUSE_CUT_BEHIND_METRES).toBe(0.9);
+    expect(HOUSE_DOOR_FOOTING_METRES).toBe(0.6);
+    expect(MODEL_PLOT_MARGIN_METRES).toBe(0.3);
+  });
+
+  it('cuts a house in behind no further than under its raised floor: every shipped house’s porch deck is over that', () => {
+    for (const model of HOUSE_MODELS) {
+      if (model.use !== 'residential') continue;
+      const { position, triangles } = shipped(houseModelFile(model.id));
+      // The level, upward faces between a doorstep and a storey up, by height
+      // to the decimetre: the largest is the porch's deck, at the ground floor.
+      const levels = new Map<number, number>();
+      for (let triangle = 0; triangle < triangles; triangle += 1) {
+        const at = (corner: number, axis: number): number =>
+          position[(triangle * 3 + corner) * 3 + axis] as number;
+        const ux = at(1, 0) - at(0, 0);
+        const uz = at(1, 2) - at(0, 2);
+        const wx = at(2, 0) - at(0, 0);
+        const wz = at(2, 2) - at(0, 2);
+        const heights = [at(0, 1), at(1, 1), at(2, 1)];
+        const low = Math.min(...heights);
+        if (Math.max(...heights) - low > 0.01 || low < 0.1 || low > 2.2) continue;
+        // Upward: a triangle's own winding, counter-clockwise seen from above.
+        const up = (uz * wx - ux * wz) / 2;
+        if (up <= 0) continue;
+        const level = Math.round(low * 10) / 10;
+        levels.set(level, (levels.get(level) ?? 0) + up);
+      }
+      const [deck, area] = [...levels].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+      expect(area, model.id).toBeGreaterThan(10);
+      expect(deck, model.id).toBeGreaterThanOrEqual(HOUSE_CUT_BEHIND_METRES + 0.1);
+    }
   });
 
   it('stands a model whose corners are all past the edge of the drawn ground on the ground under its point', () => {
@@ -375,6 +416,14 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(footedOver(rising(0.12), piece, outline)?.floor).toBeCloseTo(10 - 0.48 + 2, 9);
     expect(footedOver(rising(-0.12), piece, outline)?.floor).toBeCloseTo(10 - 1.92 + 2, 9);
     expect(footedOver(rising(0.2), piece, outline)?.floor).toBeCloseTo(10 - 0.8 + 2, 9);
+    // A HOUSE, cut in behind as far as under its raised floor: ground rising
+    // 1 m behind it leaves its door 0.1 m up, not 0.7 m; 2.2 m, 1.3 m and
+    // not 1.9 m. Ground falling behind it is the door's doorstep, as before.
+    const house = { ...outline, cutBehind: 0.9 };
+    expect(footedOver(rising(0.05), piece, house)?.floor).toBeCloseTo(10 + 0.8 - 0.9, 9);
+    expect(footedOver(rising(0.11), piece, house)?.floor).toBeCloseTo(10 + 1.76 - 0.9, 9);
+    expect(footedOver(rising(-0.05), piece, house)?.floor).toBeCloseTo(10 + 0.2 - 0.3, 9);
+    expect(footedOver(rising(-0.05), piece, outline)?.floor).toBeCloseTo(10 + 0.2 - 0.3, 9);
     // A corner over no ground is no evidence; a point over none is no place.
     const edged = (x: number, z: number): number => (z < -10 ? Number.NaN : rising(0.05)(x, z));
     expect(footedOver(edged, piece, outline)?.floor).toBeCloseTo(10 - 0.2, 9);
@@ -430,90 +479,141 @@ describe('where a frame stands a village’s house models — #4775', () => {
       HOUSE_CUT_METRES + HOUSE_FOOTING_METRES,
     );
     expect(stoodGentle.y).toBeCloseTo(footedOver(under, gentle, outline)?.floor ?? NaN, 9);
-    expect(Math.max(...flat) - stoodGentle.y).toBeLessThanOrEqual(HOUSE_CUT_METRES + 1e-9);
+    expect(Math.max(...flat.slice(2)) - stoodGentle.y).toBeLessThanOrEqual(HOUSE_CUT_METRES + 1e-9);
+    expect(Math.max(...flat.slice(0, 2)) - stoodGentle.y).toBeLessThanOrEqual(
+      HOUSE_CUT_BEHIND_METRES + 1e-9,
+    );
     expect(stoodGentle.y - Math.min(...flat)).toBeLessThan(HOUSE_FOOTING_METRES);
   });
 
   it.each(ROUTES)(
     'on %s: every model’s floor is where the rule puts it on the ground that frame draws, no corner over air',
-    (_name, route) => {
-      const profile = route();
-      const origin = corridorOrigin(profile);
-      const planned = structuresAt(
-        profile,
-        origin,
-        scatterSeed(profile),
-        0,
-        profile.totalDistance,
-        {
-          maxItems: 100_000,
-          riderMetres: 0,
-        },
-      ).filter((item) => item.house !== undefined);
-      expect(planned.length).toBeGreaterThan(5);
-      const key = (item: { readonly x: number; readonly z: number }): string =>
-        `${item.x.toFixed(3)}:${item.z.toFixed(3)}`;
-      let stood = 0;
-      let onFooting = 0;
-      let cutIn = 0;
-      let leftOut = 0;
-      let inReach = 0;
-      let deepest = 0;
-      for (let along = 0; along <= profile.totalDistance; along += 50) {
-        const frame = frameAt(profile, along);
-        const ground = groundHeightReader(frame.terrain.mesh);
-        const drawn = new Map(
-          frame.scatter.filter((item) => item.house !== undefined).map((item) => [key(item), item]),
-        );
-        for (const item of drawn.values()) {
-          const outline = outlineOf(item);
-          const expected = footedOver(ground, item, outline);
-          // Where the rule puts it…
-          expect(item.y, `${item.kind} at ${String(along)}`).toBeCloseTo(expected?.floor ?? NaN, 9);
-          // …which is: no corner's ground further under its floor than its
-          // footing reaches, and, on these routes, where no frame draws a plot
-          // steeper than it was planned, none further over it than the cut.
-          let under = 0;
-          let over = 0;
-          for (const [x, z] of footingCorners(item, outline)) {
-            const height = ground(x, z);
-            if (Number.isNaN(height)) continue;
-            under = Math.max(under, item.y - height);
-            over = Math.max(over, height - item.y);
-          }
-          expect(under, `${item.kind} at ${String(along)}`).toBeLessThanOrEqual(
-            HOUSE_FOOTING_METRES,
-          );
-          expect(over, `${item.kind} at ${String(along)}`).toBeLessThanOrEqual(
-            HOUSE_CUT_METRES + 1e-9,
-          );
-          stood += 1;
-          if (under > 0.3) onFooting += 1;
-          if (over > 0.05) cutIn += 1;
-          deepest = Math.max(deepest, under);
-        }
-        // And every planned model the frame has ground under and scenery
-        // round is drawn: none is left out for its ground.
-        for (const item of planned) {
-          if (Number.isNaN(ground(item.x, item.z))) continue;
-          if (!frame.scatter.some((each) => Math.hypot(each.x - item.x, each.z - item.z) < 30)) {
-            continue;
-          }
-          inReach += 1;
-          if (!drawn.has(key(item))) leftOut += 1;
-        }
-      }
-      expect(stood).toBeGreaterThan(50);
+    (name, route) => {
+      const { planned, stood, onFooting, deepest, cutIn, inReach, leftOut } = sweep(name, route);
+      expect(planned).toBeGreaterThan(4);
+      expect(stood).toBeGreaterThan(40);
       // The control: this route has sloping plots. Before #4775 a model stood
       // on the ground under its point, with up to 2.5 m of air under a corner.
       expect(onFooting).toBeGreaterThan(5);
-      expect(deepest).toBeGreaterThan(0.8);
-      expect(inReach).toBeGreaterThan(50);
-      expect(leftOut).toBe(0);
+      expect(deepest).toBeGreaterThan(0.5);
       expect(cutIn).toBeGreaterThan(0);
+      // Every planned model with ground under it is drawn: none is left out for its ground.
+      expect(inReach).toBeGreaterThan(40);
+      expect(leftOut).toBe(0);
     },
   );
+
+  it('on valleyRoute(), whose plots rise behind them: a house is cut in behind past a doorstep, and its door stays near the ground', () => {
+    const { stood, cutBehind, doorHighest, risingBehind } = sweep('valleyRoute()', valleyRoute);
+    // The control: most of what stands here has the ground over its floor
+    // behind it, by more than a door end may have.
+    expect(risingBehind).toBeGreaterThan(stood / 2);
+    expect(cutBehind).toBeGreaterThan(stood / 4);
+    // Planned to no more than 0.6 m under its door end, on the planned
+    // ground; over the ground a frame draws it was 0.59 m at most (2026-12-24).
+    expect(doorHighest).toBeLessThan(HOUSE_DOOR_FOOTING_METRES + MODEL_PLOT_MARGIN_METRES);
+  });
 });
+
+/** What {@link sweep} counted on a route, over a frame every 50 m. */
+interface Sweep {
+  /** The models the route's plan stands. */
+  readonly planned: number;
+  /** Models drawn, a frame at a time: all of them, those with more than 0.3 m of footing under a corner, and the most. */
+  readonly stood: number;
+  readonly onFooting: number;
+  readonly deepest: number;
+  /** Those with a corner in the ground, and with a BACK corner in it past a door end's cut. */
+  readonly cutIn: number;
+  readonly cutBehind: number;
+  /** Those whose ground is higher behind than in front by more than a door end's cut. */
+  readonly risingBehind: number;
+  /** The most footing under a door end. */
+  readonly doorHighest: number;
+  /** Planned models with drawn ground and scenery round them, and how many of those were not drawn. */
+  readonly inReach: number;
+  readonly leftOut: number;
+}
+
+const SWEEPS = new Map<string, Sweep>();
+
+/**
+ * Rides `route` a frame every 50 m and holds every model each frame draws to
+ * the rule, over the ground that frame draws: its floor where
+ * `house-footing-testing.ts` §`footedOver` puts it, no corner's ground
+ * further under it than its footing reaches, its front no further in the
+ * ground than its cut and its back than its cut behind.
+ */
+function sweep(name: string, route: () => RouteProfile): Sweep {
+  const known = SWEEPS.get(name);
+  if (known !== undefined) return known;
+  const profile = route();
+  const planned = structuresAt(
+    profile,
+    corridorOrigin(profile),
+    scatterSeed(profile),
+    0,
+    profile.totalDistance,
+    { maxItems: 100_000, riderMetres: 0 },
+  ).filter((item) => item.house !== undefined);
+  const key = (item: { readonly x: number; readonly z: number }): string =>
+    `${item.x.toFixed(3)}:${item.z.toFixed(3)}`;
+  const counts = {
+    stood: 0,
+    onFooting: 0,
+    deepest: 0,
+    cutIn: 0,
+    cutBehind: 0,
+    risingBehind: 0,
+    doorHighest: 0,
+    inReach: 0,
+    leftOut: 0,
+  };
+  for (let along = 0; along <= profile.totalDistance; along += 50) {
+    const frame = frameAt(profile, along);
+    const ground = groundHeightReader(frame.terrain.mesh);
+    const drawn = new Map(
+      frame.scatter.filter((item) => item.house !== undefined).map((item) => [key(item), item]),
+    );
+    for (const item of drawn.values()) {
+      const where = `${item.kind} at ${String(along)}`;
+      const outline = outlineOf(item);
+      // Where the rule puts it…
+      expect(item.y, where).toBeCloseTo(footedOver(ground, item, outline)?.floor ?? NaN, 9);
+      // …which is: no corner's ground further under its floor than its
+      // footing reaches, and, on these routes, where no frame draws a plot
+      // steeper than it was planned, none further over it than its end's cut.
+      const heights = footingCorners(item, outline).map(([x, z]) => ground(x, z));
+      const over = (corners: readonly number[]): number =>
+        Math.max(0, ...corners.filter((height) => !Number.isNaN(height)).map((h) => h - item.y));
+      const under = (corners: readonly number[]): number =>
+        Math.max(0, ...corners.filter((height) => !Number.isNaN(height)).map((h) => item.y - h));
+      expect(under(heights), where).toBeLessThanOrEqual(HOUSE_FOOTING_METRES);
+      expect(over(heights.slice(2)), where).toBeLessThanOrEqual(outline.cut + 1e-9);
+      expect(over(heights.slice(0, 2)), where).toBeLessThanOrEqual(outline.cutBehind + 1e-9);
+      counts.stood += 1;
+      if (under(heights) > 0.3) counts.onFooting += 1;
+      if (over(heights) > 0.05) counts.cutIn += 1;
+      if (over(heights.slice(0, 2)) > outline.cut + 0.05) counts.cutBehind += 1;
+      if (over(heights.slice(0, 2)) - over(heights.slice(2)) > outline.cut)
+        counts.risingBehind += 1;
+      counts.deepest = Math.max(counts.deepest, under(heights));
+      counts.doorHighest = Math.max(counts.doorHighest, under(heights.slice(2)));
+    }
+    // And every planned model the frame has ground under and scenery round is drawn.
+    for (const item of planned) {
+      if (Number.isNaN(ground(item.x, item.z))) continue;
+      if (!frame.scatter.some((each) => Math.hypot(each.x - item.x, each.z - item.z) < 30)) {
+        continue;
+      }
+      counts.inReach += 1;
+      if (!drawn.has(key(item))) counts.leftOut += 1;
+    }
+  }
+  const result = { planned: planned.length, ...counts };
+  SWEEPS.set(name, result);
+  return result;
+}
 
 describe('what the belt draws under a model — #4775', () => {
   const POSE: CameraPose = {

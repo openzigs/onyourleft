@@ -23,6 +23,7 @@ import {
   plotModelFootprint,
   VILLAGE_HOUSE_MODELS,
 } from './house-models';
+import { HOUSE_DOOR_FOOTING_METRES, HOUSE_FOOTING_METRES } from './house-footing';
 import { ROAD_CLEARANCE_METRES, terrainHeightAt } from './landform';
 import { circuitRoute, levelHairpinRoute, northRoute, valleyRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
@@ -30,7 +31,7 @@ import { sceneFrame } from './scene';
 import {
   everyVillagePlot,
   footprintClearance,
-  MODEL_PLOT_FALL_METRES,
+  MODEL_PLOT_MARGIN_METRES,
   onSettlementGround,
   PLOT_METRES,
   settlementFootprintsAt,
@@ -244,29 +245,50 @@ describe('a model only where its whole length stands — #1566', () => {
     plotModelFootprint(house, STRUCTURE_FOOTPRINTS[item.kind as 'building' | 'shop-row'].front);
 
   /**
-   * How far the planned ground falls under the four corners of a plot's
-   * model — #4775, restated: along the road either side of the plot, and
-   * the model's front and back ends from the road.
+   * How a plot's model would stand on the ground the plot is planned on —
+   * #4775, restated: its four corners along the road either side of the
+   * plot and at the model's front and back ends from the road; its floor on
+   * the lowest of them unless that buries its front past a doorstep or, a
+   * house, its back past its raised floor. `reach` is how far its footing
+   * then goes down, `door` how much of it is under the door end.
    */
-  const planFall = (profile: RouteProfile, seed: number, plot: Plot, house: number): number => {
+  const planStanding = (
+    profile: RouteProfile,
+    seed: number,
+    plot: Plot,
+    house: number,
+  ): { readonly reach: number; readonly door: number; readonly holds: boolean } => {
     const origin = corridorOrigin(profile);
     const model = plotModelFootprint(
       house,
       STRUCTURE_FOOTPRINTS[plot.kind as 'building' | 'shop-row'].front,
     );
-    const heights = [model.back, model.front].flatMap((ahead) =>
-      [-model.x, model.x].map((sideways) =>
-        terrainHeightAt(
-          profile,
-          origin,
-          seed,
-          plot.along + sideways,
-          (plot.lateral - ahead) * plot.side,
-          NO_LAND_CLASS,
+    const [backLeft, backRight, frontLeft, frontRight] = [model.back, model.front].flatMap(
+      (ahead) =>
+        [-model.x, model.x].map((sideways) =>
+          terrainHeightAt(
+            profile,
+            origin,
+            seed,
+            plot.along + sideways,
+            (plot.lateral - ahead) * plot.side,
+            NO_LAND_CLASS,
+          ),
         ),
+    ) as [number, number, number, number];
+    const lowest = Math.min(backLeft, backRight, frontLeft, frontRight);
+    const behind = HOUSE_MODELS[house]?.use === 'residential' ? 0.9 : 0.3;
+    const floor = Math.min(
+      Math.max(
+        lowest,
+        Math.max(frontLeft, frontRight) - 0.3,
+        Math.max(backLeft, backRight) - behind,
       ),
+      lowest + 2,
     );
-    return Math.max(...heights) - Math.min(...heights);
+    const reach = floor - lowest;
+    const door = floor - Math.min(frontLeft, frontRight);
+    return { reach, door, holds: reach <= 2 - 0.3 && door <= 0.6 };
   };
 
   it('plans a model only on ground its footing reaches, and the house as its kind where it does not — #4775', () => {
@@ -274,8 +296,10 @@ describe('a model only where its whole length stands — #1566', () => {
     const origin = corridorOrigin(FARMLAND);
     const items = structuresAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance, ALL);
     let modelled = 0;
-    let tooSteep = 0;
-    let steepest = 0;
+    let pastItsFooting = 0;
+    let doorTooHigh = 0;
+    let deepest = 0;
+    let highestDoor = 0;
     for (const village of villagesOf(FARMLAND, seed)) {
       for (const plot of everyVillagePlot(seed, village).filter((each) => each.built)) {
         if (plot.house === undefined) continue;
@@ -288,23 +312,28 @@ describe('a model only where its whole length stands — #1566', () => {
             each.kind === plot.kind && Math.abs(each.x - x) < 1e-6 && Math.abs(each.z - z) < 1e-6,
         );
         if (standing === undefined) continue;
-        const fall = planFall(FARMLAND, seed, plot, plot.house);
+        const { reach, door, holds } = planStanding(FARMLAND, seed, plot, plot.house);
         if (standing.house === undefined) {
           // A straight, dry road: the only thing that takes a model off a plot here.
-          expect(fall).toBeGreaterThan(MODEL_PLOT_FALL_METRES);
-          tooSteep += 1;
+          expect(holds).toBe(false);
+          if (reach > 2 - 0.3) pastItsFooting += 1;
+          else doorTooHigh += 1;
         } else {
           expect(standing.house).toBe(plot.house);
-          expect(fall).toBeLessThanOrEqual(MODEL_PLOT_FALL_METRES);
-          steepest = Math.max(steepest, fall);
+          expect(reach).toBeLessThanOrEqual(HOUSE_FOOTING_METRES - MODEL_PLOT_MARGIN_METRES);
+          expect(door).toBeLessThanOrEqual(HOUSE_DOOR_FOOTING_METRES);
+          deepest = Math.max(deepest, reach);
+          highestDoor = Math.max(highestDoor, door);
           modelled += 1;
         }
       }
     }
-    // Both happen, and a model stands on ground close to the limit.
+    // All three happen, and a model stands on ground close to each limit.
     expect(modelled).toBeGreaterThan(50);
-    expect(tooSteep).toBeGreaterThan(20);
-    expect(steepest).toBeGreaterThan(MODEL_PLOT_FALL_METRES - 0.3);
+    expect(pastItsFooting).toBeGreaterThan(10);
+    expect(doorTooHigh).toBeGreaterThan(10);
+    expect(deepest).toBeGreaterThan(HOUSE_FOOTING_METRES - MODEL_PLOT_MARGIN_METRES - 0.3);
+    expect(highestDoor).toBeGreaterThan(HOUSE_DOOR_FOOTING_METRES - 0.2);
   });
 
   it('drops the model, and keeps the house, where its back would stand within the clearance of the other leg', () => {
@@ -339,7 +368,7 @@ describe('a model only where its whole length stands — #1566', () => {
           ).toBeGreaterThanOrEqual(ROAD_CLEARANCE_METRES);
         } else if (house !== undefined) {
           // #4775: a model is also left off ground that falls too far under it.
-          if (planFall(profile, seed, plot, plot.house) > MODEL_PLOT_FALL_METRES) continue;
+          if (!planStanding(profile, seed, plot, plot.house).holds) continue;
           dropped += 1;
           // The control: its model WOULD have stood on the road's clearance.
           expect(

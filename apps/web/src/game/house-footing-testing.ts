@@ -24,6 +24,8 @@ export interface FootedOutline {
   readonly front: number;
   readonly depth: number;
   readonly cut: number;
+  /** How far the ground may stand above its floor at its back; `cut` where it is not given. */
+  readonly cutBehind?: number | undefined;
 }
 
 /** The four corners of `outline` round `piece`, in plan: back left, back right, front left, front right. */
@@ -44,17 +46,20 @@ export function footingCorners(
 /** Where the rule stands a piece over `ground`, and what it read. */
 export interface FootedOnGround {
   readonly floor: number;
-  /** The lowest and the highest ground it read, under its corners and its point. */
+  /** The lowest ground it read, under its corners and its point. */
   readonly lowest: number;
-  readonly highest: number;
+  /** The highest under its two front corners and its two back ones; `-Infinity` over no ground. */
+  readonly front: number;
+  readonly behind: number;
 }
 
 /**
  * The rule: a level floor on the lowest ground under its corners and its
- * point where that buries no corner more than the cut, otherwise the cut
- * under the highest, and never further above the lowest than the footing
- * reaches. A corner over no ground (`NaN`) is no evidence; `undefined` over
- * no ground at its point, where nothing stands.
+ * point where that buries its front no more than the cut and its back no
+ * more than the cut behind, otherwise that far under the higher of them, and
+ * never further above the lowest than the footing reaches. A corner over no
+ * ground (`NaN`) is no evidence; `undefined` over no ground at its point,
+ * where nothing stands.
  */
 export function footedOver(
   ground: (x: number, z: number) => number,
@@ -63,11 +68,13 @@ export function footedOver(
 ): FootedOnGround | undefined {
   const middle = ground(piece.x, piece.z);
   if (Number.isNaN(middle)) return undefined;
-  const read = [middle, ...footingCorners(piece, outline).map(([x, z]) => ground(x, z))].filter(
-    (height) => !Number.isNaN(height),
-  );
-  const lowest = Math.min(...read);
-  const highest = Math.max(...read);
-  const floor = Math.min(Math.max(lowest, highest - outline.cut), lowest + outline.depth);
-  return { floor, lowest, highest };
+  const corners = footingCorners(piece, outline).map(([x, z]) => ground(x, z));
+  const known = (heights: readonly number[]): number[] =>
+    heights.filter((height) => !Number.isNaN(height));
+  const lowest = Math.min(middle, ...known(corners));
+  // Back left, back right, front left, front right. @see footingCorners
+  const behind = Math.max(...known(corners.slice(0, 2)));
+  const front = Math.max(...known(corners.slice(2)));
+  const wanted = Math.max(lowest, front - outline.cut, behind - (outline.cutBehind ?? outline.cut));
+  return { floor: Math.min(wanted, lowest + outline.depth), lowest, front, behind };
 }
