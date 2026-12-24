@@ -30,7 +30,7 @@ import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
-import { corridorOrigin } from './terrain';
+import { corridorOrigin, type CorridorOrigin } from './terrain';
 import { POOL_EDGE_COLOUR, POOL_SIDE_COLOUR, POOL_WATER_COLOUR, WaterBelt } from './three-renderer';
 import { POOL_EDGE_SHORE, POOL_SIDE_SHORE, POOL_WATER_SHORE } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
@@ -191,6 +191,38 @@ describe('a mapped swimming pool is drawn with a pool’s look — #2974', () =>
       rings: [ringBeside(LEVEL, ORIGIN, polygonBeside(1_200, 40, 4, 12))],
     };
     expect(marked([round], POOL_WATER_SHORE)).toHaveLength(12);
+  });
+});
+
+describe('a pool is built once a ride, not once a frame — #4807', () => {
+  const corridor = corridorOf([poolAt(1_200)]);
+  const land = landClassMask(corridor);
+  const start = atStartLine(LEVEL);
+  const drawn = sceneFrame({
+    profile: LEVEL,
+    origin: ORIGIN,
+    state: { ...start, ride: { ...start.ride, distance: metres(1_180) } },
+    worldCorridor: corridor,
+    landClass: land,
+  }).terrain.mesh;
+  // A copy: the frame's own vertices are lent.
+  const mesh = { ...drawn, vertices: Float32Array.from(drawn.vertices) };
+
+  it.each([
+    ['on the drawn ground, as a frame lays it', mesh],
+    ['with no ground handed', undefined],
+  ] as const)('the same pool for a new origin each call, %s', (_, ground) => {
+    // A corridor of its own, so nothing has built its pools yet.
+    const own = corridorOf([poolAt(1_200)]);
+    const ask = (origin: CorridorOrigin) =>
+      poolsInView(own, LEVEL, origin, scatterSeed(LEVEL), land, 0, 1_180, ground);
+    // As `GameView` asks on a route ride: `corridorOrigin` answers a new object each time.
+    const [first] = ask(corridorOrigin(LEVEL));
+    expect(first).toBeDefined();
+    expect(ask(corridorOrigin(LEVEL))[0]).toBe(first);
+    // The control: another place is another set of pools.
+    const elsewhere = { ...ORIGIN, longitude: ORIGIN.longitude + 0.0001 } as CorridorOrigin;
+    expect(ask(elsewhere)[0]).not.toBe(first);
   });
 });
 

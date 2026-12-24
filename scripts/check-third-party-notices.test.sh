@@ -634,6 +634,117 @@ generate
 assert_exit 'a document of its own outside public/ fails' 1
 assert_says 'as NOT005' 'NOT005 routing/e.wasm is Engine@3.8.3, whose notices are to be written to ../escape.txt'
 
+# --- A package whose notices are written beside what the build copies out of it (#4777) --
+#
+# @mediapipe/tasks-vision 1.5.0 ships a NOTICE of 1.4 MB. Its entry in
+# `separateDocuments` is keyed by NAME, so the same entry holds across the bump
+# that brings that file: the notices go to pose/third-party.txt, which the
+# precache leaves out, and the document names it.
+
+POSE_DOCUMENT='apps/web/public/pose/third-party.txt'
+OWN='"separateDocuments":{"poselib":{"document":"pose/third-party.txt","why":"x"}}'
+COPIED='"copiedIntoBuild":[{"path":"pose/r.wasm","package":"poselib","file":"wasm/r.wasm","by":"a plugin"}]'
+
+# poselib <version> -- the package, with its runtime, in the web closure.
+poselib() {
+  POSELIB="$(package poselib "$1")"
+  mkdir -p "${POSELIB}/wasm"
+  printf 'wasm' > "${POSELIB}/wasm/r.wasm"
+  closure @onyourleft/web "{$(entry MIT react 19.0.0 "${REACT}"),$(entry Apache-2.0 poselib "$1" "${POSELIB}")}"
+}
+
+# The shape of the version that ships its own NOTICE.
+new_fixture
+poselib 1.5.0
+printf 'Poselib fixture notice text\n' > "${POSELIB}/NOTICE"
+inputs "{\"noLicenceFile\":{},${OWN},${COPIED}}"
+generate
+assert_exit 'a package with a document of its own renders' 0
+assert_document_lacks 'and its notice is not in the document' 'Poselib fixture notice text'
+assert_document_has 'which names where it is' 'The one text is reproduced in full, word for word, in pose/third-party.txt'
+assert_document_has 'and the file it was read from' '  NOTICE (from the package)'
+assert_document_has 'and still lists the package in part 1' '  poselib 1.5.0 — Apache-2.0'
+if grep -qF 'Poselib fixture notice text' "${tmp}/${POSE_DOCUMENT}" 2>/dev/null &&
+  grep -qxF '  poselib 1.5.0' "${tmp}/${POSE_DOCUMENT}" &&
+  grep -qxF '  pose/r.wasm' "${tmp}/${POSE_DOCUMENT}" &&
+  grep -qxF -- '--- NOTICE (from the package) ---' "${tmp}/${POSE_DOCUMENT}"; then
+  ok 'the notice is in the document of its own, which names the package and the file it sits beside'
+else
+  bad 'the notice is in the document of its own, which names the package and the file it sits beside' "$(cat "${tmp}/${POSE_DOCUMENT}" 2>/dev/null)"
+fi
+if grep -qF 'Appendix:' "${tmp}/${POSE_DOCUMENT}"; then bad 'with no appendix nothing in it asks for'; else ok 'with no appendix nothing in it asks for'; fi
+run --assume-installed
+assert_exit 'and the check agrees with what it wrote' 0
+printf 'edited\n' >> "${tmp}/${POSE_DOCUMENT}"
+run --assume-installed
+assert_exit 'a hand edit of the package'\''s document fails' 1
+assert_says 'as NOT006' "NOT006 ${POSE_DOCUMENT} is not what the generator writes"
+rm "${tmp}/${POSE_DOCUMENT}"
+run --assume-installed
+assert_exit 'and so does its absence' 1
+assert_says 'as NOT007' "NOT007 ${POSE_DOCUMENT} is not there"
+
+# The shape of the version that ships none: a reviewed excerpt and the canonical
+# text, under the SAME `separateDocuments` entry, because it names no version.
+new_fixture
+poselib 1.1.1
+printf '/**\n * Copyright 2022 The Poselib Authors.\n */\nexport {};\n' > "${POSELIB}/vision.d.ts"
+inputs "{\"noLicenceFile\":{\"poselib@1.1.1\":{\"why\":\"x\",\"excerpt\":{\"file\":\"vision.d.ts\",\"from\":\"/**\",\"through\":\" */\"},\"licenceText\":\"Apache-2.0\"}},${OWN},${COPIED}}"
+generate
+assert_exit 'the same entry holds for a version that ships no licence file' 0
+assert_document_lacks 'whose reviewed excerpt is not in the document' 'Copyright 2022 The Poselib Authors.'
+assert_document_has 'which says how many texts there are' 'All 2 of them are reproduced in full, word for word, in pose/third-party.txt'
+assert_document_has 'and names the canonical text among them' '  Apache-2.0'
+if grep -qF 'Copyright 2022 The Poselib Authors.' "${tmp}/${POSE_DOCUMENT}" 2>/dev/null &&
+  [ "$(grep -c '^Appendix: Apache-2.0$' "${tmp}/${POSE_DOCUMENT}")" = 1 ] &&
+  grep -qF 'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION' "${tmp}/${POSE_DOCUMENT}"; then
+  ok 'the excerpt and the canonical text it points at are both in the document of its own'
+else
+  bad 'the excerpt and the canonical text it points at are both in the document of its own' "$(head -40 "${tmp}/${POSE_DOCUMENT}" 2>/dev/null)"
+fi
+
+# A document that would sit beside nothing of the package is refused: the
+# build copies its runtime to pose/, and this one asks for another directory.
+new_fixture
+poselib 1.5.0
+printf 'Poselib fixture notice text\n' > "${POSELIB}/NOTICE"
+inputs "{\"noLicenceFile\":{},\"separateDocuments\":{\"poselib\":{\"document\":\"elsewhere/third-party.txt\"}},${COPIED}}"
+generate
+assert_exit 'a document in a directory that holds no file copied out of the package fails' 1
+assert_says 'as NOT005' "NOT005 poselib@1.5.0's notices are to be written to elsewhere/third-party.txt"
+if [ -f "${tmp}/apps/web/public/elsewhere/third-party.txt" ]; then bad 'and writes nothing there'; else ok 'and writes nothing there'; fi
+
+inputs "{\"noLicenceFile\":{},\"separateDocuments\":{\"poselib\":{\"document\":\"../escape.txt\"}},${COPIED}}"
+generate
+assert_exit 'a document outside public/ fails' 1
+assert_says 'as NOT005' "NOT005 poselib@1.5.0's notices are to be written to ../escape.txt"
+
+# ... and so does one two directories deep, beside the runtime or not.
+inputs "{\"noLicenceFile\":{},\"separateDocuments\":{\"poselib\":{\"document\":\"pose/deep/third-party.txt\"}},${COPIED}}"
+generate
+assert_exit 'a document two directories deep fails' 1
+assert_says 'as NOT005' "NOT005 poselib@1.5.0's notices are to be written to pose/deep/third-party.txt"
+
+inputs "{\"noLicenceFile\":{},\"separateDocuments\":{\"poselib\":{\"document\":\"licences/third-party.txt\"}},\"copiedIntoBuild\":[{\"path\":\"licences/r.wasm\",\"package\":\"poselib\",\"file\":\"wasm/r.wasm\",\"by\":\"a plugin\"}]}"
+generate
+assert_exit 'the document itself is not a document of its own' 1
+assert_says 'as NOT005' "NOT005 poselib@1.5.0's notices are to be written to licences/third-party.txt"
+
+# Two works cannot be given one file: the package's, and a vendored work's.
+mkdir -p "${REACT}/engine"
+printf 'wasm' > "${REACT}/engine/e.wasm"
+inputs "{\"noLicenceFile\":{},${OWN},\"copiedIntoBuild\":[{\"path\":\"pose/r.wasm\",\"package\":\"poselib\",\"file\":\"wasm/r.wasm\",\"by\":\"a plugin\"},{\"path\":\"pose/e.wasm\",\"package\":\"react\",\"file\":\"engine/e.wasm\",\"by\":\"a plugin\",\"vendored\":{\"name\":\"Engine\",\"version\":\"3.8.3\",\"licence\":\"MIT\",\"what\":\"the engine\",\"document\":\"pose/third-party.txt\",\"upstream\":[{\"url\":\"u\",\"read\":\"r\",\"text\":\"t\"}]}}]}"
+generate
+assert_exit 'a vendored work asking for the package'\''s document fails' 1
+assert_says 'as NOT005' 'NOT005 pose/e.wasm is Engine@3.8.3, whose notices are to be written to pose/third-party.txt'
+
+# An entry for a package the app no longer ships is stale.
+new_fixture
+inputs '{"noLicenceFile":{},"separateDocuments":{"poselib":{"document":"pose/third-party.txt"}},"copiedIntoBuild":[]}'
+generate
+assert_exit 'an entry for a package that is not in the closure fails' 1
+assert_says 'as NOT004, naming it' 'NOT004 poselib has a `separateDocuments` entry'
+
 # --- A vendored file the bundler writes into the app's own code (#618's review) --
 #
 # three vendors KTX-Parse and zstddec under examples/jsm/libs/ and KTX2Loader

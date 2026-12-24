@@ -82,6 +82,7 @@ import {
   expect,
   test,
   type BrowserContext,
+  type Locator,
   type Page,
   type Response as ServedResponse,
 } from '@playwright/test';
@@ -343,6 +344,16 @@ test.describe('what the worker actually cached', () => {
     expect(POSE_IN_DIST.some((file) => file.endsWith('.task'))).toBe(true);
     expect(POSE_IN_DIST.some((file) => file.endsWith('.wasm'))).toBe(true);
     expect(POSE_IN_DIST.some((file) => file.startsWith('pose/pose-worker-'))).toBe(true);
+    // #4777: and the runtime's own licence texts are there with it, as the
+    // file and as the chunk Credits reads them through. The only notices
+    // chunk under `assets/`, where everything is precached, is the document's.
+    expect(POSE_IN_DIST).toContain('pose/third-party.txt');
+    expect(POSE_IN_DIST.filter((file) => /^pose\/third-party-[^/]+\.js$/.test(file))).toHaveLength(
+      1,
+    );
+    expect(
+      EXPECTED_PRECACHE.filter((file) => /^assets\/third-party-[^/]+\.js$/.test(file)),
+    ).toHaveLength(1);
     expect(precached.filter((entry) => entry.startsWith('pose/'))).toEqual([]);
   });
 
@@ -457,6 +468,175 @@ test.describe('the third-party notices, in the built output — #664', () => {
     });
     expect(fallback.status()).toBe(200);
     expect(await fallback.text()).toContain('id="root"');
+  });
+
+  test('shows the pose library’s licence texts on the credits screen, read from pose/ — #4777', async ({
+    page,
+  }) => {
+    // The texts are a chunk of their own under `pose/`, which the precache
+    // leaves out ("what the worker actually cached", above), so this is asked
+    // with the network on, which is how a browser reads them: nothing is
+    // fetched until a rider opens them, and what the screen then shows is the
+    // document the server has beside the runtime, byte for byte.
+    const chunks: string[] = [];
+    page.on('response', (response) => {
+      if (/\/pose\/third-party-[^/]+\.js$/.test(new URL(response.url()).pathname)) {
+        chunks.push(response.url());
+      }
+    });
+    await page.goto(`${PRODUCT_ORIGIN}/#/about/credits`);
+    await expect(page.locator('h1')).toHaveText('Credits');
+    const disclosure = page.locator('[data-terms="software"] details', {
+      has: page.locator('summary', { hasText: 'Read the pose library’s licence texts' }),
+    });
+    await expect(disclosure).not.toHaveAttribute('open');
+    expect(chunks).toEqual([]);
+    await disclosure.locator('summary').click();
+    const shown = page.locator('[data-terms="software"] [data-pose-notices-document]');
+    await expect(shown).toBeVisible();
+
+    const served = await page.request.get(`${PRODUCT_ORIGIN}/pose/third-party.txt`, AS_TEXT);
+    expect(served.status()).toBe(200);
+    const document = await served.text();
+    expect(document).toContain('Name: @mediapipe/tasks-vision\n');
+    expect(await shown.textContent()).toBe(document);
+    expect(chunks).toHaveLength(1);
+    expect(page.url()).toBe(`${PRODUCT_ORIGIN}/#/about/credits`);
+  });
+});
+
+/**
+ * The pose library's licence texts with the network off — #4777.
+ *
+ * They are under `pose/`, which the precache leaves out, so what makes them
+ * readable in a basement is that the side camera's first picture keeps them
+ * (`late-ports.ts`, `offline/kept-text.ts`). Asked of the product as a rider
+ * uses it: two pages of `dist` paired through the codes each draws, the
+ * phone's pictures looked at by the real model, the browser closed, and
+ * Credits opened in a new one that never had a network.
+ *
+ * The first case is the control for the second: the same screen, on a device
+ * that has not used the camera, cannot show them.
+ */
+test.describe('the pose library’s licence texts, offline — #4777', () => {
+  const TEXTS = readFileSync(join(DIST, 'pose/third-party.txt'), 'utf8');
+
+  /** Open Credits with the network off, and the disclosure of the texts on it. */
+  async function openTextsOffline(opened: Session): Promise<Locator> {
+    await opened.context.setOffline(true);
+    await opened.page.goto(`${PRODUCT_ORIGIN}/#/about/credits`);
+    await expect(opened.page.locator('h1')).toHaveText('Credits');
+    const software = opened.page.locator('[data-terms="software"]');
+    await software.getByText('Read the pose library’s licence texts', { exact: true }).click();
+    return software;
+  }
+
+  /**
+   * Give every page a camera whose picture is whatever `__oylShow` last drew,
+   * so that one page's camera can be pointed at the other page's code. The
+   * flags' synthetic camera shows a pattern, and cannot be pointed at anything.
+   */
+  function cameraOnACanvas(): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    canvas.height = 720;
+    let modules = { size: 1, path: '' };
+    const draw = (): void => {
+      const context = canvas.getContext('2d');
+      if (context === null) return;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const scale = Math.floor(canvas.width / modules.size);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      context.fillStyle = '#000000';
+      context.fill(new Path2D(modules.path));
+    };
+    // Again and again: a canvas nobody draws on sends its stream no frames.
+    setInterval(draw, 100);
+    Object.assign(window, {
+      __oylShow: (shown: { size: number; path: string }) => {
+        modules = shown;
+      },
+    });
+    navigator.mediaDevices.getUserMedia = () => {
+      draw();
+      return Promise.resolve(canvas.captureStream(10));
+    };
+  }
+
+  /** Point `to`'s camera at the code `from` is showing. */
+  async function pointAtCode(from: Page, to: Page): Promise<void> {
+    const code = from.locator('svg[data-oyl-pairing-code]');
+    await expect(code).toBeVisible();
+    const shown = await code.evaluate((svg) => ({
+      size: Number(svg.getAttribute('viewBox')?.split(' ')[2]),
+      path: svg.querySelector('.oyl-pairing-code__ink')?.getAttribute('d') ?? '',
+    }));
+    await to.evaluate((modules) => {
+      (window as unknown as { __oylShow: (shown: typeof modules) => void }).__oylShow(modules);
+    }, shown);
+  }
+
+  test('cannot be read on a device that has not used the side camera, and the screen says so', async () => {
+    const opened = await session(profile);
+    try {
+      const software = await openTextsOffline(opened);
+      await expect(software).toContainText(
+        'The pose library’s licence texts could not be read just now.',
+      );
+      await expect(software.locator('[data-pose-notices-document]')).toHaveCount(0);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test('are read in full once the side camera has been used, with Credits never opened before', async () => {
+    const own = mkdtempSync(join(tmpdir(), 'oyl-offline-pose-'));
+    const used = await session(own);
+    try {
+      await used.context.addInitScript(cameraOnACanvas);
+      const tablet = used.page;
+      await tablet.goto(`${PRODUCT_ORIGIN}/#/camera`);
+      await waitForPrecache(tablet, EXPECTED_PRECACHE.length);
+      await waitForController(tablet);
+      await tablet.getByLabel(/I have read what happens to anyone else in the room/).check();
+      await tablet.getByRole('button', { name: 'Allow the camera on this device' }).click();
+      await tablet.getByRole('button', { name: 'Pair a phone' }).click();
+
+      const phone = await used.context.newPage();
+      await phone.goto(`${PRODUCT_ORIGIN}/#/camera/side`);
+      await phone.getByLabel(/I have read what happens to anyone else in the room/).check();
+      await phone.getByRole('button', { name: 'Turn the camera on to set it up' }).click();
+      await pointAtCode(tablet, phone);
+      await pointAtCode(phone, tablet);
+      await tablet.getByRole('button', { name: 'Read the phone’s code' }).click();
+
+      await tablet.getByRole('button', { name: 'Start filming' }).click();
+      // The first picture is here and the model was started for it. Not waited
+      // for further: a slow runner spends its seconds loading the model, and
+      // the texts do not depend on it (`pose.browser.spec.ts` has the model).
+      await expect(tablet.locator('[data-oyl-side-pictures]')).toHaveAttribute(
+        'data-oyl-side-pictures',
+        /^(loading|ready)$/,
+      );
+      await expect
+        .poll(() => tablet.evaluate(async () => (await caches.match('pose/third-party.txt'))?.ok))
+        .toBe(true);
+    } finally {
+      await used.close();
+    }
+
+    const later = await session(own);
+    try {
+      const software = await openTextsOffline(later);
+      const shown = software.locator('[data-pose-notices-document]');
+      await expect(shown).toBeVisible();
+      expect(await shown.textContent()).toBe(TEXTS);
+    } finally {
+      await later.close();
+      rmSync(own, { recursive: true, force: true });
+    }
   });
 });
 

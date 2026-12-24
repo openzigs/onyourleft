@@ -30,6 +30,8 @@
  * from it. `notices-document.test.ts` reads both back and compares them.
  */
 
+import { keepText, keptText } from '../offline/kept-text';
+
 /** The document, verbatim, as the generator wrote it. */
 export async function loadNoticesDocument(): Promise<string> {
   const module = await import('../../public/licences/third-party.txt?raw');
@@ -51,4 +53,38 @@ export async function loadNoticesDocument(): Promise<string> {
 export async function loadRoutingNoticesDocument(): Promise<string> {
   const module = await import('../../public/routing/third-party.txt?raw');
   return module.default;
+}
+
+/**
+ * The pose library's licence texts, verbatim, as the generator wrote them
+ * beside the document (#4777): everything `@mediapipe/tasks-vision` ships as
+ * its notice, which the document names rather than carries
+ * (`third-party-notices.json` §`separateDocuments`). From 1.5.0 that is a
+ * `NOTICE` of 1.4 MB, and in the precached document and its chunk it would be
+ * about 2.7 MB of every web rider's first visit, for a side camera most riders
+ * never pair.
+ *
+ * ⚠️ **Its chunk goes under `pose/`, with the runtime** (`vite.config.ts`
+ * §`chunkFileNames`, `tools/routing/runtime-assets.ts`), which the precache
+ * leaves out. So what is read is also kept (`offline/kept-text.ts`), and the
+ * kept copy answers when the chunk cannot be fetched. `late-ports.ts` calls
+ * this when the pose model starts, so a rider who has used the side camera can
+ * read the texts offline without having opened them before. Offline on a
+ * device that has done neither they cannot be read, which the screen says. The
+ * Android and iOS apps carry the chunk like every other file.
+ *
+ * The kept copy is the version last read on this device, which it names in its
+ * first lines; the chunk is asked first, so online it is always this build's.
+ */
+export async function loadPoseNoticesDocument(): Promise<string> {
+  const name = 'pose/third-party.txt';
+  try {
+    const { default: text } = await import('../../public/pose/third-party.txt?raw');
+    void keepText(name, text);
+    return text;
+  } catch (cause) {
+    const kept = await keptText(name);
+    if (kept === undefined) throw cause;
+    return kept;
+  }
 }

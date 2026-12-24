@@ -333,6 +333,7 @@ import {
 } from './facade';
 import { settlingBasisWorker } from './basis-worker';
 import { FRONT_PORCH } from './porch';
+import { withHouseFooting } from './house-footing';
 import { HOUSE_MODELS, placedPoint, placeOnPlot, type HousePlacement } from './house-models';
 import {
   KIT_PIECES,
@@ -32152,6 +32153,10 @@ export interface VillageHouseStats {
  * - **Where.** Its door end toward the road, its front where the
  *   procedural building's is, reaching back over the plot's ground
  *   (`house-models.ts` §`placeOnPlot`). Never stretched.
+ *   Since #4775 its floor is level on a sloping plot and it stands on a
+ *   footing that reaches the ground (`house-footing.ts`, `landform.ts`
+ *   §`footedOn`): the footing is in this mesh, after the model's own
+ *   triangles, and in the model's price.
  * - **Painted** by its plot's wall entry as a model wears a paint
  *   (`building-paint.ts` §`lotModelPaint`), with #621's tint, as a vertex
  *   colour: neighbours are other hues.
@@ -32166,6 +32171,11 @@ export interface VillageHouseStats {
 export class VillageHouseBelt {
   readonly mesh: Mesh;
   readonly #houses: RealisticHouses | undefined;
+  /**
+   * Each model with its footing under it — #4775, `house-footing.ts`: what a
+   * plot is drawn as and priced at, made once.
+   */
+  readonly #footed: readonly HouseGeometry[];
   readonly #position: BufferAttribute;
   readonly #normal: BufferAttribute;
   readonly #uv: BufferAttribute;
@@ -32197,6 +32207,7 @@ export class VillageHouseBelt {
   /** @param houses the house models and their atlas (#1585); without them nothing is modelled. */
   constructor(houses: RealisticHouses | undefined) {
     this.#houses = houses;
+    this.#footed = (houses?.models ?? []).map((model) => withHouseFooting(model));
     if (houses !== undefined) {
       for (const kind of STRUCTURE_KINDS) this.#price.set(kind, realisticStructureTriangles(kind));
     }
@@ -32296,7 +32307,7 @@ export class VillageHouseBelt {
     let spent = 0;
     for (let rank = 0; rank < count; rank += 1) {
       const item = items[this.#order[rank] as number] as ScatterItem;
-      const model = item.house === undefined ? undefined : houses?.models[item.house];
+      const model = item.house === undefined ? undefined : this.#footed[item.house];
       if (model === undefined || item.kind !== 'building') {
         spent += this.#price.get(item.kind) ?? price;
       }
@@ -32312,7 +32323,7 @@ export class VillageHouseBelt {
       for (let rank = 0; rank < count; rank += 1) {
         const at = this.#order[rank] as number;
         const item = items[at] as ScatterItem;
-        const model = item.house === undefined ? undefined : houses?.models[item.house];
+        const model = item.house === undefined ? undefined : this.#footed[item.house];
         if (model === undefined || (item.kind === 'building') === blocks) continue;
         // A block's own price is already spent; its model costs the difference.
         const kind = this.#price.get(item.kind) ?? price;
@@ -32413,7 +32424,7 @@ export class VillageHouseBelt {
   /** Writes one plot's model from vertex `at`, and its ground blob; returns the vertex after it. */
   #append(item: ScatterItem, at: number): number {
     const index = item.house ?? -1;
-    const geometry = this.#houses?.models[index];
+    const geometry = this.#footed[index];
     const model = HOUSE_MODELS[index];
     if (geometry === undefined || model === undefined) return at;
     const front = STRUCTURE_FOOTPRINTS[item.kind as StructureKind].front;
