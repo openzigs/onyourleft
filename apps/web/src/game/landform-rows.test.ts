@@ -59,6 +59,13 @@ import { corridorOrigin, roadCorridor } from './terrain';
 // with their constants. Only the storage differs: each ground has its own
 // here, where the product lends one. `fannedPairs` is the product's, which
 // the change did not touch.
+//
+// `topOfRowPairBefore` and `heightInBefore` are the triangle reading, which
+// #4709 did not change either: they are copied only so the comparison can be
+// exact. When the triangle reading is changed on purpose (`heightIn`'s
+// tolerance, `QUAD_SLACK_METRES`), copy those two and their constants from the
+// product again; the cases here that turn red for that are not a fault in the
+// row search.
 // ---------------------------------------------------------------------------
 
 const COLUMNS = TERRAIN_COLUMN_OFFSETS.length;
@@ -934,6 +941,13 @@ describe('a limit is loosened by a margin, which keeps the points on the very ed
  * the limits. `groundHeightReader` copies each table once with
  * `Float64Array.from`, so here that hands back a copy that counts what it is
  * asked for. It says how much work the search does and no clock is read.
+ *
+ * **The set-up is counted.** The reader is built while the copies count, so
+ * what `rowLimits` looks up to make a ground's limits is in the total: 5 900 to
+ * 7 020 numbers for the grounds below, 7 to 9 a point over the 774 or 804
+ * points {@link near} gives. {@link numbersReadBefore} counts none of its own
+ * set-up, so the comparison leans against the reading now, and a bound here
+ * moves with how many points share one ground's set-up.
  */
 function numbersRead(mesh: TerrainMesh, points: readonly number[]): number {
   let read = 0;
@@ -949,9 +963,13 @@ function numbersRead(mesh: TerrainMesh, points: readonly number[]): number {
     .spyOn(Float64Array, 'from')
     .mockImplementation(((source: ArrayLike<number>) =>
       counting(copy(source))) as typeof Float64Array.from);
-  // A ground of its own: the product keeps one reader a ground.
-  const reader = groundHeightReader({ ...mesh });
-  from.mockRestore();
+  let reader: (x: number, z: number) => number;
+  try {
+    // A ground of its own: the product keeps one reader a ground.
+    reader = groundHeightReader({ ...mesh });
+  } finally {
+    from.mockRestore();
+  }
   for (let point = 0; point < points.length; point += 2) {
     reader(points[point] as number, points[point + 1] as number);
   }
@@ -1007,8 +1025,10 @@ function nearRoadPoints(mesh: TerrainMesh, bands: number, every: number): number
 /**
  * The most numbers a reading may look up for a point beside a straight road:
  * **68**. It looks up 65: five cuts of the ground's 34 boxes, then one box and
- * its four pairs of rows. Before, it was 111 on a road running north, 518 on
- * one turned 20° and 666 on one at 45°.
+ * its four pairs of rows, and the point's share of making the ground's limits,
+ * which {@link numbersRead} counts (7 to 9 of the 65). Before, it was 111 on a
+ * road running north, 518 on one turned 20° and 666 on one at 45°, with no
+ * set-up counted.
  */
 const READ_ON_A_STRAIGHT = 68;
 

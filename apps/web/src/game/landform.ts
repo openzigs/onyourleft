@@ -2236,9 +2236,8 @@ const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
  * a street name), so it stands on the street as `nearby-streets.ts`
  * §`layOnDrawnGround` lays it. The row crossings, block boxes and row limits
  * (#4709) are copied out of the lent storage once, so the reader stays valid
- * through the frame
- * whatever else reads the ground in between; the mesh itself is lent, so not
- * past the frame it was built in.
+ * through the frame whatever else reads the ground in between; the mesh itself
+ * is lent, so not past the frame it was built in.
  *
  * One reader a mesh (#4355's review): the parked cars, the crossing cars and
  * the street names of one frame share it, and the copies and the pass over
@@ -2682,7 +2681,7 @@ function rowLimits(
     limitsLent[block * 2] = least - CROSSING_SLACK_METRES - margin;
     limitsLent[block * 2 + 1] = most + CROSSING_SLACK_METRES + margin;
   }
-  cutLimits(across, bounds, pairs, 0, count);
+  cutLimits(across, bounds, 0, count);
   return limitsLent;
 }
 
@@ -2691,13 +2690,7 @@ function rowLimits(
  * `to` into two halves, and for every cut inside each half: the cuts
  * {@link groundTop} makes, which halves the same way.
  */
-function cutLimits(
-  across: Float64Array,
-  bounds: Float64Array,
-  pairs: number,
-  from: number,
-  to: number,
-): void {
+function cutLimits(across: Float64Array, bounds: Float64Array, from: number, to: number): void {
   if (to - from < 2) return;
   const middle = (from + to) >> 1;
   const row = middle * BLOCK_PAIRS;
@@ -2711,7 +2704,8 @@ function cutLimits(
   }
   let most = Number.NEGATIVE_INFINITY;
   for (let block = from; block < middle; block += 1) {
-    const last = Math.min(pairs, (block + 1) * BLOCK_PAIRS);
+    // Never past the ground's last pair: its short last box is in no earlier half.
+    const last = (block + 1) * BLOCK_PAIRS;
     most = Math.max(
       most,
       (limitsLent[block * 2 + 1] as number) - leastGap(across, last, row, bounds, block * 4),
@@ -2722,8 +2716,8 @@ function cutLimits(
   limitsLent[cut + 1] = most;
   boxOfRun(bounds, from, middle, cut + 2);
   boxOfRun(bounds, middle, to, cut + 6);
-  cutLimits(across, bounds, pairs, from, middle);
-  cutLimits(across, bounds, pairs, middle, to);
+  cutLimits(across, bounds, from, middle);
+  cutLimits(across, bounds, middle, to);
 }
 
 /**
