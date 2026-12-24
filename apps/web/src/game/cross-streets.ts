@@ -2658,6 +2658,14 @@ interface RoadAnswers {
  *   their boxes are read out of one array and no road's answers are looked
  *   up until a thing is within reach of its box. The same roads are asked,
  *   in the same order, and the same answers kept.
+ * - **The list is read every call, and never kept** — #4721. Until then a
+ *   list that was the last call's own array was taken to hold the last
+ *   call's roads, and that array was what the next list was compared with.
+ *   A caller that wrote to its list after handing it in was then read by the
+ *   boxes of the roads it had held: a road put in the place of another was
+ *   passed over or asked as the other, and a road added read past the row's
+ *   end and threw. So each call compares the list with a copy of the last
+ *   one, road by road, and rebuilds the row on the first that differs.
  *
  * `test` is what works an answer out: {@link onSideRoad}, which `scene.ts`
  * passes by name so that `side-road-clearance.test.ts` can count the calls a
@@ -2666,17 +2674,20 @@ interface RoadAnswers {
 export function sideRoadClearance(test: typeof onSideRoad): SideRoadClearance {
   const answers = new Map<SideRoad, RoadAnswers>();
   let entries = 0;
-  let held: readonly SideRoad[] | undefined;
+  /** #4721: the roads of the last call, copied: the caller's list is the caller's to write to. */
+  let held: readonly SideRoad[] = [];
   /** #4709: each held road's answers, and its box's five numbers, in `held`'s order. */
   let heldAnswers: RoadAnswers[] = [];
   let heldBoxes = new Float64Array(0);
   const keep = (roads: readonly SideRoad[]): void => {
-    if (roads === held) return;
-    // #4709: a new list of the same roads in the same order keeps everything.
-    const same =
-      held?.length === roads.length && roads.every((road, index) => road === held?.[index]);
-    held = roads;
+    // #4709: a list of the same roads in the same order keeps everything.
+    // #4721: read road by road on every call, the last call's own array too.
+    let same = roads.length === held.length;
+    for (let index = 0; same && index < roads.length; index += 1) {
+      same = roads[index] === held[index];
+    }
     if (same) return;
+    held = [...roads];
     const inView = new Set(roads);
     for (const [road, kept] of answers) {
       if (inView.has(road)) continue;
