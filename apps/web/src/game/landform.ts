@@ -2394,9 +2394,8 @@ export function standingOnGround<
     let stands = y;
     const footprint = footprintOf?.(item);
     if (footprint?.cut !== undefined) {
-      // #4775: a level floor on a footing, or nothing. @see footedOn
+      // #4775: a level floor on a footing. @see footedOn
       stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
-      if (Number.isNaN(stands)) continue;
     } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
@@ -2610,11 +2609,18 @@ export interface GroundedFootprint {
  * Where a building with a footing stands on this frame's ground — #4775, as
  * a house on a sloping plot does: its floor level, on the lowest ground under
  * its corners and its point where that buries no corner more than `cut`, and
- * otherwise `cut` under the highest, its low side then on its footing. `NaN`
- * where the lowest is further below the floor than the footing reaches: the
- * plot is left empty. `settlements.ts` §`modelStands` keeps a model off a
- * plot that steep when the plot is planned, so that is a plot whose drawn
- * ground is not the ground it was planned on.
+ * otherwise `cut` under the highest, its low side then on its footing — but
+ * never higher than its footing reaches the lowest ground, so no corner is
+ * over air whatever the ground does.
+ *
+ * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
+ * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
+ * than its cut and its footing hold when the plot is PLANNED, so past that
+ * here is a plot whose drawn ground is not the ground it was planned on: a
+ * village along a way out of an open-world junction, on the ground of the
+ * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
+ * of a frame's 63 models went, and came back as the rider moved; set deeper
+ * into its uphill ground than `cut`, a house stays where it is.
  *
  * Continuous in every height it reads, so the house does not step between
  * frames as the drawn ground's rows move under it. A corner over no ground
@@ -2652,8 +2658,7 @@ function footedOn(
     if (ground < lowest) lowest = ground;
     if (ground > highest) highest = ground;
   }
-  const floor = Math.max(lowest, highest - cut);
-  return floor - lowest > footprint.depth ? Number.NaN : floor;
+  return Math.min(Math.max(lowest, highest - cut), lowest + footprint.depth);
 }
 
 /**

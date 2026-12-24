@@ -15,10 +15,12 @@
  *
  * - **How it stands** is `landform.ts` §`footedOn`, by the two lengths here
  *   (`settlements.ts` §`groundedFootprintOf`): its floor no more than
- *   {@link HOUSE_CUT_METRES} under the highest ground at a corner, and where
- *   the lowest is further below that than the footing reaches, the plot is
- *   drawn as its kind — the 9 m procedural house, which has a foundation of
- *   its own (`settlements.ts` §`modelStands`) — or left empty.
+ *   {@link HOUSE_CUT_METRES} under the highest ground at a corner. A plot
+ *   whose ground falls further than the two hold is planned as its kind —
+ *   the 9 m procedural house, which has a foundation of its own
+ *   (`settlements.ts` §`modelStands`) — and where a frame draws other ground
+ *   than a plot was planned on, the floor stays within the footing's reach
+ *   of the lowest ground and the uphill side is cut in deeper.
  * - **What it costs** is two triangles an edge, in the model's own mesh and
  *   material: no draw call, and priced with the model in the structure term
  *   (`three-renderer.ts` §`VillageHouseBelt`).

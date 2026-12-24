@@ -41,9 +41,9 @@ export function footingCorners(
   );
 }
 
-/** Where the rule stands a piece over `ground`, and what it read. `floor` is `undefined` where it is left out. */
+/** Where the rule stands a piece over `ground`, and what it read. */
 export interface FootedOnGround {
-  readonly floor: number | undefined;
+  readonly floor: number;
   /** The lowest and the highest ground it read, under its corners and its point. */
   readonly lowest: number;
   readonly highest: number;
@@ -52,8 +52,9 @@ export interface FootedOnGround {
 /**
  * The rule: a level floor on the lowest ground under its corners and its
  * point where that buries no corner more than the cut, otherwise the cut
- * under the highest; left out where the lowest is further below the floor
- * than the footing reaches. A corner over no ground (`NaN`) is no evidence.
+ * under the highest, and never further above the lowest than the footing
+ * reaches. A corner over no ground (`NaN`) is no evidence; `undefined` over
+ * no ground at its point, where nothing stands.
  */
 export function footedOver(
   ground: (x: number, z: number) => number,
@@ -67,6 +68,6 @@ export function footedOver(
   );
   const lowest = Math.min(...read);
   const highest = Math.max(...read);
-  const floor = Math.max(lowest, highest - outline.cut);
-  return { floor: floor - lowest > outline.depth ? undefined : floor, lowest, highest };
+  const floor = Math.min(Math.max(lowest, highest - outline.cut), lowest + outline.depth);
+  return { floor, lowest, highest };
 }
