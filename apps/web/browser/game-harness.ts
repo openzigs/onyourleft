@@ -11142,8 +11142,15 @@ function distanceFadeProbe(
       }
       return columns.length === 0 ? [] : [{ metres, y, columns, inFrame }];
     });
+  // A scene is settled on the page's own frame and drawn ONCE on the large
+  // one before it is read: what settles (a program built, a window baked) does
+  // not depend on the frame's size, and a large frame is four of the page's to
+  // draw. Four large frames a scene made this probe three times its cost.
   const whole = (scene: SceneFrame): Uint8Array => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    view.resize(page.width, page.height);
+    for (let at = 0; at < 3; at += 1) view.render(scene);
+    view.resize(page.width * FADE_FRAME_SCALE, page.height * FADE_FRAME_SCALE);
+    view.render(scene);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
   const compared = (
