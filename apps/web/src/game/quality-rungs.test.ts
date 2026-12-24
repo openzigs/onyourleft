@@ -315,6 +315,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   GroundBlobBelt: { core: 'the scenery’s grounding, which goes with what it grounds' },
   HorizonRing: { core: 'the horizon the fog fades into' },
   SkyDome: { core: 'the stylised sky' },
+  SkyBackdrop: { core: 'the realistic sky, which every realistic rung draws' },
   WorldLamps: { core: 'the sun and the ambient' },
   BridgeBelt: { core: 'the bridges the road crosses' },
   GantryBelt: { core: 'the start and finish lines' },
