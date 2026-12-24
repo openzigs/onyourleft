@@ -2497,7 +2497,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         hill, and at bends a piece came and went at the
                         limit). An end over no ground, or more than
                         §`BOUNDARY_STEEPEST` off its middle (another leg's
-                        sheet at a hairpin), is no evidence; a dip under its
+                        sheet at a hairpin), is no evidence, and the piece
+                        runs straight on through its middle, but is LEFT OUT
+                        where that end would hang above a lower sheet; a dip under its
                         middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
                         the chain-link reaches 0.29 m below its point, every
                         other shape 0.4 m, `boundary-shapes.test.ts`) lowers

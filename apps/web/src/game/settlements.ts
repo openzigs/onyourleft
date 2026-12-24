@@ -641,7 +641,8 @@ export const BOUNDARY_FOOT_METRES = 0.25;
  * a hairpin or the face of a cutting. An end further off its middle than
  * this is no evidence of the piece's ground, as an end over no ground is
  * none, and the piece runs straight through its middle from its other end
- * (`landform.ts` §`runAlong`); it is not left out.
+ * (`landform.ts` §`runAlong`). It is left out only where that end would then
+ * stand in the air above the ground under it.
  */
 export const BOUNDARY_STEEPEST = 1;
 
