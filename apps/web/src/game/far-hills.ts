@@ -96,14 +96,69 @@ function ringNoise(seed: number, cells: number, at: number): number {
   return a + (b - a) * eased;
 }
 
-/** The same in two directions: round the ring across, free up and down. */
-function landNoise(seed: number, cells: number, at: number, up: number): number {
-  const row = Math.floor(up);
-  const share = up - row;
-  const eased = share * share * (3 - 2 * share);
-  const low = ringNoise(slotHash(seed, row, 1), cells, at);
-  const high = ringNoise(slotHash(seed, row + 1, 1), cells, at);
-  return low + (high - low) * eased;
+/**
+ * The same in two directions: round the ring across, free up and down, read by
+ * the picture's columns. Each row of nodes is worked out across the whole
+ * picture once and kept, and {@link raise} finds the two a whole row of texels
+ * lies between, so a texel costs two reads and no hash: worked out texel by
+ * texel the picture took a second on a desktop, and a rider would have waited
+ * for it.
+ */
+class LandNoise {
+  readonly #seed: number;
+  readonly #cells: number;
+  readonly #lines = new Map<number, Float32Array>();
+  #row = Number.NaN;
+  #eased = 0;
+  #low: Float32Array = new Float32Array(0);
+  #high: Float32Array = new Float32Array(0);
+
+  constructor(seed: number, cells: number) {
+    this.#seed = seed;
+    this.#cells = cells;
+  }
+
+  /** Reads at `up` from here on. */
+  raise(up: number): void {
+    const row = Math.floor(up);
+    const share = up - row;
+    this.#eased = share * share * (3 - 2 * share);
+    if (row === this.#row) return;
+    this.#row = row;
+    this.#low = this.#line(row);
+    this.#high = this.#line(row + 1);
+  }
+
+  at(column: number): number {
+    const low = this.#low[column] as number;
+    return low + ((this.#high[column] as number) - low) * this.#eased;
+  }
+
+  #line(row: number): Float32Array {
+    let line = this.#lines.get(row);
+    if (line === undefined) {
+      line = ringLine(slotHash(this.#seed, row, 1), this.#cells);
+      this.#lines.set(row, line);
+    }
+    return line;
+  }
+}
+
+/** {@link ringNoise} at every column of the picture. */
+function ringLine(seed: number, cells: number): Float32Array {
+  const nodes = Float32Array.from({ length: cells }, (_, node) =>
+    uniformFrom(slotHash(seed, node, 0), 0),
+  );
+  const line = new Float32Array(HILLS_PICTURE_WIDTH);
+  for (let column = 0; column < HILLS_PICTURE_WIDTH; column += 1) {
+    const place = ((column + 0.5) / HILLS_PICTURE_WIDTH) * cells;
+    const from = Math.floor(place);
+    const share = place - from;
+    const a = nodes[from] as number;
+    const b = nodes[(from + 1) % cells] as number;
+    line[column] = a + (b - a) * share * share * (3 - 2 * share);
+  }
+  return line;
 }
 
 /** A ridge's crest at `at` of the way through the picture, in degrees above the eye. */
@@ -131,71 +186,129 @@ export interface HillsPicture {
   readonly data: Uint8Array;
 }
 
-/** What one texel of land is, before it is a byte. All shares from 0 to 1. */
-interface LandTexel {
-  tone: number;
-  wood: number;
-  away: number;
-  lie: number;
+/** Everything of one ridge that is worked out once for the whole picture. */
+interface RidgeLand {
+  readonly seed: number;
+  /** How near it is: 1 for the far one, and nearly three times as big for the nearest. */
+  readonly near: number;
+  readonly away: number;
+  readonly acrossCells: number;
+  readonly crest: Float32Array;
+  readonly lowest: number;
+  readonly highest: number;
+  /** How fast the ridge's own shape falls to the right at each column. */
+  readonly fall: Float32Array;
+  readonly bend: LandNoise;
+  readonly sway: LandNoise;
+  readonly broken: LandNoise;
+  readonly crowns: LandNoise;
+  readonly stands: LandNoise;
+  readonly copses: LandNoise;
+  readonly folds: LandNoise;
 }
 
-/** The land at `at` of the way through the picture and `degrees` above the eye. */
-function landTexel(at: number, degrees: number, crests: readonly number[], into: LandTexel): void {
-  let ridge = 0;
-  for (let each = HILLS_RIDGES.length - 1; each > 0; each -= 1) {
-    if (degrees < (crests[each] as number)) {
-      ridge = each;
+/** Over how many columns the fall of the ground is read. */
+const FALL_COLUMNS = 6;
+
+function ridgeLand(ridge: number): RidgeLand {
+  const { hills, away } = HILLS_RIDGES[ridge] as (typeof HILLS_RIDGES)[number];
+  const seed = fmix32(0x9d2c + ridge * 17);
+  const near = 1 + 1.8 * (1 - away);
+  const crest = Float32Array.from({ length: HILLS_PICTURE_WIDTH }, (_, column) =>
+    ridgeCrest(ridge, (column + 0.5) / HILLS_PICTURE_WIDTH),
+  );
+  return {
+    seed,
+    near,
+    away,
+    acrossCells: Math.round(104 / near),
+    crest,
+    lowest: crest.reduce((low, height) => Math.min(low, height)),
+    highest: crest.reduce((high, height) => Math.max(high, height)),
+    fall: crest.map((height, column) => {
+      const next = crest[(column + FALL_COLUMNS) % HILLS_PICTURE_WIDTH] as number;
+      return height - next;
+    }),
+    bend: new LandNoise(seed + 3, hills * 5),
+    sway: new LandNoise(seed + 4, hills * 8),
+    broken: new LandNoise(seed + 6, 200),
+    crowns: new LandNoise(seed + 7, 420),
+    stands: new LandNoise(seed + 8, hills * 10),
+    copses: new LandNoise(seed + 10, hills * 30),
+    folds: new LandNoise(seed + 9, hills * 5),
+  };
+}
+
+/** Sets a ridge's noises to a row of the picture, `degrees` above the eye. */
+function raiseTo(ridge: RidgeLand, degrees: number): void {
+  ridge.bend.raise(degrees);
+  ridge.sway.raise(degrees * 2);
+  ridge.broken.raise(degrees * 5);
+  ridge.crowns.raise(degrees * 6);
+  ridge.copses.raise((degrees / ridge.near) * 3);
+  ridge.folds.raise(degrees * 0.9);
+}
+
+/** The land at `column` of the picture and `degrees` above the eye, into `data` at `to`. */
+function writeLand(
+  ridges: readonly RidgeLand[],
+  column: number,
+  degrees: number,
+  data: Uint8Array,
+  to: number,
+): void {
+  let at = 0;
+  for (let each = ridges.length - 1; each > 0; each -= 1) {
+    if (degrees < ((ridges[each] as RidgeLand).crest[column] as number)) {
+      at = each;
       break;
     }
   }
-  const { hills, away } = HILLS_RIDGES[ridge] as (typeof HILLS_RIDGES)[number];
-  const seed = fmix32(0x9d2c + ridge * 17);
-  // How near a ridge is: 1 for the far one, and nearly three times as big for the nearest.
-  const near = 1 + 1.8 * (1 - away);
-  const below = (crests[ridge] as number) - degrees;
+  const ridge = ridges[at] as RidgeLand;
+  const { seed, near, acrossCells } = ridge;
+  const below = (ridge.crest[column] as number) - degrees;
   // The fields. They lie along the ridge, seen nearly edge on, so each is
   // several times as wide as it is tall; their bounds climb and dip with the
   // ground, and no two rows are cut at the same places.
-  const bend = (landNoise(seed + 3, hills * 5, at, degrees) - 0.5) * 2.4;
+  const bend = (ridge.bend.at(column) - 0.5) * 2.4;
   const upSlope = (below / near) * 1.7 + bend;
   const row = Math.floor(upSlope);
-  const acrossCells = Math.round(104 / near);
   const across =
-    at * acrossCells +
+    ((column + 0.5) / HILLS_PICTURE_WIDTH) * acrossCells +
     uniformFrom(slotHash(seed, row, 5), 0) +
-    (landNoise(seed + 4, hills * 8, at, degrees * 2) - 0.5) * 0.9;
-  const column = Math.floor(across);
-  const wrapped = ((column % acrossCells) + acrossCells) % acrossCells;
-  const field = slotHash(seed + 5, wrapped, row);
+    (ridge.sway.at(column) - 0.5) * 0.9;
+  const cell = Math.floor(across);
+  const field = slotHash(seed + 5, ((cell % acrossCells) + acrossCells) % acrossCells, row);
   // A hedge between one field and the next, thin and broken.
   const edge = Math.min(
-    (Math.min(across - column, column + 1 - across) * (180 / acrossCells)) / (0.14 * near),
+    (Math.min(across - cell, cell + 1 - across) * (180 / acrossCells)) / (0.14 * near),
     (Math.min(upSlope - row, row + 1 - upSlope) * (near / 1.7)) / (0.07 * near),
   );
-  const broken = landNoise(seed + 6, 200, at, degrees * 5);
-  const hedge = edge < 1 && broken > 0.42 ? 0.72 : 0;
-  into.tone = 0.5 + (uniformFrom(field, 0) - 0.5) * 0.96;
+  const hedge = edge < 1 && ridge.broken.at(column) > 0.42 ? 0.72 : 0;
+  const tone = 0.5 + (uniformFrom(field, 0) - 0.5) * 0.96;
   // The woods: stands of their own shape, some of them squared off by a
   // field's edge, and ragged where they end.
-  const crowns = landNoise(seed + 7, 420, at, degrees * 6);
-  const stand =
-    landNoise(seed + 8, hills * 10, at, (degrees / near) * 1.2 + 0.4 * bend) * 0.66 +
-    landNoise(seed + 10, hills * 30, at, (degrees / near) * 3) * 0.34;
-  const wood = stand * 0.62 + uniformFrom(field, 1) * 0.19 + crowns * 0.19;
-  into.wood = Math.max(wood, hedge);
+  ridge.stands.raise((degrees / near) * 1.2 + 0.4 * bend);
+  const stand = ridge.stands.at(column) * 0.66 + ridge.copses.at(column) * 0.34;
+  const wood = stand * 0.62 + uniformFrom(field, 1) * 0.19 + ridge.crowns.at(column) * 0.19;
   // Mist lies at the foot of each ridge, behind the crest of the one before it.
-  into.away =
-    ridge === 0
+  const away =
+    at === 0
       ? 0.8 + 0.2 * Math.min(1, Math.max(0, (degrees - 3.5) / 2.5))
-      : away + 0.16 * Math.min(1, below / 1.4);
-  const step = 1 / HILLS_PICTURE_WIDTH;
-  const relief = (place: number): number =>
-    ringNoise(fmix32(0x4643 + ridge), hills, place) * 0.72 +
-    ringNoise(fmix32(0x4643 + ridge) + 1, hills * 3, place) * 0.21 +
-    landNoise(seed + 9, hills * 5, place, degrees * 0.9) * 0.2;
-  const fall = (relief(at) - relief(at + 6 * step)) / (6 * step * hills);
-  into.lie = Math.min(Math.max(0.5 + fall * 0.34, 0), 1);
+      : ridge.away + 0.16 * Math.min(1, below / 1.4);
+  // Which way the ground falls: with its ridge, and with folds of its own.
+  const next = (column + FALL_COLUMNS) % HILLS_PICTURE_WIDTH;
+  const fold = ridge.folds.at(column) - ridge.folds.at(next);
+  const lie = 0.5 + (ridge.fall[column] as number) * LIE_BY_CREST + fold * LIE_BY_FOLD;
+  data[to] = Math.round(tone * 255);
+  data[to + 1] = Math.round(Math.max(wood, hedge) * 255);
+  data[to + 2] = Math.round(away * 255);
+  data[to + 3] = Math.round(Math.min(Math.max(lie, 0), 1) * 255);
 }
+
+/** How much a degree's fall of the crest, and a fold's whole height, tilt the ground shown. */
+const LIE_BY_CREST = 9;
+const LIE_BY_FOLD = 4;
 
 /**
  * Turns the wood channel's bytes into shares of the picture: a texel's byte
@@ -225,22 +338,28 @@ function evened(data: Uint8Array): void {
  * texel is several pixels on a tablet, and a hard one is a staircase there.
  */
 function softened(data: Uint8Array): void {
-  const row = HILLS_PICTURE_WIDTH * 4;
-  const from = new Uint8Array(data.length);
-  for (const [step, wraps] of [
-    [4, row],
-    [row, data.length],
-  ] as const) {
-    from.set(data);
-    for (let at = 0; at < data.length; at += 1) {
-      if (at % 4 > 1) continue;
-      // Round the ring across; at the top and the foot a row has one neighbour, and itself.
-      const start = at - (at % wraps);
-      const before = at - step >= start ? at - step : wraps === row ? at - step + row : at;
-      const after = at + step < start + wraps ? at + step : wraps === row ? at + step - row : at;
-      data[at] =
-        ((from[before] as number) + 2 * (from[at] as number) + (from[after] as number) + 2) >> 2;
+  const from = data.slice();
+  const wide = HILLS_PICTURE_WIDTH * 4;
+  const mean = (at: number, before: number, after: number): void => {
+    data[at] =
+      ((from[before] as number) + 2 * (from[at] as number) + (from[after] as number) + 2) >> 2;
+  };
+  for (let row = 0; row < data.length; row += wide) {
+    for (let across = 0; across < wide; across += 4) {
+      // Round the ring.
+      const before = row + (across === 0 ? wide - 4 : across - 4);
+      const after = row + (across === wide - 4 ? 0 : across + 4);
+      mean(row + across, before, after);
+      mean(row + across + 1, before + 1, after + 1);
     }
+  }
+  from.set(data);
+  for (let at = 0; at < data.length; at += 4) {
+    // The top row and the foot have one neighbour, and themselves.
+    const before = at < wide ? at : at - wide;
+    const after = at + wide < data.length ? at + wide : at;
+    mean(at, before, after);
+    mean(at + 1, before + 1, after + 1);
   }
 }
 
@@ -250,21 +369,17 @@ let painted: HillsPicture | undefined;
 export function hillsPicture(): HillsPicture {
   if (painted !== undefined) return painted;
   const data = new Uint8Array(HILLS_PICTURE_WIDTH * HILLS_PICTURE_HEIGHT * 4);
-  const texel: LandTexel = { tone: 0, wood: 0, away: 0, lie: 0 };
-  const crests: number[] = [];
-  for (let column = 0; column < HILLS_PICTURE_WIDTH; column += 1) {
-    const at = (column + 0.5) / HILLS_PICTURE_WIDTH;
-    for (let ridge = 0; ridge < HILLS_RIDGES.length; ridge += 1) {
-      crests[ridge] = ridgeCrest(ridge, at);
+  const ridges = HILLS_RIDGES.map((_, ridge) => ridgeLand(ridge));
+  for (let row = 0; row < HILLS_PICTURE_HEIGHT; row += 1) {
+    const degrees = ((row + 0.5) / HILLS_PICTURE_HEIGHT) * HILLS_TOP_DEGREES;
+    // Only the ridges any of this row shows: a row is far under or over the rest.
+    for (let at = ridges.length - 1; at >= 0; at -= 1) {
+      const ridge = ridges[at] as RidgeLand;
+      if (at === 0 || degrees < ridge.highest) raiseTo(ridge, degrees);
+      if (degrees < ridge.lowest) break;
     }
-    for (let row = 0; row < HILLS_PICTURE_HEIGHT; row += 1) {
-      const degrees = ((row + 0.5) / HILLS_PICTURE_HEIGHT) * HILLS_TOP_DEGREES;
-      landTexel(at, degrees, crests, texel);
-      const to = (row * HILLS_PICTURE_WIDTH + column) * 4;
-      data[to] = Math.round(texel.tone * 255);
-      data[to + 1] = Math.round(texel.wood * 255);
-      data[to + 2] = Math.round(texel.away * 255);
-      data[to + 3] = Math.round(texel.lie * 255);
+    for (let column = 0; column < HILLS_PICTURE_WIDTH; column += 1) {
+      writeLand(ridges, column, degrees, data, (row * HILLS_PICTURE_WIDTH + column) * 4);
     }
   }
   softened(data);
@@ -320,6 +435,14 @@ const LAND_SAYS: Readonly<Record<string, { readonly wood: number; readonly field
 /** One lattice place's shares: every segment's wood, and then every segment's fields. */
 function landNode(land: LandClassMask, x: number, z: number, segments: number): Float32Array {
   const node = new Float32Array(segments * 2);
+  if (!land.covered(x, z)) {
+    // A ride that took its map up late keeps out the country the rider can see
+    // (`late-scenery.ts`): out here the map says nothing, however much of it
+    // is known further on, or the hills would change where they stand.
+    node.fill(HILLS_UNMAPPED.woods, 0, segments);
+    node.fill(HILLS_UNMAPPED.fields, segments);
+    return node;
+  }
   for (let segment = 0; segment < segments; segment += 1) {
     const angle = (segment / segments) * Math.PI * 2;
     const dx = Math.cos(angle);

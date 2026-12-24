@@ -319,7 +319,9 @@ export class SkylineShapes {
    * Chooses the skyline seen from `(x, z)` out of `buildings` and writes it,
    * in at most `triangles`. Every building whose {@link skylineCover} can be
    * more than nought before the next choice is written; `whole` holds the
-   * places of the plans the mapped buildings' belt draws.
+   * places of the plans the mapped buildings' belt draws. `late` says that the
+   * ride was drawn without its buildings before now, so that its first skyline
+   * comes out of the haze as they ride, and does not stand up at once.
    */
   choose(
     buildings: MappedBuildings,
@@ -327,6 +329,7 @@ export class SkylineShapes {
     x: number,
     z: number,
     triangles: number,
+    late = false,
   ): void {
     const { plans } = buildings;
     const facts = skylineFacts(buildings);
@@ -364,7 +367,7 @@ export class SkylineShapes {
     this.#wanted = most(filled);
     // A ride's first skyline is simply there; after that the reach only moves.
     const first = this.#of === undefined;
-    this.reach = first ? this.#wanted : Math.min(this.reach, most(full));
+    this.reach = first && !late ? this.#wanted : Math.min(this.reach, most(full));
     this.furthest = limits.furthest;
     this.#of = buildings;
     this.#choseX = x;

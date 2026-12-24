@@ -6755,14 +6755,8 @@ export class HorizonRing {
     side: DoubleSide,
   });
   readonly #mesh: Mesh;
-  /** #4643: what the hills wear where they are drawn as land. @see FarHills */
-  readonly #land = new FarHills(this.#geometry);
-  /**
-   * #4643: a hidden mesh wearing whichever of the two materials the ring does
-   * not. `ThreeGameView.prepare` compiles hidden objects too, so the quality
-   * ladder's step from one to the other builds no program mid-ride.
-   */
-  readonly #spare: Mesh;
+  /** #4643: what the hills wear where they are drawn as land. @see readyLand */
+  #land: { readonly hills: FarHills; readonly spare: Mesh } | undefined;
   readonly #positions = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #colours = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #haze = new Color();
@@ -6796,18 +6790,35 @@ export class HorizonRing {
     this.#mesh = new Mesh(this.#geometry, this.#material);
     this.#mesh.frustumCulled = false;
     this.#mesh.renderOrder = HORIZON_FIRST_RENDER_ORDER;
-    this.#spare = new Mesh(this.#geometry, this.#land.material);
-    this.#spare.frustumCulled = false;
-    this.#spare.visible = false;
   }
 
   addTo(scene: Scene): void {
-    scene.add(this.#mesh, this.#spare);
+    scene.add(this.#mesh);
   }
 
-  /** The hidden mesh in the other material — #4643. For `far-hills-ring.test.ts`. */
-  get spare(): Mesh {
-    return this.#spare;
+  /**
+   * Makes what the hills are drawn as land with — #4643 — and puts its program
+   * in the scene `ThreeGameView.prepare` compiles. Called on every realistic
+   * frame, whatever its rung; it makes it once. The stylised world never asks,
+   * and so never paints the picture.
+   *
+   * The program is held by a hidden mesh wearing whichever of the two
+   * materials the ring does not: `compile` reads hidden objects, so the
+   * quality ladder's step from one to the other builds none mid-ride.
+   */
+  readyLand(): void {
+    if (this.#land !== undefined) return;
+    const hills = new FarHills(this.#geometry);
+    const spare = new Mesh(this.#geometry, hills.material);
+    spare.frustumCulled = false;
+    spare.visible = false;
+    this.#land = { hills, spare };
+    this.#mesh.parent?.add(spare);
+  }
+
+  /** @test-facing the hidden mesh in the other material, for `far-hills-ring.test.ts` */
+  get spare(): Mesh | undefined {
+    return this.#land?.spare;
   }
 
   /**
@@ -6923,10 +6934,11 @@ export class HorizonRing {
     hazeShare = HORIZON_HAZE_SHARE,
     air?: RealisticAir,
     ground = world.groundColour,
-    land?: FarHillsLight,
+    land?: FarHillsLook,
   ): void {
+    if (land !== undefined) this.readyLand();
     this.#wear(land !== undefined);
-    if (land !== undefined) this.#land.light(land, hazeShare);
+    if (land !== undefined) this.#land?.hills.light(land, hazeShare);
     if (this.#built !== relief || this.#floor !== crestFloor) {
       this.#built = relief;
       this.#floor = crestFloor;
@@ -6992,7 +7004,7 @@ export class HorizonRing {
       }
     }
     (this.#geometry.getAttribute('color') as BufferAttribute).needsUpdate = true;
-    if (land !== undefined) this.#land.write(relief, this.#positions, this.#colours);
+    if (land !== undefined) this.#land?.hills.write(relief, this.#positions, this.#colours);
     // Only the ground plane's position follows the camera. In the STYLISED
     // world the heights are the route's, so a rider who climbs rises past the
     // hills rather than with them. In the REALISTIC world that is not so
@@ -7004,19 +7016,22 @@ export class HorizonRing {
 
   /** Puts the ring in the land's material or its plain one, and the spare in the other. */
   #wear(land: boolean): void {
-    this.#mesh.material = land ? this.#land.material : this.#material;
-    this.#spare.material = land ? this.#material : this.#land.material;
+    if (this.#land === undefined) return;
+    const { hills, spare } = this.#land;
+    this.#mesh.material = land ? hills.material : this.#material;
+    spare.material = land ? this.#material : hills.material;
   }
 
   dispose(): void {
     this.#geometry.dispose();
     this.#material.dispose();
-    this.#land.dispose();
+    this.#land?.spare.removeFromParent();
+    this.#land?.hills.dispose();
   }
 }
 
 /** What a frame draws the far hills as country with — #4643. @see HorizonRing.update */
-export interface FarHillsLight {
+export interface FarHillsLook {
   readonly colours: HillColours;
   /** The eye's height, in local metres: where the picture's foot is. */
   readonly eye: number;
@@ -7119,7 +7134,7 @@ class FarHills {
   }
 
   /** This frame's colours and sun, and the haze the far ridge carries. */
-  light(light: FarHillsLight, haze: number): void {
+  light(light: FarHillsLook, haze: number): void {
     const { colours } = light;
     const uniforms = this.#uniforms;
     uniforms.oylHillGround.value.set(...colours.ground);
@@ -32868,14 +32883,15 @@ export class SkylineBelt {
 
   /**
    * Draws what is past `belt`'s buildings, seen from `(x, z)`, in at most
-   * `room()` triangles, asked only when the shapes are chosen again.
+   * `room()` triangles, asked only when the shapes are chosen again. `late` as
+   * {@link SkylineShapes.choose} has it.
    */
-  update(belt: MappedBuildingBelt, x: number, z: number, room: () => number): void {
+  update(belt: MappedBuildingBelt, x: number, z: number, room: () => number, late = false): void {
     const shapes = this.#shapes;
     if (belt !== this.#belt || belt.refills !== this.#refill || shapes.due(belt.buildings, x, z)) {
       this.#belt = belt;
       this.#refill = belt.refills;
-      shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room());
+      shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room(), late);
       const { geometry } = this.#mesh;
       geometry.setDrawRange(0, shapes.vertices);
       for (const attribute of Object.values(geometry.attributes) as BufferAttribute[]) {
@@ -33836,6 +33852,8 @@ class RealisticDrawing {
   #mappedReach: number = MAPPED_BUILDING_REACH_METRES;
   /** #4643: the town in the distance, made with the mapped buildings' materials, and whether the rung draws it. */
   #skyline: SkylineBelt | undefined;
+  /** Whether a frame has been drawn with no mapped buildings: they came, or will, while it rode. */
+  #drawnUnmapped = false;
   #skylineOn = true;
   #shown = true;
   /** Where the belts were added, for the mapped buildings' belt, built later. */
@@ -34159,6 +34177,7 @@ class RealisticDrawing {
       this.#mapped?.setCarried(view !== undefined);
       this.#skyline?.hide();
       this.#capStructures(Number.POSITIVE_INFINITY);
+      this.#drawnUnmapped = true;
       return;
     }
     // #3119: a new set is drawn by the belt this world already has, in its
@@ -34255,6 +34274,7 @@ class RealisticDrawing {
             this.#mappedCap - this.structures.drawnItems - SKYLINE_SPARE_ITEMS,
           ),
         ) * REALISTIC_TRIANGLES.structure,
+      this.#drawnUnmapped,
     );
     return Math.ceil(skyline.triangles / REALISTIC_TRIANGLES.structure);
   }
@@ -36834,8 +36854,10 @@ class ThreeGameView implements GameView {
     ground: number,
     snow: number,
     eye: number,
-  ): FarHillsLight | undefined {
-    if (!this.#horizonIsSky || !this.#quality.surfaceDetail) return undefined;
+  ): FarHillsLook | undefined {
+    if (!this.#horizonIsSky) return undefined;
+    this.#horizon.readyLand();
+    if (!this.#quality.surfaceDetail) return undefined;
     const { sun } = frame.world;
     // As strong as the sun stands to the ground's own light, and gone under cloud.
     const strength =
