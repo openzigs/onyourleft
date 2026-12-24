@@ -15,15 +15,7 @@
 
 import { presetRouteId } from '@onyourleft/store';
 
-import { LIGHT_FILE_VERSION, type StoredBlockEntry } from './light-file';
-
-/** What a route's index says. */
-export interface StoredIndex {
-  readonly route: string;
-  /** The direction toward the sun the light was worked out for: the clear day's, in every season. */
-  readonly sun: { readonly x: number; readonly y: number; readonly z: number };
-  readonly blocks: readonly StoredBlockEntry[];
-}
+import { LIGHT_FILE_VERSION, type StoredBlockEntry, type StoredIndex } from './light-file';
 
 /** The most blocks a route may name: far past the longest built-in route's. */
 const MOST_BLOCKS = 4096;

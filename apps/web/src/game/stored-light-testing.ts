@@ -16,7 +16,7 @@ import {
   type StoredPlaneName,
   type StoredSquare,
 } from './light-file';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 
 /** A square whose planes are each one level throughout, 0 unless `levels` says; its ground at `floor` steps. */
 export function storedSquare(

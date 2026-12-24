@@ -381,10 +381,10 @@ import {
   LIGHT_SQUARE_METRES,
   StoredBlock,
   type StoredBlockEntry,
+  type StoredIndex,
   type StoredPlaneName,
   type StoredSquare,
 } from '../src/game/light-file';
-import type { StoredIndex } from '../src/game/light-index';
 import type { StoredShare } from '../src/game/stored-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
@@ -12268,9 +12268,13 @@ function shadeProbe(
     const taken = (1 - share(place)) / Math.max(1e-6, 1 - deepest);
     return taken > 0.2 && taken < 0.8;
   });
-  // The far side of the road from the tree, past the camera's own lane.
+  // The far side of the road from the tree, past the camera's own lane and
+  // past where the crown's soft shade from above ends. ⚠️ Read back off the
+  // texture on 2026-12-24: 12 of 255 at 4 m, 3 at 5 m, 1 at 6 m and none from
+  // 7 m. From 5 m, as this was, a sample lay in shade too faint to move a byte
+  // until #4688's ground tones put one on the edge of a rounding.
   const open = range(8, 30, 1).flatMap((up) =>
-    range(5, 9, 0.5).map((across) => byteAt(up, across)),
+    range(7.5, 11.5, 0.5).map((across) => byteAt(up, across)),
   );
   const lane = range(8, 30, 0.5).flatMap((up) =>
     range(-3, -1.6, 0.2).map((across) => byteAt(up, across)),

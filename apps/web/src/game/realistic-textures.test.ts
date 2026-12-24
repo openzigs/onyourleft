@@ -77,7 +77,7 @@ import { GROUND_BLOB_LIFT_METRES } from './ground-blob';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import type { GameView, RiderMarker, RidingInputs, SceneFrame } from './port';
 import { readGlb } from './model-bytes-testing';
 import {

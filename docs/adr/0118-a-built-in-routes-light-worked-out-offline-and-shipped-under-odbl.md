@@ -39,7 +39,7 @@ What the accepted ADRs already settle:
 | ADR | What it says | What it settles here |
 |---|---|---|
 | [0012](0012-data-licence.md) D-3 to D-6 | OpenStreetMap-derived data is ODbL and is kept apart from the project's own | The files' licence, if they are a derived database |
-| [0032](0032-licence-data-api-inventory.md) D-5 | A drawn frame is a Produced Work | A picture of a ride with this light owes the credit it already carries |
+| [0032](0032-external-data-for-the-game-world.md) D-5 | A drawn frame is a Produced Work | A picture of a ride with this light owes the credit it already carries |
 | 0054 D-3 | The corridor kept on a device is a Derivative Database and never leaves it | Nothing here: the command reads the archive, not a device |
 | 0056 | The demo may ship a corridor under the ODbL, never committed | That one build, and no other |
 | [0064](0064-built-in-lap-race-circuits-shipped-in-the-app-under-odbl.md), [0065](0065-built-in-delivery-levels-shipped-in-the-app-under-odbl.md), 0112 | Named OpenStreetMap-derived files may be committed and shipped under the ODbL | Those files only: each says *"nothing else"* |

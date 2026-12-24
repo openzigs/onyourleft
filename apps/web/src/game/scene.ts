@@ -307,7 +307,7 @@ import {
 import { NO_WALL_GAPS } from './wall-gaps';
 import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import {
   clearOfDriveways,
   clearOfMappedBuildings,

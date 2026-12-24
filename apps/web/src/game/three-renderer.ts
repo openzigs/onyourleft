@@ -892,9 +892,12 @@ import {
   LIGHT_TURN_SECONDS,
   type StoredWrite,
 } from './stored-light';
-import { lightBlockUrl, readStoredBlock, type StoredBlockEntry } from './light-file';
-// ⚠️ Its types alone: it reads the store's route ids, which the demo must never reach (#1645).
-import type { StoredIndex } from './light-index';
+import {
+  lightBlockUrl,
+  readStoredBlock,
+  type StoredBlockEntry,
+  type StoredIndex,
+} from './light-file';
 import {
   cutPhotographSkyline,
   directionalFogColour,

@@ -45,9 +45,9 @@ import {
   LIGHT_SQUARE_METRES,
   type StoredBlock,
   type StoredBlockEntry,
+  type StoredIndex,
   type StoredSquare,
 } from './light-file';
-import type { StoredIndex } from './light-index';
 
 /** How many squares the window is across: 512 metres. */
 export const LIGHT_WINDOW_SQUARES = 8;

@@ -22,7 +22,7 @@ import { kilograms, watts } from '@onyourleft/domain';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { stripComments } from '../units/no-inline-units';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import type { GameRenderer, SceneFrame } from './port';
 import { fixtureLoopFile } from './presets/fixture-testing';
 import { parsePresetFile } from './presets/preset-file';

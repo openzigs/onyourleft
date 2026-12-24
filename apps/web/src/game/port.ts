@@ -47,7 +47,7 @@ import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
 import type { FieldLifeInView } from './field-life';
 import type { GroundCoverInView } from './ground-cover';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';

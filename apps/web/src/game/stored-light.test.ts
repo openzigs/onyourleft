@@ -21,7 +21,7 @@ import {
   LIGHT_SQUARE_METRES,
   type StoredSquare,
 } from './light-file';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import {
   agreement,
   airTexels,

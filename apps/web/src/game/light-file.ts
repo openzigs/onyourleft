@@ -46,6 +46,18 @@ export function lightBlockUrl(route: string, entry: StoredBlockEntry, base = '/'
   return `${base}light/${route}/${String(entry.bx)}_${String(entry.bz)}.${entry.digest}.light`;
 }
 
+/**
+ * What a route's index says — `light-index.ts` reads one. Here, and not
+ * there: that module reads the store's route ids, and nothing the scene is
+ * drawn by may reach the store (#1645, #1808).
+ */
+export interface StoredIndex {
+  readonly route: string;
+  /** The direction toward the sun the light was worked out for: the clear day's, in every season. */
+  readonly sun: { readonly x: number; readonly y: number; readonly z: number };
+  readonly blocks: readonly StoredBlockEntry[];
+}
+
 /** The side of a square, metres. */
 export const LIGHT_SQUARE_METRES = 64;
 

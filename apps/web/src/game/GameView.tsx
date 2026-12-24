@@ -332,7 +332,7 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
-import type { StoredIndex } from './light-index';
+import type { StoredIndex } from './light-file';
 import { clearLoadParts, loadPart } from './load-marks';
 import { finished, inTasks, nextTask } from './steps';
 import type { MappedTown } from './settlements';

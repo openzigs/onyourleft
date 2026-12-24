@@ -110,10 +110,10 @@ export async function loadShapes(directory: string): Promise<void> {
   const scope = globalThis as Record<string, unknown>;
   const kept = { fetch: scope.fetch, ProgressEvent: scope.ProgressEvent, self: scope.self };
   scope.fetch = (input: Request | string) => {
-    const url = typeof input === 'string' ? input : input.url;
-    if (!url.startsWith(ORIGIN)) return Promise.reject(new Error('light: a model asked for a URL'));
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.origin !== ORIGIN) return Promise.reject(new Error('light: a model asked for a URL'));
     return Promise.resolve(
-      new Response(withoutPictures(readFileSync(join(directory, url.slice(ORIGIN.length))))),
+      new Response(withoutPictures(readFileSync(join(directory, url.pathname)))),
     );
   };
   // Two names three's loaders read that Node has not.
