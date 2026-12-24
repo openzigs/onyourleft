@@ -24,6 +24,7 @@ import {
   hillsLand,
   hillsPicture,
   hillsPictureBytes,
+  NEAR_RIDGE_METRES,
   ridgeCrest,
   type HillColour,
 } from './far-hills';
@@ -31,6 +32,8 @@ import { HORIZON_SEGMENTS, TERRAIN_COLUMN_OFFSETS } from './landform';
 import { NO_LAND_CLASS, type LandClass, type LandClassMask } from './land-class';
 import { REALISTIC_HORIZON_HAZE_SHARE, REALISTIC_SKYLINE_DEGREES } from './realistic-light';
 import { REALISTIC_FAR_HILLS_BYTES } from './realistic-budget';
+import { pixelAcross } from './realistic-look';
+import { snowLine, snowPatch } from './snow-patches';
 import { weathersRidden } from './testing/weathers';
 
 const RED = 0;
@@ -324,5 +327,29 @@ describe('the haze over the far hills — #4643', () => {
     for (let at = 2; at < rows * width * 4; at += 4)
       deepest = Math.max(deepest, data[at] as number);
     expect(deepest).toBeLessThan(0.17 * 255);
+  });
+});
+
+describe('part snow on the far hills — #4643, #4759', () => {
+  it('is the even cover the patches on the ground have run into where the hills begin', () => {
+    // Level ground at the hills' foot, seen by a rider on a tablet: whether a
+    // place there would be a white patch or a bare one, it is drawn the same.
+    const tablet = { widthCssPixels: 1_280, heightCssPixels: 800, devicePixelRatio: 2 };
+    const pixel = (away: number): number => (pixelAcross(tablet, 1) * away) / 0.01;
+    for (const cover of [0.25, 0.5, 0.75]) {
+      const drawn = (away: number, score: number): number =>
+        snowPatch(score, snowLine(cover), pixel(away), cover);
+      for (const score of [0.1, 0.9]) {
+        expect(drawn(NEAR_RIDGE_METRES, score), String(cover)).toBeCloseTo(cover, 2);
+      }
+      // Nearer to, one is white and the other bare.
+      expect(drawn(60, 0.1) - drawn(60, 0.9)).toBeGreaterThan(0.9);
+
+      // And that even mix is what the hills' own ground is.
+      const green: HillColour = [0.1, 0.14, 0.05];
+      const white: HillColour = [0.8, 0.84, 0.9];
+      const even = green.map((each, at) => each + ((white[at] as number) - each) * cover);
+      expect(hillColours(green, even as unknown as HillColour, 0, cover).ground).toEqual(even);
+    }
   });
 });

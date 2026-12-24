@@ -33166,7 +33166,7 @@ export class SkylineBelt {
 
   /** The triangles handed to the GPU: none while it is hidden. */
   get triangles(): number {
-    return this.#mesh.visible ? this.#shapes.vertices / 3 : 0;
+    return this.#mesh.visible ? this.#mesh.geometry.drawRange.count / 3 : 0;
   }
 
   hide(): void {
@@ -33181,12 +33181,17 @@ export class SkylineBelt {
    */
   update(belt: MappedBuildingBelt, x: number, z: number, room: number, late = false): void {
     const shapes = this.#shapes;
-    // A city's worth of buildings is read over a few frames, and drawn after them.
-    if (!skylineReady(belt.buildings)) {
-      this.hide();
-      return;
-    }
-    if (
+    const { geometry } = this.#mesh;
+    // A city's worth of buildings is read over a few frames, and chosen from
+    // after them. A free ride through one plans it again every 150 m, so what
+    // is drawn already stays: as much as there is room for, the nearest of it.
+    const ready = skylineReady(belt.buildings);
+    if (!ready) {
+      const vertices = Math.min(shapes.vertices, Math.floor(room) * 3);
+      geometry.setDrawRange(shapes.vertices - vertices, vertices);
+      if (vertices === 0) this.hide();
+      if (!this.#mesh.visible) return;
+    } else if (
       belt !== this.#belt ||
       belt.refills !== this.#refill ||
       shapes.vertices > room * 3 ||
@@ -33195,7 +33200,6 @@ export class SkylineBelt {
       this.#belt = belt;
       this.#refill = belt.refills;
       shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room, late);
-      const { geometry } = this.#mesh;
       geometry.setDrawRange(0, shapes.vertices);
       for (const attribute of Object.values(geometry.attributes) as BufferAttribute[]) {
         attribute.clearUpdateRanges();

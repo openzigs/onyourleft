@@ -171,6 +171,15 @@ describe('what stands in the distance — #4643', () => {
       expect(Math.hypot(x - eye.x, z - eye.z)).toBeLessThan(plannedReach);
   });
 
+  it('draws nothing on the page’s fallback, which plans no distance round the rider for sure', () => {
+    // The nearest 120 only, which in a town end anywhere: a shape past them
+    // would come and go with every plan.
+    const free = { ...buildings, plannedReach: buildingsAlwaysPlanned('reduced') };
+    for (let along = 900; along < 1_600; along += 100) {
+      expect(chosen(along, free).buildings, String(along)).toBe(0);
+    }
+  });
+
   it('sees a tower before the houses round it', () => {
     expect(skylineTallness(6)).toBe(1);
     expect(skylineTallness(18)).toBe(2);
@@ -422,7 +431,7 @@ describe('what the air leaves of a building — #4643', () => {
 });
 
 describe('what choosing the skyline costs a frame — #4643', () => {
-  it('reads a city of thousands over a few frames, and a free ride’s plan in the one it comes in', () => {
+  it('reads a city of thousands over a few frames, and a town in the one it comes in', () => {
     const thousands = {
       ...buildings,
       plans: Array.from(

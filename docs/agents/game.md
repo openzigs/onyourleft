@@ -2969,7 +2969,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`skylineTallness`). ⚠️ **A free ride has next to
                         none**: it plans its buildings 450 m ahead
                         (`MappedBuildings.plannedReach`), so its shapes end at
-                        about 430 m, hardly past the belt's own 400. Drawn by
+                        about 430 m, hardly past the belt's own 400, and on
+                        the page's fallback, which plans the 120 nearest, it
+                        has none. Drawn by
                         `three-renderer.ts` §`SkylineBelt` in ONE call of at
                         most 6 000 triangles, and those only out of what the
                         frame's buildings, fences and houses leave of the
@@ -2985,7 +2987,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rides. ⚠️ One step is left: a building the belt lets
                         go changes from its own form to its shape in that
                         frame. A city's plans are read 1 500 a frame
-                        (`skylineReady`). Shed at rung 2
+                        (`skylineReady`), and what was drawn stays until
+                        the new set is read. Shed at rung 2
                         (`SCENERY_STOPS_AT.skyline`). The realistic page's
                         `town=skyline` is open country with a made-up city a
                         kilometre off.

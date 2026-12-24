@@ -276,8 +276,9 @@ function skylineFacts(buildings: MappedBuildings, most: number): SkylineFacts {
 /**
  * Whether {@link SkylineShapes.choose} may be asked for `buildings` on this
  * frame, having worked out {@link SKYLINE_FACTS_A_FRAME} more of what it
- * reads. A set of that many or fewer, as a free ride's every plan is, is ready
- * the first time it is asked after.
+ * reads. A set of that many or fewer is ready the first time it is asked after.
+ * A route's can be more, and so can a free ride's in a dense city, which plans
+ * every building within 600 m and is another set every 150 m.
  */
 export function skylineReady(buildings: MappedBuildings): boolean {
   return skylineFacts(buildings, SKYLINE_FACTS_A_FRAME).done === buildings.plans.length;

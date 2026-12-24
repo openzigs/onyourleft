@@ -85,6 +85,17 @@ function seenFrom(along: number): {
   return { belt, skyline };
 }
 
+/** The town's buildings over again until there are `count` of them, a set of its own every time. */
+function planned(count: number): typeof buildings {
+  return {
+    ...buildings,
+    plans: Array.from(
+      { length: count },
+      (_, index) => buildings.plans[index % buildings.plans.length] as FootprintPlan,
+    ),
+  };
+}
+
 /** The places of the buildings a skyline draws, and whether each is marked as the belt's own too. */
 function places(skyline: SkylineBelt): Map<string, boolean> {
   const place = skyline.mesh.geometry.getAttribute('oylSkyPlace');
@@ -236,22 +247,49 @@ describe('the town in the distance as it is drawn — #4643', () => {
     expect(skyline.mesh.visible).toBe(false);
   });
 
-  it('is hidden while a city of thousands is still being read, and drawn in the frame after', () => {
-    const count = 2 * SKYLINE_FACTS_A_FRAME;
-    const thousands = {
-      ...buildings,
-      plans: Array.from(
-        { length: count },
-        (_, index) => buildings.plans[index % buildings.plans.length] as FootprintPlan,
-      ),
-    };
-    const belt = kept(new MappedBuildingBelt(thousands, textures));
+  it('is hidden while a ride’s first city of thousands is still being read, and drawn in the frame after', () => {
+    const belt = kept(new MappedBuildingBelt(planned(2 * SKYLINE_FACTS_A_FRAME), textures));
     const skyline = kept(new SkylineBelt());
     const { x, z } = at(900);
     skyline.update(belt, x, z, room);
     expect(skyline.mesh.visible).toBe(false);
     skyline.update(belt, x, z, room);
     expect(skyline.triangles).toBeGreaterThan(1_000);
+  });
+
+  // A free ride through a dense city: every 150 m a new set of the same buildings.
+  it.each([1_600, 3_200])('stays drawn while a new plan of %i buildings is read', (count) => {
+    const belt = kept(new MappedBuildingBelt(planned(count), textures));
+    const skyline = kept(new SkylineBelt());
+    const { x, z } = at(900);
+    for (let frame = 0; frame < 4; frame += 1) skyline.update(belt, x, z, room);
+    const before = skyline.triangles;
+    expect(before).toBeGreaterThan(1_000);
+    belt.rebind(planned(count));
+    const drawn = [1, 2, 3, 4].map(() => {
+      skyline.update(belt, x, z, room);
+      return skyline.triangles;
+    });
+    expect(drawn).toEqual([before, before, before, before]);
+  });
+
+  it('keeps to the frame’s room while a new plan is read, the nearest of the town drawn, and stays hidden where it was', () => {
+    const belt = kept(new MappedBuildingBelt(planned(3_200), textures));
+    const skyline = kept(new SkylineBelt());
+    const { x, z } = at(900);
+    for (let frame = 0; frame < 4; frame += 1) skyline.update(belt, x, z, room);
+    const { drawRange } = skyline.mesh.geometry;
+    const all = drawRange.count;
+    belt.rebind(planned(3_200));
+    skyline.update(belt, x, z, 500.5);
+    // They are written furthest first, so the nearest are the last of them.
+    expect(skyline.triangles).toBe(500);
+    expect(drawRange.start + drawRange.count).toBe(all);
+    skyline.hide();
+    skyline.update(belt, x, z, room);
+    expect(skyline.triangles).toBe(0);
+    skyline.update(belt, x, z, room);
+    expect(drawRange).toMatchObject({ start: 0, count: all });
   });
 
   it('lies over the hills and under nothing: after the sky, the ring and the world', () => {
