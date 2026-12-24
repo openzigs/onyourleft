@@ -132,7 +132,16 @@ describe('the passes’ order — #2205', () => {
     // Its last argument, after the reach it tightens.
     // #4594: and, after them, the stretches that are no road in a frame whose
     // far pass was moved (§`stepsOffTheRoad`).
-    expect(call.replace(/\s+/g, ' ')).toMatch(/\), retraced, stepsOffTheRoad\(corridor\), \);$/);
+    // #4703: and, after those, what a frame that holds two passes asks for
+    // (§`vergeShare`, §`joinFarEnd`).
+    expect(call.replace(/\s+/g, ' ')).toMatch(
+      /\), retraced, stepsOffTheRoad\(corridor\), corridor\.unmoved !== undefined, endsOnRoad, \);$/,
+    );
+    // And only a frame that holds two passes of one road asks for a square
+    // end: every other frame's ground is built as it was.
+    expect(body.replace(/\s+/g, ' ')).toMatch(
+      /const endsOnRoad = rows > 2 && corridor\.retraced\.includes\(1\) && /,
+    );
     expect(body).toMatch(/const retraced = lent\.roles;/);
   });
 });
@@ -263,6 +272,127 @@ describe('clearReach stops no side short of a taken pass — #2205, #1996', () =
     expect(facing).toBeLessThan(TERRAIN_COLUMN_OFFSETS[2] as number);
     expect(facing).toBeGreaterThanOrEqual(TERRAIN_COLUMN_OFFSETS[1] as number);
     expect(6 - (TERRAIN_COLUMN_OFFSETS[2] as number)).toBeLessThan(ROAD_CLEARANCE_METRES);
+  });
+
+  /**
+   * 80 m north, then a second road back south `over` metres to one side that
+   * ends at `z = until`: the last point of the corridor. Its first point is
+   * taken, so nothing joins the two.
+   */
+  function endsBeside(over: number, until: number): CorridorPoint[] {
+    const points: CorridorPoint[] = [];
+    for (let row = 0; row < 40; row += 1) {
+      points.push({ x: 0, y: 0, z: row * 2, distance: row * 2, along: row * 2 });
+    }
+    for (let z = 79; z >= until; z -= 2) {
+      const along = 200 + (79 - z);
+      points.push({ x: -over, y: 0, z, distance: along, along });
+    }
+    return points;
+  }
+
+  /** `endsBeside`'s roles: the second road's first point taken. */
+  const endsBesideRoles = (centre: readonly CorridorPoint[]): Uint8Array => {
+    const roles = new Uint8Array(centre.length);
+    roles[40] = 1;
+    return roles;
+  };
+
+  it('ends the corridor’s last stretch square where asked — #4703', () => {
+    // The second road runs 10 m to one side and ends at z = 31. The first
+    // road's row at z = 28 has its 8 m column 3.6 m from that end, inside
+    // the clearance, with its cross-section 3 m BEYOND the end; the row at
+    // z = 34 has its cross-section across the road itself.
+    const centre = endsBeside(10, 31);
+    const normals = ribbonNormals(centre);
+    const facing = (reach: Float64Array, row: number): number =>
+      Math.min(reach[row * 2] as number, reach[row * 2 + 1] as number);
+    // The control: a capsule's round end stops the row beyond it.
+    const round = clearReach(centre, normals, unbounded(centre.length), endsBesideRoles(centre));
+    expect(facing(round, 14)).toBeLessThan(TERRAIN_COLUMN_OFFSETS[2] as number);
+    expect(facing(round, 17)).toBeLessThan(TERRAIN_COLUMN_OFFSETS[2] as number);
+    const square = clearReach(
+      centre,
+      normals,
+      unbounded(centre.length),
+      endsBesideRoles(centre),
+      undefined,
+      false,
+      true,
+    );
+    expect(facing(square, 14)).toBe(Number.POSITIVE_INFINITY);
+    expect(facing(square, 17)).toBe(facing(round, 17));
+    // And only the corridor's LAST point: a road that goes on is not cut.
+    const longer = endsBeside(10, 31);
+    longer.push({ x: -40, y: 0, z: 31, distance: 300, along: 300 });
+    const roles = endsBesideRoles(longer);
+    roles[longer.length - 1] = 1;
+    const onward = clearReach(
+      longer,
+      ribbonNormals(longer),
+      unbounded(longer.length),
+      roles,
+      undefined,
+      false,
+      true,
+    );
+    expect(facing(onward, 14)).toBeLessThan(TERRAIN_COLUMN_OFFSETS[2] as number);
+  });
+
+  it('comes as near a road drawn sheared as its verge stands, in a frame that moved points — #4703', () => {
+    // The second road runs 14 m to one side, and is laid across normals 45°
+    // off square, as a far pass's moved points are (`terrain.ts`
+    // §`towardTheRidersPass`): its verge's foot is 4.1 m along the normal and
+    // 4.1 × cos 45° = 2.9 m square to the road.
+    const centre = endsBeside(14, 1);
+    const normals = ribbonNormals(centre);
+    for (let row = 40; row < centre.length; row += 1) {
+      normals[row * 2] = Math.SQRT1_2;
+      normals[row * 2 + 1] = Math.SQRT1_2;
+    }
+    const facing = (reach: Float64Array): number =>
+      Math.min(reach[20 * 2] as number, reach[20 * 2 + 1] as number);
+    const square = facing(
+      clearReach(centre, normals, unbounded(centre.length), endsBesideRoles(centre)),
+    );
+    const sheared = facing(
+      clearReach(
+        centre,
+        normals,
+        unbounded(centre.length),
+        endsBesideRoles(centre),
+        undefined,
+        true,
+      ),
+    );
+    // To within the search's last step, and never inside the verge.
+    expect(square).toBeLessThanOrEqual(14 - ROAD_CLEARANCE_METRES);
+    expect(square).toBeGreaterThan(14 - ROAD_CLEARANCE_METRES - 0.1);
+    expect(sheared).toBeLessThanOrEqual(14 - ROAD_CLEARANCE_METRES * Math.SQRT1_2);
+    expect(sheared).toBeGreaterThan(14 - ROAD_CLEARANCE_METRES * Math.SQRT1_2 - 0.1);
+  });
+
+  it('reads the shear where the ground meets the stretch, between its two points’ — #4703', () => {
+    // The second road's points down to z = 21 are laid 60° off square, half
+    // the clearance, and from z = 19 on square. The first road's row at
+    // z = 20 meets the stretch between them half way along: three quarters.
+    const centre = endsBeside(14, 1);
+    const normals = ribbonNormals(centre);
+    for (let row = 40; centre[row]?.z !== 19; row += 1) {
+      normals[row * 2] = 0.5;
+      normals[row * 2 + 1] = Math.sqrt(0.75);
+    }
+    const reach = clearReach(
+      centre,
+      normals,
+      unbounded(centre.length),
+      endsBesideRoles(centre),
+      undefined,
+      true,
+    );
+    const facing = Math.min(reach[10 * 2] as number, reach[10 * 2 + 1] as number);
+    expect(facing).toBeLessThanOrEqual(14 - ROAD_CLEARANCE_METRES * 0.75);
+    expect(facing).toBeGreaterThan(14 - ROAD_CLEARANCE_METRES * 0.75 - 0.1);
   });
 
   /**

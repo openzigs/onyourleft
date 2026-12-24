@@ -733,6 +733,16 @@ export function terrainCorridor(
   // role is `KEPT`, 0.
   const roles = retracedRoles(centre, normals2d, corridor.retraced, lent);
   const retraced = lent.roles;
+  // #4703: a frame that holds two passes of one road, with the corridor
+  // ending on a stretch of drawn road. Nothing this asks for is done in any
+  // other, so a ride with no turnaround is built as it was. @see joinFarEnd
+  const endsOnRoad =
+    rows > 2 &&
+    corridor.retraced.includes(1) &&
+    corridor.retraced[rows - 1] !== 1 &&
+    corridor.retraced[rows - 2] !== 1 &&
+    retraced[rows - 1] === KEPT &&
+    retraced[rows - 2] === KEPT;
   // ⚠️ **The erosion and the taper run BEFORE `clearReach`** (#2097's review).
   // `clearReach` only vouches for the laterals it probes, and a taper after it
   // lowered a row's reach to one it never did: ground stood 8.6 m over a
@@ -751,6 +761,8 @@ export function terrainCorridor(
     ),
     retraced,
     stepsOffTheRoad(corridor),
+    corridor.unmoved !== undefined,
+    endsOnRoad,
   );
   // #2101: where another leg of this road takes over each side, from the
   // reach every side ends up with — the other leg's ground has to be there.
@@ -932,6 +944,10 @@ export function terrainCorridor(
   // short of the bend's centre. @see closeFans
   closeFans(centre, normals2d, reach, lent.folds, vertices, fields);
 
+  // #4703: and the far pass's ground brought round to the nearer pass's
+  // where the corridor ends on it. @see joinFarEnd
+  if (endsOnRoad) joinFarEnd(centre, normals2d, corridor.retraced, retraced, lent);
+
   // #1996: and the other pass's points, sunk out of sight, and the ground
   // round the turning point. ⚠️ **Last, after `closeFans`** (#2205): it is
   // the one writer of a row another pass takes, and writes the whole row.
@@ -974,6 +990,135 @@ export function terrainCorridor(
         : { roles, anchor: lent.capAnchor, angle: lent.capAngle, way: lent.capWay },
     lease: terrainLease,
   };
+}
+
+/**
+ * Lay the outer side of the corridor's last row along the edge of the other
+ * leg's ground that its road ends beside — #4703.
+ *
+ * ⚠️ **What closes the wedge beside the far end of the corridor.** Coming up
+ * to a turnaround the corridor runs to the turn and back down the far pass,
+ * and ends on it, beside the rider's own pass and ahead of the rider. Every
+ * row's ground is a cross-section of its own leg, and the two legs' are not
+ * parallel: 8° apart at a 172° turn. The rider's rows whose cross-section
+ * meets the far pass's road stop a clearance short of it ({@link clearReach}),
+ * and past that road the ground is the far pass's, which begins at its last
+ * row's cross-section. So between that cross-section and the last of the
+ * rider's rows that the road does not stop there was a wedge with no ground,
+ * from the end of the far pass's road out to the ground's reach: 42 m wide
+ * 300 m out at 172°, 90 m at 163°. With the rider 230 m before a 172° turn it
+ * is 60 m ahead and to the side; a sunk row's skirt stood in it until #4599
+ * stopped drawing those, and then the sky's colour did.
+ *
+ * The rider's ground ends there on one straight edge. A stopped row's columns
+ * past its reach all stand on its reach (@see columnLaterals), so the quads
+ * between the last row the road does not stop and the first it does are a fan
+ * from the stopped row's end, and the fan's far edge runs from that end to the
+ * other row's outermost point. So the last row's outer columns stand ALONG
+ * THAT EDGE, from where it is as far out as the far road's own verge to its
+ * far end, the outermost on the corner itself. The quads between the
+ * corridor's last two rows then cover the wedge and no more.
+ *
+ * ⚠️ **On the edge and not on the unstopped row's cross-section.** Laid along
+ * the row itself the far pass's ground lay under the whole fan, the two a few
+ * millimetres apart beside the row: 18 more points within depth-fight
+ * distance on `reversalRoute(168)`, measured.
+ *
+ * The patchwork's own co-ordinates are left as the last row's: its columns'
+ * offsets, which are the edge's to within the angle between the two legs.
+ *
+ * Only in a frame that holds two passes of one road and ends on drawn road.
+ */
+function joinFarEnd(
+  centre: readonly CorridorPoint[],
+  normals2d: Float64Array,
+  pass: Uint8Array,
+  roles: Uint8Array,
+  lent: NonNullable<typeof terrainScratch>,
+): void {
+  const { vertices, colours } = lent;
+  const last = centre.length - 1;
+  const perRow = COLUMNS * 2;
+  const end = centre[last] as CorridorPoint;
+  const endX = normals2d[last * 2] as number;
+  const endZ = normals2d[last * 2 + 1] as number;
+  const drawn = (row: number): boolean => roles[row] === KEPT && pass[row] !== 1;
+  // The run of drawn road the corridor ends on: its last two rows at least.
+  let run = last - 1;
+  while (run > 0 && drawn(run - 1)) run -= 1;
+  // The first row, in order, whose cross-section meets the line of the last
+  // stretch of road short of its end.
+  const ahead = centre[last - 1] as CorridorPoint;
+  const alongX = end.x - ahead.x;
+  const alongZ = end.z - ahead.z;
+  const meets = (row: number): boolean => {
+    const point = centre[row] as CorridorPoint;
+    const nx = normals2d[row * 2] as number;
+    const nz = normals2d[row * 2 + 1] as number;
+    const across = nx * alongZ - nz * alongX;
+    // `u` along the stretch to where the two lines meet: 1 at its end.
+    return across !== 0 && ((ahead.x - point.x) * nz - (ahead.z - point.z) * nx) / across <= 1;
+  };
+  let first = 0;
+  while (first < run && !(drawn(first) && meets(first))) first += 1;
+  if (first === run) return;
+  const point = centre[first] as CorridorPoint;
+  // That row's side that the end of the road is on, and the last row's side
+  // that faces away from that row's road.
+  const side =
+    (end.x - point.x) * (normals2d[first * 2] as number) +
+      (end.z - point.z) * (normals2d[first * 2 + 1] as number) >=
+    0
+      ? 0
+      : 1;
+  const outer = (point.x - end.x) * endX + (point.z - end.z) * endZ > 0 ? 1 : 0;
+  const sign = outer === 0 ? 1 : -1;
+  const outermost = (row: number): number => (row * perRow + side * COLUMNS + COLUMNS - 1) * 3;
+  // Whether a row's ground on that side ends short of the far road's own
+  // verge: the road stopped it (@see clearReach).
+  const out = (row: number): number =>
+    (((vertices[outermost(row)] as number) - end.x) * endX +
+      ((vertices[outermost(row) + 2] as number) - end.z) * endZ) *
+    sign;
+  const short = (row: number): boolean => out(row) < ROAD_CLEARANCE_METRES;
+  // The last row before it that is not stopped: a row whose cross-section
+  // passes within a clearance of the road is stopped without meeting it. None
+  // where the corridor's first row meets it or is stopped: the road ends
+  // beside ground this frame does not hold, as a return 3 m over does 120 m
+  // before its turn, 160 m behind the rider.
+  let before = first - 1;
+  while (before >= 0 && drawn(before) && short(before)) before -= 1;
+  if (before < 0 || !drawn(before)) return;
+  // And on from it to the first that is: a row whose probes passed either
+  // side of the road is not stopped by it, and its ground runs on beyond.
+  while (before + 1 < run && drawn(before + 1) && !short(before + 1)) before += 1;
+  if (before + 1 >= run || !drawn(before + 1)) return;
+  // Every column of a stopped row past its reach stands on its reach, so the
+  // ground between the two rows ends on the straight edge from the one row's
+  // outermost point to the other's.
+  const far = outermost(before);
+  const near = outermost(before + 1);
+  const farOut = out(before);
+  const nearOut = out(before + 1);
+  const to = last * perRow + outer * COLUMNS;
+  // The last row's columns along that edge, from where it is as far out as
+  // the far road's own verge to its far end: on one line with it, so the two
+  // edges are one, and the outermost on the corner itself.
+  const reached = (ROAD_CLEARANCE_METRES - nearOut) / (farOut - nearOut);
+  const inner = TERRAIN_COLUMN_OFFSETS[2] as number;
+  const width = (TERRAIN_COLUMN_OFFSETS[COLUMNS - 1] as number) - inner;
+  for (let column = 2; column < COLUMNS; column += 1) {
+    const across = ((TERRAIN_COLUMN_OFFSETS[column] as number) - inner) / width;
+    const share = reached + (1 - reached) * across;
+    for (let k = 0; k < 3; k += 1) {
+      vertices[(to + column) * 3 + k] =
+        (vertices[near + k] as number) +
+        ((vertices[far + k] as number) - (vertices[near + k] as number)) * share;
+      colours[(to + column) * 3 + k] =
+        (colours[near + k] as number) +
+        ((colours[far + k] as number) - (colours[near + k] as number)) * share;
+    }
+  }
 }
 
 /** {@link retracedGround}'s roles: a row drawn as it always was, sunk, or turned round a turning point. */
@@ -4404,6 +4549,18 @@ export function clearReach(
   retraced: Uint8Array,
   /** #4594: stretches, by their first row, that are no road: nothing stops short of them either. @see stepsOffTheRoad */
   roadless?: Uint8Array,
+  /**
+   * #4703: the frame moved points of this road (`RoadCorridor.unmoved`), so a
+   * stretch need not run square to the normals its road is laid across, and
+   * its verge stands nearer its centreline than the clearance. @see vergeShare
+   */
+  moved = false,
+  /**
+   * #4703: the corridor's last point ends its road square, as the first
+   * point of a drawn run does, so a row whose cross-section passes beyond
+   * the end of the road is not stopped by it. @see joinFarEnd
+   */
+  endsSquare = false,
 ): Float64Array {
   // ⚠️ **A grid of the segments, so a point is only ever measured against the
   // few whose boxes — grown by the clearance — reach its cell.** Nearly every
@@ -4493,11 +4650,18 @@ export function clearReach(
       // road the frame does not hold; and the END of a run is as it was, no
       // frame measured asking.
       if (along < 0 && segment > 0) continue;
+      // #4703: and, where asked, the corridor ends square at its last point.
+      if (along > 1 && endsSquare && segment + 2 === centre.length) continue;
       const t = Math.min(1, Math.max(0, along));
       const ox = x - (from.x + dx * t);
       const oz = z - (from.z + dz * t);
-      if (ox * ox + oz * oz < clearance) {
-        return false;
+      const square = ox * ox + oz * oz;
+      if (square < clearance) {
+        // #4703: only a probe inside the whole clearance asks how much of it
+        // the verge takes, which is never more than all of it.
+        if (!moved || span === 0) return false;
+        const share = vergeShare(normals, segment, dx, dz, span, t);
+        if (square < clearance * share * share) return false;
       }
     }
     return true;
@@ -4533,6 +4697,40 @@ export function clearReach(
     }
   }
   return reach;
+}
+
+/**
+ * How far from a stretch of road its verge's foot stands, square to the
+ * stretch, as a share of {@link ROAD_CLEARANCE_METRES}: `t` of the way along
+ * the stretch that starts at point `segment` and runs `(dx, dz)` — #4703.
+ *
+ * A road is laid across its route's normals (`terrain.ts` §`corridorNormals`),
+ * and coming up to a turnaround the far pass's drawn points are moved towards
+ * the pass the rider is on while those normals stay the route's (#4594). So
+ * where the moved points run at an angle to the route, up to 48° on
+ * `reversalRoute(163)`, the road is drawn sheared: its verge's foot is 4.1 m
+ * from the centreline ALONG the normal and only the cosine of the shear of
+ * that square to the stretch, 3.5 m there. {@link clearReach} kept the other
+ * pass's ground the whole 4.1 m from the centreline, so a strip up to 0.7 m
+ * wide between the two verges had no ground: a hole beside the road 5 m from
+ * the camera, 0.27 % of the view with the rider 34 m before a 163° turn,
+ * which a sunk row's skirt stood behind until #4599 stopped drawing those.
+ */
+function vergeShare(
+  normals: Float64Array,
+  segment: number,
+  dx: number,
+  dz: number,
+  span: number,
+  t: number,
+): number {
+  const from = Math.abs(
+    (normals[segment * 2] as number) * dz - (normals[segment * 2 + 1] as number) * dx,
+  );
+  const to = Math.abs(
+    (normals[segment * 2 + 2] as number) * dz - (normals[segment * 2 + 3] as number) * dx,
+  );
+  return (from + (to - from) * t) / Math.sqrt(span);
 }
 
 /** {@link seamReach}'s: how far each row faces the way the row asked about does. Lent, #469. */

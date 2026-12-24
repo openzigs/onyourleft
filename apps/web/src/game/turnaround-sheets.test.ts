@@ -70,7 +70,7 @@ import {
   type GroundPoint,
 } from './ground-blob';
 import { landClassMask, type LandClassMask } from './land-class';
-import { groundHeightsUnder, type TerrainMesh } from './landform';
+import { ROAD_CLEARANCE_METRES, groundHeightsUnder, type TerrainMesh } from './landform';
 import { FIXTURE_LATITUDE, outAndBackRoute, reversalRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
@@ -913,10 +913,10 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
     [
       'a 156° turn to the left at one point',
       { profile: reversalRoute(156, 'left') },
-      // ⚠️ The one at −30 is not main's: a hole about a metre long and a hand
-      // high beside the tip, between the two passes' inside edges, that
-      // main's sheet stood behind. #4703 has it.
-      { [-30]: 1, [-20]: 10, [-10]: 55, 0: 1, 10: 69 },
+      // None at −30, where #4599 left one of its own: a hole about a metre
+      // long and a hand high beside the tip, between the two passes' inside
+      // edges, that main's sheet stood behind. #4703 closed it (§ below).
+      { [-20]: 10, [-10]: 55, 0: 1, 10: 69 },
     ],
     [
       'a 160° turn to the right at one point',
@@ -929,9 +929,9 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
   ] as const)(
     'shows no more through the ground than main did, 200 m before the turn to 100 m after it: %s',
     (_name, fixture, onMain: Readonly<Record<number, number>>) => {
-      // ⚠️ 200 m before the turn and not 300: from further back the wedge
-      // beside the far end of the corridor is in view, 220 m ahead and more,
-      // which a sunk row's skirt used to stand in (#4703).
+      // ⚠️ 200 m before the turn and not 300: from further back the far end
+      // of the corridor is in view, 220 m ahead and more, which a sunk row's
+      // skirt used to stand beside. #4703's cases below hold those frames.
       const turn = fixture.profile.totalDistance / 2;
       const more: string[] = [];
       for (let from = -200; from <= 100; from += 10) {
@@ -1117,6 +1117,169 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
       'last row, after its anchor',
       'last row, before its anchor',
     ]);
+  });
+});
+
+describe('the ground beside the far pass’s road, from the chase camera — #4703', () => {
+  // Two openings that a sunk row's skirt stood behind until #4599 stopped
+  // drawing those, both read with `throughTheGround`'s rays as the cases
+  // above are, at the angles and distances none of them covers.
+  it.each([
+    ['a 163° turn to the right at one point', { profile: reversalRoute(163, 'right') }],
+    ['a 163° turn to the left at one point', { profile: reversalRoute(163, 'left') }],
+    ['a 156° turn to the left at one point', { profile: reversalRoute(156, 'left') }],
+  ] as const)(
+    'shows nothing through the ground beside the road, 60 m to 30 m before the turn: %s',
+    (_name, fixture) => {
+      // The far pass's road is drawn sheared where its points were moved
+      // (`landform.ts` §`vergeShare`), so its verge stood up to 0.7 m nearer
+      // its centreline than the rider's pass's ground kept off: a hole beside
+      // the road 5 m from the camera. On `origin/main`, by metres from the
+      // turn: 1, 1, 2, 4, 4, 10 and 29 rays at 163° to the right from −58 to
+      // −34; 2, 1 and 1 from −40 to −36 to the left; and 1 at −30 at 156°.
+      const turn = fixture.profile.totalDistance / 2;
+      const through: string[] = [];
+      for (let from = -60; from <= -30; from += 2) {
+        const frame = throughTheGround(frameAt(fixture, turn + from));
+        // Non-vacuity: a third of the view and more is ground and road.
+        expect(frame.met).toBeGreaterThan((CELLS_ACROSS * CELLS_DOWN) / 3);
+        if (frame.through > 0) through.push(`${String(from)} m: ${String(frame.through)}`);
+      }
+      expect(through).toEqual([]);
+    },
+  );
+
+  // `[rays in all, most in one frame]` over the 51 frames, on `origin/main`
+  // and now. What is left is the cut END of the far pass's road, which has no
+  // ground under it and is no one's yet: seen from in front, a slot the
+  // verge's 0.25 m high.
+  it.each([
+    ['177° to the right', { profile: reversalRoute(177, 'right') }, [1309, 219], [148, 49]],
+    ['172° to the right', { profile: reversalRoute(172, 'right') }, [1984, 139], [174, 28]],
+    ['172° to the left', { profile: reversalRoute(172, 'left') }, [2366, 194], [100, 16]],
+    ['167° to the right', { profile: reversalRoute(167, 'right') }, [1601, 89], [151, 26]],
+    ['163° to the right', { profile: reversalRoute(163, 'right') }, [1492, 87], [94, 13]],
+    ['163° to the left', { profile: reversalRoute(163, 'left') }, [4284, 176], [90, 11]],
+    ['156° to the left', { profile: reversalRoute(156, 'left') }, [3620, 154], [367, 47]],
+  ] as const)(
+    'draws the ground beside the far end of the corridor, every 2 m from 300 m to 200 m before a turn of %s',
+    (_name, fixture, onMain, left) => {
+      // Between the far pass's last cross-section and the last of the rider's
+      // rows that its road does not stop there was a wedge with no ground,
+      // out to the ground's reach (`landform.ts` §`joinFarEnd`): a pale band
+      // 60 m ahead and to the side with the rider 230 m before a 172° turn.
+      // ⚠️ Every 2 m and not every 10: the edge the far end is laid along
+      // moves from one of the rider's rows to the next as the rider comes up,
+      // and nothing may come and go with it.
+      const turn = fixture.profile.totalDistance / 2;
+      let all = 0;
+      let most = 0;
+      for (let from = -300; from <= -200; from += 2) {
+        const frame = throughTheGround(frameAt(fixture, turn + from));
+        // Non-vacuity: a third of the view and more is ground and road.
+        expect(frame.met).toBeGreaterThan((CELLS_ACROSS * CELLS_DOWN) / 3);
+        all += frame.through;
+        most = Math.max(most, frame.through);
+      }
+      expect(all).toBeLessThanOrEqual(left[0]);
+      expect(most).toBeLessThanOrEqual(left[1]);
+      // What the bound is a bound on: an eighth of main's rays or fewer.
+      expect(left[0] * 8).toBeLessThan(onMain[0]);
+      expect(left[1]).toBeLessThan(onMain[1]);
+    },
+  );
+
+  it('lays the far end’s ground along one straight edge, from its own verge to the corner of the rider’s pass’s', () => {
+    // Read off the mesh the renderer is handed, 230 m before a 172° turn.
+    const fixture = { profile: reversalRoute(172, 'right') };
+    const frame = frameAt(fixture, fixture.profile.totalDistance / 2 - 230);
+    const mesh = frame.terrain.mesh;
+    const { vertices, colours } = mesh;
+    const columns = vertices.length / 3 / mesh.rows / 2;
+    const last = mesh.rows - 1;
+    type Three = readonly [number, number, number];
+    const three = (of: Float32Array, row: number, side: number, column: number): Three => {
+      const vertex = ((row * 2 + side) * columns + column) * 3;
+      return [of[vertex] as number, of[vertex + 1] as number, of[vertex + 2] as number];
+    };
+    const at = (row: number, side: number, column: number): Three =>
+      three(vertices, row, side, column);
+    const end = frame.corridor.centre[last] as { readonly x: number; readonly z: number };
+    // The side whose outermost point is another row's own: the corner.
+    const corners = [0, 1].flatMap((side) => {
+      const [x, y, z] = at(last, side, columns - 1);
+      const found: Three[] = [];
+      for (let row = 0; row < last - 1; row += 1) {
+        for (let other = 0; other < 2; other += 1) {
+          const [ox, oy, oz] = at(row, other, columns - 1);
+          if (ox === x && oy === y && oz === z) found.push([side, row, other]);
+        }
+      }
+      return found;
+    });
+    expect(corners.length).toBe(1);
+    const [side, row, other] = corners[0] as Three;
+    // The edge: from the end of the row after that one, which the road stopped.
+    const from = at(row + 1, other, columns - 1);
+    const to = at(row, other, columns - 1);
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    expect(length).toBeGreaterThan(300);
+    // And the edge's colours, which the ground on its other side is drawn in.
+    const tint = three(colours, row + 1, other, columns - 1);
+    const tinted = three(colours, row, other, columns - 1);
+    let shades = 0;
+    let before = 0;
+    for (let column = 2; column < columns; column += 1) {
+      const [x, y, z] = at(last, side, column);
+      const along =
+        ((x - from[0]) * (to[0] - from[0]) +
+          (y - from[1]) * (to[1] - from[1]) +
+          (z - from[2]) * (to[2] - from[2])) /
+        (length * length);
+      // On the edge, height and all, to a 32-bit float's millimetre, and in
+      // order along it.
+      const off = Math.hypot(
+        x - from[0] - (to[0] - from[0]) * along,
+        y - from[1] - (to[1] - from[1]) * along,
+        z - from[2] - (to[2] - from[2]) * along,
+      );
+      expect(off, `column ${String(column)}`).toBeLessThan(1e-3);
+      expect(along, `column ${String(column)}`).toBeGreaterThan(before);
+      before = along;
+      const colour = three(colours, last, side, column);
+      for (let k = 0; k < 3; k += 1) {
+        const edge = (tint[k] as number) + ((tinted[k] as number) - (tint[k] as number)) * along;
+        expect(colour[k], `column ${String(column)}`).toBeCloseTo(edge, 4);
+        // Non-vacuity: not the colour the row's other side has in that column.
+        const own = three(colours, last, 1 - side, column)[k] as number;
+        if (Math.abs(own - edge) > 1e-3) shades += 1;
+      }
+    }
+    expect(shades).toBeGreaterThan(0);
+    expect(before).toBeCloseTo(1, 9);
+    // And its first column as far out as its own verge's foot, on the verge's
+    // side of its road: nothing of it under the road.
+    const foot = at(last, side, 1);
+    const first = at(last, side, 2);
+    const out = Math.hypot(foot[0] - end.x, foot[2] - end.z);
+    expect(out).toBeCloseTo(ROAD_CLEARANCE_METRES, 3);
+    expect(
+      ((first[0] - end.x) * (foot[0] - end.x) + (first[2] - end.z) * (foot[2] - end.z)) / out,
+    ).toBeCloseTo(ROAD_CLEARANCE_METRES, 3);
+  });
+
+  it('lays the far end’s ground beside the rider’s pass’s and not under it: 300 m and 290 m before a 168° turn', () => {
+    // Laid along the rider's last unstopped ROW and not along the edge its
+    // ground ends on, the far pass's ground lay under the fan between that row
+    // and the next, a few millimetres from it: 12 and 22 points within
+    // depth-fight distance on these two frames. The bound is `origin/main`'s.
+    const fixture = { profile: reversalRoute(168, 'right') };
+    const turn = fixture.profile.totalDistance / 2;
+    const [first, second] = [-300, -290].map(
+      (from) => depthFights(frameAt(fixture, turn + from), () => true).any,
+    ) as [number, number];
+    expect(first).toBeLessThanOrEqual(9);
+    expect(second).toBeLessThanOrEqual(7);
   });
 });
 
