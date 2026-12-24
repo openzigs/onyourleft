@@ -24,7 +24,7 @@ still outstanding.
 | The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what was entered and what 0.10.0 still needs |
 | A published privacy policy | **Written and linked.** [`docs/privacy-policy.md`](../../docs/privacy-policy.md), reachable from the app's About page. §4 |
 | The Health apps declaration | ⚠️ **Not recorded.** Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play, and 0.9.0 is published, but the public listing does not show it and nothing here says it was filed. The owner confirms it in Play Console (§11) |
-| The Data Safety form | **Filed, for 0.9.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`. **0.10.0 changes them**, and §11 lists what to re-enter. The "no location" answer is asserted against the merged manifest. §4 |
+| The Data Safety form | **Filed, for 0.9.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`. **0.10.0 changes them**, and §11 lists what to re-enter. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
 | A signed build installed on a device | **Done**, 2026-11-25: the APK of a dispatch run, installed and launched on a phone (recorded on #95) |
 
 docs/agents/commands.md §4a's rule — that a documented command nobody has run is the most
@@ -719,7 +719,8 @@ recorded, not "not done"**, and the owner confirms it in Play Console.
 - [x] Data Safety, for 0.9.0: the answers in `src/android/data-safety.ts` at the
       tag `v0.9.0`, with the two section answers of 2026-09-30 (§4): **encrypted
       in transit: Yes**, except a picture or a ride's numbers sent to the rider's
-      own computer; **deletion: Yes**, in the app or by email (#906).
+      own computer; **deletion: Yes**, in the app or by email (#906). The listing
+      shows both answers as a plain yes, without the exception or how to ask.
 - [ ] Data Safety, **with 0.10.0**: what `src/android/data-safety.ts` says
       differently from the tag `v0.9.0`. Enter each from that file, never typed by
       hand:
@@ -744,10 +745,11 @@ recorded, not "not done"**, and the owner confirms it in Play Console.
 - [ ] App access: the core app needs no sign-in; features behind an instance
       sign-in need the rider's own instance, which a reviewer does not have. Not
       recorded.
-- [ ] Play App Signing, the default for a new app. Not recorded: a release is
-      published, so a bundle was uploaded, but the listing does not say which key
-      signs an install, nor whether that bundle went through the **internal
-      testing** track first.
+- [ ] Play App Signing. Google enrols a new app in it with a key of its own
+      making, which is what the top of this section rests on. The owner confirms on
+      Play Console's app signing page that this default was kept: the listing does
+      not show it, nor whether the bundle went through the **internal testing**
+      track first.
 
 Not in scope here: uploading to Play from CI (a Play service-account
 credential, a separate decision), and iOS (§12 to §15).
@@ -864,10 +866,12 @@ every collected type is *Linked to You* for *App Functionality*.
 
 **The label is entered, for 0.9.0**: the
 [App Store listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303), read on
-2026-12-24, shows the types these rows gave for it. ⚠️ **0.10.0 needs one more, Email Address**,
-which became collected after 0.9.0 was submitted
-([#3754](https://github.com/openzigs/onyourleft/issues/3754)). The owner adds it in App Store
-Connect as its row gives it, and the row stays `to confirm` until then.
+2026-12-24, shows the types these rows gave for it. ⚠️ **0.10.0 adds one more, Email Address.** Its
+row was corrected on 2026-12-11, after 0.9.0 was submitted
+([#3754](https://github.com/openzigs/onyourleft/issues/3754)). The iOS app hides the instance
+(`IOS_OFFERED`), so no rider can enter an address there yet, in 0.9.0 or since; the row is declared
+with the others (§15). The owner adds it in App Store Connect as its row gives it, and the row stays
+`to confirm` until then.
 
 ## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 
