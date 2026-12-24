@@ -235,6 +235,8 @@ import type { MovingCar } from '../src/game/moving-car-frame';
 import type { FootwayPiece } from '../src/game/footway-surfaces';
 import type { Embankment } from '../src/game/overpasses';
 import type { DressingPiece } from '../src/game/course-dressing';
+import type { ParkPiece } from '../src/game/park-dressing';
+import type { SignalPost } from '../src/game/traffic-lights';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -8020,8 +8022,17 @@ export interface StreetArrivalMeasurement {
   /**
    * #4721: each belt's first piece, brought into view a frame at a time after
    * the street's, the rider standing where the street's frame left them.
+   * None where {@link alreadyInView} names a belt.
    */
   readonly arrivals: readonly BeltArrival[];
+  /**
+   * #4779: the belts of {@link BELT_ARRIVALS} that the street's frame already
+   * carries a piece of, by name. None, or the probe's piece is not that
+   * belt's first and its frame says nothing: the spec reads this first, so
+   * that a fixture that moved fails with the belt's name and not with an
+   * empty list of arrivals.
+   */
+  readonly alreadyInView: readonly (typeof BELT_ARRIVALS)[number][];
 }
 
 /** The belts whose first piece {@link streetArrivalProbe} brings into view, in the order it does — #4721. */
@@ -8030,6 +8041,9 @@ export const BELT_ARRIVALS = [
   'an embankment',
   'a footway',
   'course dressing',
+  // #4779: the two belts the view built on the first frame that carried a piece.
+  'a park piece',
+  'a traffic light',
 ] as const;
 
 /** One belt's first piece coming into view, on both of {@link streetArrivalProbe}'s views — #4721. */
@@ -8066,6 +8080,7 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
   pixelsMovedOn: 0,
   picture: 0,
   arrivals: [],
+  alreadyInView: [],
 };
 
 /** A picture's bytes as one number (FNV-1a, 32 bits): two pictures with the same are the same. */
@@ -8139,6 +8154,22 @@ function slabAt(
  * control links none for them either — that they are drawn is what the
  * pixels say.
  *
+ * ## And the two belts the view built on their first piece — #4779
+ *
+ * The park dressing's and the traffic lights' belts were not in the scene
+ * until a frame carried a piece of theirs, so `prepare` built no program for
+ * either. Two more frames follow the four: a headstone and a light at a
+ * mapped signal, made up as the others are. What it found on `main`: each
+ * linked one program inside its frame, on the prepared view as on the
+ * control. Both belts are now built on the view's first realistic frame, as
+ * the cars' is, and the prepared view links none. The two frames a view add
+ * about half a second to a second to this probe's 15 s, measured.
+ *
+ * {@link StreetArrivalMeasurement.alreadyInView} names any belt the street's
+ * frame already carries a piece of: the spec reads it before the arrivals,
+ * so a fixture that moved says which belt, where it said only that the list
+ * of arrivals was empty.
+ *
  * ## And the view built a part a task draws the control's picture — #4709
  *
  * Behind a realistic ride's loading screen `GameView` now asks for its view
@@ -8153,7 +8184,7 @@ function slabAt(
  * another set of lamps would be built again inside the street's frame, which
  * the link count above already holds at none. No view is built for this that
  * was not built before: the nightly's load pays nothing more for it, and
- * #4721's four frames a view are drawn by the same two.
+ * #4721's four frames a view and #4779's two are drawn by the same two.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;
@@ -8193,11 +8224,20 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const bank = onTheRoad(streetFrame, 16, -9);
   const path = onTheRoad(streetFrame, 9, -5);
   const flag = onTheRoad(streetFrame, 14, 4.5);
-  // Nothing of these belts' own in the street's frame, or a step below is not a first piece.
-  const clear =
-    streetFrame.terrain.embankments.length === 0 &&
-    streetFrame.footways.length === 0 &&
-    (streetFrame.dressing?.length ?? 0) === 0;
+  const grave = onTheRoad(streetFrame, 11, 6.5);
+  const signal = onTheRoad(streetFrame, 22, 4.2);
+  // Nothing of these belts' own in the street's frame, or a step below is not
+  // a first piece. #4779: by name, so that the spec can say which.
+  const carried: Readonly<Record<(typeof BELT_ARRIVALS)[number], number>> = {
+    'a parked car': streetFrame.parkedCars?.cars.length ?? 0,
+    'an embankment': streetFrame.terrain.embankments.length,
+    'a footway': streetFrame.footways.length,
+    'course dressing': streetFrame.dressing?.length ?? 0,
+    'a park piece': streetFrame.parkDressing?.pieces.length ?? 0,
+    'a traffic light': streetFrame.signalPosts?.length ?? 0,
+  };
+  const alreadyInView = BELT_ARRIVALS.filter((belt) => carried[belt] > 0);
+  const clear = alreadyInView.length === 0;
   // The ride's first car: one driving towards the rider, and no parked cars' view.
   const driving: MovingCar = {
     kind: 'oncoming',
@@ -8247,6 +8287,26 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
     palette: 0,
     rank: 0,
   };
+  // #4779: a headstone, as a cemetery's are, and a light at a mapped signal.
+  const stone: ParkPiece = {
+    kind: 'headstone',
+    x: grave.x,
+    y: grave.y,
+    z: grave.z,
+    lift: 0,
+    yaw: 0,
+    width: 1.4,
+    height: 1.6,
+    depth: 0.4,
+    colour: 0x8a8d90,
+  };
+  const light: SignalPost = {
+    x: signal.x,
+    y: signal.y,
+    z: signal.z,
+    rotation: 0,
+    along: beside + 22,
+  };
   // The street's frame, and then each belt's first piece on top of the last.
   const streetWith = (pieces: number): SceneFrame => {
     const frame = frameAt(beside);
@@ -8257,6 +8317,8 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       ...(pieces >= 2 ? { terrain: { ...frame.terrain, embankments: [embankment] } } : {}),
       ...(pieces >= 3 ? { footways: [footway] } : {}),
       ...(pieces >= 4 ? { dressing: [dressing] } : {}),
+      ...(pieces >= 5 ? { parkDressing: { pieces: [stone], ground: undefined } } : {}),
+      ...(pieces >= 6 ? { signalPosts: [light] } : {}),
     };
   };
   const arriving = async (prepared: boolean) =>
@@ -8382,6 +8444,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
           };
         })
       : [],
+    alreadyInView,
   };
 }
 

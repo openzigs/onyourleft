@@ -16,6 +16,7 @@ import {
   DECORATION_GLOW_ATTRIBUTE,
   TRAFFIC_LIGHT_COLOURS,
   SignalPostBelt,
+  signalPostBeltFor,
   signalPostGeometry,
 } from './three-renderer';
 import { SIDE_ROAD_STRUCTURE_MARGIN_METRES } from './cross-streets';
@@ -416,6 +417,52 @@ describe('the belt — #4365', () => {
     belt.update(Array.from({ length: TRAFFIC_LIGHTS_PER_FRAME + 5 }, () => light));
     expect(belt.mesh.count).toBe(TRAFFIC_LIGHTS_PER_FRAME);
     belt.dispose();
+  });
+
+  it('is built, and in the scene, before a frame carries a light — whatever the rung — #4779', () => {
+    // `ThreeGameView.prepare` compiles what is in the scene when it runs, so
+    // the belt has to be there on a frame that carries no light: a ride that
+    // starts out of reach of every mapped signal, a rung that draws none
+    // (the ladder may step up to one mid-ride). This is the condition the
+    // view builds its belt by, and it is not asked what the frame carries.
+    // What three keys a program on, of a mesh (`WebGLPrograms.js`): which
+    // attributes its geometry carries, and whether it is instanced and
+    // coloured an instance at a time.
+    const keyed = (belt: SignalPostBelt): string[] => [
+      ...Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      belt.mesh.isInstancedMesh ? 'instanced' : 'single',
+      belt.mesh.instanceColor === null ? 'one colour' : 'a colour an instance',
+    ];
+    const added: unknown[] = [];
+    const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
+    const belt = signalPostBeltFor(scene, true);
+    expect(belt).toBeInstanceOf(SignalPostBelt);
+    expect(added).toStrictEqual([belt?.mesh]);
+    expect(belt?.mesh.visible).toBe(false);
+    // The frame the view then hands it: no light, or none at all on a rung that draws none.
+    belt?.update([]);
+    belt?.update(undefined);
+    expect(belt?.mesh).toMatchObject({ visible: false, count: 0 });
+    const empty = keyed(belt as SignalPostBelt);
+    // And the ride's first light: drawn by the mesh `prepare` compiled, as
+    // it was compiled.
+    belt?.update([light]);
+    expect(belt?.mesh).toMatchObject({ visible: true, count: 1 });
+    expect(empty).toEqual([
+      'color/3',
+      'normal/3',
+      `${DECORATION_GLOW_ATTRIBUTE}/1`,
+      'position/3',
+      'instanced',
+      'one colour',
+    ]);
+    expect(keyed(belt as SignalPostBelt)).toEqual(empty);
+    belt?.dispose();
+    // And none where no realistic world is drawn.
+    expect(signalPostBeltFor(scene, false)).toBeUndefined();
+    expect(added).toHaveLength(1);
   });
 
   it('glows by the decorations’ own rule: the lit lamp keeps its colour whatever the light', () => {

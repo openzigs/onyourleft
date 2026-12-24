@@ -2570,7 +2570,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         cemetery's outline open at the road, and a flag at
                         each green, every one a box in ONE instanced call
                         (§`ParkDressingBelt`, built on the first realistic
-                        frame that carries one), ≤ `PARK_DRESSING_CAPACITY`
+                        frame, with a piece or none: #4779), ≤ `PARK_DRESSING_CAPACITY`
                         (512) nearest first, inside `realistic-budget.ts`
                         §`REALISTIC_PARK_DRESSING_TRIANGLES`. A green is kept
                         off the road and off every stand of trees

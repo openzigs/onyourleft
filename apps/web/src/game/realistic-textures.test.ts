@@ -6536,6 +6536,157 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
   });
 });
 
+describe('a belt’s first piece builds no program in its frame, on a view prepared with none in view — #4779', () => {
+  it('holds the cars’, the park dressing’s and the traffic lights’ belts from a first frame that carries none of theirs, and draws each one’s first piece with a program `prepare` built', async () => {
+    // `ThreeGameView.prepare` and `render` themselves, on contexts that count
+    // the programs three asks them for. `prepare` builds a program for what
+    // is in the scene when it runs, so each of these belts has to be there on
+    // a frame that carries nothing of its own: built on the frame of its
+    // first piece, its program was built inside that frame of the ride.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    const shed = REALISTIC_LADDER[2];
+    if (top === undefined || shed === undefined) throw new Error('no realistic rung');
+    expect(top.scenery).toMatchObject({ parkDressing: true, parkedCars: true, signalPosts: true });
+    expect(shed.scenery).toMatchObject({
+      parkDressing: false,
+      parkedCars: false,
+      signalPosts: false,
+    });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    /** A blind canvas, and how many programs its context has been asked for. */
+    const counted = (): { readonly canvas: HTMLCanvasElement; readonly programs: () => number } => {
+      const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+      let programs = 0;
+      const counting = new Proxy(context, {
+        get(target, property, receiver): unknown {
+          const answer: unknown = Reflect.get(target, property, receiver);
+          if (property !== 'createProgram' || typeof answer !== 'function') return answer;
+          return (...args: unknown[]): unknown => {
+            programs += 1;
+            return (answer as (...given: unknown[]) => unknown)(...args);
+          };
+        },
+      });
+      const canvas = {
+        ...blindCanvas(),
+        getContext: () => counting,
+      } as unknown as HTMLCanvasElement;
+      return { canvas, programs: () => programs };
+    };
+    // Open farmland with no corridor: no parked cars' view, no moving car, no
+    // golf course or cemetery and no mapped signal on any frame of it.
+    const route = northRoute(3_000, () => 10);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    expect(bare.parkedCars).toBeUndefined();
+    expect(bare.movingCars ?? []).toEqual([]);
+    expect(bare.parkDressing?.pieces ?? []).toEqual([]);
+    expect(bare.signalPosts ?? []).toEqual([]);
+    // Each belt's first piece, made up and stood beside the road ahead.
+    const ahead = drawnRoadFrame(route, origin, 1_020);
+    if (ahead === undefined) throw new Error('no road');
+    const beside = (across: number): { x: number; y: number; z: number } => ({
+      x: ahead.x + ahead.normalX * across,
+      y: 10,
+      z: ahead.z + ahead.normalZ * across,
+    });
+    const arrival: typeof bare = {
+      ...bare,
+      movingCars: [
+        {
+          kind: 'oncoming',
+          ...beside(-2),
+          heading: Math.PI,
+          pitch: 0,
+          look: 0,
+          travelled: 0,
+          speed: 8,
+          curvature: 0,
+        },
+      ],
+      parkDressing: {
+        pieces: [
+          {
+            kind: 'headstone',
+            ...beside(6),
+            lift: 0,
+            yaw: 0,
+            width: 0.6,
+            height: 0.9,
+            depth: 0.2,
+            colour: 0x8a8d90,
+          },
+        ],
+        ground: undefined,
+      },
+      signalPosts: [{ ...beside(4.5), rotation: 0, along: 1_020 }],
+    };
+    const first = counted();
+    const view = renderer.threeGameRenderer.create(first.canvas, top);
+    const second = counted();
+    const control = renderer.threeGameRenderer.create(second.canvas, top);
+    try {
+      // The product's order: prepared with the ride's first frame.
+      await view.prepare(bare);
+      expect(first.programs()).toBeGreaterThan(20);
+      // In the scene and hidden, each from a frame that carried none of its own.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      expect(renderer.parkDressingMeshOf(view)?.visible).toBe(false);
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      view.render(bare);
+      const before = first.programs();
+      view.render(arrival);
+      // Non-vacuity: every one of the three drew its piece in that frame.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 1, moving: 1 });
+      expect(renderer.parkDressingMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      expect(renderer.signalPostMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      // And three was asked for no program inside it.
+      expect(first.programs() - before).toBe(0);
+      // A rung that sheds the optional scenery hands each belt none, whatever
+      // the frame carries: hidden, and the park's written to once and no more.
+      view.setQuality(shed);
+      view.render(arrival);
+      const park = renderer.parkDressingMeshOf(view);
+      expect(park).toMatchObject({ visible: false, count: 0 });
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      const written = park?.instanceMatrix.version;
+      view.render(arrival);
+      view.render(arrival);
+      expect(park?.instanceMatrix.version).toBe(written);
+
+      // The control: a view drawn at once, never prepared, builds each belt's
+      // program inside the frame of its first piece. So the count sees them.
+      // Its first frames build the scene's own, the window of shade's a piece
+      // a frame among them (#4682): drawn until a frame builds none.
+      const builtBy: number[] = [];
+      for (let frame = 0; frame < 12 && builtBy.at(-1) !== 0; frame += 1) {
+        const had = second.programs();
+        control.render(bare);
+        builtBy.push(second.programs() - had);
+      }
+      expect(builtBy[0]).toBeGreaterThan(20);
+      expect(builtBy.at(-1)).toBe(0);
+      const drawnAtOnce = second.programs();
+      control.render(arrival);
+      expect(second.programs() - drawnAtOnce).toBe(3);
+    } finally {
+      control.destroy();
+      view.destroy();
+    }
+  });
+});
+
 describe('the realistic world is made ready a part a task — #4709', () => {
   /** The stand-ins a view needs for the frame clock Node has not got. */
   function withoutAFrameClock(): void {
