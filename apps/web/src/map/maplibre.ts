@@ -43,7 +43,7 @@
  * are two waypoints there; the zoom buttons remain.
  *
  * ⚠️ **The markers are custom elements, and that is the keyboard decision.**
- * In the version the lockfile pins (6.12.0) a draggable **default** marker is
+ * In the version the lockfile pins (6.23.0) a draggable **default** marker is
  * keyboard-operable: MapLibre gives it `tabindex="0"` and `role="button"`,
  * and an arrow key moves it one screen pixel (ten with Shift), firing the same
  * drag events. Three things make that the wrong keyboard path here: a pixel is
@@ -136,11 +136,11 @@ import type { TrackBounds, TrackFeature } from './track';
  * Building the archive is what surfaced it, which is the ordinary way an
  * endpoint's first real consumer finds its defects.
  *
- * `?worker&url` and **not** `?url`: `maplibre-gl-worker.mjs` imports its sibling
- * `maplibre-gl-shared.mjs`, so a verbatim copy of the one file fails on its
- * first import and nothing loads — the same blank map by a different route.
- * `?worker&url` makes Vite bundle the worker with what it imports and hands back
- * the emitted URL.
+ * `?worker&url` and **not** `?url`: it makes Vite bundle the worker with whatever
+ * it imports and hands back the emitted URL. Until MapLibre 6.13 that was the
+ * difference between a map and a blank one, because `maplibre-gl-worker.mjs`
+ * imported its sibling `maplibre-gl-shared.mjs` and a verbatim copy of the one
+ * file failed on its first import. The worker imports nothing since 6.13.
  *
  * Set at module scope rather than per map: it is process-wide configuration, and
  * this module is only evaluated when a map is actually wanted — `main.tsx`
