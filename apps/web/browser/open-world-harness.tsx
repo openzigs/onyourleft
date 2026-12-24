@@ -494,9 +494,12 @@ async function main(): Promise<void> {
       if (button === undefined) throw new Error('the open-world ride was never offered');
       button.click();
       // The build fails behind the loading screen; the ride is given another
-      // view, which is prepared off the screen and then drawn.
+      // view, which is prepared off the screen and then drawn. A millisecond
+      // of ride a frame: the notice stands for 15 s of ride, and at a frame's
+      // own length a machine slow to prepare the view rode past it before the
+      // first frame was drawn (an AMD EPYC 7763, 2026-12-24).
       for (let waited = 0; framesDrawn < 3 && waited < 30_000; waited += 10) {
-        pump(1000 / 60);
+        pump(1);
         await sleep(10);
       }
       return {
