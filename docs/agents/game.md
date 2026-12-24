@@ -2755,7 +2755,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         512 × 256 picture PAINTED at start-up (`coverAtlas`,
                         no file, no licence row), built on the first
                         realistic frame whatever the rung so its program is
-                        compiled before the ride. A card stands square to
+                        compiled before the ride (held by the browser gate:
+                        `game-harness.ts` §`BELT_ARRIVALS` counts no program
+                        linked in the frame the first cover comes into
+                        view). A card stands square to
                         the road, never turning to the camera, on the frame's
                         own ground (`standCover`, about 0.03 ms a frame). The
                         season picks the tiles (`coverShown`: flowers until

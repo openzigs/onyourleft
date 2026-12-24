@@ -163,6 +163,13 @@ import {
   type FurnitureKind,
 } from '../src/game/streets';
 import { waterways } from '../src/game/waterways';
+import {
+  COVER_CHUNK_METRES,
+  coverChunk,
+  coverList,
+  type CoverGround,
+  type GroundCoverInView,
+} from '../src/game/ground-cover';
 import { landClassMask, NO_LAND_CLASS } from '../src/game/land-class';
 import { TRIM_PAINTS } from '../src/game/building-paint';
 import {
@@ -8030,6 +8037,7 @@ export const BELT_ARRIVALS = [
   'an embankment',
   'a footway',
   'course dressing',
+  'ground cover',
 ] as const;
 
 /** One belt's first piece coming into view, on both of {@link streetArrivalProbe}'s views — #4721. */
@@ -8127,7 +8135,11 @@ function slabAt(
  * roads' belt's first piece (`sideRoadTriangles`). And {@link BELT_ARRIVALS}
  * follow it a frame each, the rider standing still, each one more thing in
  * view: the first parked car, an overpass's embankment, a mapped footway and
- * a piece of course dressing, each made up here and stood by the drawn road.
+ * a piece of course dressing, each made up here and stood by the drawn road,
+ * and since #4642 the ground cover beside the road (`ground-cover.ts`), the
+ * placer's own pieces about the rider on frames that never carried any: its
+ * belt is built hidden on the first realistic frame, every attribute a card
+ * has already on it, so `prepare` builds the program its cards are drawn by.
  * Each frame's links are counted on both views and its picture read back:
  * the piece is in the picture (it changes pixels of the frame before), the
  * prepared view links none, and the two views draw it alike.
@@ -8247,6 +8259,21 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
     palette: 0,
     rank: 0,
   };
+  // #4642: the ground cover about the rider, by the placer itself and kept
+  // off nothing but the road, which is all this frame needs of it.
+  const riderChunk = Math.floor(beside / COVER_CHUNK_METRES);
+  const coverGround: CoverGround = {
+    profile,
+    origin,
+    seed,
+    land: NO_LAND_CLASS,
+    road: () => Number.POSITIVE_INFINITY,
+    clear: () => true,
+  };
+  const groundCover: GroundCoverInView = {
+    list: coverList(riderChunk, (index) => coverChunk(coverGround, index)),
+    riderAlong: beside,
+  };
   // The street's frame, and then each belt's first piece on top of the last.
   const streetWith = (pieces: number): SceneFrame => {
     const frame = frameAt(beside);
@@ -8257,6 +8284,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       ...(pieces >= 2 ? { terrain: { ...frame.terrain, embankments: [embankment] } } : {}),
       ...(pieces >= 3 ? { footways: [footway] } : {}),
       ...(pieces >= 4 ? { dressing: [dressing] } : {}),
+      ...(pieces >= 5 ? { groundCover } : {}),
     };
   };
   const arriving = async (prepared: boolean) =>
