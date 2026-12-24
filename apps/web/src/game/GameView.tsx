@@ -332,6 +332,7 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
+import type { StoredIndex } from './light-index';
 import { clearLoadParts, loadPart } from './load-marks';
 import { finished, inTasks, nextTask } from './steps';
 import type { MappedTown } from './settlements';
@@ -602,6 +603,12 @@ export interface GamePort {
    * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
    */
   listPresets?(): Promise<readonly PresetCard[]>;
+  /**
+   * The stored light of a built-in route — #4641, `light-index.ts`
+   * §`storedIndexFor` — or `undefined` for every route with none. ⚠️ Optional,
+   * as {@link listPresets} is: `stored-light-wiring.test.tsx` is what goes red.
+   */
+  storedShade?(routeId: string): Promise<StoredIndex | undefined>;
   /**
    * Keep a lap of one of the rider's loops, ridden in a solo lap race, as its
    * best lap if it is the fastest — #2319 (`@onyourleft/store`
@@ -3030,6 +3037,8 @@ function GameScreen({
    * caller of `sceneFrame`, can change what this one draws. Made on first use
    * rather than on every render.
    */
+  /** #4641: the stored light of THIS ride's route, once its index is read. */
+  const storedShadeRef = useRef<StoredIndex | undefined>(undefined);
   const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   /**
    * #4554, ADR 0114: the round's moving cars, planned once as it begins from
@@ -4619,6 +4628,17 @@ function GameScreen({
       // `teardown` says it ended exactly when `simulationRef` is set.
       trainerPortRef.current?.gameRideBegan?.();
       movingCarMemoryRef.current = movingCarMemory();
+      // #4641: asked for as the ride begins, and waited for by nothing: until
+      // it comes, or if it never does, the ride draws the device's own light.
+      storedShadeRef.current = undefined;
+      if (realistic && onPreset) {
+        void port?.storedShade?.(route.id).then(
+          (index) => {
+            if (simulationRef.current === simulation) storedShadeRef.current = index;
+          },
+          () => undefined,
+        );
+      }
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
         openRoad === undefined ? { profile, origin: 0 } : { ...openRoad.view, follower: openRoad };
@@ -6956,6 +6976,8 @@ function GameScreen({
                 landClass: scenery.land,
                 mappedBuildings: scenery.buildings,
               }),
+          // #4641: the route's stored light, for the renderer to read as it goes.
+          storedShade: storedShadeRef.current,
           // #3245: a saved route's street names, on every frame of a ride that
           // names one (#3107: so the belt is made ready on its first frame).
           // #4408: and an empty list on every frame of a ride that may yet get

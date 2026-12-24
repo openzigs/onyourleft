@@ -334,7 +334,9 @@ describe('the programs that read it — #4688', () => {
     material.dispose();
     expect(spliced).toContain('oylNoiseTable');
     expect(spliced).toContain('oylShadeSun');
+    // #4641: a built-in route's stored light, the fifteenth.
+    expect(spliced).toContain('oylStoredGround');
     // Three's own four: the photograph, its normals, the sky and the split-sum table.
-    expect(spliced.size + 4).toBe(14);
+    expect(spliced.size + 4).toBe(15);
   });
 });

@@ -150,6 +150,12 @@ deploy_ed25519.pub
 *.backup
 \#*#
 
+# A built-in route's stored light (#4641), worked out from OpenStreetMap's data
+# by `light:bake`. Whether it may be committed is ADR 0118's question to the
+# owner: until it is accepted, neither the files nor their index are.
+/apps/web/public/light/
+/apps/web/src/game/light-data/
+
 # Signing material (#95, #1761): the names `scripts/check-repo-rules.sh`
 # REL001 refuses, so `git add` passes over a key before that rule ever has to
 # report one. Keys and certificates live in repository secrets. Never force one

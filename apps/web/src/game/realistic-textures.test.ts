@@ -77,6 +77,7 @@ import { GROUND_BLOB_LIFT_METRES } from './ground-blob';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
+import type { StoredIndex } from './light-index';
 import type { GameView, RiderMarker, RidingInputs, SceneFrame } from './port';
 import { readGlb } from './model-bytes-testing';
 import {
@@ -5518,6 +5519,127 @@ describe('the shade worked out on the device, baked by a view from the frames it
       expect(houses).toBeLessThan(structuresIn(village));
     } finally {
       view.destroy();
+    }
+  });
+});
+
+describe('a built-in route’s stored light, drawn by a view in place of the device’s — #4641', () => {
+  it('turns to it once its files are in, bakes no window while it is drawn, turns back where the planting is another, and gives it up with the shade', async () => {
+    // As §"#4682" above: the view itself, on the world those cases loaded.
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const scene = await import('./scene');
+    const { storedFile, storedSquare } = await import('./stored-light-testing');
+    const { LIGHT_BLOCK_SQUARES: across, LIGHT_SQUARE_METRES: side } = await import('./light-file');
+    const framed = (stored: StoredIndex | undefined): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+        worldCorridor: town.corridor,
+        landClass: land,
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+        storedShade: stored,
+      });
+    const plain = framed(undefined);
+    const { x, z } = plain.camera;
+    const blocks = [-1, 0, 1].flatMap((dz) =>
+      [-1, 0, 1].map((dx) => ({
+        bx: Math.floor(x / (across * side)) + dx,
+        bz: Math.floor(z / (across * side)) + dz,
+        bytes: 1,
+        digest: '0123456789ab',
+      })),
+    );
+    const index: StoredIndex = { route: 'somewhere', sun: plain.world.sun, blocks };
+    /** Every square of a block, with `plants` in its witness. */
+    const file = (bx: number, bz: number, plants: readonly { x: number; z: number }[]) =>
+      storedFile(
+        bx,
+        bz,
+        Array.from({ length: across ** 2 }, (_, at) => {
+          const square = storedSquare(
+            bx * across + (at % across),
+            bz * across + Math.floor(at / across),
+            { sun: 15 },
+          );
+          for (const plant of plants) {
+            const [column, row] = [plant.x / side - square.ix, plant.z / side - square.iz];
+            if (column < 0 || row < 0 || column >= 1 || row >= 1) continue;
+            square.planes.witness[Math.floor(row * 32) * 32 + Math.floor(column * 32)] = 1;
+          }
+          return square;
+        }),
+      );
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    undo.push(() => renderer.readsStoredWith());
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    /** A view that has drawn the ride until every file it asked for is in and drawn, or will not be. */
+    const ridden = async (plants: readonly { x: number; z: number }[]) => {
+      const came: Promise<unknown>[] = [];
+      renderer.readsStoredWith((_, { bx, bz }) => {
+        const bytes = Promise.resolve(file(bx, bz, plants));
+        came.push(bytes);
+        return bytes;
+      });
+      const view = renderer.threeGameRenderer.create(blindCanvas(), top);
+      renderer.shadeBakedWhole(true);
+      undo.push(() => renderer.shadeBakedWhole(false));
+      const frame = framed(index);
+      view.render(frame);
+      expect(came.length).toBeGreaterThan(0);
+      // The first frame, with no file here: the device's.
+      expect(renderer.storedPlanOf(view)?.share).toEqual({ sky: 0, sun: 0 });
+      expect(renderer.shadeWindowOf(view)?.schedule.bakes).toBe(1);
+      await Promise.all(came);
+      const plan = renderer.storedPlanOf(view);
+      for (let turn = 0; turn < 500 && plan?.covers(frame.camera) !== true; turn += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        view.render(frame);
+      }
+      expect(plan?.covers(frame.camera)).toBe(true);
+      view.render(frame);
+      return { view, frame };
+    };
+
+    // The plants the light was worked out for are the ones this frame draws.
+    // A stone casts no shade worth storing (`castShade`), and is in no witness.
+    const grown = new Set<string>(REALISTIC_VEGETATION_KINDS.filter((kind) => kind !== 'rock'));
+    const trees = plain.scatter.filter((item) => grown.has(item.kind));
+    expect(trees.length).toBeGreaterThan(10);
+    const own = await ridden(trees);
+    try {
+      const plan = renderer.storedPlanOf(own.view);
+      expect(plan?.share).toEqual({ sky: 1, sun: 1 });
+      const shade = renderer.shadeWindowOf(own.view);
+      const pieces = shade?.pieces;
+      // Far enough that the device's window would be baked again: it is not.
+      const on = { ...own.frame, camera: { ...own.frame.camera, x: x + 25 } };
+      own.view.render(on);
+      expect(shade?.pieces).toBe(pieces);
+      // Off the stored light's route the same view draws the device's, at once.
+      own.view.render({ ...own.frame, storedShade: undefined });
+      expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // The rung without the shade reads neither.
+      own.view.render(own.frame);
+      own.view.setQuality({ ...top, deviceShade: false });
+      own.view.render(own.frame);
+      expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+    } finally {
+      own.view.destroy();
+    }
+
+    // And another planting: every tree five metres off.
+    const other = await ridden(trees.map((each) => ({ x: each.x + 5, z: each.z + 5 })));
+    try {
+      expect(renderer.storedPlanOf(other.view)?.share).toEqual({ sky: 0, sun: 0 });
+    } finally {
+      other.view.destroy();
     }
   });
 });

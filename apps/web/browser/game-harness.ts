@@ -299,8 +299,9 @@ import {
   groundBlendOf,
   realisticSurfacesOf,
   shadeBakedWhole,
-  shadeFilePicture,
   shadeWindowOf,
+  storedPlanOf,
+  readsStoredWith,
   realisticSurfaceUniformsOf,
   impostorsLitOf,
   foliageStillOf,
@@ -369,13 +370,22 @@ import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
 import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import { CROWN_MIDDLE_SHARE, SHADE_PIECES } from '../src/game/shade-window';
 import {
-  CROWN_MIDDLE_SHARE,
-  SHADE_PIECES,
-  sunAxes,
-  type ShadeFile,
-  type ShadeVector,
-} from '../src/game/shade-window';
+  encodeStoredBlock,
+  LIGHT_BLOCK_SQUARES,
+  LIGHT_FLOOR_SIDE,
+  LIGHT_FLOOR_STEP_METRES,
+  LIGHT_PLANE_NAMES,
+  LIGHT_PLANES,
+  LIGHT_SQUARE_METRES,
+  StoredBlock,
+  type StoredBlockEntry,
+  type StoredPlaneName,
+  type StoredSquare,
+} from '../src/game/light-file';
+import type { StoredIndex } from '../src/game/light-index';
+import type { StoredShare } from '../src/game/stored-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import {
@@ -12033,14 +12043,15 @@ export interface ShadeMeasurement {
   readonly crown: { readonly radius: number; readonly height: number };
   readonly fall: { readonly ahead: number; readonly across: number };
   /**
-   * A file whose sun texture shades everything left of the road's centre line
-   * and nothing right of it: the left lane's luminance with it over without
-   * any shade, the most any channel moved on the right, and how many bakes the
-   * device made while the file covered the rider.
+   * #4641: a route's stored light whose sun's shade is everything left of the
+   * road's centre line and nothing right of it: the left lane's luminance with
+   * it over without any shade, the most any channel moved on the right, how
+   * many bakes the device made while all of it was drawn, and that all was.
    */
   readonly fileShaded: number;
   readonly fileOpenLargest: number;
   readonly fileBakes: number;
+  readonly storedShare: StoredShare;
 }
 
 const NO_SHADE: ShadeMeasurement = {
@@ -12059,6 +12070,7 @@ const NO_SHADE: ShadeMeasurement = {
   fileShaded: 1,
   fileOpenLargest: 0,
   fileBakes: 0,
+  storedShare: { sky: 0, sun: 0 },
 };
 
 /**
@@ -12081,12 +12093,6 @@ const SHADE_TREE = { ahead: 18, across: -4, scale: 2 } as const;
  * crown where the shade is: measured, a sixth darker and not two thirds.
  */
 const SHADE_PROBE_BEARING_DEGREES = 217;
-
-/** How many texels square each of {@link shadeProbe}'s file's two textures is. */
-const SHADE_FILE_TEXELS = 256;
-
-/** How much ground each of them covers, in metres: the rider is at its middle. */
-const SHADE_FILE_SPAN_METRES = 320;
 
 /** @see ShadeMeasurement */
 function shadeProbe(
@@ -12153,57 +12159,44 @@ function shadeProbe(
   const steady = frameCalls.at(-1) ?? 0;
   const bakeCalls = frameCalls.map((calls) => calls - steady);
 
-  // A file whose sun texture is all shade left of the centre line: each texel
-  // is a line down the sun, and it is shaded if that line meets the road's
-  // level left of the line.
-  const sun = frame.world.sun;
-  const axes = sunAxes(sun);
+  // #4641: stored light whose sun's shade is all of the ground left of the
+  // centre line, handed over as a file is and drawn once every square is in.
   const pose = frame.camera;
+  const sun = frame.world.sun;
   const origin = onTheRoad(frame, 0, 0);
-  const span = SHADE_FILE_SPAN_METRES;
-  const texels = SHADE_FILE_TEXELS;
-  const along = (v: ShadeVector, x: number, y: number, z: number): number =>
-    v.x * x + v.y * y + v.z * z;
-  const minU = along(axes.u, pose.x, pose.y, pose.z) - span / 2;
-  const minV = along(axes.v, pose.x, pose.y, pose.z) - span / 2;
-  const sunBytes = new Uint8Array(new ArrayBuffer(texels * texels * 4));
-  for (let row = 0; row < texels; row += 1) {
-    for (let column = 0; column < texels; column += 1) {
-      const u = minU + ((column + 0.5) / texels) * span;
-      const v = minV + ((row + 0.5) / texels) * span;
-      // The point of the texel's line at the road's level.
-      const lift =
-        (origin.y - (u * axes.u.y + v * axes.v.y)) / (axes.toward.y === 0 ? 1 : axes.toward.y);
-      const x = u * axes.u.x + v * axes.v.x + lift * axes.toward.x;
-      const z = u * axes.u.z + v * axes.v.z + lift * axes.toward.z;
-      // Its distance right of the centre line, as `onTheRoad` has `across`.
-      const across = -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX;
-      sunBytes[(row * texels + column) * 4] = across < 0 ? 255 : 0;
-    }
-  }
-  const file: ShadeFile = {
-    toward: [axes.toward.x, axes.toward.y, axes.toward.z],
-    sun: {
-      u: [axes.u.x, axes.u.y, axes.u.z],
-      v: [axes.v.x, axes.v.y, axes.v.z],
-      minU,
-      minV,
-      span,
-    },
-    above: { minX: pose.x - span / 2, minZ: pose.z - span / 2, span },
+  const index: StoredIndex = {
+    route: 'probe',
+    sun,
+    blocks: lightBlocksAbout(pose),
   };
-  const pictures = {
-    sun: shadeFilePicture(sunBytes, texels),
-    // Nothing overhead: a file's shade from the sun alone.
-    above: shadeFilePicture(new Uint8Array(new ArrayBuffer(4)), 1),
-  };
+  const blocks = index.blocks.map((entry) =>
+    StoredBlock.of(
+      encodeStoredBlock(
+        entry.bx,
+        entry.bz,
+        // Its distance right of the centre line, as `onTheRoad` has `across`.
+        litBlock(entry, origin.y, (x, z) =>
+          -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX < 0 ? 1 : 0,
+        ),
+      ),
+    ),
+  );
+  readsStoredWith(() => new Promise(() => undefined));
+  shadeBakedWhole(true);
+  const lit: SceneFrame = { ...frame, storedShade: index };
+  view.render(lit);
+  const plan = storedPlanOf(view);
+  index.blocks.forEach((entry, at) => plan?.read(entry, blocks[at]));
+  view.render(lit);
   const bakesBefore = baked.schedule.bakes;
-  baked.setFile(file, pictures);
-  const fromFile = drawn();
+  for (let render = 0; render < 2; render += 1) view.render(lit);
+  const fromFile = readRegion(gl, 0, 0, canvas.width, canvas.height);
+  const storedShare = plan?.share ?? { sky: 0, sun: 0 };
+  // On past where the device would bake again: nothing is baked while the file is drawn.
+  for (let render = 0; render < 2; render += 1) view.render({ ...at(430), storedShade: index });
   const fileBakes = baked.schedule.bakes - bakesBefore;
-  baked.setFile(undefined);
-  pictures.sun.dispose();
-  pictures.above.dispose();
+  readsStoredWith();
+  shadeBakedWhole(false);
 
   realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
   const without = drawn();
@@ -12298,7 +12291,47 @@ function shadeProbe(
     fileShaded: luminance(fromFile, lane) / Math.max(1e-6, luminance(without, lane)),
     fileOpenLargest: largest(fromFile, without, open),
     fileBakes,
+    storedShare,
   };
+}
+
+/** The blocks a rider at `pose` is within reach of. */
+function lightBlocksAbout(pose: CameraPose): StoredBlockEntry[] {
+  const side = LIGHT_BLOCK_SQUARES * LIGHT_SQUARE_METRES;
+  const [bx, bz] = [Math.floor(pose.x / side), Math.floor(pose.z / side)];
+  return [-1, 0, 1].flatMap((x) =>
+    [-1, 0, 1].map((z) => ({ bx: bx + x, bz: bz + z, bytes: 1, digest: '000000000000' })),
+  );
+}
+
+/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`. */
+function litBlock(
+  { bx, bz }: StoredBlockEntry,
+  floor: number,
+  shade: (x: number, z: number) => number,
+): StoredSquare[] {
+  return Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
+    const ix = bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES);
+    const iz = bz * LIGHT_BLOCK_SQUARES + Math.floor(at / LIGHT_BLOCK_SQUARES);
+    const planes = Object.fromEntries(
+      LIGHT_PLANE_NAMES.map((name) => [name, new Uint8Array(LIGHT_PLANES[name].side ** 2)]),
+    ) as Record<StoredPlaneName, Uint8Array>;
+    const { side, levels } = LIGHT_PLANES.sun;
+    for (let i = 0; i < planes.sun.length; i += 1) {
+      const x = ix * LIGHT_SQUARE_METRES + ((i % side) + 0.5) * (LIGHT_SQUARE_METRES / side);
+      const z =
+        iz * LIGHT_SQUARE_METRES + (Math.floor(i / side) + 0.5) * (LIGHT_SQUARE_METRES / side);
+      planes.sun[i] = Math.round(shade(x, z) * levels);
+    }
+    return {
+      ix,
+      iz,
+      planes,
+      floor: new Int16Array(LIGHT_FLOOR_SIDE ** 2).fill(
+        Math.round(floor / LIGHT_FLOOR_STEP_METRES),
+      ),
+    };
+  });
 }
 
 /**

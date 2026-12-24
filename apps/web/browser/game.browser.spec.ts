@@ -5793,8 +5793,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // The bake held the one tree of the frame, and every window asked for was baked whole.
     expect(shade.casters).toBe(1);
     expect(shade.bakes).toBeGreaterThanOrEqual(2);
-    // A file's two textures in the window's place: a whole shadow where the
-    // file has one, nothing where it has none, and no bake while it covers the rider.
+    // #4641: stored light in the window's place: a whole shadow where the file
+    // has one, nothing where it has none, and no bake while all of it is drawn.
+    expect(shade.storedShare).toEqual({ sky: 1, sun: 1 });
     expect(shade.fileShaded).toBeLessThan(SHADE_DRAWN_SHARE);
     expect(shade.fileShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     expect(shade.fileOpenLargest).toBe(0);
