@@ -74,10 +74,11 @@ import { holdsEveryRung } from './realistic-rungs';
 
 /**
  * The least of the wooded hold's 1280 × 720 frame the ground cover must
- * change, in pixels — #4642: **4 000**, under a third of the 12 992 measured
- * 2026-12-24 in the pinned Chromium (332 pieces, on the page's default
- * date). A belt that drew nothing, or drew its cards under the ground, would
- * change none.
+ * change, in pixels — #4642: **4 000**, under a third of the 12 992 part 1
+ * measured in the pinned Chromium (332 pieces, on the page's default date)
+ * and under a tenth of part 2's 43 116 (326 pieces, 2026-12-24), most of
+ * which is the road's worn edge. A belt that drew nothing, or drew its cards
+ * under the ground, would change none.
  */
 const COVER_PIXELS_AT_LEAST = 4_000;
 
@@ -127,17 +128,23 @@ const ridden = async (page: Page, query: string, date: string): Promise<Ridden> 
 const costsNothing = (run: Ridden, july: Ridden): void => {
   // Not vacuous: the page fetched the world it draws.
   expect(july.files.length).toBeGreaterThan(10);
-  // A season is uniforms on materials already drawn, and no call of its own.
-  expect(run.result.lastFrame.calls).toBe(july.result.lastFrame.calls);
   // #4642: but for the ground cover, whose cards ARE the season's — flowers
-  // in July, fallen leaves in October, little under snow — in the one call it
-  // makes either way, and never more than its ceiling.
+  // in July, fallen leaves in October, and on snow only what stands through
+  // it — in its one call, and never more than its ceiling. A town under full
+  // snow has none left standing, and a belt with no card makes no call: so
+  // the cover's own call is set aside on both sides, and never a second one.
   const cover = (ridden: Ridden): number => ridden.page.groundCover?.triangles ?? 0;
+  const coverCalls = (ridden: Ridden): number =>
+    cover(ridden) > 0 ? REALISTIC_GROUND_COVER_DRAW_CALLS : 0;
+  // A season is uniforms on materials already drawn, and no call of its own.
+  expect(run.result.lastFrame.calls - coverCalls(run)).toBe(
+    july.result.lastFrame.calls - coverCalls(july),
+  );
   expect(cover(run)).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
   expect(run.result.lastFrame.triangles - cover(run)).toBe(
     july.result.lastFrame.triangles - cover(july),
   );
-  expect(run.result.drawCalls).toBe(july.result.drawCalls);
+  expect(run.result.drawCalls - coverCalls(run)).toBe(july.result.drawCalls - coverCalls(july));
   // No texture, no sky and no model is added: the same files, the same bytes held.
   expect(run.files).toEqual(july.files);
   expect(run.page.textures?.bytes).toBe(july.page.textures?.bytes);

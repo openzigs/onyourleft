@@ -417,6 +417,363 @@
       ]
     },
     {
+      "id": "grass_medium_01",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/grass_medium_01",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Rob Tuytel (Photography); Rico Cilliers (Modeling)",
+      "files": [
+        {
+          "path": "grass_medium_01_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_01/grass_medium_01_1k.gltf",
+          "bytes": 27110,
+          "sha256": "3e5e2a314c94e16de54fd7c28e41709731fbd2b1613ab539f1544f622ddb6a85"
+        },
+        {
+          "path": "textures/grass_medium_01_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_01/grass_medium_01_nor_gl_1k.jpg",
+          "bytes": 956166,
+          "sha256": "cae298d3d1d7ff7c7e210ad8ac772b96706e356f9315a6b04fde373ce01ccf1e"
+        },
+        {
+          "path": "textures/grass_medium_01_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_01/grass_medium_01_diff_1k.jpg",
+          "bytes": 395673,
+          "sha256": "71495bd6a11fddcab0aaff38246fea1a7b802a705483f1c7cbca53955daa8050"
+        },
+        {
+          "path": "textures/grass_medium_01_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_01/grass_medium_01_arm_1k.jpg",
+          "bytes": 679518,
+          "sha256": "9a3a30f72bc02f4398967c5b08f2d20cce30bd423a2613b42a727034296fa3ae"
+        },
+        {
+          "path": "grass_medium_01.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/grass_medium_01/grass_medium_01.bin",
+          "bytes": 1006632,
+          "sha256": "f4587cabdb96a2e96d8be644923dc954a248edfaaa717a0ff224cacb898bee1f"
+        },
+        {
+          "path": "grass_medium_01_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_01/grass_medium_01_alpha_1k.jpg",
+          "bytes": 447537,
+          "sha256": "90ad8db2b471de6b61597c60bc218d1295c4bf68230be9083aa2001b9067b2e2"
+        },
+        {
+          "path": "grass_medium_01_dry_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_01/grass_medium_01_dry_diff_1k.jpg",
+          "bytes": 423096,
+          "sha256": "41886a87024ad554987b6fc5b9ae633d90b9c649998ccbf1b4b551f41d04bc76"
+        }
+      ]
+    },
+    {
+      "id": "grass_medium_02",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/grass_medium_02",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Rico Cilliers (All)",
+      "files": [
+        {
+          "path": "grass_medium_02_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_02/grass_medium_02_1k.gltf",
+          "bytes": 8864,
+          "sha256": "7037f8d2dfc6aeec0bf72f4eeb96cfa3f6b3a5e6c6f0bc5de537c055b2fd5d04"
+        },
+        {
+          "path": "textures/grass_medium_02_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_nor_gl_1k.jpg",
+          "bytes": 118146,
+          "sha256": "0b464550366ed72a6cad9c357e19ac4c83fc9adc87272771479138129853b300"
+        },
+        {
+          "path": "textures/grass_medium_02_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_diff_1k.jpg",
+          "bytes": 161235,
+          "sha256": "91ae99005b449011aceb207a68a937258fd9bfd66ff367d344c50398b1df389c"
+        },
+        {
+          "path": "textures/grass_medium_02_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_arm_1k.jpg",
+          "bytes": 241181,
+          "sha256": "f0d57bfd95bff7710526b49d47cf2326ee3796e425639d53b983d1472480b57d"
+        },
+        {
+          "path": "grass_medium_02.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/grass_medium_02/grass_medium_02.bin",
+          "bytes": 272048,
+          "sha256": "aa8493bc1544a89e08bf440c7ba361042bfe6ea48b1fefc7e4af2dfff42fdf4a"
+        },
+        {
+          "path": "grass_medium_02_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_alpha_1k.jpg",
+          "bytes": 114863,
+          "sha256": "5d832bb55433c8f401b314d5b7676b427e86ed74f4feb124bfae1581e38a772c"
+        }
+      ]
+    },
+    {
+      "id": "grass_bermuda_01",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/grass_bermuda_01",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Rico Cilliers (All)",
+      "files": [
+        {
+          "path": "grass_bermuda_01_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_bermuda_01/grass_bermuda_01_1k.gltf",
+          "bytes": 32912,
+          "sha256": "a1e5bb7fcf33721dc4844d7acacab80759fccec659f1ea643f8701afc542e207"
+        },
+        {
+          "path": "textures/grass_bermuda_01_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_bermuda_01/grass_bermuda_01_nor_gl_1k.jpg",
+          "bytes": 709845,
+          "sha256": "4475b37d6e4d217ce03547216f62d1ef6e65cafda2355fd0cb2aeb6d919b9338"
+        },
+        {
+          "path": "textures/grass_bermuda_01_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_bermuda_01/grass_bermuda_01_diff_1k.jpg",
+          "bytes": 175425,
+          "sha256": "ef202eeb8f8fb3312446009acecc87e5679a7d612e4dee859d8a849e00af5fcb"
+        },
+        {
+          "path": "textures/grass_bermuda_01_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_bermuda_01/grass_bermuda_01_arm_1k.jpg",
+          "bytes": 500088,
+          "sha256": "38190d342fe951c33ff8c37dd2e3de37aca4cc7633e91be8b0d1c1f71057a641"
+        },
+        {
+          "path": "grass_bermuda_01.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/grass_bermuda_01/grass_bermuda_01.bin",
+          "bytes": 32260,
+          "sha256": "b98be48b43afb9d57f6c722d918a49996635064b829b16dc14ef4a48c0f04dae"
+        },
+        {
+          "path": "grass_bermuda_01_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_bermuda_01/grass_bermuda_01_alpha_1k.jpg",
+          "bytes": 165395,
+          "sha256": "aa9c857684fef916feb1a699f8b18e19f78c319b6111f691319de31f6fc6b406"
+        }
+      ]
+    },
+    {
+      "id": "dandelion_01",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/dandelion_01",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Rob Tuytel (Photography); Rico Cilliers (Modeling)",
+      "files": [
+        {
+          "path": "dandelion_01_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/dandelion_01/dandelion_01_1k.gltf",
+          "bytes": 8915,
+          "sha256": "68f804fe29f641f37b03c470cf9065d34aacd1b4f580ed6f35385626c2bb42b7"
+        },
+        {
+          "path": "dandelion_01.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/dandelion_01/dandelion_01.bin",
+          "bytes": 1676648,
+          "sha256": "ccff5a564f56a69374c09c25ae86c3684c46329309b4eef4569255b1ad54bdd0"
+        },
+        {
+          "path": "textures/dandelion_01_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/dandelion_01/dandelion_01_nor_gl_1k.jpg",
+          "bytes": 495857,
+          "sha256": "fd69513a4803145f634b5ace49fed8709e454b3026d060687071757a72c33250"
+        },
+        {
+          "path": "textures/dandelion_01_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/dandelion_01/dandelion_01_diff_1k.jpg",
+          "bytes": 470035,
+          "sha256": "17e49d535dfce890e539038a80eaa77d90dab5f1781350266dd8f736ee7370d6"
+        },
+        {
+          "path": "textures/dandelion_01_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/dandelion_01/dandelion_01_arm_1k.jpg",
+          "bytes": 448489,
+          "sha256": "dad70c20756581fd795548f52a23580d94a2af538664dbbfe64e66a76e4eebb6"
+        },
+        {
+          "path": "dandelion_01_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/dandelion_01/dandelion_01_alpha_1k.jpg",
+          "bytes": 232905,
+          "sha256": "2b0ecc6f592272a23f06309d4000ca3508639e467a4129aaa7057157dc6a8017"
+        }
+      ]
+    },
+    {
+      "id": "celandine_01",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/celandine_01",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Rob Tuytel (Photography); Rico Cilliers (modeling)",
+      "files": [
+        {
+          "path": "celandine_01_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/celandine_01/celandine_01_1k.gltf",
+          "bytes": 8770,
+          "sha256": "ae54536f79b426e69c33449b75a89b86fb127f91342445c26cc4142c5f4220d5"
+        },
+        {
+          "path": "textures/celandine_01_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/celandine_01/celandine_01_nor_gl_1k.jpg",
+          "bytes": 410515,
+          "sha256": "060fc4533ce82b9f9c9e86362920ba1a1934ba5a670bdd77aa803622ceec34ff"
+        },
+        {
+          "path": "textures/celandine_01_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/celandine_01/celandine_01_diff_1k.jpg",
+          "bytes": 398468,
+          "sha256": "d21558d8d101fd6601d620018f9efd2878b559666099aac3ab05df17da833b5f"
+        },
+        {
+          "path": "textures/celandine_01_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/celandine_01/celandine_01_arm_1k.jpg",
+          "bytes": 382047,
+          "sha256": "c04ac3ed56abfbb5193d59016c5b680ca3e53130518084e69c805f2edc1ad6e7"
+        },
+        {
+          "path": "celandine_01.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/celandine_01/celandine_01.bin",
+          "bytes": 325768,
+          "sha256": "7d2c6d2cc44da3a0c08e0fea725af42becdcbb06635d968f42892a1a3dfae7d6"
+        },
+        {
+          "path": "celandine_01_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/celandine_01/celandine_01_alpha_1k.jpg",
+          "bytes": 259457,
+          "sha256": "1237dcde0c998c7d39300174c6c0a284f06acc5ef861313ac5c606d2272ab32f"
+        }
+      ]
+    },
+    {
+      "id": "flower_heliophila",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/flower_heliophila",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Jenelle van Heerden (All)",
+      "files": [
+        {
+          "path": "flower_heliophila_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/flower_heliophila/flower_heliophila_1k.gltf",
+          "bytes": 5983,
+          "sha256": "629274399d44a1a9c8666d7a341bf7c5b2083c3ec292166cb23419ff9eb192b1"
+        },
+        {
+          "path": "textures/flower_heliophila_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_nor_gl_1k.jpg",
+          "bytes": 501286,
+          "sha256": "ab22e05c1f350a2f95914049f832bb52817e951142b259aec751e16a4a75d54a"
+        },
+        {
+          "path": "textures/flower_heliophila_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_arm_1k.jpg",
+          "bytes": 444561,
+          "sha256": "61c7a47fdf8ff0f5251c0f569588efefad7856b3b069d07c1c025d18a1420e22"
+        },
+        {
+          "path": "textures/flower_heliophila_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_diff_1k.jpg",
+          "bytes": 377527,
+          "sha256": "50a3eb8afd206eff0ea95ff73db7dc3ca9188d3e120d93a708d2a72790fa0240"
+        },
+        {
+          "path": "flower_heliophila.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/flower_heliophila/flower_heliophila.bin",
+          "bytes": 2519780,
+          "sha256": "dd5cba0ea1890ed9dc2e13e109551cefd069fe47bb34f8deb2b302af76b2bab1"
+        },
+        {
+          "path": "flower_heliophila_alpha_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_alpha_1k.jpg",
+          "bytes": 56742,
+          "sha256": "d62a11f4eed9860be4ff90edc901eb76519c0fcae575db0809344de10f403d40"
+        }
+      ]
+    },
+    {
+      "id": "periwinkle_plant",
+      "licence": "CC0-1.0",
+      "licencePage": "https://polyhaven.com/a/periwinkle_plant",
+      "evidence": "CC0 1.0 Universal - public domain dedication, no attribution required",
+      "read": "2026-12-24",
+      "authors": "Amal Kumar (All)",
+      "files": [
+        {
+          "path": "periwinkle_plant_1k.gltf",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/periwinkle_plant/periwinkle_plant_1k.gltf",
+          "bytes": 15189,
+          "sha256": "df781eea76123fc6eee97e6e8d466743e3a5fb08e1a2c3f5025a57e090d2cc55"
+        },
+        {
+          "path": "textures/periwinkle_plant_nor_gl_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_nor_gl_1k.jpg",
+          "bytes": 418428,
+          "sha256": "36d2464e7500f741500228b955c1fb0f26d954e869bd26f93dd25c0fafc5087d"
+        },
+        {
+          "path": "textures/periwinkle_plant_diff_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_diff_1k.jpg",
+          "bytes": 349879,
+          "sha256": "32d61084e6c07fa3ca8e03b35b347a12717f971efc90e8fe1185931ee2298c56"
+        },
+        {
+          "path": "textures/periwinkle_plant_arm_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_arm_1k.jpg",
+          "bytes": 281673,
+          "sha256": "d964e2e1118c2ca88c137b45590f48d83d3471fef48e913cbd57bf7122bbe4a3"
+        },
+        {
+          "path": "periwinkle_plant.bin",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/periwinkle_plant/periwinkle_plant.bin",
+          "bytes": 1859752,
+          "sha256": "f039855d84d59f764838285c2b041a5cf255d103afc856e219a62482826d9655"
+        },
+        {
+          "path": "periwinkle_plant_opacity_1k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_opacity_1k.jpg",
+          "bytes": 154029,
+          "sha256": "b8da8db432705c834e35bb6334f21ef420f6b1fdbe02695718a4030f34a9b0ff"
+        }
+      ]
+    },
+    {
+      "id": "LeafSet028",
+      "licence": "CC0-1.0",
+      "licencePage": "https://ambientcg.com/view?id=LeafSet028",
+      "evidence": "All assets are released under the Creative Commons CC0 license",
+      "read": "2026-12-24",
+      "authors": "ambientCG",
+      "technique": "Photometric Stereo",
+      "files": [
+        {
+          "path": "LeafSet028_1K-JPG.zip",
+          "url": "https://ambientcg.com/get?file=LeafSet028_1K-JPG.zip",
+          "bytes": 3182701,
+          "sha256": "e51d466f7a52b4f4ff3e964f6b03175fc3c1c89a3bd5b413eeefd6c1b20ca247"
+        },
+        {
+          "path": "LeafSet028_1K-JPG_Color.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet028_1K-JPG.zip#LeafSet028_1K-JPG_Color.jpg",
+          "bytes": 432889,
+          "sha256": "374783c2bd820fd5ea3b9094ffa4ace9058b0eb7471d8153cc4e66563e8e0d04"
+        },
+        {
+          "path": "LeafSet028_1K-JPG_Opacity.jpg",
+          "url": "https://ambientcg.com/get?file=LeafSet028_1K-JPG.zip#LeafSet028_1K-JPG_Opacity.jpg",
+          "bytes": 93640,
+          "sha256": "9bdc109691985897f296f482c9c5223413a51999b6f3b26f2cd182e68c9c04f5"
+        }
+      ]
+    },
+    {
       "id": "brick_wall_02",
       "licence": "CC0-1.0",
       "licencePage": "https://polyhaven.com/a/brick_wall_02",

@@ -1501,6 +1501,18 @@ script = "apps/web/tools/realistic/blender/process_rock.py"
 tool = "Blender 4.4.3, then KTX-Software v4.4.2"
 
 [[asset]]
+path = "apps/web/public/realistic/ground_cover_atlas.ktx2"
+source = "Poly Haven, grass_medium_01 by Rob Tuytel (Photography); Rico Cilliers (Modeling), and grass_medium_02 by Rico Cilliers (All), its licence read on 2026-12-24 at https://polyhaven.com/a/grass_medium_02, and grass_bermuda_01 by Rico Cilliers (All), its licence read on 2026-12-24 at https://polyhaven.com/a/grass_bermuda_01, and dandelion_01 by Rob Tuytel (Photography); Rico Cilliers (Modeling), its licence read on 2026-12-24 at https://polyhaven.com/a/dandelion_01, and celandine_01 by Rob Tuytel (Photography); Rico Cilliers (modeling), its licence read on 2026-12-24 at https://polyhaven.com/a/celandine_01, and flower_heliophila by Jenelle van Heerden (All), its licence read on 2026-12-24 at https://polyhaven.com/a/flower_heliophila, and periwinkle_plant by Amal Kumar (All), its licence read on 2026-12-24 at https://polyhaven.com/a/periwinkle_plant, and LeafSet028 by ambientCG, its licence read on 2026-12-24 at https://ambientcg.com/view?id=LeafSet028, and rock_moss_set_02 by Kless Gyzen (All), its licence read on 2026-12-22 at https://polyhaven.com/a/rock_moss_set_02; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC0-1.0"
+read = "2026-12-24"
+sha256 = "00cd09f1510efb1f71bc5fde6a7efe3184078dd1f162ebc27be71b1e6c210e28"
+modified = "fifteen tiles of 256 × 128 px on one 1024 × 512 px picture, rendered by Cycles under an even white sky: objects of seven Poly Haven scans (grass_medium_01, also in its dry colouring; grass_medium_02; grass_bermuda_01; dandelion_01; celandine_01; flower_heliophila; periwinkle_plant) set down side by side by the script’s seeded layout and seen from the side, each cut out by its scan’s own alpha map; ambientCG’s LeafSet028 leaves as flat cards and stones of Poly Haven’s rock_moss_set_02 scaled to a few centimetres, seen from above; the grass tiles made grey about their own mean, the alpha raised by half, four texels cleared at every edge of a tile and every clear texel given the colour of the covered ones nearest it; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+input = "https://polyhaven.com/a/grass_medium_01 and https://polyhaven.com/a/grass_medium_02 and https://polyhaven.com/a/grass_bermuda_01 and https://polyhaven.com/a/dandelion_01 and https://polyhaven.com/a/celandine_01 and https://polyhaven.com/a/flower_heliophila and https://polyhaven.com/a/periwinkle_plant and https://ambientcg.com/view?id=LeafSet028 and https://polyhaven.com/a/rock_moss_set_02"
+inputsha256 = "c9a48636d5a2fcbc71553676f1a8b17253fc9393027fbe934c74f2ba86b9dcfb"
+script = "apps/web/tools/realistic/blender/process_ground_cover.py"
+tool = "Blender 4.4.3, then KTX-Software v4.4.2"
+
+[[asset]]
 path = "apps/web/public/realistic/brick_wall_02_diff_512.ktx2"
 source = "Poly Haven, brick_wall_02 by Dimitrios Savva (All); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
 licence = "CC0-1.0"

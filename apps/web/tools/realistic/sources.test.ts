@@ -27,6 +27,7 @@ import {
   GENERATED_FROM,
   GENERATED_LEAF_MAPS,
   GENERATED_TREE_TEXTURES,
+  GROUND_COVER_LEAVES,
   generatedInputDigest,
   generatedTreeMaps,
   POLY_HAVEN_TREE_MAPS,
@@ -73,6 +74,7 @@ import {
 } from './generated-trees';
 import {
   REALISTIC_CHAIN_LINK,
+  REALISTIC_GROUND_COVER_ATLAS,
   REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_PEOPLE,
@@ -177,6 +179,8 @@ describe('what the pipeline keeps — #430, ADR 0026 D-4', () => {
       );
     // And since #1535 a village's pavement.
     expect(fromAmbientCg.map((source) => source.id)).toEqual([
+      // #4642: the ground cover's fallen leaves, a leaf atlas as D-4's row for ambientCG names.
+      GROUND_COVER_LEAVES,
       ...AMBIENTCG_GROUND_TEXTURES.map((texture) => texture.id),
       ...AMBIENTCG_STRUCTURE_TEXTURES.map((texture) => texture.id),
       // #1548: the mapped towns' render, concrete and flat roof.
@@ -654,8 +658,10 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       expect(step.encoding, output.file).toBe(
         // #3279: the signs' atlas is cut out by its alpha.
         // #3322: and so is the grown species' leaf atlas.
+        // #4642: and the ground cover's atlas, every tile of it.
         recipe.how === 'wordmark' ||
           recipe.how === 'signs' ||
+          output.file === REALISTIC_GROUND_COVER_ATLAS ||
           output.file === REALISTIC_GROWN_LEAVES.colour
           ? 'colour-alpha'
           : output.file.includes('_nor_gl_')
@@ -1019,9 +1025,11 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     // the three cars that replaced it; and the people (PR #2844), whose skirt
     // and hands a run must have found; #2839: and the female rider, held to
     // the rider's own figures; #3334: and the downtown kit, whose pieces and
-    // their triangles a run must have made; #3286: and the field life's shapes.
+    // their triangles a run must have made; #3286: and the field life's shapes;
+    // #4642: and the ground cover's atlas, whose layout a run must have made.
     expect(files.sort()).toEqual(
       [
+        REALISTIC_GROUND_COVER_ATLAS,
         REALISTIC_DELIVERY_CAR,
         REALISTIC_FIELD_LIFE,
         REALISTIC_DOWNTOWN_KIT.model,
