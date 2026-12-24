@@ -3,11 +3,14 @@
 /**
  * The ground cover's own arithmetic — #4642 (`ground-cover.ts`): where a
  * candidate stands, how it fades, what the season shows of it, where its card
- * is on the frame's ground, and the picture it wears.
+ * is on the frame's ground, and the layout of the atlas it wears.
  *
  * `ground-cover-scene.test.ts` holds what a FRAME carries, read back off
  * `sceneFrame`, and `ground-cover-belt.test.ts` what the renderer draws of it.
  */
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -17,6 +20,34 @@ import {
   COVER_ATLAS_COLUMNS,
   COVER_ATLAS_ROWS,
   COVER_BAND_METRES,
+  COVER_BAND_SHARES,
+  COVER_BOUNDARY_FOOT_METRES,
+  COVER_BOUNDARY_PULL_METRES,
+  COVER_BOUNDARY_PULL_SHARE,
+  COVER_CHUNK_FRINGE,
+  COVER_FAMILIES,
+  COVER_FAR_ALPHA,
+  COVER_FOOT,
+  COVER_FORMS,
+  COVER_FRINGE_BEND_METRES,
+  COVER_FRINGE_CLEAR_METRES,
+  COVER_FRINGE_OVERHANG_METRES,
+  COVER_FRINGE_ROOT_METRES,
+  COVER_GRASS_LIFT,
+  COVER_GRASS_MEAN,
+  COVER_LAWNS,
+  COVER_LEAN,
+  COVER_LEAN_GLSL,
+  COVER_MOWN_METRES,
+  COVER_OUTER_VERGE_METRES,
+  COVER_PATH_PULL_METRES,
+  COVER_ROOT_SHADE,
+  COVER_SHADE_GLSL,
+  COVER_SNOW_BURIES,
+  COVER_TILE_MARGIN_PIXELS,
+  COVER_TILE_METRES,
+  COVER_TILT,
+  GRASS_TILES,
   COVER_BEHIND_STRETCH,
   COVER_CARD_GLSL,
   COVER_CHUNK_CANDIDATES,
@@ -31,36 +62,50 @@ import {
   COVER_SINK_METRES,
   COVER_TILES,
   COVER_TILE_PIXELS,
+  COVER_VERGE_GRIT_SHARE,
   COVER_VERGE_METRES,
   DRY_GRASS,
   GROUND_COVER_MAX,
   LYING_TILES,
-  coverAtlas,
   coverAtlasBytes,
   coverCandidates,
   coverCards,
   coverChunk,
   coverChunksAbout,
   coverDistance,
+  coverFarAlpha,
+  coverFootAlpha,
   coverList,
   coverListed,
   coverLeast,
   coverLyingCorner,
   coverOffset,
+  coverPatch,
   coverRadius,
   coverReach,
+  coverRootShade,
   coverScale,
   coverShown,
   coverStandingCorner,
+  coverTileAndLean,
+  coverTileAndLeanOf,
+  coverTilesOf,
+  coverTilt,
   coverTint,
   dryShare,
   flowerShare,
+  fringeLines,
+  fringeReach,
   leafShare,
+  snowBuried,
   snowShare,
+  weedShare,
   writeCover,
   type CoverChunk,
+  type CoverBoundaryFoot,
   type CoverGround,
   type CoverPiece,
+  type CoverTile,
 } from './ground-cover';
 import { NO_LAND_CLASS, type LandClass, type LandClassMask } from './land-class';
 import { REALISTIC_GROUND_COVER_BYTES } from './realistic-budget';
@@ -89,6 +134,7 @@ function groundOf(
   profile = northRoute(2_000, () => 40),
   land: LandClassMask = NO_LAND_CLASS,
   clear: CoverGround['clear'] = () => true,
+  more: Pick<CoverGround, 'boundary' | 'path'> = {},
 ): CoverGround {
   const origin = corridorOrigin(profile);
   return {
@@ -98,6 +144,7 @@ function groundOf(
     land,
     road: (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
     clear,
+    ...more,
   };
 }
 
@@ -114,9 +161,12 @@ const piece = (over: Partial<CoverPiece> = {}): CoverPiece => ({
   tangentX: 0,
   tangentZ: 1,
   family: 'grass',
+  form: 'meadow',
   yaw: 0,
   width: 0.6,
   height: 0.3,
+  depth: 0,
+  lean: 0,
   reach: 20,
   roll: 0.5,
   ...over,
@@ -296,18 +346,19 @@ describe('where a candidate stands — #4642', () => {
       Math.floor((lap * 3) / COVER_CHUNK_METRES),
     ]) {
       const pieces = coverChunk(ground, index).pieces;
-      expect(pieces.length).toBeGreaterThan(COVER_CHUNK_CANDIDATES * 0.8);
+      expect(pieces.length).toBeGreaterThan(COVER_CHUNK_CANDIDATES * 0.3);
       for (const each of pieces) {
         const edge = distanceToDrawnRoad(profile, ground.origin, each.x, each.z, 30) - ROAD_EDGE;
-        expect(edge).toBeGreaterThanOrEqual(coverRadius(each) + COVER_CLEAR_METRES - 1e-9);
         expect(edge).toBeLessThanOrEqual(COVER_BAND_METRES[1] + 1e-6);
+        if (each.family === 'fringe') continue;
+        expect(edge).toBeGreaterThanOrEqual(coverRadius(each) + COVER_CLEAR_METRES - 1e-9);
       }
     }
   });
 
-  it('stands them in the band beside the road, both sides, most of them near its edge', () => {
-    const all = candidates(groundOf());
-    expect(all.length).toBeGreaterThan(40 * COVER_CHUNK_CANDIDATES * 0.95);
+  it('stands them in the band beside the road, both sides: none on the mown strip but grit, most on the outer verge', () => {
+    const all = candidates(groundOf()).filter((each) => each.family !== 'fringe');
+    expect(all.length).toBeGreaterThan(1_000);
     const fromEdge = all.map((each) => Math.abs(each.lateral) - ROAD_EDGE);
     expect(Math.min(...fromEdge)).toBeGreaterThanOrEqual(COVER_BAND_METRES[0]);
     expect(Math.max(...fromEdge)).toBeLessThanOrEqual(COVER_BAND_METRES[1]);
@@ -318,16 +369,59 @@ describe('where a candidate stands — #4642', () => {
       );
     }
     expect(COVER_EDGE_FIT_METRES).toBeGreaterThan(COVER_CLEAR_METRES);
+    // The three bands a draw falls in: the mown strip, the outer verge, and beyond.
+    const [mown, verge] = COVER_BAND_SHARES;
     expect(coverOffset(0)).toBe(COVER_BAND_METRES[0]);
+    expect(coverOffset(mown)).toBeCloseTo(COVER_MOWN_METRES, 12);
+    expect(coverOffset(verge)).toBeCloseTo(COVER_OUTER_VERGE_METRES, 12);
     expect(coverOffset(1)).toBeCloseTo(COVER_BAND_METRES[1], 12);
-    const share = (within: number): number =>
-      fromEdge.filter((metres) => metres < within).length / fromEdge.length;
-    // Strongest at the road: half of them inside the first 2.3 m of the band's 7.65.
-    expect(share(2.3)).toBeGreaterThan(0.45);
-    expect(share(2.3)).toBeLessThan(0.56);
+    for (let u = 0.01; u < 1; u += 0.01) {
+      expect(coverOffset(u)).toBeGreaterThan(coverOffset(u - 0.01));
+    }
+    // "Mown short beside the road": no grass stands on the mown strip.
+    const strip = all.filter((each) => Math.abs(each.lateral) - ROAD_EDGE < COVER_MOWN_METRES);
+    expect(strip.filter((each) => each.family === 'grass')).toEqual([]);
+    // "Thickest along the outer verge": most of the rest are on its 2.3 m, not the 4.5 m beyond.
+    const share =
+      fromEdge.filter((metres) => metres >= COVER_MOWN_METRES && metres < COVER_OUTER_VERGE_METRES)
+        .length / fromEdge.length;
+    expect(share).toBeGreaterThan(0.6);
+    expect(share).toBeLessThan(0.9);
     const right = all.filter((each) => each.lateral > 0).length / all.length;
-    expect(right).toBeGreaterThan(0.45);
-    expect(right).toBeLessThan(0.55);
+    expect(right).toBeGreaterThan(0.44);
+    expect(right).toBeLessThan(0.56);
+  });
+
+  it('grows the grass in patches: thick here and thin there, rough where it is thickest', () => {
+    // The noise itself: the same at a place, smooth across one, and all of 0 to 1 over a ride.
+    expect(coverPatch(7, 412.3, 5.1)).toBe(coverPatch(7, 412.3, 5.1));
+    expect(coverPatch(8, 412.3, 5.1)).not.toBe(coverPatch(7, 412.3, 5.1));
+    const values: number[] = [];
+    for (let along = 0; along < 2_000; along += 1.7) {
+      const here = coverPatch(7, along, 4);
+      values.push(here);
+      expect(Math.abs(coverPatch(7, along + 0.05, 4) - here)).toBeLessThan(0.03);
+    }
+    expect(Math.min(...values)).toBeLessThan(0.1);
+    expect(Math.max(...values)).toBeGreaterThan(0.9);
+    // And what it does: the outer verge's grass a chunk at a time is none in
+    // one and a dozen in another, where an even scatter would be near its mean in all.
+    const ground = groundOf();
+    const counts = Array.from({ length: 120 }, (_, at) => {
+      const grass = coverCandidates(ground, 100 + at).filter((each) => each.family === 'grass');
+      return grass.length;
+    });
+    const mean = counts.reduce((sum, count) => sum + count, 0) / counts.length;
+    expect(mean).toBeGreaterThan(15);
+    expect(Math.min(...counts)).toBeLessThan(mean * 0.5);
+    expect(Math.max(...counts)).toBeGreaterThan(mean * 1.4);
+    // Rough grass (the taller tiles) and meadow grass both, and no mown piece of grass at all.
+    const forms = new Map<string, number>();
+    for (const each of candidates(ground).filter((one) => one.family === 'grass')) {
+      forms.set(each.form, (forms.get(each.form) ?? 0) + 1);
+    }
+    expect([...forms.keys()].sort()).toEqual(['meadow', 'rough']);
+    expect(forms.get('rough')! / forms.get('meadow')!).toBeGreaterThan(0.5);
   });
 
   it('puts them in no rows and repeats none: every place, size and turn is its own', () => {
@@ -350,36 +444,59 @@ describe('where a candidate stands — #4642', () => {
     expect(new Set(Array.from({ length: 60 }, (_, at) => pattern(200 + at))).size).toBe(60);
   });
 
-  it('turns a standing card square to the road, give or take, and a lying one any way', () => {
+  it('turns a standing card square to the road, give or take, leans it a little, and lays a lying one any way', () => {
     // The route runs north, so the road's normal is along x: a card square
     // to the road has its width along x, which is yaw 0 or π.
-    const all = candidates(groundOf());
+    const all = candidates(groundOf()).filter((each) => each.family !== 'fringe');
     const standing = all.filter((each) => each.height > 0);
     const lying = all.filter((each) => each.height === 0);
     expect(standing.length).toBeGreaterThan(500);
-    expect(lying.length).toBeGreaterThan(200);
+    expect(lying.length).toBeGreaterThan(100);
     for (const each of standing) {
       expect(Math.abs(Math.sin(each.yaw))).toBeLessThanOrEqual(
         Math.sin(COVER_FACING_SPREAD) + 1e-9,
       );
+      expect(each.depth).toBe(0);
+      expect(Math.abs(each.lean)).toBeLessThanOrEqual(COVER_LEAN);
     }
-    // Spread across the whole of it, not all one way.
+    // Spread across the whole of it, not all one way; and leaning both ways.
     expect(standing.some((each) => Math.abs(Math.sin(each.yaw)) > 0.55)).toBe(true);
     expect(standing.some((each) => Math.abs(Math.sin(each.yaw)) < 0.05)).toBe(true);
+    expect(standing.some((each) => each.lean > COVER_LEAN * 0.8)).toBe(true);
+    expect(standing.some((each) => each.lean < -COVER_LEAN * 0.8)).toBe(true);
     expect(lying.some((each) => Math.abs(Math.sin(each.yaw)) > 0.95)).toBe(true);
+    // A lying piece is as deep as it is wide, and does not lean.
+    for (const each of lying) {
+      expect(each.depth).toBe(each.width);
+      expect(each.lean).toBe(0);
+    }
   });
 
-  it('stands only grass on the verge, and shorter there than out in the grass', () => {
-    const all = candidates(groundOf());
+  it('lays only grit on the worn verge, and holds every piece to the size its plants are', () => {
+    const all = candidates(groundOf()).filter((each) => each.family !== 'fringe');
     const verge = all.filter((each) => Math.abs(each.lateral) - ROAD_EDGE < COVER_VERGE_METRES);
-    expect(verge.length).toBeGreaterThan(100);
-    expect(new Set(verge.map((each) => each.family))).toEqual(new Set(['grass']));
-    const mean = (pieces: readonly CoverPiece[]): number =>
-      pieces.reduce((sum, each) => sum + each.height, 0) / pieces.length;
-    const out = all.filter(
-      (each) => each.family === 'grass' && Math.abs(each.lateral) - ROAD_EDGE > 3,
-    );
-    expect(mean(verge)).toBeLessThan(mean(out) * 0.8);
+    expect(verge.length).toBeGreaterThan(10);
+    // A little grit, and not a gravel strip: two in five of what the mix
+    // would stand there are kept (`COVER_VERGE_GRIT_SHARE`), 61 on these
+    // 160 m of road and about 150 were they all.
+    expect(COVER_VERGE_GRIT_SHARE).toBe(0.4);
+    expect(verge.length).toBeLessThan(90);
+    expect(new Set(verge.map((each) => each.family))).toEqual(new Set(['stone']));
+    for (const each of verge) {
+      expect(coverShown(each, SUMMER, 0)).toBe('grit');
+    }
+    // Every piece is its first tile's size, 15 % either way: a flower's card
+    // a hand high and not a bush (the maintainer's "a daisy is 2 to 3 cm").
+    for (const each of all) {
+      const [wide, tall] = COVER_TILE_METRES[coverTilesOf(each.family, each.form)[0] as CoverTile];
+      expect(each.width / wide).toBeGreaterThanOrEqual(0.85 - 1e-9);
+      expect(each.width / wide).toBeLessThanOrEqual(1.15 + 1e-9);
+      if (each.height > 0) expect(each.height / tall).toBeCloseTo(each.width / wide, 9);
+    }
+    const flowers = all.filter((each) => each.family === 'flower');
+    expect(flowers.length).toBeGreaterThan(50);
+    expect(Math.max(...flowers.map((each) => each.height))).toBeLessThanOrEqual(0.35);
+    expect(Math.max(...all.map((each) => each.height))).toBeLessThanOrEqual(0.46 + 1e-9);
   });
 
   it('chooses by the land: leaves in a wood, flowers in open country, fewer in a town, stones on bare ground, none in water', () => {
@@ -390,6 +507,7 @@ describe('where a candidate stands — #4642', () => {
       const tally: Record<string, number> = {
         all: all.length,
         grass: 0,
+        weed: 0,
         flower: 0,
         leaf: 0,
         stone: 0,
@@ -403,14 +521,19 @@ describe('where a candidate stands — #4642', () => {
     const park = count(landOf('park'));
     expect(wood['leaf']! / wood['all']!).toBeGreaterThan(2.5 * (open['leaf']! / open['all']!));
     expect(open['flower']! / open['all']!).toBeGreaterThan(1.8 * (wood['flower']! / wood['all']!));
+    // "Many small tufts that run together into rough grass": grass is most of open country's.
+    expect(open['grass']! / open['all']!).toBeGreaterThan(0.55);
+    expect(open['weed']!).toBeGreaterThan(open['all']! * 0.05);
     // The maintainer's "fewer pieces in a street of houses than in open country".
-    expect(town['all']!).toBeLessThan(open['all']! * 0.5);
-    expect(town['all']!).toBeGreaterThan(open['all']! * 0.3);
-    // A park's grass is mown.
-    const tallest = (land: LandClassMask): number =>
-      Math.max(...candidates(groundOf(undefined, land)).map((each) => each.height));
-    expect(tallest(landOf('park'))).toBeLessThan(tallest(NO_LAND_CLASS) * 0.7);
-    expect(park['all']!).toBeLessThan(open['all']!);
+    expect(town['all']!).toBeLessThan(open['all']! * 0.3);
+    expect(town['all']!).toBeGreaterThan(open['all']! * 0.08);
+    // A park's and a garden's grass is a mown lawn: the ground's own
+    // photograph, and no tuft "set apart on a lawn".
+    expect(COVER_LAWNS).toEqual(new Set(['park', 'built-up']));
+    expect(park['grass']).toBe(0);
+    expect(town['grass']).toBe(0);
+    expect(park['all']!).toBeLessThan(open['all']! * 0.5);
+    expect(park['flower']!).toBeGreaterThan(20);
     // Bare ground: stones and nothing else, and none on ice, sand or paving.
     const bare = candidates(groundOf(undefined, landOf('bare', 'earth')));
     expect(bare.length).toBeGreaterThan(200);
@@ -430,11 +553,254 @@ describe('where a candidate stands — #4642', () => {
     const about = [-2, -1, 0, last - 1, last, last + 1, last + 2].flatMap((index) =>
       coverCandidates(ground, index),
     );
-    expect(about.length).toBeGreaterThan(COVER_CHUNK_CANDIDATES);
+    expect(about.length).toBeGreaterThan(COVER_CHUNK_CANDIDATES * 0.5);
     for (const each of about) {
       expect(each.along).toBeGreaterThanOrEqual(0);
       expect(each.along).toBeLessThanOrEqual(total);
     }
+  });
+});
+
+describe('the road’s edge, a path’s, and the foot of a fence — #4642', () => {
+  /** The road runs north up x = 0: its right-hand edge is x = ROAD_EDGE. */
+  const fringes = (ground: CoverGround): CoverPiece[] =>
+    candidates(ground).filter((each) => each.family === 'fringe');
+
+  it('stands a fringe of short grass along the road’s edge, leaning over it: its tips from short of the line to over it', () => {
+    const ground = groundOf();
+    const all = fringes(ground);
+    // Eight draws a length, both sides together, three in four kept and fewer in a thin patch.
+    expect(COVER_CHUNK_FRINGE).toBe(8);
+    expect(all.length).toBeGreaterThan(40 * COVER_CHUNK_FRINGE * 0.3);
+    expect(all.length).toBeLessThan(40 * COVER_CHUNK_FRINGE * 0.75);
+    const overs: number[] = [];
+    for (const each of all) {
+      // It stands, and does not lie: a strip laid flat along the edge is a few
+      // pixels of the ground's own colour from the rider's eye, drawn and not seen.
+      expect(each.depth).toBe(0);
+      expect(each.height).toBeGreaterThan(0.15);
+      expect(each.height).toBeLessThan(0.21);
+      // Its roots on the grass, the same few centimetres from the line every time.
+      expect(Math.abs(each.x) - ROAD_EDGE).toBeCloseTo(COVER_FRINGE_ROOT_METRES, 9);
+      expect(fringeReach(each)).toBeCloseTo(each.lean * each.height, 12);
+      expect(each.width).toBeGreaterThan(0.76);
+      expect(each.width).toBeLessThan(1.04);
+      // Along the edge: its width runs with the road (north, so along z).
+      expect(Math.abs(Math.sin(each.yaw))).toBeCloseTo(1, 9);
+      // The way a card leans, `(-sin yaw, cos yaw)`, is the road's, and it leans that way.
+      const side = Math.sign(each.x);
+      expect(-Math.sin(each.yaw)).toBeCloseTo(-side, 9);
+      expect(each.lean).toBeGreaterThan(0);
+      expect(each.lean).toBeLessThan(1);
+      overs.push(fringeReach(each) - (Math.abs(each.x) - ROAD_EDGE));
+      expect(coverShown(each, SUMMER, 0)).toBe('fringe');
+    }
+    const [least, most] = COVER_FRINGE_OVERHANG_METRES;
+    expect(least).toBeLessThan(0);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(0.06);
+    expect(Math.min(...overs)).toBeGreaterThanOrEqual(least - 1e-9);
+    expect(Math.max(...overs)).toBeLessThanOrEqual(most + 1e-9);
+    // "Leans over the line here and there": some over it, some short of it.
+    expect(overs.filter((over) => over > 0.02).length).toBeGreaterThan(all.length * 0.2);
+    expect(overs.filter((over) => over < 0).length).toBeGreaterThan(all.length * 0.2);
+    // Every one is kept on a road with nothing beside it: its roots are on the grass.
+    const kept = Array.from({ length: 40 }, (_, at) => coverChunk(ground, 100 + at).pieces)
+      .flat()
+      .filter((each) => each.family === 'fringe');
+    expect(kept).toHaveLength(all.length);
+  });
+
+  it('lays no fringe at a road through bare ground or beside water, and fewer in a town', () => {
+    expect(fringes(groundOf(undefined, landOf('bare', 'earth')))).toEqual([]);
+    expect(fringes(groundOf(undefined, landOf('water')))).toEqual([]);
+    const open = fringes(groundOf()).length;
+    const town = fringes(groundOf(undefined, landOf('built-up'))).length;
+    expect(town).toBeGreaterThan(0);
+    expect(town).toBeLessThan(open * 0.7);
+  });
+
+  it('drops a fringe whose roots are on anything, and one whose tips a bend would put far over the line', () => {
+    // The three points a fringe is asked about: its roots', at its middle and both ends.
+    const one = fringes(groundOf())[0] as CoverPiece;
+    const lines = fringeLines(one);
+    expect(lines.map((point) => point.end)).toEqual([-1, 0, 1]);
+    for (const point of lines) expect(point.x).toBeCloseTo(one.x, 9);
+    expect(lines[1]!.z).toBeCloseTo(one.z, 9);
+    expect(Math.abs((lines[2]!.z - lines[0]!.z) / one.width)).toBeCloseTo(1, 9);
+    // A drive's mouth across the verge, 4 m of every 20: no fringe stands across one.
+    const mouth = (z: number): boolean => ((z % 20) + 20) % 20 < 4;
+    const ground = groundOf(undefined, undefined, (_x, z) => !mouth(z));
+    const all = fringes(ground);
+    const kept = Array.from({ length: 40 }, (_, at) => coverChunk(ground, 100 + at).pieces)
+      .flat()
+      .filter((each) => each.family === 'fringe');
+    const over = all.filter(
+      (each) => mouth(each.z - each.width / 2) || mouth(each.z) || mouth(each.z + each.width / 2),
+    );
+    // Non-vacuity: some whose MIDDLE is clear of the mouth and whose end is in it.
+    expect(over.filter((each) => !mouth(each.z)).length).toBeGreaterThan(2);
+    expect(kept).toHaveLength(all.length - over.length);
+    for (const each of kept) {
+      expect(mouth(each.z - each.width / 2) || mouth(each.z + each.width / 2)).toBe(false);
+    }
+    // Round a tight bend the line curves in under a straight card's ends.
+    const bend = hairpinRoute(6);
+    const round = groundOf(bend);
+    let laid = 0;
+    for (let index = 0; index < Number(bend.totalDistance) / COVER_CHUNK_METRES; index += 1) {
+      for (const each of coverChunk(round, index).pieces) {
+        if (each.family !== 'fringe') continue;
+        laid += 1;
+        for (const point of fringeLines(each)) {
+          const edge = distanceToDrawnRoad(bend, round.origin, point.x, point.z, 30) - ROAD_EDGE;
+          // Its roots never on the tarmac, its tips never far over the line.
+          expect(edge).toBeGreaterThanOrEqual(-1e-9);
+          expect(fringeReach(each) - edge).toBeLessThanOrEqual(
+            COVER_FRINGE_OVERHANG_METRES[1] + COVER_FRINGE_BEND_METRES + 1e-9,
+          );
+        }
+      }
+    }
+    expect(laid).toBeGreaterThan(20);
+  });
+
+  it('stands a fringe along a mapped path’s edge too, leaning towards the path', () => {
+    // A path 1.6 m wide running beside the road, its middle at x = 6.
+    const half = 0.8;
+    const path: NonNullable<CoverGround['path']> = (x) => Math.abs(x - 6) - half;
+    const ground = groundOf(undefined, undefined, (x, _z, radius) => path(x, 0, 1) >= radius, {
+      path,
+    });
+    const beside = fringes(ground).filter((each) => Math.abs(each.x) > ROAD_EDGE + 1);
+    expect(beside.length).toBeGreaterThan(30);
+    const sides = new Set<number>();
+    for (const each of beside) {
+      const side = Math.sign(each.x - 6);
+      sides.add(side);
+      // Its roots on the grass beside the path's edge; it leans the path's way.
+      const off = Math.abs(each.x - 6) - half;
+      expect(off).toBeCloseTo(COVER_FRINGE_ROOT_METRES, 6);
+      expect(-Math.sin(each.yaw)).toBeCloseTo(-side, 6);
+      expect(each.lean).toBeGreaterThan(0);
+      const over = fringeReach(each) - off;
+      expect(over).toBeGreaterThanOrEqual(COVER_FRINGE_OVERHANG_METRES[0] - 1e-6);
+      expect(over).toBeLessThanOrEqual(COVER_FRINGE_OVERHANG_METRES[1] + 1e-6);
+    }
+    // Both edges of the path.
+    expect([...sides].sort()).toEqual([-1, 1]);
+    // Nothing else is drawn within the pull of its edge: what was there became the fringe.
+    const others = candidates(ground).filter(
+      (each) =>
+        each.family !== 'fringe' &&
+        Math.abs(each.x) > ROAD_EDGE + 1 &&
+        Math.abs(Math.abs(each.x - 6) - half) < 0.2,
+    );
+    const without = candidates(groundOf()).filter(
+      (each) => each.family !== 'fringe' && Math.abs(Math.abs(each.x - 6) - half) < 0.2,
+    );
+    expect(without.length).toBeGreaterThan(30);
+    expect(others.length).toBeLessThan(without.length * 0.3);
+    expect(COVER_PATH_PULL_METRES).toBe(0.5);
+    // And the kept ones pass the chunk's own rule: a path refuses a piece, not its fringe.
+    const kept = Array.from({ length: 40 }, (_, at) => coverChunk(ground, 100 + at).pieces)
+      .flat()
+      .filter((each) => each.family === 'fringe' && Math.abs(each.x) > ROAD_EDGE + 1);
+    expect(kept.length).toBeGreaterThan(beside.length * 0.9);
+  });
+
+  it('drops a path’s fringe whose tips a bend of the path would put far over it', () => {
+    // Round paths 1.6 m wide beside the road, one every 12 m: inside one, its
+    // edge curves in under the ends of a straight card.
+    const half = 0.8;
+    const radius = 3.8;
+    const centreX = ROAD_EDGE + 5;
+    const path: NonNullable<CoverGround['path']> = (x, z) =>
+      Math.abs(Math.hypot(x - centreX, z - Math.round(z / 12) * 12) - radius) - half;
+    const ground = groundOf(undefined, undefined, (x, z, clear) => path(x, z, 1) >= clear, {
+      path,
+    });
+    const beside = (each: CoverPiece): boolean =>
+      each.family === 'fringe' && Math.abs(each.x) > ROAD_EDGE + 1;
+    const all = candidates(ground).filter(beside);
+    const kept = Array.from({ length: 40 }, (_, at) => coverChunk(ground, 100 + at).pieces)
+      .flat()
+      .filter(beside);
+    /** The least clear ground between its roots and the path, at its middle and both ends. */
+    const least = (each: CoverPiece): number =>
+      Math.min(...fringeLines(each).map((point) => path(point.x, point.z, 1)));
+    const limit = COVER_FRINGE_OVERHANG_METRES[1] + COVER_FRINGE_BEND_METRES;
+    // Non-vacuity: some whose roots are clear of the path at every point, and
+    // whose tips an end would still put further over it than a fringe leans.
+    const far = all.filter(
+      (each) =>
+        least(each) >= COVER_FRINGE_CLEAR_METRES && fringeReach(each) - least(each) > limit + 1e-9,
+    );
+    expect(far.length).toBeGreaterThan(5);
+    expect(kept.length).toBeGreaterThan(20);
+    expect(kept.length).toBeLessThanOrEqual(all.length - far.length);
+    for (const each of kept) {
+      expect(fringeReach(each) - least(each)).toBeLessThanOrEqual(limit + 1e-9);
+    }
+  });
+
+  it('gathers rough grass and weeds at the foot of a fence, a hedge, a wall or a post: on either side, never inside it', () => {
+    // A fence along the road 4 m from its edge on the right, 5 cm thick.
+    const fenceX = ROAD_EDGE + 4;
+    const half = 0.05;
+    const boundary: NonNullable<CoverGround['boundary']> = (
+      x,
+      z,
+      reach,
+    ): CoverBoundaryFoot | undefined =>
+      Math.abs(x - fenceX) - half < reach
+        ? { x: fenceX, z, acrossX: 1, acrossZ: 0, half }
+        : undefined;
+    const fenced = candidates(groundOf(undefined, undefined, undefined, { boundary }));
+    const open = candidates(groundOf());
+    const [least, most] = COVER_BOUNDARY_FOOT_METRES;
+    const atFoot = (pieces: readonly CoverPiece[]): CoverPiece[] =>
+      pieces.filter((each) => Math.abs(each.x - fenceX) <= half + most + 1e-9);
+    // "Thickest at the foot": several times what an open verge has in the same strip.
+    expect(atFoot(fenced).length).toBeGreaterThan(atFoot(open).length * 4);
+    expect(atFoot(fenced).length).toBeGreaterThan(150);
+    const sides = new Set<number>();
+    for (const each of atFoot(fenced)) {
+      const off = Math.abs(each.x - fenceX);
+      // From its face, never inside it.
+      expect(off).toBeGreaterThanOrEqual(half + least - 1e-9);
+      sides.add(Math.sign(each.x - fenceX));
+    }
+    // Nobody mows there, and little flowers: rough grass and weeds, but for
+    // the few pieces that were drawn there anyway and left where they were.
+    const rough = atFoot(fenced).filter(
+      (each) => each.family === 'weed' || (each.family === 'grass' && each.form === 'rough'),
+    );
+    expect(rough.length).toBeGreaterThan(atFoot(fenced).length * 0.9);
+    expect(rough.some((each) => each.family === 'weed')).toBe(true);
+    expect([...sides].sort()).toEqual([-1, 1]);
+    // It does not sweep the verge bare: of the pieces within the pull, some stay where they were drawn.
+    const within = (pieces: readonly CoverPiece[]): number =>
+      pieces.filter((each) => {
+        const off = Math.abs(each.x - fenceX);
+        return off > half + most + 0.05 && off < COVER_BOUNDARY_PULL_METRES;
+      }).length;
+    expect(within(fenced)).toBeGreaterThan(within(open) * 0.15);
+    expect(within(fenced)).toBeLessThan(within(open) * 0.5);
+    expect(COVER_BOUNDARY_PULL_SHARE).toBe(0.7);
+    // A piece moved to a foot keeps the road's own frame: its place is still
+    // an offset from the road, which is what keeps it off the carriageway.
+    const { profile, origin } = groundOf();
+    for (const each of atFoot(fenced)) {
+      expect(distanceToDrawnRoad(profile, origin, each.x, each.z, 30)).toBeCloseTo(
+        Math.abs(each.lateral),
+        6,
+      );
+    }
+    // The left side of the road has no fence, and is as it was.
+    const left = (pieces: readonly CoverPiece[]): CoverPiece[] =>
+      pieces.filter((each) => each.x < 0);
+    expect(left(fenced)).toEqual(left(open));
   });
 });
 
@@ -450,6 +816,7 @@ describe('what a candidate is dropped for — #4642', () => {
       let kept = 0;
       for (let index = 10; index < 90; index += 1) {
         for (const each of coverChunk(ground, index).pieces) {
+          if (each.family === 'fringe') continue;
           kept += 1;
           const edge = distanceToDrawnRoad(profile, ground.origin, each.x, each.z, 30) - ROAD_EDGE;
           expect(edge).toBeGreaterThanOrEqual(coverRadius(each) + COVER_CLEAR_METRES - 1e-9);
@@ -495,10 +862,19 @@ describe('what a candidate is dropped for — #4642', () => {
     });
     const pieces = coverChunk(ground, Math.floor((lap * 2.5) / COVER_CHUNK_METRES)).pieces;
     expect(pieces.length).toBeGreaterThan(20);
-    expect(asked).toHaveLength(pieces.length);
-    asked.forEach((along, at) => {
-      expect(along).toBeCloseTo((pieces[at] as CoverPiece).along - 2 * lap, 6);
-    });
+    // A piece is asked about once, and a fringe at each of its roots' three points.
+    let at = 0;
+    for (const each of pieces) {
+      const times = each.family === 'fringe' ? 3 : 1;
+      for (let time = 0; time < times; time += 1) {
+        const along = asked[at + time] as number;
+        expect(along).toBeGreaterThanOrEqual(0);
+        expect(along).toBeLessThan(lap);
+        expect(Math.abs(along - (each.along - 2 * lap))).toBeLessThanOrEqual(each.width / 2 + 1e-6);
+      }
+      at += times;
+    }
+    expect(asked).toHaveLength(at);
   });
 
   it('asks the ground of every piece, with the piece’s own reach over it, and drops what it refuses', () => {
@@ -508,28 +884,32 @@ describe('what a candidate is dropped for — #4642', () => {
       return x < 0;
     };
     const ground = groundOf(undefined, undefined, refuseRight);
-    const all = coverCandidates(ground, 150);
-    const kept = coverChunk(ground, 150).pieces;
+    const all = [150, 151, 152, 153].flatMap((index) => coverCandidates(ground, index));
+    const kept = [150, 151, 152, 153].flatMap((index) => coverChunk(ground, index).pieces);
     expect(kept.length).toBeGreaterThan(10);
     expect(kept.length).toBeLessThan(all.length);
     for (const each of kept) expect(each.x).toBeLessThan(0);
-    expect(asked).toHaveLength(all.length);
+    const others = all.filter((each) => each.family !== 'fringe');
+    const widths = asked.filter((radius) => radius > COVER_CLEAR_METRES);
+    expect(widths).toHaveLength(others.length);
     // A wide card is asked about more ground than a narrow one.
-    expect(Math.min(...asked)).toBeCloseTo(
-      Math.min(...all.map((each) => coverRadius(each))) + COVER_CLEAR_METRES,
+    expect(Math.min(...widths)).toBeCloseTo(
+      Math.min(...others.map((each) => coverRadius(each))) + COVER_CLEAR_METRES,
       9,
     );
-    expect(Math.max(...asked)).toBeCloseTo(
-      Math.max(...all.map((each) => coverRadius(each))) + COVER_CLEAR_METRES,
+    expect(Math.max(...widths)).toBeCloseTo(
+      Math.max(...others.map((each) => coverRadius(each))) + COVER_CLEAR_METRES,
       9,
     );
+    // And a fringe, a strip, about a centimetre round each point of it.
+    expect(asked.some((radius) => radius === 0.01)).toBe(true);
   });
 });
 
 describe('what the season shows — #4642', () => {
   const rolls = Array.from({ length: 400 }, (_, at) => (at + 0.5) / 400);
   const shown = (family: CoverPiece['family'], nature: Nature, snow: number): string[] =>
-    rolls.flatMap((roll) => coverShown({ family, roll }, nature, snow) ?? []);
+    rolls.flatMap((roll) => coverShown({ family, form: 'meadow', roll }, nature, snow) ?? []);
 
   it('flowers in spring and summer, and not in autumn, in winter or under snow', () => {
     expect(flowerShare(SUMMER, 0)).toBe(1);
@@ -553,71 +933,145 @@ describe('what the season shows — #4642', () => {
     expect(shown('leaf', SUMMER, 0).length / rolls.length).toBeLessThan(0.1);
     expect(shown('leaf', SUMMER, 0).length).toBeGreaterThan(0);
     expect(shown('leaf', AUTUMN, 1)).toEqual([]);
-    expect(new Set(shown('leaf', AUTUMN, 0))).toEqual(new Set(['leaves']));
+    // A thick fall and a thin one, about as many of each.
+    const fallen = shown('leaf', AUTUMN, 0);
+    expect(new Set(fallen)).toEqual(new Set(['leaves', 'leaves-few']));
+    const thick = fallen.filter((tile) => tile === 'leaves').length / fallen.length;
+    expect(thick).toBeGreaterThan(0.45);
+    expect(thick).toBeLessThan(0.65);
   });
 
-  it('dries the grass as the year goes on', () => {
+  it('keeps the low weeds and clover until winter, and a few through it', () => {
+    expect(weedShare(SUMMER, 0)).toBe(1);
+    expect(weedShare(AUTUMN, 0)).toBe(1);
+    expect(weedShare(WINTER, 0)).toBeCloseTo(0.3, 12);
+    expect(new Set(shown('weed', SUMMER, 0))).toEqual(new Set(['weeds', 'clover']));
+    expect(shown('weed', SUMMER, 0)).toHaveLength(rolls.length);
+    expect(shown('weed', WINTER, 0).length / rolls.length).toBeCloseTo(0.3, 1);
+    expect(shown('weed', SUMMER, 1)).toEqual([]);
+  });
+
+  it('dries the grass as the year goes on, and seeds the rough grass', () => {
+    const tiles = (form: CoverPiece['form'], nature: Nature, snow = 0): string[] =>
+      rolls.flatMap((roll) => coverShown({ family: 'grass', form, roll }, nature, snow) ?? []);
     const dry = (nature: Nature, snow = 0): number =>
-      shown('grass', nature, snow).filter((tile) => tile === 'tuft-dry').length /
-      Math.max(1, shown('grass', nature, snow).length);
+      tiles('meadow', nature, snow).filter((tile) => tile === 'tuft-dry').length /
+      Math.max(1, tiles('meadow', nature, snow).length);
     expect(dryShare(SUMMER, 0)).toBe(0.15);
     expect(dry(SUMMER)).toBeCloseTo(0.15, 1);
     expect(dry(AUTUMN)).toBeGreaterThan(0.6);
     expect(dry(WINTER)).toBeGreaterThan(dry(AUTUMN));
-    // Both green tufts in summer, about as many of each.
-    const green = shown('grass', SUMMER, 0).filter((tile) => tile !== 'tuft-dry');
-    const broad = green.filter((tile) => tile === 'tuft-broad').length / green.length;
-    expect(broad).toBeGreaterThan(0.35);
-    expect(broad).toBeLessThan(0.65);
+    // Meadow grass is the short tuft, fresh or dry.
+    expect(new Set(tiles('meadow', SUMMER))).toEqual(new Set(['tuft', 'tuft-dry']));
+    // Rough grass: fresh, seeding and dry, the two green ones about as many of each.
+    const rough = tiles('rough', SUMMER);
+    expect(new Set(rough)).toEqual(new Set(['tuft-rough', 'tuft-seeding', 'tuft-dry-seeding']));
+    const green = rough.filter((tile) => tile !== 'tuft-dry-seeding');
+    const seeding = green.filter((tile) => tile === 'tuft-seeding').length / green.length;
+    expect(seeding).toBeGreaterThan(0.35);
+    expect(seeding).toBeLessThan(0.65);
+    // Mown grass is the ground's own photograph: no card.
+    expect(tiles('mown', SUMMER)).toEqual([]);
     // What stands out of the snow is dry.
     expect(dry(WINTER, 1)).toBe(1);
+    expect(new Set(tiles('rough', WINTER, 1))).toEqual(new Set(['tuft-dry-seeding']));
   });
 
-  it('leaves little under snow: no flower or leaf, and 15 % of the tufts and stones', () => {
+  it('leaves only what stands through snow: dry tufts, 15 % of them, and nothing that is low or lies', () => {
     expect(snowShare(0)).toBe(1);
     expect(snowShare(1)).toBeCloseTo(0.15, 12);
-    for (const family of ['grass', 'stone'] as const) {
-      expect(shown(family, WINTER, 0)).toHaveLength(rolls.length);
-      expect(shown(family, WINTER, 1).length / rolls.length).toBeCloseTo(0.15, 1);
-      const half = shown(family, WINTER, 0.5).length / rolls.length;
-      expect(half).toBeGreaterThan(0.5);
-      expect(half).toBeLessThan(0.65);
-    }
-    expect(shown('flower', WINTER, 1)).toEqual([]);
-    expect(shown('leaf', WINTER, 1)).toEqual([]);
-  });
-
-  it('shows a piece the same way on every frame: it is the piece’s own roll that decides', () => {
-    for (const roll of [0.03, 0.4, 0.77]) {
-      for (const family of ['grass', 'flower', 'leaf', 'stone'] as const) {
-        expect(coverShown({ family, roll }, AUTUMN, 0.3)).toBe(
-          coverShown({ family, roll }, AUTUMN, 0.3),
-        );
+    expect(shown('grass', WINTER, 0)).toHaveLength(rolls.length);
+    expect(shown('grass', WINTER, 1).length / rolls.length).toBeCloseTo(0.15, 1);
+    const half = shown('grass', WINTER, 0.5).length / rolls.length;
+    expect(half).toBeGreaterThan(0.5);
+    expect(half).toBeLessThan(0.65);
+    // The owner's tablet, 2026-12-24: "summer flowers stand in the snow". A
+    // route's snow is its height's as well as its winter's, so there is snow
+    // in a summer; by a quarter of the full cover everything low is under it.
+    expect(COVER_SNOW_BURIES).toBe(0.25);
+    expect(snowBuried(0)).toBe(0);
+    expect(snowBuried(0.125)).toBeCloseTo(0.5, 12);
+    expect(snowBuried(0.25)).toBe(1);
+    expect(snowBuried(1)).toBe(1);
+    for (const snow of [0.25, 0.5, 1]) {
+      for (const nature of [SUMMER, AUTUMN, WINTER]) {
+        for (const family of ['flower', 'weed', 'leaf', 'stone', 'fringe'] as const) {
+          expect(shown(family, nature, snow), `${family} at ${String(snow)}`).toEqual([]);
+        }
+        // And every tuft that still stands is a dry one.
+        expect(new Set(shown('grass', nature, snow))).toEqual(new Set(['tuft-dry']));
       }
     }
+    // With no snow, the stones and the fringe are all there in any season.
+    expect(shown('stone', WINTER, 0)).toHaveLength(rolls.length);
+    expect(shown('fringe', WINTER, 0)).toHaveLength(rolls.length);
+    // A dusting takes half of the summer's flowers, not none of them and not all.
+    const dusted = shown('flower', SUMMER, 0.125).length / rolls.length;
+    expect(dusted).toBeGreaterThan(0.4);
+    expect(dusted).toBeLessThan(0.6);
   });
 
-  it('tints a green tuft to the route’s own ground, a dry one to straw, and leaves the rest their own colours', () => {
+  it('shows a piece the same way on every frame, and always in a tile of its own family and form', () => {
+    for (const roll of [0.03, 0.4, 0.77]) {
+      for (const family of COVER_FAMILIES) {
+        for (const form of COVER_FORMS) {
+          for (const nature of [SUMMER, AUTUMN, WINTER]) {
+            const tile = coverShown({ family, form, roll }, nature, 0.1);
+            expect(coverShown({ family, form, roll }, nature, 0.1)).toBe(tile);
+            // The ground a piece was cleared for is its tiles' own size.
+            if (tile !== undefined) expect(coverTilesOf(family, form)).toContain(tile);
+          }
+        }
+      }
+    }
+    // On the verge and the mown strip the stones are the road's grit.
+    expect(
+      new Set(rolls.map((roll) => coverShown({ family: 'stone', form: 'mown', roll }, SUMMER, 0))),
+    ).toEqual(new Set(['grit']));
+    expect(new Set(shown('stone', SUMMER, 0))).toEqual(new Set(['grit', 'stones']));
+  });
+
+  it('tints the grass to the route’s own ground, a dry tuft to straw, and leaves the rest their own colours', () => {
     const ground = [0.1, 0.2, 0.05] as const;
     const other = [0.2, 0.15, 0.1] as const;
-    for (const tile of ['tuft', 'tuft-broad'] as const) {
+    for (const tile of ['tuft', 'tuft-rough', 'tuft-seeding', 'fringe'] as const) {
       const tint = coverTint(tile, 0.5, ground);
       // The ground's hue: the same share of each channel.
       expect(tint[0] / tint[1]).toBeCloseTo(ground[0] / ground[1], 9);
       expect(tint[2] / tint[1]).toBeCloseTo(ground[2] / ground[1], 9);
       expect(coverTint(tile, 0.5, other)).not.toEqual(tint);
     }
-    const dry = coverTint('tuft-dry', 0.5, ground);
-    expect(dry[0] / dry[1]).toBeCloseTo(DRY_GRASS[0] / DRY_GRASS[1], 9);
-    expect(coverTint('tuft-dry', 0.5, other)).toEqual(dry);
-    for (const tile of ['flowers-white', 'leaves', 'stones'] as const) {
+    // A grass tile is grey about COVER_GRASS_MEAN, so the tint is the
+    // ground's colour over that mean, lifted: the card is as light as the
+    // ground photograph beside it, and not darker (a card is in its own shade).
+    const roll = 0.5;
+    const vary = 0.85 + 0.3 * ((roll * 3.17) % 1);
+    expect(coverTint('tuft', roll, ground)[1]).toBeCloseTo(
+      (ground[1] * COVER_GRASS_LIFT * vary) / COVER_GRASS_MEAN,
+      12,
+    );
+    expect(COVER_GRASS_LIFT).toBeGreaterThan(1);
+    for (const tile of ['tuft-dry', 'tuft-dry-seeding'] as const) {
+      const dry = coverTint(tile, 0.5, ground);
+      expect(dry[0] / dry[1]).toBeCloseTo(DRY_GRASS[0] / DRY_GRASS[1], 9);
+      expect(coverTint(tile, 0.5, other)).toEqual(dry);
+    }
+    // The fringe has no dry tile of its own: the season's share of it is tinted dry.
+    const dryFringe = coverTint('fringe', 0.2, ground, 0.5);
+    expect(dryFringe[0] / dryFringe[1]).toBeCloseTo(DRY_GRASS[0] / DRY_GRASS[1], 9);
+    const greenFringe = coverTint('fringe', 0.7, ground, 0.5);
+    expect(greenFringe[0] / greenFringe[1]).toBeCloseTo(ground[0] / ground[1], 9);
+    // A green tuft is never tinted dry: which pieces are dry is already in which tile they wear.
+    const green = coverTint('tuft', 0.2, ground, 0.5);
+    expect(green[0] / green[1]).toBeCloseTo(ground[0] / ground[1], 9);
+    for (const tile of COVER_TILES.filter((each) => !GRASS_TILES.has(each))) {
       const tint = coverTint(tile, 0.5, ground);
       expect(tint[0]).toBe(tint[1]);
       expect(tint[1]).toBe(tint[2]);
       expect(coverTint(tile, 0.5, other)).toEqual(tint);
     }
     // Varied a piece at a time, by 15 % either way at the most.
-    const varied = rolls.map((roll) => coverTint('stones', roll, ground)[0]);
+    const varied = rolls.map((each) => coverTint('stones', each, ground)[0]);
     expect(Math.min(...varied)).toBeGreaterThanOrEqual(0.85);
     expect(Math.max(...varied)).toBeLessThanOrEqual(1.15);
     expect(Math.max(...varied) - Math.min(...varied)).toBeGreaterThan(0.25);
@@ -631,44 +1085,99 @@ describe('a frame’s cards — #4642', () => {
     const pieces = [
       piece({
         family: 'grass',
+        form: 'meadow',
         roll: 0.3,
         x: 1,
         z: 2,
         along: 403,
         reach: 12,
         width: 0.7,
-        height: 0.4,
+        height: 0.26,
         yaw: 0.3,
+        lean: 0.2,
       }),
-      piece({ family: 'flower', roll: 0.2, x: 3, z: 4 }),
-      piece({ family: 'leaf', roll: 0.9, x: 5, z: 6, along: 408, width: 1.1 }),
-      piece({ family: 'stone', roll: 0.6, x: 7, z: 8, width: 0.9, height: 0 }),
+      piece({ family: 'flower', roll: 0.2, x: 3, z: 4, lean: -0.3 }),
+      piece({
+        family: 'leaf',
+        roll: 0.9,
+        x: 5,
+        z: 6,
+        along: 408,
+        width: 0.7,
+        height: 0,
+        depth: 0.7,
+      }),
+      piece({ family: 'stone', roll: 0.5, x: 7, z: 8, width: 0.5, height: 0, depth: 0.5 }),
+      piece({
+        family: 'fringe',
+        form: 'mown',
+        roll: 0.6,
+        x: 9,
+        width: 0.9,
+        height: 0.18,
+        lean: 0.6,
+      }),
+      // Mown grass is the ground's own photograph.
+      piece({ family: 'grass', form: 'mown', roll: 0.6, x: 11 }),
     ];
     const cards = coverCards();
     // Autumn: the flower is over, the leaf is down.
     writeCover(list(pieces, 100), AUTUMN, 0, [0.1, 0.2, 0.05], cards);
-    expect(cards.pieces).toEqual([pieces[0], pieces[2], pieces[3]]);
+    expect(cards.pieces).toEqual([pieces[0], pieces[2], pieces[3], pieces[4]]);
     // Distances are measured from the first piece's own.
     expect(cards.base).toBe(403);
     expect([...cards.place.subarray(0, 4)]).toEqual([1, 2, 0, 12]);
     expect(cards.place[4 + 2]).toBe(5);
     expect(cards.shape[0]).toBeCloseTo(0.7, 6);
-    expect(cards.shape[1]).toBeCloseTo(0.4, 6);
+    expect(cards.shape[1]).toBeCloseTo(0.26, 6);
     expect(cards.shape[2]).toBeCloseTo(0.3, 6);
-    expect(COVER_TILES[cards.shape[3] as number]).toBe('tuft-dry');
-    // A lying tile's card has no height, whatever the piece was given.
-    expect(COVER_TILES[cards.shape[4 + 3] as number]).toBe('leaves');
-    expect(cards.shape[4 + 1]).toBe(0);
-    expect(COVER_TILES[cards.shape[8 + 3] as number]).toBe('stones');
-    expect(cards.shape[8 + 1]).toBe(0);
-    expect([...LYING_TILES]).toEqual(['leaves', 'stones']);
+    // Its tile and its lean in one float.
+    const first = coverTileAndLeanOf(cards.shape[3] as number);
+    expect(COVER_TILES[first.tile]).toBe('tuft-dry');
+    expect(first.lean).toBeCloseTo(0.2, 6);
+    // A lying card's second number is its other side, negated: how the shader knows it lies.
+    const tileAt = (card: number): string | undefined =>
+      COVER_TILES[coverTileAndLeanOf(cards.shape[card * 4 + 3] as number).tile];
+    expect(tileAt(1)).toBe('leaves');
+    expect(cards.shape[4 + 1]).toBeCloseTo(-0.7, 6);
+    expect(tileAt(2)).toBe('stones');
+    expect(cards.shape[8 + 1]).toBeCloseTo(-0.5, 6);
+    expect(tileAt(3)).toBe('fringe');
+    expect(cards.shape[12]).toBeCloseTo(0.9, 6);
+    // The fringe stands: its height, and the lean that puts its tips over the line.
+    expect(cards.shape[12 + 1]).toBeCloseTo(0.18, 6);
+    expect(coverTileAndLeanOf(cards.shape[12 + 3] as number).lean).toBeCloseTo(0.6, 5);
     const tint = coverTint('tuft-dry', 0.3, [0.1, 0.2, 0.05]);
     expect(cards.tint[0]).toBeCloseTo(tint[0], 6);
     expect(cards.tint[1]).toBeCloseTo(tint[1], 6);
     expect(cards.tint[2]).toBeCloseTo(tint[2], 6);
-    // Summer: the flower is out and the leaf is not.
+    // The fringe's tint carries the season's dry share: autumn's 0.65 is over its roll of 0.6.
+    const straw = coverTint('fringe', 0.6, [0.1, 0.2, 0.05], dryShare(AUTUMN, 0));
+    expect(straw[0] / straw[1]).toBeCloseTo(DRY_GRASS[0] / DRY_GRASS[1], 9);
+    expect(cards.tint[9]).toBeCloseTo(straw[0], 6);
+    expect(cards.tint[10]).toBeCloseTo(straw[1], 6);
+    // Summer: the flower is out, leaning the way it was given, and the leaf is not.
     writeCover(list(pieces, 100), SUMMER, 0, [0.1, 0.2, 0.05], cards);
-    expect(cards.pieces).toEqual([pieces[0], pieces[1], pieces[3]]);
+    expect(cards.pieces).toEqual([pieces[0], pieces[1], pieces[3], pieces[4]]);
+    expect(coverTileAndLeanOf(cards.shape[4 + 3] as number).lean).toBeCloseTo(-0.3, 5);
+  });
+
+  it('packs a tile and a lean into one float, and the shader takes them apart the same way', () => {
+    const tileOf = glslFunction(COVER_LEAN_GLSL, 'oylCoverTile');
+    const leanOf = glslFunction(COVER_LEAN_GLSL, 'oylCoverLean');
+    for (let tile = 0; tile < COVER_TILES.length; tile += 1) {
+      for (const lean of [-COVER_LEAN, -0.11, 0, 0.2, COVER_LEAN]) {
+        // As the attribute holds it: a 32-bit float.
+        const packed = Math.fround(coverTileAndLean(tile, lean));
+        expect(coverTileAndLeanOf(packed).tile).toBe(tile);
+        expect(coverTileAndLeanOf(packed).lean).toBeCloseTo(lean, 5);
+        expect(tileOf(packed)).toBe(tile);
+        expect(leanOf(packed) as number).toBeCloseTo(lean, 5);
+      }
+    }
+    // The most a piece leans leaves the fraction well inside its tile's own unit.
+    expect(coverTileAndLean(3, COVER_LEAN) - 3).toBeLessThan(0.6);
+    expect(coverTileAndLean(3, -COVER_LEAN) - 3).toBeGreaterThan(0.4);
   });
 
   it('never writes more than GROUND_COVER_MAX, whatever it is handed', () => {
@@ -699,7 +1208,7 @@ describe('a card’s corners — #4642', () => {
     for (const shape of [
       [0.7, 0.4, 0.3],
       [0.95, 0.54, 2.6],
-      [1.3, 0, 5.1],
+      [1.3, 0.2, 5.1],
     ] as const) {
       for (const ground of [
         [0, 0, 1],
@@ -707,24 +1216,119 @@ describe('a card’s corners — #4642', () => {
         [0.3, 0.1, 0.45],
         [0.1, 0.1, 0],
       ] as const) {
-        for (const corner of CORNERS) {
-          const drawnStanding = standing(corner, foot, shape, ground) as Point;
-          const drawnLying = lying(corner, foot, shape, ground) as Point;
-          const twinStanding = coverStandingCorner(corner, foot, shape, ground);
-          const twinLying = coverLyingCorner(corner, foot, shape, ground);
-          for (const axis of [0, 1, 2] as const) {
-            expect(drawnStanding[axis]).toBeCloseTo(twinStanding[axis], 10);
-            expect(drawnLying[axis]).toBeCloseTo(twinLying[axis], 10);
+        for (const top of [
+          [0, 0, 0],
+          [0.3, 0, -0.2],
+        ] as const) {
+          for (const corner of CORNERS) {
+            // A lying card's second number is its other side, negated.
+            const flat: Point = [shape[0], -shape[1], shape[2]];
+            const drawnStanding = standing(corner, foot, shape, ground, top) as Point;
+            const drawnLying = lying(corner, foot, flat, ground) as Point;
+            const twinStanding = coverStandingCorner(corner, foot, shape, ground, top);
+            const twinLying = coverLyingCorner(corner, foot, flat, ground);
+            for (const axis of [0, 1, 2] as const) {
+              expect(drawnStanding[axis]).toBeCloseTo(twinStanding[axis], 10);
+              expect(drawnLying[axis]).toBeCloseTo(twinLying[axis], 10);
+            }
           }
         }
       }
     }
   });
 
+  it('leans a card’s top and tilts it back from the eye, its foot where it was', () => {
+    const shape: Point = [0.8, 0.4, 0];
+    const level: Point = [0, 0, 1];
+    const upright = CORNERS.map((corner) => coverStandingCorner(corner, foot, shape, level));
+    const leaning = CORNERS.map((corner) =>
+      coverStandingCorner(corner, foot, shape, level, [0.25, 0, -0.5]),
+    );
+    // The foot's two corners do not move; the top's move by the offset for each metre of height.
+    expect(leaning[0]).toEqual(upright[0]);
+    expect(leaning[1]).toEqual(upright[1]);
+    for (const top of [2, 3]) {
+      expect(leaning[top]![0] - upright[top]![0]).toBeCloseTo(0.25 * 0.4, 12);
+      expect(leaning[top]![1]).toBeCloseTo(upright[top]![1], 12);
+      expect(leaning[top]![2] - upright[top]![2]).toBeCloseTo(-0.5 * 0.4, 12);
+    }
+    // The tilt from the eye: level with the foot there is none, and looking
+    // straight down it is COVER_TILT of nothing (no way is "away").
+    const tilt = glslFunction(COVER_CARD_GLSL, 'oylCoverTilt');
+    expect(coverTilt([foot[0], foot[1], foot[2] - 10], foot)).toEqual([0, 0, 0]);
+    expect(coverTilt([foot[0], foot[1] + 3, foot[2]], foot)).toEqual([0, 0, 0]);
+    expect(coverTilt([foot[0], foot[1] - 2, foot[2] - 10], foot)).toEqual([0, 0, 0]);
+    // From 1.5 m up and 2 m back along z: away from the eye (+z), by the sine of how steeply it looks down.
+    const near = coverTilt([foot[0], foot[1] + 1.5, foot[2] - 2], foot);
+    expect(near[0]).toBeCloseTo(0, 12);
+    expect(near[1]).toBe(0);
+    expect(near[2]).toBeCloseTo((COVER_TILT * 1.5) / 2.5, 12);
+    // Far off the eye looks along the ground, and the card stands all but upright.
+    const far = coverTilt([foot[0], foot[1] + 1.5, foot[2] - 30], foot);
+    expect(far[2]).toBeLessThan(near[2] * 0.1);
+    expect(COVER_TILT).toBeLessThan(1);
+    for (const eye of [
+      [foot[0] + 3, foot[1] + 1.5, foot[2] - 2],
+      [foot[0] - 14, foot[1] + 0.4, foot[2] + 9],
+      [foot[0], foot[1] + 3, foot[2]],
+      [foot[0] + 1, foot[1] - 1, foot[2]],
+    ] as const) {
+      const drawn = tilt(eye, foot) as Point;
+      const twin = coverTilt(eye, foot);
+      for (const axis of [0, 1, 2] as const) expect(drawn[axis]).toBeCloseTo(twin[axis], 10);
+    }
+  });
+
+  it('shades a card dark at its foot and thins the foot by the picture’s own light and dark', () => {
+    const shade = glslFunction(COVER_SHADE_GLSL, 'oylCoverRootShade');
+    const footAlpha = glslFunction(COVER_SHADE_GLSL, 'oylCoverFootAlpha');
+    const farAlpha = glslFunction(COVER_SHADE_GLSL, 'oylCoverFarAlpha');
+    for (const up of [0, 0.03, 0.2, 0.5, 0.7, 1]) {
+      expect(shade(up) as number).toBeCloseTo(coverRootShade(up), 10);
+      for (const light of [0, 0.05, 0.2, 0.34, 1]) {
+        expect(footAlpha(up, light) as number).toBeCloseTo(coverFootAlpha(up, light), 10);
+      }
+    }
+    // Dark where its blades meet the ground and shade one another, light at its tips.
+    expect(coverRootShade(0)).toBe(COVER_ROOT_SHADE[0]);
+    expect(coverRootShade(1)).toBe(COVER_ROOT_SHADE[1]);
+    expect(COVER_ROOT_SHADE[0]).toBeLessThan(1);
+    expect(COVER_ROOT_SHADE[1]).toBeGreaterThan(1);
+    expect(coverRootShade(0.3)).toBeGreaterThan(coverRootShade(0.1));
+    // The owner's tablet: "some tufts end in a hard straight line at the
+    // ground". At the cut-out's threshold a light blade is there from the
+    // card's foot, and the dark thatch between two blades not for a fifth of
+    // the card's height: the line the ground cuts is as ragged as the blades.
+    const cutAt = (light: number): number => {
+      for (let up = 0; up <= 1; up += 0.001) if (coverFootAlpha(up, light) >= 0.25) return up;
+      return 1;
+    };
+    expect(cutAt(1)).toBeLessThan(COVER_FOOT[0] + 0.005);
+    expect(cutAt(0.34)).toBeLessThan(COVER_FOOT[0] + 0.005);
+    expect(cutAt(0.2)).toBeGreaterThan(cutAt(0.34) + 0.04);
+    expect(cutAt(0.05)).toBeGreaterThan(cutAt(0.2) + 0.04);
+    expect(cutAt(0)).toBeCloseTo(COVER_FOOT[0] + 0.25 * COVER_FOOT[1], 2);
+    // Above its foot a card is its picture, whatever the texel.
+    expect(coverFootAlpha(COVER_FOOT[0] + COVER_FOOT[1], 0)).toBe(1);
+    expect(coverFootAlpha(0, 1)).toBe(0);
+    // A blade a texel wide is averaged away in the smaller mip levels: its alpha is raised by the level.
+    for (const alpha of [0, 0.1, 0.3, 0.9]) {
+      for (const level of [-2, 0, 0.5, 1, 3]) {
+        expect(farAlpha(alpha, level) as number).toBeCloseTo(coverFarAlpha(alpha, level), 10);
+      }
+    }
+    expect(coverFarAlpha(0.2, 0)).toBe(0.2);
+    expect(coverFarAlpha(0.2, -3)).toBe(0.2);
+    expect(coverFarAlpha(0.2, 2)).toBeCloseTo(0.2 * (1 + 2 * COVER_FAR_ALPHA), 12);
+    expect(coverFarAlpha(0.9, 4)).toBe(1);
+  });
+
   it('is nothing at size 0: every corner is the foot, so a faded card covers no pixel', () => {
     for (const corner of CORNERS) {
-      expect(coverStandingCorner(corner, foot, [0.7, 0.4, 1.1], [0.2, -0.1, 0])).toEqual(foot);
-      expect(coverLyingCorner(corner, foot, [0.7, 0, 1.1], [0.2, -0.1, 0])).toEqual(foot);
+      expect(
+        coverStandingCorner(corner, foot, [0.7, 0.4, 1.1], [0.2, -0.1, 0], [0.3, 0, 0.3]),
+      ).toEqual(foot);
+      expect(coverLyingCorner(corner, foot, [0.7, -0.7, 1.1], [0.2, -0.1, 0])).toEqual(foot);
     }
   });
 
@@ -754,8 +1358,10 @@ describe('a card’s corners — #4642', () => {
 
   it('lays a card flat on the ground’s own slope about its middle, lifted clear of it', () => {
     const ground: Point = [0.2, -0.1, 1];
-    const side = 1.2;
-    const corners = CORNERS.map((corner) => coverLyingCorner(corner, foot, [side, 0, 0.7], ground));
+    const side = 0.7;
+    const corners = CORNERS.map((corner) =>
+      coverLyingCorner(corner, foot, [side, -side, 0.7], ground),
+    );
     for (const corner of corners) {
       const groundThere =
         foot[1] + (corner[0] - foot[0]) * ground[0] + (corner[2] - foot[2]) * ground[1];
@@ -770,6 +1376,15 @@ describe('a card’s corners — #4642', () => {
       corners.reduce((sum, corner) => sum + corner[axis], 0) / corners.length;
     expect(mean(0)).toBeCloseTo(foot[0], 12);
     expect(mean(2)).toBeCloseTo(foot[2], 12);
+    // A strip: its width along (cos yaw, sin yaw), and its top (its tips') along (-sin yaw, cos yaw).
+    const yaw = Math.PI / 2;
+    const [rootLeft, rootRight, tipRight, tipLeft] = CORNERS.map((corner) =>
+      coverLyingCorner(corner, foot, [0.9, -0.18, yaw], [0, 0, 1]),
+    ) as [Point, Point, Point, Point];
+    expect(Math.hypot(rootRight[0] - rootLeft[0], rootRight[2] - rootLeft[2])).toBeCloseTo(0.9, 12);
+    expect(rootRight[2] - rootLeft[2]).toBeCloseTo(0.9, 12);
+    expect(tipLeft[0] - rootLeft[0]).toBeCloseTo(-0.18, 12);
+    expect(tipRight[0] - rootRight[0]).toBeCloseTo(-0.18, 12);
   });
 
   it('reaches no further over the ground than the radius a piece is cleared by', () => {
@@ -790,79 +1405,67 @@ describe('a card’s corners — #4642', () => {
   });
 });
 
-describe('the picture the cards wear — #4642', () => {
-  const picture = coverAtlas();
-  const alpha = (tile: number, px: number, py: number): number => {
-    const left = (tile % COVER_ATLAS_COLUMNS) * COVER_TILE_PIXELS;
-    const bottom = Math.floor(tile / COVER_ATLAS_COLUMNS) * COVER_TILE_PIXELS;
-    return picture.data[((bottom + py) * picture.width + left + px) * 4 + 3] as number;
-  };
-
-  it('is eight tiles in two rows, the same bytes every time, inside its ceiling', () => {
-    expect(COVER_TILES).toHaveLength(COVER_ATLAS_COLUMNS * COVER_ATLAS_ROWS);
-    expect(picture.width).toBe(COVER_TILE_PIXELS * COVER_ATLAS_COLUMNS);
-    expect(picture.height).toBe(COVER_TILE_PIXELS * COVER_ATLAS_ROWS);
-    expect(picture.data).toHaveLength(picture.width * picture.height * 4);
-    expect(coverAtlas().data).toEqual(picture.data);
-    expect(coverAtlasBytes()).toBe(Math.ceil((picture.data.length * 4) / 3));
+describe('the atlas the cards wear — #4642', () => {
+  it('is fifteen tiles in four rows of four, of 256 by 128 texels, inside its ceiling', () => {
+    expect(COVER_TILES).toHaveLength(15);
+    expect(new Set(COVER_TILES).size).toBe(COVER_TILES.length);
+    expect(COVER_ATLAS_COLUMNS).toBe(4);
+    expect(COVER_ATLAS_ROWS).toBe(4);
+    expect(COVER_TILE_PIXELS).toEqual([256, 128]);
+    // 1024 by 512 at a byte a texel, and a third more for the mip levels.
+    expect(coverAtlasBytes()).toBe(Math.ceil((1024 * 512 * 4) / 3));
     expect(coverAtlasBytes()).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_BYTES);
+    // PR #4782's review: the tufts' tiles lie under the flowers' in the
+    // atlas, and had no margin at their tops. Every tile now keeps one at
+    // every edge, so two tiles' plants are twice this apart, across and up.
+    expect(COVER_TILE_MARGIN_PIXELS).toBe(4);
+    // And it is the script's own number, which is what clears them.
+    const script = readFileSync(
+      fileURLToPath(
+        new URL('../../tools/realistic/blender/process_ground_cover.py', import.meta.url),
+      ),
+      'utf8',
+    );
+    expect(/^MARGIN = (\d+)$/m.exec(script)?.[1]).toBe(String(COVER_TILE_MARGIN_PIXELS));
   });
 
-  it('paints every tile, and leaves a clear margin round each so no tile bleeds into the next', () => {
-    COVER_TILES.forEach((name, tile) => {
-      let painted = 0;
-      for (let py = 0; py < COVER_TILE_PIXELS; py += 1) {
-        for (let px = 0; px < COVER_TILE_PIXELS; px += 1) {
-          const edge = px < 4 || px >= COVER_TILE_PIXELS - 4 || py >= COVER_TILE_PIXELS - 4;
-          // The bottom edge is where a tuft is rooted; a lying tile is clear there too.
-          const foot = py < 4 && LYING_TILES.has(name);
-          if (edge || foot) expect(alpha(tile, px, py)).toBe(0);
-          if (alpha(tile, px, py) > 127) painted += 1;
-        }
+  it('gives every tile to exactly one family and form, and the tiles one piece may wear one size', () => {
+    const given = new Map<CoverTile, number>();
+    for (const family of COVER_FAMILIES) {
+      const lists = new Set(COVER_FORMS.map((form) => coverTilesOf(family, form).join(' ')));
+      for (const list of lists) {
+        const tiles = list === '' ? [] : (list.split(' ') as CoverTile[]);
+        for (const tile of tiles) given.set(tile, (given.get(tile) ?? 0) + 1);
+        // The ground a piece is kept clear of is the ground its card covers,
+        // whichever of its tiles the season gives it.
+        expect(
+          new Set(tiles.map((tile) => COVER_TILE_METRES[tile].join('x'))).size,
+        ).toBeLessThanOrEqual(1);
       }
-      const share = painted / COVER_TILE_PIXELS ** 2;
-      // Enough to see, and mostly cut away: a card is a tuft, not a board.
-      expect(share).toBeGreaterThan(0.03);
-      expect(share).toBeLessThan(0.45);
-    });
+    }
+    expect([...given.keys()].sort()).toEqual([...COVER_TILES].sort());
+    expect([...given.values()].every((count) => count === 1)).toBe(true);
+    // Mown grass is the ground's own photograph: no tile.
+    expect(coverTilesOf('grass', 'mown')).toEqual([]);
   });
 
-  it('roots a standing tile at its foot, where the card meets the ground', () => {
-    COVER_TILES.forEach((name, tile) => {
-      if (LYING_TILES.has(name)) return;
-      let rooted = 0;
-      for (let px = 0; px < COVER_TILE_PIXELS; px += 1) if (alpha(tile, px, 0) > 127) rooted += 1;
-      expect(rooted).toBeGreaterThan(4);
-    });
-  });
-
-  it('paints a lying tile inside the circle a piece is cleared by', () => {
-    // A lying card is a square; what is cleared of a surface is the circle
-    // inside it (`coverRadius`). Nothing is painted in the corners outside.
-    COVER_TILES.forEach((name, tile) => {
-      if (!LYING_TILES.has(name)) return;
-      const middle = (COVER_TILE_PIXELS - 1) / 2;
-      for (let py = 0; py < COVER_TILE_PIXELS; py += 1) {
-        for (let px = 0; px < COVER_TILE_PIXELS; px += 1) {
-          if (Math.hypot(px - middle, py - middle) > COVER_TILE_PIXELS / 2) {
-            expect(alpha(tile, px, py)).toBe(0);
-          }
-        }
-      }
-    });
-  });
-
-  it('gives the clear pixels the tile’s own colour, so a smaller mip draws no dark rim', () => {
-    COVER_TILES.forEach((_, tile) => {
-      const left = (tile % COVER_ATLAS_COLUMNS) * COVER_TILE_PIXELS;
-      const bottom = Math.floor(tile / COVER_ATLAS_COLUMNS) * COVER_TILE_PIXELS;
-      const at = ((bottom + COVER_TILE_PIXELS - 1) * picture.width + left) * 4;
-      expect(picture.data[at + 3]).toBe(0);
-      expect(
-        (picture.data[at] as number) +
-          (picture.data[at + 1] as number) +
-          (picture.data[at + 2] as number),
-      ).toBeGreaterThan(120);
-    });
+  it('holds every tile at the size its plants are: a flower’s tile a hand high, and no tuft a metre', () => {
+    for (const tile of COVER_TILES) {
+      const [wide, tall] = COVER_TILE_METRES[tile];
+      expect(wide, tile).toBeGreaterThanOrEqual(0.5);
+      expect(wide, tile).toBeLessThanOrEqual(0.9);
+      expect(tall, tile).toBeLessThanOrEqual(LYING_TILES.has(tile) ? wide : 0.4);
+      // 256 texels across: under 4 mm a texel, so a 25 mm flower head is six of them.
+      expect((wide / COVER_TILE_PIXELS[0]) * 1000, tile).toBeLessThan(4);
+    }
+    // A lying tile is square on the ground; the fringe stands, shorter than any tuft.
+    for (const tile of ['leaves', 'leaves-few', 'stones', 'grit'] as const) {
+      expect(COVER_TILE_METRES[tile][0]).toBe(COVER_TILE_METRES[tile][1]);
+    }
+    expect(COVER_TILE_METRES.fringe[1]).toBeLessThan(COVER_TILE_METRES.tuft[1]);
+    expect([...LYING_TILES].sort()).toEqual(['grit', 'leaves', 'leaves-few', 'stones']);
+    expect([...GRASS_TILES].sort()).toEqual(
+      ['fringe', 'tuft', 'tuft-dry', 'tuft-dry-seeding', 'tuft-rough', 'tuft-seeding'].sort(),
+    );
   });
 });

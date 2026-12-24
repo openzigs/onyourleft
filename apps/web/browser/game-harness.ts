@@ -164,8 +164,8 @@ import {
 } from '../src/game/streets';
 import { waterways } from '../src/game/waterways';
 import {
-  COVER_CHUNK_METRES,
   coverChunk,
+  coverChunkAt,
   coverList,
   type CoverGround,
   type GroundCoverInView,
@@ -8269,7 +8269,9 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   };
   // #4642: the ground cover about the rider, by the placer itself and kept
   // off nothing but the road, which is all this frame needs of it.
-  const riderChunk = Math.floor(beside / COVER_CHUNK_METRES);
+  // By the placer's own rule for which length a distance is in (PR #4782's
+  // review): right on an open-world view too, should this probe be given one.
+  const riderChunk = coverChunkAt(profile, beside);
   const coverGround: CoverGround = {
     profile,
     origin,

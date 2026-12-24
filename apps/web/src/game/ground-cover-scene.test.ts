@@ -14,8 +14,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  COVER_BOUNDARY_FOOT_METRES,
   COVER_CHUNK_METRES,
   COVER_CLEAR_METRES,
+  COVER_FRINGE_BEND_METRES,
+  COVER_FRINGE_OVERHANG_METRES,
   COVER_MISPLACED_METRES,
   COVER_PINCHED_SHARE,
   COVER_REACH_METRES,
@@ -25,13 +28,16 @@ import {
   coverRadius,
   coverScale,
   coverStandingCorner,
+  fringeLines,
+  fringeReach,
   standCover,
   type CoverPiece,
 } from './ground-cover';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { TERRAIN_COLUMN_OFFSETS, groundHeightReader, type TerrainMesh } from './landform';
 import { hillRoute, lakeValleyRoute, northRoute, rollingRoute } from './route-fixtures-testing';
-import { scatterSeed } from './scatter';
+import { scatterSeed, type StructureKind } from './scatter';
+import { BOUNDARY_RUNS, STRUCTURE_FOOTPRINTS } from './settlements';
 import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
 import { CENSUS_RIDES, type CensusRide } from './trees-on-surfaces-rides-testing';
 import {
@@ -42,15 +48,37 @@ import {
 } from './trees-on-surfaces-testing';
 import { inWater, waterways } from './waterways';
 
-/** How far apart the census's frames are, in metres: three times the cover's reach, so no piece is counted twice. */
-const STEP_METRES = 100;
+/**
+ * How far apart the census's frames are, in metres: **4**, one length of the
+ * cover's own (`COVER_CHUNK_METRES`), with the plan kept from frame to frame
+ * as a ride keeps it.
+ *
+ * ⚠️ **It was 100, and every frame's lengths were planned afresh** (PR
+ * #4782's review): no length that was planned on one frame and KEPT for the
+ * next was ever measured, which is what a ride draws nearly all of the time,
+ * and four lengths in five were never looked at. At 4 m every length of the
+ * ride is listed, and each piece is measured once, on the frame that first
+ * lists it.
+ */
+const STEP_METRES = COVER_CHUNK_METRES;
+
+/**
+ * How far apart the frames whose pieces are stood on the drawn ground are,
+ * in metres: every 25th. Also the step of the cases that plan a frame twice
+ * over, where no plan is kept and a nearer step would measure a piece again.
+ */
+const STAND_STEP_METRES = 100;
 
 /** What a ride's frames showed of the cover. */
 interface CoverCensus {
   frames: number;
+  /** The frames that drew pieces the frame before had planned: the plan, kept. */
+  kept: number;
+  /** The frames with no piece listed, or none on the frame before: nothing to keep. */
+  bare: number;
   /** The most pieces any frame listed. */
   most: number;
-  /** Every piece of every frame. */
+  /** Every piece of the ride, each counted once. */
   pieces: number;
   /** The least clear ground between a piece's own edge and each surface, in metres. */
   readonly clear: Map<SurfaceName, number>;
@@ -58,6 +86,12 @@ interface CoverCensus {
   readonly near: Map<SurfaceName, number>;
   /** How many stood ON each: their edge over the surface's. */
   readonly on: Map<SurfaceName, number>;
+  /** The fringes: strips of grass lying along an edge. */
+  fringes: number;
+  /** The fringes that lie along a mapped path, and not the road. */
+  pathFringes: number;
+  /** The most any fringe's tips are over the edge it lies along, in metres. */
+  fringeOver: number;
   /** The pieces drawn at a size, and how each sits on the drawn ground. */
   drawn: number;
   /** The most any drawn piece's foot is ABOVE the ground the frame draws under it. */
@@ -66,38 +100,137 @@ interface CoverCensus {
   buried: number;
 }
 
-const taken = new Map<string, CoverCensus>();
+/** The surfaces a walker's path is drawn as. */
+const PATHS: ReadonlySet<SurfaceName> = new Set(['footway', 'cycleway', 'park-path', 'steps']);
 
-function censusOf(input: CensusInput, from: number, to: number): CoverCensus {
+/**
+ * How much clear ground lies between a piece and each surface near it:
+ * under nought where the piece is ON one. A piece is measured by its own
+ * reach about its middle; a FRINGE, which is a card standing along an edge
+ * and leaning over it, by every point of its roots' line (`fringeLines`), so
+ * its tips alone may be over anything.
+ */
+function clearances(
+  frame: ReturnType<typeof censusFrame>,
+  input: CensusInput,
+  piece: CoverPiece,
+): Map<SurfaceName, number> {
+  const clear = new Map<SurfaceName, number>();
+  if (piece.family !== 'fringe') {
+    for (const [surface, away] of surfacesNear(frame, input, piece.x, piece.z)) {
+      clear.set(surface, away - coverRadius(piece));
+    }
+    return clear;
+  }
+  for (const point of fringeLines(piece)) {
+    for (const [surface, away] of surfacesNear(frame, input, point.x, point.z)) {
+      clear.set(surface, Math.min(clear.get(surface) ?? Infinity, away));
+    }
+  }
+  return clear;
+}
+
+/** A census under way: a ride part ridden, the rest to ride. @see rideOn */
+interface Riding {
+  readonly census: CoverCensus;
+  readonly input: CensusInput;
+  readonly from: number;
+  readonly to: number;
+  /** Where the next frame is. */
+  next: number;
+  /** Every piece measured so far: the plan is kept, so a piece is the same object on every frame that lists it. */
+  readonly measured: Set<CoverPiece>;
+  /** The frame before's list. */
+  last: readonly CoverPiece[] | undefined;
+}
+
+function ridingOf(input: CensusInput, from: number, to: number): Riding {
   const census: CoverCensus = {
     frames: 0,
+    kept: 0,
+    bare: 0,
     most: 0,
     pieces: 0,
     clear: new Map(),
     near: new Map(),
     on: new Map(),
+    fringes: 0,
+    pathFringes: 0,
+    fringeOver: -Infinity,
     drawn: 0,
     floats: 0,
     buried: 0,
   };
-  const stand = new Float32Array(GROUND_COVER_MAX * COVER_STAND_FLOATS);
-  for (let distance = from; distance <= to; distance += STEP_METRES) {
+  return { census, input, from, to, next: from, measured: new Set(), last: undefined };
+}
+
+const stand = new Float32Array(GROUND_COVER_MAX * COVER_STAND_FLOATS);
+
+/**
+ * Rides `riding` on by `frames` frames at the most, or to its end.
+ *
+ * ⚠️ **In parts, and not all at once**: a ride of 3 km is 750 frames and
+ * thirty-odd thousand pieces, and a case that rode it whole would be the
+ * slowest in the suite by far. Each ride's cases ride a part each, one after
+ * another, so the plan is kept across them as it is across a ride's frames.
+ */
+function rideOn(riding: Riding, frames = Infinity): void {
+  const { census, input, from, to, measured } = riding;
+  for (let ridden = 0; ridden < frames && riding.next <= to; ridden += 1) {
+    const distance = riding.next;
+    riding.next += STEP_METRES;
     const frame = censusFrame(input, distance);
     const cover = frame.groundCover;
     if (cover === undefined) throw new Error('the frame carries no ground cover');
     expect(cover.riderAlong).toBe(distance);
     census.frames += 1;
     census.most = Math.max(census.most, cover.list.pieces.length);
-    census.pieces += cover.list.pieces.length;
-    standCover(frame.terrain.mesh, cover.list.pieces, stand);
-    const ground = groundHeightReader(frame.terrain.mesh);
-    cover.list.pieces.forEach((piece, at) => {
-      for (const [surface, away] of surfacesNear(frame, input, piece.x, piece.z)) {
-        const clear = away - coverRadius(piece);
-        if (clear < (census.clear.get(surface) ?? Infinity)) census.clear.set(surface, clear);
+    // Kept: every piece this frame shares with the last is the last's own
+    // object, and there are some. A plan made afresh shares none.
+    const before = new Set(riding.last ?? []);
+    if (before.size === 0 || cover.list.pieces.length === 0) census.bare += 1;
+    else if (cover.list.pieces.some((piece) => before.has(piece))) census.kept += 1;
+    riding.last = cover.list.pieces;
+    for (const piece of cover.list.pieces) {
+      if (measured.has(piece)) continue;
+      measured.add(piece);
+      census.pieces += 1;
+      if (piece.family !== 'fringe') {
+        for (const [surface, away] of surfacesNear(frame, input, piece.x, piece.z)) {
+          const clear = away - coverRadius(piece);
+          if (clear < (census.clear.get(surface) ?? Infinity)) census.clear.set(surface, clear);
+          if (clear < 1) census.near.set(surface, (census.near.get(surface) ?? 0) + 1);
+          if (clear < 0) census.on.set(surface, (census.on.get(surface) ?? 0) + 1);
+        }
+        continue;
+      }
+      // A fringe is a card standing along an edge: it is ON a surface where a
+      // point of its roots' line is, and its tips, its reach from its roots,
+      // may be over the line it stands along.
+      census.fringes += 1;
+      const least = new Map<SurfaceName, number>();
+      let nearest = Infinity;
+      let path = false;
+      for (const point of fringeLines(piece)) {
+        for (const [surface, away] of surfacesNear(frame, input, point.x, point.z)) {
+          if (away < (least.get(surface) ?? Infinity)) least.set(surface, away);
+          if (away < nearest) {
+            nearest = away;
+            path = PATHS.has(surface);
+          }
+        }
+      }
+      for (const [surface, clear] of least) {
         if (clear < 1) census.near.set(surface, (census.near.get(surface) ?? 0) + 1);
         if (clear < 0) census.on.set(surface, (census.on.get(surface) ?? 0) + 1);
       }
+      if (path && nearest < piece.height) census.pathFringes += 1;
+      census.fringeOver = Math.max(census.fringeOver, fringeReach(piece) - nearest);
+    }
+    if ((distance - from) % STAND_STEP_METRES !== 0) continue;
+    standCover(frame.terrain.mesh, cover.list.pieces, stand);
+    const ground = groundHeightReader(frame.terrain.mesh);
+    cover.list.pieces.forEach((piece, at) => {
       const size =
         coverScale(piece.along - distance, piece.reach) * (stand[at * COVER_STAND_FLOATS + 3] ?? 0);
       if (!(size > 0)) return;
@@ -110,28 +243,52 @@ function censusOf(input: CensusInput, from: number, to: number): CoverCensus {
       if (above < -0.1) census.buried += 1;
     });
   }
-  return census;
 }
 
-function censusFor(ride: CensusRide, walkedGroundOff = false): CoverCensus {
+const taken = new Map<string, Riding>();
+
+/** `ride`'s census under way, begun if it was not. */
+function ridingFor(ride: CensusRide, walkedGroundOff = false): Riding {
   const key = `${ride.name}${walkedGroundOff ? ' (walked ground off)' : ''}`;
-  let census = taken.get(key);
-  if (census === undefined) {
+  let riding = taken.get(key);
+  if (riding === undefined) {
     const input = ride.input();
-    census = censusOf(
+    riding = ridingOf(
       { ...input, groundCover: true, ...(walkedGroundOff ? { walkedGroundOff: true } : {}) },
       ride.from ?? 0,
       ride.to ?? input.profile.totalDistance,
     );
-    taken.set(key, census);
+    taken.set(key, riding);
   }
-  return census;
+  return riding;
 }
+
+/** `ride`'s whole census: what is left of it is ridden first. */
+function censusFor(ride: CensusRide, walkedGroundOff = false): CoverCensus {
+  const riding = ridingFor(ride, walkedGroundOff);
+  rideOn(riding);
+  return riding.census;
+}
+
+/** How many frames a case rides at the most: 100, which is 400 m. */
+const PART_FRAMES = 100;
+
+/** The parts the longest census ride (3.2 km, 801 frames) is ridden in. */
+const PARTS = Array.from({ length: 9 }, (_, at) => at + 1);
 
 /** The ride #4631 was found on: sidewalks both sides, a cycleway, a park's paths. */
 const SUBURB = CENSUS_RIDES[0] as CensusRide;
 
 describe.each(CENSUS_RIDES)('$name — #4642', (ride) => {
+  it.each(PARTS)(
+    'is ridden a frame every 4 m with the plan kept, part %i: no piece on anything',
+    () => {
+      const riding = ridingFor(ride);
+      rideOn(riding, PART_FRAMES);
+      expect(Object.fromEntries(riding.census.on)).toEqual({});
+    },
+  );
+
   it('lays no ground cover on a road, a path, a pavement or a drive', () => {
     const census = censusFor(ride);
     expect(Object.fromEntries(census.on)).toEqual({});
@@ -140,6 +297,27 @@ describe.each(CENSUS_RIDES)('$name — #4642', (ride) => {
       COVER_CLEAR_METRES - 1e-6,
     );
     for (const clear of census.clear.values()) expect(clear).toBeGreaterThanOrEqual(0);
+    // A fringe's tips, and nothing else of anything, may be over a line: by
+    // the placer's own figure, and a centimetre for a bend's inside.
+    expect(census.fringeOver).toBeLessThanOrEqual(
+      COVER_FRINGE_OVERHANG_METRES[1] + COVER_FRINGE_BEND_METRES + 1e-6,
+    );
+  });
+
+  it('is measured as a ride draws it: a frame every 4 m, the plan kept from one to the next', () => {
+    const census = censusFor(ride);
+    const input = ride.input();
+    const length = (ride.to ?? input.profile.totalDistance) - (ride.from ?? 0);
+    expect(STEP_METRES).toBe(COVER_CHUNK_METRES);
+    expect(census.frames).toBe(Math.floor(length / STEP_METRES) + 1);
+    // Every frame that could draw pieces the frame before had planned does:
+    // all but the first, and those with nothing listed on one side or the other.
+    // (A frame or two of a ride may share nothing with the last for an honest
+    // reason: the one piece behind went out of reach as one ahead came in.)
+    expect(census.frames - census.bare - census.kept).toBeLessThanOrEqual(2);
+    expect(census.kept).toBeGreaterThan(20);
+    // And the parts above were enough to ride it all.
+    expect(census.frames).toBeLessThanOrEqual(PARTS.length * PART_FRAMES);
   });
 
   it('lists no more than the belt can draw, and stands every piece it draws on the drawn ground', () => {
@@ -165,7 +343,6 @@ describe('the rides between them — #4642', () => {
       'ridden road',
       'footway',
       'cycleway',
-      'park-path',
       'steps',
       'crossing',
       'driveway',
@@ -177,6 +354,30 @@ describe('the rides between them — #4642', () => {
     ] as const) {
       expect(near.has(surface), surface).toBe(true);
     }
+    // ⚠️ A park's path is NOT in that list, and was (#4782): the suburb's
+    // park paths end 8.5 m from the road's edge, past the cover's band, and
+    // part 2's pieces are a third the size part 1's were, so none reaches
+    // within a metre of one. It is measured all the same, against the
+    // nearest pieces there are; and it is a ribbon of the same walked ground
+    // (`footway-surfaces.ts` §`footwayGround`) the footway, the cycleway and
+    // the steps above are, which pieces do stand beside.
+    const park = censusFor(SUBURB).clear.get('park-path');
+    expect(park).toBeDefined();
+    expect(park).toBeGreaterThan(0);
+    expect(park).toBeLessThan(3);
+  });
+
+  it('lay a fringe of grass along the road’s edge on every ride, and along a mapped path’s where one runs beside the road', () => {
+    for (const ride of CENSUS_RIDES) {
+      const census = censusFor(ride);
+      expect(census.fringes, ride.name).toBeGreaterThan(10);
+      // Never most of it: the cover is the plants, and the fringe their edge.
+      expect(census.fringes, ride.name).toBeLessThan(census.pieces * 0.25);
+    }
+    // The suburb's sidewalks and cycleway run beside its road, inside the band.
+    expect(censusFor(SUBURB).pathFringes).toBeGreaterThan(100);
+    // With the walked ground's rule off there is no path to lay one along.
+    expect(censusFor(SUBURB, true).pathFringes).toBe(0);
   });
 
   it('draw some: open country’s frames are nearly full, and every ride has a frame with cover', () => {
@@ -192,6 +393,12 @@ describe('the rides between them — #4642', () => {
 });
 
 describe('the suburb with sidewalks, with the walked ground’s rule left off — the control', () => {
+  it.each(PARTS.slice(0, 5))('is ridden the same way, part %i', () => {
+    const riding = ridingFor(SUBURB, true);
+    rideOn(riding, PART_FRAMES);
+    expect(riding.census.frames).toBeGreaterThan(0);
+  });
+
   it('lays cover on its sidewalks and its cycleway: the census sees a piece on a path when one is there', () => {
     const on = censusFor(SUBURB, true).on;
     expect(on.get('footway') ?? 0).toBeGreaterThan(100);
@@ -207,12 +414,14 @@ describe('the suburb with sidewalks, with the walked ground’s rule left off �
     const input = SUBURB.input();
     const onPaths = (frame: ReturnType<typeof censusFrame>, asked: CensusInput): number =>
       (frame.groundCover?.list.pieces ?? []).filter((piece) =>
-        [...surfacesNear(frame, asked, piece.x, piece.z)].some(
-          ([, away]) => away - coverRadius(piece) < 0,
-        ),
+        [...clearances(frame, asked, piece).values()].some((clear) => clear < 0),
       ).length;
     let compared = 0;
-    for (let distance = SUBURB.from ?? 0; distance <= (SUBURB.to ?? 0); distance += STEP_METRES) {
+    for (
+      let distance = SUBURB.from ?? 0;
+      distance <= (SUBURB.to ?? 0);
+      distance += STAND_STEP_METRES
+    ) {
       const without = { ...input, groundCover: true, walkedGroundOff: true };
       const off = censusFrame(without, distance);
       if (onPaths(off, without) === 0) continue;
@@ -223,6 +432,75 @@ describe('the suburb with sidewalks, with the walked ground’s rule left off �
       compared += 1;
     }
     expect(compared).toBeGreaterThan(3);
+  });
+});
+
+describe('at the foot of what a frame carries — #4642', () => {
+  /** The roadside post's half-thickness, as `scene.ts` has it. */
+  const POST_HALF = 0.08;
+
+  /**
+   * How far `piece` is from the FACE of the nearest wall, hedge, fence,
+   * signpost or roadside post of `frame`, in metres: measured here from the
+   * frame's own scatter, not asked of the planner.
+   */
+  const fromFace = (frame: ReturnType<typeof censusFrame>, piece: CoverPiece): number => {
+    let least = Infinity;
+    for (const item of frame.scatter) {
+      const run = BOUNDARY_RUNS.halfOf(item);
+      if (run === undefined && item.kind !== 'signpost' && item.kind !== 'post') continue;
+      const turn = item.rotation ?? 0;
+      const [alongX, alongZ] = [Math.sin(turn), Math.cos(turn)];
+      const dx = piece.x - item.x;
+      const dz = piece.z - item.z;
+      const along = Math.min(run ?? 0, Math.max(-(run ?? 0), dx * alongX + dz * alongZ));
+      const thick =
+        item.kind === 'post'
+          ? POST_HALF
+          : STRUCTURE_FOOTPRINTS[item.kind as StructureKind].x * item.scale;
+      least = Math.min(least, Math.hypot(dx - alongX * along, dz - alongZ * along) - thick);
+    }
+    return least;
+  };
+
+  // Fences, hedges and posts; walls, fences and posts; walls alone; a town's hedges and fences.
+  it.each([
+    'a winding road',
+    'a circuit, lapped',
+    'the fixture preset’s climb',
+    'a town with parks',
+  ])('gathers rough grass and weeds at the feet on %s, and stands nothing inside one', (name) => {
+    const ride = CENSUS_RIDES.find((each) => each.name === name) as CensusRide;
+    const input: CensusInput = { ...ride.input(), groundCover: true };
+    const [least, most] = COVER_BOUNDARY_FOOT_METRES;
+    let pieces = 0;
+    let atFoot = 0;
+    let rough = 0;
+    let beyond = 0;
+    const to = ride.to ?? input.profile.totalDistance;
+    for (let distance = ride.from ?? 0; distance <= to; distance += 2 * STAND_STEP_METRES) {
+      const frame = censusFrame(input, distance);
+      for (const piece of frame.groundCover?.list.pieces ?? []) {
+        if (piece.family === 'fringe') continue;
+        pieces += 1;
+        const off = fromFace(frame, piece);
+        // Never inside a wall or a hedge, nor against its face.
+        expect(off).toBeGreaterThanOrEqual(least - 1e-6);
+        if (off <= most + 1e-6) {
+          atFoot += 1;
+          if (piece.family === 'weed' || (piece.family === 'grass' && piece.form === 'rough')) {
+            rough += 1;
+          }
+        } else if (off < 2 * most) beyond += 1;
+      }
+    }
+    expect(pieces).toBeGreaterThan(1_000);
+    // "Thickest at the foot": the strip against the face holds several times
+    // what the strip of the same width next out from it does.
+    expect(atFoot).toBeGreaterThan(200);
+    expect(atFoot).toBeGreaterThan(beyond * 4);
+    // And what grows there is rough grass and weeds.
+    expect(rough).toBeGreaterThan(atFoot * 0.9);
   });
 });
 
@@ -240,9 +518,7 @@ describe('what arrives after a length was planned — #4642', () => {
     asked: CensusInput,
   ): number =>
     pieces.filter((piece) =>
-      [...surfacesNear(frame, asked, piece.x, piece.z)].some(
-        ([, away]) => away - coverRadius(piece) < 0,
-      ),
+      [...clearances(frame, asked, piece).values()].some((clear) => clear < 0),
     ).length;
 
   // An open-world ride's buildings are planned again as it goes on, and its
@@ -256,7 +532,7 @@ describe('what arrives after a length was planned — #4642', () => {
     expect(arrives).toBeDefined();
     let covered = 0;
     const total: number = whole.profile.totalDistance;
-    for (let distance = 0; distance <= total; distance += STEP_METRES) {
+    for (let distance = 0; distance <= total; distance += STAND_STEP_METRES) {
       const early = censusFrame(before, distance).groundCover?.list.pieces ?? [];
       const frame = censusFrame(whole, distance);
       expect(standingOn(frame.groundCover?.list.pieces ?? [], frame, whole)).toBe(0);

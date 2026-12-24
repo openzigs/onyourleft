@@ -160,6 +160,7 @@ import {
   BOUNDARY_KINDS,
   BOUNDARY_RUNS,
   NO_MAPPED_TOWN,
+  STRUCTURE_FOOTPRINTS,
   STRUCTURE_MAX_ITEMS,
   clearOfBuildings,
   clearOfSettlements,
@@ -263,6 +264,7 @@ import {
   coverChunkAt,
   coverChunksAbout,
   coverList,
+  type CoverBoundaryFoot,
   type CoverChunk,
   type CoverGround,
   type CoverList,
@@ -1321,6 +1323,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter: items,
     billboards,
     clearOfBuilt,
+    boundaryNear,
   } = scenery(
     corridor,
     input,
@@ -1529,7 +1532,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // that draws them — scenery, which nothing but the drawing reads.
     ...(input.groundCover === true
       ? {
-          groundCover: groundCover(input, seed, riderDistance, walked, clearOfBuilt),
+          groundCover: groundCover(input, seed, riderDistance, walked, clearOfBuilt, boundaryNear),
         }
       : {}),
     // #3286: the cows and sheep on the mapped fields (and, #4366, open rural
@@ -1979,7 +1982,9 @@ let lastCover:
  * and the streets' paving (`walked`), the water beside the road and every
  * pass of the road itself. A length is planned while it is still further
  * than any of its pieces is drawn, where the frame already carries what
- * stands beside it.
+ * stands beside it: so `boundaryNear` ({@link scenery}), which moves a piece
+ * to the foot of a fence, a hedge, a wall or a post the frame carries, is
+ * asked about a length once, too.
  * @see SceneFrame.groundCover
  */
 function groundCover(
@@ -1988,6 +1993,7 @@ function groundCover(
   riderDistance: number,
   walked: WalkedGround | undefined,
   clearOfBuilt: (x: number, z: number, radius: number) => boolean,
+  boundaryNear: (x: number, z: number, reach: number) => CoverBoundaryFoot | undefined,
 ): GroundCoverInView {
   const { profile, origin } = input;
   const land = input.landClass ?? NO_LAND_CLASS;
@@ -2027,6 +2033,10 @@ function groundCover(
         (walked.footways.distance(x, z, radius) >= radius &&
           distanceToStreetPaving(walked.streets, x, z, radius) >= radius)) &&
       clearOfBuilt(x, z, radius),
+    boundary: boundaryNear,
+    ...(walked === undefined || !walked.footways.any
+      ? {}
+      : { path: (x, z, reach) => walked.footways.distance(x, z, reach) }),
   };
   const [first, last] = coverChunksAbout(riderChunk);
   for (const index of cover.chunks.keys()) {
@@ -3022,6 +3032,13 @@ function scenery(
    * trees are kept off, asked of the same functions in the same order.
    */
   readonly clearOfBuilt: (x: number, z: number, radius: number) => boolean;
+  /**
+   * #4642: the nearest point to `(x, z)`, within `reach`, at the foot of a
+   * wall, a hedge, a fence, a signpost or a roadside post this frame carries:
+   * where a mower does not reach and the grass grows rough.
+   * @see CoverGround.boundary
+   */
+  readonly boundaryNear: (x: number, z: number, reach: number) => CoverBoundaryFoot | undefined;
 } {
   const first = corridor.centre[0] as CorridorPoint;
   const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
@@ -3209,13 +3226,16 @@ function scenery(
     SCENERY_CLEARANCE,
     sideRoadNaturalMargin,
   );
+  const standing = clearOfBillboards(clearOfBuildings(cleared, built), billboards);
+  let feet: readonly BoundaryFoot[] | undefined;
   return {
-    scatter: [
-      ...built,
-      ...planted,
-      ...clearOfBillboards(clearOfBuildings(cleared, built), billboards),
-    ],
+    scatter: [...built, ...planted, ...standing],
     billboards,
+    boundaryNear: (x, z, reach) => {
+      // Made on the first question of a frame that plans a length, and on no other.
+      feet ??= boundaryFeet(built, standing);
+      return nearestBoundaryFoot(feet, x, z, reach);
+    },
     clearOfBuilt: (x, z, radius) => {
       // A stone of no size, so each check measures from the point and adds `radius`.
       const point: readonly ScatterItem[] = [
@@ -3242,6 +3262,84 @@ function scenery(
       );
     },
   };
+}
+
+/**
+ * One thing a mower goes round — #4642: a piece of wall, hedge or fence as
+ * the line it stands along (`half` its length either side of its point, along
+ * `(alongX, alongZ)`), or a post, which is a line of no length; and `thick`,
+ * half its thickness.
+ */
+interface BoundaryFoot {
+  readonly x: number;
+  readonly z: number;
+  readonly alongX: number;
+  readonly alongZ: number;
+  readonly half: number;
+  readonly thick: number;
+}
+
+/** Half a roadside post's thickness, in metres: **0.08**. */
+const POST_HALF_METRES = 0.08;
+
+/**
+ * The feet of everything in a frame the grass grows rough against — #4642:
+ * every wall, hedge and fence of `built` (`settlements.ts` §`BOUNDARY_RUNS`
+ * says how long a piece is, and §`STRUCTURE_FOOTPRINTS` how thick), every
+ * signpost, and every roadside post of `standing`.
+ */
+function boundaryFeet(
+  built: readonly ScatterItem[],
+  standing: readonly ScatterItem[],
+): readonly BoundaryFoot[] {
+  const feet: BoundaryFoot[] = [];
+  for (const item of built) {
+    const half = BOUNDARY_RUNS.halfOf(item);
+    if (half === undefined && item.kind !== 'signpost') continue;
+    const turn = item.rotation ?? 0;
+    feet.push({
+      x: item.x,
+      z: item.z,
+      // Ahead is `(sin, cos)`, as three turns a yaw.
+      alongX: Math.sin(turn),
+      alongZ: Math.cos(turn),
+      half: half ?? 0,
+      thick: STRUCTURE_FOOTPRINTS[item.kind as StructureKind].x * item.scale,
+    });
+  }
+  for (const item of standing) {
+    if (item.kind !== 'post') continue;
+    feet.push({ x: item.x, z: item.z, alongX: 0, alongZ: 1, half: 0, thick: POST_HALF_METRES });
+  }
+  return feet;
+}
+
+/**
+ * The foot of `feet` whose FACE is nearest `(x, z)`, within `reach` of it, as
+ * the nearest point of its middle line. By the face and not the middle line:
+ * beside a thin fence and inside a thick hedge, a point is the hedge's.
+ * @see CoverGround.boundary
+ */
+function nearestBoundaryFoot(
+  feet: readonly BoundaryFoot[],
+  x: number,
+  z: number,
+  reach: number,
+): CoverBoundaryFoot | undefined {
+  let nearest: CoverBoundaryFoot | undefined;
+  let least = reach;
+  for (const foot of feet) {
+    const dx = x - foot.x;
+    const dz = z - foot.z;
+    const along = Math.min(foot.half, Math.max(-foot.half, dx * foot.alongX + dz * foot.alongZ));
+    const px = foot.x + foot.alongX * along;
+    const pz = foot.z + foot.alongZ * along;
+    const fromFace = Math.hypot(x - px, z - pz) - foot.thick;
+    if (!(fromFace < least)) continue;
+    least = fromFace;
+    nearest = { x: px, z: pz, acrossX: foot.alongZ, acrossZ: -foot.alongX, half: foot.thick };
+  }
+  return nearest;
 }
 
 /**

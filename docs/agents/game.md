@@ -2765,8 +2765,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `clock=` beside it for the same frame at another
                         moment.
     src/game/ground-cover.ts
-                        the ground cover beside the road (#4642): grass tufts,
-                        wild flowers, fallen leaves and small stones, SCENERY,
+                        the ground cover beside the road (#4642): grass tufts
+                        (fresh, rough, seeding, dry), low weeds and clover,
+                        small flowers, fallen leaves, small stones and grit,
+                        and a FRINGE of short grass standing at the road's
+                        and the mapped paths' edges and leaning over the
+                        line (`fringeAt`, `fringeLines`), SCENERY,
                         the realistic world only and its TOP RUNG only
                         (`SCENERY_STOPS_AT.groundCover`, which settles #631:
                         cover near the camera is the first thing the ladder
@@ -2777,7 +2781,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         chosen by land class (`COVER_MIX`:
                         fewer in a built-up street, stones only on bare
                         ground, none in water), each with its own reach of 8
-                        to 30 m. A length is planned ONCE, as it comes into
+                        to 30 m. NOT evenly: the first 1.2 m beside the road
+                        and a lawn (`COVER_LAWNS`) are mown and carry no
+                        tuft, the verge's first 0.9 m only grit, and the
+                        rough grass and weeds gather in patches
+                        (`coverPatch`), on the outer verge and at the FOOT of
+                        the frame's fences, hedges, walls and posts
+                        (`CoverGround.boundary`, from `scene.ts`
+                        §`nearestBoundaryFoot`, the nearest by its face),
+                        on either side and never inside one. A length is planned ONCE, as it comes into
                         reach (`scene.ts` §`groundCover`), and kept off every
                         pass of the road, the mapped footways, the streets'
                         paving, water and everything built by the functions
@@ -2793,25 +2805,39 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         run against it through `glsl-testing.ts`). Drawn by
                         `three-renderer.ts` §`GroundCoverBelt`: ONE instanced
                         call of two-triangle cut-out cards, 460 at most (920
-                        triangles, what the 300 000 ceiling had left), a
-                        512 × 256 picture PAINTED at start-up (`coverAtlas`,
-                        no file, no licence row), built on the first
+                        triangles, what the 300 000 ceiling had left), wearing
+                        `ground_cover_atlas.ktx2`: fifteen tiles of
+                        PHOTOGRAPHED plants on 1024 × 512 px, rendered by
+                        `tools/realistic/blender/process_ground_cover.py`
+                        from CC0 scans (`ASSETS.toml` has its row and its
+                        sources; `REALISTIC_GROUND_COVER_BYTES` is its own
+                        ceiling), loaded with the world, built on the first
                         realistic frame whatever the rung so its program is
                         compiled before the ride (held by the browser gate:
                         `game-harness.ts` §`BELT_ARRIVALS` counts no program
                         linked in the frame the first cover comes into
-                        view). A card stands square to
-                        the road, never turning to the camera, on the frame's
-                        own ground (`standCover`, about 0.03 ms a frame). The
+                        view). A card stands on the frame's own ground
+                        (`standCover`, about 0.03 ms a frame), leaning as its
+                        blades do and its top tilted back from the eye
+                        (`coverTilt`) so it is not seen edge-on from above;
+                        its foot is shaded and thinned into the ground
+                        (`coverRootShade`, `coverFootAlpha`). The
                         season picks the tiles (`coverShown`: flowers until
-                        autumn, leaves in it, 15 % of tufts and stones out of
-                        snow) and tufts take the ground's own colour.
+                        autumn, leaves in it; on snow only what stands
+                        through it, dry tufts, 15 % of them at full cover:
+                        `snowBuried`) and grass takes the ground's own
+                        colour. With the cover the road's EDGE is worn, in
+                        the ground's own program (`realistic-look.ts`
+                        §`edgeWobble`, §`edgeSoil`): the grass's line moved
+                        in and out and soil in the bays it leaves, behind
+                        the uniform `oylEdgeWear`, which a frame without
+                        cover leaves at nought.
                         `SceneFrame.groundCover`, said by
                         `SceneInput.groundCover` (`GameView`
                         §`drawsGroundCover`); lever `-ground-cover`; the
                         page publishes `groundCover: { pieces, triangles }`.
-                        ⚠️ Not done here: softened path edges and new kerbs
-                        (#4642's second criterion).
+                        ⚠️ A path's edge has the fringe and no soil of its
+                        own; kerbs are `streets.ts`'s (#1535, #1565).
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming

@@ -492,6 +492,94 @@ vec3 oylWornGround( vec3 grass, float worn ) {
 }`;
 
 /* ----------------------------------------------------------------------------
+ * The road's worn edge: #4642
+ * -------------------------------------------------------------------------- */
+
+/**
+ * How far in or out the line where the grass meets the verge of earth and
+ * gravel moves, in metres either way: **0.4**. The verge was a band of one
+ * width beside every road, its edge as straight as the road's
+ * (`ground-blend.ts` §`VERGE_BLEND_METRES`); moved this far by a noise, the
+ * grass reaches the tarmac in one place and stands back from a bay of soil
+ * in the next.
+ */
+export const EDGE_WOBBLE_METRES = 0.4;
+
+/**
+ * The two scales the edge's noise is read at, in cycles a metre, and the
+ * share of the first: bays a metre or two long, and a ragged line within
+ * them.
+ */
+export const EDGE_NOISE_SCALES: readonly [number, number] = [0.8, 3.1];
+export const EDGE_NOISE_SHARE = 0.65;
+
+/** Inside this far of the road's edge, in metres, the edge's noise is read at all: **1.4**. */
+export const EDGE_BAND_METRES = 1.4;
+
+/**
+ * Where the edge's noise fades to its mean, metres in front of the camera:
+ * the worn verge's own pair ({@link VERGE_BREAKUP_FADE_METRES}), for its
+ * reason. Noise at a grazing angle aliases.
+ */
+export const EDGE_FADE_METRES: readonly [number, number] = [20, 90];
+
+/**
+ * Soil, linear: what the verge's photograph of gravel is tinted, in place of
+ * the route's grass colour, where the edge is worn. With the photograph's own
+ * light and dark that is soil and grit.
+ */
+export const EDGE_SOIL: LinearColour = [0.17, 0.125, 0.085];
+
+/** The most of the verge's colour the soil replaces: **0.85**. */
+export const EDGE_SOIL_SHARE = 0.85;
+
+/**
+ * The edge's noise under which the verge is all soil and over which it is
+ * none: **0.35** and **0.65**. "A little soil", in bays: where the noise is
+ * low the grass stands back ({@link edgeWobble}) and the bay it leaves is
+ * earth; where it is high the grass comes up to the tarmac and the verge
+ * keeps the colour it had. One band of brown beside every road would be a
+ * stripe, and no more worn than the straight line it replaced.
+ */
+export const EDGE_SOIL_NOISE: readonly [number, number] = [0.35, 0.65];
+
+/**
+ * How far the grass's edge is moved where the edge's noise reads `noise`
+ * (0 to 1) and the edge is worn by `wear` (0 where ground cover is not
+ * drawn, 1 where it is): added to the fragment's distance from the road's
+ * edge before the verge's share is taken.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link EDGE_WEAR_GLSL} to it; the product runs the GLSL.
+ */
+export function edgeWobble(noise: number, wear: number): number {
+  return (noise - 0.5) * 2 * EDGE_WOBBLE_METRES * wear;
+}
+
+/**
+ * How much of the verge's colour is soil where the edge's noise reads
+ * `noise`: all of {@link EDGE_SOIL_SHARE} in a bay, none where the grass
+ * comes up to the road ({@link EDGE_SOIL_NOISE}); none under the winter's
+ * `slush` or the ground's `snow`, which cover it, and none where `wear` is
+ * nought.
+ *
+ * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link EDGE_WEAR_GLSL} to it; the product runs the GLSL.
+ */
+export function edgeSoil(noise: number, slush: number, snow: number, wear: number): number {
+  const [bay, grass] = EDGE_SOIL_NOISE;
+  const t = Math.min(1, Math.max(0, (noise - bay) / (grass - bay)));
+  return EDGE_SOIL_SHARE * (1 - t * t * (3 - 2 * t)) * (1 - Math.max(slush, snow)) * wear;
+}
+
+/** {@link edgeWobble} and {@link edgeSoil} in GLSL, and the soil's colour. */
+export const EDGE_WEAR_GLSL = `float oylEdgeWobble( float noise, float wear ) {
+	return ( noise - 0.5 ) * 2.0 * ${glsl(EDGE_WOBBLE_METRES)} * wear;
+}
+float oylEdgeSoil( float noise, float slush, float snow, float wear ) {
+	return ${glsl(EDGE_SOIL_SHARE)} * ( 1.0 - smoothstep( ${glsl(EDGE_SOIL_NOISE[0])}, ${glsl(EDGE_SOIL_NOISE[1])}, noise ) ) * ( 1.0 - max( slush, snow ) ) * wear;
+}
+const vec3 oylEdgeSoilColour = vec3( ${EDGE_SOIL.map(glsl).join(', ')} );`;
+
+/* ----------------------------------------------------------------------------
  * The ground under snow: #4710
  * -------------------------------------------------------------------------- */
 
