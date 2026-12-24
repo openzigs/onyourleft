@@ -343,6 +343,34 @@ describe('a race’s draft strength — #4591, the owner’s ruling of 2026-12-2
     });
   });
 
+  // #4716: the client's room panel offers a rider their own strength by this
+  // answer, and reads a join that names none as an instance from before
+  // #4591. The creation answer names none, so a room's maker is not told.
+  it('names a group ride’s 100 % to everyone who joins it, its maker too, and names none as the room is made', async () => {
+    const w = await open();
+    const anna = await rider(w);
+    const bea = await rider(w);
+    const made = await w.call('POST', '/v1/rooms', {
+      token: anna.token,
+      body: roomBody({ kind: 'group' }),
+    });
+    expect(made.status).toBe(200);
+    expect(Object.keys(made.body as object).sort()).toEqual(['code', 'roomId', 'routeSha256']);
+    for (const token of [bea.token, anna.token]) {
+      const joined = await w.call('POST', '/v1/rooms/join', {
+        token,
+        body: { code: (made.body as { code: string }).code },
+      });
+      expect(joined.status).toBe(200);
+      expect(joined.body).toMatchObject({
+        kind: 'group',
+        drafting: true,
+        draftStrengthPercent: 100,
+        creator: token === anna.token,
+      });
+    }
+  });
+
   it('shows the strength the race was ridden at in its result, to every rider', async () => {
     const w = await open();
     const [anna, bea] = [await rider(w), await rider(w)];

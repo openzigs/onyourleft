@@ -31,6 +31,8 @@ import { MINIMUM_RIDER_FRAME_SHARE, riderFrameBox } from '../src/game/camera';
 
 import type {
   BendMeasurement,
+  FadeMeasurement,
+  FadeStation,
   LineMeasurement,
   NearFieldMeasurement,
   StreetNearFieldMeasurement,
@@ -1270,6 +1272,37 @@ const GROUND_BLOB_WINDOW = [GROUND_BLOB_STATED - 0.05, GROUND_BLOB_STATED + 0.05
  * pinned Chromium on 2026-12-23: 1 evened, 16 on the product's ground.
  */
 const EVENED_RANGE_MAXIMUM = 4;
+
+/**
+ * What the snow beside the rider may have of the grass's own grain there, and
+ * must keep of it — #4728. Each is a share of the same block's figure with no
+ * snow, read off the same frame, so that a machine's own texture format
+ * (BC7 on CI's Linux, ASTC on a Mac) is in both halves. Set between what the
+ * pinned Chromium read on 2026-12-23 for the product and for each fault:
+ *
+ * | figure | grass | snow | the fault, and what it read |
+ * |---|---|---|---|
+ * | tint | 0.0397 | 0.0024 | the grass's colour kept in the snow's grain: 0.0263 |
+ * | streaks | 0.0244 | 0.0048 | the grain read with no blur: 0.0123 |
+ * | unevenness | 0.0453 | 0.0136 | no grain in the snow at all: 0.0036 |
+ *
+ * So the ceilings stand at 0.0048 and 0.0076 and the floor at 0.0068 on that
+ * machine. ⚠️ CHOSEN, about half way in ratio between the product and the
+ * fault: nothing but these readings says where a rider would see the line.
+ *
+ * ⚠️ **The snow's figures are this page's, not a rider's.** The grain is read
+ * a number of mip levels down that follows the drawing buffer's height
+ * (`realistic-look.ts` §`snowGrainBlurLevels`): 3 on a buffer 800 pixels
+ * tall, and 1.85 on this page's 360, where the same patch on the screen is
+ * fewer pixels wide. So the streaks and the unevenness, which are counted in
+ * pixels, read higher here than they did when the levels were 3 on every
+ * buffer (0.0028 and 0.0088), and the two bounds were set again from the
+ * readings above. They hold the three named faults and not the number of
+ * levels: with `SNOW_GRAIN_BLUR_LEVELS` at 2 or at 4 this case stays green.
+ */
+const NEAR_SNOW_TINT_SHARE = 0.12;
+const NEAR_SNOW_STREAK_SHARE = 0.31;
+const NEAR_SNOW_UNEVENNESS_SHARE = 0.15;
 
 /**
  * #621's margins, read back off the drawing buffer. The control's is the
@@ -4004,6 +4037,68 @@ const SHADE_DEEPEST_SHARE = 0.1;
  */
 const SHADE_REBAKE_TOLERANCE = 2;
 
+/**
+ * #4723: the fewest pixels to read past a fade's end before "not one of them
+ * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
+ * counts each pixel of the drawing buffer once, however many of its points
+ * land on it (#4737's review: the first version asked for a point every 5 m
+ * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
+ * The fewest any of the four reads is 38, the tarmac's and the verge's: a
+ * lane is a few pixels wide out there. Half of that, so that a change to the frame that
+ * halves what is read is seen here and not as a check gone quiet.
+ */
+const FADE_FAR_PIXELS = 19;
+
+/**
+ * #4723: how near the camera the snow's grain is read as "still there", in
+ * metres: **12**. Its fade begins at 6 m, which is nearer than the camera
+ * sees any ground, so there is no strip from before it begins; at 12 m 82 %
+ * of the grain is left.
+ */
+const SNOW_GRAIN_NEAR_METRES = 12;
+
+/**
+ * #4723: what the strips nearer than a fade begins and those further than it
+ * ends say, as counts of pixels, each pixel once. Counts and not sizes: the
+ * terms these fades hold move a byte or two (`game-harness.ts`
+ * §`distanceFadeProbe`). A strip's metres are the depth of the ground drawn in
+ * its row of pixels, so "further than it ends" is true of every pixel counted.
+ */
+const fadeRead = (fade: FadeMeasurement, nearerThan: number = fade.metres[0]) => {
+  const sums = (stations: readonly FadeStation[]) => ({
+    // A strip is pixels of one row, and no two strips of a read share a pixel.
+    strips: stations.length,
+    pixels: stations.reduce((sum, each) => sum + each.pixels, 0),
+    changed: stations.reduce((sum, each) => sum + each.changed, 0),
+  });
+  return {
+    inFrame: fade.stations.length > 0 && fade.stations.every((each) => each.inFrame),
+    near: sums(fade.stations.filter((each) => each.metres < nearerThan)),
+    far: sums(fade.stations.filter((each) => each.metres > fade.metres[1])),
+  };
+};
+
+/**
+ * #4723: one fade's strips as a line of the log: metres, the most bytes moved,
+ * pixels moved of pixels read; and after them the totals the test holds.
+ */
+const fadeLine = (
+  name: string,
+  stations: readonly FadeStation[],
+  read?: ReturnType<typeof fadeRead>,
+): string =>
+  `#4723 ${name}: ` +
+  stations
+    .map(
+      (each) =>
+        `${each.metres.toFixed(0)} m ${String(each.most)} (${String(each.changed)}/${String(each.pixels)})`,
+    )
+    .join(', ') +
+  (read === undefined
+    ? ''
+    : `; nearer ${String(read.near.changed)} of ${String(read.near.pixels)}, past the end ` +
+      `${String(read.far.changed)} of ${String(read.far.pixels)} pixels in ${String(read.far.strips)} strips`);
+
 /** #4639: the least share of the carriageway's samples the tarmac's tone must move: 0.30 measured, 0 undrawn. */
 const TARMAC_TONED_SHARE = 0.1;
 
@@ -5044,6 +5139,48 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grounding.woodedTriangles).toBeLessThanOrEqual(124);
   });
 
+  test('draws the snow beside the rider with no colour of its own and no streaks, and not as a flat sheet — #4728', async ({
+    harnessRun,
+  }) => {
+    // One block of ground 3 m up the road from the rider and 8 m right of its
+    // centre line, read off the same frame under full snow, with no snow (the
+    // grass, the control) and under snow with every photograph at its mean
+    // (the flat sheet). @see nearSnowProbe
+    const { nearSnow } = await realistic(harnessRun);
+    const { snow, grass, evened } = nearSnow;
+    const figures = (name: string, grain: typeof snow): string =>
+      `${name} ${JSON.stringify(grain.mean.map(Math.round))} tint ${grain.tint.toFixed(4)}, ` +
+      `streaks ${grain.streaks.toFixed(4)}, unevenness ${grain.unevenness.toFixed(4)}`;
+    console.log(
+      `#4728: ${nearSnow.metres.toFixed(1)} m from the camera; ${figures('snow', snow)}; ` +
+        `${figures('grass', grass)}; ${figures('evened', evened)} ` +
+        `(range ${String(nearSnow.evenedRange)} bytes)`,
+    );
+    // Non-vacuity: the block is in the frame, beside the camera, where the
+    // snow's grain is all but whole (it is gone by SNOW_GRAIN_FADE_METRES[1]),
+    // and nothing but ground is in it: evened, every pixel of it is the same.
+    expect(nearSnow.inFrame).toBe(true);
+    expect(nearSnow.metres).toBeGreaterThan(0);
+    expect(nearSnow.metres).toBeLessThan(10);
+    expect(nearSnow.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
+    // And snow was drawn: lighter in every channel than the grass at its lightest.
+    expect(Math.min(...snow.mean)).toBeGreaterThan(Math.max(...grass.mean) * 1.5);
+    // THE CONTROL: the grass there has a grain with a colour and a pixel-wide
+    // streak to it, so each figure below sees what the snow must not have.
+    expect(grass.tint).toBeGreaterThan(0.02);
+    expect(grass.streaks).toBeGreaterThan(0.01);
+    // No colour of its own: what is left is what the light and the normal map
+    // give any ground. Read 0.0024 against the grass's 0.0397; with the grass's
+    // colour kept in the snow's grain it read 0.0263.
+    expect.soft(snow.tint).toBeLessThan(grass.tint * NEAR_SNOW_TINT_SHARE);
+    // No streaks: 0.0048 against the grass's 0.0244; read with no blur, 0.0123.
+    expect.soft(snow.streaks).toBeLessThan(grass.streaks * NEAR_SNOW_STREAK_SHARE);
+    // And not a flat sheet: 0.0136 against the grass's 0.0453; with the grain
+    // taken out of the snow altogether it read 0.0036, and evened it is nought.
+    expect.soft(snow.unevenness).toBeGreaterThan(grass.unevenness * NEAR_SNOW_UNEVENNESS_SHARE);
+    expect(evened.unevenness).toBeLessThan(snow.unevenness / 4);
+  });
+
   test('compiles every shader it draws with — #501, the realistic half', async ({ harnessRun }) => {
     // The default world's half is required: §"the default world compiles its
     // shaders and fetches none of the realistic set".
@@ -5336,6 +5473,78 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(Math.abs(look.grassBlue - 1)).toBeLessThan(WORN_BLUE_FALL);
     // And beside the road's EDGE the grass is worn towards earth.
     expect(look.grassBlue - look.wornBlue).toBeGreaterThan(WORN_BLUE_FALL);
+  });
+
+  test('draws the snow’s grain beside the camera and none of it past 30 m, read off strips at known distances — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const snow = fadeRead(fades.snow, SNOW_GRAIN_NEAR_METRES);
+    const snowless = fadeRead({ metres: fades.snow.metres, stations: fades.snowless });
+    console.log(
+      `${fadeLine('snow', fades.snow.stations, snow)}\n` +
+        fadeLine('no snow', fades.snowless, snowless),
+    );
+    expect(snow.inFrame).toBe(true);
+    // THE CONTROLS. Another photograph is another picture: under the snow
+    // beside the camera, and with no snow at every distance. So the swap
+    // works, and the far strips are of ground that a photograph is drawn on.
+    expect(snow.near.changed).toBeGreaterThan(0);
+    expect(snowless.far.changed).toBeGreaterThan(0);
+    // Past the fade's end the snow is drawn from the photograph's mean over
+    // itself, which is 1 whatever the photograph: not one byte moves. A fade
+    // that never begins leaves the grain there, and this is red.
+    expect(snow.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(snow.far.changed).toBe(0);
+  });
+
+  test('tones the tarmac near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const tarmac = fadeRead(fades.tarmac);
+    console.log(fadeLine('tarmac', fades.tarmac.stations, tarmac));
+    expect(tarmac.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
+    expect(tarmac.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the road is the road without it to
+    // the byte. A fade that never begins tones the road there, 10 pixels of
+    // the 38 measured, each by one level, and this is red.
+    expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(tarmac.far.changed).toBe(0);
+  });
+
+  test('tones the grass near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const grass = fadeRead(fades.grass);
+    console.log(fadeLine('grass', fades.grass.stations, grass));
+    expect(grass.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the grass.
+    expect(grass.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the grass is the grass without it
+    // to the byte. A fade that never begins tones the grass there, 7 pixels
+    // of the 60 measured, and this is red.
+    expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(grass.far.changed).toBe(0);
+  });
+
+  test('breaks the worn verge up near the camera and draws it even past where the break-up fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const verge = fadeRead(fades.verge);
+    console.log(fadeLine('verge', fades.verge.stations, verge));
+    expect(verge.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins, 0.6 m up the road is another
+    // piece of the break-up's noise, and the verge is drawn differently.
+    expect(verge.near.changed).toBeGreaterThan(0);
+    // Past its end the break-up is its mean wherever the rider is: not one
+    // byte moves. A fade that never begins leaves the noise there, 24 pixels
+    // of the 38 measured, and this is red.
+    expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(verge.far.changed).toBe(0);
   });
 
   test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({

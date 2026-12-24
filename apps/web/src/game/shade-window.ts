@@ -623,6 +623,22 @@ export const SHADE_RECEIVER_SAMPLES = `{
  * WHAT IT COSTS
  * ========================================================================== */
 
+/*
+ * ⚠️ #4739: the memory below is not the whole cost. The receivers' code is on
+ * every fragment of the ground, the road, the pavements and the footways; the
+ * ground and the road are about two fifths of the GPU's frame. Counted on a
+ * desktop on 2026-12-23 (spike 0052), the product riding a mapped town loop:
+ * the merge of pull request #4711 takes 4 to 7 % more GPU time a frame than
+ * the commit before it, at every place. The read from above was about a third
+ * of that on the one ride made, within the spread between rides on the
+ * shortest piece of road read; the flecks' noise is nothing that can be read.
+ * Between the tablet's rides before and after that merge, its frames over
+ * 67 ms came to cluster where houses stand close to the road, on a desktop the
+ * dearest place outside the town centre. That the shade is why is NOT shown on
+ * the tablet: validation 0002 Part AH, "#4739's rows", is empty until the
+ * owner rides it.
+ */
+
 /** Bytes a texel of a shade texture: RGBA at a byte a channel, the format every WebGL 2 device can draw into. */
 const SHADE_BYTES_PER_TEXEL = 4;
 

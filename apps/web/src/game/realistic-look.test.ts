@@ -12,6 +12,7 @@ import {
   CLEAR_DAY_LIGHT,
   GRADE_NEUTRAL_EXPOSURE,
   GRASS_TONE_DRY,
+  GRASS_TONE_FADE_METRES,
   GRASS_TONE_GLSL,
   GRASS_TONE_LUSH,
   gradedLook,
@@ -22,7 +23,10 @@ import {
   REALISTIC_GRADE,
   realisticSharesIn,
   realisticLookGlsl,
+  SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
+  SNOW_GRAIN_FRAME,
+  snowGrainBlurLevels,
   SNOW_TONE_CREST,
   SNOW_TONE_HOLLOW,
   SNOWED_TEXEL_GLSL,
@@ -31,10 +35,12 @@ import {
   snowedTone,
   SOLVED_LIGHT,
   TARMAC_GLSL,
+  TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SHARE,
   tarmacColour,
   tarmacTone,
+  VERGE_BREAKUP_FADE_METRES,
   WEATHER_LIGHT,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
@@ -527,6 +533,15 @@ describe('the road’s program — #4639', () => {
     expect(fragment).toMatch(/oylToneNear\) \* roadWear;/);
   });
 
+  it('fades the tarmac’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    // `vViewPosition.z` is the metres in front of the camera ("reads a depth
+    // that grows in front of the camera" below holds three to that). Negated,
+    // it is under the fade's start for everything on screen.
+    expect(road().fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(TARMAC_TONE_FADE_METRES[0])}.0, ${String(TARMAC_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
+    );
+  });
+
   it('builds each part out of the program when it is off, under a key of its own', () => {
     const drawn = road();
     const noHue = road(true, true, false, true);
@@ -562,6 +577,38 @@ describe('the ground’s program — #4639', () => {
     expect(fragment).toContain(
       'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
     );
+  });
+
+  it('fades the grass’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(GRASS_TONE_FADE_METRES[0])}.0, ${String(GRASS_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
+    );
+  });
+
+  it('fades the worn verge’s break-up by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      'float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));',
+    );
+  });
+
+  it('fades the worn verge’s break-up between the two distances the browser gate’s probe reads it at — #4737', () => {
+    // The program writes the pair as literals. This holds them to the named
+    // pair the probe takes its strips from, whichever way the depth is read.
+    const [from, to] = VERGE_BREAKUP_FADE_METRES;
+    const fades = ground(ALL_SURFACES).fragment.match(
+      /float oylBreakup = mix\(0\.5, oylNoise\(vOylGround\.xz \* 0\.9\), 1\.0 - smoothstep\(([0-9.]+), ([0-9.]+), -?vViewPosition\.z\)\);/,
+    );
+    expect(fades?.slice(1)).toEqual([`${String(from)}.0`, `${String(to)}.0`]);
+    expect(to).toBeGreaterThan(from);
+  });
+
+  it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {
+    for (const { fragment } of [ground(ALL_SURFACES), ground({ treeLine: { value: 123 } })]) {
+      // Every read of `map`, however it is spelt: the near one and the mean.
+      expect(fragment.match(/\btexture(?:2D|Lod)?\(\s*map\s*,/g)).toHaveLength(2);
+      expect(fragment).toContain('vec3 oylTexel = oylNear;');
+      expect(fragment).not.toContain('oylFar');
+    }
   });
 
   it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
@@ -611,8 +658,10 @@ describe('the ground under snow — #4710', () => {
     );
   });
 
-  it('under full snow is the near grain beside the camera and the photograph’s mean beyond: no patch left to repeat', () => {
-    expect(snowedTexel(BLENDED, NEAR, MEAN, 0, 1)).toEqual(NEAR);
+  it('under full snow is the photograph’s mean, lit as the near grain is beside the camera and plain beyond: no patch left to repeat', () => {
+    const beside = snowedTexel(BLENDED, NEAR, MEAN, 0, 1);
+    // The grain's light and dark is kept whole beside the camera.
+    expect(luminance(beside)).toBeCloseTo(luminance(NEAR), 12);
     const far = snowedTexel(BLENDED, NEAR, MEAN, 1, 1);
     expect(far).toEqual(MEAN);
     // What the ground is multiplied by there: the texel over the mean, 1 in every channel.
@@ -621,6 +670,31 @@ describe('the ground under snow — #4710', () => {
     const half = snowedTexel(BLENDED, NEAR, MEAN, 1, 0.5);
     half.forEach((channel, index) =>
       expect(channel).toBeCloseTo(((BLENDED[index] as number) + (MEAN[index] as number)) / 2, 12),
+    );
+  });
+
+  it('gives the snow none of the grass’s colour: what it is multiplied by is one number in all three channels — #4728', () => {
+    // A blade greener than the mean, and the earth between redder: on grass
+    // each is drawn in its own colour, which on white was green and pink.
+    const BLADE: LinearColour = [0.2, 0.6, 0.1];
+    const EARTH: LinearColour = [0.45, 0.3, 0.2];
+    const over = (texel: LinearColour): number[] =>
+      texel.map((channel, index) => channel / (MEAN[index] as number));
+    for (const near of [BLADE, EARTH, NEAR]) {
+      // The control: as the grass draws it, the three channels disagree.
+      const grass = over(near);
+      expect(Math.max(...grass) - Math.min(...grass)).toBeGreaterThan(0.1);
+      for (const faded of [0, 0.4, 1]) {
+        const snow = over(snowedTexel(BLENDED, near, MEAN, faded, 1));
+        expect(Math.max(...snow) - Math.min(...snow)).toBeLessThan(1e-12);
+        // And that number is the grain's luminance over the mean's, fading to 1.
+        const grain = luminance(near) / luminance(MEAN);
+        expect(snow[0]).toBeCloseTo(grain * (1 - faded) + faded, 12);
+      }
+    }
+    // Not a flat sheet: a light grain and a dark one are still told apart.
+    expect(luminance(snowedTexel(BLENDED, BLADE, MEAN, 0, 1))).toBeGreaterThan(
+      luminance(snowedTexel(BLENDED, EARTH, MEAN, 0, 1)) * 1.2,
     );
   });
 
@@ -692,11 +766,55 @@ describe('the ground under snow — #4710', () => {
       expect(fade).toBeGreaterThan(branch);
       expect(cut).toBeGreaterThan(fade);
       expect(multiplied).toBeGreaterThan(cut);
-      // No texture is read for it: the ground's own three reads of its map, as before.
-      expect(fragment.split('texture2D(map,')).toHaveLength(3);
+      // No texture is read for it: the ground's own two reads of its map.
+      // #4728: the near one is the rung's biased read, moved down by the snow
+      // and by nothing with none; the mean is as it was.
+      expect(
+        fragment.split(
+          'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;',
+        ),
+      ).toHaveLength(2);
+      expect(fragment.split('uniform float oylSnowGrainLevels;')).toHaveLength(2);
+      expect(fragment.split('texture(map,')).toHaveLength(2);
+      // #4723: the far sample's read is gone, and the near one is `texture(` now.
+      expect(fragment.split('texture2D(map,')).toHaveLength(1);
       expect(fragment.split('textureLod(map,')).toHaveLength(2);
+      // And the bias it adds to is the one the rung writes, declared in this program.
+      expect(fragment.split('uniform float oylTextureLodBias;')).toHaveLength(2);
     }
     expect(SNOW_GRAIN_FADE_METRES[1]).toBeGreaterThan(SNOW_GRAIN_FADE_METRES[0]);
+    // The levels are the season's one uniform, which the view that draws
+    // writes for its own drawing buffer and rung: every ground follows it.
+    const blended = snowed(ALL_SURFACES).uniforms['oylSnowGrainLevels'];
+    expect(blended).toBe(snowed({ treeLine: { value: 123 } }).uniforms['oylSnowGrainLevels']);
+    expect(blended?.value).toBe(SNOW_GRAIN_BLUR_LEVELS);
+  });
+
+  it('reads the near snow the pictured number of levels down on the pictured frame, and by as much screen on any other — #4728', () => {
+    const { pixelsTall, halfTangent } = SNOW_GRAIN_FRAME;
+    // The frame the number was pictured on, at a rung with no bias of its own.
+    expect(SNOW_GRAIN_BLUR_LEVELS).toBe(3);
+    expect(pixelsTall).toBe(800);
+    expect(halfTangent).toBeCloseTo(Math.tan((35 * Math.PI) / 180), 12);
+    expect(snowGrainBlurLevels(pixelsTall, halfTangent, 0)).toBe(SNOW_GRAIN_BLUR_LEVELS);
+    // A display with a pixel ratio of 2: each pixel covers half as much of
+    // the photograph, so the same patch on the screen is one level further down.
+    expect(snowGrainBlurLevels(2 * pixelsTall, halfTangent, 0)).toBeCloseTo(4, 12);
+    expect(snowGrainBlurLevels(pixelsTall / 2, halfTangent, 0)).toBeCloseTo(2, 12);
+    // The browser gate's 360-pixel canvas.
+    expect(snowGrainBlurLevels(360, halfTangent, 0)).toBeCloseTo(3 + Math.log2(360 / 800), 12);
+    // An upright phone's right-angle lens: a pixel covers more ground, so fewer levels.
+    expect(snowGrainBlurLevels(pixelsTall, 1, 0)).toBeCloseTo(3 + Math.log2(halfTangent), 12);
+    expect(snowGrainBlurLevels(pixelsTall, 1, 0)).toBeLessThan(3);
+    // The rung's own bias is taken off, because the program adds this to it:
+    // what the near snow is read at is the same on the ladder's floor.
+    for (const rungBias of [0, 1, 2.5]) {
+      expect(rungBias + snowGrainBlurLevels(1600, halfTangent, rungBias)).toBeCloseTo(4, 12);
+    }
+    // Never sharper than the rung's own read: a buffer too small to need the
+    // blur, and the gate's evened ground with every photograph at its mean.
+    expect(snowGrainBlurLevels(50, halfTangent, 0)).toBe(0);
+    expect(snowGrainBlurLevels(pixelsTall, halfTangent, 16)).toBe(0);
   });
 
   it('reads a depth that grows in front of the camera: three hands the fragment its view position negated', () => {

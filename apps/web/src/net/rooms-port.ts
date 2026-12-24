@@ -99,9 +99,20 @@ export interface EnteredRoom {
    * of 2026-12-20: a race's maker's choice, fixed for the room, and said to
    * every rider before the start. In a group ride each rider moves their own
    * while riding. Absent where the instance does not say one (a build before
-   * #4591), which is full strength.
+   * #4591), which is full strength — and for a group ride made on this device
+   * ({@link madeHere}), where no instance of any age is asked or says one.
    */
   readonly draftStrengthPercent?: number | undefined;
+  /**
+   * #4716: this device MADE the room, with {@link RoomsPort.create}, rather
+   * than joined it. Not {@link madeIt}, which a join answers too for a maker
+   * who comes back by the code or from the listing: that room was joined, and
+   * carries what the instance's join answer said. A room made here carries
+   * only what this device asked for, so an absent
+   * {@link draftStrengthPercent} on it is not the instance's word
+   * (`rooms/RoomPanel.tsx` §`takesOwnDraftStrength`).
+   */
+  readonly madeHere?: boolean | undefined;
   /** The code, for the rider who made the room to share. Absent for one who joined, and for a public room. */
   readonly code?: string | undefined;
   /**
@@ -721,6 +732,7 @@ export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
             drafting: request.drafting,
             draftStrengthPercent: request.kind === 'race' ? (strength ?? 100) : undefined,
             madeIt: true,
+            madeHere: true,
             ...(request.startsAt === undefined
               ? { code: made.code as string }
               : { listed: { startsAt: request.startsAt } }),

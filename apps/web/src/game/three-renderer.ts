@@ -834,7 +834,10 @@ import {
   TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SCALES,
+  SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
+  SNOW_GRAIN_FRAME,
+  snowGrainBlurLevels,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
   WORN_VERGE_GLSL,
@@ -943,6 +946,7 @@ import {
   cameraRig,
   type CameraRig,
   verticalFieldOfViewDegrees,
+  verticalHalfTangent,
 } from './camera';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -11345,6 +11349,12 @@ const SEASON = {
   oylVergeSlush: { value: 0 },
   /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
   oylGroundSnow: { value: 0 },
+  /**
+   * #4728: how many mip levels under the rung's read the ground's near sample
+   * is read under full snow, for the drawing buffer and the rung of the view
+   * that draws (`realistic-look.ts` §`snowGrainBlurLevels`).
+   */
+  oylSnowGrainLevels: { value: SNOW_GRAIN_BLUR_LEVELS },
   /** #1626: 1 while the ride's holiday is the winter lights — the mapped doors' wreath. */
   oylWreath: { value: 0 },
 };
@@ -20812,10 +20822,12 @@ ${bounded ? 'flat varying float vRoadReach;' : ''}
 function roadWearFragment(bounded: boolean, varied = false): string {
   // #4639: the tarmac's tone, added to the wear BEFORE its clamp, so the
   // carriageway still moves by no more than `MAXIMUM_WEAR_SHARE`.
+  // #4723: three's vViewPosition is the view position NEGATED, so its z is
+  // the depth as it stands. Negated again, this fade never began.
   const tone = varied
     ? /* glsl */ `
   {
-    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, -vViewPosition.z);
+    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, vViewPosition.z);
     if (oylToneNear > 0.0) {
       oylWorn += oylTarmacTone(
         oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
@@ -21142,11 +21154,13 @@ const GROUND_BLEND_MIX = /* glsl */ `
  * only inside the worn band, and no texture.
  *
  * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
- * reason: noise at a grazing angle aliases.
+ * reason: noise at a grazing angle aliases. #4723: by `vViewPosition.z`,
+ * which three hands over NEGATED, so it is the depth as it stands; negated
+ * again, neither fade ever began.
  */
 const GROUND_VARIATION = /* glsl */ `
 {
-  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, -vViewPosition.z);
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z);
   if (oylToneNear > 0.0) {
     float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
       + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
@@ -21160,7 +21174,7 @@ const GROUND_VARIATION = /* glsl */ `
   }
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
-    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, -vViewPosition.z));
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));
     diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
   }
 }
@@ -22618,10 +22632,15 @@ const NO_MOVING_CARS: readonly MovingCar[] = [];
  * `world.ts`'s ground colour, chosen per route, and the landform's own vertex
  * colours. Every grass on Poly Haven is the colour of the field it was
  * photographed in, and unmodified it made #457's world look dead — so the map
- * is divided by its own mean and multiplied by the world's colour. It is
- * sampled at two scales and blended by distance, which is the cheapest cure
- * for a tiling that reads as a grid at 150 m, and it keeps #460's field
- * patchwork (`withSurfaceDetail`) on top.
+ * is divided by its own mean and multiplied by the world's colour. It keeps
+ * #460's field patchwork (`withSurfaceDetail`) on top.
+ *
+ * ⚠️ It is read at ONE scale. #425 read it at a second, nine times as large,
+ * to blend in with distance against a tiling that reads as a grid at 150 m.
+ * That blend read the fragment's depth negated, so its share was nought at
+ * every distance and the second read was paid for and never drawn. #4723
+ * took the read out: the picture is the same to the pixel. What breaks the
+ * tiling up is `GROUND_DETAIL`'s mottle and the grass's tone (#4639).
  */
 export function photographicGroundMaterial(
   colour: Texture,
@@ -22666,9 +22685,10 @@ export function photographicGroundMaterial(
     // #4710: the season's snow on the ground, shared by every ground as the
     // slush is and written by the view that draws.
     shader.uniforms['oylGroundSnow'] = SEASON.oylGroundSnow;
+    shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
-      `#include <common>\nuniform float oylGroundSnow;\n${SNOWED_TEXEL_GLSL}`,
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOWED_TEXEL_GLSL}`,
     );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
@@ -22714,14 +22734,18 @@ export function photographicGroundMaterial(
 #ifdef USE_MAP
 {
 ${blended ? groundBlendShares(bounded) : ''}
-  vec3 oylNear = texture2D(map, vMapUv).rgb;
-  vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
-  float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
-  vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
+  // #4728: under snow the near sample is read mip levels down, so a blade of
+  // grass is not drawn as a streak on white. It is the rung's own biased
+  // read (@see withTextureLodBias, which this material is always given),
+  // moved by the snow: with no snow the bias is the rung's, to the bit. How
+  // many levels is the view's to say, for its drawing buffer and its rung.
+  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;
+  vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a
-  // quilt, fades to its mean with distance. A branch on a uniform: the grass
-  // runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
+  // quilt, fades to its mean with distance, and (#4728) what stays of it is
+  // its light and dark with none of its colour. A branch on a uniform: the
+  // grass runs what it did. ⚠️ three's vViewPosition is the view position NEGATED,
   // so its z is the depth in front of the camera as it stands.
   if (oylGroundSnow > 0.0) {
     float oylSnowFaded = smoothstep(${glslFloat(SNOW_GRAIN_FADE_METRES[0])}, ${glslFloat(SNOW_GRAIN_FADE_METRES[1])}, vViewPosition.z);
@@ -34797,6 +34821,9 @@ class ThreeGameView implements GameView {
     snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
   };
   #widthCssPixels = 1;
+  /** #4728: the drawing buffer's height and the lens's half tangent, as {@link #applySize} left them. */
+  #bufferPixelsTall: number = SNOW_GRAIN_FRAME.pixelsTall;
+  #halfTangent = SNOW_GRAIN_FRAME.halfTangent;
   #heightCssPixels = 1;
   /** Whether {@link destroy} has run, so a {@link prepare} still in flight draws nothing after it. */
   #destroyed = false;
@@ -34940,6 +34967,14 @@ class ThreeGameView implements GameView {
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
     REALISTIC_TEXTURE_LOD_BIAS.value =
       this.#drawing === 'realistic' ? this.#quality.textureLodBias : 0;
+    // #4728: and the snow's own levels under that, for this view's drawing
+    // buffer, lens and rung, so that the near snow looks the same on a display
+    // of any pixel ratio and on every rung. Written here for the same reason.
+    SEASON.oylSnowGrainLevels.value = snowGrainBlurLevels(
+      this.#bufferPixelsTall,
+      this.#halfTangent,
+      this.#quality.textureLodBias,
+    );
     // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
     // in either world, so every frame writes them — nought unless it is dusk.
     applyDuskGlows(this.#weather);
@@ -36641,7 +36676,11 @@ class ThreeGameView implements GameView {
     const devicePixels = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
     this.#renderer.setPixelRatio(Math.max(0.1, devicePixels * this.#quality.renderScale));
     this.#renderer.setSize(this.#widthCssPixels, this.#heightCssPixels, false);
+    // #4728: what the snow's grain is read by. The canvas's height is the
+    // drawing buffer's, which `setSize` has just written.
+    this.#bufferPixelsTall = Math.max(1, this.#renderer.domElement.height);
     const aspect = this.#widthCssPixels / this.#heightCssPixels;
+    this.#halfTangent = verticalHalfTangent(aspect);
     this.#camera.aspect = aspect;
     // ⚠️ #423 made the lens a function of the frame. The world was a 16 : 9
     // letterbox, so one vertical angle served every rider; it fills the

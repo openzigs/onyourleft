@@ -232,6 +232,36 @@ export const ROOM_DRAFT_STRENGTH_TEXT = {
 export const ROOM_DRAFT_STRENGTH_STEP = 5;
 
 /**
+ * Whether the room entered takes this rider's own draft strength, as far as
+ * this device can tell — #4716. Where it does not, the panel draws no slider
+ * for it, and leaves out the sentence that names the slider
+ * ({@link ROOM_DRAFT_STRENGTH_TEXT}.group, "here before the ride").
+ *
+ * Only a group ride that drafts takes one (#4591). Of those:
+ *
+ * - **A room that was JOINED** is told by the instance's own word. Since
+ *   #4591 a join answer always names `draftStrengthPercent`, 100 for a group
+ *   ride, and `net/rooms-port.ts` copies it. So a joined room that names none
+ *   is on an instance from before draft strengths: its welcome says none, the
+ *   ride's session then says none to it (`net/room-session.ts`), and a slider
+ *   here would move nothing. That holds for its maker too, joining by the
+ *   code or from the listing.
+ * - ⚠️ **A room MADE on this device cannot be told**, and keeps the slider.
+ *   `POST /v1/rooms` answers the room's id, its code and its route's digest,
+ *   from an instance of any age, and nothing of a strength; and this client
+ *   names none in what it asks for a group ride, which an instance before
+ *   #4591 would refuse whole. Telling the two apart needs a new field in that
+ *   answer, which the maintainer's scope for #4716 (2026-12-23) left out. On
+ *   an instance before #4591 the slider is therefore still drawn for the
+ *   room's maker until they join it again, and its figure is not taken: the
+ *   same session rule applies, so nothing is sent that the room would refuse.
+ */
+function takesOwnDraftStrength(entered: EnteredRoom): boolean {
+  if (entered.kind !== 'group' || !entered.drafting) return false;
+  return entered.madeHere === true || entered.draftStrengthPercent !== undefined;
+}
+
+/**
  * A draft strength slider on this panel, from 0 % to 100 % — the creation
  * form's (a race's, #4591) and the rider's own for a group ride entered
  * (#4602) are this one, so the two cannot drift: a native range input as it
@@ -448,6 +478,8 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
   if (entered !== undefined) {
     // #1381: the page the references below are pasted into.
     const noticePage = props.rooms.noticePage();
+    // #4716: the slider and the sentence that names it, drawn together or not at all.
+    const ownStrength = takesOwnDraftStrength(entered);
     return (
       <section className="oyl-rooms" aria-labelledby="oyl-rooms-heading">
         {heading}
@@ -469,11 +501,14 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
             : ' Ride whenever you like; there is no leader and no result.'}{' '}
           {entered.drafting ? ROOM_DRAFTING_TEXT.on : ROOM_DRAFTING_TEXT.off}
           {/* #4591: the strength, said before the start. Nothing where the
-              instance says none (a build before #4591). */}
+              instance says none (a build before #4591) — #4716: for a group
+              ride too, whose sentence names the slider below. */}
           {!entered.drafting
             ? undefined
             : entered.kind !== 'race'
-              ? ` ${ROOM_DRAFT_STRENGTH_TEXT.group}`
+              ? ownStrength
+                ? ` ${ROOM_DRAFT_STRENGTH_TEXT.group}`
+                : undefined
               : entered.draftStrengthPercent === undefined
                 ? undefined
                 : ` ${ROOM_DRAFT_STRENGTH_TEXT.race(entered.draftStrengthPercent)}`}
@@ -488,10 +523,11 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
             strength, set before the ride — the one place a phone rider has,
             whose ride draws no slider (`theme.css` §"#4591: NOT DRAWN ON A
             PHONE'S OVERLAY"). Where the sentence above says the strength is
-            each rider's: a group ride that drafts. The HUD slider's own
+            each rider's: a group ride that drafts, on an instance that takes
+            one (#4716, `takesOwnDraftStrength`). The HUD slider's own
             words (`DraftStrengthControl.tsx`), and a native range input as
             it is, so the keys and a screen reader work it the same way. */}
-        {entered.kind === 'group' && entered.drafting ? (
+        {ownStrength ? (
           <StrengthSlider
             id="oyl-room-own-strength"
             label={DRAFT_STRENGTH_TEXT.label}

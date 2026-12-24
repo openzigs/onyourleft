@@ -104,6 +104,18 @@ describe('the room panel and a race’s result pass the accessibility audit — 
     ['in a race it made, with the code to share', panel({ entered: ENTERED })],
     [
       'in a group ride it joined',
+      panel({
+        entered: {
+          ...ENTERED,
+          kind: 'group',
+          code: undefined,
+          madeIt: false,
+          draftStrengthPercent: 100,
+        },
+      }),
+    ],
+    [
+      'in a group ride it joined on an instance from before draft strengths — #4716',
       panel({ entered: { ...ENTERED, kind: 'group', code: undefined, madeIt: false } }),
     ],
     ['in a race with drafting off — #787', panel({ entered: { ...ENTERED, drafting: false } })],
@@ -330,7 +342,12 @@ describe('a room’s draft strength on the panel and the result — #4591, the o
     );
     expect(document.body.textContent).not.toContain('Draft strength');
     mounted?.unmount();
-    await audited(<RoomPanel {...panel({ entered: { ...joined, kind: 'group' } })} />);
+    // A group ride, as an instance since #4591 answers a join to one: at 100 %.
+    await audited(
+      <RoomPanel
+        {...panel({ entered: { ...joined, kind: 'group', draftStrengthPercent: 100 } })}
+      />,
+    );
     // The owner's wording of 2026-12-23 (#4602): it names the slider beside it.
     expect(document.body.textContent).toContain(
       'Each rider sets their own draft strength: here before the ride, and on a tablet or a ' +
@@ -478,7 +495,15 @@ describe('public rooms on the panel pass the accessibility audit — #788', () =
 describe('a rider’s own draft strength on the room panel, before the ride — #4602, the owner’s ruling of 2026-12-20', () => {
   const own = (): HTMLInputElement | null =>
     document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
-  const GROUP: EnteredRoom = { ...ENTERED, kind: 'group', code: undefined, madeIt: false };
+  // Joined, on an instance that takes a rider's own strength: since #4591 a
+  // join answer names a group ride's, at 100 % (#4716).
+  const GROUP: EnteredRoom = {
+    ...ENTERED,
+    kind: 'group',
+    code: undefined,
+    madeIt: false,
+    draftStrengthPercent: 100,
+  };
 
   it('offers it in a group ride that drafts, as a slider named and described in the HUD slider’s own words', async () => {
     const moved: number[] = [];
@@ -540,5 +565,113 @@ describe('a rider’s own draft strength on the room panel, before the ride — 
       mounted?.unmount();
       mounted = undefined;
     }
+  });
+});
+
+describe('no slider, and no sentence naming one, where the instance takes no draft strength — #4716', () => {
+  const own = (): HTMLInputElement | null =>
+    document.querySelector<HTMLInputElement>('.oyl-rooms__strength input[type="range"]');
+  const said = (): string => document.body.textContent ?? '';
+  /** A group ride that drafts, joined: what the join answer named is all it carries. */
+  const JOINED: EnteredRoom = { ...ENTERED, kind: 'group', code: undefined, madeIt: false };
+  /** The words of the group sentence that name the slider. */
+  const NAMES_THE_SLIDER = 'here before the ride';
+
+  it('draws none for a joined group ride whose instance named no draft strength, and still says the room drafts', async () => {
+    await audited(<RoomPanel {...panel({ entered: JOINED })} />);
+    expect(own()).toBeNull();
+    expect(said()).toContain('You are in a group ride on the room’s route.');
+    expect(said()).toContain(ROOM_DRAFTING_TEXT.on);
+    // Nothing of a strength at all: not the slider's label, not the sentence.
+    expect(said()).not.toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+    expect(said()).not.toContain(NAMES_THE_SLIDER);
+    expect(said().toLowerCase()).not.toContain('draft strength');
+    // The ride itself is offered as before.
+    expect(
+      [...document.querySelectorAll('button')].some(
+        (each) => each.textContent === 'Ride in the room',
+      ),
+    ).toBe(true);
+  });
+
+  it('goes by the instance’s word for the room’s own maker too, who joined it by the code or from the listing', async () => {
+    for (const entered of [
+      { ...JOINED, madeIt: true },
+      { ...JOINED, madeIt: true, listed: { startsAt: 1_790_001_800 } },
+    ]) {
+      await audited(<RoomPanel {...panel({ entered })} />);
+      expect(own(), JSON.stringify(entered.listed)).toBeNull();
+      expect(said(), JSON.stringify(entered.listed)).not.toContain(NAMES_THE_SLIDER);
+      mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('still draws it for the same room on an instance that names one, whatever the figure', async () => {
+    for (const draftStrengthPercent of [100, 35, 0]) {
+      await audited(<RoomPanel {...panel({ entered: { ...JOINED, draftStrengthPercent } })} />);
+      expect(own(), String(draftStrengthPercent)).not.toBeNull();
+      // The slider is the rider's own, from the panel's figure: not the room's.
+      expect(own()?.value, String(draftStrengthPercent)).toBe('100');
+      expect(said(), String(draftStrengthPercent)).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+      mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('keeps it for a group ride made on this device, which no creation answer tells either way', async () => {
+    for (const entered of [
+      { ...ENTERED, kind: 'group' as const, madeHere: true },
+      {
+        ...ENTERED,
+        kind: 'group' as const,
+        code: undefined,
+        madeHere: true,
+        listed: { startsAt: 1_790_001_800 },
+      },
+    ]) {
+      await audited(<RoomPanel {...panel({ entered })} />);
+      expect(own(), JSON.stringify(entered.listed)).not.toBeNull();
+      expect(said(), JSON.stringify(entered.listed)).toContain(ROOM_DRAFT_STRENGTH_TEXT.group);
+      mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('never says “here before the ride” without the slider beside it, in any room it can be in', async () => {
+    expect(ROOM_DRAFT_STRENGTH_TEXT.group).toContain(NAMES_THE_SLIDER);
+    const drawn: boolean[] = [];
+    for (const kind of ['group', 'race'] as const) {
+      for (const drafting of [true, false]) {
+        for (const draftStrengthPercent of [undefined, 100, 35]) {
+          for (const madeHere of [undefined, true]) {
+            for (const lapRace of kind === 'race'
+              ? [undefined, { laps: 3, items: true }]
+              : [undefined]) {
+              const entered: EnteredRoom = {
+                ...JOINED,
+                kind,
+                drafting,
+                draftStrengthPercent,
+                madeHere,
+                lapRace,
+              };
+              mounted = await mount(<RoomPanel {...panel({ entered })} />);
+              await settle();
+              const slider = own() !== null;
+              expect(said().includes(NAMES_THE_SLIDER), JSON.stringify(entered)).toBe(slider);
+              // And only a group ride that drafts is ever offered one.
+              if (slider)
+                expect([kind, drafting], JSON.stringify(entered)).toEqual(['group', true]);
+              drawn.push(slider);
+              mounted.unmount();
+              mounted = undefined;
+            }
+          }
+        }
+      }
+    }
+    // Both were seen, so neither half of the rule above was held vacuously.
+    expect(new Set(drawn)).toEqual(new Set([true, false]));
   });
 });
