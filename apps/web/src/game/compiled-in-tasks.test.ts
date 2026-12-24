@@ -14,6 +14,13 @@
  * objects with the fields the code reads, because `three-seam.test.ts`
  * allows one file to name three. The clock is the test's.
  *
+ * And since #4761 **each program's first use, done ahead of the first draw**
+ * (§`FirstUses`, §`usedInTasks`): the draw did it for every program in one
+ * task, which on a driver that links on the main thread is where the links
+ * were waited for. Held here: each program is finished once, as soon as it
+ * is written and before the next object is, a slice a task. The programs are
+ * doubles that write down when three would read them back.
+ *
  * ⚠️ What this cannot say: that the programs are the ones one pass builds.
  * That needs a GPU: `game.browser.spec.ts` §"#2663" and §"#4709" count the
  * programs linked in a prepared view's first frame, which is none.
@@ -22,7 +29,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LOADING_SLICE_MS, nextTask } from './steps';
-import { compiledInTasks } from './three-renderer';
+import { compiledInTasks, FirstUses, usedInTasks } from './three-renderer';
 
 type Scene = Parameters<typeof compiledInTasks>[1];
 type Camera = Parameters<typeof compiledInTasks>[2];
@@ -216,5 +223,185 @@ describe('a scene’s programs, prepared a slice a task — #4709', () => {
       () => false,
     );
     expect(calls).toEqual([]);
+  });
+});
+
+/** One program of the double renderer: its name, and how often three was asked to read it back. */
+interface Program {
+  readonly name: string;
+  uses: number;
+  getUniforms(): unknown;
+}
+
+/** What happened, in order: an object handed to `compile`, or a program's first use. */
+let events: string[] = [];
+/** How much of the test's clock one first use takes. */
+let useMs = 0;
+
+function program(name: string): Program {
+  const made: Program = {
+    name,
+    uses: 0,
+    getUniforms() {
+      made.uses += 1;
+      events.push(`use ${name}`);
+      clock += useMs;
+      return {};
+    },
+  };
+  return made;
+}
+
+/**
+ * A renderer whose `compile` writes the programs `written` names for each
+ * object it is handed, as three does for a material it has no program for.
+ */
+function writing(written: (object: string) => readonly string[]): {
+  readonly compiler: Compiler;
+  readonly programs: Program[];
+} {
+  const programs: Program[] = [];
+  return {
+    programs,
+    compiler: {
+      compile: ((slice: Scene) => {
+        slice.traverse((each) => {
+          events.push(`write ${each.name}`);
+          for (const name of written(each.name)) programs.push(program(name));
+        });
+        clock += compileMs;
+        return new Set();
+      }) as unknown as Compiler['compile'],
+    },
+  };
+}
+
+describe('each program’s first use, ahead of the first draw — #4761', () => {
+  beforeEach(() => {
+    events = [];
+    useMs = 0;
+  });
+
+  it('finishes each program once, the earliest written first, and answers false once none is left', () => {
+    const programs = [program('a'), program('b'), program('c')];
+    const uses = new FirstUses(() => programs);
+    expect(uses.next()).toBe(true);
+    expect(uses.next()).toBe(true);
+    expect(events).toEqual(['use a', 'use b']);
+    // One three wrote since, and one it disposed of: the list is read again.
+    programs.splice(2, 1, program('d'));
+    expect(uses.next()).toBe(true);
+    expect(uses.next()).toBe(false);
+    expect(uses.next()).toBe(false);
+    expect(events).toEqual(['use a', 'use b', 'use d']);
+    expect(programs.map((each) => each.uses)).toEqual([1, 1, 1]);
+  });
+
+  it('finishes programs until the clock passes, and one even when it already has', () => {
+    useMs = 5;
+    const programs = [program('a'), program('b'), program('c'), program('d')];
+    const uses = new FirstUses(() => programs);
+    // Twelve of the clock: a, b and c, the third one ending past it.
+    expect(uses.finishedBy(clock + 12)).toBe(false);
+    expect(events).toEqual(['use a', 'use b', 'use c']);
+    // Already past: one more, so a spent slice still moves on. It was the last, and the next ask says so.
+    expect(uses.finishedBy(clock - 1)).toBe(false);
+    expect(events).toEqual(['use a', 'use b', 'use c', 'use d']);
+    expect(uses.finishedBy(clock - 1)).toBe(true);
+    expect(events).toHaveLength(4);
+  });
+
+  it('finishes what each object wrote before the next object is written, one object at a time', async () => {
+    const { compiler: writer, programs } = writing((object) =>
+      object === 'mesh 1' ? [] : [`program of ${object}`],
+    );
+    const uses = new FirstUses(() => programs);
+    await compiledInTasks(writer, sceneOf(row(4)), CAMERA, () => false, uses);
+    expect(events).toEqual([
+      'write mesh 0',
+      'use program of mesh 0',
+      // An object drawn with a program that is already written adds none.
+      'write mesh 1',
+      'write mesh 2',
+      'use program of mesh 2',
+      'write mesh 3',
+      'use program of mesh 3',
+    ]);
+  });
+
+  it('puts the work down after a program that spent the slice, and finishes the rest before writing more', async () => {
+    // A first use takes a whole slice, and the first object writes three programs.
+    useMs = LOADING_SLICE_MS;
+    const { compiler: writer, programs } = writing((object) =>
+      object === 'mesh 0' ? ['a', 'b', 'c'] : [`program of ${object}`],
+    );
+    const uses = new FirstUses(() => programs);
+    const done = compiledInTasks(writer, sceneOf(row(3)), CAMERA, () => false, uses);
+    const tasks: string[][] = [];
+    let seen = 0;
+    let settled = false;
+    void done.then(() => {
+      settled = true;
+    });
+    while (!settled) {
+      await nextTask();
+      await microtasks();
+      if (events.length > seen) tasks.push(events.slice(seen));
+      seen = events.length;
+    }
+    expect(tasks).toEqual([
+      ['write mesh 0', 'use a'],
+      ['use b'],
+      ['use c'],
+      ['write mesh 1', 'use program of mesh 1'],
+      ['write mesh 2', 'use program of mesh 2'],
+    ]);
+  });
+
+  it('finishes nothing more once the view has gone', async () => {
+    useMs = LOADING_SLICE_MS;
+    let gone = false;
+    const { compiler: writer, programs } = writing((object) => [`program of ${object}`]);
+    const uses = new FirstUses(() => programs);
+    const done = compiledInTasks(writer, sceneOf(row(40)), CAMERA, () => gone, uses);
+    while (events.length < 4) await nextTask();
+    const before = events.length;
+    gone = true;
+    await done;
+    expect(events.length).toBe(before);
+  });
+
+  it('writes eight objects at a time and finishes none where it is handed no first uses', async () => {
+    const { compiler: writer, programs } = writing((object) => [`program of ${object}`]);
+    await compiledInTasks(writer, sceneOf(row(20)), CAMERA, () => false);
+    expect(events.filter((each) => each.startsWith('use'))).toEqual([]);
+    expect(programs).toHaveLength(20);
+  });
+
+  it('finishes what is left a slice a task, none in the task it is called in, and stops with the view', async () => {
+    // Three first uses fill a slice.
+    useMs = LOADING_SLICE_MS / 3;
+    const programs = Array.from({ length: 7 }, (_, at) => program(`p${String(at)}`));
+    const done = usedInTasks(new FirstUses(() => programs), () => false);
+    await microtasks();
+    expect(events).toEqual([]);
+    await nextTask();
+    await microtasks();
+    expect(events).toHaveLength(3);
+    await nextTask();
+    await microtasks();
+    expect(events).toHaveLength(6);
+    await done;
+    expect(events).toHaveLength(7);
+
+    events = [];
+    let gone = false;
+    const more = Array.from({ length: 9 }, (_, at) => program(`q${String(at)}`));
+    const stopped = usedInTasks(new FirstUses(() => more), () => gone);
+    await nextTask();
+    await microtasks();
+    gone = true;
+    await stopped;
+    expect(events).toHaveLength(3);
   });
 });

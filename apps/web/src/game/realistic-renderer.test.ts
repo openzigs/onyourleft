@@ -3546,9 +3546,18 @@ describe('the realistic world breathes one air, and the stylised world none of i
     // no pass it is read in. `shade-drawing.test.ts` holds what those passes
     // draw and that the bound target is put back.
     //
-    // Exactly those six, in the order written (the shade's `shadeTarget` and
-    // its one `#draw`, then the smoothing's): any other target, or a bind
-    // anywhere else, is still a red build here.
+    // ⚠️ Since #4761 §`ShadeWindow` binds one in one more place: `written`,
+    // where its three programs are written ahead of the first bake. three
+    // keys a program on the colour space it writes, so they are written with
+    // a target of the shade's own kind bound (`shadeTarget`, one texel, let
+    // go of at once), then whatever was bound before. Nothing at all is
+    // drawn there, fogged or not: `compile` writes programs and draws none,
+    // and the two scenes handed to it are the shade's own.
+    // `shade-drawing.test.ts` holds that too.
+    //
+    // Exactly those eight, in the order written (the shade's `shadeTarget`,
+    // its `written` and its one `#draw`, then the smoothing's): any other
+    // target, or a bind anywhere else, is still a red build here.
     const renderer = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
     expect(
       renderTargetsIn(renderer),
@@ -3557,6 +3566,8 @@ describe('the realistic world breathes one air, and the stylised world none of i
         '(getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
     ).toEqual([
       'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
       '.setRenderTarget',
       '.setRenderTarget',
       'new WebGLRenderTarget',
