@@ -363,7 +363,11 @@ export const TARMAC_TONE_SHARE = 0.03;
 /** The tarmac tone's two noise scales, in cycles a metre. @see TARMAC_TONE_SHARE */
 export const TARMAC_TONE_SCALES: readonly [number, number] = [0.11, 0.027];
 
-/** Where the tarmac's tone fades out, metres from the camera: its patches alias past it. */
+/**
+ * Where the tarmac's tone fades out, metres in front of the camera: its
+ * patches alias past it, and past the second the term is not run. Until
+ * #4723 the program read the depth negated and the fade never began.
+ */
 export const TARMAC_TONE_FADE_METRES: readonly [number, number] = [60, 160];
 
 /**
@@ -398,7 +402,11 @@ export const GRASS_TONE_DRY: LinearColour = [1.2, 1.1, 1.08];
 /** The grass tone's two noise scales, in cycles a metre: patches about 22 m and 77 m across. */
 export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
 
-/** Where the grass's tone fades to the plain colour, metres from the camera. */
+/**
+ * Where the grass's tone fades to the plain colour, metres in front of the
+ * camera; past the second its two noise reads are not run. Until #4723 the
+ * program read the depth negated and the fade never began.
+ */
 export const GRASS_TONE_FADE_METRES: readonly [number, number] = [90, 300];
 
 /**
@@ -461,6 +469,18 @@ export function wornGround(grass: LinearColour, worn: number): LinearColour {
     return own * (1 - worn) + earth * worn;
   }) as unknown as LinearColour;
 }
+
+/**
+ * Where the worn verge's break-up fades to its mean, metres in front of the
+ * camera: the pair `three-renderer.ts` §`GROUND_VARIATION` writes as
+ * literals, named here so that the browser gate's probe and the program
+ * cannot disagree. `realistic-look.test.ts` holds the program's two to these.
+ *
+ * @test-facing the program's line keeps its literals so that the verge's fade
+ * stays one commit to revert (#4737); `game-harness.ts` §`distanceFadeProbe`
+ * reads this, and `realistic-look.test.ts` holds the program to it.
+ */
+export const VERGE_BREAKUP_FADE_METRES: readonly [number, number] = [20, 90];
 
 /** {@link wornVerge} and {@link wornGround} in GLSL. */
 export const WORN_VERGE_GLSL = `float oylWornVerge( float fromEdge, float breakup, float slush ) {
@@ -625,9 +645,10 @@ export const SNOW_TONE_CREST: LinearColour = [1.1, 1.07, 1.03];
  * {@link GRASS_TONE_SCALES} and fading as the grass's do, and the snow costs
  * no noise read of its own. At no snow it is `grass`, exactly.
  *
- * ⚠️ The grass's fade over {@link GRASS_TONE_FADE_METRES} never begins as it is
- * written today (#4723), so the snow's patches reach the haze as the grass's
- * do. That is the picture the snow's two colours were chosen against.
+ * ⚠️ The snow's two colours were chosen against patches that reached the
+ * haze: until #4723 the grass's fade over {@link GRASS_TONE_FADE_METRES}
+ * never began. Since it, the snow's patches fade out over those metres as
+ * the grass's do.
  *
  * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link SNOWED_TONE_GLSL} to it; the product runs the GLSL.
  */

@@ -71,7 +71,12 @@
  * ride** each seat holds its rider's, which starts at the room's and which
  * that rider alone may change with a `draft-strength` message
  * ({@link draftStrength}): the seat is found from the connection the message
- * arrived on, the message names no rider, and a race takes none. Nothing else on the road has a drag area: a room holds riders only
+ * arrived on, the message names no rider, and a race takes none. A seat's
+ * strength changes only so often (`settings.ts`
+ * §`DRAFT_STRENGTH_CHANGES_PER_WINDOW`), and since #4716 the newest change
+ * past that count waits for the window to pass instead of being dropped, so
+ * the seat ends on the last figure its rider stated. Nothing else on the
+ * road has a drag area: a room holds riders only
  * (ruling Q18), so no bot pacer or ghost gives or takes a draft (#327).
  *
  * ## Moderation in a room — #789
@@ -335,12 +340,18 @@ interface Seat {
    * says THIS figure, so a new session on a seat that kept one starts at it.
    */
   draftStrengthPercent: number;
-  /** The last `draft-strength` sequence admitted on this connection. */
+  /** The last `draft-strength` sequence taken on this connection: admitted, or kept waiting. */
   lastStrengthSequence: number | undefined;
   /** When the window the rider's strength changes are counted in began, on the room's clock. */
   strengthWindowStartMs: number | undefined;
   /** How many strength changes were admitted in that window. */
   strengthChangesInWindow: number;
+  /**
+   * The newest strength the rider stated past that window's count (#4716),
+   * in whole percent: not ridden yet, and taken when the window has passed
+   * ({@link takeWaitingStrength}). `undefined` when none waits.
+   */
+  strengthWaiting: number | undefined;
   readonly ceilings: CeilingWatch;
   state: SeatState;
   ride: RideState;
@@ -493,6 +504,15 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     seat.lastInputSequence = undefined;
     // The strength itself stays: it is the rider's, not the connection's.
     seat.lastStrengthSequence = undefined;
+    // #4716: and one that waited for its window is the rider's newest, which
+    // the session that said it may already take the room to hold. The welcome
+    // below says what the seat holds, so it is taken now: one assignment, on
+    // a path that costs a ticket. The window and its count are left as they
+    // are, so the new connection gets no more changes than the old one had.
+    if (seat.strengthWaiting !== undefined) {
+      seat.draftStrengthPercent = seat.strengthWaiting;
+      seat.strengthWaiting = undefined;
+    }
     seat.pendingLane = undefined;
     seat.pendingUse = false;
     byConnection.set(connection, seat);
@@ -575,6 +595,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       lastStrengthSequence: undefined,
       strengthWindowStartMs: undefined,
       strengthChangesInWindow: 0,
+      strengthWaiting: undefined,
       ceilings: new CeilingWatch(mass, settings.limits),
       state: 'connected',
       ride: START_OF_RIDE,
@@ -659,10 +680,20 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
   }
 
   /**
-   * A rider's own draft strength (#4591): taken only in a group ride, past the last sequence admitted on this connection, and at most
+   * A rider's own draft strength (#4591): taken only in a group ride, past
+   * the last sequence taken on this connection, and admitted at most
    * {@link DRAFT_STRENGTH_CHANGES_PER_WINDOW} times in
    * {@link DRAFT_STRENGTH_WINDOW_MS} of the room's clock. Anything else
    * changes nothing and closes nobody.
+   *
+   * #4716: one past the window's count is not ridden, and is not lost either.
+   * The newest such is kept — one figure a seat, each replacing the last —
+   * and {@link takeWaitingStrength} takes it when the window has passed. A
+   * link that stalls delivers its backlog at one instant, and the session
+   * that said it takes the room to hold the LAST figure once a frame
+   * acknowledges past it (`apps/web` §`net/room-session.ts`). Dropping the
+   * tail left the room on the count's last figure instead, and the next
+   * welcome then read, to that session, as a setting from somewhere else.
    *
    * ⚠️ **A race takes none, in any phase**: its strength is the room's, set
    * when the room was made, so there is nothing a racer could change before
@@ -676,6 +707,7 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     if (seat.lastStrengthSequence !== undefined && message.sequence <= seat.lastStrengthSequence) {
       return;
     }
+    seat.lastStrengthSequence = message.sequence;
     if (
       seat.strengthWindowStartMs === undefined ||
       nowMs - seat.strengthWindowStartMs >= DRAFT_STRENGTH_WINDOW_MS
@@ -683,10 +715,36 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
       seat.strengthWindowStartMs = nowMs;
       seat.strengthChangesInWindow = 0;
     }
-    if (seat.strengthChangesInWindow >= DRAFT_STRENGTH_CHANGES_PER_WINDOW) return;
+    if (seat.strengthChangesInWindow >= DRAFT_STRENGTH_CHANGES_PER_WINDOW) {
+      seat.strengthWaiting = message.percent;
+      return;
+    }
     seat.strengthChangesInWindow += 1;
-    seat.lastStrengthSequence = message.sequence;
+    // Newer than anything that waited, which it therefore replaces.
+    seat.strengthWaiting = undefined;
     seat.draftStrengthPercent = message.percent;
+  }
+
+  /**
+   * The strength a seat stated past its window's count, taken once that
+   * window has passed — #4716. ⚠️ **It is a change like any other**: it opens
+   * the next window and is the first of its count, so a seat's strength still
+   * changes at most {@link DRAFT_STRENGTH_CHANGES_PER_WINDOW} times a window
+   * however many messages arrive. Asked on every tick of a group ride, of
+   * every seat, connected or held: nothing more need be said for it.
+   */
+  function takeWaitingStrength(seat: Seat, nowMs: number): void {
+    if (seat.strengthWaiting === undefined) return;
+    if (
+      seat.strengthWindowStartMs !== undefined &&
+      nowMs - seat.strengthWindowStartMs < DRAFT_STRENGTH_WINDOW_MS
+    ) {
+      return;
+    }
+    seat.strengthWindowStartMs = nowMs;
+    seat.strengthChangesInWindow = 1;
+    seat.draftStrengthPercent = seat.strengthWaiting;
+    seat.strengthWaiting = undefined;
   }
 
   function racerId(seat: Seat): string {
@@ -1145,6 +1203,10 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
         return [];
       }
       tickNumber += 1;
+      // #4716: before the field is drafted, so this tick is ridden at it.
+      if (settings.kind === 'ride') {
+        for (const seat of seated()) takeWaitingStrength(seat, nowMs);
+      }
       draft();
       for (const seat of seated()) {
         if (onTheRoad(seat)) ride(seat);

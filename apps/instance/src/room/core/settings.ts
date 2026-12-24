@@ -55,8 +55,11 @@ export const DEFAULT_REPORT_SLACK = { lateMs: 5_000, earlyMs: 1_000 } as const;
 
 /**
  * How many changes of draft strength a room admits from one rider in
- * {@link DRAFT_STRENGTH_WINDOW_MS} of its own clock (#4591): the rest are
- * dropped and change nothing. ⚠️ **The author's choice**: a control being
+ * {@link DRAFT_STRENGTH_WINDOW_MS} of its own clock (#4591). The rest change
+ * nothing while that window lasts; since #4716 the newest of them is kept,
+ * and is the first change of the window after it (`room.ts`
+ * §`takeWaitingStrength`), so a seat ends on the last figure its rider
+ * stated. ⚠️ **The author's choice**: a control being
  * dragged sends two a second (`apps/web` §`net/room-session.ts`), so eight
  * leaves room for a burst a network delivered late and none for a flood.
  */
