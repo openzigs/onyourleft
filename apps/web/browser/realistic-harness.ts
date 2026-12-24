@@ -516,7 +516,7 @@ declare global {
        * #3278: the parked cars the view's belt drew on the last frame before
        * the result was published — how many, how many with their wheels, and
        * their triangles (`three-renderer.ts` §`parkedCarStatsOf`). Absent
-       * until a realistic frame carried a car.
+       * before a realistic frame; since #4721 all noughts on one with no car.
        */
       readonly parkedCars?: ParkedCarStats;
       /**

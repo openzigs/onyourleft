@@ -14150,6 +14150,18 @@ function sideRoadGeometry(roads: readonly SideRoad[]): BufferGeometry {
  *
  * Rebuilt only when the SET of pieces changes, as {@link PavementBelt} is:
  * `footway-surfaces.ts` hands every frame the same objects for the same chunks.
+ *
+ * ⚠️ **A mesh that holds no piece carries a piece's attributes, each empty**
+ * — #4721, for {@link FurnitureBelt}'s reason: the program built before the
+ * ride for a mesh with no attribute is not the one a footway is drawn with,
+ * and the first footway in view linked another inside its frame
+ * (`browser/game-harness.ts` §`streetArrivalProbe` counted one). The empty
+ * mesh is what {@link footwayGeometry} makes of no piece. ⚠️ **The other
+ * belts that start with no attribute were probed there too and link none**:
+ * the side roads' and the embankments' meshes wear the road's and the
+ * ground's own material, whose program is the road's and the ground's, and
+ * {@link DecorationBelt} is handed its first frame, and builds its mesh from
+ * it, before the programs are built.
  */
 export class FootwayBelt {
   readonly #mesh: Mesh;
@@ -14176,7 +14188,8 @@ export class FootwayBelt {
         ),
       ),
     );
-    this.#mesh = new Mesh(new BufferGeometry(), this.#material);
+    // #4721: no piece yet, and a piece's attributes. @see the header
+    this.#mesh = new Mesh(footwayGeometry(NO_FOOTWAYS), this.#material);
     this.#mesh.visible = false;
   }
 
@@ -21941,12 +21954,12 @@ function parkedCarGeometry(
  * moving cars' corners, in place, and uploads only that range: at most
  * `moving-cars.ts` §`MOVING_CARS_MAX` cars' triangles a frame, never the street.
  *
- * The view builds it on the first realistic frame of a ride that may park a
- * car — one whose frames carry a parked cars' view, with a car in it or none
- * (#4709; until then, on the first that carried a car) — or that carries a
- * moving car. A frame with no car hides it, so every such frame — and every
- * frame of a ride with no corridor, the owner's village and wooded holds, a
- * Delivery round — makes no call and submits no triangle for it.
+ * The view builds it on its first realistic frame, whatever that frame
+ * carries ({@link parkedCarBeltFor}, #4721; from #4709 on the first that
+ * carried a parked cars' view or a moving car, and before it on the first
+ * that carried a car). A frame with no car hides it, so every such frame —
+ * and every frame of a ride with no corridor, the owner's village and wooded
+ * holds, a Delivery round — makes no call and submits no triangle for it.
  * Held to `realistic-budget.ts` §`REALISTIC_PARKED_CAR_TRIANGLES` and
  * §`REALISTIC_PARKED_CAR_DRAW_CALLS`. No shadow caster, nothing transparent,
  * no new pass, no texture the frame had not loaded.
@@ -22583,6 +22596,39 @@ function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
     geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(corners * 4), 4));
   }
   return geometry;
+}
+
+/**
+ * The belt a view draws its parked and its moving cars with, added to
+ * `scene`, or `undefined` where there is none to build yet: the realistic
+ * world's cars have not loaded, or the view is not drawing the realistic
+ * world.
+ *
+ * ⚠️ **Built whether or not the frame carries a car or a parked cars' view,
+ * and whatever the rung** — #4721, for {@link fieldLifeBeltFor}'s reasons.
+ * `ThreeGameView.prepare` compiles what is in the scene when it runs. Built
+ * on the first frame that carried a parked cars' view or a moving car, as it
+ * was from #4709, the belt's program was still linked inside a frame of the
+ * ride where the first frames carried neither: a ride with moving cars and no
+ * parked cars' view, whose first car is a moving one
+ * (`browser/game-harness.ts` §`streetArrivalProbe` counted the one program),
+ * a ride prepared before it had a corridor, and a rung that draws no car
+ * stepped up from. An empty belt is one hidden mesh: it is drawn nothing and
+ * written nothing until a frame hands it a car.
+ *
+ * Exported for `parked-car-belt.test.ts`, which holds this condition: no
+ * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
+ * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
+ */
+export function parkedCarBeltFor(
+  scene: Scene,
+  cars: DeliveryCarGeometry | undefined,
+  realistic: boolean,
+): ParkedCarBelt | undefined {
+  if (cars === undefined || !realistic) return undefined;
+  const belt = new ParkedCarBelt(cars);
+  belt.addTo(scene);
+  return belt;
 }
 
 /**
@@ -33624,7 +33670,8 @@ export function villageModelsShownOf(view: GameView, on: boolean): void {
 
 /**
  * What a view's parked cars' belt drew on its last frame — #3278, for the
- * browser gate's counts. `undefined` before a realistic frame carried a car.
+ * browser gate's counts. `undefined` before a realistic frame (#4721: the
+ * belt is built on the first, with a car or none).
  *
  * @test-facing read by `realistic-harness.ts`; the product reads the stats nowhere
  */
@@ -34758,7 +34805,7 @@ class ThreeGameView implements GameView {
    * handed none. @see #updateParkDressing
    */
   #parkDressing: ParkDressingBelt | undefined;
-  /** #3278: the parked cars' belt, built on the first realistic frame that carries a car. */
+  /** #3278: the parked and the moving cars' belt, built on the first realistic frame, with a car or none (#4721). */
   #parkedCars: ParkedCarBelt | undefined;
   /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
   #fieldLife: FieldLifeBelt | undefined;
@@ -35236,28 +35283,25 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The parked cars in reach — #3278: the belt built on the first realistic
-   * frame that carries a parked cars' view, from the cars the realistic world
-   * loaded, and hidden on every frame with no car.
+   * The parked cars in reach — #3278 — and the moving ones (#3283): the belt
+   * handed this frame's, from the cars the realistic world loaded, and hidden
+   * on every frame with no car.
    *
-   * ⚠️ **On the first frame that carries a VIEW, not the first that carries a
-   * car** — #4709. A ride that may park a car hands every frame its view,
-   * empty where no car is in reach (`scene.ts` §`parkedCars`), so the belt is
-   * in the scene on the frame {@link prepare} is handed and its program is
-   * among those built before the ride. Built on the first car, as it was, its
-   * program was linked inside the frame that car came into view.
+   * ⚠️ **When it is built is {@link parkedCarBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries a car or a parked cars' view (#4721), so the belt
+   * is in the scene on the frame {@link prepare} is handed and its program is
+   * among those built before the ride.
    */
   #updateParkedCars(
     view: ParkedCarsInView | undefined,
     moving: readonly MovingCar[] | undefined,
   ): void {
-    const cars = realisticWorld?.deliveryCar;
-    // #3283: or the first that carries a moving car.
-    const carried = view !== undefined || (moving?.length ?? 0) > 0;
-    if (this.#parkedCars === undefined && cars !== undefined && carried) {
-      this.#parkedCars = new ParkedCarBelt(cars);
-      this.#parkedCars.addTo(this.#scene);
-    }
+    this.#parkedCars ??= parkedCarBeltFor(
+      this.#scene,
+      realisticWorld?.deliveryCar,
+      this.#drawing === 'realistic',
+    );
     this.#parkedCars?.update(view, moving);
   }
 

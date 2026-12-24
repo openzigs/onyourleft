@@ -1628,9 +1628,11 @@ const PEOPLE_STREET_SLACK_METRES = 64;
 
 /**
  * The nearby streets within reach of anyone drawn — #2973: `people.ts`
- * §`besideSideRoads` files every segment it is handed every frame, and a
- * town's streets out to the fog are thousands; the people are all within
- * {@link PEOPLE_FAR_METRES} of the camera, so the rest change nobody's place.
+ * §`besideSideRoads` files every segment it is handed, once for the same
+ * roads in the same order and again when they change (§`filedSideRoads`,
+ * #4709), and a town's streets out to the fog are thousands; the people are
+ * all within {@link PEOPLE_FAR_METRES} of the camera, so the rest change
+ * nobody's place.
  */
 function withinPeopleReach(
   roads: readonly SideRoad[],

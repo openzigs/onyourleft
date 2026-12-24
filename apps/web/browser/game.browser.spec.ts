@@ -4198,12 +4198,17 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
    * another on the first parked car: 20 ms a frame alone and 195 to 282 ms
    * with the graphics process busy. `game-harness.ts` §`streetArrivalProbe`
    * rides two fresh realistic views through open country and then draws one
-   * frame beside a village with a car at its kerb: at once — the control,
+   * frame beside a village with a car on its road: at once — the control,
    * which must build programs inside that frame — and after `prepare`, which
    * must build none: the programs `prepare` built for the furniture's empty
-   * meshes and the parked cars' are the ones their pieces are drawn with.
+   * meshes and the cars' are the ones their pieces are drawn with.
+   *
+   * #4721: that car is a MOVING one, the ride's first, and no frame before
+   * it carried a parked cars' view: the cars' belt was then built on that
+   * frame, and its program with it. And the village's crossroads is the side
+   * roads' belt's first piece, in the same frame.
    */
-  test('builds no GPU program in the frame a street’s furniture and a parked car come into view — #4709', async ({
+  test('builds no GPU program in the frame a street’s furniture, its side road and the ride’s first car, a moving one, come into view — #4709, #4721', async ({
     harnessRun,
   }, testInfo) => {
     const { streetArrival: arrival } = await realistic(harnessRun);
@@ -4217,17 +4222,68 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       (arrival.pieces.bin ?? 0);
     expect(painted).toBeGreaterThan(0);
     expect(arrival.pieces.bench ?? 0).toBeGreaterThan(0);
-    expect(arrival.cars).toBe(1);
+    expect(arrival.movingCars).toBe(1);
+    // #4721: and the side roads' first piece, the village's crossroads.
+    expect(arrival.sideRoadTrianglesBefore).toBe(0);
+    expect(arrival.sideRoadTriangles).toBeGreaterThan(0);
     // The control reproduces the cause: the street's frame builds programs.
     expect(arrival.unpreparedLinks).toBeGreaterThan(0);
     // And `prepare` had built every one of them.
+    expect(arrival.preparedPrograms).toEqual([]);
     expect(arrival.preparedLinks).toBe(0);
     const measured =
-      `pieces ${JSON.stringify(arrival.pieces)} and ${String(arrival.cars)} parked car in the ` +
-      `street's frame, ${String(arrival.piecesBefore)} before it; drawn at once it linked ` +
-      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}`;
+      `pieces ${JSON.stringify(arrival.pieces)}, ${String(arrival.sideRoadTriangles)} side road ` +
+      `triangles and ${String(arrival.movingCars)} moving car in the street's frame, ` +
+      `${String(arrival.piecesBefore)} pieces before it; drawn at once it linked ` +
+      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}; ` +
+      `picture ${String(arrival.picture)}`;
     testInfo.annotations.push({ type: 'a street arriving mid-ride', description: measured });
     console.log(`a street arriving mid-ride — ${measured}`);
+  });
+
+  /**
+   * **And none when a belt's first piece comes into view — #4721.** #4709
+   * left four belts unprobed whose empty mesh carried no attribute. The same
+   * two views, after the street's frame, draw a frame each for the first
+   * parked car, an overpass's embankment, a mapped footway and a piece of
+   * course dressing (`game-harness.ts` §`BELT_ARRIVALS`). On `main` the first
+   * footway linked a program inside its frame; the embankment and the
+   * dressing linked none, and they are held here so that neither starts to.
+   */
+  test('builds no GPU program in the frame each belt’s first piece comes into view — #4721', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realistic(harnessRun);
+    expect(arrival.measured).toBe(true);
+    const measured = arrival.arrivals
+      .map(
+        (each) =>
+          `${each.belt}: prepared ${String(each.preparedLinks)}, at once ${String(each.unpreparedLinks)}, ` +
+          `${String(each.pixelsChanged)} pixels changed, ${String(each.pixelsDiffering)} differ, ` +
+          `picture ${String(each.picture)}`,
+      )
+      .join('; ');
+    testInfo.annotations.push({ type: 'each belt’s first piece', description: measured });
+    console.log(`each belt’s first piece — ${measured}`);
+    // Every belt the probe brings in, in its order.
+    expect(arrival.arrivals.map((each) => each.belt)).toEqual([
+      'a parked car',
+      'an embankment',
+      'a footway',
+      'course dressing',
+    ]);
+    for (const each of arrival.arrivals) {
+      // The piece is in the picture, or its frame built nothing because it drew nothing.
+      expect(each.pixelsChanged, each.belt).toBeGreaterThan(0);
+      expect(each.preparedPrograms, each.belt).toEqual([]);
+      expect(each.preparedLinks, each.belt).toBe(0);
+      // And the view built and prepared a part a task draws it as the one built in one go does.
+      expect(each.pixelsDiffering, each.belt).toBe(0);
+    }
+    // The count sees a belt's program: the footways' material is its own, and
+    // the view drawn at once builds it inside the first footway's frame.
+    const footway = arrival.arrivals.find((each) => each.belt === 'a footway');
+    expect(footway?.unpreparedLinks).toBeGreaterThan(0);
   });
 
   /**
