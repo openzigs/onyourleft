@@ -961,7 +961,7 @@ Part: app
 
 --- Its licence texts ---
 
-All 2 of them are reproduced in full, word for word, in pose/third-party.txt, which the app serves beside what the build copies out of this package and the Android and iOS apps carry:
+All 2 of them are reproduced in full, word for word, in pose/third-party.txt, which the app serves and the Android and iOS apps carry:
   from vision.d.ts (the package ships no licence file)
   Apache-2.0
 

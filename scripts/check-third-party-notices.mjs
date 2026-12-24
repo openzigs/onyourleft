@@ -820,7 +820,7 @@ export function renderNotices(root) {
                 ? 'The one text is'
                 : `All ${String(sections.length)} of them are`) +
               ` reproduced in full, word for word, in ${own.document}, which the app serves ` +
-              'beside what the build copies out of this package and the Android and iOS apps carry:\n' +
+              'and the Android and iOS apps carry:\n' +
               sections.map((section) => `  ${section.heading}`).join('\n'),
           },
         ],

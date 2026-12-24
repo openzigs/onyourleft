@@ -77,6 +77,12 @@ class FakeCache {
     return Promise.resolve([...this.entries.keys()].map((url) => new Request(url)));
   }
 
+  /** What the page writes with (`kept-text.ts`, #4777). The worker never does. */
+  put(url: string, response: Response): Promise<void> {
+    this.entries.set(url, response);
+    return Promise.resolve();
+  }
+
   /** What Chromium does to an entry whose side-data write did not finish (#2254). */
   delete(url: string): Promise<boolean> {
     return Promise.resolve(this.entries.delete(url));

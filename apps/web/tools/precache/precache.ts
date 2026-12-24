@@ -79,7 +79,9 @@ export interface PrecacheFile {
  *   texts are there with it (`pose/third-party.txt`, and the chunk Credits
  *   reads them through): 13 KB today, and 1.4 MB from
  *   `@mediapipe/tasks-vision` 1.5.0, which precached twice over would have
- *   been about 2.7 MB of every first visit.
+ *   been about 2.7 MB of every first visit. ⚠️ Those texts ARE readable
+ *   offline once the camera has been used: the page keeps what it read
+ *   (`src/offline/kept-text.ts`), and this list has no part in it.
  *
  * ⚠️ **`glyphs/` is deliberately NOT here, since #578.** The map's label
  * glyphs — six Roboto ranges and the font's licence, 586 KiB (about 312 KiB

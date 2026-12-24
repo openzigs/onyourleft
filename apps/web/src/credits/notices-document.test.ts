@@ -13,9 +13,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { POSE_DIRECTORY, POSE_RUNTIME_WASM_FILE } from '../camera/pose-files';
+import { keepText, keptText } from '../offline/kept-text';
+import { FakeWorkerScope } from '../offline/testing';
 
 import {
   loadNoticesDocument,
@@ -163,5 +165,52 @@ describe('loadPoseNoticesDocument (#4777)', () => {
   it('names the runtime it is served beside, which is where the build puts it', async () => {
     const pose = await loadPoseNoticesDocument();
     expect(pose).toContain(`\n  ${POSE_DIRECTORY}${POSE_RUNTIME_WASM_FILE}\n`);
+  });
+});
+
+describe('the pose library’s licence texts with the network off (#4777)', () => {
+  const CHUNK = '../../public/pose/third-party.txt?raw';
+  const NAME = 'pose/third-party.txt';
+
+  /** A browser the app's worker controls, whose Cache Storage starts empty. */
+  function browser(): void {
+    const scope = new FakeWorkerScope({ scope: 'http://localhost/', network: new Map() });
+    vi.stubGlobal('caches', scope.caches);
+    vi.stubGlobal('navigator', { serviceWorker: { controller: {} } });
+  }
+
+  /** The loader as a page that has read nothing yet has it, its chunk out of reach. */
+  async function offlineLoader(): Promise<() => Promise<string>> {
+    vi.resetModules();
+    vi.doMock(CHUNK, () => {
+      throw new TypeError('Failed to fetch dynamically imported module');
+    });
+    return (await import('./notices-document')).loadPoseNoticesDocument;
+  }
+
+  afterEach(() => {
+    vi.doUnmock(CHUNK);
+    vi.resetModules();
+    vi.unstubAllGlobals();
+  });
+
+  it('are what was read on this device before, whole', async () => {
+    browser();
+    const read = await loadPoseNoticesDocument();
+    await vi.waitFor(async () => {
+      expect(await keptText(NAME)).toBe(read);
+    });
+    expect(await (await offlineLoader())()).toBe(read);
+  });
+
+  it('cannot be read where they never were, and the read says so', async () => {
+    browser();
+    await expect((await offlineLoader())()).rejects.toThrow();
+  });
+
+  it('are this build’s whenever the chunk can be read, not the ones kept', async () => {
+    browser();
+    await keepText(NAME, 'an older version');
+    expect(await loadPoseNoticesDocument()).toMatch(/^THIRD-PARTY NOTICES/);
   });
 });
