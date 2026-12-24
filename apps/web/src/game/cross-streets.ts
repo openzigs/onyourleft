@@ -152,7 +152,7 @@ import {
   ROAD_WIDTH_METRES,
   type CorridorOrigin,
 } from './terrain';
-import { pastATurnaround, turningPlaceTurns } from './turnarounds';
+import { distanceToRoadBeyond, pastATurnaround, roadEndTurns } from './turnarounds';
 import { inWater, waterways, type Waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -707,7 +707,8 @@ const PAST_TURNAROUND_REACH_METRES = JUNCTION_TOLERANCE_METRES + ROAD_HALF_WIDTH
  * #4796: whether a street's point on the route, `(x, z)`, is past the END of
  * the road at a turnaround (`turnarounds.ts` §`pastATurnaround`): the route's
  * own street carried on where the route turns back, or a street met just
- * beyond where the rider turned. It is no junction's arm.
+ * beyond where the rider turned. It is no junction's arm. A point nearer
+ * another pass of the route beyond the turn is a junction with THAT road.
  *
  * ⚠️ **What it was.** The point is nearest the road at its fold, where the
  * drawn road's heading swings through half a turn in a few metres. Read
@@ -727,9 +728,10 @@ function leavesPastATurnaround(
   x: number,
   z: number,
 ): boolean {
+  const turn = pastATurnaround(roadEndTurns(profile, origin), x, z, PAST_TURNAROUND_REACH_METRES);
   return (
-    pastATurnaround(turningPlaceTurns(profile, origin), x, z, PAST_TURNAROUND_REACH_METRES) !==
-    undefined
+    turn !== undefined &&
+    distanceToRoadBeyond(turn, x, z) >= Math.hypot(x - turn.tipX, z - turn.tipZ)
   );
 }
 

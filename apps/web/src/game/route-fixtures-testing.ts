@@ -668,6 +668,79 @@ export function headedReversalRoute(options: {
 }
 
 /**
+ * A route up and down ONE straight road — #4796: from its start to each of
+ * `marks` in turn, metres on the compass `bearing`, turning straight back at
+ * each. `[1000, 700, 1500]` turns back at 1000 m, and again at 700 m, and
+ * rides on THROUGH its first turning point: hill repeats with different
+ * turning points, or a rider who went back for something.
+ */
+export function backAndForthRoute(marks: readonly number[], bearing = 0): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const heading = (bearing * Math.PI) / 180;
+  const points: RoutePoint[] = [];
+  const push = (along: number): void => {
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(
+          FIXTURE_LATITUDE + (along * Math.cos(heading)) / METRES_PER_DEGREE_LATITUDE,
+        ),
+        degreesLongitude(-0.12 + (along * Math.sin(heading)) / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(6.6),
+    });
+  };
+  push(0);
+  let at = 0;
+  for (const mark of marks) {
+    const way = Math.sign(mark - at);
+    for (let next = at + way * 10; (mark - next) * way > 0; next += way * 10) push(next);
+    push(mark);
+    at = mark;
+  }
+  return routeProfile(points, { loop: false });
+}
+
+/**
+ * A straight road north that turns straight back 500 m out, and comes round
+ * by the west to ride east across its own line `beyond` metres past the end
+ * its road is drawn to there (5 m short of the turning point) — #4796.
+ */
+export function crossedBeyondRoute(beyond: number): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const corners: readonly (readonly [number, number])[] = [
+    [0, 0],
+    [0, 500],
+    [0, 300],
+    [-200, 300],
+    [-200, 495 + beyond],
+    [300, 495 + beyond],
+  ];
+  const points: RoutePoint[] = [];
+  corners.forEach(([east, north], index) => {
+    const [fromEast, fromNorth] = corners[Math.max(0, index - 1)] as readonly [number, number];
+    const steps = Math.max(1, Math.round(Math.hypot(east - fromEast, north - fromNorth) / 10));
+    for (let step = 1; step <= steps; step += 1) {
+      const share = step / steps;
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(
+            FIXTURE_LATITUDE +
+              (fromNorth + (north - fromNorth) * share) / METRES_PER_DEGREE_LATITUDE,
+          ),
+          degreesLongitude(
+            -0.12 + (fromEast + (east - fromEast) * share) / metresPerDegreeLongitude,
+          ),
+        ),
+        elevation: altitudeMetres(6.6),
+      });
+    }
+  });
+  return routeProfile(points, { loop: false });
+}
+
+/**
  * A road that crosses itself — #1996: 200 m north, 100 m east, 100 m south,
  * then 200 m west, across the first 200 m at right angles 100 m along it, and
  * 300 m south. Both crossings of the one place are in one corridor; neither

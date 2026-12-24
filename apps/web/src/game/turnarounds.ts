@@ -21,16 +21,23 @@
  *   fold, were put on top of each other (`group-turn.ts`).
  *
  * This file finds the turn once a route, from the profile's own samples, so
- * all three read one answer.
+ * all three read one answer — and whether another pass of the route rides on
+ * past it, where it is no end of the road (§`roadEndTurns`).
  *
  * Pure: no clock, no `three`, no DOM. Cached per profile and origin.
  */
 
 import type { GeographicPosition, RouteProfile } from '@onyourleft/domain';
 
+import { roadSegmentsNear } from './road-grid';
 import { sameOrigin } from './scatter';
 import { sceneryAnchor } from './scenery-anchor';
-import { drawnRoadPosition, localGroundPosition, type CorridorOrigin } from './terrain';
+import {
+  drawnRoadPosition,
+  localGroundPosition,
+  ROAD_WIDTH_METRES,
+  type CorridorOrigin,
+} from './terrain';
 
 /**
  * How far a route must turn between the sample before a step of its grid and
@@ -44,6 +51,30 @@ import { drawnRoadPosition, localGroundPosition, type CorridorOrigin } from './t
  * can go ROUND takes two steps or more, and is a bend.
  */
 export const TURNAROUND_DEGREES = 150;
+
+/**
+ * How far past the tip of a fold, the way the road arrives, a stretch of the
+ * drawn road is OTHER road and not the fold, in metres: **1**. Nothing of the
+ * fold's own centreline is past its tip (`turnarounds.test.ts` holds it to a
+ * millimetre), and a second lap's turn at the same place is not either, but
+ * for the metre a recording is out by.
+ */
+const BEYOND_SLACK_METRES = 1;
+
+/**
+ * How far from the tip road beyond it is looked for, in metres: **56** — the
+ * furthest off it a street's station is read ({@link pastATurnaround}'s
+ * `reach`: 31.5 m, `nearby-streets.ts` §`NEARBY_STREET_HANDOVER_METRES` and
+ * two of its steps), and that clearance again from there.
+ */
+const BEYOND_REACH_METRES = 56;
+
+/**
+ * How near the tip other road is for the turn to be no END of the road, in
+ * metres: **8.5** — where that road's edge meets the level part of a turning
+ * place (`turning-place.ts` §`TURNING_PLACE_FLAT_METRES`, 5 m).
+ */
+export const GOES_ON_WITHIN_METRES = 5 + ROAD_WIDTH_METRES / 2;
 
 /** One place a route turns back at a single point. @see routeTurnarounds */
 export interface Turnaround {
@@ -78,6 +109,24 @@ export interface Turnaround {
   readonly radians: number;
   /** `+1` where it turns to the rider's right (the normal's side), `−1` to the left. */
   readonly hand: 1 | -1;
+  /**
+   * The route's OTHER road past the tip, within {@link BEYOND_REACH_METRES} of
+   * it: what is ridden there on another pass. Empty at the end of an
+   * out-and-back. In route order.
+   */
+  readonly beyond: readonly RoadBeyond[];
+}
+
+/** One piece of the drawn road past a turnaround's tip. @see Turnaround.beyond */
+export interface RoadBeyond {
+  /** Its odometer on the first lap, from and to. */
+  readonly from: number;
+  readonly to: number;
+  /** Its two ends, local metres. */
+  readonly ax: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly bz: number;
 }
 
 const NONE: readonly Turnaround[] = [];
@@ -226,20 +275,98 @@ function turnAcross(
     radians: Math.acos(Math.max(-1, dot)),
     // The right of the heading `(x, z)` is `(−z, x)` (`terrain.ts` §`drawnRoadFrame`).
     hand: -inZ * outX + inX * outZ >= 0 ? 1 : -1,
+    beyond: roadPastTheTip(profile, origin, tip, inX, inZ),
   };
 }
 
+/** @see Turnaround.beyond */
+function roadPastTheTip(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  tip: Ground,
+  inX: number,
+  inZ: number,
+): readonly RoadBeyond[] {
+  const near: number[] = [];
+  const road = roadSegmentsNear(profile, origin, tip.x, tip.z, BEYOND_REACH_METRES, near);
+  const { points, step, total } = road;
+  const pieces: RoadBeyond[] = [];
+  for (const segment of [...new Set(near)].sort((a, b) => a - b)) {
+    const [ax, az, bx, bz] = points.subarray(segment * 2, segment * 2 + 4) as unknown as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const ahead = (x: number, z: number): number => (x - tip.x) * inX + (z - tip.z) * inZ;
+    if (Math.max(ahead(ax, az), ahead(bx, bz)) <= BEYOND_SLACK_METRES) continue;
+    const from = segment * step;
+    const piece = { from, to: Math.min(total, from + step), ax, az, bx, bz };
+    if (distanceToRoadPiece(piece, tip.x, tip.z) <= BEYOND_REACH_METRES) pieces.push(piece);
+  }
+  return pieces;
+}
+
+/** How far `(x, z)` is from `piece`, metres. */
+export function distanceToRoadPiece(piece: RoadBeyond, x: number, z: number): number {
+  const dx = piece.bx - piece.ax;
+  const dz = piece.bz - piece.az;
+  const span = dx * dx + dz * dz;
+  const t =
+    span > 0 ? Math.min(1, Math.max(0, ((x - piece.ax) * dx + (z - piece.az) * dz) / span)) : 0;
+  return Math.hypot(x - piece.ax - dx * t, z - piece.az - dz * t);
+}
+
 /**
- * The turnarounds of a route that are drawn as an END of its road, with a
- * turning place (`turning-place.ts`): every one of a route ride, and none of
- * an open-world view, which turns round where the rider pressed, in the
- * middle of a street its graph draws on both ways (`open-world/road.ts`).
+ * How far `(x, z)` is from the route's other road past `turn`'s tip, metres;
+ * `Infinity` where there is none. @see Turnaround.beyond
+ */
+export function distanceToRoadBeyond(turn: Turnaround, x: number, z: number): number {
+  let least = Number.POSITIVE_INFINITY;
+  for (const piece of turn.beyond) least = Math.min(least, distanceToRoadPiece(piece, x, z));
+  return least;
+}
+
+/**
+ * The turnarounds of a route ride, and none of an open-world view, which
+ * turns round where the rider pressed, in the middle of a street its graph
+ * draws on both ways (`open-world/road.ts`). What a group goes round
+ * (`group-turn.ts`: on a turning place, or on the road that goes on), and
+ * where a turning place may be drawn (`turning-place.ts`).
+ *
+ * ⚠️ **Not every one is an end of the road**: @see roadEndTurns.
  */
 export function turningPlaceTurns(
   profile: RouteProfile,
   origin: CorridorOrigin,
 ): readonly Turnaround[] {
   return sceneryAnchor(profile) === undefined ? routeTurnarounds(profile, origin) : NONE;
+}
+
+const ends = new WeakMap<readonly Turnaround[], readonly Turnaround[]>();
+
+/**
+ * Those of {@link turningPlaceTurns} that ARE an end of the road: no other
+ * pass of the route rides on within {@link GOES_ON_WITHIN_METRES} past the
+ * tip. The mapped street is read against the whole route, so it is only let
+ * up to a road's end here.
+ *
+ * ⚠️ **Why.** Hill repeats with different turning points, going back for
+ * something and a recording that steps back 20 m all turn back in the MIDDLE
+ * of ridden road. Taken for ends, they put a patch of mapped street on the
+ * carriageway ahead of the rider, and lost a side street's junction there.
+ */
+export function roadEndTurns(profile: RouteProfile, origin: CorridorOrigin): readonly Turnaround[] {
+  const turns = turningPlaceTurns(profile, origin);
+  if (turns.length === 0) return NONE;
+  let known = ends.get(turns);
+  if (known === undefined) {
+    known = turns.filter(
+      (turn) => distanceToRoadBeyond(turn, turn.tipX, turn.tipZ) > GOES_ON_WITHIN_METRES,
+    );
+    ends.set(turns, known);
+  }
+  return known;
 }
 
 /**

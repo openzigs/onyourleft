@@ -47,6 +47,13 @@
  * pressed, in the middle of a street its graph draws on both ways
  * (`open-world/road.ts`); an apron there would be a roundabout nobody built.
  *
+ * ⚠️ **And only while the road DRAWN ends there** ({@link goesOnWithin}).
+ * Another pass of the route may ride on past the turn (hill repeats with
+ * different turning points, a recording that steps back): a frame that draws
+ * that road too has no end there and no apron across it. A frame that does
+ * not, because that pass is further along the route than the corridor
+ * reaches, draws a road that stops, and it ends as any other.
+ *
  * Pure, and names no rendering library.
  */
 
@@ -56,7 +63,12 @@ import { TARMAC, type SideRoad } from './cross-streets';
 import { VERGE_DROP_METRES } from './landform';
 import { nearestOnDrawnRoad } from './road-grid';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
-import { turningPlaceTurns, type Turnaround } from './turnarounds';
+import {
+  distanceToRoadPiece,
+  GOES_ON_WITHIN_METRES,
+  turningPlaceTurns,
+  type Turnaround,
+} from './turnarounds';
 
 /**
  * How far from the tip of the fold the apron is level with the road, in
@@ -152,6 +164,7 @@ export function turningPlacesAt(
   let places: SideRoad[] | undefined;
   for (const turn of turns) {
     if (!drawnWithin(turn.along, fromMetres, toMetres, profile.loop ? total : 0)) continue;
+    if (goesOnWithin(turn, fromMetres, toMetres, profile.loop ? total : 0)) continue;
     let ofRoute = built.get(profile);
     if (ofRoute === undefined) {
       ofRoute = new Map();
@@ -172,6 +185,18 @@ function drawnWithin(along: number, from: number, to: number, lap: number): bool
   if (!(lap > 0)) return along >= from && along <= to;
   const first = along + Math.ceil((from - along) / lap) * lap;
   return first <= to;
+}
+
+/**
+ * Whether the road drawn on `[from, to]`, an odometer's stretch, goes on past
+ * `turn` on another pass, so that it is no end there.
+ */
+function goesOnWithin(turn: Turnaround, from: number, to: number, lap: number): boolean {
+  return turn.beyond.some(
+    (piece) =>
+      distanceToRoadPiece(piece, turn.tipX, turn.tipZ) <= GOES_ON_WITHIN_METRES &&
+      (drawnWithin(piece.from, from, to, lap) || drawnWithin(piece.to, from, to, lap)),
+  );
 }
 
 /** One turnaround's apron. @see the module note */

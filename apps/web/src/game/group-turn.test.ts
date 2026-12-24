@@ -36,11 +36,21 @@ import {
 } from './group-turn';
 import type { RiderMarker } from './port';
 import { distanceToDrawnRoad } from './road-grid';
-import { headedReversalRoute, reversalRoute } from './route-fixtures-testing';
+import { backAndForthRoute, headedReversalRoute, reversalRoute } from './route-fixtures-testing';
 import type { RaceBotInput, SceneInput } from './scene';
-import { ROAD_WIDTH_METRES } from './terrain';
+import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
 import { TURNING_PLACE_FLAT_METRES } from './turning-place';
-import { bicyclesApart, inputAt, turnedRoute, type TurnedRoute } from './turnaround-testing';
+import { routeTurnarounds, type Turnaround } from './turnarounds';
+import {
+  bicyclesApart,
+  frameAt,
+  inputAt,
+  pastTheTip,
+  roadHeightAt,
+  turnedRoute,
+  turningPlacesOf,
+  type TurnedRoute,
+} from './turnaround-testing';
 
 const DEGREES = Math.PI / 180;
 
@@ -222,6 +232,31 @@ describe('a group goes round a turnaround without standing in each other — #47
       // And the camera stands on the rider and looks the way they go.
       expect(ridden.cameraOff).toBeLessThan(1e-9);
     });
+  });
+
+  it.each([
+    // The way on is drawn with the turn: no turning place, and road to go round on.
+    ['the way on in the frame', [1000, 900, 1500], 0],
+    // It is not: the road drawn ends there, in a turning place.
+    ['the way on 600 m of riding ahead', [1000, 700, 1500], 1],
+  ] as const)('and where the route later rides on past the turn: %s', (_name, marks, places) => {
+    const profile = backAndForthRoute(marks);
+    const origin = corridorOrigin(profile);
+    const turn = routeTurnarounds(profile, origin)[0] as Turnaround;
+    const route: TurnedRoute = { profile, origin, turn };
+    const formation = FORMATIONS[0] as Formation;
+    const frame = frameAt(route, turn.along);
+    expect(
+      turningPlacesOf(frame).filter((place) => place.junction.along === turn.along),
+    ).toHaveLength(places);
+    // The road DRAWN is under the arc's furthest place, or the turning place is.
+    const far = pastTheTip(turn, 4, 0);
+    expect(Number.isFinite(roadHeightAt(frame.corridor, far.x, far.z))).toBe(places === 0);
+    const ridden = rideThrough(route, formation);
+    expect(ridden.leastApart).toBeGreaterThan(0.08);
+    expect(ridden.offTheTarmac).toBeLessThanOrEqual(0);
+    expect(ridden.mostLean).toBeLessThanOrEqual(GROUP_TURN_LEAN_RADIANS + 0.5 * DEGREES);
+    expect(ridden.mostPace).toBeLessThan(1.35);
   });
 
   it('at a walking pace the lean is what that pace asks, not the fold’s', () => {

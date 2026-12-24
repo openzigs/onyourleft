@@ -155,7 +155,12 @@ import {
 import { finished, type Steps } from './steps';
 import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
 import { TURNING_PLACE_STREET_FROM_METRES } from './turning-place';
-import { pastATurnaround, turningPlaceTurns, type Turnaround } from './turnarounds';
+import {
+  distanceToRoadBeyond,
+  pastATurnaround,
+  roadEndTurns,
+  type Turnaround,
+} from './turnarounds';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -527,7 +532,8 @@ const ON_THE_APRON_SLACK_METRES = 1e-3;
  * all the same, because it is where a street comes out of a turning place
  * (`turning-place.ts`): past the end of the road at a turnaround, and at
  * least {@link TURNING_PLACE_STREET_FROM_METRES} from the tip of its fold, so
- * its square end is under the apron.
+ * its square end is under the apron. Only off the fold's own road: the verge
+ * keeps its clearance from another pass of the route beyond the turn.
  *
  * ⚠️ **What it was.** The route's own street, mapped on past where the route
  * turns back, kept `clearOfRoad` off the END of the road as it does off its
@@ -548,7 +554,8 @@ function fromATurningPlace(
   return (
     turn !== undefined &&
     Math.hypot(x - turn.tipX, z - turn.tipZ) >=
-      TURNING_PLACE_STREET_FROM_METRES - ON_THE_APRON_SLACK_METRES
+      TURNING_PLACE_STREET_FROM_METRES - ON_THE_APRON_SLACK_METRES &&
+    distanceToRoadBeyond(turn, x, z) >= clearOfRoad
   );
 }
 
@@ -657,7 +664,7 @@ function readingOf(
     // kilometre off, which an open-world ride holds eight of.
     touching: roadNeighbourhood(profile, origin, ARM_REACH_METRES),
     inSight: roadNeighbourhood(profile, origin, NEARBY_STREET_REACH_METRES),
-    turns: turningPlaceTurns(profile, origin),
+    turns: roadEndTurns(profile, origin),
     work: { units: 0 },
     footprints: undefined,
     known,

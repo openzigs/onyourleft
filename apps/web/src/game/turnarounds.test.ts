@@ -10,7 +10,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  backAndForthRoute,
   cornerRoute,
+  crossedBeyondRoute,
   hairpinRoute,
   headedReversalRoute,
   levelHairpinRoute,
@@ -21,14 +23,18 @@ import {
   REVERSAL_AT_METRES,
 } from './route-fixtures-testing';
 import { anchorScenery } from './scenery-anchor';
-import { corridorOrigin, drawnRoadPosition } from './terrain';
+import { corridorOrigin, drawnRoadPosition, ROAD_WIDTH_METRES } from './terrain';
 import {
+  distanceToRoadBeyond,
+  GOES_ON_WITHIN_METRES,
   pastATurnaround,
+  roadEndTurns,
   routeTurnarounds,
   turnaroundNear,
   turningPlaceTurns,
   type Turnaround,
 } from './turnarounds';
+import { TURNING_PLACE_FLAT_METRES } from './turning-place';
 
 const DEGREES = Math.PI / 180;
 
@@ -168,6 +174,59 @@ describe('which turnarounds are the end of a road — #4796', () => {
     anchorScenery(view, { seed: 7, origin: 0 });
     expect(routeTurnarounds(view, corridorOrigin(view))).toHaveLength(1);
     expect(turningPlaceTurns(view, corridorOrigin(view))).toHaveLength(0);
+  });
+});
+
+describe('a turnaround the route itself rides on past is no end of the road — #4796', () => {
+  /** Which of a route's turning points, metres up its road, are an end of it. */
+  const endsOf = (marks: readonly number[], bearing: number): readonly number[] => {
+    const profile = backAndForthRoute(marks, bearing);
+    const origin = corridorOrigin(profile);
+    expect(turningPlaceTurns(profile, origin)).toHaveLength(marks.length - 1);
+    return roadEndTurns(profile, origin).map((turn) => Math.round(Math.hypot(turn.x, turn.z)));
+  };
+
+  it.each([0, 33])('on a bearing of %i°', (bearing) => {
+    // Back for something, then on: neither turn is an end.
+    expect(endsOf([1000, 700, 1500], bearing)).toEqual([]);
+    // Hill repeats: the furthest only, whichever repeat it is on.
+    expect(endsOf([1000, 600, 1030, 600], bearing)).toEqual([1030]);
+    expect(endsOf([1030, 600, 1000, 600], bearing)).toEqual([1030]);
+    // A recording that steps back.
+    expect(endsOf([500, 480, 1500], bearing)).toEqual([]);
+    // Four metres further on the second repeat is still further.
+    expect(endsOf([1000, 600, 1004, 600], bearing)).toEqual([1004]);
+    // The same place twice is an end on both.
+    expect(endsOf([1000, 600, 1000, 600], bearing)).toEqual([1000, 1000]);
+  });
+
+  it('a road across the end is, where it touches the turning place, and not further off', () => {
+    for (const [beyond, isEnd] of [
+      [8, 0],
+      [9, 1],
+      [14, 1],
+    ] as const) {
+      const profile = crossedBeyondRoute(beyond);
+      expect(roadEndTurns(profile, corridorOrigin(profile)), String(beyond)).toHaveLength(isEnd);
+    }
+    // Its edge on the level part's, whatever either is made.
+    expect(GOES_ON_WITHIN_METRES).toBe(TURNING_PLACE_FLAT_METRES + ROAD_WIDTH_METRES / 2);
+  });
+
+  it('how far a place is from the road that goes on, and that the fold is not it', () => {
+    const [onward] = turningPlaceTurns(
+      backAndForthRoute([1000, 700, 1500]),
+      corridorOrigin(backAndForthRoute([1000, 700, 1500])),
+    ) as [Turnaround];
+    expect(distanceToRoadBeyond(onward, 6, onward.tipZ + 10)).toBeCloseTo(6, 2);
+    const profile = reversalRoute(172);
+    const end = onlyTurn(profile);
+    expect(end.beyond).toHaveLength(0);
+    expect(distanceToRoadBeyond(end, end.tipX, end.tipZ + 10)).toBe(Number.POSITIVE_INFINITY);
+    // Kept, as the turns are.
+    expect(roadEndTurns(profile, corridorOrigin(profile))).toBe(
+      roadEndTurns(profile, corridorOrigin(profile)),
+    );
   });
 });
 

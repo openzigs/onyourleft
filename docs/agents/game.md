@@ -3665,6 +3665,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ⚠️ **A route ride only** (§`turningPlaceTurns`): an
                         open-world view turns round where the rider pressed,
                         in the middle of a street drawn on both ways.
+                        ⚠️ **A turnaround is not always an END**: hill
+                        repeats with different turning points, or a recording
+                        that steps back, ride on through it on another pass
+                        (§`beyond`). The street and junction readers take
+                        §`roadEndTurns`, which leaves those out over the
+                        whole route; the apron is left out only of a frame
+                        that draws the road on through; a group goes round
+                        either way.
     src/game/turning-place.ts
                         the end of a road that turns back (#4796): a round
                         apron of tarmac about the tip of the fold, level with
