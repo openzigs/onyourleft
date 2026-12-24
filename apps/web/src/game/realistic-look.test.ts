@@ -12,6 +12,7 @@ import {
   CLEAR_DAY_LIGHT,
   GRADE_NEUTRAL_EXPOSURE,
   GRASS_TONE_DRY,
+  GRASS_TONE_FADE_METRES,
   GRASS_TONE_GLSL,
   GRASS_TONE_LUSH,
   gradedLook,
@@ -34,10 +35,12 @@ import {
   snowedTone,
   SOLVED_LIGHT,
   TARMAC_GLSL,
+  TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
   TARMAC_TONE_SHARE,
   tarmacColour,
   tarmacTone,
+  VERGE_BREAKUP_FADE_METRES,
   WEATHER_LIGHT,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
@@ -530,6 +533,15 @@ describe('the road’s program — #4639', () => {
     expect(fragment).toMatch(/oylToneNear\) \* roadWear;/);
   });
 
+  it('fades the tarmac’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    // `vViewPosition.z` is the metres in front of the camera ("reads a depth
+    // that grows in front of the camera" below holds three to that). Negated,
+    // it is under the fade's start for everything on screen.
+    expect(road().fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(TARMAC_TONE_FADE_METRES[0])}.0, ${String(TARMAC_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
+    );
+  });
+
   it('builds each part out of the program when it is off, under a key of its own', () => {
     const drawn = road();
     const noHue = road(true, true, false, true);
@@ -565,6 +577,38 @@ describe('the ground’s program — #4639', () => {
     expect(fragment).toContain(
       'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
     );
+  });
+
+  it('fades the grass’s tone by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      `float oylToneNear = 1.0 - smoothstep(${String(GRASS_TONE_FADE_METRES[0])}.0, ${String(GRASS_TONE_FADE_METRES[1])}.0, vViewPosition.z);`,
+    );
+  });
+
+  it('fades the worn verge’s break-up by the depth as three hands it over, not negated again — #4723', () => {
+    expect(ground(ALL_SURFACES).fragment).toContain(
+      'float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));',
+    );
+  });
+
+  it('fades the worn verge’s break-up between the two distances the browser gate’s probe reads it at — #4737', () => {
+    // The program writes the pair as literals. This holds them to the named
+    // pair the probe takes its strips from, whichever way the depth is read.
+    const [from, to] = VERGE_BREAKUP_FADE_METRES;
+    const fades = ground(ALL_SURFACES).fragment.match(
+      /float oylBreakup = mix\(0\.5, oylNoise\(vOylGround\.xz \* 0\.9\), 1\.0 - smoothstep\(([0-9.]+), ([0-9.]+), -?vViewPosition\.z\)\);/,
+    );
+    expect(fades?.slice(1)).toEqual([`${String(from)}.0`, `${String(to)}.0`]);
+    expect(to).toBeGreaterThan(from);
+  });
+
+  it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {
+    for (const { fragment } of [ground(ALL_SURFACES), ground({ treeLine: { value: 123 } })]) {
+      // Every read of `map`, however it is spelt: the near one and the mean.
+      expect(fragment.match(/\btexture(?:2D|Lod)?\(\s*map\s*,/g)).toHaveLength(2);
+      expect(fragment).toContain('vec3 oylTexel = oylNear;');
+      expect(fragment).not.toContain('oylFar');
+    }
   });
 
   it('does both to the GRASS: before the verge’s gravel, the rock and the parks’ paint are mixed in over it', () => {
@@ -722,9 +766,9 @@ describe('the ground under snow — #4710', () => {
       expect(fade).toBeGreaterThan(branch);
       expect(cut).toBeGreaterThan(fade);
       expect(multiplied).toBeGreaterThan(cut);
-      // No texture is read for it: the ground's own three reads of its map, as before.
+      // No texture is read for it: the ground's own two reads of its map.
       // #4728: the near one is the rung's biased read, moved down by the snow
-      // and by nothing with none; the far one and the mean are as they were.
+      // and by nothing with none; the mean is as it was.
       expect(
         fragment.split(
           'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;',
@@ -732,7 +776,8 @@ describe('the ground under snow — #4710', () => {
       ).toHaveLength(2);
       expect(fragment.split('uniform float oylSnowGrainLevels;')).toHaveLength(2);
       expect(fragment.split('texture(map,')).toHaveLength(2);
-      expect(fragment.split('texture2D(map,')).toHaveLength(2);
+      // #4723: the far sample's read is gone, and the near one is `texture(` now.
+      expect(fragment.split('texture2D(map,')).toHaveLength(1);
       expect(fragment.split('textureLod(map,')).toHaveLength(2);
       // And the bias it adds to is the one the rung writes, declared in this program.
       expect(fragment.split('uniform float oylTextureLodBias;')).toHaveLength(2);

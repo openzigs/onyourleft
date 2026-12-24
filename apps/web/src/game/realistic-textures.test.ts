@@ -5227,6 +5227,18 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       hazedFrom(stylised, renderer.HORIZON_HAZE_SHARE, frame.world.groundColour);
       expect(vergeSlush(realistic)).toBe(0);
 
+      // #4723, from #4724's review: a day when the winter and the snow cover
+      // DIFFER. On 20 January both are 1 here, so a ground told the winter in
+      // the snow cover's place read the same. On 1 March the winter is 0.43
+      // deep and the snow covers 0.35 of this town's ground.
+      const thawing = on(3, 1);
+      const thawingCover = snowCoverIn(frame.world, thawing.nature.winter);
+      expect(thawingCover).toBeGreaterThan(0.2);
+      expect(thawingCover).toBeLessThan(thawing.nature.winter - 0.05);
+      realistic.setSeason(thawing);
+      realistic.render(framed());
+      expect(groundSnow(realistic)).toBe(thawingCover);
+
       // And the realistic world's summer is today's ground, with bare roofs.
       realistic.setSeason(summer);
       realistic.render(framed());

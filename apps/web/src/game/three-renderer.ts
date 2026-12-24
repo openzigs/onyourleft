@@ -20822,10 +20822,12 @@ ${bounded ? 'flat varying float vRoadReach;' : ''}
 function roadWearFragment(bounded: boolean, varied = false): string {
   // #4639: the tarmac's tone, added to the wear BEFORE its clamp, so the
   // carriageway still moves by no more than `MAXIMUM_WEAR_SHARE`.
+  // #4723: three's vViewPosition is the view position NEGATED, so its z is
+  // the depth as it stands. Negated again, this fade never began.
   const tone = varied
     ? /* glsl */ `
   {
-    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, -vViewPosition.z);
+    float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, vViewPosition.z);
     if (oylToneNear > 0.0) {
       oylWorn += oylTarmacTone(
         oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
@@ -21152,11 +21154,13 @@ const GROUND_BLEND_MIX = /* glsl */ `
  * only inside the worn band, and no texture.
  *
  * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
- * reason: noise at a grazing angle aliases.
+ * reason: noise at a grazing angle aliases. #4723: by `vViewPosition.z`,
+ * which three hands over NEGATED, so it is the depth as it stands; negated
+ * again, neither fade ever began.
  */
 const GROUND_VARIATION = /* glsl */ `
 {
-  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, -vViewPosition.z);
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z);
   if (oylToneNear > 0.0) {
     float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
       + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
@@ -21170,7 +21174,7 @@ const GROUND_VARIATION = /* glsl */ `
   }
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
-    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, -vViewPosition.z));
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));
     diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
   }
 }
@@ -22628,10 +22632,15 @@ const NO_MOVING_CARS: readonly MovingCar[] = [];
  * `world.ts`'s ground colour, chosen per route, and the landform's own vertex
  * colours. Every grass on Poly Haven is the colour of the field it was
  * photographed in, and unmodified it made #457's world look dead — so the map
- * is divided by its own mean and multiplied by the world's colour. It is
- * sampled at two scales and blended by distance, which is the cheapest cure
- * for a tiling that reads as a grid at 150 m, and it keeps #460's field
- * patchwork (`withSurfaceDetail`) on top.
+ * is divided by its own mean and multiplied by the world's colour. It keeps
+ * #460's field patchwork (`withSurfaceDetail`) on top.
+ *
+ * ⚠️ It is read at ONE scale. #425 read it at a second, nine times as large,
+ * to blend in with distance against a tiling that reads as a grid at 150 m.
+ * That blend read the fragment's depth negated, so its share was nought at
+ * every distance and the second read was paid for and never drawn. #4723
+ * took the read out: the picture is the same to the pixel. What breaks the
+ * tiling up is `GROUND_DETAIL`'s mottle and the grass's tone (#4639).
  */
 export function photographicGroundMaterial(
   colour: Texture,
@@ -22731,9 +22740,7 @@ ${blended ? groundBlendShares(bounded) : ''}
   // moved by the snow: with no snow the bias is the rung's, to the bit. How
   // many levels is the view's to say, for its drawing buffer and its rung.
   vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;
-  vec3 oylFar = texture2D(map, vMapUv * 0.111 + vec2(0.37, 0.61)).rgb;
-  float oylFarShare = smoothstep(8.0, 120.0, -vViewPosition.z);
-  vec3 oylTexel = mix(oylNear, mix(oylNear, oylFar, 0.5) * 0.55 + oylFar * 0.45, oylFarShare);
+  vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a
   // quilt, fades to its mean with distance, and (#4728) what stays of it is

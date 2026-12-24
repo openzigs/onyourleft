@@ -221,7 +221,15 @@ import {
   valleyHazeFactor,
   type LinearColour,
 } from '../src/game/realistic-light';
-import { agxToneMapped, CLEAR_DAY_LIGHT, tarmacColour } from '../src/game/realistic-look';
+import {
+  agxToneMapped,
+  CLEAR_DAY_LIGHT,
+  GRASS_TONE_FADE_METRES,
+  SNOW_GRAIN_FADE_METRES,
+  tarmacColour,
+  TARMAC_TONE_FADE_METRES,
+  VERGE_BREAKUP_FADE_METRES,
+} from '../src/game/realistic-look';
 import type { ParkedCar } from '../src/game/parked-cars';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
@@ -9905,6 +9913,8 @@ export interface RealisticMeasurement {
   readonly surfaceLook: SurfaceLookMeasurement;
   /** #4682: the shade worked out on the device, read off the buffer. @see shadeProbe */
   readonly shade: ShadeMeasurement;
+  /** #4723: each distance fade of the road and the ground, read at known distances. @see distanceFadeProbe */
+  readonly distanceFades: DistanceFadeMeasurement;
   /** #1523: the wooded frame with the firs' depth pre-pass and without, read back. @see firPrepassProbe */
   readonly firPrepass: FirPrepassMeasurement;
   /** #1534: the vegetation drawn on a village's ground, cleared and not. @see settlementClearingProbe */
@@ -11018,6 +11028,350 @@ function surfaceLookProbe(
     grassBlue: blueMoved(grass),
     grassLargest: Math.max(...grass.map(shareMoved)),
   };
+}
+
+/** One strip of ground read off frames that differ in one thing — #4723. @see distanceFadeProbe */
+export interface FadeStation {
+  /**
+   * Metres in front of the camera along its line of sight of the ground drawn
+   * at the MIDDLE of the strip's row of pixels, which is where a fragment is
+   * shaded: what its view depth is. Not the point the strip was asked for,
+   * which far away is a row or more nearer. Where the ground is not level
+   * across the strip, the nearest of its middle and its two ends.
+   */
+  readonly metres: number;
+  /** The most any channel of any pixel of the strip differs between the two frames, in bytes. */
+  readonly most: number;
+  /** How many of the strip's pixels differ at all. */
+  readonly changed: number;
+  /**
+   * How many pixels the strip has that no nearer strip of the same read has:
+   * every pixel of the drawing buffer is counted once.
+   */
+  readonly pixels: number;
+  /** Whether the whole strip is in the frame. */
+  readonly inFrame: boolean;
+}
+
+/** One distance fade, read at strips nearer than it begins and further than it ends — #4723. */
+export interface FadeMeasurement {
+  /** Where the program says the fade begins and where it is complete, in metres in front of the camera. */
+  readonly metres: readonly [number, number];
+  readonly stations: readonly FadeStation[];
+}
+
+/** What {@link distanceFadeProbe} measures — #4723. */
+export interface DistanceFadeMeasurement {
+  /** The carriageway, with the surfaces' variation and without: the tarmac's tone. */
+  readonly tarmac: FadeMeasurement;
+  /** The grass past the worn verge, with the variation and without: the grass's tone. */
+  readonly grass: FadeMeasurement;
+  /**
+   * The worn verge on black ground, where it is all that is drawn, from where
+   * the rider is against from {@link FADE_SHIFT_METRES} further up the road:
+   * the verge's break-up, which is new every metre.
+   */
+  readonly verge: FadeMeasurement;
+  /** The ground under full snow, with its own photograph and with another in its place: the snow's grain. */
+  readonly snow: FadeMeasurement;
+  /** THE CONTROL for {@link snow}: the same strips with no snow, the two photographs again. */
+  readonly snowless: readonly FadeStation[];
+}
+
+const NO_FADE: FadeMeasurement = { metres: [0, 0], stations: [] };
+
+const NO_DISTANCE_FADES: DistanceFadeMeasurement = {
+  tarmac: NO_FADE,
+  grass: NO_FADE,
+  verge: NO_FADE,
+  snow: NO_FADE,
+  snowless: [],
+};
+
+/**
+ * How far up the road the second rider of {@link distanceFadeProbe} stands
+ * from the first: over half a cycle of the verge's break-up (0.9 cycles a
+ * metre), so its noise is new.
+ */
+const FADE_SHIFT_METRES = 0.6;
+
+/**
+ * How many times the page's own frame {@link distanceFadeProbe} draws on,
+ * each way: **2**, so 1 280 × 720. On the page's 640 × 360 a row of pixels
+ * 165 m out is 50 m of road, and the tarmac past its fade's end was four
+ * pixels (#4737's review). Here it is 38, of which a fade that never begins
+ * moves 10. ⚠️ Not 3: that read 100 and moved 34, and the probe then took
+ * 22.8 s of the page's load on CI's runner, where at the page's own frame
+ * it took 2.3 s. The load's budget is not this probe's to spend.
+ */
+const FADE_FRAME_SCALE = 2;
+
+/** Metres up the road from the rider, `count` of them from `from` every `step`. */
+const stationsAhead = (from: number, step: number, count: number): number[] =>
+  Array.from({ length: count }, (_, index) => from + index * step);
+
+/**
+ * Each distance fade of the road's and the ground's programs, read at known
+ * distances — #4723.
+ *
+ * ⚠️ **Why this exists.** Four fades read the fragment's depth as
+ * `-vViewPosition.z`. three hands the fragment its view position already
+ * negated, so that is under zero for everything on screen and none of the
+ * four ever began. Their tests held the program's text and each function's
+ * arithmetic, and passed. This draws the frame and reads it.
+ *
+ * The level road with nothing standing beside it and NO FOG (the frame's
+ * world is handed with a fog density of nought), so that what a term draws
+ * 200 m away reaches the screen as strongly as what it draws beside the
+ * camera. Each strip is part of one row of pixels about a point on the ground,
+ * on a frame {@link FADE_FRAME_SCALE} times the page's each way. Its metres
+ * are the depth along the camera's line of sight of the ground at the MIDDLE
+ * of that row, worked out from the camera's rig: a fragment is shaded at its
+ * pixel's middle, so that is what `vViewPosition.z` is for every pixel of
+ * a strip of level ground (and the nearest of the strip's middle and ends
+ * where the ground beside the road is not level). ⚠️ Far away that is not
+ * the point asked for: a row is tens of metres of ground, and the middle of
+ * the row a point rounds to is the same distance or further, never nearer.
+ * So past each fade's end a point is
+ * asked for every metre, each pixel is counted ONCE whatever the number of
+ * points that land on it, and a strip is past the end only if its row's
+ * middle is. A fade is read as the difference between frames that differ in
+ * the one thing it fades:
+ *
+ * - **the tarmac's tone, the grass's tone**: the surfaces' variation built
+ *   in, and not ({@link realisticSurfacesOf}), on mid-grey ground, which
+ *   the tone moves the most bytes of. Past a fade's end the term is skipped,
+ *   so the two frames are the same there to the byte.
+ * - **the verge's break-up**: on BLACK ground, evened, the worn verge's
+ *   earth is the only thing the ground's program draws, and the break-up is
+ *   29 % of it either way. Two riders {@link FADE_SHIFT_METRES} apart: on a
+ *   level, straight road that moves every pixel's ground the same way and
+ *   changes nothing else, so what differs is the break-up's noise.
+ * - **the snow's grain**: the ground under full snow with its own
+ *   photograph, and with its normal map put in the photograph's place. Past
+ *   the fade's end the snow is drawn from the photograph's mean over itself,
+ *   which is 1 whatever the photograph, so the two frames are the same.
+ *   THE CONTROL is the same pair with no snow.
+ *
+ * ⚠️ **These terms are faint, and that is measured**: in the product's own
+ * air and on its own green the tones move a byte or two beside the camera.
+ * So the spec holds counts of changed pixels and exact equality past a
+ * fade's end, never a size in bytes.
+ */
+function distanceFadeProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  base: SceneFrame,
+  further: SceneFrame,
+  top: QualitySettings,
+  page: { readonly width: number; readonly height: number },
+): DistanceFadeMeasurement {
+  const bare = (frame: SceneFrame, groundColour: number): SceneFrame => ({
+    ...frame,
+    markers: [],
+    scatter: [],
+    streets: [],
+    world: { ...frame.world, fogDensity: 0, groundColour },
+  });
+  // Sized through the view (@see realisticProbe), and put back before this returns.
+  view.resize(page.width * FADE_FRAME_SCALE, page.height * FADE_FRAME_SCALE);
+  const grey = bare(base, 0x808080);
+  const { eye, target } = cameraRig(grey.camera);
+  const sight = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  const forward = {
+    x: (target.x - eye.x) / sight,
+    y: (target.y - eye.y) / sight,
+    z: (target.z - eye.z) / sight,
+  };
+  // The camera's up, per metre of depth, as `inTheFrame` has it: only its
+  // height matters here, because the camera's right is level.
+  const upY = grey.camera.headingX * forward.x + grey.camera.headingZ * forward.z;
+  const halfTangent = verticalHalfTangent(canvas.width / canvas.height);
+  const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+  // How much of a metre up the level road is a metre of depth.
+  const level = Math.hypot(forward.x, forward.z);
+  const depthOf = (point: { readonly x: number; readonly y: number; readonly z: number }): number =>
+    (point.x - eye.x) * forward.x + (point.y - eye.y) * forward.y + (point.z - eye.z) * forward.z;
+  const onGround = (ahead: number, across: number) => {
+    const flat = onTheRoad(grey, ahead, across);
+    return groundUnder(grey.terrain.mesh, grey.corridor.centre, flat.x, flat.z, under)
+      ? { ...flat, y: under.y }
+      : flat;
+  };
+  /**
+   * Strips about points `aheads` metres up the road and `across` metres right
+   * of its centre line, `reach` metres wide either side. `seen` is the pixels
+   * of the buffer an earlier strip of the same read has: a strip keeps only
+   * its new ones, and a strip with none is left out.
+   */
+  const stations = (
+    across: number,
+    reach: number,
+    aheads: readonly number[],
+    seen = new Set<number>(),
+  ) =>
+    aheads.flatMap((ahead) => {
+      const asked = onGround(ahead, across);
+      const y = Math.round(pixelFor(grey, canvas, asked).y);
+      // The ground at the row's MIDDLE, which is what is drawn in it: the ray
+      // through `y + 0.5` meets ground of a height this far out.
+      const rise = ((2 * (y + 0.5)) / canvas.height - 1) * halfTangent;
+      const depthAt = (height: number): number => (height - eye.y) / (forward.y + rise * upY);
+      // And the strip is laid out THERE, not at the point asked for: far away
+      // the two are a row apart, where a metre is fewer pixels, and a strip as
+      // wide as the nearer point's would spill onto the paint beside the lane.
+      const there = ahead + (depthAt(asked.y) - depthOf(asked)) / level;
+      const drawn = onGround(there, across);
+      const centre = pixelFor(grey, canvas, drawn);
+      const edge = pixelFor(grey, canvas, {
+        ...onTheRoad(grey, there, across + reach),
+        y: drawn.y,
+      });
+      // Ground is not level away from the road, and higher ground in a row is
+      // nearer ground: the strip's metres are its NEAREST, of its middle and
+      // its two ends, so that "past a fade's end" is true of all of it.
+      const metres = Math.min(
+        depthAt(drawn.y),
+        depthAt(onGround(there, across - reach).y),
+        depthAt(onGround(there, across + reach).y),
+      );
+      // `reach` metres either side as whole pixels, the outermost one's far
+      // edge within the reach; at least the one pixel.
+      const half = Math.max(
+        0,
+        Math.min(12 * FADE_FRAME_SCALE, Math.floor(Math.abs(edge.x - centre.x) - 0.5)),
+      );
+      const x = Math.round(centre.x) - half;
+      const width = half * 2 + 1;
+      const inFrame = x >= 0 && y >= 0 && x + width <= canvas.width && y < canvas.height;
+      const columns: number[] = [];
+      for (let column = x; column < x + width; column += 1) {
+        const pixel = y * canvas.width + column;
+        if (seen.has(pixel)) continue;
+        seen.add(pixel);
+        columns.push(column);
+      }
+      return columns.length === 0 ? [] : [{ metres, y, columns, inFrame }];
+    });
+  // A scene is settled on the page's own frame and drawn ONCE on the large
+  // one before it is read: what settles (a program built, a window baked) does
+  // not depend on the frame's size, and a large frame is four of the page's to
+  // draw. Four large frames a scene made this probe three times its cost.
+  const whole = (scene: SceneFrame): Uint8Array => {
+    view.resize(page.width, page.height);
+    for (let at = 0; at < 3; at += 1) view.render(scene);
+    view.resize(page.width * FADE_FRAME_SCALE, page.height * FADE_FRAME_SCALE);
+    view.render(scene);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  const compared = (
+    places: ReturnType<typeof stations>,
+    one: Uint8Array,
+    other: Uint8Array,
+  ): FadeStation[] =>
+    places.map(({ metres, y, columns, inFrame }) => {
+      let most = 0;
+      let changed = 0;
+      if (inFrame) {
+        for (const column of columns) {
+          const index = (y * canvas.width + column) * 4;
+          let apart = 0;
+          for (let channel = 0; channel < 3; channel += 1) {
+            apart = Math.max(
+              apart,
+              Math.abs((one[index + channel] ?? 0) - (other[index + channel] ?? 0)),
+            );
+          }
+          most = Math.max(most, apart);
+          if (apart > 0) changed += 1;
+        }
+      }
+      return { metres, most, changed, pixels: columns.length, inFrame };
+    });
+  // Past a fade's end, a point every metre from the end itself: a strip is
+  // kept where it lands on a row no nearer point did, and the spec takes as
+  // "past the end" the strips whose own metres are.
+  const past = (fade: readonly [number, number], until: number): number[] =>
+    stationsAhead(fade[1], 1, until - fade[1] + 1);
+  // The left lane, clear of the rider, of both painted lines and of the verge.
+  // Past the fade's end both lanes, and each from 0.3 m off the centre line to
+  // 3.1 m: a lane is only a few pixels wide out there, and that far up the
+  // road it is seen over the rider's head. The grass right of the road,
+  // past the worn verge, and a wider strip of it where it is far and a metre
+  // is a pixel or two. The worn verge beside the road's left edge.
+  const laneSeen = new Set<number>();
+  const lane = [
+    ...stations(-1.7, 1, [6, 12, 20, 30, 45], laneSeen),
+    ...stations(-1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
+    ...stations(1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
+  ];
+  const fieldSeen = new Set<number>();
+  const field = [
+    ...stations(10, 2.5, [6, 12, 20, 30, 45, 60, 80], fieldSeen),
+    ...stations(20, 10, past(GRASS_TONE_FADE_METRES, 600), fieldSeen),
+  ];
+  // The worn verge left of the road: 1.2 m off its edge and 0.3 m either side
+  // near the camera, and past the fade's end both verges, 1.5 m off and 0.6 m
+  // either side, because a verge is a few pixels wide out there.
+  // ⚠️ Not nearer the road: the ground falls a quarter of a metre in the first
+  // 0.7 m beside it, and from this camera, 2 m up, the road's edge hides that
+  // bank on the far side: a point on it is drawn over by the edge line. And
+  // not past 150 m up the road: the landform's far end is in those rows, and
+  // it moves with the rider.
+  const edge = ROAD_WIDTH_METRES / 2;
+  const wornSeen = new Set<number>();
+  const wornFar = past(VERGE_BREAKUP_FADE_METRES, 150);
+  const worn = [
+    ...stations(-(edge + 1.2), 0.3, [4, 6, 8, 10, 12, 14], wornSeen),
+    ...stations(-(edge + 1.5), 0.6, wornFar, wornSeen),
+    ...stations(edge + 1.5, 0.6, wornFar, wornSeen),
+  ];
+  const snowy = stations(8, 1.2, [2, 4, 6, 12, 20, ...past(SNOW_GRAIN_FADE_METRES, 120)]);
+
+  realisticSurfacesOf(view, { ...SURFACES_DRAWN, variation: false });
+  const plain = whole(grey);
+  realisticSurfacesOf(view, SURFACES_DRAWN);
+  const varied = whole(grey);
+
+  // 16 is past every map's smallest mip: the normal map is flat, so the light is too.
+  view.setQuality({ ...top, textureLodBias: 16 });
+  const earth = whole(bare(base, 0x000000));
+  const earthFurther = whole(bare(further, 0x000000));
+  view.setQuality(top);
+
+  // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
+  const snow = { ...grey.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snowed: SceneFrame = {
+    ...grey,
+    world: { ...grey.world, snow, groundColour: groundColourIn({ snow }, 0) },
+  };
+  const ownSnowed = whole(snowed);
+  // Read after the surfaces are put back, which builds the ground's material again.
+  const ground = (
+    view as unknown as { readonly terrainMesh?: { material: { map: unknown; normalMap: unknown } } }
+  ).terrainMesh?.material;
+  let otherSnowed = ownSnowed;
+  let otherGrass = varied;
+  if (ground !== undefined) {
+    const own = ground.map;
+    ground.map = ground.normalMap;
+    otherSnowed = whole(snowed);
+    otherGrass = whole(grey);
+    ground.map = own;
+  }
+  // Compared BEFORE the view is put back: a strip's pixels are found by the
+  // width of the buffer they were read from.
+  const measured: DistanceFadeMeasurement = {
+    tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
+    grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
+    verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
+    snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
+    snowless: compared(snowy, varied, otherGrass),
+  };
+  view.resize(page.width, page.height);
+  view.render(base);
+  return measured;
 }
 
 /**
@@ -12688,6 +13042,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   surfaceBounds: NO_SURFACE_BOUNDS,
   surfaceLook: NO_SURFACE_LOOK,
   shade: NO_SHADE,
+  distanceFades: NO_DISTANCE_FADES,
   firPrepass: NO_FIR_PREPASS,
   settlementClearing: NO_SETTLEMENT_CLEARING,
   gantry: NO_GANTRY,
@@ -14217,6 +14572,20 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const surfaceLook = surfaceLookProbe(view, gl, canvas, riding);
   phaseEnds('realistic: surface look — #4639');
 
+  // #4723: each distance fade of the road and the ground, at known distances.
+  // Before the shade's probe, which bakes a window of its own: this one
+  // builds the surfaces again, and that leaves a window with nothing baked.
+  const distanceFades = distanceFadeProbe(
+    view,
+    gl,
+    canvas,
+    riding(level, 400),
+    riding(level, 400 + FADE_SHIFT_METRES),
+    top,
+    { width: WIDTH, height: HEIGHT },
+  );
+  phaseEnds('realistic: distance fades — #4723');
+
   // #4682: one tree's shade, under two windows, and a file's.
   const shade = shadeProbe(view, gl, canvas, riding);
   phaseEnds('realistic: shade — #4682');
@@ -14823,6 +15192,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     surfaceBounds,
     surfaceLook,
     shade,
+    distanceFades,
     firPrepass,
     settlementClearing,
     gantry,
