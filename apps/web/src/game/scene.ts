@@ -282,7 +282,7 @@ import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
-import { wallGaps } from './parapet-mouths';
+import { somethingJoinsAt, wallGaps } from './parapet-mouths';
 import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -1478,6 +1478,18 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     footways,
     streets,
     scenery: items,
+    // #4832: and none across the way a path or a driveway takes to the road.
+    joinsAt: (along, side) =>
+      somethingJoinsAt(
+        {
+          profile: input.profile,
+          origin: input.origin,
+          corridor: input.footwaysOff === true ? undefined : input.worldCorridor,
+          buildings: input.mappedBuildings,
+        },
+        along,
+        side,
+      ),
   });
   // #3279: the road signs placed from the route along this frame's road,
   // off its side roads, its driveways and its village pavements.
