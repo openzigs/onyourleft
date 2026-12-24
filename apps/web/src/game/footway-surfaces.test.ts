@@ -839,6 +839,34 @@ describe('the belt — #2972', () => {
     belt.dispose();
   });
 
+  it('carries a piece’s attributes while it holds no piece, so the program built before the ride is the one a footway is drawn with — #4721', () => {
+    // What three keys a program on, of a geometry (`WebGLPrograms.js`): which
+    // attributes it carries, and how many parts its colour has.
+    const keyed = (belt: FootwayBelt): string[] => [
+      ...Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      belt.mesh.geometry.index === null ? 'unindexed' : 'indexed',
+    ];
+    const belt = new FootwayBelt();
+    // As the view makes it, before any frame.
+    const made = keyed(belt);
+    // A ride's first frame with no footway in view, which `prepare` builds programs from.
+    belt.update(NO_FOOTWAYS);
+    const empty = keyed(belt);
+    expect(belt.mesh.visible).toBe(false);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+    // And the footways of a frame.
+    belt.update(pieces);
+    expect(belt.mesh.visible).toBe(true);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBeGreaterThan(0);
+    const held = keyed(belt);
+    expect(held).toEqual(['color/3', 'normal/3', 'position/3', 'indexed']);
+    expect(made).toEqual(held);
+    expect(empty).toEqual(held);
+    belt.dispose();
+  });
+
   it('uploads nothing when the set is the same, and draws nothing when there is none', () => {
     const belt = new FootwayBelt();
     belt.update(pieces);

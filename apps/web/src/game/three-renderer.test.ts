@@ -145,6 +145,8 @@ import {
   sceneryFitMetres,
   SCATTER_LATERAL_METRES,
   ScatterBelt,
+  HorizonRing,
+  SkyBackdrop,
   threeGameRenderer,
   WorldLamps,
   LIT_COLOURS,
@@ -1561,6 +1563,27 @@ describe('the verge and the camera cone — #355, re-derived for #423 and #424',
 
     expect(blankFrames).toBeLessThan(count / 5);
     expect(blankFrames).toBeGreaterThan(0);
+  });
+});
+
+describe('a stylised view holds no realistic sky — #4750', () => {
+  it('puts the sky’s mesh in no scene, hidden or not, when it is made, stepped down or drawn', () => {
+    // `prepare` compiles hidden objects too, and the sky's program does not
+    // compile without a photograph. `sky-backdrop.test.ts` has the rest.
+    const added = vi.spyOn(SkyBackdrop.prototype, 'addTo');
+    const hills = vi.spyOn(HorizonRing.prototype, 'addTo');
+    try {
+      const view = threeGameRenderer.create(document.createElement('canvas'), qualitySettings(0));
+      view.setQuality(qualitySettings(1));
+      view.render(frameWithScatter());
+      view.destroy();
+      // Non-vacuity: the hills are put in as the view is made, so this sees what is.
+      expect(hills).toHaveBeenCalledTimes(1);
+      expect(added).not.toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      hills.mockRestore();
+    }
   });
 });
 
