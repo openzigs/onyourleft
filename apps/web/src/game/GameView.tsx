@@ -1586,6 +1586,11 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
   begin?.();
 }
 
+/** Whether a rung draws the ground cover beside the road, and so whether a frame plans it (#4642). */
+function drawsGroundCover(rung: QualitySettings): boolean {
+  return rung.world === 'realistic' && rung.scenery.groundCover;
+}
+
 /** Whether a rung draws the cars driving on the road: it draws people, and the parked cars (#4554). */
 function drawsMovingCars(rung: QualitySettings): boolean {
   return rung.world === 'realistic' && rung.people > 0 && rung.scenery.parkedCars;
@@ -3093,6 +3098,11 @@ function GameScreen({
   const roundCarsDrawnRef = useRef<boolean>(
     drawsMovingCars(qualitySettings(INITIAL_QUALITY.level)),
   );
+  /**
+   * #4642: whether the rung draws the ground cover beside the road, held the
+   * way {@link scatterItemsRef} is: off, no frame plans a piece nobody sees.
+   */
+  const groundCoverRef = useRef<boolean>(drawsGroundCover(qualitySettings(INITIAL_QUALITY.level)));
   /**
    * The rung's frame cap — #476 — held the way {@link scatterItemsRef} is, for
    * the same reason: the loop does not re-run on a rung change.
@@ -6814,6 +6824,9 @@ function GameScreen({
           structureItems: structureItemsRef.current,
           // #1541: the people the rung draws — none but on the realistic top rung.
           people: peopleRef.current,
+          // #4642: the tufts, flowers, leaves and stones beside the road, on a
+          // rung that draws them. Scenery only.
+          groundCover: groundCoverRef.current,
           // #2969: and on both verges of a built-in level's round, which maps
           // no footway and builds no village street.
           vergeWalkers: deliveryRef.current?.onLevel === true,
@@ -7415,6 +7428,7 @@ function GameScreen({
     structureItemsRef.current = settings.structureItems;
     peopleRef.current = settings.people;
     roundCarsDrawnRef.current = drawsMovingCars(settings);
+    groundCoverRef.current = drawsGroundCover(settings);
     // #476: the loop reads this on its next animation frame.
     frameCapRef.current = settings.frameCap;
     viewRef.current?.setQuality(settings);

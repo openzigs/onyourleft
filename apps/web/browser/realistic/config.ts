@@ -159,6 +159,11 @@ export type Layer = (typeof LAYERS)[number];
  *   building or street, and so no car: the village's frozen frame is the
  *   same either way. A `delivery=` round has none either, whatever this says:
  *   its parked cars are its own obstacles.
+ * - `ground-cover` — #4642: the grass tufts, wild flowers, fallen leaves and
+ *   small stones beside the road (`ground-cover.ts`), in ONE draw call of
+ *   their own (`three-renderer.ts` §`GroundCoverBelt`), on the top rung only
+ *   (`quality.ts` §`SCENERY_STOPS_AT`). Off plans none, which is the ground
+ *   before #4642 to the pixel: the owner's BY-EYE before and the COST pair.
  * - `field-life` — #3286: the cows and sheep grazing on the mapped meadows
  *   and grassland, and the round bales on the mapped farmland in late summer
  *   and autumn (`field-life.ts`), in ONE draw call of their own
@@ -670,6 +675,7 @@ export const LEVERS = [
   'park-dressing',
   'parked-cars',
   'field-life',
+  'ground-cover',
   'people',
   'road-wear',
   'roadside-models',

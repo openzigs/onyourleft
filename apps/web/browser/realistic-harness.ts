@@ -141,6 +141,7 @@ import {
   setRealisticTrees,
   threeGameRenderer,
   fieldLifeStatsOf,
+  groundCoverStatsOf,
   parkedCarStatsOf,
   villageHouseStatsOf,
   villageModelsShownOf,
@@ -150,6 +151,7 @@ import {
   lotRealismOf,
   type MappedBuildingStats,
   type FieldLifeStats,
+  type GroundCoverStats,
   type ParkedCarStats,
   type VillageHouseStats,
 } from '../src/game/three-renderer';
@@ -381,6 +383,14 @@ declare global {
   interface Window {
     __oylRealisticEarly?: EarlyRecord;
     /**
+     * #4642: what the ground cover changes on the page's last frame, drawn
+     * again without it, with it, and without it once more: the pixels the
+     * cover is (`seen`), and the pixels that differ between the two frames
+     * WITHOUT it (`left`), which is none unless taking the cover off a frame
+     * leaves something of it behind. Absent until the first frame.
+     */
+    __oylRealisticCoverSeen?: () => { readonly seen: Sighting; readonly left: Sighting };
+    /**
      * #2453: what ONE Delivery house marker or ONE lap-race pick-up point
      * `aheadMetres` up the road changes on the page's last frame, drawn again
      * without it and with it. Absent until the first frame. @see realistic/sighting.ts
@@ -527,6 +537,13 @@ declare global {
        * until one carries a piece on a rung that draws field life.
        */
       readonly fieldLife?: FieldLifeStats;
+      /**
+       * #4642: the ground cover the view's belt drew on the last frame before
+       * the result was published (`three-renderer.ts` §`groundCoverStatsOf`).
+       * Absent until a realistic frame; all noughts on a rung that draws none
+       * and with `levers=-ground-cover`.
+       */
+      readonly groundCover?: GroundCoverStats;
       /**
        * #1815: what the view's Delivery belt drew on the last frame before the
        * result was published, read back off its instances
@@ -1006,6 +1023,12 @@ async function run(): Promise<void> {
       parkedCarsOff: config.leversOff.includes('parked-cars') || config.delivery !== undefined,
       // #3286's pair: no cow, sheep or bale in the mapped fields.
       fieldLifeOff: config.leversOff.includes('field-life'),
+      // #4642: the ground cover on a realistic rung that draws it, as
+      // `GameView` passes it — and its pair, none.
+      groundCover:
+        !config.leversOff.includes('ground-cover') &&
+        worldRung(state).world === 'realistic' &&
+        worldRung(state).scenery.groundCover,
       // #2389's pair: no course dressing along the road.
       dressingOff: config.leversOff.includes('dressing'),
       // #3283's pair: no pacer, and the free ride's moving cars in its place.
@@ -1098,6 +1121,7 @@ async function run(): Promise<void> {
       const villageHouses = villageHouseStatsOf(view);
       const parkedCars = parkedCarStatsOf(view);
       const fieldLife = fieldLifeStatsOf(view);
+      const groundCover = groundCoverStatsOf(view);
       const mapped = mappedBuildingStatsOf(view)?.stats;
       const delivery =
         config.delivery === undefined
@@ -1117,6 +1141,7 @@ async function run(): Promise<void> {
         ...(villageHouses === undefined ? {} : { villageHouses }),
         ...(parkedCars === undefined ? {} : { parkedCars }),
         ...(fieldLife === undefined ? {} : { fieldLife }),
+        ...(groundCover === undefined ? {} : { groundCover }),
         ...(mapped === undefined ? {} : { mapped }),
         ...(delivery === undefined ? {} : { delivery }),
         // #3281: and an ordinary ride's look, read back the same way — always,
@@ -1230,6 +1255,8 @@ async function run(): Promise<void> {
             distance: along,
             elapsed: 0,
             rung,
+            // #4642: the ground cover on the rung that draws it, as the loop passes it.
+            groundCover: rung.world === 'realistic' && rung.scenery.groundCover,
             ...(town === undefined ? {} : { town }),
           }),
         );
@@ -1276,6 +1303,25 @@ async function run(): Promise<void> {
     const seen = changedPixels(without, read(), width, height);
     // The frame with the piece, as a PNG, before the next frame draws over it.
     return photograph ? { ...seen, photo: canvas.toDataURL('image/png') } : seen;
+  };
+  // #4642: the last frame without its ground cover, with it, and without it
+  // again, read back between the renders of this one call.
+  window.__oylRealisticCoverSeen = () => {
+    if (drawn === undefined || gl === null) throw new Error('no frame has been drawn yet');
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const read = (): Uint8Array => {
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    const bare: SceneFrame = { ...drawn, groundCover: undefined };
+    view.render(bare);
+    const without = read();
+    view.render(drawn);
+    const seen = changedPixels(without, read(), width, height);
+    view.render(bare);
+    return { seen, left: changedPixels(without, read(), width, height) };
   };
   /**
    * #3281: frames drawn before the looks are read — the realistic rung's
