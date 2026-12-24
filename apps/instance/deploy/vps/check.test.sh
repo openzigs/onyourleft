@@ -20,18 +20,18 @@
 # 100.64.0.0/10, are built from their octets when the suite runs. No real
 # address is written anywhere, here or in check.sh.
 #
-# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|backup|outside]
+# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|stack|cap|backup|outside]
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# --part host | backup | outside: one of three parts, as CI runs them side by
-# side; no argument runs every case.
+# --part host | stack | cap | backup | outside: one of five parts, as CI runs
+# them side by side; no argument runs every case.
 PART=''
 if [ "${1:-}" = --part ]; then
   PART="${2:-}"
-  case "${PART}" in host | backup | outside) ;; *)
-    printf 'usage: check.test.sh [--part host|backup|outside]\n' >&2
+  case "${PART}" in host | stack | cap | backup | outside) ;; *)
+    printf 'usage: check.test.sh [--part host|stack|cap|backup|outside]\n' >&2
     exit 2
     ;;
   esac
@@ -46,7 +46,10 @@ out=""
 code=0
 
 cleanup() { [ -n "${tmp}" ] && rm -rf "${tmp}"; }
-trap cleanup EXIT
+# BUILT: each all-good fixture as its builder wrote it the first time, which
+# every later case starts from a copy of (fresh, below).
+BUILT="$(mktemp -d)"
+trap 'cleanup; rm -rf "${BUILT}"' EXIT
 
 ok() {
   pass=$((pass + 1))
@@ -81,7 +84,9 @@ write_fake() {
 #!/usr/bin/env bash
 F="${OYL_FAKE_FIX}"
 last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
-case "$(basename "$0")" in
+# Its own name by expansion, not `basename`: check.sh runs a fake about a
+# hundred times a case, and that was a process each time (#4786).
+case "${0##*/}" in
   id) cat "${F}/uid" ;;
   ufw) cat "${F}/ufw-status" ;;
   tailscale) cat "${F}/tailscale-prefs" ;;
@@ -96,7 +101,7 @@ case "$(basename "$0")" in
   # `-S DOCKER-USER` or `-S FORWARD`; `--version` the backend's (#3873).
   iptables | ip6tables)
     family=4
-    [ "$(basename "$0")" = iptables ] || family=6
+    [ "${0##*/}" = iptables ] || family=6
     case "$1 ${2:-}" in
       '--version ') cat "${F}/version-${family}" ;;
       '-S FORWARD') cat "${F}/forward-${family}" ;;
@@ -282,14 +287,76 @@ lastlog_record() {
   pad "$2" 256
 }
 
-# --- inside ----------------------------------------------------------------
-
-new_inside() {
+# fresh <name> <builder>: a new ${tmp} holding the all-good fixture <builder>
+# writes, for one case to change. The builder runs once (#4786): it is some
+# 400 processes, a `put` a file, and it writes the same files every time, so
+# the first case's are kept in ${BUILT} as they were before any case touched
+# them, and every later case starts from a copy. The copy is not `-p`: every
+# file is as new as the builder would have made it, which check.sh reads (the
+# host-metrics file must be fresh). No case writes under ${BUILT}; the cases
+# under "the built fixture" hold both halves.
+fresh() {
   cleanup
   tmp="$(mktemp -d)"
-  write_fake
   F="${tmp}/fix"
   ROOT="${tmp}/root"
+  if [ -d "${BUILT}/$1" ]; then
+    cp -RP "${BUILT}/$1/." "${tmp}/"
+    return
+  fi
+  "$2"
+  mkdir "${BUILT}/$1" && cp -RP "${tmp}/." "${BUILT}/$1/"
+}
+
+# same_files <dir> <dir>: the two trees hold the same files with the same
+# bytes, with what differs in $out. The rotated log is compared unpacked: gzip
+# writes the second it ran into the packed one.
+same_files() {
+  local gz=root/var/log/auth.log.2.gz
+  out="$(diff -r -x "${gz##*/}" "$1" "$2" 2>&1)" || return 1
+  # The outside fixture has no log at all; one in a single tree is a difference.
+  [ -e "$1/${gz}" ] || [ -e "$2/${gz}" ] || return 0
+  out="$(diff <(gzip -dc "$1/${gz}" 2> /dev/null) <(gzip -dc "$2/${gz}" 2> /dev/null) 2>&1)"
+}
+
+# built_fixture <case prefix> <new_…> <build_…>: the two cases that hold fresh,
+# for one fixture. A copy is the builder's files, byte for byte, read against
+# a second run of the builder; and a case that changes, removes and adds files
+# in its copy leaves the next case's as the builder wrote it.
+built_fixture() {
+  local copied again
+  "$2"
+  copied="${tmp}"
+  tmp="$(mktemp -d)"
+  F="${tmp}/fix"
+  ROOT="${tmp}/root"
+  "$3"
+  again="${tmp}"
+  if same_files "${copied}" "${again}"; then
+    ok "$1: the built fixture: a case's copy is what the builder writes, file for file"
+  else
+    bad "$1: the built fixture: a case's copy is what the builder writes, file for file"
+  fi
+  tmp="${copied}"
+  F="${tmp}/fix"
+  ROOT="${tmp}/root"
+  printf 'changed\n' >> "${tmp}/bin/fake"
+  rm -rf "${F}"
+  : > "${ROOT}/added"
+  "$2"
+  if same_files "${tmp}" "${again}"; then
+    ok "$1: the built fixture: what a case does to its copy reaches no later case"
+  else
+    bad "$1: the built fixture: what a case does to its copy reaches no later case"
+  fi
+  rm -rf "${again}"
+}
+
+# --- inside ----------------------------------------------------------------
+
+new_inside() { fresh inside build_inside; }
+build_inside() {
+  write_fake
   mkdir -p "${F}" "${ROOT}/var/log/journal" "${ROOT}/var/lib/apt/periodic" "${ROOT}/etc/docker" \
     "${ROOT}/run/systemd/resolve" "${ROOT}/etc/default"
   printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n' > "${ROOT}/etc/default/ufw"
@@ -718,8 +785,16 @@ edit() {
   mv "$1.edit" "$1"
 }
 
-# --part splits the cases in three for CI's concurrent vps step (rules.yml):
-# the host's inside lines, the off-box backup's lines, and --outside.
+# --part splits the cases in five for CI's concurrent vps step (rules.yml):
+# the host's inside lines in three (the host's own, the compose stack's with
+# alerting, and the connection cap's: `host` alone was 172 cases one after
+# another and the step's long pole, #4786), the off-box backup's lines, and
+# --outside. A part starts from what the part before it leaves in the shell,
+# so the whole suite and the five parts run each case alike.
+
+# The lines before the off-box backup's, which the three host parts run.
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+
 if part host; then
 
 new_inside
@@ -731,10 +806,11 @@ else
   bad "inside: the all-good fixture prints one PASS per check"
 fi
 
+built_fixture inside new_inside build_inside
+
 # From here each case runs the lines before the off-box backup's, the ones
 # these cases are about; the few that need every line say so. The backup's
 # own block, further down, runs its own.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 new_inside
@@ -1058,6 +1134,11 @@ if grep -q -- '-- in instance$' <<< "${out}"; then
 else
   bad "inside: a container FAIL names the container"
 fi
+
+fi
+
+if part stack; then
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # The compose stack (#3729): each line has fixtures that turn it, and only it, red.
 STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
@@ -1447,6 +1528,11 @@ printf '%s/alloy|/etc/alloy\n%s/secrets|/run/secrets/onyourleft\n%s/secrets-allo
   "${DEPLOY}" "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
 run_inside
 expect "inside: the instance's secrets mounted on alloy" "${STACK_SECRETS_NAME}"
+
+fi
+
+if part cap; then
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # The connection cap (#3814): each fixture turns it, and only it, red.
 CAP_NAME="${INSIDE_NAMES[23]}"
@@ -1991,12 +2077,23 @@ if part outside; then
 HOST=box.example.org
 SCAN_PORTS_EXPECTED="21 22 23 25 53 80 110 111 135 139 143 443 445 465 587 993 995 2375 2376 2377 3000 3306 4317 4318 5000 5432 6379 7946 8000 8080 8443 8787 9000 9090 9100 9443 11434 12345"
 
+# The files are build_outside's, once (fresh, above); what a case may change
+# in the shell is set again for every case.
 new_outside() {
-  cleanup
-  tmp="$(mktemp -d)"
+  fresh outside build_outside
+  MAIL_DOMAIN=mail.example.org
+  NO_MAIL_NAMES=example.org
+  EXPECT4=192.0.2.10
+  EXPECT6=2001:db8:10::10
+  PQ_OPENSSL=''
+  TLS_WAIT=''
+}
+build_outside() {
+  # Its own `path`: the cases below loop over one of that name, and until
+  # #4786 this loop, run again for every case, left theirs at `setup`, so the
+  # /metrics and /admin cases both tested /setup.
+  local path
   write_fake
-  F="${tmp}/fix"
-  ROOT="${tmp}/root"
   mkdir -p "${F}" "${ROOT}"
   printf '192.0.2.10\n' | put dig-A
   printf '2001:db8:10::10\n' | put dig-AAAA
@@ -2015,8 +2112,6 @@ new_outside() {
   # and SPF relaxed, still at quarantine as the runbook starts it, and the
   # organisational domain, which sends no mail, says so in SPF. Neither name
   # nor the reports address may be printed.
-  MAIL_DOMAIN=mail.example.org
-  NO_MAIL_NAMES=example.org
   printf '"v=DMARC1; p=quarantine; adkim=s; aspf=r; rua=mailto:dmarc-reports@reports.example.net"\n' \
     | put dig-TXT-_dmarc.mail.example.org
   printf '"site-verification=synthetic-token"\n"v=spf1 -all"\n' | put dig-TXT-example.org
@@ -2025,8 +2120,6 @@ new_outside() {
   printf '2001:db8:cf::/48\n' | put cf-v6
   # The last line is the IPv6 route probe: the validating resolver's name, 443.
   printf '192.0.2.10 80\n192.0.2.10 443\n2001:db8:10::10 80\n2001:db8:10::10 443\none.one.one.one 443\n' | put open
-  EXPECT4=192.0.2.10
-  EXPECT6=2001:db8:10::10
   # The edge (#3729): what Caddy answers.
   printf '308 https://%s/' "${HOST}" | put http-redirect
   printf "issuer=C = US, O = Let's Encrypt, CN = R11\n" | put cert-issuer
@@ -2042,8 +2135,6 @@ new_outside() {
   # answer, as s_client prints one: it must never reach the output.
   printf 'OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)\n' | put openssl-version
   pq_handshake X25519MLKEM768
-  PQ_OPENSSL=''
-  TLS_WAIT=''
 }
 
 # pq_handshake <group>: what `openssl s_client` prints when the handshake
@@ -2121,6 +2212,8 @@ else
   out="$(cat "${F}/pq-args" 2> /dev/null)"
   bad "outside: the post-quantum handshake offers X25519MLKEM768 alone, over TLS 1.3"
 fi
+
+built_fixture outside new_outside build_outside
 
 # A server with classical key exchange alone refuses a handshake that offers
 # only the hybrid group: s_client prints no group.
