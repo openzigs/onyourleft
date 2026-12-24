@@ -54,6 +54,7 @@ import {
   type RiderPart,
 } from './bicycle';
 import { WOOD_SWAY_SHARE } from './foliage-light';
+import { LOAD_MARK_PREFIX } from './load-marks';
 import {
   decorationsFor,
   HOLIDAY_DECORATIONS,
@@ -6506,9 +6507,13 @@ describe('the realistic world is made ready a part a task — #4709', () => {
 
   it('builds the drawing a belt at a time, and the view built in parts holds the scene `create` builds', async () => {
     const renderer = await loadedForAView();
-    // The drawing's own steps: six places a view built in parts is put down.
+    // The drawing's own steps: six places a view built in parts is put down
+    // between two belts, and one after each body of the people's bake.
     const steps = renderer.realisticDrawingStepsOfLoadedWorld();
     if (steps === undefined) throw new Error('no realistic world is loaded');
+    const people = renderer.peoplePoseOfLoadedWorld();
+    if (people === undefined) throw new Error('the loaded world holds no people');
+    expect(people.bodies).toBeGreaterThan(1);
     let breaks = 0;
     let next = steps.next();
     while (next.done !== true) {
@@ -6516,7 +6521,7 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       next = steps.next();
     }
     next.value.dispose();
-    expect(breaks).toBe(6);
+    expect(breaks).toBe(6 + people.bodies);
 
     const top = REALISTIC_LADDER[0];
     if (top === undefined) throw new Error('no realistic rung');
@@ -6534,6 +6539,43 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     } finally {
       whole.destroy();
       parts.destroy();
+    }
+  });
+
+  it('leaves the people’s model at rest wherever their bake is put down, so two views built at once bake what one pass bakes', async () => {
+    // The model is the loaded world's, shared by every view: a body is posed
+    // in place and read back, so the bake may stop only with every bone back
+    // where it was. Two drawings are built here a step each in turn, as two
+    // views built a part a task run, and a third in one go.
+    const renderer = await loadedForAView();
+    const rest = renderer.peoplePoseOfLoadedWorld();
+    if (rest === undefined) throw new Error('the loaded world holds no people');
+    expect(rest.bones.length).toBeGreaterThan(100);
+    const inOneGo = renderer.realisticDrawingOfLoadedWorld();
+    const first = renderer.realisticDrawingStepsOfLoadedWorld();
+    const second = renderer.realisticDrawingStepsOfLoadedWorld();
+    if (inOneGo === undefined || first === undefined || second === undefined) {
+      throw new Error('no realistic world is loaded');
+    }
+    let one = first.next();
+    let other = second.next();
+    while (one.done !== true || other.done !== true) {
+      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
+      if (one.done !== true) one = first.next();
+      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
+      if (other.done !== true) other = second.next();
+    }
+    try {
+      const whole = inOneGo.people.animationTexels;
+      if (whole === undefined) throw new Error('the drawing baked no people');
+      // Non-vacuity: the bake wrote something.
+      expect(whole.some((value) => value !== 0)).toBe(true);
+      expect(one.value.people.animationTexels).toEqual(whole);
+      expect(other.value.people.animationTexels).toEqual(whole);
+    } finally {
+      inOneGo.dispose();
+      one.value.dispose();
+      other.value.dispose();
     }
   });
 
@@ -6594,9 +6636,12 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     try {
       expect(renderer.drawnWorldOf(whole)).toBe('realistic');
       // Before the context; before each of the eight slices the seven breaks
-      // make (one after the sky's prefilter, six in the drawing); and before
-      // the view is handed over.
-      expect(asks).toBe(1 + 8 + 1);
+      // between two belts make (one after the sky's prefilter, six in the
+      // drawing), and one more for each body of the people's bake; and
+      // before the view is handed over.
+      const bodies = renderer.peoplePoseOfLoadedWorld()?.bodies ?? 0;
+      expect(bodies).toBeGreaterThan(1);
+      expect(asks).toBe(1 + 8 + bodies + 1);
     } finally {
       whole.destroy();
     }
@@ -6624,19 +6669,27 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     withoutAFrameClock();
     const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
     let programs = 0;
+    let clock = 0;
+    /** The test's clock at each draw the context was asked for. */
+    const drawnAt: number[] = [];
     const counting = new Proxy(context, {
       get(target, property, receiver): unknown {
         const answer: unknown = Reflect.get(target, property, receiver);
-        if (property !== 'createProgram' || typeof answer !== 'function') return answer;
+        if (typeof answer !== 'function' || typeof property !== 'string') return answer;
+        if (property !== 'createProgram' && !property.startsWith('draw')) return answer;
         return (...args: unknown[]): unknown => {
-          programs += 1;
+          if (property === 'createProgram') programs += 1;
+          else {
+            // A tick of its own, so a draw is told from the read before it.
+            clock += 1;
+            drawnAt.push(clock);
+          }
           return (answer as (...given: unknown[]) => unknown)(...args);
         };
       },
     });
     const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
     const view = renderer.threeGameRenderer.create(canvas, top);
-    let clock = 0;
     const now = vi.spyOn(performance, 'now').mockImplementation(() => {
       clock += LOADING_SLICE_MS;
       return clock;
@@ -6655,6 +6708,7 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       );
       const before = programs;
       let settled = false;
+      performance.clearMeasures();
       const prepared = view.prepare(frame).then(() => {
         settled = true;
       });
@@ -6675,8 +6729,33 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       // Non-vacuity: three did write programs, and over many tasks.
       expect(programs - before - inTheCallingTask).toBeGreaterThan(20);
       expect(writtenIn.length).toBeGreaterThan(5);
+      // Each step of it timed where a browser's tools read it, in the order
+      // they ran (`load-marks.ts`): which one a tablet's load ends on is the
+      // tablet's to say.
+      const timed = performance
+        .getEntriesByType('measure')
+        .filter((each) => each.name.startsWith(LOAD_MARK_PREFIX))
+        .sort((a, b) => a.startTime - b.startTime);
+      expect(timed.map((each) => each.name.slice(LOAD_MARK_PREFIX.length))).toEqual([
+        'staging',
+        'programs',
+        'links',
+        'first-draw',
+        'gpu',
+      ]);
+      // And the warm-up's draws fall inside the part named for them: every
+      // draw after the programs were written.
+      const [, written, , firstDraw] = timed;
+      if (written === undefined || firstDraw === undefined) throw new Error('a part is missing');
+      const warmUp = drawnAt.filter((at) => at > written.startTime + written.duration);
+      expect(warmUp.length).toBeGreaterThan(10);
+      for (const at of warmUp) {
+        expect(at).toBeGreaterThanOrEqual(firstDraw.startTime);
+        expect(at).toBeLessThanOrEqual(firstDraw.startTime + firstDraw.duration);
+      }
     } finally {
       view.destroy();
+      performance.clearMeasures();
     }
   });
 

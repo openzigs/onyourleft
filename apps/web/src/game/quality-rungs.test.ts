@@ -470,7 +470,7 @@ describe('the far band of people, on a rung that draws it — #3282', () => {
   const view: PeopleInView = { near: [], far: [person(80, 80), person(120, 120)] };
 
   it('draws the impostors until the rung sheds them, and again once it does not', () => {
-    const belt = new PeopleBelt(undefined, () => undefined as never);
+    const belt = new PeopleBelt(undefined, undefined);
     belt.update(view);
     // Non-vacuity: the far band is drawn on the top rung.
     expect(belt.impostors.count).toBe(2);
