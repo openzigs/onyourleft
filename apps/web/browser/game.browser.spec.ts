@@ -133,6 +133,18 @@ interface GameHarnessResult {
     };
   };
   readonly skyPixel: Pixel;
+  /** #4772. @see three-renderer.ts §`skyBackdropProbe` */
+  readonly skyBackdrop: {
+    readonly pixels: number;
+    readonly lit: number;
+    readonly firstFrameChanged: number;
+    readonly drawnLast: boolean;
+    readonly withNoCube: {
+      readonly firstFrameBlack: number;
+      readonly nextFrameChanged: number;
+      readonly drawnLast: boolean;
+    };
+  };
   readonly groundPixel: Pixel;
   readonly roadPixel: Pixel;
   readonly roadFarPixel: Pixel;
@@ -3872,6 +3884,52 @@ test.describe('the default world compiles its shaders and fetches none of the re
     // default world's own models were fetched through it.
     expect(requested.filter((url) => url.endsWith('.glb')).length).toBeGreaterThan(0);
     expect(requested.filter((url) => url.includes('/realistic/'))).toEqual([]);
+  });
+});
+
+/**
+ * The realistic sky's cube, before every merge — #4772.
+ *
+ * The realistic sky is a mesh of the view's own, and the cube it samples is
+ * read off three's internal record of its material (`three-renderer.ts`
+ * §`SkyBackdrop`). A three that no longer leaves it there draws that sky
+ * black. §"#4750" below would see it, in a whole realistic frame, but it is
+ * nightly, and a nightly case cannot stop the merge that upgrades three.
+ *
+ * So the product's backdrop draws a photograph of eight colours here, on a
+ * canvas of its own on the plain load every describe above already pays for,
+ * with no realistic file fetched. It is held to three's own background, which
+ * asks three for the same cube by three's own road.
+ *
+ * ⚠️ **The FIRST frame is the claim.** Since #4772 the backdrop hands the sky
+ * back to three once it finds no cube, so every frame after the first is
+ * right on a three that broke the contract, and proves nothing.
+ */
+test.describe('the realistic sky is drawn with three’s cube, or by three — #4772', () => {
+  paysForTheLoad('', PLAIN_LOAD_BUDGET_MS);
+
+  test('draws its first frame as three’s own background does, pixel for pixel', async ({
+    harnessRun,
+  }) => {
+    const { skyBackdrop: sky } = await harness(harnessRun);
+    // Non-vacuity: a frame was read, and three's own background lit all of it.
+    expect(sky.pixels).toBe(16 * 8);
+    expect(sky.lit).toBe(sky.pixels);
+    // THE CLAIM: three's cube reached the mesh's program on the frame it was first drawn in.
+    expect(sky.firstFrameChanged).toBe(0);
+    // And the mesh is still what draws the sky, so #4750's saving is kept.
+    expect(sky.drawnLast).toBe(true);
+  });
+
+  test('control: with no cube in three’s record it is black for one frame, and three’s own background after', async ({
+    harnessRun,
+  }) => {
+    const { skyBackdrop: sky } = await harness(harnessRun);
+    // The defect, made: the whole first frame is black, which the case above would refuse.
+    expect(sky.withNoCube.firstFrameBlack).toBe(sky.pixels);
+    // The fallback: the next frame is three's own background, drawn by three.
+    expect(sky.withNoCube.nextFrameChanged).toBe(0);
+    expect(sky.withNoCube.drawnLast).toBe(false);
   });
 });
 
