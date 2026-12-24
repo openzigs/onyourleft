@@ -24,6 +24,10 @@ export function retainedFrame(frame: SceneFrame): SceneFrame {
   const surface = frame.water.surface;
   return {
     ...frame,
+    // #4774: the slopes its walls, hedges and fences are drawn along, lent too.
+    ...(frame.scatterSlopes === undefined
+      ? {}
+      : { scatterSlopes: Float32Array.from(frame.scatterSlopes).slice(0, frame.scatter.length) }),
     terrain: {
       ...frame.terrain,
       mesh: {
