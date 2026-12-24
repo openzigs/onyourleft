@@ -4369,6 +4369,8 @@ function sceneryCyclistsProbe(
   view: ReturnType<typeof threeGameRenderer.create>,
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
+  /** The view's size, which it is put back to before a pixel is read. */
+  size: { readonly width: number; readonly height: number },
 ): SceneryCyclistsMeasurement {
   const profile = windingRoute(12_000);
   const origin = corridorOrigin(profile);
@@ -4466,6 +4468,11 @@ function sceneryCyclistsProbe(
   };
   let drawnInRaceModes = 0;
   let drawnPeopleOff = 0;
+  // #4736: everything down to the pixels round the nearest cyclist is read
+  // back off what the view placed and counted, never off a pixel, so it is
+  // drawn at a sixteenth of them and the same shape (#644; `drawnUnread`).
+  // Some fifty frames of the nightly's longest load.
+  view.resize(size.width / 4, size.height / 4);
   for (const along of [...levelAt, ...ofKind.values()]) {
     const frame = builtSceneFrame(inputAt(along));
     read(frame, false);
@@ -4539,6 +4546,7 @@ function sceneryCyclistsProbe(
     // The same frame with nobody on the pavements.
     alone = cost({ ...frame, people: { near: [], far: [] } });
   }
+  view.resize(size.width, size.height);
   const aheadAt = ofKind.values().next().value ?? 0;
   const rebuilt = builtSceneFrame(inputAt(aheadAt));
   // The pixels round the nearest cyclist, with no scenery in front of it.
@@ -8941,6 +8949,21 @@ const SHADING_FRAMES = 60;
 const SHADOW_MAP_LOAD_FRAMES = 30;
 
 /**
+ * How many frames each of the `?realistic` load's two frame-cost means is
+ * taken over — the realistic world's and the stylised one's beside it:
+ * **15**, a quarter of {@link SHADING_FRAMES} (#4736).
+ *
+ * ⚠️ **Fewer samples, as #2775 took, and of a figure nothing bounds.** Both
+ * means are published and never asserted (`RealisticMeasurement`
+ * §`realisticFrameMs`). At sixty frames they were the longest stretch of the
+ * nightly's longest load: 60 × (380 + 39) ms, 25 s of the 254 s it read
+ * against its 275 s on the slowest runner (run 51501798544). The fifteen
+ * drawn are the last fifteen of the sixty that were, so each view is left on
+ * the frame it was left on and nothing read after them moves.
+ */
+const REALISTIC_TIMING_FRAMES = 15;
+
+/**
  * How many times each shading is timed, so the two alternate: **4**.
  *
  * ⚠️ **Alternating matters more than the count does.** A machine that is
@@ -9004,6 +9027,28 @@ function awaitTheGpu(gl: WebGL2RenderingContext | WebGLRenderingContext | null):
     return;
   }
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+}
+
+/**
+ * Draws `frame` `times` over where nothing reads a pixel of it back — #4736,
+ * as #644 counted its trees (`realisticTreesRun` §`COUNTED`): at a sixteenth
+ * of `size`'s pixels and the same shape, and then the view is `size` again.
+ *
+ * What a view culls, ranks and hands over between levels depends on the
+ * frame's shape and on how many frames it has drawn, not on how large they
+ * were, and SwiftShader pays for every pixel: a realistic frame of this load
+ * is 380 ms on the slowest runner. For frames drawn only to settle a view, or
+ * to count what it drew.
+ */
+function drawnUnread(
+  view: { render: (frame: SceneFrame) => void; resize: (width: number, height: number) => void },
+  frame: SceneFrame,
+  times: number,
+  size: { readonly width: number; readonly height: number },
+): void {
+  view.resize(size.width / 4, size.height / 4);
+  for (let at = 0; at < times; at += 1) view.render(frame);
+  view.resize(size.width, size.height);
 }
 
 /**
@@ -13646,6 +13691,8 @@ function tintProbe(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): TintMeasurement {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -13699,7 +13746,8 @@ function tintProbe(
     FOLIAGE_TINT,
   );
   const settle = (scene: SceneFrame): void => {
-    for (let at = 0; at < 12; at += 1) view.render(scene);
+    drawnUnread(view, scene, 11, size);
+    view.render(scene);
   };
   settle({ ...frame, scatter: fillers });
   const bare = whole();
@@ -13852,6 +13900,8 @@ function groundBlobProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): Omit<GroundBlobMeasurement, 'woodedBlobs' | 'woodedTriangles'> {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -13923,7 +13973,8 @@ function groundBlobProbe(
     );
   };
   const settle = (): void => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
   };
   showGroundBlobsOf(view, true);
   settle();
@@ -13967,7 +14018,8 @@ function groundBlobProbe(
   settle();
   const withTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   const bare: SceneFrame = { ...scene, scatter: [] };
-  for (let at = 0; at < 4; at += 1) view.render(bare);
+  drawnUnread(view, bare, 3, size);
+  view.render(bare);
   const withoutTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   showGroundBlobsOf(view, true);
   settle();
@@ -14949,7 +15001,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   let kit: ReturnType<typeof kitProbe>;
   try {
     // #621, on the same view and the level road.
-    tint = tintProbe(view, gl, canvas, riding(level, 400));
+    tint = tintProbe(view, gl, canvas, riding(level, 400), { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: seeded tints');
 
     // #1535, on the same view: a village's pavement, in ambientCG's paving.
@@ -14965,7 +15017,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     phaseEnds('realistic: people — #1541');
 
     // #2722, on the same view: the scenery cyclists, on a winding road.
-    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas);
+    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas, { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: scenery cyclists — #2722');
 
     // #1547, on the same view: the ground under a mapped town, levelled.
@@ -14985,7 +15037,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top);
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
@@ -15051,8 +15106,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // is paid twice — once here and once after the rung change below, whose
   // budget re-ranks the trees — because this load is already the browser
   // gate's longest (#644).
+  // #4736: and at a sixteenth of the pixels, which no hand-over reads. @see drawnUnread
   const settle = (frame: SceneFrame): void => {
-    for (let at = 0; at < 11; at += 1) view.render(frame);
+    drawnUnread(view, frame, 11, { width: WIDTH, height: HEIGHT });
   };
   const drawnOnce = (): Uint8Array => {
     view.render(wooded);
@@ -15086,10 +15142,12 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const textureBiasReducedShare = shareChanged(reducedPixels, drawnOnce());
   view.setQuality(top);
 
+  // #4736: the last fifteen frames of the sixty this stretch was. @see REALISTIC_TIMING_FRAMES
+  const timedFrom = 800 + (SHADING_FRAMES - REALISTIC_TIMING_FRAMES) * SWEEP_STEP_METRES;
   const frameAt = (distance: number, build: FrameBuild): SceneFrame =>
-    riding(valleyRoute(), 800 + distance, build);
-  const realisticFrameMs = timeFrames(view, frameAt, gl, SHADING_FRAMES);
-  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, SHADING_FRAMES);
+    riding(valleyRoute(), timedFrom + distance, build);
+  const realisticFrameMs = timeFrames(view, frameAt, gl, REALISTIC_TIMING_FRAMES);
+  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, REALISTIC_TIMING_FRAMES);
   phaseEnds('realistic: budget and frame timing');
   // #475: each view's last frame was its own world's. @see waterSkyOf
   const waterSkyRealistic = waterSkyOf(view);
