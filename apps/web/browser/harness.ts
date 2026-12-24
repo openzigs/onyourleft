@@ -271,7 +271,17 @@ export type MapEdit =
       readonly to: readonly [number, number];
     };
 
-/** One press of an explorable map's buttons (#2003), as `MapPanel.tsx` makes it. */
+/**
+ * One move the app asks an explorable map for (#2003).
+ *
+ * All but one are a press of one of the panel's buttons, as `MapPanel.tsx`
+ * makes it. `show centre` is not a button there: it is `MapView.show` (#2889),
+ * which the route planner calls for a chosen search answer and for *Go to where
+ * you ride* (`RouteBuilderView.tsx`), and the open-world start picker for a
+ * chosen route's or ride's start and for *Recentre the map* once a pin is down
+ * (`OpenWorldStartView.tsx`). It is here because it is the fourth camera call
+ * `maplibre.ts` makes, and a drag can be let go just before any of them.
+ */
 export type MapMove =
   | 'zoom in'
   | 'zoom out'

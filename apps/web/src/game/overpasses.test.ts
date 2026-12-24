@@ -1383,6 +1383,60 @@ describe('an overpass carries its road off both ends of the deck — #2699', () 
     expect(onBank(without.scatter)).toBeGreaterThan(0);
   });
 
+  it('holds no side road and no embankment in a mesh that carries one’s attributes, so no program is built before the ride that nothing is drawn with — #4779', () => {
+    // What three keys a program on, of a geometry (`WebGLPrograms.js`): which
+    // attributes it carries. A mesh with none had a program of its own built
+    // for the road's material, and one for the ground's, before every ride.
+    const keyed = (mesh: { readonly geometry: SideRoadBelt['mesh']['geometry'] }): string[] => [
+      ...Object.entries(mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      mesh.geometry.index === null ? 'unindexed' : 'indexed',
+    ];
+    const inView = gradeCrossingsAt(
+      CLIMB,
+      corridorOrigin(CLIMB),
+      scatterSeed(CLIMB),
+      600,
+      1_400,
+      1_000,
+      crossingsOf([crossing(1_000, 'bridge')]),
+      NO_LAND_CLASS,
+    );
+    expect(inView.roads).toHaveLength(1);
+    expect(inView.embankments).toHaveLength(1);
+
+    const belt = new SideRoadBelt(aMaterial());
+    // As the view makes it, and after a ride's first frame with no side road in view.
+    const made = keyed(belt.mesh);
+    expect(made).toContain('normal/3');
+    expect(made).toContain('position/3');
+    belt.update([]);
+    expect(belt.mesh.visible).toBe(false);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+    expect(keyed(belt.mesh)).toEqual(made);
+    belt.update(inView.roads);
+    expect(belt.mesh.visible).toBe(true);
+    expect(belt.mesh.geometry.getAttribute('position').count).toBeGreaterThan(0);
+    expect(keyed(belt.mesh)).toEqual(made);
+    belt.dispose();
+
+    const ground = new TerrainBelt();
+    const bank = ground.embankmentMesh;
+    const madeBank = keyed(bank);
+    expect(madeBank).toContain('normal/3');
+    expect(madeBank).toContain('position/3');
+    ground.updateEmbankments([]);
+    expect(bank.visible).toBe(false);
+    expect(bank.geometry.getAttribute('position').count).toBe(0);
+    expect(keyed(bank)).toEqual(madeBank);
+    ground.updateEmbankments(inView.embankments);
+    expect(bank.visible).toBe(true);
+    expect(bank.geometry.getAttribute('position').count).toBeGreaterThan(0);
+    expect(keyed(bank)).toEqual(madeBank);
+    ground.dispose();
+  });
+
   it('keeps a frame’s overpass roads to their triangle budget, one road an overpass', () => {
     const streets: StreetFeature[] = [];
     for (let along = 600; along < 1_400; along += 20) streets.push(crossing(along, 'bridge'));

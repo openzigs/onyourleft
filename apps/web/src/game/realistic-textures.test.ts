@@ -53,6 +53,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
 import {
@@ -91,7 +92,7 @@ import {
 } from './delivery/crash-look';
 import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
-import { qualitySettings, REALISTIC_LADDER } from './quality';
+import { QUALITY_LADDER, qualitySettings, REALISTIC_LADDER } from './quality';
 import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
@@ -4999,71 +5000,46 @@ describe('the village models and the procedural belts, through the drawing a vie
 });
 
 /**
- * A WebGL 2 context that draws nothing, and answers what three's
- * `WebGLRenderer` asks while it is built, prefilters a sky and binds a
- * program — #1623's review. It is not a GPU. It lets a VIEW exist in Node, so
- * the steps a view takes before it draws (`ThreeGameView.#stage`) run as a
- * ride runs them. What the GPU then draws is the browser gate's business.
+ * A {@link blindCanvas} whose context can be lost as a browser's can, and
+ * which writes down what is asked of it — #4736: how often the context was
+ * given up (`WEBGL_lose_context`), and each `useProgram`, which three calls
+ * with no program only when it puts a context back as a new one is
+ * (`WebGLState.reset`).
  */
-function blindWebGl2(): unknown {
-  const names = new Map<string, number>();
-  const constant = (name: string): number => {
-    let value = names.get(name);
-    if (value === undefined) {
-      value = 0x8000 + names.size;
-      names.set(name, value);
-    }
-    return value;
-  };
-  return new Proxy(
-    {},
-    {
-      get(_target, property) {
-        if (typeof property !== 'string') return undefined;
-        if (/^[A-Z0-9_]+$/.test(property)) return constant(property);
-        return (...args: unknown[]): unknown => {
-          switch (property) {
-            case 'getParameter':
-              if (args[0] === constant('VERSION')) return 'WebGL 2.0';
-              if (args[0] === constant('SHADING_LANGUAGE_VERSION')) return 'WebGL GLSL ES 3.00';
-              if (args[0] === constant('SCISSOR_BOX') || args[0] === constant('VIEWPORT')) {
-                return new Int32Array([0, 0, 1, 1]);
+function losableCanvas(): {
+  readonly canvas: HTMLCanvasElement;
+  readonly lost: () => number;
+  readonly programs: unknown[];
+} {
+  const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+  let lost = 0;
+  const programs: unknown[] = [];
+  const context = new Proxy(blind, {
+    get(target, property) {
+      const asked: unknown = Reflect.get(target, property, target);
+      if (property === 'getExtension') {
+        return (name: string): unknown =>
+          name === 'WEBGL_lose_context'
+            ? {
+                loseContext: (): void => {
+                  lost += 1;
+                },
               }
-              return 16;
-            case 'getShaderPrecisionFormat':
-              return { precision: 23, rangeMin: 127, rangeMax: 127 };
-            case 'getSupportedExtensions':
-              return [];
-            case 'getContextAttributes':
-              return { alpha: false, antialias: false };
-            case 'getShaderParameter':
-              return true;
-            case 'getProgramParameter':
-              // Linked, with no active uniform or attribute to enumerate.
-              return args[1] === constant('LINK_STATUS') ? true : 0;
-            case 'getShaderInfoLog':
-            case 'getProgramInfoLog':
-              return '';
-            default:
-              return property.startsWith('create') ? {} : null;
-          }
+            : null;
+      }
+      if (property === 'useProgram') {
+        return (program: unknown): void => {
+          programs.push(program);
         };
-      },
+      }
+      return asked;
     },
-  );
-}
-
-/** A canvas as `WebGLRenderer` and a view use one, holding a {@link blindWebGl2}. */
-function blindCanvas(): HTMLCanvasElement {
-  const context = blindWebGl2();
+  });
   return {
-    width: 1,
-    height: 1,
-    style: {},
-    getContext: () => context,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  } as unknown as HTMLCanvasElement;
+    canvas: { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement,
+    lost: () => lost,
+    programs,
+  };
 }
 
 /**
@@ -6536,6 +6512,137 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
   });
 });
 
+describe('a belt’s first piece builds no program in its frame, on a view prepared with none in view — #4779', () => {
+  it('holds the cars’, the park dressing’s and the traffic lights’ belts from a first frame that carries none of theirs, and draws each one’s first piece with a program `prepare` built', async () => {
+    // `ThreeGameView.prepare` and `render` themselves, on contexts that count
+    // the programs three asks them for. `prepare` builds a program for what
+    // is in the scene when it runs, so each of these belts has to be there on
+    // a frame that carries nothing of its own: built on the frame of its
+    // first piece, its program was built inside that frame of the ride.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    const shed = REALISTIC_LADDER[2];
+    if (top === undefined || shed === undefined) throw new Error('no realistic rung');
+    expect(top.scenery).toMatchObject({ parkDressing: true, parkedCars: true, signalPosts: true });
+    expect(shed.scenery).toMatchObject({
+      parkDressing: false,
+      parkedCars: false,
+      signalPosts: false,
+    });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    // Open farmland with no corridor: no parked cars' view, no moving car, no
+    // golf course or cemetery and no mapped signal on any frame of it.
+    const route = northRoute(3_000, () => 10);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    expect(bare.parkedCars).toBeUndefined();
+    expect(bare.movingCars ?? []).toEqual([]);
+    expect(bare.parkDressing?.pieces ?? []).toEqual([]);
+    expect(bare.signalPosts ?? []).toEqual([]);
+    // Each belt's first piece, made up and stood beside the road ahead.
+    const ahead = drawnRoadFrame(route, origin, 1_020);
+    if (ahead === undefined) throw new Error('no road');
+    const beside = (across: number): { x: number; y: number; z: number } => ({
+      x: ahead.x + ahead.normalX * across,
+      y: 10,
+      z: ahead.z + ahead.normalZ * across,
+    });
+    const arrival: typeof bare = {
+      ...bare,
+      movingCars: [
+        {
+          kind: 'oncoming',
+          ...beside(-2),
+          heading: Math.PI,
+          pitch: 0,
+          look: 0,
+          travelled: 0,
+          speed: 8,
+          curvature: 0,
+        },
+      ],
+      parkDressing: {
+        pieces: [
+          {
+            kind: 'headstone',
+            ...beside(6),
+            lift: 0,
+            yaw: 0,
+            width: 0.6,
+            height: 0.9,
+            depth: 0.2,
+            colour: 0x8a8d90,
+          },
+        ],
+        ground: undefined,
+      },
+      signalPosts: [{ ...beside(4.5), rotation: 0, along: 1_020 }],
+    };
+    const first = programCountingCanvas();
+    const view = renderer.threeGameRenderer.create(first.canvas, top);
+    const second = programCountingCanvas();
+    const control = renderer.threeGameRenderer.create(second.canvas, top);
+    try {
+      // The product's order: prepared with the ride's first frame.
+      await view.prepare(bare);
+      expect(first.programs()).toBeGreaterThan(20);
+      // In the scene and hidden, each from a frame that carried none of its own.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      expect(renderer.parkDressingMeshOf(view)?.visible).toBe(false);
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      view.render(bare);
+      const before = first.programs();
+      view.render(arrival);
+      // Non-vacuity: every one of the three drew its piece in that frame.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 1, moving: 1 });
+      expect(renderer.parkDressingMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      expect(renderer.signalPostMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      // And three was asked for no program inside it.
+      expect(first.programs() - before).toBe(0);
+      // A rung that sheds the optional scenery hands each belt none, whatever
+      // the frame carries: hidden, and the park's written to once and no more.
+      view.setQuality(shed);
+      view.render(arrival);
+      const park = renderer.parkDressingMeshOf(view);
+      expect(park).toMatchObject({ visible: false, count: 0 });
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      const written = park?.instanceMatrix.version;
+      view.render(arrival);
+      view.render(arrival);
+      expect(park?.instanceMatrix.version).toBe(written);
+
+      // The control: a view drawn at once, never prepared, builds each belt's
+      // program inside the frame of its first piece. So the count sees them.
+      // Its first frames build the scene's own, the window of shade's a piece
+      // a frame among them (#4682): drawn until a frame builds none.
+      const builtBy: number[] = [];
+      for (let frame = 0; frame < 12 && builtBy.at(-1) !== 0; frame += 1) {
+        const had = second.programs();
+        control.render(bare);
+        builtBy.push(second.programs() - had);
+      }
+      expect(builtBy[0]).toBeGreaterThan(20);
+      expect(builtBy.at(-1)).toBe(0);
+      const drawnAtOnce = second.programs();
+      control.render(arrival);
+      expect(second.programs() - drawnAtOnce).toBe(3);
+    } finally {
+      control.destroy();
+      view.destroy();
+    }
+  });
+});
+
 describe('the realistic world is made ready a part a task — #4709', () => {
   /** The stand-ins a view needs for the frame clock Node has not got. */
   function withoutAFrameClock(): void {
@@ -6694,6 +6801,230 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     expect(left).toBeUndefined();
     // The third ask ends the slices, and the fourth is the one that lets go.
     expect(asks).toBe(4);
+  });
+
+  /** The test's clock, a slice gone at every read, so that every step is a task of its own; `failsAt` is the read that throws. */
+  function sliceAStep(failsAt = Number.POSITIVE_INFINITY): void {
+    let clock = 0;
+    let reads = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      reads += 1;
+      if (reads === failsAt) throw new Error('a part could not be built');
+      clock += LOADING_SLICE_MS;
+      return clock;
+    });
+    undo.push(() => now.mockRestore());
+  }
+
+  it('destroys what it built when a part throws, and rejects — #4736', async () => {
+    // `GameView` builds a view in one go on the same canvas once this
+    // rejects, so nothing may be left on it. The clock fails at its sixth
+    // read: the sky is prefiltered and two belts are built. The throw is the
+    // clock's, between two parts, so the steps are left where they stood; a
+    // belt that throws inside a step also runs `#applyWorld`'s `finally`,
+    // which the case below holds through the steps being put down.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const { canvas, lost, programs } = losableCanvas();
+    // three lets go of the canvas's context-loss listeners when it is disposed.
+    const letGo = vi.spyOn(canvas, 'removeEventListener');
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        return false;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    // Before the context, before each of the three slices it got to, and
+    // once more to learn whether the ride has gone.
+    expect(asks).toBe(5);
+    expect(letGo).toHaveBeenCalled();
+    // The canvas's context is NOT given up: the view `GameView` builds on
+    // this canvas next would have none, and the ride a blank stage. It is
+    // handed on as a new context is, with no program in use.
+    expect(lost()).toBe(0);
+    expect(programs.at(-1)).toBeNull();
+  });
+
+  it('gives the context up with what it built when the ride has gone as a part throws — #4736', async () => {
+    // Nothing will be built on this canvas: a context kept on it would be
+    // one of the handful a browser allows, held by nothing.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const { canvas, lost } = losableCanvas();
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        return asks > 4;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    expect(lost()).toBe(1);
+  });
+
+  it('rejects with the part’s own failure when the ask that follows it throws too — #4736', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const { canvas, lost } = losableCanvas();
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        if (asks > 4) throw new Error('the ride could not be asked');
+        return false;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    expect(lost()).toBe(0);
+  });
+
+  it('builds no belt more once the rung asks for the simple world, and hands over the view `create` builds on it — #4736', async () => {
+    // *Start in the simple world*, pressed while the view was built. The
+    // context counts the textures three deletes, and every texture's own
+    // `dispose` is counted, so that what the part-built realistic world had
+    // put on the GPU is seen to leave it.
+    const renderer = await loadedForAView();
+    const worn = renderer.realisticTextureReport().length;
+    expect(worn).toBeGreaterThan(20);
+    // three's own `Texture.prototype`, reached through a texture and not
+    // imported: one file imports three (`three-seam.test.ts`).
+    const some = renderer.realisticDrawingOfLoadedWorld();
+    if (some === undefined) throw new Error('no realistic world is loaded');
+    let textures = Object.getPrototypeOf(some.environment) as { dispose(): void };
+    while (!Object.hasOwn(textures, 'dispose')) {
+      textures = Object.getPrototypeOf(textures) as { dispose(): void };
+    }
+    some.dispose();
+    const disposed = vi.spyOn(textures, 'dispose');
+    undo.push(() => disposed.mockRestore());
+    const top = REALISTIC_LADDER[0];
+    const simple = QUALITY_LADDER[0];
+    if (top === undefined || simple === undefined) throw new Error('no rung');
+    withoutAFrameClock();
+    sliceAStep();
+    const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    let texturesLetGo = 0;
+    const counting = new Proxy(context, {
+      get(target, property, receiver): unknown {
+        const answer: unknown = Reflect.get(target, property, receiver);
+        if (property !== 'deleteTexture' || typeof answer !== 'function') return answer;
+        return (...args: unknown[]): unknown => {
+          texturesLetGo += 1;
+          return (answer as (...given: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
+    let asks = 0;
+    let rungAsks = 0;
+    const view = await renderer.threeGameRenderer.createInParts?.(
+      canvas,
+      top,
+      () => {
+        asks += 1;
+        return false;
+      },
+      () => {
+        rungAsks += 1;
+        // The realistic rung while the sky is prefiltered and the first belt
+        // built, and the simple world's from the third part on.
+        return rungAsks >= 3 ? simple : top;
+      },
+    );
+    if (view === undefined) throw new Error('the renderer handed no view over');
+    const disposedByThen = disposed.mock.calls.length;
+    const whole = renderer.threeGameRenderer.create(blindCanvas(), simple);
+    try {
+      // Before the context, before the two parts built, before the third,
+      // which was not begun, and before the hand-over: not the eight parts
+      // and a bake a whole view takes (the case above this one's pair).
+      expect(asks).toBe(5);
+      expect(rungAsks).toBe(3);
+      // The view `create` builds on the simple world's rung, mesh for mesh.
+      expect(renderer.drawnWorldOf(view)).toBe('stylised');
+      expect(renderer.sceneMaterialsOf(view)).toEqual(renderer.sceneMaterialsOf(whole));
+      // Deleted on the GPU: the prefilter's own working target, as ever,
+      // and the sky's prefilter, which no drawing came to own.
+      expect(texturesLetGo).toBe(2);
+      // And the loaded world's textures were let go, the sky the prefilter
+      // read among them: this view holds none of the realistic world.
+      expect(disposedByThen).toBeGreaterThanOrEqual(worn);
+    } finally {
+      view.destroy();
+      whole.destroy();
+    }
+  });
+
+  it('makes the drawing’s belts in the one order they are drawn in — #4736', async () => {
+    // Three numbers every object as it is made, and where nothing else
+    // decides between two it draws the lower number first. These belts'
+    // meshes all stand at the origin, so the order they are made in is an
+    // order they are drawn in, and `create` and `createInParts` run one
+    // body: they agree with each other whatever that order is. This is the
+    // order written down. A belt is asked for its objects as a view asks, by
+    // adding it to a scene, which here only writes them down (one file
+    // imports three: `three-seam.test.ts`); the two belts that add nothing
+    // are not listed. So the places of `shade` and `silhouette` among the
+    // others are NOT held here, and need not be: neither has an object of
+    // its own to be drawn before or after another belt's.
+    const renderer = await loadedForAView();
+    const drawing = renderer.realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    const MADE_IN_ORDER = [
+      'footways',
+      'vegetation',
+      'structures',
+      'primitives',
+      'riders',
+      'shadows',
+      'grounding',
+      'gantries',
+      'logos',
+      'signs',
+      'pavements',
+      'furniture',
+      'people',
+      'decorations',
+      'villageHouses',
+    ] as const;
+    interface Made {
+      readonly id: number;
+      readonly children: readonly Made[];
+    }
+    const lowestOf = (made: readonly Made[]): number =>
+      made.reduce(
+        (lowest, each) => Math.min(lowest, each.id, lowestOf(each.children)),
+        Number.POSITIVE_INFINITY,
+      );
+    try {
+      const firstMade = MADE_IN_ORDER.map((belt) => {
+        const added: Made[] = [];
+        const scene = {
+          add: (...objects: Made[]) => {
+            added.push(...objects);
+          },
+        };
+        const addTo = drawing[belt].addTo.bind(drawing[belt]) as unknown as (
+          to: typeof scene,
+        ) => void;
+        addTo(scene);
+        return { belt, lowest: lowestOf(added) };
+      });
+      // Every belt listed made an object as it was built, or it pins nothing.
+      for (const each of firstMade) expect(each.lowest, each.belt).toBeLessThan(Infinity);
+      const sorted = [...firstMade].sort((a, b) => a.lowest - b.lowest);
+      expect(sorted.map((each) => each.belt)).toEqual([...MADE_IN_ORDER]);
+    } finally {
+      drawing.dispose();
+    }
   });
 
   it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
