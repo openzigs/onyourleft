@@ -142,6 +142,7 @@ import {
   threeGameRenderer,
   fieldLifeStatsOf,
   groundCoverStatsOf,
+  skylineTrianglesOf,
   parkedCarStatsOf,
   villageHouseStatsOf,
   villageModelsShownOf,
@@ -390,6 +391,20 @@ declare global {
      * leaves something of it behind. Absent until the first frame.
      */
     __oylRealisticCoverSeen?: () => { readonly seen: Sighting; readonly left: Sighting };
+    /**
+     * #4643: what the town in the distance changes on the page's last frame,
+     * drawn on this rung with the town shed, drawn and shed again: its own
+     * triangles, the calls and triangles the whole frame has more of for it,
+     * and the pixels as `__oylRealisticCoverSeen` reads them. Absent until the
+     * first frame.
+     */
+    __oylRealisticSkylineSeen?: () => {
+      readonly triangles: number;
+      readonly callsAdded: number;
+      readonly trianglesAdded: number;
+      readonly seen: Sighting;
+      readonly left: Sighting;
+    };
     /**
      * #2453: what ONE Delivery house marker or ONE lap-race pick-up point
      * `aheadMetres` up the road changes on the page's last frame, drawn again
@@ -1306,6 +1321,38 @@ async function run(): Promise<void> {
     const seen = changedPixels(without, read(), width, height);
     // The frame with the piece, as a PNG, before the next frame draws over it.
     return photograph ? { ...seen, photo: canvas.toDataURL('image/png') } : seen;
+  };
+  // #4643: the last frame at this rung less the town in the distance, with it,
+  // and less it again, read back between the renders of this one call.
+  window.__oylRealisticSkylineSeen = () => {
+    if (drawn === undefined || gl === null) throw new Error('no frame has been drawn yet');
+    const frame = drawn;
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const rung = drawnRung(state);
+    const at = (skyline: boolean) => {
+      view.setQuality({ ...rung, scenery: { ...rung.scenery, skyline } });
+      // Twice: the structures' share follows the town's by a frame.
+      view.render(frame);
+      counter.takeCalls();
+      counter.takeTriangles();
+      view.render(frame);
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      const triangles = counter.takeTriangles();
+      return { pixels, calls: counter.takeCalls(), triangles, town: skylineTrianglesOf(view) ?? 0 };
+    };
+    const without = at(false);
+    const seen = at(true);
+    const again = at(false);
+    view.setQuality(drawnRung(state));
+    return {
+      triangles: seen.town,
+      callsAdded: seen.calls - without.calls,
+      trianglesAdded: seen.triangles - without.triangles,
+      seen: changedPixels(without.pixels, seen.pixels, width, height),
+      left: changedPixels(without.pixels, again.pixels, width, height),
+    };
   };
   // #4642: the last frame without its ground cover, with it, and without it
   // again, read back between the renders of this one call.

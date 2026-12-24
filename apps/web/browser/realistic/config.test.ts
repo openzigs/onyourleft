@@ -1282,7 +1282,10 @@ describe('the page’s pixels: an edge smoothing and a render-scale ceiling — 
     );
     // The view is made with it and every later rung is set through it.
     expect(harness).toContain('threeGameRenderer.create(canvas, drawnRung(state))');
-    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(2);
-    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(2);
+    // #4643's pair is set from it too, less the town in the distance, and set back.
+    expect(harness).toContain('const rung = drawnRung(state);');
+    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(3);
+    expect(harness.match(/view\.setQuality\(\{ \.\.\.rung, /g)).toHaveLength(1);
+    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(4);
   });
 });

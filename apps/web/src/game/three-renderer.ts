@@ -34298,7 +34298,7 @@ class RealisticDrawing {
     this.#applyStructureBudget();
   }
 
-  /** @test-facing the town in the distance, read back by `skyline-belt.test.ts` — #4643 */
+  /** The town in the distance — #4643. @see skylineTrianglesOf */
   get skyline(): SkylineBelt | undefined {
     return this.#skyline;
   }
@@ -35149,6 +35149,18 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
  */
 export function groundCoverStatsOf(view: GameView): GroundCoverStats | undefined {
   return view instanceof ThreeGameView ? view.groundCoverStats : undefined;
+}
+
+/**
+ * The triangles of the town in the distance a view drew on its last frame —
+ * #4643: `undefined` where it has no belt for it (a ride with no mapped
+ * buildings), and none on a rung that sheds it.
+ *
+ * @test-facing read by the realistic page (`browser/realistic-harness.ts`)
+ * for the browser gate; nothing in the render path needs to ask
+ */
+export function skylineTrianglesOf(view: GameView): number | undefined {
+  return view instanceof ThreeGameView ? view.skylineTriangles : undefined;
 }
 
 /**
@@ -36892,6 +36904,11 @@ class ThreeGameView implements GameView {
       treeLine: frame.terrain.mesh.treeLine,
       sun: { x: sun.x * strength, z: sun.z * strength },
     };
+  }
+
+  /** @see skylineTrianglesOf */
+  get skylineTriangles(): number | undefined {
+    return this.#realistic?.skyline?.triangles;
   }
 
   /** @see groundCoverStatsOf */
