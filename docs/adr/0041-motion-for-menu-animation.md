@@ -191,7 +191,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the confirm dialog and its Radix helpers, and the history, routes, ride and more groups import it.
   By that chunk's source map Motion's modules are 16.8 kB of its 67.2 kB, and its gzip is **6.3 kB**
   smaller with them taken out, where `ListDetail` grew by 14.0 kB. **34.4 kB of Motion in all, where
-  that entry measured 28.5** (92.3 kB minified). The same measurement at `91d6a38c7`, the commit
+  that entry measured 28.5** (92.7 kB minified). The same measurement at `91d6a38c7`, the commit
   before #4745, with `motion` 14.3.0: 13.3 kB and 17.7 kB, 31.0 kB in all. So 15.0 also moved weight
   out of the half a route needs before it paints and into the half that arrives afterwards. By
   §Context's own method (esbuild 0.28.2 in a scratch directory outside the repository, React
@@ -203,5 +203,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   ⚠️ **This meets the first half of the first test in §"What would make this ADR wrong", and not the
   second.** Motion's weight has grown past what was measured: 5.9 kB gzip more on the built tree,
   about a fifth. It has not stopped tree-shaking under `LazyMotion`: the scratch bundle is 67 % of
-  `motion.div`'s at 15.0.3 and was 66 % at 13.5.1. The entry-chunk check was not loosened. Whether
-  this ADR is re-opened is asked on #4767 and is **not decided here**: D-1 to D-6 stand as written.
+  `motion.div`'s at 15.0.3 and was 66 % at 13.5.1. The entry-chunk check was not loosened. Asked on
+  #4767 and answered there the same day: **the ADR is not re-opened**, because the entry chunk did
+  not move and the half a route needs before it paints is smaller. This entry changes none of D-1 to
+  D-6.
