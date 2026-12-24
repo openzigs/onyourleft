@@ -90,6 +90,7 @@ import {
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_FIELD_LIFE,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_GROUND_COVER_ATLAS,
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
   houseModelFile,
@@ -123,6 +124,12 @@ import {
   type KitCell,
   type KitPiece,
 } from '../../src/game/facade-kit';
+import {
+  COVER_ATLAS_COLUMNS,
+  COVER_TILE_METRES,
+  COVER_TILE_PIXELS,
+  COVER_TILES,
+} from '../../src/game/ground-cover';
 import {
   BALE_SIZE,
   FIELD_LIFE_LENGTH_METRES,
@@ -1987,6 +1994,15 @@ export const SHRUB_OCCLUSION_SHARE = 0.5;
  */
 export const SHRUB_CUT_OUT_MAP = 'Alpha';
 
+/** Poly Haven's name for a grass scan's second colouring, the same blades dry — #4642. */
+export const GROUND_COVER_DRY_MAP = 'dry_diff';
+
+/** The ambientCG atlas the ground cover's fallen leaves are cut from — #4642: autumn leaves, photographed. */
+export const GROUND_COVER_LEAVES = 'LeafSet028';
+
+/** The archive {@link GROUND_COVER_LEAVES} is read at: its 1K JPEG maps. */
+export const GROUND_COVER_LEAVES_ATTRIBUTE = '1K-JPG';
+
 /** The file {@link SHRUB_CUT_OUT_MAP} is fetched as, beside the scan's glTF: Poly Haven's own name for it. */
 export function shrubCutOutFile(id: string): string {
   return `${id}_alpha_1k.jpg`;
@@ -2108,6 +2124,55 @@ export const ROCK_SCANS: readonly {
   },
 ];
 
+/**
+ * The scans the ground cover's atlas is rendered from — #4642: Poly Haven's
+ * photoscanned grasses, weeds and wild flowers, each with the cut-out map its
+ * glTF does not carry ({@link SHRUB_CUT_OUT_MAP}), and for the first grass its
+ * dry colouring as well. Poly Haven is ADR 0049 D-10's row for "photoscanned
+ * vegetation and rocks".
+ */
+export const GROUND_COVER_SCANS: readonly {
+  readonly id: string;
+  readonly maps: readonly string[];
+}[] = [
+  { id: 'grass_medium_01', maps: [SHRUB_CUT_OUT_MAP, GROUND_COVER_DRY_MAP] },
+  { id: 'grass_medium_02', maps: [SHRUB_CUT_OUT_MAP] },
+  { id: 'grass_bermuda_01', maps: [SHRUB_CUT_OUT_MAP] },
+  { id: 'dandelion_01', maps: [SHRUB_CUT_OUT_MAP] },
+  { id: 'celandine_01', maps: [SHRUB_CUT_OUT_MAP] },
+  { id: 'flower_heliophila', maps: [SHRUB_CUT_OUT_MAP] },
+  // Poly Haven names this one's cut-out `opacity`.
+  { id: 'periwinkle_plant', maps: ['opacity'] },
+];
+
+/** The script that renders the ground cover's atlas — #4642. */
+export const GROUND_COVER_SCRIPT = 'blender/process_ground_cover.py';
+
+/** The scan the atlas's run is handed first; every other it reads is {@link GROUND_COVER_ALSO_READS}. */
+export const GROUND_COVER_FROM = 'grass_medium_01';
+
+/**
+ * Every other source the atlas's run reads — #4642: the rest of
+ * {@link GROUND_COVER_SCANS}, ambientCG's leaves, and the rock set #4669
+ * already locks, whose stones are the atlas's.
+ */
+export const GROUND_COVER_ALSO_READS: readonly string[] = [
+  ...GROUND_COVER_SCANS.map((scan) => scan.id).filter((id) => id !== GROUND_COVER_FROM),
+  GROUND_COVER_LEAVES,
+  'rock_moss_set_02',
+];
+
+/**
+ * How the atlas is encoded — #4642: ETC1S with its alpha, because every tile
+ * is a cut-out; and flipped, so that the picture's bottom row of tiles is the
+ * first the shader counts (`ground-cover.ts` §`COVER_TILES`).
+ */
+export const GROUND_COVER_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: 'bottom-left' };
+
+/** What the atlas is, in words — its `ASSETS.toml` row's `modified`. */
+export const GROUND_COVER_WORDS =
+  'fifteen tiles of 256 × 128 px on one 1024 × 512 px picture, rendered by Cycles under an even white sky: objects of seven Poly Haven scans (grass_medium_01, also in its dry colouring; grass_medium_02; grass_bermuda_01; dandelion_01; celandine_01; flower_heliophila; periwinkle_plant) set down side by side by the script’s seeded layout and seen from the side, each cut out by its scan’s own alpha map; ambientCG’s LeafSet028 leaves as flat cards and stones of Poly Haven’s rock_moss_set_02 scaled to a few centimetres, seen from above; the grass tiles made grey about their own mean, the alpha raised by half, four texels cleared at every edge of a tile and every clear texel given the colour of the covered ones nearest it';
+
 export const SOURCES: readonly AssetSource[] = [
   polyHaven('farm_field', { type: 'hdri', resolution: '2k' }),
   polyHaven('asphalt_02', {
@@ -2130,6 +2195,14 @@ export const SOURCES: readonly AssetSource[] = [
   ...[...new Set(ROCK_SCANS.map((scan) => scan.id))].map((id) =>
     polyHaven(id, { type: 'model', resolution: '1k' }),
   ),
+  // #4642: the ground cover's grasses, weeds and flowers, and its fallen leaves.
+  ...GROUND_COVER_SCANS.map((scan) =>
+    polyHaven(scan.id, { type: 'model', resolution: '1k', maps: scan.maps }),
+  ),
+  ambientCg(GROUND_COVER_LEAVES, GROUND_COVER_LEAVES_ATTRIBUTE, [
+    GENERATED_LEAF_MAPS.colour,
+    GENERATED_LEAF_MAPS.opacity,
+  ]),
   ...STRUCTURE_TEXTURES.map((texture) =>
     polyHaven(texture.id, { type: 'texture', resolution: '1k', maps: ['Diffuse', 'nor_gl'] }),
   ),
@@ -2829,6 +2902,15 @@ export const RIDER_EYE_TRIANGLES = 168;
  * tree is listed; the importer still drops one and still reports the count.
  */
 export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  // #4642: the ground cover's atlas, to the layout `ground-cover.ts` states,
+  // and with no triangle of a scan dropped: a run that dropped one rendered
+  // other plants than the committed file's.
+  [REALISTIC_GROUND_COVER_ATLAS]: {
+    tiles: COVER_TILES.length,
+    width: COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS,
+    height: COVER_TILE_PIXELS[1] * Math.ceil(COVER_TILES.length / COVER_ATLAS_COLUMNS),
+    repeatedTrianglesDropped: 0,
+  },
   // #2485: the pack's rider, and the texture's shape: one column a vertex of
   // the GLB, the ones the crank moves, and a row a phase. A run that cut the
   // body or found the moving vertices differently is not this one.
@@ -3024,6 +3106,28 @@ export const OUTPUTS: readonly OutputSpec[] = [
     },
     modified: `${scan.words}, its colour and normal maps downsized to 512 px and its roughness map dropped; stood on its base; ambient occlusion baked into a vertex colour against a ground plane`,
   })),
+  // #4642: the ground cover's atlas, rendered from the scans and the leaves.
+  {
+    file: REALISTIC_GROUND_COVER_ATLAS,
+    from: GROUND_COVER_FROM,
+    recipe: {
+      how: 'blender',
+      script: GROUND_COVER_SCRIPT,
+      args: [
+        String(COVER_ATLAS_COLUMNS),
+        String(COVER_TILE_PIXELS[0]),
+        String(COVER_TILE_PIXELS[1]),
+        ...COVER_TILES.map(
+          (tile) =>
+            `${tile}=${String(COVER_TILE_METRES[tile][0])}x${String(COVER_TILE_METRES[tile][1])}`,
+        ),
+      ],
+      made: 'ground_cover_atlas.png',
+      ktx2: GROUND_COVER_KTX2,
+      alsoReads: GROUND_COVER_ALSO_READS,
+    },
+    modified: GROUND_COVER_WORDS,
+  },
   ...[...STRUCTURE_TEXTURES, ...GROUND_BLEND_TEXTURES].flatMap((texture) => {
     const made = structureMapFiles(texture.id);
     return [

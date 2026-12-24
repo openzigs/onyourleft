@@ -2820,8 +2820,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `clock=` beside it for the same frame at another
                         moment.
     src/game/ground-cover.ts
-                        the ground cover beside the road (#4642): grass tufts,
-                        wild flowers, fallen leaves and small stones, SCENERY,
+                        the ground cover beside the road (#4642): grass tufts
+                        (fresh, rough, seeding, dry), low weeds and clover,
+                        small flowers, fallen leaves, small stones and grit,
+                        and a FRINGE of short grass standing at the road's
+                        and the mapped paths' edges and leaning over the
+                        line (`fringeAt`, `fringeLines`), SCENERY,
                         the realistic world only and its TOP RUNG only
                         (`SCENERY_STOPS_AT.groundCover`, which settles #631:
                         cover near the camera is the first thing the ladder
@@ -2832,7 +2836,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         chosen by land class (`COVER_MIX`:
                         fewer in a built-up street, stones only on bare
                         ground, none in water), each with its own reach of 8
-                        to 30 m. A length is planned ONCE, as it comes into
+                        to 30 m. NOT evenly: the first 1.2 m beside the road
+                        and a lawn (`COVER_LAWNS`) are mown and carry no
+                        tuft, the verge's first 0.9 m only grit, and the
+                        rough grass and weeds gather in patches
+                        (`coverPatch`), on the outer verge and at the FOOT of
+                        the frame's fences, hedges, walls and posts
+                        (`CoverGround.boundary`, from `scene.ts`
+                        §`nearestBoundaryFoot`, the nearest by its face),
+                        on either side and never inside one. A length is planned ONCE, as it comes into
                         reach (`scene.ts` §`groundCover`), and kept off every
                         pass of the road, the mapped footways, the streets'
                         paving, water and everything built by the functions
@@ -2848,25 +2860,39 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         run against it through `glsl-testing.ts`). Drawn by
                         `three-renderer.ts` §`GroundCoverBelt`: ONE instanced
                         call of two-triangle cut-out cards, 460 at most (920
-                        triangles, what the 300 000 ceiling had left), a
-                        512 × 256 picture PAINTED at start-up (`coverAtlas`,
-                        no file, no licence row), built on the first
+                        triangles, what the 300 000 ceiling had left), wearing
+                        `ground_cover_atlas.ktx2`: fifteen tiles of
+                        PHOTOGRAPHED plants on 1024 × 512 px, rendered by
+                        `tools/realistic/blender/process_ground_cover.py`
+                        from CC0 scans (`ASSETS.toml` has its row and its
+                        sources; `REALISTIC_GROUND_COVER_BYTES` is its own
+                        ceiling), loaded with the world, built on the first
                         realistic frame whatever the rung so its program is
                         compiled before the ride (held by the browser gate:
                         `game-harness.ts` §`BELT_ARRIVALS` counts no program
                         linked in the frame the first cover comes into
-                        view). A card stands square to
-                        the road, never turning to the camera, on the frame's
-                        own ground (`standCover`, about 0.03 ms a frame). The
+                        view). A card stands on the frame's own ground
+                        (`standCover`, about 0.03 ms a frame), leaning as its
+                        blades do and its top tilted back from the eye
+                        (`coverTilt`) so it is not seen edge-on from above;
+                        its foot is shaded and thinned into the ground
+                        (`coverRootShade`, `coverFootAlpha`). The
                         season picks the tiles (`coverShown`: flowers until
-                        autumn, leaves in it, 15 % of tufts and stones out of
-                        snow) and tufts take the ground's own colour.
+                        autumn, leaves in it; on snow only what stands
+                        through it, dry tufts, 15 % of them at full cover:
+                        `snowBuried`) and grass takes the ground's own
+                        colour. With the cover the road's EDGE is worn, in
+                        the ground's own program (`realistic-look.ts`
+                        §`edgeWobble`, §`edgeSoil`): the grass's line moved
+                        in and out and soil in the bays it leaves, behind
+                        the uniform `oylEdgeWear`, which a frame without
+                        cover leaves at nought.
                         `SceneFrame.groundCover`, said by
                         `SceneInput.groundCover` (`GameView`
                         §`drawsGroundCover`); lever `-ground-cover`; the
                         page publishes `groundCover: { pieces, triangles }`.
-                        ⚠️ Not done here: softened path edges and new kerbs
-                        (#4642's second criterion).
+                        ⚠️ A path's edge has the fringe and no soil of its
+                        own; kerbs are `streets.ts`'s (#1535, #1565).
     src/game/far-hills.ts
                         the hills on the horizon drawn as land (#4643), the
                         realistic world only and every rung but its last
@@ -3750,6 +3776,72 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         call and the clearances keep the scenery off. At most
                         `realistic-budget.ts` §`REALISTIC_RAIL_TRACK_TRIANGLES`
                         a frame, chosen again every 40 m. Page `town=rail`.
+    src/game/turnarounds.ts
+                        where a route turns back at ONE point (#4796): the
+                        one answer the three things below read. ⚠️ **Read
+                        across a step of the grid, not at a sample**: a
+                        profile is its route sampled again every 10 m, so a
+                        recorded turning point lies inside a step as a rule,
+                        and is put back from the chord before the step and
+                        the chord after it (150° or more between them).
+                        §`tipX`/`tipZ` is where the DRAWN road ends, 5 m to
+                        6.3 m short of the turning point. A lap's joint too.
+                        ⚠️ **Kept by the origin's values, never the object**:
+                        a route ride hands over a new origin every frame.
+                        ⚠️ **A route ride only** (§`turningPlaceTurns`): an
+                        open-world view turns round where the rider pressed,
+                        in the middle of a street drawn on both ways.
+                        ⚠️ **A turnaround is not always an END**: hill
+                        repeats with different turning points, or a recording
+                        that steps back, ride on through it on another pass
+                        (§`beyond`). The street and junction readers take
+                        §`roadEndTurns`, which leaves those out over the
+                        whole route; the apron is left out only of a frame
+                        that draws the road on through; a group goes round
+                        either way.
+    src/game/turning-place.ts
+                        the end of a road that turns back (#4796): a round
+                        apron of tarmac about the tip of the fold, level with
+                        the road to 5 m (2 cm over it) and down INTO the
+                        frame's ground, its rim 0.3 m under it at 6.5 m.
+                        ⚠️ **The rim is never set ON the ground**: which of
+                        its vertices are over the carriageway changes from
+                        frame to frame (the fold's far pass is drawn moved
+                        towards the rider's), and a rim on the ground let the
+                        verge through the tarmac beside the road. ⚠️ **A side
+                        road, not a mesh of its own**: `scene.ts` appends it
+                        to the frame's `sideRoads` (`Junction.source`
+                        `'turning'`), so `SideRoadBelt` draws it in its ONE
+                        call (one more only where the frame has no other side
+                        road), 120 triangles a turnaround, `nearby-streets.ts`
+                        §`layOnDrawnGround` lays its rim, and the scenery and
+                        the road's marker posts keep off it. ⚠️ **The
+                        route's own street mapped on past the turn runs out
+                        from under it**: `nearby-streets.ts`
+                        §`fromATurningPlace` draws it from 4.5 m off the tip
+                        (it kept the verge's clearance off the END of the
+                        road, 7.5 m of bare ground, the owner's tablet of
+                        2026-12-24), and `cross-streets.ts`
+                        §`leavesPastATurnaround` makes no junction of it (the
+                        fold's heading swings through half a turn there, and
+                        the same street was a stub across the end or a fork
+                        by where its line lay).
+    src/game/group-turn.ts
+                        how a GROUP RIDE's riders go round a turnaround
+                        (#4796): one arc of 2.3 m about a centre 1.5 m past
+                        the tip, a lane on a circle about the same centre at
+                        0.4 of its distance from the line, the lean the speed
+                        and the circle ask and never past 20°. Drawn across
+                        the fold from their own odometers they stood in each
+                        other. ⚠️ **Only the route's last straight to the
+                        turn is taken as straight** (`turnarounds.ts`
+                        §`before`, 10 m to 20 m): further out a rider stays
+                        on the road and is only moved across it. The chase
+                        camera pivots on the rider (`scene.ts`
+                        §`roundTheGroupTurn`). ⚠️ **A drawing, never
+                        physics, and a group ride only**: a lap race and a
+                        Delivery round still draw a rider on the fold, where
+                        the game's events meet them.
     src/game/nearby-streets.ts
                         nearby streets (#2973) — the mapped `ground` streets
                         off the route drawn out to the fog (400 m): a street

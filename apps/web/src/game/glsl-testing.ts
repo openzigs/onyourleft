@@ -19,8 +19,8 @@
  * statements and one `return expr;`; `+ - * /` over floats and `vec3`s with a
  * float broadcast to a `vec3`; unary minus; `.x .y .z` (and `.r .g .b`);
  * `vec3(…)` of one or three floats; and `cos`, `sin`, `floor`, `max`, `dot`,
- * `cross`, since #1623 `smoothstep` of floats and `mix` by a float, and since
- * #4639 `pow`, a channel at a time.
+ * `cross`, since #1623 `smoothstep` of floats and `mix` by a float, since
+ * #4639 `pow`, a channel at a time, and since #4642 `min`, `sqrt` and `fract`.
  * Evaluated in double precision, where the GPU uses single, so a comparison
  * needs a tolerance of about 1e-6 of the values compared.
  */
@@ -89,6 +89,10 @@ const FUNCTIONS: Readonly<Record<string, (args: readonly GlslValue[]) => GlslVal
   sin: ([a]) => Math.sin(scalar(a ?? 0, 'sin')),
   floor: ([a]) => Math.floor(scalar(a ?? 0, 'floor')),
   max: ([a, b]) => elementwise(a ?? 0, b ?? 0, Math.max),
+  // #4642: the ground cover's cards.
+  min: ([a, b]) => elementwise(a ?? 0, b ?? 0, Math.min),
+  sqrt: ([a]) => Math.sqrt(scalar(a ?? 0, 'sqrt')),
+  fract: ([a]) => scalar(a ?? 0, 'fract') - Math.floor(scalar(a ?? 0, 'fract')),
   // #4639: a channel at a time, as GLSL's is.
   pow: ([a, b]) => elementwise(a ?? 0, b ?? 0, Math.pow),
   // #1623: GLSL's own definitions — a Hermite step clamped to [0, 1], and a

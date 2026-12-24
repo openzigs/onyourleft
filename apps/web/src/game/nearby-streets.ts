@@ -154,6 +154,13 @@ import {
 } from './overpasses';
 import { finished, type Steps } from './steps';
 import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
+import { TURNING_PLACE_STREET_FROM_METRES } from './turning-place';
+import {
+  distanceToRoadBeyond,
+  pastATurnaround,
+  roadEndTurns,
+  type Turnaround,
+} from './turnarounds';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -513,6 +520,90 @@ function onOverpassRoad(
   return false;
 }
 
+/**
+ * How far inside {@link TURNING_PLACE_STREET_FROM_METRES} a station still
+ * counts as on it, in metres: a millimetre, for the station
+ * {@link throughTurningPlaces} puts there, which is on it to rounding.
+ */
+const ON_THE_APRON_SLACK_METRES = 1e-3;
+
+/**
+ * #4796: whether a station within `clearOfRoad` of the drawn road is drawn
+ * all the same, because it is where a street comes out of a turning place
+ * (`turning-place.ts`): past the end of the road at a turnaround, and at
+ * least {@link TURNING_PLACE_STREET_FROM_METRES} from the tip of its fold, so
+ * its square end is under the apron. Only off the fold's own road: the verge
+ * keeps its clearance from another pass of the route beyond the turn.
+ *
+ * ⚠️ **What it was.** The route's own street, mapped on past where the route
+ * turns back, kept `clearOfRoad` off the END of the road as it does off its
+ * side: its first piece began 7.6 m from the fold's tip for a main road, the
+ * verge's clearance and half its own width, and the next station at that —
+ * 9.7 m on `route-fixtures-testing.ts` §`reversalRoute(172)`, with the road
+ * ending 2.2 m past the tip. Seven and a half metres of bare ground, then a
+ * second road as wide as the first and in line with it, square-ended, out to
+ * the fog: the owner's tablet, 2026-12-24.
+ */
+function fromATurningPlace(
+  turns: readonly Turnaround[],
+  x: number,
+  z: number,
+  clearOfRoad: number,
+): boolean {
+  const turn = pastATurnaround(turns, x, z, clearOfRoad + 2 * NEARBY_STREET_STEP_METRES);
+  return (
+    turn !== undefined &&
+    Math.hypot(x - turn.tipX, z - turn.tipZ) >=
+      TURNING_PLACE_STREET_FROM_METRES - ON_THE_APRON_SLACK_METRES &&
+    distanceToRoadBeyond(turn, x, z) >= clearOfRoad
+  );
+}
+
+/**
+ * `stations` with one more wherever two in a row stand either side of
+ * {@link TURNING_PLACE_STREET_FROM_METRES} from the tip of one of `turns`: the
+ * point of the street at exactly that distance — #4796. The stations are four
+ * metres apart, so without it a street would begin anywhere up to four metres
+ * outside the apron it is meant to come out from under. `stations` itself
+ * where there is no turnaround, which is every route but an out-and-back.
+ */
+function throughTurningPlaces(stations: number[], turns: readonly Turnaround[]): number[] {
+  if (turns.length === 0) return stations;
+  const reach = TURNING_PLACE_STREET_FROM_METRES;
+  let out: number[] | undefined;
+  for (let at = 0; at + 3 < stations.length; at += 2) {
+    const ax = stations[at] as number;
+    const az = stations[at + 1] as number;
+    const bx = stations[at + 2] as number;
+    const bz = stations[at + 3] as number;
+    out?.push(ax, az);
+    if (![ax, az, bx, bz].every(Number.isFinite)) continue;
+    for (const turn of turns) {
+      const from = Math.hypot(ax - turn.tipX, az - turn.tipZ);
+      const to = Math.hypot(bx - turn.tipX, bz - turn.tipZ);
+      if (from < reach === to < reach) continue;
+      // Where the segment crosses the circle: the root of |a + t(b − a) − tip|² = reach² in (0, 1).
+      const dx = bx - ax;
+      const dz = bz - az;
+      const ox = ax - turn.tipX;
+      const oz = az - turn.tipZ;
+      const a = dx * dx + dz * dz;
+      const b = 2 * (ox * dx + oz * dz);
+      const c = ox * ox + oz * oz - reach * reach;
+      const root = Math.sqrt(Math.max(0, b * b - 4 * a * c));
+      const low = (-b - root) / (2 * a);
+      const t = low > 0 && low < 1 ? low : (-b + root) / (2 * a);
+      if (!(t > 0 && t < 1)) continue;
+      out ??= stations.slice(0, at + 2);
+      out.push(ax + dx * t, az + dz * t);
+      break;
+    }
+  }
+  if (out === undefined) return stations;
+  out.push(stations[stations.length - 2] as number, stations[stations.length - 1] as number);
+  return out;
+}
+
 /** One corridor's nearby streets, kept with the profile they were found against. */
 const found = new WeakMap<WorldCorridor, { profile: RouteProfile; streets: NearbyStreets }>();
 
@@ -544,6 +635,8 @@ interface Reading {
   readonly decks: boolean;
   readonly touching: RoadNeighbourhood;
   readonly inSight: RoadNeighbourhood;
+  /** #4796: where this road turns back and ends in a turning place (`turning-place.ts`). */
+  readonly turns: readonly Turnaround[];
   readonly work: StreetWork;
   footprints: FootprintGrid | undefined;
   /** The pieces a ride has made before, by street: one made again is the same object. @see NearbyStreetScan */
@@ -571,6 +664,7 @@ function readingOf(
     // kilometre off, which an open-world ride holds eight of.
     touching: roadNeighbourhood(profile, origin, ARM_REACH_METRES),
     inSight: roadNeighbourhood(profile, origin, NEARBY_STREET_REACH_METRES),
+    turns: roadEndTurns(profile, origin),
     work: { units: 0 },
     footprints: undefined,
     known,
@@ -584,7 +678,10 @@ function readStreet(street: StreetFeature, reading: Reading, pieces: NearbyStree
   const { corridor, profile, origin } = reading;
   const widthClass = widthClassOf(street);
   const half = SIDE_ROAD_WIDTHS[widthClass] / 2;
-  const stations = stationsOf(street.line, reading.drawBudget, reading.inSight, reading.work);
+  const stations = throughTurningPlaces(
+    stationsOf(street.line, reading.drawBudget, reading.inSight, reading.work),
+    reading.turns,
+  );
   const count = stations.length / 2;
   // Nothing of it in sight, so nothing of it to draw.
   if (count < 2) return;
@@ -606,7 +703,12 @@ function readStreet(street: StreetFeature, reading: Reading, pieces: NearbyStree
     const z = stations[index * 2 + 1] as number;
     // A gap's station (`stationsOf`) is no place, and so on no land.
     if (!Number.isFinite(x) || !corridor.covered(x, z)) continue;
-    if (distanceToDrawnRoad(profile, origin, x, z, clearOfRoad + 1) < clearOfRoad) continue;
+    if (
+      distanceToDrawnRoad(profile, origin, x, z, clearOfRoad + 1) < clearOfRoad &&
+      !fromATurningPlace(reading.turns, x, z, clearOfRoad)
+    ) {
+      continue;
+    }
     if (onOverpassRoad(reading.bridges, x, z, half)) continue;
     if (widthClass === 'service') {
       reading.footprints ??= new FootprintGrid(corridor.buildings);

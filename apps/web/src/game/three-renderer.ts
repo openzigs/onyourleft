@@ -565,6 +565,7 @@ import {
   REALISTIC_RIDER_CRASH_CLIP,
   REALISTIC_WORDMARK,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_GROUND_COVER_ATLAS,
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
@@ -870,6 +871,11 @@ import {
   VERGE_BREAKUP_FADE_METRES,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
+  EDGE_BAND_METRES,
+  EDGE_FADE_METRES,
+  EDGE_NOISE_SCALES,
+  EDGE_NOISE_SHARE,
+  EDGE_WEAR_GLSL,
 } from './realistic-look';
 import {
   boxPlacement,
@@ -1040,11 +1046,13 @@ import {
   COVER_ATLAS_COLUMNS,
   COVER_ATLAS_ROWS,
   COVER_CARD_GLSL,
+  COVER_LEAN_GLSL,
   COVER_SCALE_GLSL,
+  COVER_SHADE_GLSL,
   COVER_STAND_FLOATS,
+  COVER_TILE_PIXELS,
   GROUND_COVER_CARD_TRIANGLES,
   GROUND_COVER_MAX,
-  coverAtlas,
   coverCards,
   standCover,
   writeCover,
@@ -8975,6 +8983,8 @@ interface RealisticWorld {
   readonly wordmark: Texture;
   /** The road signs' one atlas, KTX2 — #3279. @see RoadSignBelt */
   readonly signs: Texture;
+  /** The ground cover's one atlas of photographed plants, KTX2 — #4642. @see GroundCoverBelt */
+  readonly cover: Texture;
   /**
    * The house models and their one atlas — #1585. Absent where a loader gave
    * a scene with no mesh in it (a test's), and then every mapped building is
@@ -9604,6 +9614,7 @@ interface RealisticTextureReport {
     | 'rider'
     | 'wordmark'
     | 'signs'
+    | 'cover'
     | 'sky';
   readonly format: RealisticTextureFormat;
   /** Whether the GPU holds it in a block format — never true of a fallback. */
@@ -9701,6 +9712,7 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
   for (const map of REALISTIC_RIDER_MAP_NAMES) add(world.rider[map], 'rider');
   add(world.wordmark, 'wordmark');
   add(world.signs, 'signs');
+  add(world.cover, 'cover');
   for (const shapes of world.vegetation.values()) {
     for (const shape of shapes) {
       // #639: every layer of a merged material, not only its own two maps.
@@ -9735,6 +9747,7 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
           ...REALISTIC_RIDER_MAP_NAMES.map((map) => world.rider[map]),
           world.wordmark,
           world.signs,
+          world.cover,
           ...[...world.vegetation.values()].flatMap((shapes) =>
             shapes.flatMap((shape) => [
               ...shape.parts.flatMap((part) => texturesOf(part.material)),
@@ -9848,6 +9861,8 @@ async function loadEveryRealisticFile(
     const wordmark = texture(() => loaders.texture(realisticUrl(REALISTIC_WORDMARK)));
     // #3279: the road signs' atlas, loaded and settled with everything else.
     const signAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_SIGN_ATLAS)));
+    // #4642: the ground cover's atlas, loaded and settled with everything else.
+    const coverAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_GROUND_COVER_ATLAS)));
     // #3322: the grown species' own leaf atlas and barks — only the ones a
     // species of THIS set's trees wears. A spruce is hosted by a generated
     // fir, so a load of the scanned firs fetches no spruce bark.
@@ -9978,6 +9993,7 @@ async function loadEveryRealisticFile(
       rider,
       wordmark,
       signAtlas,
+      coverAtlas,
       grownLeaves?.colour,
       grownLeaves?.normal,
       ...grownBarks.flatMap((each) => [each.colour, each.normal]),
@@ -10183,6 +10199,12 @@ async function loadEveryRealisticFile(
     signTexture.minFilter = LinearMipmapLinearFilter;
     signTexture.wrapS = ClampToEdgeWrapping;
     signTexture.wrapT = ClampToEdgeWrapping;
+    // #4642: read by tile, never repeated; its colour is sRGB, its alpha the cut-out.
+    const coverTexture = await coverAtlas;
+    coverTexture.colorSpace = SRGBColorSpace;
+    coverTexture.minFilter = LinearMipmapLinearFilter;
+    coverTexture.wrapS = ClampToEdgeWrapping;
+    coverTexture.wrapT = ClampToEdgeWrapping;
     const glyphBytes = await glyphs;
     const banners = bannersOf(glyphBytes);
     if (banners !== undefined) loaded.textures.push(banners.texture);
@@ -10303,6 +10325,7 @@ async function loadEveryRealisticFile(
       ...(banners === undefined ? {} : { banners }),
       wordmark: wordmarkTexture,
       signs: signTexture,
+      cover: coverTexture,
       ...(houses === undefined ? {} : { houses }),
       ...(roadside === undefined ? {} : { roadside }),
       ...(litter === undefined ? {} : { litter }),
@@ -10623,6 +10646,7 @@ function releaseRealisticWorld(world: RealisticWorld): void {
   world.banners?.texture.dispose();
   world.wordmark.dispose();
   world.signs.dispose();
+  world.cover.dispose();
   // #1585: the house models' atlas; their triangles are plain arrays.
   world.houses?.atlas.dispose();
   // #3334: and the downtown kit's, a 2048 px picture the GPU holds as long as the world does.
@@ -12072,6 +12096,13 @@ const TINT_APPLY_GLSL = /* glsl */ `
  * exactly as before #1623: a turn of nothing and a mix of nothing.
  */
 const SEASON = {
+  /**
+   * #4642: whether the road's edge is worn (`realistic-look.ts` §`edgeWobble`),
+   * 1 on a frame that draws ground cover and 0 on every other. At 0 the
+   * ground is drawn as it was, to the pixel: both its lines are in a branch
+   * on this.
+   */
+  oylEdgeWear: { value: 0 },
   oylAutumn: { value: 0 },
   oylRoofSnow: { value: 0 },
   /** #1692: how much of the verge is ploughed slush (`world.ts` §`vergeSlushIn`). */
@@ -21804,6 +21835,8 @@ uniform sampler2D cragNormalMap;
 uniform float treeLine;
 uniform vec4 groundShares;
 uniform float oylVergeSlush;
+uniform float oylEdgeWear;
+float oylEdgeNoise = 0.5;
 varying vec3 vOylGround;
 varying float vOylGroundUp;
 ${PARK_GROUND_PARS}
@@ -21888,11 +21921,12 @@ function groundDerivatives(bounded: boolean, first: boolean): string {
  * photograph over its own mean times the world's colour (#627: the world's
  * per-route colour still leads).
  */
-function groundBlendShares(bounded: boolean): string {
+function groundBlendShares(bounded: boolean, varied: boolean): string {
   return /* glsl */ `
   oylGroundWorld = diffuseColor.rgb;
   float oylFromEdge = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   float oylVerge = (1.0 - smoothstep(${glslFloat(VERGE_BLEND_METRES[0])}, ${glslFloat(VERGE_BLEND_METRES[1])}, oylFromEdge)) * groundShares.x;
+${varied ? GROUND_EDGE_WEAR : ''}
   // The slope, as the cosine the normal's vertical already is: steeper is a
   // SMALLER cosine, so the step runs from the steep end's cosine to the gentle one's.
   float oylRock = (1.0 - smoothstep(${glslFloat(Math.cos((ROCK_SLOPE_DEGREES[1] * Math.PI) / 180))}, ${glslFloat(Math.cos((ROCK_SLOPE_DEGREES[0] * Math.PI) / 180))}, vOylGroundUp)) * groundShares.y;
@@ -21922,14 +21956,44 @@ ${groundDerivatives(bounded, true)}
 }
 
 /**
+ * The road's worn edge — #4642 (`realistic-look.ts` §`edgeWobble`): the line
+ * where the grass meets the verge moved in and out by a noise, read only
+ * inside {@link EDGE_BAND_METRES} of the road and only on a frame that draws
+ * ground cover (`SEASON.oylEdgeWear`). Faded to its mean with distance as the
+ * worn verge's break-up is, and for its reason.
+ *
+ * ⚠️ **After the verge's own line, which it leaves as it was, and not a term
+ * of it.** At `oylEdgeWear` 0 nothing here runs. Written the other way, the
+ * wobble added to `oylFromEdge` before the one `smoothstep`, the unworn
+ * ground was a different sum to the compiler and 1 to 6 pixels of a
+ * 1280 × 800 frame came out one step of 255 away from the ground before it
+ * (measured against the base build, ten frames). Written this way it is 0
+ * to 2 — the gate is a uniform and one program, so that crossing the rung
+ * that sheds the cover builds nothing (#4721), and a compiler is free to
+ * round a program whose text has grown differently.
+ */
+const GROUND_EDGE_WEAR = /* glsl */ `
+  if (oylEdgeWear > 0.0 && oylFromEdge < ${glslFloat(EDGE_BAND_METRES)}) {
+    oylEdgeNoise = mix(0.5,
+      oylNoise(vOylGround.xz * ${glslFloat(EDGE_NOISE_SCALES[0])} + 11.7) * ${glslFloat(EDGE_NOISE_SHARE)}
+        + oylNoise(vOylGround.xz * ${glslFloat(EDGE_NOISE_SCALES[1])} + 3.1) * ${glslFloat(1 - EDGE_NOISE_SHARE)},
+      1.0 - smoothstep(${glslFloat(EDGE_FADE_METRES[0])}, ${glslFloat(EDGE_FADE_METRES[1])}, vViewPosition.z));
+    oylVerge = (1.0 - smoothstep(${glslFloat(VERGE_BLEND_METRES[0])}, ${glslFloat(VERGE_BLEND_METRES[1])}, oylFromEdge + oylEdgeWobble(oylEdgeNoise, oylEdgeWear))) * groundShares.x;
+  }`;
+
+/**
  * Mixed in over the grass and its patchwork, times the landform's own vertex
  * colour. Since #1692 the verge's term is in its own winter colour
- * ({@link VERGE_SLUSH_GLSL}) and the stone's in the world's.
+ * ({@link VERGE_SLUSH_GLSL}) and the stone's in the world's; since #4642, on
+ * a frame that draws ground cover and with `varied`, it is soil
+ * (`realistic-look.ts` §`edgeSoil`).
  */
-const GROUND_BLEND_MIX = /* glsl */ `
+function groundBlendMix(varied: boolean): string {
+  return /* glsl */ `
 {
   float oylOther = oylVergeShare + oylRockShare;
   vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush);
+${varied ? '  if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush, oylGroundSnow, oylEdgeWear));' : ''}
   vec3 oylSurfaces = vColor.rgb
     * (oylVergeWorld * oylVergeTexel * oylVergeShare
       + oylGroundWorld * (oylRockTexel * (oylRockShare - oylCragShare)
@@ -21937,10 +22001,11 @@ const GROUND_BLEND_MIX = /* glsl */ `
   diffuseColor.rgb = diffuseColor.rgb * (1.0 - oylOther) + oylSurfaces;
 }
 `;
+}
 
 /**
  * The grass's tone and the worn verge: #4639, `realistic-look.ts`
- * §`grassTone` and §`wornVerge`. Before {@link GROUND_BLEND_MIX}, so it is the
+ * §`grassTone` and §`wornVerge`. Before {@link groundBlendMix}, so it is the
  * GRASS that varies and wears: the verge's gravel, the rock and the parks'
  * paint are mixed in over it as they were. Two noise reads a fragment, a third
  * only inside the worn band, and no texture.
@@ -23502,7 +23567,9 @@ const COVER_VERTEX_PARS = `attribute vec4 oylCoverPlace;
 attribute vec4 oylCoverShape;
 attribute vec4 oylCoverStand;
 uniform float oylCoverRider;
+varying float vOylCoverUp;
 ${COVER_SCALE_GLSL}
+${COVER_LEAN_GLSL}
 ${COVER_CARD_GLSL}`;
 
 /**
@@ -23518,17 +23585,38 @@ const COVER_VERTEX = `{
 	vec3 oylFoot = vec3( oylCoverPlace.x, oylCoverStand.x, oylCoverPlace.y );
 	vec3 oylGround = vec3( oylCoverStand.y, oylCoverStand.z, oylSize );
 	transformed = oylCoverShape.y > 0.0
-		? oylCoverStanding( position, oylFoot, oylCoverShape.xyz, oylGround )
+		? oylCoverStanding( position, oylFoot, oylCoverShape.xyz, oylGround, vec3( -sin( oylCoverShape.z ), 0.0, cos( oylCoverShape.z ) ) * oylCoverLean( oylCoverShape.w ) + oylCoverTilt( cameraPosition, oylFoot ) )
 		: oylCoverLying( position, oylFoot, oylCoverShape.xyz, oylGround );
 	vOylShadeWorld = oylFoot;
 }`;
 
 /** The card's tile of the picture: {@link COVER_ATLAS_COLUMNS} to a row, from the bottom. */
-const COVER_UV_VERTEX = `vMapUv = ( uv + vec2( mod( oylCoverShape.w, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylCoverShape.w / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );`;
+const COVER_UV_VERTEX = `{
+	float oylTile = oylCoverTile( oylCoverShape.w );
+	// How far up a standing card this corner is; under nought on a lying one.
+	vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;
+	vMapUv = ( uv + vec2( mod( oylTile, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylTile / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );
+}`;
+
+/** The atlas's size in texels, as the shader measures a card's mip level. */
+const COVER_ATLAS_TEXELS = `vec2( ${glslFloat(COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS)} )`;
+
+/** @see COVER_SHADE_GLSL */
+const COVER_FRAGMENT = `{
+	if ( vOylCoverUp >= 0.0 ) {
+		diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp );
+		diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp, sampledDiffuseColor.g );
+	}
+	vec2 oylTexels = vMapUv * ${COVER_ATLAS_TEXELS};
+	vec2 oylAcross = dFdx( oylTexels );
+	vec2 oylDown = dFdy( oylTexels );
+	diffuseColor.a = oylCoverFarAlpha( diffuseColor.a, 0.5 * log2( max( dot( oylAcross, oylAcross ), dot( oylDown, oylDown ) ) ) );
+}`;
 
 /**
- * The ground cover's material — #4642: one tile of {@link coverAtlas} a card,
- * cut out by its alpha, lit as the ground under it is.
+ * The ground cover's material — #4642: one tile of the cover's atlas
+ * (`realistic-assets.ts` §`REALISTIC_GROUND_COVER_ATLAS`) a card, cut out by
+ * its alpha, lit as the ground under it is.
  *
  * - **The ground's normal, on both faces.** A card's own normal is level, so
  *   a tuft facing the sun would be lit at noon's strength at dusk and one
@@ -23583,8 +23671,24 @@ function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStan
       'vertex',
       spliced,
     );
-    shader.fragmentShader = replacedOrThrown(
+    let fragment = replacedOrThrown(
       shader.fragmentShader,
+      '#include <common>',
+      `#include <common>\nvarying float vOylCoverUp;\n${COVER_SHADE_GLSL}`,
+      'fragment',
+      spliced,
+    );
+    // Before the cut-out tests it: dark at a standing card's foot, and its
+    // alpha raised by the mip level its tile is read at.
+    fragment = replacedOrThrown(
+      fragment,
+      '#include <alphatest_fragment>',
+      `${COVER_FRAGMENT}\n#include <alphatest_fragment>`,
+      'fragment',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      fragment,
       '#include <normal_fragment_begin>',
       '#include <normal_fragment_begin>\nnormal = normalize( vNormal );\nnonPerturbedNormal = normal;',
       'fragment',
@@ -23607,7 +23711,7 @@ const LINEAR_SCRATCH = new Color();
 const COVER_GROUND_SCRATCH = new Color();
 
 /**
- * The tufts, flowers, fallen leaves and stones beside the road — #4642
+ * The grass, weeds, flowers, fallen leaves and stones beside the road — #4642
  * (`ground-cover.ts`): **one instanced draw call** of two-triangle cards,
  * `realistic-budget.ts` §`REALISTIC_GROUND_COVER_TRIANGLES` at the most, the
  * realistic world's alone.
@@ -23628,7 +23732,6 @@ const COVER_GROUND_SCRATCH = new Color();
  */
 export class GroundCoverBelt {
   readonly #mesh: InstancedMesh;
-  readonly #atlas: DataTexture;
   readonly #place: InstancedBufferAttribute;
   readonly #shape: InstancedBufferAttribute;
   readonly #stand: InstancedBufferAttribute;
@@ -23642,22 +23745,11 @@ export class GroundCoverBelt {
   #ground = Number.NaN;
   #stats: GroundCoverStats = NO_GROUND_COVER;
 
-  constructor() {
-    const picture = coverAtlas();
-    this.#atlas = new DataTexture(
-      picture.data,
-      picture.width,
-      picture.height,
-      RGBAFormat,
-      UnsignedByteType,
-    );
-    this.#atlas.colorSpace = SRGBColorSpace;
-    this.#atlas.magFilter = LinearFilter;
-    this.#atlas.minFilter = LinearMipmapLinearFilter;
-    this.#atlas.generateMipmaps = true;
-    this.#atlas.wrapS = ClampToEdgeWrapping;
-    this.#atlas.wrapT = ClampToEdgeWrapping;
-    this.#atlas.needsUpdate = true;
+  /**
+   * `atlas` is the loaded world's (`RealisticWorld.cover`), which holds it and
+   * releases it: this belt reads it and never disposes it.
+   */
+  constructor(atlas: Texture) {
     const geometry = coverCardGeometry();
     this.#place = new InstancedBufferAttribute(this.#cards.place, 4);
     this.#shape = new InstancedBufferAttribute(this.#cards.shape, 4);
@@ -23671,7 +23763,7 @@ export class GroundCoverBelt {
     geometry.setAttribute('oylCoverStand', this.#stand);
     this.#mesh = new InstancedMesh(
       geometry,
-      groundCoverMaterial(this.#atlas, this.#rider),
+      groundCoverMaterial(atlas, this.#rider),
       GROUND_COVER_MAX,
     );
     // The tint is three's own instance colour, so no shader of this file's reads it.
@@ -23709,6 +23801,11 @@ export class GroundCoverBelt {
     snow: number,
     colour: number,
   ): void {
+    // The road's worn edge goes with the cover, the ground's own and switched
+    // as it is: on a frame handed cover (a village's empty list too, so the
+    // soil down the road does not go out as the rider enters one), and off
+    // on a rung, a look or a lever that draws none.
+    SEASON.oylEdgeWear.value = view === undefined ? 0 : 1;
     if (view === undefined || view.list.pieces.length === 0) {
       this.#mesh.visible = false;
       this.#mesh.count = 0;
@@ -23746,9 +23843,10 @@ export class GroundCoverBelt {
   }
 
   dispose(): void {
+    // No belt, no cover: the ground it leaves is the ground without its worn edge.
+    SEASON.oylEdgeWear.value = 0;
     this.#mesh.geometry.dispose();
     (this.#mesh.material as Material).dispose();
-    this.#atlas.dispose();
     this.#mesh.dispose();
   }
 }
@@ -23757,8 +23855,9 @@ export class GroundCoverBelt {
 const NO_GROUND_COVER: GroundCoverStats = Object.freeze({ pieces: 0, triangles: 0 });
 
 /**
- * The belt a view draws its ground cover with, added to `scene`, or
- * `undefined` where the view is not drawing the realistic world.
+ * The belt a view draws its ground cover with, added to `scene` and wearing
+ * the loaded world's `atlas`, or `undefined` where the view is not drawing
+ * the realistic world or its world carries no atlas.
  *
  * ⚠️ **Built whatever the rung, and whether or not the frame carries any** —
  * {@link fieldLifeBeltFor}'s rule, for its reason: `ThreeGameView.prepare`
@@ -23771,9 +23870,13 @@ const NO_GROUND_COVER: GroundCoverStats = Object.freeze({ pieces: 0, triangles: 
  * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
  * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
  */
-export function groundCoverBeltFor(scene: Scene, realistic: boolean): GroundCoverBelt | undefined {
-  if (!realistic) return undefined;
-  const belt = new GroundCoverBelt();
+export function groundCoverBeltFor(
+  scene: Scene,
+  atlas: Texture | undefined,
+  realistic: boolean,
+): GroundCoverBelt | undefined {
+  if (atlas === undefined || !realistic) return undefined;
+  const belt = new GroundCoverBelt(atlas);
   belt.addTo(scene);
   return belt;
 }
@@ -23863,6 +23966,8 @@ export function photographicGroundMaterial(
       shader.uniforms['groundShares'] = { value: shares };
       // #1692: the season's, shared by every ground, written by the view that draws.
       shader.uniforms['oylVergeSlush'] = SEASON.oylVergeSlush;
+      // #4642: and whether the road's edge is worn, the frame's.
+      shader.uniforms['oylEdgeWear'] = SEASON.oylEdgeWear;
       // #2685: the golf courses' and cemeteries' ground, none with no paint.
       const park = blend.park ?? noParkGround();
       shader.uniforms['oylParkLooks'] = park.oylParkLooks;
@@ -23873,7 +23978,7 @@ export function photographicGroundMaterial(
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <normalmap_pars_fragment>',
-          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}` : ''}`,
+          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}\n${EDGE_WEAR_GLSL}` : ''}`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -23887,7 +23992,7 @@ export function photographicGroundMaterial(
         // over the patchwork, so the field pattern shows where the grass does.
         .replace(
           '#include <alphamap_fragment>',
-          `${varied ? GROUND_VARIATION : ''}${GROUND_BLEND_MIX}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
+          `${varied ? GROUND_VARIATION : ''}${groundBlendMix(varied)}\n${PARK_GROUND_MIX}\n#include <alphamap_fragment>`,
         );
     }
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -23895,7 +24000,7 @@ export function photographicGroundMaterial(
       /* glsl */ `
 #ifdef USE_MAP
 {
-${blended ? groundBlendShares(bounded) : ''}
+${blended ? groundBlendShares(bounded, varied) : ''}
   // #4728: under snow the near sample is read mip levels down, so a blade of
   // grass is not drawn as a streak on white. It is the rung's own biased
   // read (@see withTextureLodBias, which this material is always given),
@@ -34575,6 +34680,7 @@ export function evictRealisticWorldFromGpu(): void {
   world.banners?.texture.dispose();
   world.wordmark.dispose();
   world.signs.dispose();
+  world.cover.dispose();
   for (const texture of surfaceMapsOf(world)) texture.dispose();
   for (const shapes of world.vegetation.values()) {
     for (const shape of shapes) {
@@ -36631,14 +36737,11 @@ class ThreeGameView implements GameView {
     );
     // #4642: and the small things on the ground beside the road, on a rung
     // that draws them, on this frame's ground and under its snow.
-    this.#updateGroundCover(
+    const cover =
       this.#drawing === 'realistic' && this.#quality.scenery.groundCover
         ? frame.groundCover
-        : undefined,
-      frame.terrain.mesh,
-      snowCover,
-      ground,
-    );
+        : undefined;
+    this.#updateGroundCover(cover, frame.terrain.mesh, snowCover, ground);
     // #4365: and the traffic lights at the mapped signals, on a rung that
     // draws them — scenery, the realistic world's alone.
     this.#updateSignalPosts(
@@ -36942,7 +37045,11 @@ class ThreeGameView implements GameView {
     snow: number,
     colour: number,
   ): void {
-    this.#groundCover ??= groundCoverBeltFor(this.#scene, this.#drawing === 'realistic');
+    this.#groundCover ??= groundCoverBeltFor(
+      this.#scene,
+      realisticWorld?.cover,
+      this.#drawing === 'realistic',
+    );
     this.#groundCover?.update(view, ground, this.#season, snow, colour);
   }
 

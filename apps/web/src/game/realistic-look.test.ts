@@ -10,6 +10,17 @@ import {
   AGX,
   agxToneMapped,
   CLEAR_DAY_LIGHT,
+  EDGE_BAND_METRES,
+  EDGE_FADE_METRES,
+  EDGE_NOISE_SCALES,
+  EDGE_NOISE_SHARE,
+  EDGE_SOIL,
+  EDGE_SOIL_NOISE,
+  EDGE_SOIL_SHARE,
+  EDGE_WEAR_GLSL,
+  EDGE_WOBBLE_METRES,
+  edgeSoil,
+  edgeWobble,
   GRADE_NEUTRAL_EXPOSURE,
   GRASS_TONE_DRY,
   GRASS_TONE_FADE_METRES,
@@ -48,6 +59,7 @@ import {
   wornGround,
   wornVerge,
 } from './realistic-look';
+import { VERGE_BLEND_METRES } from './ground-blend';
 import { MAXIMUM_WEAR_SHARE } from './road-wear';
 import { ROAD_COLOUR, ROAD_COLOUR_STEEPEST_CLIMB, ROAD_COLOUR_STEEPEST_DESCENT } from './terrain';
 import {
@@ -625,6 +637,149 @@ describe('the ground’s program — #4639', () => {
     const unblended = ground({ treeLine: { value: 123 } });
     expect(unblended.fragment).not.toContain('oylGrassTone');
     expect(unblended.key).toBe(ground({ treeLine: { value: 123 } }, false).key);
+  });
+});
+
+describe('the road’s worn edge — #4642', () => {
+  it('moves the line where grass meets the verge in and out by a noise, 0.4 m either way at the most', () => {
+    const wobble = glslFunction(EDGE_WEAR_GLSL, 'oylEdgeWobble');
+    for (const noise of [0, 0.2, 0.5, 0.8, 1]) {
+      for (const wear of [0, 0.5, 1]) {
+        expect(wobble(noise, wear) as number).toBeCloseTo(edgeWobble(noise, wear), 12);
+      }
+    }
+    // The noise's mean leaves the line where it was; its ends move it the stated width.
+    expect(edgeWobble(0.5, 1)).toBe(0);
+    expect(edgeWobble(1, 1)).toBeCloseTo(EDGE_WOBBLE_METRES, 12);
+    expect(edgeWobble(0, 1)).toBeCloseTo(-EDGE_WOBBLE_METRES, 12);
+    expect(EDGE_WOBBLE_METRES).toBe(0.4);
+    // ⚠️ On a frame that draws no ground cover it moves nothing, whatever the noise.
+    for (const noise of [0, 0.3, 1]) expect(Math.abs(edgeWobble(noise, 0))).toBe(0);
+    // Past the band the noise is not read at all, so the grass there must be
+    // grass on both sides of the band's end: the verge's own blend, moved the
+    // most the wobble moves it, ends inside the band.
+    expect(VERGE_BLEND_METRES[1] + EDGE_WOBBLE_METRES).toBeLessThan(EDGE_BAND_METRES);
+  });
+
+  it('tints the verge to soil, lighter and darker by the same noise, and not at all under slush or snow', () => {
+    const soil = glslFunction(EDGE_WEAR_GLSL, 'oylEdgeSoil');
+    for (const noise of [0, 0.4, 0.5, 0.6, 1]) {
+      for (const [slush, snow] of [
+        [0, 0],
+        [0.5, 0],
+        [0, 0.7],
+        [1, 1],
+      ] as const) {
+        for (const wear of [0, 1]) {
+          expect(soil(noise, slush, snow, wear) as number).toBeCloseTo(
+            edgeSoil(noise, slush, snow, wear),
+            12,
+          );
+        }
+      }
+    }
+    // "A little soil", in bays: all of its share where the noise is low and
+    // the grass stands back, none where it is high and the grass comes up to
+    // the tarmac, and half at the noise's mean, which is what distance fades it to.
+    const [bay, grass] = EDGE_SOIL_NOISE;
+    expect(edgeSoil(0, 0, 0, 1)).toBeCloseTo(EDGE_SOIL_SHARE, 12);
+    expect(edgeSoil(bay, 0, 0, 1)).toBeCloseTo(EDGE_SOIL_SHARE, 12);
+    expect(edgeSoil(0.5, 0, 0, 1)).toBeCloseTo(EDGE_SOIL_SHARE / 2, 12);
+    expect(edgeSoil(grass, 0, 0, 1)).toBe(0);
+    expect(edgeSoil(1, 0, 0, 1)).toBe(0);
+    // The bay the soil is in is the bay the grass leaves: where there is soil the line has moved OUT.
+    expect(edgeWobble(bay, 1)).toBeLessThan(0);
+    expect(edgeWobble(grass, 1)).toBeGreaterThan(0);
+    // Never all of it: the verge keeps something of the route's own ground colour.
+    expect(EDGE_SOIL_SHARE).toBeLessThan(1);
+    // Snow and slush cover it, whichever is the more; and no cover, no soil.
+    expect(edgeSoil(0, 1, 0, 1)).toBe(0);
+    expect(edgeSoil(0, 0, 1, 1)).toBe(0);
+    expect(edgeSoil(0, 0.5, 0.2, 1)).toBeCloseTo(EDGE_SOIL_SHARE * 0.5, 12);
+    expect(Math.abs(edgeSoil(0, 0, 0, 0))).toBe(0);
+    // Soil: a brown, darker than a grass and redder than it is green.
+    expect(EDGE_SOIL[0]).toBeGreaterThan(EDGE_SOIL[1]);
+    expect(EDGE_SOIL[1]).toBeGreaterThan(EDGE_SOIL[2]);
+    expect(EDGE_WEAR_GLSL).toContain(
+      `const vec3 oylEdgeSoilColour = vec3( ${EDGE_SOIL.map((channel) => String(channel)).join(', ')} );`,
+    );
+  });
+
+  it('runs both in the ground’s program behind one uniform, the worn share worked out after the verge’s own line and before it is read', () => {
+    const { fragment, uniforms } = snowed(ALL_SURFACES);
+    expect(fragment).toContain('uniform float oylEdgeWear;');
+    // Off until a frame draws ground cover.
+    expect(uniforms['oylEdgeWear']).toEqual({ value: 0 });
+    // Every ground shares the one uniform the view writes.
+    expect(snowed(ALL_SURFACES).uniforms['oylEdgeWear']).toBe(uniforms['oylEdgeWear']);
+    expect(glslFunction(fragment, 'oylEdgeWobble')(1, 1)).toBeCloseTo(EDGE_WOBBLE_METRES, 12);
+    const gate = fragment.indexOf(
+      `if (oylEdgeWear > 0.0 && oylFromEdge < ${String(EDGE_BAND_METRES)}) {`,
+    );
+    // ⚠️ The verge's own line is left as it was, and the worn share is the
+    // same line again with the wobble in it: written as a term of the one
+    // line, the UNWORN ground was a different sum to the compiler (1 to 6
+    // pixels of a frame one step of 255 away from the base build's).
+    const [from, to] = VERGE_BLEND_METRES;
+    const own = `float oylVerge = (1.0 - smoothstep(${String(from)}, ${String(to)}, oylFromEdge)) * groundShares.x;`;
+    const worn = `oylVerge = (1.0 - smoothstep(${String(from)}, ${String(to)}, oylFromEdge + oylEdgeWobble(oylEdgeNoise, oylEdgeWear))) * groundShares.x;`;
+    const share = fragment.indexOf(own);
+    const moved = fragment.indexOf(worn);
+    expect(share).toBeGreaterThan(fragment.indexOf('float oylFromEdge = abs(vFields.y)'));
+    expect(gate).toBeGreaterThan(share);
+    expect(moved).toBeGreaterThan(gate);
+    // And before anything reads the verge's share.
+    expect(fragment.indexOf('oylVerge', moved + worn.length)).toBeGreaterThan(moved);
+    expect(fragment.slice(share + own.length, gate)).not.toContain('oylVerge');
+    expect(fragment).not.toContain('oylFromEdge +=');
+    // Two octaves of the ground's own noise, faded to its mean with distance
+    // by the depth as three hands it over (#4723), as the worn verge's is.
+    const [bays, ragged] = EDGE_NOISE_SCALES;
+    expect(fragment).toContain(`oylNoise(vOylGround.xz * ${String(bays)} + 11.7)`);
+    expect(fragment).toContain(`oylNoise(vOylGround.xz * ${String(ragged)} + 3.1)`);
+    expect(EDGE_NOISE_SHARE).toBeGreaterThan(0.5);
+    expect(fragment).toContain(
+      `1.0 - smoothstep(${String(EDGE_FADE_METRES[0])}.0, ${String(EDGE_FADE_METRES[1])}.0, vViewPosition.z));`,
+    );
+    expect(EDGE_FADE_METRES).toEqual(VERGE_BREAKUP_FADE_METRES);
+    // The soil is the VERGE's term alone, after the winter's slush is in it.
+    const slushed = fragment.indexOf(
+      'vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush);',
+    );
+    const soiled = fragment.indexOf(
+      'if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush, oylGroundSnow, oylEdgeWear));',
+    );
+    expect(soiled).toBeGreaterThan(slushed);
+    expect(fragment.indexOf('* (oylVergeWorld * oylVergeTexel * oylVergeShare')).toBeGreaterThan(
+      soiled,
+    );
+  });
+
+  it('is not in the program at all with the variation off, and in neither is anything outside the uniform’s gate', () => {
+    const plain = snowed(ALL_SURFACES, false).fragment;
+    expect(plain).not.toContain('oylEdgeWobble');
+    expect(plain).not.toContain('oylEdgeSoil');
+    expect(plain).not.toContain('oylFromEdge + ');
+    // ⚠️ "With it off the picture is today's": every statement of the worn
+    // edge is inside `if (oylEdgeWear > 0.0 …)`, so at nought the program
+    // computes what it did. Two uses of each function's name: its
+    // definition, and the one gated call.
+    const drawn = snowed(ALL_SURFACES).fragment;
+    for (const name of ['oylEdgeWobble', 'oylEdgeSoil']) {
+      const uses = drawn.split('\n').filter((line) => line.includes(`${name}(`));
+      expect(uses, name).toHaveLength(2);
+    }
+    // The soil's one call is on the gate's own line.
+    expect(drawn).toMatch(
+      /\n\s*if \(oylEdgeWear > 0\.0\) oylVergeWorld = mix\(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil\(/,
+    );
+    const body = drawn.slice(drawn.indexOf('if (oylEdgeWear > 0.0 && oylFromEdge <'));
+    const block = body.slice(0, body.indexOf('}') + 1);
+    expect(block).toContain('oylEdgeNoise = mix(0.5,');
+    expect(block).toContain('oylFromEdge + oylEdgeWobble(');
+    // The noise the soil reads is only ever written inside that block.
+    expect(drawn.match(/oylEdgeNoise = /g)).toHaveLength(2);
+    expect(drawn).toContain('float oylEdgeNoise = 0.5;');
   });
 });
 

@@ -117,8 +117,10 @@ import {
   vergeSlushIn,
 } from './world';
 import { FOLIAGE_TINT, packedInstanceTint } from './instance-tint';
+import { COVER_ATLAS_COLUMNS, COVER_ATLAS_ROWS, COVER_TILE_PIXELS } from './ground-cover';
 import {
   MAPPED_BUILDING_MAX,
+  REALISTIC_GROUND_COVER_BYTES,
   REALISTIC_REMOTE_RIDERS,
   MAPPED_BUILDING_TRIANGLES,
   REALISTIC_STRUCTURE_ITEMS,
@@ -450,8 +452,8 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       2 * PHOTOGRAPHIC_STRUCTURE_SURFACES.length +
       REALISTIC_BICYCLE_MAP_NAMES.length +
       REALISTIC_RIDER_MAP_NAMES.length +
-      // #966: the wordmark; #3279: the road signs' atlas.
-      2 +
+      // #966: the wordmark; #3279: the road signs' atlas; #4642: the ground cover's.
+      3 +
       // #3322: the grown species' leaf atlas, ONCE: every species reads the
       // one atlas through a texture of its own over one image. #4640: and no
       // bark, since no setting plants a tree grown in code.
@@ -479,6 +481,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         'rider',
         'wordmark',
         'signs',
+        'cover',
       ]),
     );
     expect(everyTextureCompressed(report)).toBe(true);
@@ -503,6 +506,17 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         .filter((each) => each.role === 'signs')
         .map((each) => [each.format, each.width, each.height]),
     ).toEqual([['ETC2 RGBA', 512, 512]]);
+    // #4642: and the ground cover's photographed plants, fifteen tiles on
+    // 1024 by 512 px, inside its own ceiling once its mip levels are counted.
+    const cover = worn.filter((each) => each.role === 'cover');
+    expect(cover.map((each) => [each.format, each.width, each.height])).toEqual([
+      [
+        'ETC2 RGBA',
+        COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS,
+        COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS,
+      ],
+    ]);
+    expect(cover[0]?.bytes ?? Infinity).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_BYTES);
     // #3322: the grown species' leaf atlas is a cut-out too, held once, and
     // its normal map is data. No other model's map is that shape.
     const sized = (width: number, height: number): string[] =>

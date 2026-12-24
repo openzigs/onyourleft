@@ -152,6 +152,7 @@ import {
   ROAD_WIDTH_METRES,
   type CorridorOrigin,
 } from './terrain';
+import { distanceToRoadBeyond, pastATurnaround, roadEndTurns } from './turnarounds';
 import { inWater, waterways, type Waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -273,9 +274,10 @@ export interface Junction {
    * same mesh draws it and the same clearances keep the scenery off it.
    * `rail` is a level crossing ({@link levelCrossings}): its arms are track,
    * never a street. `unpaved` (#2695) is a mapped track or bridleway
-   * ({@link mappedTracks}).
+   * ({@link mappedTracks}). `turning` (#4796) is no junction either: the
+   * apron at the end of a road that turns back (`turning-place.ts`).
    */
-  readonly source: 'mapped' | 'village' | 'street' | 'rail' | 'unpaved';
+  readonly source: 'mapped' | 'village' | 'street' | 'rail' | 'unpaved' | 'turning';
   readonly arms: readonly SideRoadArm[];
 }
 
@@ -663,6 +665,7 @@ function leavingOf(
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
   if (leaves === undefined) return undefined;
+  if (leavesPastATurnaround(profile, origin, x0, z0)) return undefined;
   let metres = 0;
   let px = x0;
   let pz = z0;
@@ -691,6 +694,45 @@ function leavingOf(
   const length = Math.hypot(headingX, headingZ);
   if (!(length > 0)) return undefined;
   return { dx: headingX / length, dz: headingZ / length, along: leaves.along, far };
+}
+
+/**
+ * How far from the tip of a turnaround's fold a street's last point on the
+ * route can be, in metres: **12** — {@link JUNCTION_TOLERANCE_METRES} off the
+ * drawn road, and half a road more for where on the fold's end it is nearest.
+ */
+const PAST_TURNAROUND_REACH_METRES = JUNCTION_TOLERANCE_METRES + ROAD_HALF_WIDTH_METRES + 0.5;
+
+/**
+ * #4796: whether a street's point on the route, `(x, z)`, is past the END of
+ * the road at a turnaround (`turnarounds.ts` §`pastATurnaround`): the route's
+ * own street carried on where the route turns back, or a street met just
+ * beyond where the rider turned. It is no junction's arm. A point nearer
+ * another pass of the route beyond the turn is a junction with THAT road.
+ *
+ * ⚠️ **What it was.** The point is nearest the road at its fold, where the
+ * drawn road's heading swings through half a turn in a few metres. Read
+ * against that heading the same street was an arm at 84° to 144° where its
+ * line lay a metre one side of the fold — a stub across the end of the road,
+ * give-way line and all — and a fork where it lay two metres the other side:
+ * no stub, and its nearby piece kept the verge's clearance off the road, so
+ * it began 7.5 m past the road's end with bare ground between (measured on
+ * `route-fixtures-testing.ts` §`reversalRoute(172)` with the street 4 m left
+ * to 4 m right of the way out; the owner's tablet showed the second,
+ * 2026-12-24). Now neither: `turning-place.ts` ends the road, and
+ * `nearby-streets.ts` §`fromATurningPlace` draws the street from under its apron.
+ */
+function leavesPastATurnaround(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  x: number,
+  z: number,
+): boolean {
+  const turn = pastATurnaround(roadEndTurns(profile, origin), x, z, PAST_TURNAROUND_REACH_METRES);
+  return (
+    turn !== undefined &&
+    distanceToRoadBeyond(turn, x, z) >= Math.hypot(x - turn.tipX, z - turn.tipZ)
+  );
 }
 
 /** Whether a point is on another stretch of the route than the one at `along`. */
@@ -806,6 +848,8 @@ function armFrom(
   const z0 = points[start + 1] as number;
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
   if (leaves === undefined) return undefined;
+  // #4796: past the end of the road at a turnaround, a street is no arm.
+  if (leavesPastATurnaround(profile, origin, x0, z0)) return undefined;
   const walk = armWalk(
     points,
     start,

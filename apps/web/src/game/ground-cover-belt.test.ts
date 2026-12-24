@@ -16,9 +16,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   COVER_ATLAS_COLUMNS,
+  COVER_ATLAS_ROWS,
   COVER_CARD_GLSL,
+  COVER_LEAN_GLSL,
   COVER_SCALE_GLSL,
+  COVER_SHADE_GLSL,
   COVER_TILES,
+  COVER_TILE_PIXELS,
   GROUND_COVER_CARD_TRIANGLES,
   GROUND_COVER_MAX,
   LYING_TILES,
@@ -26,7 +30,9 @@ import {
   coverScale,
   coverShown,
   coverStandingCorner,
+  coverTileAndLeanOf,
   coverTint,
+  dryShare,
   type GroundCoverInView,
 } from './ground-cover';
 import { groundHeightReader } from './landform';
@@ -40,6 +46,7 @@ import { corridorOrigin } from './terrain';
 import {
   GroundCoverBelt,
   groundCoverBeltFor,
+  photographicGroundMaterial,
   isConstructedMaterial,
   receivesShade,
 } from './three-renderer';
@@ -61,6 +68,27 @@ function frameAt(distance: number) {
   }
   return { frame, cover };
 }
+
+/**
+ * The cover's atlas as three would have loaded it: the fields a material and
+ * a release read, and a count of the times it is disposed of. The belt reads
+ * the loaded world's and never releases it.
+ */
+function anAtlas(): { readonly texture: never; readonly disposed: () => number } {
+  let disposed = 0;
+  const texture = {
+    image: {
+      width: COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS,
+      height: COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS,
+    },
+    dispose: () => {
+      disposed += 1;
+    },
+  };
+  return { texture: texture as never, disposed: () => disposed };
+}
+
+const aBelt = (): GroundCoverBelt => new GroundCoverBelt(anAtlas().texture);
 
 /** An attribute, as much of it as is read here: the seam admits one importer of three. */
 type Floats = NonNullable<GroundCoverBelt['mesh']['instanceColor']>;
@@ -91,9 +119,11 @@ function cardOf(belt: GroundCoverBelt, at: number) {
     along: place.getZ(at),
     reach: place.getW(at),
     width: shape.getX(at),
+    // A standing card's height; a lying one's other side, negated.
     height: shape.getY(at),
     yaw: shape.getZ(at),
-    tile: COVER_TILES[shape.getW(at)],
+    tile: COVER_TILES[coverTileAndLeanOf(shape.getW(at)).tile],
+    lean: coverTileAndLeanOf(shape.getW(at)).lean,
     y: stand.getX(at),
     slopeX: stand.getY(at),
     slopeZ: stand.getZ(at),
@@ -101,9 +131,9 @@ function cardOf(belt: GroundCoverBelt, at: number) {
   };
 }
 
-/** The uniforms and the program text the material hands three, over three's own program. */
-function compiled(belt: GroundCoverBelt) {
-  const stage = (which: 'vertex' | 'fragment'): string => {
+/** A stage of three's own standard program, as its source has it. */
+function stage(which: 'vertex' | 'fragment'): string {
+  {
     const source = readFileSync(
       fileURLToPath(
         new URL(
@@ -118,7 +148,11 @@ function compiled(belt: GroundCoverBelt) {
     );
     if (found?.[1] === undefined) throw new Error(`three's meshphysical has no ${which} stage`);
     return found[1];
-  };
+  }
+}
+
+/** The uniforms and the program text the material hands three, over three's own program. */
+function compiled(belt: GroundCoverBelt) {
   const shader = {
     uniforms: {} as Record<string, { value: unknown }>,
     vertexShader: stage('vertex'),
@@ -130,9 +164,42 @@ function compiled(belt: GroundCoverBelt) {
   return shader;
 }
 
+/**
+ * The ground's own uniform for the road's worn edge, as its program is handed
+ * it: the one object every ground shares and the belt writes.
+ */
+function groundEdgeWear(): { value: unknown } {
+  type GroundTexture = Parameters<typeof photographicGroundMaterial>[0];
+  const blank = (): GroundTexture => ({}) as GroundTexture;
+  const material = photographicGroundMaterial(
+    blank(),
+    blank(),
+    { value: 90 },
+    { value: 1 },
+    {
+      verge: { colour: blank(), normal: blank() },
+      rock: { colour: blank(), normal: blank() },
+      crag: { colour: blank(), normal: blank() },
+      treeLine: { value: 123 },
+    },
+  );
+  const shader = {
+    // Three's own standard program: every chunk the ground's injections replace is in it.
+    vertexShader: stage('vertex'),
+    fragmentShader: stage('fragment'),
+    uniforms: {} as Record<string, { value: unknown } | undefined>,
+    defines: {},
+  };
+  (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+  material.dispose();
+  const wear = shader.uniforms['oylEdgeWear'];
+  if (wear === undefined) throw new Error("the ground's program has no oylEdgeWear");
+  return wear;
+}
+
 describe('the ground cover’s belt — #4642', () => {
   it('is one instanced mesh of a two-triangle card, so one draw call and 920 triangles at the most', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const added: unknown[] = [];
     belt.addTo({ add: (mesh: unknown) => added.push(mesh) } as never);
     expect(added).toStrictEqual([belt.mesh]);
@@ -155,12 +222,17 @@ describe('the ground cover’s belt — #4642', () => {
   });
 
   it('is hidden and draws nothing until a frame hands it cover, and again when one hands it none', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     expect(belt.mesh.visible).toBe(false);
     expect(belt.mesh.count).toBe(0);
     expect(belt.stats).toEqual({ pieces: 0, triangles: 0 });
+    // The road's worn edge goes with it: the GROUND's own uniform, read off
+    // the ground's program as three is handed it.
+    const worn = groundEdgeWear();
+    expect(worn.value).toBe(0);
     const { frame, cover } = frameAt(800);
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(worn.value).toBe(1);
     expect(belt.mesh.visible).toBe(true);
     expect(belt.mesh.count).toBeGreaterThan(250);
     expect(belt.mesh.count).toBeLessThanOrEqual(GROUND_COVER_MAX);
@@ -169,8 +241,10 @@ describe('the ground cover’s belt — #4642', () => {
       triangles: belt.mesh.count * GROUND_COVER_CARD_TRIANGLES,
     });
     expect(belt.stats.triangles).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
-    // A rung that draws none, or the lever: the view hands it `undefined`.
+    // A rung that draws none, or the lever: the view hands it `undefined`,
+    // and the ground is the ground without its worn edge.
     belt.update(undefined, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+    expect(worn.value).toBe(0);
     expect(belt.mesh.visible).toBe(false);
     expect(belt.mesh.count).toBe(0);
     expect(belt.stats).toEqual({ pieces: 0, triangles: 0 });
@@ -180,11 +254,14 @@ describe('the ground cover’s belt — #4642', () => {
     const none: GroundCoverInView = { list: { riderChunk: 200, pieces: [] }, riderAlong: 800 };
     belt.update(none, frame.terrain.mesh, NO_SEASON, 0, GROUND);
     expect(belt.mesh.visible).toBe(false);
+    // The edge stays worn through it: the soil down the road does not go out at a village.
+    expect(worn.value).toBe(1);
     belt.dispose();
+    expect(worn.value).toBe(0);
   });
 
   it('hands the GPU each piece the season shows: where it is, its shape, its tile and its tint', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const { frame, cover } = frameAt(800);
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
     const shown = cover.list.pieces.filter(
@@ -206,22 +283,40 @@ describe('the ground cover’s belt — #4642', () => {
       expect(card.tile).toBe(tile);
       if (tile === undefined) throw new Error('a shown piece has a tile');
       tiles.add(tile);
-      // A lying tile's card has no height: it is what tells the shader to lay it.
+      // A lying tile's card has its other side, negated, where a standing
+      // one has its height: it is what tells the shader to lay it.
       expect(card.height > 0).toBe(!LYING_TILES.has(tile));
-      const tint = coverTint(tile, piece.roll, ground);
+      if (LYING_TILES.has(tile)) expect(card.height).toBeCloseTo(-piece.depth, 5);
+      else expect(card.height).toBeCloseTo(piece.height, 5);
+      expect(card.lean).toBeCloseTo(piece.lean, 4);
+      const tint = coverTint(tile, piece.roll, ground, dryShare(NO_SEASON.nature, 0));
       expect(tints.getX(at)).toBeCloseTo(tint[0], 5);
       expect(tints.getY(at)).toBeCloseTo(tint[1], 5);
       expect(tints.getZ(at)).toBeCloseTo(tint[2], 5);
     });
-    // Tufts, flowers and stones, all in one call.
-    for (const tile of ['tuft', 'tuft-broad', 'tuft-dry', 'flowers-white', 'stones']) {
+    // Every kind of thing, all in one call: grass fresh, seeding and dry,
+    // the road's fringe, weeds and clover, flowers, leaves, stones and grit.
+    for (const tile of [
+      'tuft',
+      'tuft-rough',
+      'tuft-seeding',
+      'tuft-dry',
+      'tuft-dry-seeding',
+      'fringe',
+      'weeds',
+      'clover',
+      'flowers-white',
+      'flowers-yellow',
+      'stones',
+      'grit',
+    ]) {
       expect(tiles.has(tile), tile).toBe(true);
     }
     belt.dispose();
   });
 
   it('stands every card it draws on the frame’s own ground, by what the shader is handed', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const { frame, cover } = frameAt(800);
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
     const ground = groundHeightReader(frame.terrain.mesh);
@@ -267,7 +362,7 @@ describe('the ground cover’s belt — #4642', () => {
   });
 
   it('fades by the rider’s place alone: one uniform a frame, and the cards’ places untouched', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const here = frameAt(800.5);
     belt.update(here.cover, here.frame.terrain.mesh, NO_SEASON, 0, GROUND);
     const uniforms = compiled(belt).uniforms;
@@ -309,7 +404,7 @@ describe('the ground cover’s belt — #4642', () => {
   });
 
   it('draws by the season it is told and the snow on the ground: leaves in autumn, little under snow', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const { frame, cover } = frameAt(800);
     const tilesDrawn = (): Map<string, number> => {
       const tiles = new Map<string, number>();
@@ -324,20 +419,29 @@ describe('the ground cover’s belt — #4642', () => {
     const summerCards = belt.mesh.count;
     belt.update(cover, frame.terrain.mesh, AUTUMN, 0, GROUND);
     const autumn = tilesDrawn();
-    expect(autumn.get('leaves') ?? 0).toBeGreaterThan((summer.get('leaves') ?? 0) * 4);
+    const leaves = (tiles: Map<string, number>): number =>
+      (tiles.get('leaves') ?? 0) + (tiles.get('leaves-few') ?? 0);
+    expect(leaves(autumn)).toBeGreaterThan(leaves(summer) * 4);
+    expect(leaves(autumn)).toBeGreaterThan(10);
     expect(
       (summer.get('flowers-white') ?? 0) + (summer.get('flowers-yellow') ?? 0),
     ).toBeGreaterThan(20);
     for (const flower of ['flowers-white', 'flowers-yellow', 'flowers-violet']) {
       expect(autumn.get(flower) ?? 0).toBe(0);
     }
-    expect(autumn.get('tuft-dry') ?? 0).toBeGreaterThan((summer.get('tuft-dry') ?? 0) * 2);
-    // Full snow: no flower or leaf, and a sixth of the rest, all of it dry.
+    const dry = (tiles: Map<string, number>): number =>
+      (tiles.get('tuft-dry') ?? 0) + (tiles.get('tuft-dry-seeding') ?? 0);
+    expect(dry(autumn)).toBeGreaterThan(dry(summer) * 2);
+    // Snow: only what stands through it, a sixth of the tufts and all of them dry.
     belt.update(cover, frame.terrain.mesh, WINTER, 1, GROUND);
     const snow = tilesDrawn();
-    expect([...snow.keys()].sort()).toEqual(['stones', 'tuft-dry']);
+    expect([...snow.keys()].sort()).toEqual(['tuft-dry', 'tuft-dry-seeding']);
     expect(belt.mesh.count).toBeLessThan(summerCards * 0.25);
     expect(belt.mesh.count).toBeGreaterThan(10);
+    // The owner's tablet: "summer flowers stand in the snow". A summer's
+    // snow, half a cover of it, and the same: no flower, weed, leaf or stone.
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND);
+    expect([...tilesDrawn().keys()].sort()).toEqual(['tuft-dry', 'tuft-dry-seeding']);
     expect(belt.stats.pieces).toBe(belt.mesh.count);
     // The ground's colour changing alone writes the tints again.
     const tints = belt.mesh.instanceColor as Floats;
@@ -356,9 +460,10 @@ describe('the ground cover’s belt — #4642', () => {
   });
 
   it('wears one material this file made, cut out by alpha, lit on both faces, in the air and the shade', () => {
-    const belt = new GroundCoverBelt();
+    const atlas = anAtlas();
+    const belt = new GroundCoverBelt(atlas.texture);
     const material = belt.mesh.material as unknown as {
-      map: { image: { width: number; height: number }; generateMipmaps: boolean } | null;
+      map: { image: { width: number; height: number } } | null;
       alphaTest: number;
       transparent: boolean;
       depthWrite: boolean;
@@ -367,9 +472,8 @@ describe('the ground cover’s belt — #4642', () => {
     };
     expect(isConstructedMaterial(belt.mesh.material as never)).toBe(true);
     expect(receivesShade(belt.mesh.material as never)).toBe(true);
-    expect(material.map?.image.width).toBe(512);
-    expect(material.map?.image.height).toBe(256);
-    expect(material.map?.generateMipmaps).toBe(true);
+    // The loaded world's photographed atlas, and not a picture of its own.
+    expect(material.map).toBe(atlas.texture);
     // Alpha-tested, not blended: it writes depth and sorts with nothing.
     expect(material.alphaTest).toBeGreaterThan(0);
     expect(material.transparent).toBe(false);
@@ -377,11 +481,13 @@ describe('the ground cover’s belt — #4642', () => {
     expect(material.side).toBe(DOUBLE_SIDE);
     // A program of its own, with the air's and the shade's in its key.
     expect(material.customProgramCacheKey()).toBe('oyl-ground-cover|oyl-atmosphere|oyl-shade');
+    // The atlas is the world's to release: the belt's own release leaves it.
     belt.dispose();
+    expect(atlas.disposed()).toBe(0);
   });
 
   it('splices its card into three’s own program, after the shade’s own line', () => {
-    const belt = new GroundCoverBelt();
+    const belt = aBelt();
     const shader = compiled(belt);
     expect(shader.uniforms['oylCoverRider']).toBeDefined();
     expect(shader.vertexShader).toContain(COVER_SCALE_GLSL);
@@ -391,6 +497,7 @@ describe('the ground cover’s belt — #4642', () => {
     }
     // The card's corner is what three projects: written into `transformed`
     // before `project_vertex`, so the fog and the depth are the card's own.
+    expect(shader.vertexShader).toContain(COVER_LEAN_GLSL);
     const corner = shader.vertexShader.indexOf('transformed = oylCoverShape.y > 0.0');
     expect(corner).toBeGreaterThan(shader.vertexShader.indexOf('#include <begin_vertex>'));
     expect(corner).toBeLessThan(shader.vertexShader.indexOf('#include <project_vertex>'));
@@ -407,9 +514,40 @@ describe('the ground cover’s belt — #4642', () => {
     expect(shader.fragmentShader).toContain(
       '#include <normal_fragment_begin>\nnormal = normalize( vNormal );',
     );
-    // Its tile of the picture: four to a row.
+    // A standing card's top: its own lean along its facing, and its tilt
+    // back from the eye, so a rider looking down on it sees its face.
     expect(shader.vertexShader).toContain(
-      `mod( oylCoverShape.w, ${String(COVER_ATLAS_COLUMNS)}.0 )`,
+      'vec3( -sin( oylCoverShape.z ), 0.0, cos( oylCoverShape.z ) ) * oylCoverLean( oylCoverShape.w ) + oylCoverTilt( cameraPosition, oylFoot )',
+    );
+    // Its tile of the picture: four to a row, four rows, from the packed float's whole part.
+    expect(shader.vertexShader).toContain('float oylTile = oylCoverTile( oylCoverShape.w );');
+    expect(shader.vertexShader).toContain(
+      `vec2( mod( oylTile, ${String(COVER_ATLAS_COLUMNS)}.0 ), floor( oylTile / ${String(COVER_ATLAS_COLUMNS)}.0 ) ) ) / vec2( ${String(COVER_ATLAS_COLUMNS)}.0, ${String(COVER_ATLAS_ROWS)}.0 )`,
+    );
+    // How far up a standing card a fragment is; under nought on a lying one.
+    expect(shader.vertexShader).toContain('vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;');
+    // The fragment: dark at the foot, the foot thinned by the picture's own
+    // light, and the alpha raised by the mip level, all BEFORE the cut-out
+    // tests it and after the picture is read.
+    expect(shader.fragmentShader).toContain(COVER_SHADE_GLSL);
+    const fragment = shader.fragmentShader;
+    const read = fragment.indexOf('#include <map_fragment>');
+    const root = fragment.indexOf('diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp );');
+    const thin = fragment.indexOf(
+      'diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp, sampledDiffuseColor.g );',
+    );
+    const far = fragment.indexOf('diffuseColor.a = oylCoverFarAlpha( diffuseColor.a,');
+    const cut = fragment.indexOf('#include <alphatest_fragment>');
+    expect(read).toBeGreaterThan(-1);
+    expect(root).toBeGreaterThan(read);
+    expect(thin).toBeGreaterThan(root);
+    expect(far).toBeGreaterThan(thin);
+    expect(cut).toBeGreaterThan(far);
+    // Only a standing card has a foot.
+    expect(fragment).toContain('if ( vOylCoverUp >= 0.0 ) {');
+    // The mip level is measured in the atlas's own texels.
+    expect(fragment).toContain(
+      `vMapUv * vec2( ${String(COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS)}.0, ${String(COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS)}.0 )`,
     );
     belt.dispose();
   });
@@ -417,7 +555,8 @@ describe('the ground cover’s belt — #4642', () => {
   it('is built on the first realistic frame, whatever the rung or the frame, so its program is compiled before the ride', () => {
     const added: unknown[] = [];
     const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
-    const belt = groundCoverBeltFor(scene, true);
+    const atlas = anAtlas().texture;
+    const belt = groundCoverBeltFor(scene, atlas, true);
     expect(belt).toBeInstanceOf(GroundCoverBelt);
     expect(added).toStrictEqual([belt?.mesh]);
     expect(belt?.mesh.visible).toBe(false);
@@ -426,8 +565,9 @@ describe('the ground cover’s belt — #4642', () => {
     belt?.update(undefined, frame.terrain.mesh, NO_SEASON, 0, GROUND);
     expect(belt?.mesh.visible).toBe(false);
     belt?.dispose();
-    // And none where no realistic world is drawn.
-    expect(groundCoverBeltFor(scene, false)).toBeUndefined();
+    // And none where no realistic world is drawn, or its world carries no atlas.
+    expect(groundCoverBeltFor(scene, atlas, false)).toBeUndefined();
+    expect(groundCoverBeltFor(scene, undefined, true)).toBeUndefined();
     expect(added).toHaveLength(1);
   });
 });
