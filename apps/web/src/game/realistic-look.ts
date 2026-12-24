@@ -474,6 +474,10 @@ export function wornGround(grass: LinearColour, worn: number): LinearColour {
  * camera: the pair `three-renderer.ts` §`GROUND_VARIATION` writes as
  * literals, named here so that the browser gate's probe and the program
  * cannot disagree. `realistic-look.test.ts` holds the program's two to these.
+ *
+ * @test-facing the program's line keeps its literals so that the verge's fade
+ * stays one commit to revert (#4737); `game-harness.ts` §`distanceFadeProbe`
+ * reads this, and `realistic-look.test.ts` holds the program to it.
  */
 export const VERGE_BREAKUP_FADE_METRES: readonly [number, number] = [20, 90];
 
