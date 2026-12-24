@@ -30,7 +30,7 @@
  *
  * ## 3. How it is drawn ({@link hillsFragmentGlsl})
  *
- * One texture read a pixel, over the pixels the ring already covered, in the
+ * Two texture reads a pixel, over the pixels the ring already covered, in the
  * ring's one draw call. The foot of the hills is the fog's colour in its own
  * direction, exactly as it was (#544, #622), so where the ground ends there is
  * still no seam; the far ridge carries the haze it always did.

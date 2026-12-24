@@ -7076,7 +7076,7 @@ export interface FarHillsLook {
  * the three attributes it adds to the ring's own geometry.
  *
  * - **The ring's one draw call**, over the pixels it already covered, with one
- *   texture read a pixel.
+ *   picture, read twice a pixel: for the land, and for the woods at the crest.
  * - **Blended, in the opaque list.** The trees on a crest are cut out with a
  *   soft edge, which needs blending; `transparent` would move the ring behind
  *   the water and the glass in the draw order, so it stays off and the
