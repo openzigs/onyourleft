@@ -261,6 +261,7 @@ import {
   nearTreeFadeOf,
   foliageOrderedOf,
   sceneMaterialsOf,
+  skyDrawnLastOf,
   type DrawnPiece,
   sceneryDrawnOf,
   realisticVegetationPlacesOf,
@@ -7712,6 +7713,12 @@ export interface RideStartMeasurement {
   readonly parallelCompile: boolean;
   /** Programs linked inside `prepare` — the work moved out of the ride. */
   readonly linksInPrepare: number;
+  /**
+   * The compile or link log of every program the prepared view holds whose
+   * `LINK_STATUS` is false — #4750: none. three says nothing of a program that
+   * is prepared and never drawn with, so `shaderErrors` cannot see one.
+   */
+  readonly failedPrograms: readonly string[];
   /** Milliseconds `prepare` took to settle, wall clock; the main thread is free between polls. */
   readonly prepareMs: number;
   /** Programs linked in the first {@link RIDE_START_FRAMES} frames after `prepare`. */
@@ -7727,6 +7734,7 @@ const NO_RIDE_START: RideStartMeasurement = {
   measured: false,
   parallelCompile: false,
   linksInPrepare: 0,
+  failedPrograms: [],
   prepareMs: 0,
   preparedLinks: 0,
   preparedFrameMs: [],
@@ -7756,6 +7764,33 @@ async function countingLinks<T>(body: (links: () => number) => Promise<T>): Prom
   } finally {
     gl.linkProgram = original;
   }
+}
+
+/**
+ * Wraps `gl`'s own `linkProgram`, and answers with a reading of every program
+ * handed to it since that is still held and did not link, by its log. Asks
+ * the driver, so it waits for a link: read it once the timing is done.
+ */
+function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string[] {
+  if (gl === null) return () => ['no WebGL 2 context to read'];
+  const linked = new Set<WebGLProgram>();
+  const link = gl.linkProgram.bind(gl);
+  gl.linkProgram = (program) => {
+    linked.add(program);
+    link(program);
+  };
+  return () =>
+    [...linked]
+      .filter((program) => gl.isProgram(program))
+      .filter((program) => gl.getProgramParameter(program, gl.LINK_STATUS) !== true)
+      .map((program) =>
+        [
+          gl.getProgramInfoLog(program),
+          ...(gl.getAttachedShaders(program) ?? []).map((shader) => gl.getShaderInfoLog(shader)),
+        ]
+          .filter((log) => log !== null && log !== '')
+          .join('; '),
+      );
 }
 
 /**
@@ -7812,6 +7847,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
       view.resize(600, 400);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
+      const failed = watchingFailedPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -7829,8 +7865,9 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
+      const failedPrograms = failed();
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs };
+      return { parallelCompile, prepareMs, linksInPrepare, failedPrograms, frameLinks, frameMs };
     });
   // The control first, so the product's view is never the first to build a
   // program this page's GPU process has not seen.
@@ -7840,6 +7877,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
     measured: true,
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
+    failedPrograms: prepared.failedPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -7889,6 +7927,7 @@ async function worldArrivalProbe(
       view.resize(WIDTH, HEIGHT);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
+      const failed = watchingFailedPrograms(gl);
       // The ride so far: prepared and drawn on the stylised world.
       await view.prepare(frameAt(0));
       view.render(frameAt(SWEEP_STEP_METRES));
@@ -7912,9 +7951,18 @@ async function worldArrivalProbe(
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
+      const failedPrograms = failed();
       const world = drawnWorldOf(view);
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs, world };
+      return {
+        parallelCompile,
+        prepareMs,
+        linksInPrepare,
+        failedPrograms,
+        frameLinks,
+        frameMs,
+        world,
+      };
     });
   // The control first, as in `rideStartProbe`.
   const unprepared = await arriving(false);
@@ -7924,6 +7972,7 @@ async function worldArrivalProbe(
     measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
+    failedPrograms: prepared.failedPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -9275,16 +9324,52 @@ export interface FoliageOrder {
 
 /**
  * Counts a frame's opaque-pass draws: the transparent pass comes after every
- * opaque draw whatever the order, so it is left out.
+ * opaque draw whatever the order, so it is left out. So is the backdrop since
+ * #4750, the sky and the hills, which is drawn after the canopy on purpose:
+ * what the canopy must follow is the opaque WORLD.
  */
 function foliageOrderOf(pieces: readonly DrawnPiece[]): FoliageOrder {
-  const opaquePass = pieces.filter((piece) => !piece.transparent);
+  const opaquePass = pieces.filter((piece) => !piece.transparent && !piece.backdrop);
   const lastOpaque = opaquePass.map((piece) => !piece.cut).lastIndexOf(true);
   return {
     cut: opaquePass.filter((piece) => piece.cut).length,
     opaque: opaquePass.filter((piece) => !piece.cut).length,
     cutBeforeOpaque: opaquePass.slice(0, Math.max(0, lastOpaque)).filter((piece) => piece.cut)
       .length,
+  };
+}
+
+/** One frame's backdrop draws, counted — #4750. @see backdropOrderOf */
+export interface BackdropOrder {
+  /**
+   * The scene's backdrop draws: the sky drawn last and the hills, so two; or
+   * the hills alone when the sky is three's own background, which is no mesh
+   * of the scene's.
+   */
+  readonly backdrops: number;
+  /** The opaque world's draws, leaves and billboards included. */
+  readonly world: number;
+  /** How many of those were made before the FIRST backdrop draw. */
+  readonly worldBeforeBackdrop: number;
+  /** The transparent pass's draws. */
+  readonly transparent: number;
+  /** How many of those were made before the LAST backdrop draw. */
+  readonly transparentBeforeBackdrop: number;
+}
+
+/** Where a frame's backdrop draws fall among the rest. */
+function backdropOrderOf(pieces: readonly DrawnPiece[]): BackdropOrder {
+  const first = pieces.findIndex((piece) => piece.backdrop);
+  const last = pieces.map((piece) => piece.backdrop).lastIndexOf(true);
+  const world = (piece: DrawnPiece): boolean => !piece.transparent && !piece.backdrop;
+  return {
+    backdrops: pieces.filter((piece) => piece.backdrop).length,
+    world: pieces.filter(world).length,
+    worldBeforeBackdrop: pieces.slice(0, Math.max(0, first)).filter(world).length,
+    transparent: pieces.filter((piece) => piece.transparent).length,
+    transparentBeforeBackdrop: pieces
+      .slice(0, Math.max(0, last))
+      .filter((piece) => piece.transparent).length,
   };
 }
 
@@ -10248,6 +10333,16 @@ export interface RealisticMeasurement {
   readonly foliageOrderControl: FoliageOrder;
   /** #619 lever 1: pixels that differ between the two orders' frames. Zero: the order is a cost, not a picture. */
   readonly foliageOrderChangedPixels: number;
+  /**
+   * #4750: the wooded frame's backdrop draws among the rest, as the product
+   * draws them (the sky after the world, the hills after the sky), and
+   * `…Control`, the sky as three's own background (`skyDrawnLastOf(view,
+   * false)`), whose hills are the frame's first draw.
+   */
+  readonly skyOrder: BackdropOrder;
+  readonly skyOrderControl: BackdropOrder;
+  /** #4750: pixels that differ between the two orders' frames. Zero: three's own sky, drawn later. */
+  readonly skyOrderChangedPixels: number;
   /**
    * #619 lever 2: the share of the wooded frame that changes when a rung's
    * texture bias is taken to 0 — at the realistic floor (rung 4 since #3282,
@@ -13313,6 +13408,21 @@ const NO_REALISTIC: RealisticMeasurement = {
   foliageOrder: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderControl: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderChangedPixels: 0,
+  skyOrder: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderControl: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderChangedPixels: 0,
   textureBiasReducedShare: 0,
   textureBiasTopShare: 0,
   sceneryProbeBudget: 0,
@@ -15281,6 +15391,16 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const unorderedPixels = whole();
   foliageOrderedOf(view, true);
   const foliageOrderChangedPixels = pixelsChanged(orderedPixels, unorderedPixels);
+  // #4750: the sky after the world and the hills after the sky — then the
+  // control, three's own background, drawn first, which must draw the same
+  // picture. The switch is read by the next frame, which `drawOrderOf` draws.
+  const skyOrder = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyLastPixels = whole();
+  skyDrawnLastOf(view, false);
+  const skyOrderControl = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyFirstPixels = whole();
+  skyDrawnLastOf(view, true);
+  const skyOrderChangedPixels = pixelsChanged(skyLastPixels, skyFirstPixels);
   // #619 lever 2: a rung's frame against the same rung with its bias taken to
   // 0. Only the bias differs between the two, so no budget moves between them.
   const shareChanged = (a: Uint8Array, b: Uint8Array): number =>
@@ -15453,6 +15573,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     foliageOrder,
     foliageOrderControl,
     foliageOrderChangedPixels,
+    skyOrder,
+    skyOrderControl,
+    skyOrderChangedPixels,
     textureBiasReducedShare,
     textureBiasTopShare,
     sceneryProbeBudget: REALISTIC_PROBE_BUDGET,
