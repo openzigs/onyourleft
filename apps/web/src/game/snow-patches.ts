@@ -48,8 +48,8 @@
  * Trees carry no snow in this world, whole or part.
  */
 
+import { GRASS_TONE_SCALES } from './ground-blend';
 import { TERRAIN_COLUMN_OFFSETS, type TerrainMesh } from './landform';
-import { GRASS_TONE_SCALES } from './realistic-look';
 import { SUN_AZIMUTH_DEGREES } from './world';
 
 /** A number as GLSL writes a float. */

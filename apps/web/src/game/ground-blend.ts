@@ -67,6 +67,14 @@ export const ROAD_EDGE_METRES = ROAD_WIDTH_METRES / 2;
 export const ROCK_SLOPE_DEGREES: readonly [number, number] = [28, 40];
 
 /**
+ * The grass tone's two noise scales, in cycles a metre: patches about 22 m and
+ * 77 m across. Here and not beside the rest of the tone in `realistic-look.ts`,
+ * because `snow-patches.ts` reads them for the plants beside the road, and
+ * what those import may not reach a recording — #1808.
+ */
+export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
+
+/**
  * How far below and above the tree line scree fades in, in metres: from
  * **40** below to **40** above. Soft, because a tree line is a band on a hill
  * and not a contour.

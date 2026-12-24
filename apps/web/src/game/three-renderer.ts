@@ -734,6 +734,7 @@ import {
   WOOD_SWAY_SHARE,
 } from './foliage-light';
 import {
+  GRASS_TONE_SCALES,
   ROAD_EDGE_METRES,
   ROCK_SLOPE_DEGREES,
   SCREE_BAND_METRES,
@@ -833,7 +834,6 @@ import { riderBodyFor, riderSkinFor } from './rider-body';
 import {
   GRASS_TONE_FADE_METRES,
   GRASS_TONE_GLSL,
-  GRASS_TONE_SCALES,
   gradedToneMapping,
   realisticSharesIn,
   TARMAC_GLSL,

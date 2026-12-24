@@ -399,9 +399,6 @@ export const TARMAC_TONE_GLSL = `float oylTarmacTone( float macro, float near ) 
 export const GRASS_TONE_LUSH: LinearColour = [0.8, 0.9, 0.92];
 export const GRASS_TONE_DRY: LinearColour = [1.2, 1.1, 1.08];
 
-/** The grass tone's two noise scales, in cycles a metre: patches about 22 m and 77 m across. */
-export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
-
 /**
  * Where the grass's tone fades to the plain colour, metres in front of the
  * camera; past the second its two noise reads are not run. Until #4723 the
@@ -777,7 +774,7 @@ export const SNOW_TONE_CREST: LinearColour = [1.1, 1.07, 1.03];
  * The ground's tone under `snow` of snow cover: `grass`, the grass's own tone
  * ({@link grassTone}), gives way to the snow's at the same noise value
  * `macro`. So the patches are the ones the grass has, at
- * {@link GRASS_TONE_SCALES} and fading as the grass's do, and the snow costs
+ * `ground-blend.ts` §`GRASS_TONE_SCALES` and fading as the grass's do, and the snow costs
  * no noise read of its own. At no snow it is `grass`, exactly.
  *
  * ⚠️ The snow's two colours were chosen against patches that reached the
