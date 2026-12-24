@@ -61,6 +61,12 @@ export function rideFrame(input: {
   readonly parkedCarsOff?: boolean;
   /** #3286's lever, `levers=-field-life`: no cow, sheep or bale in the mapped fields. */
   readonly fieldLifeOff?: boolean;
+  /**
+   * #4642: whether the frame plans the ground cover beside the road, as
+   * `GameView` passes it — a realistic rung that draws it, and never with
+   * `levers=-ground-cover`. Absent, none is planned.
+   */
+  readonly groundCover?: boolean;
   /** #2389's lever, `levers=-dressing`: no arch, banner or flag along the road. */
   readonly dressingOff?: boolean;
   /**
@@ -143,6 +149,7 @@ export function rideFrame(input: {
     // #3278: as `GameView` passes it — every ride but a Delivery round.
     parkedCars: input.parkedCarsOff !== true,
     fieldLifeOff: input.fieldLifeOff,
+    groundCover: input.groundCover,
     dressingOff: input.dressingOff,
     nearbyStreetsOff: input.nearbyStreetsOff,
     footwaysOff: input.footwaysOff,

@@ -1685,6 +1685,57 @@ export const REALISTIC_FIELD_LIFE_TRIANGLES = 11_880;
 export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
 
 /**
+ * The most triangles a frame's ground cover may submit — #4642: **920**,
+ * `ground-cover.ts` §`GROUND_COVER_MAX` (460) cards of two triangles each,
+ * INSIDE {@link REALISTIC_FRAME_TRIANGLES}.
+ *
+ * ⚠️ **The figure is what the frame had left, not what the cover would
+ * like.** With every other term at its ceiling the fullest frame is 299 064
+ * triangles of 300 000 (`realistic-budget.test.ts` §"#3494"), and #4642's
+ * scope raises no budget: 936 were left, and a card is what makes 920 of
+ * them read as a verge (`ground-cover.ts` §"What is drawn"). A tuft
+ * modelled blade by blade would have been a few dozen tufts.
+ *
+ * @test-facing held by `realistic-budget.test.ts` (the fullest frame with
+ * every term) and `ground-cover-belt.test.ts` (what the belt can submit);
+ * nothing in the product applies a triangle ceiling at run time
+ */
+export const REALISTIC_GROUND_COVER_TRIANGLES = 920;
+
+/**
+ * The draw calls the ground cover adds to a frame that carries any — #4642:
+ * **1**, every card an instance of one quad in one program
+ * (`three-renderer.ts` §`GroundCoverBelt`), on the top rung only
+ * (`quality.ts` §`SCENERY_STOPS_AT`).
+ *
+ * ⚠️ **It IS one more call on the wooded frame**, which goes from 32 to 33 of
+ * {@link REALISTIC_WOODED_DRAW_CALLS}' 35, and on the open stretches of every
+ * other ride. **It is none on the frozen village frame**
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, at its ceiling of 45): a village's
+ * own ground is cleared of scenery (`settlements.ts` §`clearOfSettlements`)
+ * and of the cover with it, so a frame inside one carries no piece and the
+ * belt is hidden. `browser/realistic-town.browser.spec.ts` holds that frame
+ * at 45 with the cover on.
+ *
+ * @test-facing held by `ground-cover-belt.test.ts`, which counts the meshes
+ * the belt adds to a scene; nothing in the product applies a draw-call
+ * ceiling at run time
+ */
+export const REALISTIC_GROUND_COVER_DRAW_CALLS = 1;
+
+/**
+ * What the ground cover's picture may hold on the GPU — #4642's own ceiling,
+ * inside {@link REALISTIC_TEXTURE_MEMORY_BYTES}: **1 MiB**. The picture
+ * spends two thirds of it — 512 × 256 texels, four bytes each, with its
+ * mipmaps (`ground-cover.ts` §`coverAtlasBytes`) — and adds no build byte: it
+ * is painted when a view builds its realistic world, never committed.
+ *
+ * @test-facing held by `ground-cover.test.ts` and `realistic-budget.test.ts`;
+ * the renderer spends it only on the realistic path
+ */
+export const REALISTIC_GROUND_COVER_BYTES = MEBIBYTE;
+
+/**
  * The most triangles a frame's moving cars may submit — #3283: **1 344**,
  * `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, each the heaviest body with
  * its four wheels (the hatchback's 336 and 4 × 28 = 448).

@@ -435,6 +435,33 @@ describe('which world a ride draws — #475', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
+  it('asks for the ground cover beside the road in the realistic world at its top rung, and never in the stylised one — #4642', async () => {
+    // The consumer of `SceneInput.groundCover`, optional the unsafe way round:
+    // a `GameView` that forgot it would leave every verge bare, with every
+    // `ground-cover-scene.test.ts` case green. The stylised world draws none,
+    // so its frames plan none: its rungs carry `scenery.groundCover` true,
+    // as they carry every scenery field, which is why the world is asked too.
+    const asked = (): readonly (boolean | undefined)[] =>
+      vi.mocked(sceneFrame).mock.calls.map(([input]) => input.groundCover);
+    vi.mocked(sceneFrame).mockClear();
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
+    await ride();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([false]));
+    mounted?.unmount();
+    mounted = undefined;
+    rendered = [];
+
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
+    await ride();
+    await settleLoad({ loaded: true });
+    vi.mocked(sceneFrame).mockClear();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+  });
+
   it('says a free ride may put moving cars on the road, in either world — #3283', async () => {
     // The consumer of `SceneInput.movingCars`, optional the unsafe way round:
     // a `GameView` that forgot it would have no traffic, with every

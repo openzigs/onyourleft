@@ -4372,8 +4372,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
    * **And none when a belt's first piece comes into view — #4721.** #4709
    * left four belts unprobed whose empty mesh carried no attribute. The same
    * two views, after the street's frame, draw a frame each for the first
-   * parked car, an overpass's embankment, a mapped footway and a piece of
-   * course dressing (`game-harness.ts` §`BELT_ARRIVALS`). On `main` the first
+   * parked car, an overpass's embankment, a mapped footway, a piece of
+   * course dressing and, since #4642, the ground cover beside the road
+   * (`game-harness.ts` §`BELT_ARRIVALS`). On `main` the first
    * footway linked a program inside its frame; the embankment and the
    * dressing linked none, and they are held here so that neither starts to.
    *
@@ -4412,6 +4413,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       'course dressing',
       'a park piece',
       'a traffic light',
+      'ground cover',
     ]);
     for (const each of arrival.arrivals) {
       // The piece is in the picture, or its frame built nothing because it drew nothing.
@@ -4428,6 +4430,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       const drawnAtOnce = arrival.arrivals.find((each) => each.belt === own);
       expect(drawnAtOnce?.unpreparedLinks, own).toBeGreaterThan(0);
     }
+    // #4642: and the ground cover's, whose cards wear a material of their own.
+    const cover = arrival.arrivals.find((each) => each.belt === 'ground cover');
+    expect(cover?.unpreparedLinks).toBeGreaterThan(0);
   });
 
   /**

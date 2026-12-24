@@ -395,8 +395,10 @@ export interface RoomPanelProps {
   /**
    * The rider's own draft strength for the room entered, in whole percent
    * from 0 to 100 — #4602, the owner's ruling of 2026-12-20 (option (c)): set
-   * here before the ride, because a phone's ride draws no slider. Offered in a
-   * group ride that drafts, and what the ride then starts at.
+   * here before the ride, because a phone's ride draws no slider. Offered
+   * where the room takes one ({@link takesOwnDraftStrength}, #4716) — a group
+   * ride that drafts, made on this device or joined on an instance whose join
+   * answer names a draft strength — and what the ride then starts at.
    */
   readonly draftStrength: number;
   /** The rider moved it, to a whole percent from 0 to 100. */
