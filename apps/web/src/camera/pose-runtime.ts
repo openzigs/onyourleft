@@ -43,9 +43,24 @@
  * rather than a configuration because the package offers no switch to turn
  * the logger off — only `enableLogging`.
  *
+ * ⚠️ **Read again at 1.5.0, and all of it still holds.** The logger is there
+ * unchanged, to the same address. Two things are new, and neither is reached
+ * by what `pose-worker.ts` does: `FilesetResolver.forVisionTasks()` called
+ * with NO base path now loads the loader and the runtime from
+ * `www.gstatic.com/mediapipe/tasks-vision/<version>` — this app never calls
+ * `FilesetResolver`, it hands MediaPipe a fileset of its own, on its own
+ * origin; and a fileset or a model may opt in to the browser's experimental
+ * Cross-Origin Storage (`crossOriginStorage`, off for a hand-made fileset
+ * unless set), which this app does not set. A request to that host would be
+ * refused by the fence like any other, and `browser/pose.browser.spec.ts`
+ * would go red.
+ *
  * `browser/pose.browser.spec.ts` holds this in a real engine: it loads the
  * model, analyses a picture, closes the task (which flushes the log) and
- * asserts that no request left the page's own origin.
+ * asserts that no request left the page's own origin. Its control runs the same
+ * page with the fence taken out, and there the log IS posted to that address,
+ * so it is the fence, and nothing else, that stops it: this app declares no
+ * Content-Security-Policy (ADR 0097 D-7).
  */
 
 import type { SidePoseOutcome } from './side-analysis-port';

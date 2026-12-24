@@ -11,6 +11,9 @@
  * `pose-runtime.ts` §`fenceWorkerNetwork` is the rule and says why it exists:
  * the runtime posts usage logs to a Google host every sixty seconds unless it
  * is stopped.
+ *
+ * ⚠️ Credits tells a rider that this request is blocked (`views/CreditsView.tsx`,
+ * #4612), and this fence is all that makes it true.
  */
 
 import { fenceWorkerNetwork, type FencedRequestPrototype, type FencedScope } from './pose-runtime';

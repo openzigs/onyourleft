@@ -37,7 +37,7 @@ import {
   PUBLISHED_ARCHIVE_BOUNDS,
 } from './browser/pmtiles-fixture';
 import { basisTranscoder } from './tools/basis/transcoder-plugin';
-import { poseRuntime } from './tools/pose/pose-runtime-plugin';
+import { poseRuntime, poseRuntimeLoader } from './tools/pose/pose-runtime-plugin';
 import { valhallaGridServer } from './browser/valhalla-grid';
 import { themeSelection } from './tools/theme/theme-selection-plugin';
 
@@ -150,6 +150,9 @@ export default defineConfig({
     basisTranscoder(),
     tailwindcss(),
   ],
+  // As the product's build: the pose worker's loader without its own URL for
+  // the runtime, so the gate's worker is the one a rider's tablet runs.
+  worker: { plugins: () => [poseRuntimeLoader()] },
   root: 'browser',
   // ⚠️ The APP's `public/`, not a `browser/public/` of the harness's own —
   // since ADR 0026. The realistic world's files are committed there and served

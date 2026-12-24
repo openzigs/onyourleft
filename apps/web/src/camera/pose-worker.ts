@@ -25,7 +25,8 @@
  * runtimes of 11 MB each. Instead the module loader is imported here, which
  * sets `ModuleFactory` on the worker's global, and MediaPipe is given no
  * loader path at all — so it skips the load and uses the factory it finds
- * (`vision_bundle.mjs`: *"if(e&&await $h(e),!self.ModuleFactory)throw"*).
+ * (`vision_bundle.mjs`: *"if(e&&await Uh(e),!self.ModuleFactory)throw"*, as 1.5.0
+ * minifies it).
  * One runtime, in both.
  *
  * ## The order of the first three lines is load-bearing
