@@ -681,6 +681,33 @@ describe('the app version (#3221)', () => {
   });
 
   /**
+   * Every `versionCode` a release was given, oldest first (#4809). Play refuses
+   * an upload whose code it has already seen, and no test can ask Play, so this
+   * list is the record: **add a row, never edit one whose build was uploaded.**
+   * A second upload of the same version is a second row with the next code.
+   */
+  const VERSION_CODES: readonly { readonly name: string; readonly code: number }[] = [
+    { name: '0.9.0', code: 1 },
+    { name: '0.10.0', code: 2 },
+  ];
+
+  it('declares the version and the versionCode of the last recorded release', () => {
+    const gradle = read('apps', 'mobile', 'android', 'app', 'build.gradle');
+    const codes = [...gradle.matchAll(/^\s*versionCode\s+(\S+)\s*$/gm)].map((m) => Number(m[1]));
+    expect(
+      codes.map((code) => ({ name: gradleVersionName(), code })),
+      'build.gradle is not the last row of VERSION_CODES: a new version, or a new Play upload, needs its own row with the next versionCode',
+    ).toEqual(VERSION_CODES.slice(-1));
+  });
+
+  it('never gives two recorded releases one versionCode, or a lower one', () => {
+    const codes = VERSION_CODES.map((row) => row.code);
+    expect(codes, 'Play has already seen one of these versionCodes').toEqual(
+      [...new Set(codes)].sort((a, b) => a - b),
+    );
+  });
+
+  /**
    * Run the version step the way the runner does, against a throwaway tree
    * holding only the two files it reads, so each disagreement can be built.
    */

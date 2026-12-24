@@ -10,23 +10,22 @@ submission, #1780) and stand on their own: nothing in §1 to §11 applies to the
 
 ⚠️ **This table used to open "nothing in this document has been executed", and a
 reader who remembers that sentence is reading the old file.** The pipeline has
-been run; the account has not been registered and no phone has installed
-anything. Those are different kinds of outstanding and the table says which is
-which.
+been run, and 0.9.0 has been published with it (§8). The table says what is
+still outstanding.
 
 | Piece | State |
 | --- | --- |
 | `REL001` — no committed key material | **Enforced and tested.** `scripts/check-repo-rules.sh`, six fixtures, runs on every pull request |
 | `REL002` — target API floor | **Enforced and tested.** Eleven fixtures. ⚠️ Since #95 it reads **every** Gradle file under `android/`, not `variables.gradle` alone — §7 says what it used to miss |
-| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). ⚠️ **Never run on a tag**: there is no `v*` tag and no GitHub Release (`gh run list --workflow release.yml`, read 2026-09-30: every run is a `workflow_dispatch`) |
+| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). **Run on a tag once**, `v0.9.0` on 2026-11-26: [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420), which published the GitHub Release (§8) |
 | The signing key | **In CI secrets, and used.** Nothing about the key is in this repository, which is `REL001`'s whole job |
 | The key alias | **A repository VARIABLE, set, and the secret deleted** — both on 2026-09-17. `release.yml` stopped reading `secrets.ANDROID_KEY_ALIAS` in [#338](https://github.com/openzigs/onyourleft/issues/338) — a secret's value is redacted from every log line that contains it and that one was the word `upload`. A `workflow_dispatch` run on `main` after the change, [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600), signed and verified with the same certificate as before. ⚠️ **This row used to say the variable was "not set yet" and that "the next release run fails"; a reader who remembers that is reading the old file** (corrected 2026-09-30, #955). §9 is why, §10 is the procedure and its results |
 | The App Bundle (`.aab`) Play needs | **Built, signed with the upload key, verified, and kept as the `android-aab` workflow artefact** ([#958](https://github.com/openzigs/onyourleft/issues/958)). Never uploaded to Play from CI, and never a GitHub Release asset. §11 |
-| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app entry in Play Console is not created yet; §11 lists what the owner enters |
+| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what the owner enters |
 | A published privacy policy | **Written and linked.** [`docs/privacy-policy.md`](../../docs/privacy-policy.md), reachable from the app's About page. §4 |
 | The Health apps declaration | **Not filed.** It is a Play Console form and needs an account, which is §3 |
 | The Data Safety form | **Answered, not filed.** The answers are `src/android/data-safety.ts` and the "no location" one is asserted against the merged manifest. §4 |
-| A signed build installed on a device | **Not done.** This is #95's definition of done and it is outstanding. §8 says how to get the APK now that a dispatch run keeps one |
+| A signed build installed on a device | **Done**, 2026-11-25: the APK of a dispatch run, installed and launched on a phone (recorded on #95) |
 
 docs/agents/commands.md §4a's rule — that a documented command nobody has run is the most
 expensive kind of wrong — is why that table is first rather than last.
@@ -435,27 +434,39 @@ these before the tag, not after:
 **To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,
 independent of any store (#95's sixth criterion), and the one §5 says is under
-threat. ⚠️ Nobody has done this yet, so the release step itself is the one part
-of this workflow that has never executed.
+threat. Done once, for `v0.9.0` on 2026-11-26: run
+[45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420)
+published [the release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0)
+with `app-release.apk`.
 
 ### The version, and the first tag ([#3221](https://github.com/openzigs/onyourleft/issues/3221))
 
-The first Google Play release is **0.9.0** (owner ruling 2026-11-25), so the
-first release tag is **`v0.9.0`**, not `v1.0.0`. The version is stated twice and
-the tag is a third statement of it: `versionName` in
-`apps/mobile/android/app/build.gradle` and `version` in
-`apps/mobile/package.json` must be equal, and a `v*` tag must be `v` plus that
-number. The workflow's first step after `setup-java` ("Check the release tag
-names the app's version") fails a tag that is not, and
-`apps/mobile/src/android/release-pipeline.test.ts` fails a pull request in which
-the two files disagree. The tag is pushed by the maintainer, not by a pull
-request.
+**0.9.0 has been published** (owner ruling 2026-11-25: 0.9.0, not 1.0.0): the
+tag `v0.9.0` and its GitHub Release on 2026-11-26, Google Play with
+`versionCode` 1, and the App Store on 2026-12-14 (§15). The repository now says
+**0.10.0** with `versionCode` 2
+([#4809](https://github.com/openzigs/onyourleft/issues/4809)). Those are the
+numbers only: 0.10.0 has no tag, no release build and no store submission yet.
+
+The version is stated four times and the tag is a fifth statement of it:
+`versionName` in `apps/mobile/android/app/build.gradle`, `version` in
+`apps/mobile/package.json` and the two `MARKETING_VERSION` lines of the Xcode
+project (§14) must be equal, and a `v*` tag must be `v` plus that number. The
+workflow's first step after `setup-java` ("Check the release tag names the app's
+version") fails a tag that does not match the first two, and
+`src/android/release-pipeline.test.ts` and `src/ios/release-pipeline.test.ts`
+fail a change in which any of the four disagrees. The tag is pushed by the
+maintainer, not by a pull request.
 
 `versionCode` is a different number with a different rule: Play refuses an
 upload whose code it has already seen, so **every later Play upload needs
-`versionCode` raised by one**, whether or not `versionName` changed. It is `1`
-now because nothing has been uploaded yet. Nothing checks it; raise it in the
-same pull request that changes `versionName`.
+`versionCode` raised by one**, whether or not `versionName` changed. Play has
+seen `1`, with 0.9.0, so it is `2` for 0.10.0. Raise it in the same pull request
+that changes `versionName`, and add the pair as a new row of `VERSION_CODES` in
+`src/android/release-pipeline.test.ts`: the test fails when `build.gradle` is not
+the last row, or when a row repeats or lowers a code. ⚠️ That list is the only
+record it has. No test can ask Play, so a second upload of the same version
+needs its row added by hand, and a row whose build was uploaded is never edited.
 
 ## 9. Why the key alias is a repository variable and not a secret
 
@@ -919,8 +930,8 @@ build 301; a re-run of it is build 302; run 4 is build 401.
 - Every number is above 100, so above **build 1 of 0.9.0**, which was uploaded from a Mac on
   2026-11-29. `CURRENT_PROJECT_VERSION` in the project stays `1`; the archive is built with
   `CURRENT_PROJECT_VERSION=<the number>`, and the read-back refuses a signed app with any other.
-- ⚠️ Upload from CI, not from a Mac. A local upload carries the project's `1`, which App Store
-  Connect already has, and is refused.
+- ⚠️ Upload from CI, not from a Mac. A local upload carries the project's `1`. App Store Connect
+  already has that number for 0.9.0; it does not have it for 0.10.0, so do not count on a refusal.
 - ⚠️ Re-run only the latest run. A re-run of an older one makes a number below the latest upload's,
   which is unique but which App Store Connect has been reported to refuse as lower than the previous
   upload ([Apple Developer Forums thread 723790](https://developer.apple.com/forums/thread/723790)).
@@ -973,20 +984,19 @@ an issue or in a pull request.
 | A signed `.ipa` from CI | **Done**: run 2, [46481676770](https://github.com/openzigs/onyourleft/actions/runs/46481676770) (2026-11-30), signed by Apple Distribution and passed the read-back. It was built before #1779, so its build number is `1` |
 | The allow-list against a real distribution signature | **Done** by the same run: it printed `application-identifier`, `beta-reports-active`, `com.apple.developer.team-identifier` and `get-task-allow`, all in the list |
 | The build number's derivation | **Tested in the merge queue, on every change** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
-| The derived build number in a signed app | ⚠️ **Not yet.** The first run after #1779 merges; its read-back fails unless the signed app carries it |
-| The upload to App Store Connect | ⚠️ **Not yet.** Tested against a stub `xcrun`, which checks that the key is where `altool` looks; the first run after #1779 merges is the first real upload |
-| A CI build installed from TestFlight | ⚠️ **Not yet.** On the test iPad, then external testers after Beta App Review: "The order #1779 asks for" above |
+| The derived build number in a signed app | **Done**: run 3, [46546166275](https://github.com/openzigs/onyourleft/actions/runs/46546166275) (2026-12-01), read back `CFBundleVersion` 301 |
+| The upload to App Store Connect | **Done**, three times, all 0.9.0: build 301 by run 3 (channel `testflight`), 402 by run 4, [46902944602](https://github.com/openzigs/onyourleft/actions/runs/46902944602) (2026-12-02), and 501 by run 5, [48150910216](https://github.com/openzigs/onyourleft/actions/runs/48150910216) (2026-12-08), both `app-store`. 0.9.0 was published from build 501 (§15) |
+| A CI build installed from TestFlight | ⚠️ **Not recorded.** #1779 is closed, and neither it nor this file says that a build was installed from TestFlight or passed Beta App Review |
 
-⚠️ **The key's role.** The key set on 2026-11-29 has the **App Manager** role. Developers report that
-cloud-managed distribution signing with an API key needs the **Admin** role and fails otherwise with
-"Cloud signing permission error" ([Apple Developer Forums thread
-698117](https://developer.apple.com/forums/thread/698117); no Apple answer there). The export step
-turns that line into an annotation. If the first run shows it, the fix is an Admin key in the same
-three secrets.
+⚠️ **The key's role is Admin, and must stay so.** Run 1 used a key with the **App Manager** role and
+failed with "Cloud signing permission error", as developers report ([Apple Developer Forums thread
+698117](https://developer.apple.com/forums/thread/698117); no Apple answer there). An **Admin** key
+replaced it in the same three secrets on 2026-11-30 (#1778), and runs 2 to 5 have signed. The
+export step turns that error into an annotation.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
-Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. The workflow builds with a
-number derived from the run instead ("The build number" above).
+Mac on 2026-11-29. It stays `1` for 0.10.0 too: the workflow builds with a number derived from the
+run instead ("The build number" above).
 
 ## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
 
@@ -994,22 +1004,27 @@ The listing and the review notes are [`APP_STORE.md`](APP_STORE.md), one block p
 Connect field, and `src/ios/app-store-listing.test.ts` holds them to Apple's limits and naming
 rules, to §4's word lists, to the source link ADR 0025 D-7 requires, to `Info.plist`'s background
 modes and to the controls the notes quote. Everything else here is entered by the owner in App Store
-Connect, and **nothing is entered yet** (2026-11-30).
+Connect.
+
+**0.9.0 is on the App Store** since 2026-12-14
+([listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303)). #1780 holds the record of
+its submission. The two checklists below were written for that submission and are not ticked off
+here; read them again for 0.10.0, which has not been submitted.
 
 ### What has and has not been done
 
 | Piece | State |
 | --- | --- |
-| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. Not entered |
+| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. **Entered**, for 0.9.0 |
 | Unready features hidden on iOS | **Done** (#1780's pull request, the ruling of 2026-12-01): the side camera, the rider's own computer, and the instance with everything that needs one (`apps/web/src/shell/offered.ts`) |
-| Screenshots | **Candidates taken 2026-11-30, not uploaded and not committed** (#1780's pull request says where): Home from the iOS Simulator at both sizes, and a *Preview without a trainer* ride from the same web build in Chromium at both sizes. The final set is the owner's, from the iOS Simulator (the ruling of 2026-11-29 on #1780) |
-| App Privacy label | **Answered** (§13). Not entered |
+| Screenshots | **Submitted** with 0.9.0, and not committed. The owner approved the Home screenshots from the iOS Simulator, at both sizes, on 2026-11-30 (#1780) |
+| App Privacy label | **Answered** (§13) and **entered**: the listing shows a label |
 | Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
 | DSA trader status | **Declared** by the organisation in App Store Connect on 2026-11-29, Active for the EU storefronts ([#1750](https://github.com/openzigs/onyourleft/issues/1750)) |
 | Counsel on ADR 0025's permission | **Answered** 2026-11-29: fine as written, external TestFlight included (#1750, D-5) |
-| Age rating | **Drafted** below, for the owner. Not entered |
-| A build in TestFlight | **Not done.** [#1779](https://github.com/openzigs/onyourleft/issues/1779) |
-| The submission | **Not made** |
+| Age rating | **Entered**: the listing says 9+, with *Contests* Infrequent, as the owner ruled (below) |
+| A build in TestFlight | **Uploaded**, 2026-12-01: 0.9.0 build 301 ([#1779](https://github.com/openzigs/onyourleft/issues/1779)). An install from TestFlight is not recorded (§14) |
+| The submission | **Made, for 0.9.0.** App Review rejected it on 2026-12-08, for guidelines 2.1(a) and 5.1.1(ii) ([#3989](https://github.com/openzigs/onyourleft/issues/3989)). It was resubmitted the same day with build 501, and published on 2026-12-14. **0.10.0 is not submitted** |
 
 ### What must be true before it is submitted
 
