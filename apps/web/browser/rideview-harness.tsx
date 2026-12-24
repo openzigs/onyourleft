@@ -769,12 +769,19 @@ const ERG_HELD = QUERY.get('erg') === 'held';
  * `&workout=control-taken`, the same mid-workout.
  */
 const NO_ERG = QUERY.get('erg') === 'none';
-const NO_ERG_TRAINER = {
-  canSetPower: false,
+/**
+ * `rideview.html?erg=may-hold` — #4726: the same on a trainer that DOES take a
+ * power target, so the *ERG, optional* sentence, "The trainer may still be
+ * holding 150 W — this app can no longer tell.", stands under the button
+ * where the notice did. With `&workout=control-taken`, the same mid-workout.
+ */
+const MAY_HOLD = QUERY.get('erg') === 'may-hold';
+const LOST_WITH_A_TARGET = {
   hasControl: false,
   lost: 'permission-lost',
   target: { kind: 'unknown', attempted: watts(150) },
 } as const;
+const NO_ERG_TRAINER = { ...LOST_WITH_A_TARGET, canSetPower: false } as const;
 
 /**
  * `rideview.html?sensors=none` — #1012: a ride RECORDING with nothing paired,
@@ -939,7 +946,7 @@ function snapshot(): RideSnapshot {
             },
           }
         : {}),
-      ...(NO_ERG ? NO_ERG_TRAINER : {}),
+      ...(NO_ERG ? NO_ERG_TRAINER : MAY_HOLD ? LOST_WITH_A_TARGET : {}),
     },
     keepAliveFailed: KEEP_ALIVE_FAILED,
     notificationNotice: NOTIFICATION_REFUSED ? RIDE_NOTIFICATION_REFUSED : undefined,
@@ -1093,7 +1100,7 @@ function snapshot(): RideSnapshot {
               ...riding.trainer,
               hasControl: false,
               lost: GRAPH_FIXTURE.lost,
-              target: NO_ERG ? NO_ERG_TRAINER.target : { kind: 'none' },
+              target: NO_ERG || MAY_HOLD ? LOST_WITH_A_TARGET.target : { kind: 'none' },
             }
           : workout.status === 'finished'
             ? // As the controller says it once the end of the workout let go.

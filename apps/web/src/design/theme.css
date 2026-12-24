@@ -5085,10 +5085,13 @@ a.oyl-button {
  *
  * Spacing and line height only: no text is smaller, no word is dropped, and
  * *Keep the plan* and the disclosure under *Eased* keep their heights. Nothing
- * ABOVE the notice is touched, so *End workout and save* does not move under a
- * rider's hand when a notice comes or goes, and with no notice standing
- * nothing here applies. `rideview.browser.spec.ts` §"#4685" holds the card and
- * *End workout and save*, on the platform's font and on a wide one.
+ * ABOVE a notice of the workout's section is touched, so *End workout and
+ * save* does not move under a rider's hand when one comes or goes, and with no
+ * notice standing nothing here applies. ⚠️ A notice of the TRAINER group's
+ * does tighten what is above it: the control sentence, since #4715 and #4726.
+ * Everything under such a notice moves when it comes in any case.
+ * `rideview.browser.spec.ts` §"#4685" holds the card and *End workout and
+ * save*, on the platform's font and on a wide one.
  */
 @media (min-width: 60rem) and (orientation: landscape) {
   /*
@@ -5117,6 +5120,60 @@ a.oyl-button {
    */
   .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer:has(> .oyl-status) > .oyl-trainer__state {
     line-height: 1.35;
+  }
+
+  /*
+   * #4726: and with a notice above *Ask the trainer for control*, which is
+   * control lost or refused, that sentence starts where the heading beside it
+   * does. Set on the heading's baseline, its four lines started 12 px under the
+   * heading's top, and the row was that much taller for nothing. It pays for
+   * the 8 px the ERG sentence now keeps under the button (§"#4726" below), with
+   * a workout name on two lines too.
+   */
+  .oyl-ride[data-oyl-workout]
+    > .oyl-ride__group--trainer:has(> .oyl-status ~ .oyl-button)
+    > .oyl-trainer__state {
+    align-self: start;
+  }
+
+  /*
+   * #4726: and with BOTH of the group's notices standing, *Control lost* above
+   * the button and *No ERG* under it (a trainer that takes no power target),
+   * everything from the heading to the card's last line is set at its closest.
+   * The second notice is 89 px of the column, and at 1024×720 the card's *Next*
+   * line ended 33 px under the fold with a workout name on two lines, 55 px on
+   * Verdana, and 7 px on Verdana with a name on one.
+   *
+   * Spacing and line height only, as above: every sentence is whole, at its own
+   * size and in its own place, the buttons keep their 48 px and the 8 px on
+   * either side of them. The lines are 1.25 of their size, as the card's are
+   * under any notice; the notices keep 4 px above and below their words; the
+   * card's lines lose the 2 px between them, and its figures the room a line
+   * of words keeps under its baseline. `rideview.browser.spec.ts` §"#4726"
+   * holds the *Next* line on the screen, and each of these is needed for it:
+   * with all of them it clears the fold by 4 px on a wide font.
+   */
+  .oyl-ride[data-oyl-workout] > .oyl-ride__group--trainer:has(> .oyl-button + .oyl-status) {
+    > .oyl-trainer__state {
+      line-height: 1.25;
+    }
+
+    > .oyl-status {
+      line-height: 1.25;
+      padding-block: var(--oyl-space-xs);
+    }
+
+    > section > .oyl-workout-now {
+      padding-block-start: var(--oyl-space-xs);
+    }
+
+    > section > .oyl-workout-now > p {
+      margin-block-start: 0;
+    }
+
+    .oyl-workout-now__value {
+      line-height: 1;
+    }
   }
 
   .oyl-ride[data-oyl-workout]
@@ -5446,6 +5503,17 @@ a.oyl-button {
  * none above. #669's 8 px, at every size.
  */
 .oyl-ride__group--trainer > .oyl-button + .oyl-status {
+  margin-block-start: var(--oyl-space-sm);
+}
+
+/*
+ * #4726: and where that trainer does take a target, the *ERG, optional*
+ * sentence stands there instead, when the trainer may still be holding one. Its
+ * -8 px (#503, below) is for the control sentence above it, and under the
+ * button it started 8 px inside it; with a workout loaded on a landscape
+ * tablet, where that margin is 0, the two touched. The same 8 px.
+ */
+.oyl-ride__group--trainer > .oyl-button + div > .oyl-trainer__erg {
   margin-block-start: var(--oyl-space-sm);
 }
 

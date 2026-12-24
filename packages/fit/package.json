@@ -21,7 +21,7 @@
     "@onyourleft/domain": "workspace:*"
   },
   "devDependencies": {
-    "fit-file-parser": "6.2.10",
+    "fit-file-parser": "7.1.0",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
   }

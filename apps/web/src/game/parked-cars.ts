@@ -92,6 +92,34 @@
  * a car never appears or goes as the rider moves except at the edge of
  * {@link PARKED_CAR_FAR_METRES}.
  *
+ * ## How high a car stands, from one plan to the next — #4720
+ *
+ * A plan stands a car on the ground its frame DRAWS
+ * ({@link ParkedCarSite.ground}; `nearby-streets.ts` §`drawnStreetGround`,
+ * #4349), read under its two axles. That ground begins 60 m behind the rider
+ * (`terrain.ts` §`VIEW_BEHIND_METRES`) and the cars are planned as far as
+ * 110 m behind them, so a car the ground's near end has passed has no ground
+ * drawn under it. It was then handed the height of the ground's nearest
+ * EDGE, level — the first row, which moves on with the rider — so every plan
+ * stood it one cell's climb higher or lower than the plan before: 0.64 m on
+ * a 4 % climb, 1.28 m on 8 %, and its pitch gone to nought. The belt baked
+ * each one again (`three-renderer.ts` §`PARKED_CAR_HOLD_METRES`).
+ *
+ * So a car a plan names again, with no ground drawn under an axle, keeps the
+ * height and the pitch the plan before gave it ({@link parkedCarsStoodAsBefore},
+ * asked by `scene.ts` §`parkedCars`): where the ground last drawn under it
+ * stood it. A car with ground drawn under both axles is always stood on that
+ * ground, so none floats over it or sinks into it; a car first named where
+ * none is drawn still takes the edge's height, and then keeps it.
+ *
+ * ⚠️ **Not held, because the ground itself moves there:** the ground's rows
+ * are the route's grid apart (10 m) beyond `terrain.ts`
+ * §`CORRIDOR_DENSE_AHEAD_METRES` ahead of the rider and 2 m apart nearer, so
+ * on rolling ground the drawn ground under a car moves by up to 2.5 cm,
+ * once, as the nearer rows reach it. The car follows its ground
+ * (`parked-cars-standing.test.ts` holds that this is the only place one
+ * moves).
+ *
  * ## Cost
  *
  * {@link parkedCarsAt} is asked once per {@link PARKED_CAR_CELL_METRES} cell
@@ -927,6 +955,51 @@ export function parkedCarsAt(site: ParkedCarSite, x: number, z: number): ParkedC
   }
   // Seen from the cell's own middle until the caller says where the rider is.
   return parkedCarsSeenFrom({ cars }, cx, cz);
+}
+
+/**
+ * `planned`, with every car that `before` named too and that has no ground
+ * drawn under an axle this frame standing as `before` stood it — #4720: its
+ * height and its pitch, and nothing else of it. `drawn` says whether the
+ * frame draws ground under a point; `before` is the plan before this one on
+ * the same ride, or `undefined` where there was none.
+ *
+ * A car is the same car by its place and its look. One with ground drawn
+ * under both axles keeps the plan's standing, which is that ground's; one
+ * `before` did not name keeps the plan's too, having no other. `planned`
+ * itself where no car is held.
+ *
+ * Asked once a plan and never a frame (`scene.ts` §`parkedCars`), and reads
+ * the ground only under the cars `before` named.
+ * @see the header, "How high a car stands, from one plan to the next"
+ */
+export function parkedCarsStoodAsBefore(
+  planned: ParkedCarsInView,
+  before: ParkedCarsInView | undefined,
+  drawn: (x: number, z: number) => boolean,
+): ParkedCarsInView {
+  if (before === undefined || before.cars.length === 0) return planned;
+  const half = PITCH_SPAN_METRES / 2;
+  let held: ParkedCar[] | undefined;
+  for (let at = 0; at < planned.cars.length; at += 1) {
+    const car = planned.cars[at] as ParkedCar;
+    const was = before.cars.find(
+      (other) => other.look === car.look && other.x === car.x && other.z === car.z,
+    );
+    if (was === undefined || (was.y === car.y && was.pitch === car.pitch)) continue;
+    // Its nose points along `(sin heading, cos heading)`: the two points a plan reads its ground at.
+    const ux = Math.sin(car.heading);
+    const uz = Math.cos(car.heading);
+    if (
+      drawn(car.x + ux * half, car.z + uz * half) &&
+      drawn(car.x - ux * half, car.z - uz * half)
+    ) {
+      continue;
+    }
+    held ??= planned.cars.slice();
+    held[at] = { ...car, y: was.y, pitch: was.pitch };
+  }
+  return held === undefined ? planned : { cars: held };
 }
 
 /** How far each car of the list being levelled is from where it is seen from. @see parkedCarsSeenFrom */

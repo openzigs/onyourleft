@@ -2609,6 +2609,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         alone — by the cell, 40 m up the road, the car beside
                         the rider stood on empty arches on a dense street. It
                         hands back the same list until a level changes.
+                        ⚠️ **A car the drawn ground no longer reaches keeps
+                        how it stood (#4720)**: a plan stands a car on the
+                        ground its frame draws, which begins 60 m behind the
+                        rider, and a car past that end was stood at the
+                        ground's EDGE, which moves with the rider: 0.64 m a
+                        plan on a 4 % climb. `parkedCarsStoodAsBefore` gives
+                        it the plan before's height and pitch
+                        (`parked-cars-standing.test.ts`).
                         Drawn by `three-renderer.ts`
                         §`ParkedCarBelt`: ONE merged mesh and one call of its
                         own, each car its OWN body's triangles (never the
