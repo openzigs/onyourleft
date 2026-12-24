@@ -57,8 +57,10 @@ import { FRAME_DRAW_CALLS_AT_2550, HELD, REALISTIC_LOAD_BUDGET_MS, ride } from '
  * species has one distant picture, so this frame's far band is three
  * instanced meshes and not six (`realistic-ride.ts`
  * §`FRAME_DRAW_CALLS_AT_2550`). Held at what was measured, as before.
+ *
+ * ⚠️ **33 since #4642**, two under the ceiling: the ground cover's one call.
  */
-const PAGE_DRAW_CALLS_AT_2550 = 32;
+const PAGE_DRAW_CALLS_AT_2550 = 33;
 
 /**
  * #1523: the same held frame with `levers=-fir-prepass`: **32**, the figure
@@ -66,8 +68,9 @@ const PAGE_DRAW_CALLS_AT_2550 = 32;
  * calls above are the pre-passes and nothing else. **29 since #4640**, the
  * far band's three fewer (measured 2026-12-22 in the pinned Chromium: 32
  * calls and 153 966 triangles with the pre-pass, 29 and 140 162 without).
+ * **30 since #4642**, the ground cover's one call on both sides of the pair.
  */
-const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 29;
+const FRAME_DRAW_CALLS_WITHOUT_PREPASS = 30;
 
 test.describe('the realistic page’s tree levers — #1283, #1294', { tag: NIGHTLY }, () => {
   test('loads the generated trees, or with the fir’s lever off the scanned firs, and never both', async ({

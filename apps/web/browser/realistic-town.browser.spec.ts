@@ -297,6 +297,12 @@ test.describe('the realistic page’s village frame, frozen — #1689', { tag: N
     expect(village.result.lastFrame.calls).toBe(REALISTIC_VILLAGE_DRAW_CALLS);
     // A held frame's mean is its count (#1294).
     expect(village.result.drawCalls).toBe(village.result.lastFrame.calls);
+    // #4642: and the ground cover adds no call to it. The top rung draws the
+    // cover, and its belt is built (its stats are there to read), but a
+    // village's own ground is cleared of it, so this frame carries no piece
+    // and the belt is hidden (`realistic-budget.ts`
+    // §`REALISTIC_GROUND_COVER_DRAW_CALLS`).
+    expect(village.page.groundCover).toEqual({ pieces: 0, triangles: 0 });
     // #3282, on the same load: the decorated hold at every realistic rung,
     // each shedding triangles the one above draws — the litter (1), the
     // decorations and the far people (2), the trees (3) and the scenery
