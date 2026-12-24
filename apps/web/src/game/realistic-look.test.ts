@@ -37,6 +37,7 @@ import {
   TARMAC_TONE_SHARE,
   tarmacColour,
   tarmacTone,
+  VERGE_BREAKUP_FADE_METRES,
   WEATHER_LIGHT,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
@@ -585,6 +586,17 @@ describe('the ground’s program — #4639', () => {
     expect(ground(ALL_SURFACES).fragment).toContain(
       'float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));',
     );
+  });
+
+  it('fades the worn verge’s break-up between the two distances the browser gate’s probe reads it at — #4737', () => {
+    // The program writes the pair as literals. This holds them to the named
+    // pair the probe takes its strips from, whichever way the depth is read.
+    const [from, to] = VERGE_BREAKUP_FADE_METRES;
+    const fades = ground(ALL_SURFACES).fragment.match(
+      /float oylBreakup = mix\(0\.5, oylNoise\(vOylGround\.xz \* 0\.9\), 1\.0 - smoothstep\(([0-9.]+), ([0-9.]+), -?vViewPosition\.z\)\);/,
+    );
+    expect(fades?.slice(1)).toEqual([`${String(from)}.0`, `${String(to)}.0`]);
+    expect(to).toBeGreaterThan(from);
   });
 
   it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {

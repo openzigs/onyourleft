@@ -469,6 +469,14 @@ export function wornGround(grass: LinearColour, worn: number): LinearColour {
   }) as unknown as LinearColour;
 }
 
+/**
+ * Where the worn verge's break-up fades to its mean, metres in front of the
+ * camera: the pair `three-renderer.ts` §`GROUND_VARIATION` writes as
+ * literals, named here so that the browser gate's probe and the program
+ * cannot disagree. `realistic-look.test.ts` holds the program's two to these.
+ */
+export const VERGE_BREAKUP_FADE_METRES: readonly [number, number] = [20, 90];
+
 /** {@link wornVerge} and {@link wornGround} in GLSL. */
 export const WORN_VERGE_GLSL = `float oylWornVerge( float fromEdge, float breakup, float slush ) {
 	float band = 1.0 - smoothstep( ${glsl(WORN_VERGE_METRES[0])}, ${glsl(WORN_VERGE_METRES[1])}, fromEdge );
