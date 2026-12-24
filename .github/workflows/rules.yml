@@ -1682,9 +1682,10 @@ jobs:
   #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
   #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
   #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
-  #   for `/`. The checklist suite runs as three entries side by side
-  #   (--part host, backup and outside, #3731): one serial run of every case
-  #   outgrew a twelve-minute stop, which is not raised.
+  #   for `/`. The checklist suite runs as five entries side by side
+  #   (--part host, stack, cap, backup and outside; three since #3731, five
+  #   since #4786): one serial run of every case outgrew a twelve-minute
+  #   stop, which is not raised, and so did `host` alone at 172 cases.
   #   vps alerting tests -- #3732. The suite of the host's side of
   #   alerting: the PAM login push, the daily check, host-metrics.sh and
   #   alerting.sh, with a fake `curl` that records what would leave the box.
@@ -1719,7 +1720,13 @@ jobs:
   vps:
     name: VPS shell suites
     runs-on: ubuntu-latest
-    # @see the `checks` shard's stop.
+    # @see the `checks` shard's stop. This one was reached on 2026-12-24 with
+    # every suite green (#4786): the readings it is held against had gone
+    # stale. It has a table of its own now, of at least five, in
+    # docs/agents/ci.md section 4c "The VPS shard's time -- #4786", and
+    # nightly-split.test.ts holds every reading there five minutes clear of
+    # this stop and within two thirds of it. When one is not, the answer
+    # written there is a second job, not a longer stop.
     timeout-minutes: 12
     steps:
       - name: Check out the repository
@@ -1774,6 +1781,8 @@ jobs:
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh --part host'
+          'vps checklist stack tests' 'bash apps/instance/deploy/vps/check.test.sh --part stack'
+          'vps checklist cap tests' 'bash apps/instance/deploy/vps/check.test.sh --part cap'
           'vps checklist backup tests' 'bash apps/instance/deploy/vps/check.test.sh --part backup'
           'vps checklist outside tests' 'bash apps/instance/deploy/vps/check.test.sh --part outside'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'

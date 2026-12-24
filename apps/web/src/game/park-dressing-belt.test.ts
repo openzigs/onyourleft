@@ -46,6 +46,7 @@ import {
   PARK_FIELD_TRIANGLES,
   PARK_PIECE_TRIANGLES,
   ParkDressingBelt,
+  parkDressingBeltFor,
   ParkGroundPaint,
   parkPieceGeometry,
   photographicGroundMaterial,
@@ -167,6 +168,50 @@ describe('#2685 the park dressing belt', () => {
     const belt = new ParkDressingBelt();
     belt.update(Array.from({ length: PARK_BELT_CAPACITY + 40 }, () => PIECE));
     expect(belt.mesh.count).toBe(PARK_BELT_CAPACITY);
+  });
+
+  it('is built, and in the scene, before a frame carries a piece — whatever the rung — #4779', () => {
+    // `ThreeGameView.prepare` compiles what is in the scene when it runs, so
+    // the belt has to be there on a frame that carries no piece: a ride that
+    // starts out of reach of every course and cemetery, a rung that draws no
+    // dressing (the ladder may step up to one mid-ride). This is the
+    // condition the view builds its belt by, and it is not asked what the
+    // frame carries.
+    // What three keys a program on, of a mesh (`WebGLPrograms.js`): which
+    // attributes its geometry carries, and whether it is instanced and
+    // coloured an instance at a time.
+    const keyed = (belt: ParkDressingBelt): string[] => [
+      ...Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      belt.mesh.isInstancedMesh ? 'instanced' : 'single',
+      belt.mesh.instanceColor === null ? 'one colour' : 'a colour an instance',
+    ];
+    const added: unknown[] = [];
+    const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
+    const belt = parkDressingBeltFor(scene, true);
+    expect(belt).toBeInstanceOf(ParkDressingBelt);
+    expect(added).toStrictEqual([belt?.mesh]);
+    expect(belt?.mesh.visible).toBe(false);
+    // The frame the view then hands it: no piece.
+    const none: readonly ParkPiece[] = [];
+    belt?.update(none);
+    expect(belt?.mesh).toMatchObject({ visible: false, count: 0 });
+    const empty = keyed(belt as ParkDressingBelt);
+    // The same none, frame after frame, is written once and no more.
+    const written = belt?.mesh.instanceMatrix.version;
+    belt?.update(none);
+    expect(belt?.mesh.instanceMatrix.version).toBe(written);
+    // And the ride's first piece: drawn by the mesh `prepare` compiled, as
+    // it was compiled.
+    belt?.update([PIECE]);
+    expect(belt?.mesh).toMatchObject({ visible: true, count: 1 });
+    expect(empty).toEqual(['normal/3', 'position/3', 'uv/2', 'instanced', 'a colour an instance']);
+    expect(keyed(belt as ParkDressingBelt)).toEqual(empty);
+    belt?.dispose();
+    // And none where no realistic world is drawn.
+    expect(parkDressingBeltFor(scene, false)).toBeUndefined();
+    expect(added).toHaveLength(1);
   });
 });
 

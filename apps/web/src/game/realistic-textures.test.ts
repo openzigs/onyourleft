@@ -53,6 +53,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
 import {
@@ -4999,74 +5000,6 @@ describe('the village models and the procedural belts, through the drawing a vie
 });
 
 /**
- * A WebGL 2 context that draws nothing, and answers what three's
- * `WebGLRenderer` asks while it is built, prefilters a sky and binds a
- * program — #1623's review. It is not a GPU. It lets a VIEW exist in Node, so
- * the steps a view takes before it draws (`ThreeGameView.#stage`) run as a
- * ride runs them. What the GPU then draws is the browser gate's business.
- */
-function blindWebGl2(): unknown {
-  const names = new Map<string, number>();
-  const constant = (name: string): number => {
-    let value = names.get(name);
-    if (value === undefined) {
-      value = 0x8000 + names.size;
-      names.set(name, value);
-    }
-    return value;
-  };
-  return new Proxy(
-    {},
-    {
-      get(_target, property) {
-        if (typeof property !== 'string') return undefined;
-        if (/^[A-Z0-9_]+$/.test(property)) return constant(property);
-        return (...args: unknown[]): unknown => {
-          switch (property) {
-            case 'getParameter':
-              if (args[0] === constant('VERSION')) return 'WebGL 2.0';
-              if (args[0] === constant('SHADING_LANGUAGE_VERSION')) return 'WebGL GLSL ES 3.00';
-              if (args[0] === constant('SCISSOR_BOX') || args[0] === constant('VIEWPORT')) {
-                return new Int32Array([0, 0, 1, 1]);
-              }
-              return 16;
-            case 'getShaderPrecisionFormat':
-              return { precision: 23, rangeMin: 127, rangeMax: 127 };
-            case 'getSupportedExtensions':
-              return [];
-            case 'getContextAttributes':
-              return { alpha: false, antialias: false };
-            case 'getShaderParameter':
-              return true;
-            case 'getProgramParameter':
-              // Linked, with no active uniform or attribute to enumerate.
-              return args[1] === constant('LINK_STATUS') ? true : 0;
-            case 'getShaderInfoLog':
-            case 'getProgramInfoLog':
-              return '';
-            default:
-              return property.startsWith('create') ? {} : null;
-          }
-        };
-      },
-    },
-  );
-}
-
-/** A canvas as `WebGLRenderer` and a view use one, holding a {@link blindWebGl2}. */
-function blindCanvas(): HTMLCanvasElement {
-  const context = blindWebGl2();
-  return {
-    width: 1,
-    height: 1,
-    style: {},
-    getContext: () => context,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  } as unknown as HTMLCanvasElement;
-}
-
-/**
  * A {@link blindCanvas} whose context can be lost as a browser's can, and
  * which writes down what is asked of it — #4736: how often the context was
  * given up (`WEBGL_lose_context`), and each `useProgram`, which three calls
@@ -6575,6 +6508,137 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
       expect(renderer.decorationBeltOf(realistic)?.dressingDrawn).toBe(pieces);
     } finally {
       realistic.destroy();
+    }
+  });
+});
+
+describe('a belt’s first piece builds no program in its frame, on a view prepared with none in view — #4779', () => {
+  it('holds the cars’, the park dressing’s and the traffic lights’ belts from a first frame that carries none of theirs, and draws each one’s first piece with a program `prepare` built', async () => {
+    // `ThreeGameView.prepare` and `render` themselves, on contexts that count
+    // the programs three asks them for. `prepare` builds a program for what
+    // is in the scene when it runs, so each of these belts has to be there on
+    // a frame that carries nothing of its own: built on the frame of its
+    // first piece, its program was built inside that frame of the ride.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    const shed = REALISTIC_LADDER[2];
+    if (top === undefined || shed === undefined) throw new Error('no realistic rung');
+    expect(top.scenery).toMatchObject({ parkDressing: true, parkedCars: true, signalPosts: true });
+    expect(shed.scenery).toMatchObject({
+      parkDressing: false,
+      parkedCars: false,
+      signalPosts: false,
+    });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    // Open farmland with no corridor: no parked cars' view, no moving car, no
+    // golf course or cemetery and no mapped signal on any frame of it.
+    const route = northRoute(3_000, () => 10);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    expect(bare.parkedCars).toBeUndefined();
+    expect(bare.movingCars ?? []).toEqual([]);
+    expect(bare.parkDressing?.pieces ?? []).toEqual([]);
+    expect(bare.signalPosts ?? []).toEqual([]);
+    // Each belt's first piece, made up and stood beside the road ahead.
+    const ahead = drawnRoadFrame(route, origin, 1_020);
+    if (ahead === undefined) throw new Error('no road');
+    const beside = (across: number): { x: number; y: number; z: number } => ({
+      x: ahead.x + ahead.normalX * across,
+      y: 10,
+      z: ahead.z + ahead.normalZ * across,
+    });
+    const arrival: typeof bare = {
+      ...bare,
+      movingCars: [
+        {
+          kind: 'oncoming',
+          ...beside(-2),
+          heading: Math.PI,
+          pitch: 0,
+          look: 0,
+          travelled: 0,
+          speed: 8,
+          curvature: 0,
+        },
+      ],
+      parkDressing: {
+        pieces: [
+          {
+            kind: 'headstone',
+            ...beside(6),
+            lift: 0,
+            yaw: 0,
+            width: 0.6,
+            height: 0.9,
+            depth: 0.2,
+            colour: 0x8a8d90,
+          },
+        ],
+        ground: undefined,
+      },
+      signalPosts: [{ ...beside(4.5), rotation: 0, along: 1_020 }],
+    };
+    const first = programCountingCanvas();
+    const view = renderer.threeGameRenderer.create(first.canvas, top);
+    const second = programCountingCanvas();
+    const control = renderer.threeGameRenderer.create(second.canvas, top);
+    try {
+      // The product's order: prepared with the ride's first frame.
+      await view.prepare(bare);
+      expect(first.programs()).toBeGreaterThan(20);
+      // In the scene and hidden, each from a frame that carried none of its own.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      expect(renderer.parkDressingMeshOf(view)?.visible).toBe(false);
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      view.render(bare);
+      const before = first.programs();
+      view.render(arrival);
+      // Non-vacuity: every one of the three drew its piece in that frame.
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 1, moving: 1 });
+      expect(renderer.parkDressingMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      expect(renderer.signalPostMeshOf(view)).toMatchObject({ visible: true, count: 1 });
+      // And three was asked for no program inside it.
+      expect(first.programs() - before).toBe(0);
+      // A rung that sheds the optional scenery hands each belt none, whatever
+      // the frame carries: hidden, and the park's written to once and no more.
+      view.setQuality(shed);
+      view.render(arrival);
+      const park = renderer.parkDressingMeshOf(view);
+      expect(park).toMatchObject({ visible: false, count: 0 });
+      expect(renderer.signalPostMeshOf(view)?.visible).toBe(false);
+      expect(renderer.parkedCarStatsOf(view)).toMatchObject({ cars: 0, moving: 0 });
+      const written = park?.instanceMatrix.version;
+      view.render(arrival);
+      view.render(arrival);
+      expect(park?.instanceMatrix.version).toBe(written);
+
+      // The control: a view drawn at once, never prepared, builds each belt's
+      // program inside the frame of its first piece. So the count sees them.
+      // Its first frames build the scene's own, the window of shade's a piece
+      // a frame among them (#4682): drawn until a frame builds none.
+      const builtBy: number[] = [];
+      for (let frame = 0; frame < 12 && builtBy.at(-1) !== 0; frame += 1) {
+        const had = second.programs();
+        control.render(bare);
+        builtBy.push(second.programs() - had);
+      }
+      expect(builtBy[0]).toBeGreaterThan(20);
+      expect(builtBy.at(-1)).toBe(0);
+      const drawnAtOnce = second.programs();
+      control.render(arrival);
+      expect(second.programs() - drawnAtOnce).toBe(3);
+    } finally {
+      control.destroy();
+      view.destroy();
     }
   });
 });

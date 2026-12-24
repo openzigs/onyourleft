@@ -79,7 +79,9 @@ write_fakes() {
 #!/usr/bin/env bash
 S="${OYL_FAKE_STATE}"
 R="${OYL_VPS_TEST_ROOT}"
-log() { printf '%s %s\n' "$(basename "$0")" "$*" >> "${S}/actions"; }
+# A fake's own name is ${0##*/}, not `basename`: bootstrap.sh runs a fake at
+# nearly every step, and that was a process or two each time (#4786).
+log() { printf '%s %s\n' "${0##*/}" "$*" >> "${S}/actions"; }
 last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
 unit_field() { awk -v u="$1" -v f="$2" '$1 == u { print $f }' "${S}/units"; }
 unit_set() {
@@ -94,8 +96,8 @@ setting() { sed "s|^$2=.*|$2=$3|" "${R}$1" > "${R}$1.new" && mv "${R}$1.new" "${
 # it holds, a line a change in ${S}/<family>-cap-counts (#4157): a 0 there is
 # a moment the family had no cap.
 # (grep -c exits 1 when it counts none: the change itself still worked.)
-cap_count() { grep -c -- '--comment onyourleft-connection-cap' "${f}" >> "${S}/$(basename "$0")-cap-counts" || :; }
-case "$(basename "$0")" in
+cap_count() { grep -c -- '--comment onyourleft-connection-cap' "${f}" >> "${S}/${0##*/}-cap-counts" || :; }
+case "${0##*/}" in
   id)
     case "$1" in
       -u) printf '0\n' ;;
@@ -170,8 +172,8 @@ case "$(basename "$0")" in
     ;;
   iptables | ip6tables)
     # Each family's DOCKER-USER chain, kept as `-S` prints it.
-    f="${S}/$(basename "$0")"
-    [ -e "${S}/$(basename "$0")-broken" ] && exit 1
+    f="${S}/${0##*/}"
+    [ -e "${S}/${0##*/}-broken" ] && exit 1
     case "$1" in
       -S) cat "${f}" ;;
       -I)
@@ -180,36 +182,36 @@ case "$(basename "$0")" in
         # command reports success and the rule is not there (#3850).
         n="$3"
         shift 3
-        log "$(basename "$0")" -I "${n}" "$@"
-        [ -e "${S}/$(basename "$0")-loses-inserts" ] && exit 0
+        log "${0##*/}" -I "${n}" "$@"
+        [ -e "${S}/${0##*/}-loses-inserts" ] && exit 0
         # ${S}/<family>-fails-insert: the first -I fails, the rest work (#3873).
-        if [ -e "${S}/$(basename "$0")-fails-insert" ]; then
-          rm "${S}/$(basename "$0")-fails-insert"
+        if [ -e "${S}/${0##*/}-fails-insert" ]; then
+          rm "${S}/${0##*/}-fails-insert"
           exit 1
         fi
         # ${S}/<family>-fails-insert-always: every -I at the position the file
         # holds fails, on every run (#4157).
-        f_at="${S}/$(basename "$0")-fails-insert-always"
+        f_at="${S}/${0##*/}-fails-insert-always"
         [ -e "${f_at}" ] && [ "$(cat "${f_at}")" = "${n}" ] && exit 1
         # ${S}/<family>-rewords-inserts: the kernel prints the rule back with
         # another last word, so it never reads back as the wanted one.
         r="-A DOCKER-USER $*"
-        [ -e "${S}/$(basename "$0")-rewords-inserts" ] && r="${r% *} other"
+        [ -e "${S}/${0##*/}-rewords-inserts" ] && r="${r% *} other"
         { head -n "${n}" "${f}"; printf '%s\n' "${r}"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
         cap_count
         ;;
       -D)
         shift 2
-        log "$(basename "$0")" -D "$@"
+        log "${0##*/}" -D "$@"
         # ${S}/<family>-fails-delete: the first -D fails, the rest work (#3873).
-        if [ -e "${S}/$(basename "$0")-fails-delete" ]; then
-          rm "${S}/$(basename "$0")-fails-delete"
+        if [ -e "${S}/${0##*/}-fails-delete" ]; then
+          rm "${S}/${0##*/}-fails-delete"
           exit 1
         fi
         # ${S}/<family>-fails-delete-always: every -D fails (#4157).
-        [ -e "${S}/$(basename "$0")-fails-delete-always" ] && exit 1
+        [ -e "${S}/${0##*/}-fails-delete-always" ] && exit 1
         # ${S}/<family>-loses-deletes: -D reports success and deletes nothing.
-        [ -e "${S}/$(basename "$0")-loses-deletes" ] && exit 0
+        [ -e "${S}/${0##*/}-loses-deletes" ] && exit 0
         # As the real one does: -D DOCKER-USER <number> deletes that rule
         # (line 1 is the chain's -N), and -D DOCKER-USER <rule> the first
         # rule that matches it; neither there is an error.
