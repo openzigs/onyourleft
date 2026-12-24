@@ -46,6 +46,7 @@ import type { ParkDressingInView } from './park-dressing';
 import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
 import type { FieldLifeInView } from './field-life';
+import type { GroundCoverInView } from './ground-cover';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
@@ -725,6 +726,18 @@ export interface SceneFrame {
    * `field-life-belt.test.ts` off the belt it fills.
    */
   readonly fieldLife?: FieldLifeInView | undefined;
+  /**
+   * The tufts, flowers, fallen leaves and stones beside the road about the
+   * rider — #4642 (`ground-cover.ts`), the realistic world's alone. Scenery:
+   * nothing but the drawing reads it, and nothing in it tells a rider
+   * anything. Absent on a frame that plans none: a rung that does not draw it
+   * (`scene.ts` §`SceneInput.groundCover`).
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `ground-cover-scene.test.ts` reads it back off `sceneFrame`, and
+   * `ground-cover-belt.test.ts` off the belt it fills.
+   */
+  readonly groundCover?: GroundCoverInView | undefined;
 }
 
 /**

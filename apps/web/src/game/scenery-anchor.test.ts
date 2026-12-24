@@ -25,6 +25,7 @@ import {
 import { billboardsAt } from './billboards';
 import { sideRoadsAt } from './cross-streets';
 import { footprintPlans } from './footprint-buildings';
+import { coverCards, writeCover } from './ground-cover';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { FIELD_SPAN_METRES, fieldSpanMetres } from './landform';
 import {
@@ -52,6 +53,7 @@ import {
 } from './settlements';
 import { streetsAt } from './streets';
 import { corridorOrigin, type CorridorOrigin } from './terrain';
+import { censusFrame } from './trees-on-surfaces-testing';
 import { NO_URBAN_CLASS, type UrbanClassMap } from './urban-class';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -252,6 +254,42 @@ describe('every generator reads an anchored view in ride distance — #3055', ()
     );
     expect(a?.length).toBeGreaterThan(0);
     expect(b).toEqual(a);
+  });
+
+  it('lays every piece of ground cover in the same place on both — #4642', () => {
+    // Off the frame, at one ride distance clear of the villages, whose ground carries none.
+    let compared = 0;
+    for (const at of [8_001.5, 9_203, 10_402.7]) {
+      const [a, b] = views.map(({ profile, shift, origin }) => {
+        const cover = censusFrame({ profile, origin, groundCover: true }, at - shift).groundCover;
+        if (cover === undefined) throw new Error('the frame carries no ground cover');
+        // The card's own distance and the rider's, as the belt takes them, are
+        // short numbers in one distance: the view's.
+        const cards = coverCards();
+        writeCover(cover.list, { autumn: 0, winter: 0 }, 0, [0.1, 0.2, 0.05], cards);
+        cards.pieces.forEach((piece, card) => {
+          expect(piece.along).toBeCloseTo(cards.base + (cards.place[card * 4 + 2] as number), 4);
+        });
+        if (cards.pieces.length > 0) {
+          expect(Math.abs(cover.riderAlong - cards.base)).toBeLessThan(10);
+        }
+        return cover.list.pieces.map((piece) => ({
+          along: piece.along + shift,
+          place: placed(origin, { x: piece.x, y: 0, z: piece.z }).slice(0, 2),
+          is: [piece.lateral, piece.family, piece.width, piece.height, piece.reach, piece.roll],
+        }));
+      });
+      expect(b?.length).toBe(a?.length);
+      a?.forEach((piece, index) => {
+        const other = b?.[index];
+        expect(other?.is).toEqual(piece.is);
+        expect(other?.along).toBeCloseTo(piece.along, 6);
+        expect(other?.place[0]).toBeCloseTo(piece.place[0] as number, 2);
+        expect(other?.place[1]).toBeCloseTo(piece.place[1] as number, 2);
+        compared += 1;
+      });
+    }
+    expect(compared).toBeGreaterThan(600);
   });
 
   it('builds every lot of a built-up road in the same place on both', () => {

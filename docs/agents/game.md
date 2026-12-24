@@ -2817,6 +2817,54 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         so a held screenshot shows them as placed; name
                         `clock=` beside it for the same frame at another
                         moment.
+    src/game/ground-cover.ts
+                        the ground cover beside the road (#4642): grass tufts,
+                        wild flowers, fallen leaves and small stones, SCENERY,
+                        the realistic world only and its TOP RUNG only
+                        (`SCENERY_STOPS_AT.groundCover`, which settles #631:
+                        cover near the camera is the first thing the ladder
+                        sheds). Pure: seeded candidates a 4 m length of road
+                        (`coverCandidates`), the lengths counted in RIDE
+                        distance (`coverChunkAt`) so an open-world view change
+                        moves none (#3055; held by `scenery-anchor.test.ts`),
+                        chosen by land class (`COVER_MIX`:
+                        fewer in a built-up street, stones only on bare
+                        ground, none in water), each with its own reach of 8
+                        to 30 m. A length is planned ONCE, as it comes into
+                        reach (`scene.ts` §`groundCover`), and kept off every
+                        pass of the road, the mapped footways, the streets'
+                        paving, water and everything built by the functions
+                        the trees are kept off them by; **none on a
+                        procedural village's ground**, which is why the
+                        frozen village frame gains no call. A frame's list
+                        changes only where the rider enters another length,
+                        and a piece joins or leaves it at size nought
+                        (`coverListed`, held by `ground-cover.test.ts`), so
+                        nothing pops; the fade is by distance ALONG the road
+                        from the rider, in the vertex shader
+                        (`COVER_SCALE_GLSL`, its TypeScript twin `coverScale`
+                        run against it through `glsl-testing.ts`). Drawn by
+                        `three-renderer.ts` §`GroundCoverBelt`: ONE instanced
+                        call of two-triangle cut-out cards, 460 at most (920
+                        triangles, what the 300 000 ceiling had left), a
+                        512 × 256 picture PAINTED at start-up (`coverAtlas`,
+                        no file, no licence row), built on the first
+                        realistic frame whatever the rung so its program is
+                        compiled before the ride (held by the browser gate:
+                        `game-harness.ts` §`BELT_ARRIVALS` counts no program
+                        linked in the frame the first cover comes into
+                        view). A card stands square to
+                        the road, never turning to the camera, on the frame's
+                        own ground (`standCover`, about 0.03 ms a frame). The
+                        season picks the tiles (`coverShown`: flowers until
+                        autumn, leaves in it, 15 % of tufts and stones out of
+                        snow) and tufts take the ground's own colour.
+                        `SceneFrame.groundCover`, said by
+                        `SceneInput.groundCover` (`GameView`
+                        §`drawsGroundCover`); lever `-ground-cover`; the
+                        page publishes `groundCover: { pieces, triangles }`.
+                        ⚠️ Not done here: softened path edges and new kerbs
+                        (#4642's second criterion).
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming

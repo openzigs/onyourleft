@@ -187,7 +187,13 @@ import {
   type JunctionScan,
   type SideRoad,
 } from './cross-streets';
-import { footwayGround, footwaysInView, NO_FOOTWAY_GROUND, NO_FOOTWAYS } from './footway-surfaces';
+import {
+  footwayGround,
+  footwaysInView,
+  NO_FOOTWAY_GROUND,
+  NO_FOOTWAYS,
+  type FootwayGround,
+} from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
 import {
   NO_RIDDEN_SPANS,
@@ -214,7 +220,7 @@ import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
-import { clearOfWalkedGround, type WalkedGround } from './walked-ground';
+import { clearOfWalkedGround, distanceToStreetPaving, type WalkedGround } from './walked-ground';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
 import { lotGardensOf } from './lot-gardens';
@@ -252,6 +258,17 @@ import {
   type FieldLifeInView,
 } from './field-life';
 import { fieldAnimalPlace } from './field-life-motion';
+import {
+  NO_COVER,
+  coverChunk,
+  coverChunkAt,
+  coverChunksAbout,
+  coverList,
+  type CoverChunk,
+  type CoverGround,
+  type CoverList,
+  type GroundCoverInView,
+} from './ground-cover';
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
@@ -266,6 +283,7 @@ import {
   type VillageStreet,
 } from './streets';
 import {
+  inWater,
   bridgeParts,
   bridgePiers,
   bridgeSpans,
@@ -692,6 +710,14 @@ export interface SceneInput {
    * safe way round, for {@link centreline}'s reason.
    */
   readonly fieldLifeOff?: boolean | undefined;
+  /**
+   * Whether this frame plans the ground cover beside the road
+   * (`ground-cover.ts`, #4642): `true` on a rung of the realistic world that
+   * draws it (`quality.ts` §`QualitySettings.scenery`), which is what
+   * `GameView` passes. Optional the safe way round, for {@link centreline}'s
+   * reason: absent, nothing is planned and the frame carries none.
+   */
+  readonly groundCover?: boolean | undefined;
   /**
    * #2389's course dressing left off the road (`course-dressing.ts`) — the
    * realistic page's `-dressing` lever, and nothing else. Optional the safe
@@ -1301,7 +1327,11 @@ export function sceneFrame(given: SceneInput): SceneFrame {
                 ),
           streets,
         };
-  const { scatter: items, billboards } = scenery(
+  const {
+    scatter: items,
+    billboards,
+    clearOfBuilt,
+  } = scenery(
     corridor,
     input,
     riderDistance,
@@ -1507,6 +1537,13 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         parked?.cars ?? [],
       ),
     ),
+    // #4642: the tufts, flowers, leaves and stones beside the road, on a rung
+    // that draws them — scenery, which nothing but the drawing reads.
+    ...(input.groundCover === true
+      ? {
+          groundCover: groundCover(input, seed, riderDistance, walked, clearOfBuilt),
+        }
+      : {}),
     // #3286: the cows and sheep on the mapped fields (and, #4366, open rural
     // ground) and the bales on the mapped farmland about the road ahead —
     // scenery, stood on this frame's ground.
@@ -1928,6 +1965,96 @@ function parkedCars(
   const view = parkedCarsSeenFrom(stood, rider.x, rider.z);
   lastParked = { profile, corridor, buildings, streets, seed, cellX, cellZ, view };
   return view;
+}
+
+/** The ride {@link groundCover}'s chunks were planned for (its seed is read off its profile), the chunks, and the last list. */
+let lastCover:
+  | {
+      readonly profile: RouteProfile;
+      readonly land: LandClassMask;
+      readonly buildings: MappedBuildings | undefined;
+      readonly town: MappedTown | undefined;
+      /** The mapped footways it was kept off: another map's, or none, is another plan. */
+      readonly footways: FootwayGround | undefined;
+      readonly chunks: Map<number, CoverChunk>;
+      list: CoverList;
+    }
+  | undefined;
+
+/**
+ * The ground cover about the rider — #4642 (`ground-cover.ts`): the pieces of
+ * every length of road in reach, each length planned ONCE, when it first
+ * comes into reach, and kept for as long as it stays there. The list is made
+ * again only when the rider enters another length, so every frame between
+ * hands the view the same object and its belt rewrites nothing but heights.
+ *
+ * A piece is kept off this frame's surfaces by the functions the trees are
+ * kept off them by: `clearOfBuilt` ({@link scenery}), the corridor's footways
+ * and the streets' paving (`walked`), the water beside the road and every
+ * pass of the road itself. A length is planned while it is still further
+ * than any of its pieces is drawn, where the frame already carries what
+ * stands beside it.
+ * @see SceneFrame.groundCover
+ */
+function groundCover(
+  input: SceneInput,
+  seed: number,
+  riderDistance: number,
+  walked: WalkedGround | undefined,
+  clearOfBuilt: (x: number, z: number, radius: number) => boolean,
+): GroundCoverInView {
+  const { profile, origin } = input;
+  const land = input.landClass ?? NO_LAND_CLASS;
+  if (
+    lastCover === undefined ||
+    lastCover.profile !== profile ||
+    lastCover.land !== land ||
+    lastCover.buildings !== input.mappedBuildings ||
+    lastCover.town !== input.mappedTown ||
+    lastCover.footways !== walked?.footways
+  ) {
+    lastCover = {
+      profile,
+      land,
+      buildings: input.mappedBuildings,
+      town: input.mappedTown,
+      footways: walked?.footways,
+      chunks: new Map(),
+      list: NO_COVER,
+    };
+  }
+  const cover = lastCover;
+  const riderChunk = coverChunkAt(profile, riderDistance);
+  if (cover.list !== NO_COVER && cover.list.riderChunk === riderChunk) {
+    return { list: cover.list, riderAlong: riderDistance };
+  }
+  const ways = waterways(profile, seed, land);
+  const ground: CoverGround = {
+    profile,
+    origin,
+    seed,
+    land,
+    road: (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
+    clear: (x, z, radius, along, lateral) =>
+      !inWater(ways, profile, along, lateral) &&
+      (walked === undefined ||
+        (walked.footways.distance(x, z, radius) >= radius &&
+          distanceToStreetPaving(walked.streets, x, z, radius) >= radius)) &&
+      clearOfBuilt(x, z, radius),
+  };
+  const [first, last] = coverChunksAbout(riderChunk);
+  for (const index of cover.chunks.keys()) {
+    if (index < first || index > last) cover.chunks.delete(index);
+  }
+  cover.list = coverList(riderChunk, (index) => {
+    let chunk = cover.chunks.get(index);
+    if (chunk === undefined) {
+      chunk = coverChunk(ground, index);
+      cover.chunks.set(index, chunk);
+    }
+    return chunk;
+  });
+  return { list: cover.list, riderAlong: riderDistance };
 }
 
 /** The last answer {@link fieldLife} gave, and everything it was asked with. */
@@ -2900,7 +3027,16 @@ function scenery(
   streetTreeRoads: readonly SideRoad[] = sideRoads,
   /** PR #3578: a mapped town's verge and garden trees (`town-trees.ts`). */
   townTrees: readonly ScatterItem[] = [],
-): { readonly scatter: readonly ScatterItem[]; readonly billboards: readonly Billboard[] } {
+): {
+  readonly scatter: readonly ScatterItem[];
+  readonly billboards: readonly Billboard[];
+  /**
+   * #4642: whether a small thing `radius` wide about `(x, z)` stands clear of
+   * every building, drive, side road, village and billboard this frame's
+   * trees are kept off, asked of the same functions in the same order.
+   */
+  readonly clearOfBuilt: (x: number, z: number, radius: number) => boolean;
+} {
   const first = corridor.centre[0] as CorridorPoint;
   const last = corridor.centre[corridor.centre.length - 1] as CorridorPoint;
   // #1546: what the ground is where map data was read; nothing, where it was not.
@@ -3094,6 +3230,31 @@ function scenery(
       ...clearOfBillboards(clearOfBuildings(cleared, built), billboards),
     ],
     billboards,
+    clearOfBuilt: (x, z, radius) => {
+      // A stone of no size, so each check measures from the point and adds `radius`.
+      const point: readonly ScatterItem[] = [
+        { kind: 'rock', x, y: 0, z, rotation: 0, scale: 1, variant: 0 },
+      ];
+      const margin = (): number => radius;
+      return (
+        clearOfBillboards(
+          clearOfBuildings(
+            clearOfSideRoads(
+              clearOfMappedBuildings(
+                clearOfSettlements(point, footprints),
+                input.mappedBuildings,
+                margin,
+              ),
+              sideRoads,
+              SCENERY_CLEARANCE,
+              margin,
+            ),
+            built,
+          ),
+          billboards,
+        ).length === 1
+      );
+    },
   };
 }
 

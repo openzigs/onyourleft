@@ -87,6 +87,9 @@ import {
   REALISTIC_PARK_FIELD_TRIANGLES,
   REALISTIC_FIELD_LIFE_DRAW_CALLS,
   REALISTIC_FIELD_LIFE_TRIANGLES,
+  REALISTIC_GROUND_COVER_BYTES,
+  REALISTIC_GROUND_COVER_DRAW_CALLS,
+  REALISTIC_GROUND_COVER_TRIANGLES,
   REALISTIC_MOVING_CAR_TRIANGLES,
   REALISTIC_PARKED_CAR_DRAW_CALLS,
   REALISTIC_PARKED_CAR_TRIANGLES,
@@ -113,6 +116,7 @@ import { LITTER_CAPACITY, LITTER_KINDS } from './litter';
 import { MOVING_CARS_MAX } from './moving-cars';
 import { PARKED_CARS_MAX, PARKED_CARS_NEAR_MAX } from './parked-cars';
 import { FIELD_ANIMALS_MAX, FIELD_ANIMALS_NEAR_MAX, FIELD_BALES_MAX } from './field-life';
+import { coverAtlasBytes, GROUND_COVER_CARD_TRIANGLES, GROUND_COVER_MAX } from './ground-cover';
 import {
   chainLinkFacts,
   deliveryCarFacts,
@@ -1110,6 +1114,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       'REALISTIC_FIELD_LIFE_TRIANGLES',
       'REALISTIC_ROAD_SIGN_TRIANGLES',
       'REALISTIC_TRAFFIC_LIGHT_TRIANGLES',
+      // #4642: the ground cover beside the road, in what the frame had left.
+      'REALISTIC_GROUND_COVER_TRIANGLES',
     ] as const;
     // Every other figure, and why it is not a term of its own in the sum.
     const notATerm: Readonly<Record<string, string>> = {
@@ -1169,6 +1175,24 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_FIELD_LIFE_TRIANGLES + REALISTIC_ROAD_SIGN_TRIANGLES + 5_000,
     );
     // No ceiling was raised to make the room.
+    expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
+  });
+
+  it('holds the ground cover in what the frame had left: 920 triangles, one call, a picture under 1 MiB — #4642', () => {
+    // What the belt can submit is what the budget names, exactly.
+    expect(GROUND_COVER_MAX * GROUND_COVER_CARD_TRIANGLES).toBe(REALISTIC_GROUND_COVER_TRIANGLES);
+    expect(REALISTIC_GROUND_COVER_TRIANGLES).toBe(920);
+    expect(REALISTIC_GROUND_COVER_DRAW_CALLS).toBe(1);
+    // ⚠️ The room it was fitted to: 936 triangles were left before it with
+    // every other term at its ceiling (the case above, which now sums it).
+    expect(REALISTIC_GROUND_COVER_TRIANGLES).toBeLessThanOrEqual(936);
+    // The picture, as built, inside its own ceiling.
+    expect(coverAtlasBytes()).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_BYTES);
+    expect(REALISTIC_GROUND_COVER_BYTES).toBe(2 ** 20);
+    // No ceiling was raised to make the room: the wooded frame's, the
+    // village's freeze and the frame's triangles are what they were.
+    expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
@@ -1580,6 +1604,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_RIDER_SILHOUETTE_BYTES +
       // #1541: the people's animation texture, made at load at its own ceiling.
       PERSON_ANIMATION_MAX_BYTES +
+      // #4642: the ground cover's picture, painted at load at its own ceiling.
+      REALISTIC_GROUND_COVER_BYTES +
       banners
     );
   };
@@ -1696,6 +1722,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_RIDER_SILHOUETTE_BYTES +
       PERSON_ANIMATION_MAX_BYTES +
       REALISTIC_SHADE_WINDOW_BYTES +
+      // #4642: and the ground cover's picture, painted at load, at its own ceiling.
+      REALISTIC_GROUND_COVER_BYTES +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);
