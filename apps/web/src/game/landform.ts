@@ -2370,10 +2370,11 @@ export function standingOnGround<
   onItsOwn?: (item: T) => boolean,
   runs?: GroundedRuns<T>,
 ): readonly T[] {
-  const across = rowCrossings(mesh);
-  const fanned = fannedPairs(mesh);
-  const bounds = blockBounds(mesh);
-  const limits = rowLimits(mesh, across, fanned, bounds);
+  groundTables(mesh);
+  const across = crossings;
+  const fanned = fannedRows;
+  const bounds = blocks;
+  const limits = limitsLent;
   const kept: T[] = [];
   for (const item of items) {
     const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
@@ -2433,10 +2434,11 @@ export function groundHeightsUnder(
   points: ArrayLike<number>,
   into: Float64Array,
 ): Float64Array {
-  const across = rowCrossings(mesh);
-  const fanned = fannedPairs(mesh);
-  const bounds = blockBounds(mesh);
-  const limits = rowLimits(mesh, across, fanned, bounds);
+  groundTables(mesh);
+  const across = crossings;
+  const fanned = fannedRows;
+  const bounds = blocks;
+  const limits = limitsLent;
   const count = Math.min(into.length, Math.floor(points.length / 2));
   for (let point = 0; point < count; point += 1) {
     into[point] = groundTop(
@@ -2472,14 +2474,50 @@ const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
 export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
   const known = readers.get(mesh);
   if (known !== undefined) return known;
-  const across = Float64Array.from(rowCrossings(mesh));
-  const fanned = Uint8Array.from(fannedPairs(mesh));
-  const bounds = Float64Array.from(blockBounds(mesh));
-  const limits = Float64Array.from(rowLimits(mesh, across, fanned, bounds));
+  groundTables(mesh);
+  const across = Float64Array.from(crossings);
+  const fanned = Uint8Array.from(fannedRows);
+  const bounds = Float64Array.from(blocks);
+  const limits = Float64Array.from(limitsLent);
   const reader = (x: number, z: number): number =>
     groundTop(mesh, across, fanned, bounds, limits, x, z);
   readers.set(mesh, reader);
   return reader;
+}
+
+/**
+ * The ground the four lent tables a reading goes by — {@link crossings},
+ * {@link fannedRows}, {@link blocks} and {@link limitsLent} — were last made
+ * for, unless one of them has been made for another since — #4768.
+ */
+let tabled: TerrainMesh | undefined;
+
+/**
+ * Makes the four lent tables for `mesh`, once for each build of the ground
+ * and not once a reading — #4768. A frame reads its one ground four to eight
+ * times ({@link standingOnGround} for the scatter, the footways and the
+ * people, {@link groundHeightsUnder} for the footways' ribbons, a
+ * {@link groundHeightReader}), and each reading made all four again from the
+ * same vertices: 8.5 µs a time on the made-up street grid's 135 rows, 27 to
+ * 37 µs a frame after the first, which was 1.2 to 1.5 % of the frame's scene
+ * mid-town and 3.1 % at its road's end.
+ *
+ * ⚠️ **Kept only while the ground's {@link TerrainMesh.lease} is the last
+ * build's**: its vertices are what that build wrote until the next one, and
+ * the next one is a new lease and a new mesh. A mesh with no lease is
+ * somebody's own and may be written between two readings, and one with an
+ * older lease shows a newer build's ground: the tables of either are made at
+ * every reading, as they were for every ground. So every reading is the same
+ * to the bit: a table that is kept is the one that would have been made. A
+ * copy that is to be written drops the lease, as `frame-testing.ts`
+ * §`retainedFrame` does.
+ */
+function groundTables(mesh: TerrainMesh): void {
+  if (mesh === tabled && mesh.lease === terrainLease) return;
+  const across = rowCrossings(mesh);
+  const fanned = fannedPairs(mesh);
+  rowLimits(mesh, across, fanned, blockBounds(mesh));
+  tabled = mesh;
 }
 
 /**
@@ -2686,6 +2724,8 @@ function rowCrossings(mesh: TerrainMesh): Float64Array {
 let fannedRows = new Uint8Array(0);
 
 export function fannedPairs(mesh: TerrainMesh): Uint8Array {
+  // #4768: whoever asks, the lent table is this mesh's from here on.
+  tabled = undefined;
   const { vertices, rows } = mesh;
   if (fannedRows.length !== rows) fannedRows = new Uint8Array(rows);
   fannedRows.fill(0);
@@ -2770,7 +2810,8 @@ const BLOCK_SLACK_METRES = 1;
  * beside a road running north), and `topOfRowPair`, the scene's largest named
  * cost in the made-up street grid (#4748), went from 7.4 to 9.0 % of its
  * profile to 5.0 to 6.2 %. Making the boxes adds about 1 µs to each reading
- * of a ground, of which a frame makes four or five, and 8.6 kB to a frame's
+ * of a ground, of which a frame made four or five until #4768
+ * ({@link groundTables}), and 8.6 kB to a frame's
  * table. Two boxes a side were measured too: a point took 3 to 22 % less
  * again, under 6 % on half of the roads, a reading 1.4 µs more and the table
  * twice as much more, on a machine busy enough that one reading compiled two
