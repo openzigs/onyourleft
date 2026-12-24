@@ -2591,12 +2591,10 @@ function countingTriangles(body: (triangles: () => number, calls: () => number) 
  */
 function sceneryIndicesByKind(frame: SceneFrame): Record<string, number> {
   const canvas = document.createElement('canvas');
-  canvas.width = 600;
-  canvas.height = 400;
   const counts: Record<string, number> = {};
   countingIndices((indices) => {
     const view = threeGameRenderer.create(canvas, qualitySettings(0));
-    view.resize(600, 400);
+    view.resize(COUNTED_SIZE.width, COUNTED_SIZE.height);
     const only = (kind: SceneryKind | null): SceneFrame => ({
       ...frame,
       markers: [],
@@ -2992,12 +2990,10 @@ function meanOver(
  */
 function variantIndicesByKind(frame: SceneFrame): Record<string, readonly number[]> {
   const canvas = document.createElement('canvas');
-  canvas.width = 600;
-  canvas.height = 400;
   const counts: Record<string, readonly number[]> = {};
   countingIndices((indices) => {
     const view = threeGameRenderer.create(canvas, qualitySettings(0));
-    view.resize(600, 400);
+    view.resize(COUNTED_SIZE.width, COUNTED_SIZE.height);
     const only = (kind: SceneryKind | null, variant: number): SceneFrame => ({
       ...frame,
       markers: [],
@@ -3035,12 +3031,10 @@ function variantIndicesByKind(frame: SceneFrame): Record<string, readonly number
  */
 function sceneryCallsAcrossRungs(frame: SceneFrame): readonly number[] {
   const canvas = document.createElement('canvas');
-  canvas.width = 600;
-  canvas.height = 400;
   let found: readonly number[] = [];
   countingDrawCalls((calls) => {
     const view = threeGameRenderer.create(canvas, qualitySettings(0));
-    view.resize(600, 400);
+    view.resize(COUNTED_SIZE.width, COUNTED_SIZE.height);
     const bare: SceneFrame = { ...frame, scatter: [] };
     found = [3, 2, 1].map((variants) => {
       view.setQuality({ ...qualitySettings(0), sceneryVariants: variants });
@@ -3421,11 +3415,11 @@ function waterProbe(): WaterMeasurement {
       for (let index = 0; index < 5; index += 1) view.render(frame);
       awaitTheGpu(gl);
       const started = performance.now();
-      for (let index = 0; index < SHADING_FRAMES; index += 1) {
+      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
         view.render({ ...frame, water: { ...frame.water, seconds: index / 30 } });
       }
       awaitTheGpu(gl);
-      return (performance.now() - started) / SHADING_FRAMES;
+      return (performance.now() - started) / PUBLISHED_MEAN_FRAMES;
     };
     const shaded = { ...NO_RIDER_SHADOWS, water: 'shaded' as const };
     const flat = { ...NO_RIDER_SHADOWS, water: 'flat' as const };
@@ -3555,9 +3549,9 @@ function settlementProbe(): SettlementMeasurement {
       for (let index = 0; index < 5; index += 1) view.render(scene);
       awaitTheGpu(gl);
       const started = performance.now();
-      for (let index = 0; index < SHADING_FRAMES; index += 1) view.render(scene);
+      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) view.render(scene);
       awaitTheGpu(gl);
-      return (performance.now() - started) / SHADING_FRAMES;
+      return (performance.now() - started) / PUBLISHED_MEAN_FRAMES;
     };
     const rounds = [timed(frame), timed(bare), timed(bare), timed(frame)];
     measured = {
@@ -8599,7 +8593,7 @@ async function frozenSourceProbe(): Promise<{ frozen: string; delivering: string
  * It opens Chromium's synthetic camera (`playwright.config.ts` §`LAUNCH_ARGS`)
  * through the **real** `videoLuminanceSampler` — the same `drawImage` into a
  * 32 × 24 canvas and `getImageData` production runs — and times
- * {@link SHADOW_MAP_LOAD_FRAMES} frames of the real renderer with and without one
+ * {@link PUBLISHED_MEAN_FRAMES} frames of the real renderer with and without one
  * sample in each, alternating the order for `run`'s reason and flushing the
  * GPU before each clock is read. **One sample in every frame** is sixty times
  * the production rate (two samples every two seconds), so the difference is
@@ -8642,14 +8636,14 @@ async function presenceCostProbe(frame: SceneFrame): Promise<PresenceCostMeasure
       for (let index = 0; index < 5; index += 1) view.render(frame);
       awaitTheGpu(gl);
       const started = performance.now();
-      for (let index = 0; index < SHADOW_MAP_LOAD_FRAMES; index += 1) {
+      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
         view.render(frame);
         // An `await` in both, so the difference is the sample and not the
         // microtask that carries it.
         await (withSample ? sampler.sample() : Promise.resolve());
       }
       awaitTheGpu(gl);
-      return (performance.now() - started) / SHADOW_MAP_LOAD_FRAMES;
+      return (performance.now() - started) / PUBLISHED_MEAN_FRAMES;
     };
     const plain: number[] = [];
     const sampled: number[] = [];
@@ -8661,10 +8655,10 @@ async function presenceCostProbe(frame: SceneFrame): Promise<PresenceCostMeasure
     }
     const alone: number[] = [];
     const started = performance.now();
-    for (let index = 0; index < SHADOW_MAP_LOAD_FRAMES; index += 1) {
+    for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
       await sampler.sample();
     }
-    alone.push((performance.now() - started) / SHADOW_MAP_LOAD_FRAMES);
+    alone.push((performance.now() - started) / PUBLISHED_MEAN_FRAMES);
 
     const mean = (values: readonly number[]) =>
       values.reduce((total, each) => total + each, 0) / values.length;
@@ -8787,7 +8781,7 @@ function shadowMapProbe(probe: SceneFrame): ShadowMapMeasurement {
 
     for (const settings of [contact, RIDER_SHADOW_MAP_RUNG]) {
       view.setQuality(settings);
-      void timeFrames(view, frameAt, gl, SHADOW_MAP_LOAD_FRAMES);
+      void timeFrames(view, frameAt, gl, PUBLISHED_MEAN_FRAMES);
     }
     const contactRounds: number[] = [];
     const mapRounds: number[] = [];
@@ -8797,7 +8791,7 @@ function shadowMapProbe(probe: SceneFrame): ShadowMapMeasurement {
       for (const settings of order) {
         view.setQuality(settings);
         (settings === contact ? contactRounds : mapRounds).push(
-          timeFrames(view, frameAt, gl, SHADOW_MAP_LOAD_FRAMES),
+          timeFrames(view, frameAt, gl, PUBLISHED_MEAN_FRAMES),
         );
       }
     }
@@ -9269,32 +9263,33 @@ function compareRegions(
 const SWEEP_STEP_METRES = 3.7;
 
 /**
- * How many frames each of the harness's frame-cost means is taken over: **60**
- * — the water's, the realistic world's and the rest, but since #2775 not the
- * `?shadow-map` load's, which take {@link SHADOW_MAP_LOAD_FRAMES}.
+ * How many frames the harness's frame-cost means were first taken over:
+ * **60**, two seconds of riding at 30 fps (`QUALITY_LADDER`'s first capped
+ * rung — level 2 since #482; the top two rungs draw at the display's rate).
  *
- * Two seconds of riding at 30 fps (`QUALITY_LADDER`'s first capped rung — level
- * 2 since #482; the top two rungs draw at the display's rate), which is long
- * enough that one slow frame is a sixtieth of the answer.
+ * ⚠️ **No mean is taken over it now**: each load has a count of its own, a
+ * half or a quarter of this ({@link SHADOW_MAP_LOAD_FRAMES}, #2775;
+ * {@link REALISTIC_TIMING_FRAMES}, #4736; {@link PUBLISHED_MEAN_FRAMES}, #4808).
+ * It is still where the realistic run's fifteen frames start from.
  */
 const SHADING_FRAMES = 60;
 
 /**
- * How many frames each mean of the `?shadow-map` load's three timings is
- * taken over — #286's shading, #426's shadow map and #390's presence cost:
- * **30**, half of {@link SHADING_FRAMES} (#2775).
+ * How many frames each mean of the `?shadow-map` load's shading timing (#286)
+ * is taken over: **30**, half of {@link SHADING_FRAMES} (#2775).
  *
- * ⚠️ **Fewer samples, not a longer wait.** The three are the load's slowest
- * phases, and every frame of them is a software-rasterised draw: on a slow
- * runner they took 15.6 s, 13.2 s and 11.4 s (run 44156608009), and the game
- * run's 85 s (`playwright.config.ts` §`GAME_PART_MS`) ran out before the
- * suite started. Thirty frames about halves each, and is the floor the shading
- * case already holds `shadedFrames` to. A mean is still a second of riding at
- * 30 fps, each shading and rung is still timed {@link SHADING_ROUNDS} or
- * {@link SHADOW_MAP_ROUNDS} times alternating, and the one bound among them —
- * `SHADING_CEILING`, a ratio of 1.5 against 1.10 measured — is a ratio of two
- * means taken alike, which fewer frames widen and do not bias. The other two
- * are published, never bounded.
+ * ⚠️ **Fewer samples, not a longer wait.** Every frame of it is a
+ * software-rasterised draw: on a slow runner this load's three timings took
+ * 15.6 s, 13.2 s and 11.4 s at sixty (run 44156608009), and the game run's 85 s
+ * (`playwright.config.ts` §`GAME_PART_MS`) ran out before the suite started.
+ *
+ * ⚠️ **Thirty is a floor**: the shading case holds `shadedFrames` to it, and
+ * `SHADING_CEILING`, a ratio of 1.5 against 1.10 measured, is the one bound on
+ * any of these means. So it stayed when the other two of the three, #426's
+ * shadow map and #390's presence cost, which are published and never bounded,
+ * went to {@link PUBLISHED_MEAN_FRAMES} (#4808). A mean is still a second of
+ * riding at 30 fps, and each shading is still timed {@link SHADING_ROUNDS}
+ * times, alternating.
  */
 const SHADOW_MAP_LOAD_FRAMES = 30;
 
@@ -9312,6 +9307,27 @@ const SHADOW_MAP_LOAD_FRAMES = 30;
  * the frame it was left on and nothing read after them moves.
  */
 const REALISTIC_TIMING_FRAMES = 15;
+
+/**
+ * How many frames each frame-cost mean of the two default loads that is
+ * published and never bounded is taken over: **15**, a quarter of
+ * {@link SHADING_FRAMES} (#4808). They are the water's (#459) and the
+ * settlement's (#460) on the plain page, and the shadow map's (#426) and the
+ * presence check's (#390) on `?shadow-map`.
+ *
+ * ⚠️ **Fewer samples, as #2775 and #4736 took, and of figures nothing
+ * bounds**: their cases hold that each was measured, and print it. They were
+ * four of the five longest phases of the two loads, 27 of 65 s on the slowest
+ * runner. Each condition is still timed as many times as it was, alternating.
+ */
+const PUBLISHED_MEAN_FRAMES = 15;
+
+/**
+ * The view a probe that only COUNTS draws in — indices, draw calls — and never
+ * reads a pixel of: a sixteenth of the 600 × 400 the others have, and the same
+ * shape (#4808). @see drawnUnread, which says why the counts are the same
+ */
+const COUNTED_SIZE = { width: 150, height: 100 };
 
 /**
  * How many times each shading is timed, so the two alternate: **4**.
@@ -9380,6 +9396,22 @@ function awaitTheGpu(gl: WebGL2RenderingContext | WebGLRenderingContext | null):
 }
 
 /**
+ * Runs `draws` with the view at a sixteenth of `size`'s pixels and the same
+ * shape, and then the view is `size` again: for frames nothing reads a pixel
+ * of. @see drawnUnread, which says what does not change with the size
+ */
+function atASixteenth<Drawn>(
+  view: { resize: (width: number, height: number) => void },
+  size: { readonly width: number; readonly height: number },
+  draws: () => Drawn,
+): Drawn {
+  view.resize(size.width / 4, size.height / 4);
+  const drawn = draws();
+  view.resize(size.width, size.height);
+  return drawn;
+}
+
+/**
  * Draws `frame` `times` over where nothing reads a pixel of it back — #4736,
  * as #644 counted its trees (`realisticTreesRun` §`COUNTED`): at a sixteenth
  * of `size`'s pixels and the same shape, and then the view is `size` again.
@@ -9396,9 +9428,9 @@ function drawnUnread(
   times: number,
   size: { readonly width: number; readonly height: number },
 ): void {
-  view.resize(size.width / 4, size.height / 4);
-  for (let at = 0; at < times; at += 1) view.render(frame);
-  view.resize(size.width, size.height);
+  atASixteenth(view, size, () => {
+    for (let at = 0; at < times; at += 1) view.render(frame);
+  });
 }
 
 /**
@@ -9425,6 +9457,9 @@ function timeFrames(
   awaitTheGpu(gl);
   return (performance.now() - started) / frames;
 }
+
+/** The size of the default run's own view. */
+const DEFAULT_SIZE = { width: 600, height: 400 };
 
 /**
  * Drives the rider up the route once, at {@link SWEEP_STEP_METRES} a frame.
@@ -16982,7 +17017,7 @@ async function run(): Promise<void> {
         const view = threeGameRenderer.create(canvas, qualitySettings(0));
         created = true;
         hasContext = view.hasContext;
-        view.resize(600, 400);
+        view.resize(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
 
         const frame = frameAt(0);
         // ⚠️ **The #341 probe's scenery is built, not placed, and that is a
@@ -17058,7 +17093,13 @@ async function run(): Promise<void> {
         // on claiming a hundred after somebody changes `sweep`'s bounds, which
         // leaves `game.browser.spec.ts`'s `framesDrawn === FRAMES` green over a
         // harness that stopped doing what it says.
-        framesDrawn += sweep(view, frameAt);
+        //
+        // ⚠️ **At a sixteenth of the pixels since #4808**, both times: what is
+        // read of a sweep is how many frames it drew and what they allocated,
+        // never a pixel, and the frame read back below is drawn again at the
+        // full size. SwiftShader rasterised each of the 190 in full, about 3 s
+        // a sweep on the slowest runner, on both loads.
+        framesDrawn += atASixteenth(view, DEFAULT_SIZE, () => sweep(view, frameAt));
 
         // Read the drawing buffer back. `preserveDrawingBuffer` is off, so this
         // is only valid immediately after a render and before the compositor
@@ -17177,7 +17218,7 @@ async function run(): Promise<void> {
         // ⚠️ **The same hundred frames again**, and the frames of this second
         // pass are deliberately not counted into {@link framesDrawn}. @see
         // {@link resourcesAfterSecondSweep} for what the pair of counts is for.
-        void sweep(view, frameAt);
+        void atASixteenth(view, DEFAULT_SIZE, () => sweep(view, frameAt));
         view.render(frame);
         view.render(withoutScenery);
         view.render(frameAt(ON_THE_DESCENT_METRES));

@@ -13,10 +13,12 @@
  * files one `::warning` annotation on GitHub Actions as well, so the run's
  * summary page says it while the run is still green.
  *
- * ⚠️ **It never fails a run.** A slow green run is a reason to draw the parts
- * again (docs/agents/ci.md §4c §"Six browser shards — #4797"), not a red
- * check: the stop itself is what fails, and `not-run-reporter.ts` names what
- * it cut off.
+ * ⚠️ **It never fails a run.** A slow green run is a reason to make it room,
+ * not a red check: the stop itself is what fails, and `not-run-reporter.ts`
+ * names what it cut off. What makes room depends on the run, so the warning
+ * says where that is written and not how: a part's spec files are drawn again,
+ * and the game run is one file whose time is its loads' (#4808;
+ * docs/agents/ci.md §4c §"Six browser shards — #4797").
  *
  * The duration is Playwright's own, the figure of its `passed (…)` line, and
  * the stop is the run's `globalTimeout` as the command line left it
@@ -59,8 +61,9 @@ export function nearStopLines(reading: StopReading, github: boolean): string[] {
   const took = `The ${projects} run took ${seconds(durationMs)} s of its ${seconds(stopMs)} s stop, ${share} % — #4797.`;
   if (!isNearStop(reading)) return [took];
   const near =
-    `${took} That is ${String(NEAR_STOP * 100)} % or more: draw this part’s spec files again ` +
-    'before a slow runner reaches the stop (docs/agents/ci.md §4c). Do not raise the stop.';
+    `${took} That is ${String(NEAR_STOP * 100)} % or more: make this run room before a slow ` +
+    'runner reaches the stop (docs/agents/ci.md §4c, “When a run warns”, says how for each run). ' +
+    'Do not raise the stop.';
   const lines = [near];
   if (github) {
     lines.push(
