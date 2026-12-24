@@ -92,7 +92,7 @@ import {
 } from '../src/game/bicycle';
 import { hitLook, lapRaceInView, laneLateral } from '../src/game/lap-race/in-view';
 import type { CameraPose, GameView, RiderMarker, SceneFrame } from '../src/game/port';
-import type { WorldStyle } from '../src/game/world';
+import { groundColourIn, SNOW_BAND_METRES, type WorldStyle } from '../src/game/world';
 
 import {
   chaseRider,
@@ -9183,6 +9183,53 @@ const NO_GROUNDING: GroundBlobMeasurement = {
 };
 
 /**
+ * One block of ground read off the drawing buffer — #4728. Every figure is of
+ * sRGB bytes, and the last three are shares of the block's mean luminance, so
+ * that white ground and green are compared like for like.
+ */
+export interface GroundGrain {
+  /** The block's mean colour. */
+  readonly mean: readonly number[];
+  /**
+   * How far a pixel's colour is from the block's own colour at that pixel's
+   * brightness, in the channel that is furthest, as a mean over the block:
+   * the grain's COLOUR. Ground that is only lighter and darker reads nought.
+   */
+  readonly tint: number;
+  /** The mean step in luminance between a pixel and the next one along its row: streaks a pixel wide. */
+  readonly streaks: number;
+  /** The mean step in luminance between a pixel and the one eight along its row: soft unevenness. */
+  readonly unevenness: number;
+}
+
+/** What {@link nearSnowProbe} measures — #4728. */
+export interface NearSnowMeasurement {
+  /** Metres in front of the camera the block's middle is. */
+  readonly metres: number;
+  /** Whether the whole block is in the frame. */
+  readonly inFrame: boolean;
+  /** The block under full snow, as the product draws it. */
+  readonly snow: GroundGrain;
+  /** THE CONTROL: the same block of the same frame with no snow — the grass. */
+  readonly grass: GroundGrain;
+  /** The snow again with every photograph at its mean and the surface detail off: a flat sheet. */
+  readonly evened: GroundGrain;
+  /** The widest any channel ranges over the evened block, in bytes: that nothing but ground is in it. */
+  readonly evenedRange: number;
+}
+
+const NO_GRAIN: GroundGrain = { mean: [], tint: 0, streaks: 0, unevenness: 0 };
+
+const NO_NEAR_SNOW: NearSnowMeasurement = {
+  metres: 0,
+  inFrame: false,
+  snow: NO_GRAIN,
+  grass: NO_GRAIN,
+  evened: NO_GRAIN,
+  evenedRange: 255,
+};
+
+/**
  * What the realistic textures were handed to the GPU as — #618. @see textureProbe
  */
 export interface TextureMeasurement {
@@ -10065,6 +10112,8 @@ export interface RealisticMeasurement {
   readonly tint: TintMeasurement;
   /** #620: the ground under a tree's blob and 5 m from it, with and without the blobs. @see groundBlobProbe */
   readonly grounding: GroundBlobMeasurement;
+  /** #4728: the snow beside the rider, read back, against the grass there. @see nearSnowProbe */
+  readonly nearSnow: NearSnowMeasurement;
   /** #624: the front tyre's tread, read back, with and without its normal map. @see treadProbe */
   readonly tread: TreadMeasurement;
   /** #623: the rider's back, read back, with the kit and in its mean colour. @see kitProbe */
@@ -12741,6 +12790,7 @@ const NO_REALISTIC: RealisticMeasurement = {
     houseTints: [],
   },
   grounding: NO_GROUNDING,
+  nearSnow: NO_NEAR_SNOW,
   tread: NO_TREAD,
   kit: NO_KIT,
   horizon: [],
@@ -13700,6 +13750,134 @@ function groundBlobProbe(
 }
 
 /**
+ * The snow beside the rider, as drawn — #4728.
+ *
+ * The level road with nothing standing beside it, and one block of ground
+ * {@link NEAR_SNOW_BLOCK} pixels about a point 3 m up the road from the rider
+ * and 8 m right of its centre line: past the verge and its worn band, and
+ * near enough the camera that the snow's grain is all but whole
+ * (`realistic-look.ts` §`SNOW_GRAIN_FADE_METRES`: 7.6 m, about 1 % faded).
+ * The block is read three times off the same frame:
+ *
+ * - **under full snow**, as the product draws it. The world is handed as one
+ *   above its snow line, so the season is not involved;
+ * - **with no snow** — THE CONTROL: the grass, whose grain is coloured and a
+ *   pixel wide. It shows the block's figures see what the snow must not have;
+ * - **under snow, evened**: every photograph at its mean and the surface
+ *   detail off, which is the flat white sheet the snow must not become.
+ *
+ * ⚠️ The grain's own blur and colour are the photograph's, which is BC7 on
+ * CI's Linux and ASTC on a Mac (#4702): the spec holds ratios between the
+ * three reads of one machine's frame, never a byte from another's.
+ */
+function nearSnowProbe(
+  view: GameView,
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  base: SceneFrame,
+  top: QualitySettings,
+): NearSnowMeasurement {
+  const frame: SceneFrame = { ...base, markers: [], scatter: [], streets: [] };
+  const under = { y: 0, nx: 0, ny: 1, nz: 0 };
+  const beside = onTheRoad(frame, 3, 8);
+  const point = groundUnder(frame.terrain.mesh, frame.corridor.centre, beside.x, beside.z, under)
+    ? { ...beside, y: under.y }
+    : beside;
+  const { eye, target } = cameraRig(frame.camera);
+  const sight = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+  const metres =
+    ((point.x - eye.x) * (target.x - eye.x) +
+      (point.y - eye.y) * (target.y - eye.y) +
+      (point.z - eye.z) * (target.z - eye.z)) /
+    sight;
+  const centre = pixelFor(frame, canvas, point);
+  const left = Math.round(centre.x) - Math.floor(NEAR_SNOW_BLOCK.width / 2);
+  const bottom = Math.round(centre.y) - Math.floor(NEAR_SNOW_BLOCK.height / 2);
+  const inFrame =
+    left >= 0 &&
+    bottom >= 0 &&
+    left + NEAR_SNOW_BLOCK.width <= canvas.width &&
+    bottom + NEAR_SNOW_BLOCK.height <= canvas.height;
+  // Above its own snow line: `world.ts` §`snowCoverIn` is 1 in any season.
+  const snow = { ...frame.world.snow, aboveSnowMetres: SNOW_BAND_METRES, winterLoweringMetres: 0 };
+  const snowed: SceneFrame = {
+    ...frame,
+    world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
+  };
+  const read = (scene: SceneFrame): Uint8Array => {
+    for (let at = 0; at < 4; at += 1) view.render(scene);
+    return readRegion(gl, left, bottom, NEAR_SNOW_BLOCK.width, NEAR_SNOW_BLOCK.height);
+  };
+  const lying = groundGrain(read(snowed), NEAR_SNOW_BLOCK.width);
+  const grass = groundGrain(read(frame), NEAR_SNOW_BLOCK.width);
+  // 16 is past every map's smallest mip, so each photograph is drawn as its mean.
+  view.setQuality({ ...top, surfaceDetail: false, textureLodBias: 16 });
+  const evenedPixels = read(snowed);
+  view.setQuality(top);
+  view.render(frame);
+  return {
+    metres,
+    inFrame,
+    snow: lying,
+    grass,
+    evened: groundGrain(evenedPixels, NEAR_SNOW_BLOCK.width),
+    evenedRange: Math.max(
+      ...[0, 1, 2].map((channel) => {
+        const bytes = evenedPixels.filter((_, index) => index % 4 === channel);
+        return Math.max(...bytes) - Math.min(...bytes);
+      }),
+    ),
+  };
+}
+
+/** The block {@link nearSnowProbe} reads, in pixels: wide, because ground is foreshortened up the screen. */
+const NEAR_SNOW_BLOCK = { width: 48, height: 8 } as const;
+
+/** How far along a row {@link GroundGrain.unevenness} steps, in pixels. */
+const UNEVENNESS_STEP = 8;
+
+/** {@link GroundGrain} of a block of RGBA bytes `width` pixels wide. */
+function groundGrain(pixels: Uint8Array, width: number): GroundGrain {
+  const count = pixels.length / 4;
+  const luminanceAt = (pixel: number): number =>
+    0.2126 * (pixels[pixel * 4] ?? 0) +
+    0.7152 * (pixels[pixel * 4 + 1] ?? 0) +
+    0.0722 * (pixels[pixel * 4 + 2] ?? 0);
+  const mean = [0, 1, 2].map((channel) => {
+    let sum = 0;
+    for (let pixel = 0; pixel < count; pixel += 1) sum += pixels[pixel * 4 + channel] ?? 0;
+    return sum / count;
+  });
+  const meanLuminance =
+    0.2126 * (mean[0] ?? 0) + 0.7152 * (mean[1] ?? 0) + 0.0722 * (mean[2] ?? 0) || 1;
+  let tint = 0;
+  for (let pixel = 0; pixel < count; pixel += 1) {
+    const brightness = luminanceAt(pixel) / meanLuminance;
+    tint += Math.max(
+      ...[0, 1, 2].map((channel) =>
+        Math.abs((pixels[pixel * 4 + channel] ?? 0) - brightness * (mean[channel] ?? 0)),
+      ),
+    );
+  }
+  const stepped = (step: number): number => {
+    let sum = 0;
+    let steps = 0;
+    for (let pixel = 0; pixel < count; pixel += 1) {
+      if ((pixel % width) + step >= width) continue;
+      sum += Math.abs(luminanceAt(pixel + step) - luminanceAt(pixel));
+      steps += 1;
+    }
+    return steps === 0 ? 0 : sum / steps / meanLuminance;
+  };
+  return {
+    mean,
+    tint: tint / count / meanLuminance,
+    streaks: stepped(1),
+    unevenness: stepped(UNEVENNESS_STEP),
+  };
+}
+
+/**
  * What a blob mesh's geometry is to {@link groundBlobClip}: named by shape, so
  * this harness names no `three` (`three-seam.test.ts`).
  */
@@ -14449,6 +14627,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   };
   phaseEnds('realistic: ground blobs');
 
+  // #4728, on the same view and the same road: the snow beside the rider.
+  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top);
+  phaseEnds('realistic: near snow — #4728');
+
   // The same frame in the stylised world, on a view of its own: how much of the
   // picture the realistic world actually changed.
   const plainCanvas = canvasOf();
@@ -14714,6 +14896,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     ...NO_TOWN,
     tint,
     grounding,
+    nearSnow,
     tread,
     kit: { ...kit, dressedWithNoDrawing },
     horizon,

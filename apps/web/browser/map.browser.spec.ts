@@ -1250,6 +1250,65 @@ test.describe('an explorable map — #2003', () => {
     await expect.poll(() => lineAtCentre(page)).toBe(true);
   });
 
+  /*
+   * The move asked for in the very task that lets a drag go, so the drag's last
+   * step is still waiting for its frame. MapLibre 6.17 stopped dropping it
+   * there: that frame then ended the zoom or the pan before it began, or pulled
+   * a fitted map off its line (`maplibre.ts` §`endGesture`).
+   */
+  for (const move of ['fit', 'zoom in', 'pan north', 'show centre'] as const) {
+    test(`a move asked for as a drag ends is the one that is made: ${move}`, async ({ page }) => {
+      await page.goto(`/?tiles=off&explorable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
+      await mapLoad(page);
+      const box = await page.locator('#map').boundingBox();
+      if (box === null) throw new Error('the map has no box to drag');
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      const { fitted, released, settled } = await page.evaluate(
+        async ({ from, clientY, asked }) => {
+          const read = () => {
+            const bounds = window.__oylMapBounds?.();
+            if (bounds === undefined) throw new Error('the harness has no map to read');
+            return bounds;
+          };
+          const send = (type: string, clientX: number, buttons: number): void => {
+            document.dispatchEvent(
+              new MouseEvent(type, { clientX, clientY, buttons, button: 0, bubbles: true }),
+            );
+          };
+          const atFit = read();
+          for (let step = 1; step <= 10; step += 1) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            send('mousemove', from - step * 20, 1);
+          }
+          const atRelease = read();
+          send('mouseup', from - 200, 0);
+          window.__oylMapMove?.(asked);
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          return { fitted: atFit, released: atRelease, settled: read() };
+        },
+        { from: x, clientY: y, asked: move },
+      );
+      const width = fitted.east - fitted.west;
+      expect(released.west, 'the drag moved nothing').toBeGreaterThan(fitted.west);
+      if (move === 'fit') {
+        expect(settled.west).toBeCloseTo(fitted.west, 6);
+        expect(settled.east).toBeCloseTo(fitted.east, 6);
+        return;
+      }
+      // The view's middle stays where the drag had drawn it, in map widths.
+      const slid = (settled.east + settled.west - released.east - released.west) / 2 / width;
+      expect(slid, 'the drag moved the map after the move was asked for').toBeCloseTo(0, 2);
+      if (move === 'zoom in') {
+        expect((settled.east - settled.west) / width).toBeCloseTo(0.5, 2);
+      } else if (move === 'pan north') {
+        expect(settled.north).toBeGreaterThan(released.north);
+      }
+    });
+  }
+
   test('control: a ride’s still map does not move under the same drag', async ({ page }) => {
     await page.goto(`/?tiles=off&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
     const load = await mapLoad(page);
