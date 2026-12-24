@@ -929,9 +929,19 @@ async function harness(
  * margin, so thirty more frames nobody reads were drawn small after them:
  * the ground blobs' clip and their counted calls, the near snow's settles,
  * the rider fade's counted calls and the budget phase's two counted frames.
- * What the load read with those is on #4736's pull request. Every figure the
- * page reports but its timings was the same before and after each of these,
- * leaf for leaf, on the pinned Chromium.
+ * Every figure the page reports but its timings was the same before and
+ * after each of these, leaf for leaf, on the pinned Chromium. ⚠️ No run drew
+ * the 7763 with those thirty frames small: about 181 s there is an estimate.
+ *
+ * ⚠️ **And #2663's probe went, the largest phase left** (23.2 s and 23.9 s
+ * on the 7763 in the runs above; `game-harness.ts` §`streetArrivalProbe`
+ * says what it drew and why no ride does that since #4362). Its case reads
+ * the first frames of two views `?realistic&town` already builds, and five
+ * faults that turned the old case red were each seen to turn that case or
+ * #547's required one red (#4736's pull request lists them). By the
+ * arithmetic that leaves this load near 157 s on the 7763, 1.75 times
+ * under this budget. ⚠️ That is 181 less 24, not a reading: the pull
+ * request says which runner its nightly drew.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
 
@@ -1004,7 +1014,9 @@ const TOWN_QUERY = '?realistic&town';
  * §`streetArrivalProbe`: two views of its own, 23.3 s on the 7763), which
  * `?realistic` had no room left for. This load had read 108 s there (run
  * 51501798544) and read 126 s and 131 s with it (runs 51525032978 and
- * 51528033979): 225 s is 1.72 times the slower.
+ * 51528033979): 225 s is 1.72 times the slower. #2663's case reads the same
+ * two views' first frames since, sixteen frames more of 320 by 180 and no
+ * view more.
  */
 const TOWN_LOAD_BUDGET_MS = 225_000;
 
@@ -4237,31 +4249,40 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   });
 
   /**
-   * **No stall when the realistic world arrives mid-ride — #2663.** The
+   * **No stall in the first frames of a realistic ride — #2663.** The
    * tablet logged one frame of 1.5–3 s around a lap race's start, whose
-   * countdown is when a realistic ride's set lands. `game-harness.ts`
-   * §`worldArrivalProbe` hands two fresh stylised views the realistic rung,
-   * as `GameView` does on arrival, and draws the next frames: at once — the
-   * control, as before #2663, which must build programs inside them and pay
-   * for it in its first frame — and after `prepare`, as `GameView` does now,
-   * which must build none and keep under half the control's first-frame
-   * excess (`ride-start.ts` §`prepareTookTheStall`, #547's rule).
+   * countdown was when a realistic ride's set landed. `game-harness.ts`
+   * §`streetArrivalProbe` draws the first frames of two fresh realistic
+   * views: at once — the control, as before #2663, which must build programs
+   * inside them and pay for it in its first frame — and after `prepare`, as
+   * `GameView` does, which must build none and keep under half the control's
+   * first-frame excess (`ride-start.ts` §`prepareTookTheStall`, #547's rule).
+   *
+   * ⚠️ **Read off `?realistic&town` since #4736, on the street arrival's two
+   * views, and a reviewer who remembers `worldArrivalProbe` is reading the
+   * old file.** That probe drew two stylised views and then handed them the
+   * realistic rung, as a ride was handed it mid-ride until #4362; it was the
+   * largest phase left on `?realistic` (§`REALISTIC_LOAD_BUDGET_MS`). The
+   * views here are built holding the world, as a ride's is now. Each of five
+   * faults that turned the old case red turns this one, or #547's required
+   * one, red: #4736's pull request lists them.
    *
    * ⚠️ That `GameView` takes the prepared order is
    * `realistic-arrival-wiring.test.tsx`'s, required; this is what the order
    * buys, on SwiftShader, which is not the tablet.
    */
-  test('builds no GPU program in the first frames after the realistic world arrives mid-ride — #2663', async ({
+  test('builds no GPU program in the first frames of a realistic ride — #2663', async ({
     harnessRun,
   }, testInfo) => {
-    const { worldArrival: arrival } = await realistic(harnessRun);
+    const arrival = (await realisticTown(harnessRun)).streetArrival.firstFrames;
     expect(arrival.measured).toBe(true);
-    // The control reproduces the stall's cause: the swap's first frames build programs.
+    // The control reproduces the stall's cause: the ride's first frames build programs.
     expect(arrival.unpreparedLinks).toBeGreaterThan(0);
     // And `prepare` is where they went.
     expect(arrival.linksInPrepare).toBeGreaterThanOrEqual(arrival.unpreparedLinks);
     expect(arrival.preparedLinks).toBe(0);
-    // Of the stylised world's programs and the realistic world's, none failed to link — #4750.
+    // Of the realistic view's programs, none failed to link — #4750. The
+    // stylised world's are #547's, required.
     expect(arrival.failedPrograms).toEqual([]);
     expect(arrival.preparedFrameMs).toHaveLength(arrival.unpreparedFrameMs.length);
     const preparedExcess = firstFrameExcess(arrival.preparedFrameMs);
@@ -4281,10 +4302,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       `${Math.max(...arrival.preparedFrameMs).toFixed(1)} ms, ms ${list(arrival.preparedFrameMs)}; ` +
       `first-frame excess ${preparedExcess.toFixed(1)} ms against the control's ${controlExcess.toFixed(1)} ms`;
     testInfo.annotations.push({
-      type: 'the realistic world arriving mid-ride',
+      type: 'a realistic ride’s first frames',
       description: measured,
     });
-    console.log(`the realistic world arriving mid-ride — ${measured}`);
+    console.log(`a realistic ride’s first frames — ${measured}`);
   });
 
   /**
