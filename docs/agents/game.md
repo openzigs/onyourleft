@@ -2458,19 +2458,38 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore.
-                        ⚠️ **Since #4740 a wall, hedge or fence is lowered
-                        until its foot meets the lower of the ground under
-                        its two ends** (§`standingOnGround`'s `runs`,
-                        `settlements.ts` §`BOUNDARY_RUNS`, a 0.3 m foot,
-                        `boundary-ends.test.ts`), by 0.6 m at most and
-                        dropped beyond, as a building is: level on its
-                        middle, a wall's downhill end hung 0.34 m in the
-                        air on a 22 % hillside. ⚠️ Lowered and not sheared
-                        along the slope: a slope a piece is one more
-                        optional field on `ScatterItem`, and one more shape
-                        of item in a frame's scenery made the renderer's
-                        reads of an item's place allocate every frame
-                        (`mapped-blobs.test.ts` §"allocates nothing")
+                        ⚠️ **Since #4774 a wall, hedge or fence FOLLOWS THE
+                        SLOPE**: it stands at the middle of the line between
+                        the ground under its two ends (§`standingOnGround`'s
+                        `runs`, §`runAlong`, `settlements.ts`
+                        §`BOUNDARY_RUNS`) and its belt shears it by that
+                        line's slope (`three-renderer.ts` §`ScatterBelt.update`,
+                        §`shearAlong`), so each end meets its ground and the
+                        next piece's end, uprights plumb, and none is left
+                        out for a slope (#4740 lowered a piece onto its lower
+                        end and dropped it past 0.6 m: a wall stepped down a
+                        hill, and at bends a piece came and went at the
+                        limit). An end over no ground, or more than
+                        §`BOUNDARY_STEEPEST` off its middle (another leg's
+                        sheet at a hairpin), is no evidence; a dip under its
+                        middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
+                        the chain-link reaches 0.29 m below its point, every
+                        other shape 0.4 m, `boundary-shapes.test.ts`) lowers
+                        its higher end. ⚠️ **The slope is a number BESIDE the
+                        frame's scatter** (`port.ts` §`SceneFrame.scatterSlopes`,
+                        lent storage, in the list's order), which a belt
+                        finds by the item itself (§`slopeAt`): a field on
+                        `ScatterItem` is one more shape of item in a frame's
+                        scenery, and the renderer's reads of an item's place
+                        then allocate every frame (`mapped-blobs.test.ts`
+                        §"allocates nothing"); asking the ground again in the
+                        belt allocates a number a height read. ⚠️ Lent: a
+                        frame's slopes are the next frame's once it is
+                        built, as its ground is. A sheared piece's top is
+                        lit as if level (three turns an instance's normals
+                        by its matrix's columns). `boundary-ends.test.ts`;
+                        the view's own hand-off in both worlds is the
+                        browser gate's (`game.browser.spec.ts`, §`slopedSceneryOf`)
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four

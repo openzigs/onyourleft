@@ -4009,10 +4009,6 @@ export class ScatterBelt {
         this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
         this.#scale.setScalar(item.scale);
         this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
-        if (sheared !== undefined && isBoundary(item.kind)) {
-          found = slopeAt(sheared.scatter, item, found);
-          shearAlong(this.#matrix, sheared.scatterSlopes?.[found] ?? 0, item.scale);
-        }
         batch.setGeometryIdAt(at, stylisedFoldOf(item, this.#batchShapes.get(batch) ?? 1));
         batch.setMatrixAt(at, this.#matrix);
         if (stylisedTinted(item.kind)) {
@@ -4037,6 +4033,8 @@ export class ScatterBelt {
       this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
       this.#scale.setScalar(item.scale);
       this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+      // #4774: along its ground. A wall, hedge or fence is built from numbers
+      // (`BOUNDARY_STYLE`), so it is never one of the batches above.
       if (sheared !== undefined && isBoundary(item.kind)) {
         found = slopeAt(sheared.scatter, item, found);
         shearAlong(this.#matrix, sheared.scatterSlopes?.[found] ?? 0, item.scale);
