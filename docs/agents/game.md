@@ -2411,6 +2411,36 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `ParapetSpan.level`): no guard rail or marker post
                         along one, and no approach rail to one
                         (`mapped-spans.route.test.ts`)
+    src/game/street-grades.ts
+                        which grade the road is on, for `mapped-spans.ts`,
+                        and what passes under it (#4821). A bridge counts
+                        only where no ground street running with the road is
+                        nearer by over 0.5 m, so a parallel bridge walls
+                        nothing. `clearRunsUnderRiddenBridge` takes a
+                        through way on the ground, crossing over 4 m inside
+                        both ends of the ridden bridge and sharing no vertex
+                        with it, off the junctions of `cross-streets.ts` and
+                        `nearby-streets.ts`. ⚠️ Its header lists what the
+                        map cannot tell apart: read it before changing either
+    src/game/parapet-mouths.ts, wall-gaps.ts
+                        where the ridden road's walls are left open (#4821):
+                        for each side, the stretches a drawn side road's
+                        triangles, a footway, a zebra, a driveway or a level
+                        crossing reaches the wall at, 1 m wider each way
+                        (`MOUTH_CORNER_METRES`), a length of wall under 4 m
+                        beside one opened too. `scene.ts` §`openAtMouths`
+                        cuts all three walls (`waterways.ts` §`deckPieces`,
+                        `mapped-spans.ts`, `overpasses.ts`) and what a guard
+                        rail ends at (`roadside-safety.ts` §`wallsOutside`)
+                        by the same `WallGaps`. ⚠️ **A new thing that joins
+                        the road goes in the list `openAtMouths` is handed**,
+                        and a new wall is cut by `waterways.ts`
+                        §`wallLengths`, which places a gap on the wall's own
+                        line and not at its distance: round a bend the two
+                        are up to a metre apart. Same boxes, same call, no
+                        frame with nothing joining changed at all
+                        (`parapet-mouths.test.ts`, whose last cases hold it
+                        over every fixture ride)
     src/game/open-world/water-mask.ts
                         an open-world ride's real water as the land mask the
                         scene reads water from (#3105), from the planned

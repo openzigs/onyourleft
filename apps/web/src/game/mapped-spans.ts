@@ -40,12 +40,12 @@
  * By geometry, from `WorldCorridor.streets`, never from the graph: the view
  * is a profile and carries no street ids, and the scene is handed the
  * corridor already. The drawn road is stepped every
- * {@link SPAN_SAMPLE_METRES}; a step is on a bridge (or in a tunnel) when a
- * segment of a street so graded passes within {@link SPAN_TOLERANCE_METRES}
- * of it, running within {@link SPAN_PARALLEL_COSINE} of the road's own
- * direction. The direction test is what keeps an overpass that crosses the
- * road from being read as the road's own bridge. Cached per corridor and
- * view, as `nearby-streets.ts` §`nearbyStreets` is.
+ * {@link SPAN_SAMPLE_METRES}; `street-grades.ts` §`gradeBeside` says whether a
+ * step is on a bridge (or in a tunnel): a segment of a street so graded passes
+ * within its tolerance, running with the road, and no street on the ground
+ * does so nearer (#4821). The direction test is what keeps an overpass that
+ * crosses the road from being read as the road's own bridge. Cached per
+ * corridor and view, as `nearby-streets.ts` §`nearbyStreets` is.
  *
  * ⚠️ **A route ride draws its mapped bridges' parapets and nothing else of
  * this** — #4451 ({@link routeBridgeSpans}; `scene.ts` asks which by whether
@@ -69,6 +69,7 @@ import type { StreetGrade } from '@onyourleft/map-features';
 
 import type { SideRoad } from './cross-streets';
 import type { ParapetSpan } from './roadside-safety';
+import { gradedStreets, gradeBeside } from './street-grades';
 import {
   ROAD_WIDTH_METRES,
   drawnRoadFrame,
@@ -81,11 +82,13 @@ import {
   BRIDGE_PIECE_METRES,
   PARAPET_HEIGHT_METRES,
   PARAPET_THICKNESS_METRES,
+  WALL_GAP_REACH_METRES,
   bridgeSpans,
   deckPieces,
   type BridgePart,
   type Waterways,
 } from './waterways';
+import { NO_WALL_GAPS, gapsOn, outside, type WallGaps } from './wall-gaps';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** The step the drawn road is tested at, in metres: **5**. */
@@ -94,38 +97,11 @@ export const SPAN_SAMPLE_METRES = 5;
 /** The most steps of the drawn road one view is tested at, whatever its length. */
 export const SPAN_SAMPLE_LIMIT = 4_096;
 
-/**
- * How near the drawn road a graded street's segment must pass, in metres:
- * **4**. The road is drawn as the mean of the route over 10 m either side
- * (`terrain.ts`, #543), so through a bend it runs a metre or two inside the
- * mapped line; half a carriageway and a little covers that, and is nearer
- * than the next carriageway of a dual road.
- */
-export const SPAN_TOLERANCE_METRES = 4;
-
-/** How near parallel to the road the segment must run: within **30°**, as a cosine. */
-export const SPAN_PARALLEL_COSINE = Math.cos(Math.PI / 6);
-
 /** The shortest stretch that is a span, in metres: **8**. Less is a stray vertex. */
 export const SPAN_MIN_METRES = 8;
 
 /** The longest gap between two stretches of one span, in metres: **10**, two steps. */
 export const SPAN_GAP_METRES = 10;
-
-/**
- * The most graded segments one corridor's spans are found from: **20 000**,
- * in file order, and the most grid cells they are filed under:
- * {@link SPAN_MAX_CELLS}. A decoded tile bounds vertices, not length, so past
- * either the rest are not read, as `cross-streets.ts` §`STREET_MAX_METRES`
- * stops the streets.
- */
-export const SPAN_MAX_SEGMENTS = 20_000;
-
-/** @see SPAN_MAX_SEGMENTS — **100 000**. */
-export const SPAN_MAX_CELLS = 100_000;
-
-/** The side of the grid cells the graded segments are filed under, in metres. */
-const SPAN_CELL_METRES = 32;
 
 /**
  * How long each piece of a mapped span's parapet is, in metres: **12**. Three
@@ -234,118 +210,19 @@ export function riddenSpans(
   return spans;
 }
 
-/** A corridor's graded streets, filed for {@link gradeBeside}. */
-interface GradedStreets {
-  /** Every finite segment of a graded street: `ax, az, bx, bz`. */
-  readonly segments: readonly number[];
-  readonly grades: readonly Exclude<StreetGrade, 'ground'>[];
-  /** The segments that pass within {@link SPAN_TOLERANCE_METRES} of each grid cell. */
-  readonly cells: ReadonlyMap<string, readonly number[]>;
-}
-
-const graded = new WeakMap<WorldCorridor, GradedStreets | null>();
-
-const cellOf = (value: number): number => Math.floor(value / SPAN_CELL_METRES);
-
-/** `corridor`'s graded streets, filed once; `undefined` where it has none. */
-function gradedStreets(corridor: WorldCorridor): GradedStreets | undefined {
-  const known = graded.get(corridor);
-  if (known !== undefined) return known ?? undefined;
-  const segments: number[] = [];
-  const grades: Exclude<StreetGrade, 'ground'>[] = [];
-  const cells = new Map<string, number[]>();
-  let work = SPAN_MAX_CELLS;
-  for (const street of corridor.streets) {
-    if (street.grade === 'ground') continue;
-    const line = street.line;
-    for (let at = 0; at + 3 < line.length; at += 2) {
-      if (grades.length >= SPAN_MAX_SEGMENTS || work <= 0) break;
-      const ax = line[at] as number;
-      const az = line[at + 1] as number;
-      const bx = line[at + 2] as number;
-      const bz = line[at + 3] as number;
-      if (![ax, az, bx, bz].every(Number.isFinite)) continue;
-      const index = grades.length;
-      grades.push(street.grade);
-      segments.push(ax, az, bx, bz);
-      const reach = SPAN_TOLERANCE_METRES;
-      for (
-        let column = cellOf(Math.min(ax, bx) - reach);
-        column <= cellOf(Math.max(ax, bx) + reach) && work > 0;
-        column += 1
-      ) {
-        for (
-          let row = cellOf(Math.min(az, bz) - reach);
-          row <= cellOf(Math.max(az, bz) + reach) && work > 0;
-          row += 1
-        ) {
-          work -= 1;
-          const key = `${String(column)},${String(row)}`;
-          const filed = cells.get(key);
-          if (filed === undefined) cells.set(key, [index]);
-          else filed.push(index);
-        }
-      }
-    }
-  }
-  const streets = grades.length === 0 ? undefined : { segments, grades, cells };
-  graded.set(corridor, streets ?? null);
-  return streets;
-}
-
-/**
- * The grade of the graded street the drawn road runs along at `distance`, if
- * one passes within {@link SPAN_TOLERANCE_METRES} of it and runs within
- * {@link SPAN_PARALLEL_COSINE} of its direction. @see the header
- */
-function gradeBeside(
-  streets: GradedStreets,
-  profile: RouteProfile,
-  origin: CorridorOrigin,
-  distance: number,
-): Exclude<StreetGrade, 'ground'> | undefined {
-  const frame = drawnRoadFrame(profile, origin, distance);
-  if (frame === undefined) return undefined;
-  const { segments, grades, cells } = streets;
-  // The road runs along (normalZ, −normalX): the normal is (−tz, tx).
-  const tx = frame.normalZ;
-  const tz = -frame.normalX;
-  let grade: Exclude<StreetGrade, 'ground'> | undefined;
-  for (const segment of cells.get(`${String(cellOf(frame.x))},${String(cellOf(frame.z))}`) ?? []) {
-    const ax = segments[segment * 4] as number;
-    const az = segments[segment * 4 + 1] as number;
-    const ex = (segments[segment * 4 + 2] as number) - ax;
-    const ez = (segments[segment * 4 + 3] as number) - az;
-    const length = Math.hypot(ex, ez);
-    if (!(length > 0)) continue;
-    if (Math.abs(ex * tx + ez * tz) < SPAN_PARALLEL_COSINE * length) continue;
-    const share = Math.min(
-      1,
-      Math.max(0, ((frame.x - ax) * ex + (frame.z - az) * ez) / (length * length)),
-    );
-    const gap = Math.hypot(ax + share * ex - frame.x, az + share * ez - frame.z);
-    if (gap > SPAN_TOLERANCE_METRES) continue;
-    // A bridge wins where both are mapped, as a street's own grade does.
-    if (grades[segment] === 'bridge') return 'bridge';
-    grade = 'tunnel';
-  }
-  return grade;
-}
-
 function findSpans(
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
 ): readonly RiddenSpan[] {
-  const streets = gradedStreets(corridor);
-  if (streets === undefined) return NO_SPANS;
+  if (gradedStreets(corridor) === undefined) return NO_SPANS;
   const total: number = profile.totalDistance;
   const steps = Math.max(2, Math.min(SPAN_SAMPLE_LIMIT, Math.round(total / SPAN_SAMPLE_METRES)));
   const spacing = total / steps;
   const spans: { from: number; to: number; grade: Exclude<StreetGrade, 'ground'> }[] = [];
   for (let index = 0; index <= steps; index += 1) {
     const at = Math.min(total, index * spacing);
-    const grade = gradeBeside(streets, profile, origin, at);
+    const grade = gradeBeside(corridor, profile, origin, at);
     if (grade === undefined) continue;
     const last = spans[spans.length - 1];
     if (last?.grade === grade && at - last.to <= SPAN_GAP_METRES + 1e-6) last.to = at;
@@ -413,9 +290,13 @@ export function routeBridgeSpans(
   from: number,
   to: number,
 ): readonly RiddenSpan[] {
-  const streets = gradedStreets(corridor);
   const total: number = profile.totalDistance;
-  if (streets === undefined || !(total > 0) || !Number.isFinite(from) || !(to >= from)) {
+  if (
+    gradedStreets(corridor) === undefined ||
+    !(total > 0) ||
+    !Number.isFinite(from) ||
+    !(to >= from)
+  ) {
     return NO_SPANS;
   }
   let route = routeFound.get(corridor);
@@ -450,7 +331,7 @@ export function routeBridgeSpans(
     if (wrapped < 0 || wrapped > steps) return false;
     let mark = marks[wrapped] as number;
     if (mark === UNREAD) {
-      mark = gradeBeside(streets, profile, origin, wrapped * spacing) === 'bridge' ? ON : OFF;
+      mark = gradeBeside(corridor, profile, origin, wrapped * spacing) === 'bridge' ? ON : OFF;
       marks[wrapped] = mark;
     }
     return mark === ON;
@@ -515,7 +396,8 @@ function portalParts(
  * grid fixed to the span so no piece moves as the rider does, nearest the
  * rider first; none over a stretch a crossing of `ways` already bridges
  * (`waterways.ts` §`bridgeParts`, which is handed the same crossings); and a
- * portal at each mouth of a tunnel in view. At most `room` boxes.
+ * portal at each mouth of a tunnel in view. At most `room` boxes. #4821: no
+ * wall over `gaps`, where a side street, a path or a driveway joins the road.
  */
 export function riddenSpanParts(
   profile: RouteProfile,
@@ -525,6 +407,7 @@ export function riddenSpanParts(
   ways: Waterways,
   riderDistance: number,
   room: number,
+  gaps: WallGaps = NO_WALL_GAPS,
 ): readonly BridgePart[] {
   if (spans.length === 0 || room <= 0) return NO_PARTS;
   const first = (corridor.centre[0] as CorridorPoint).along;
@@ -559,8 +442,11 @@ export function riddenSpanParts(
       }
       for (const each of open) {
         if (each.to - each.from < 1) continue;
+        const boxes = wallBoxes(gaps, each.from, each.to);
+        if (boxes === 0) continue;
         pieces.push({
           ...each,
+          boxes,
           gap: Math.abs((each.from + each.to) / 2 - riderDistance),
           span: spanAt,
           // Which of the span's joins it runs up to, where no cut stops it short.
@@ -574,9 +460,11 @@ export function riddenSpanParts(
   // The pieces there is room to draw whole, nearest first: the only ones a
   // piece beside them may run its parapet on to meet.
   const drawn: Stretch[] = [];
-  for (let boxes = parts.length; drawn.length < pieces.length; boxes += BOXES_PER_PIECE) {
-    if (boxes + BOXES_PER_PIECE > room) break;
-    drawn.push(pieces[drawn.length] as Stretch);
+  let boxes = parts.length;
+  for (const piece of pieces) {
+    boxes += piece.boxes;
+    if (boxes > room) break;
+    drawn.push(piece);
   }
   /** How long the drawn piece is that meets `piece` at the span's join `join`, if one does. */
   const meeting = (piece: Stretch, join: number | undefined, end: 'starts' | 'ends') => {
@@ -597,6 +485,7 @@ export function riddenSpanParts(
       pieceMetres: piece.to - piece.from,
       slab: false,
       foot: SPAN_FOOT_METRES,
+      gaps,
       neighbours: {
         ...(before === undefined ? {} : { before }),
         ...(after === undefined ? {} : { after }),
@@ -609,8 +498,24 @@ export function riddenSpanParts(
 /** No part: a frame with no span in it. */
 const NO_PARTS: readonly BridgePart[] = [];
 
-/** The boxes one piece of a span's parapet is: a wall and its coping each side. */
-const BOXES_PER_PIECE = 4;
+/**
+ * The most boxes the parapets from `from` to `to` are: a wall and its coping
+ * each side, and since #4821 a pair more for each gap that is on it or near
+ * enough to be (`waterways.ts` §`wallLengths`). None where both are open.
+ */
+function wallBoxes(gaps: WallGaps, from: number, to: number): number {
+  let walls = 0;
+  for (const side of [1, -1] as const) {
+    const open = gapsOn(gaps, side);
+    if (outside(open, from, to).length === 0) continue;
+    const near = open.filter(
+      (gap) => gap.to > from - WALL_GAP_REACH_METRES && gap.from < to + WALL_GAP_REACH_METRES,
+    );
+    // One that runs past either end shortens the wall and does not divide it.
+    walls += 1 + near.filter((gap) => gap.from > from && gap.to < to).length;
+  }
+  return walls * 2;
+}
 
 /** The route's height at an odometer reading. */
 const heightOn = (profile: RouteProfile, distance: number): number =>
@@ -671,6 +576,8 @@ function spanPieces(
 interface Stretch {
   readonly from: number;
   readonly to: number;
+  /** How many boxes it is drawn as. */
+  readonly boxes: number;
   /** How far its middle is from the rider. */
   readonly gap: number;
   /** Which of the view's spans it is on. */
