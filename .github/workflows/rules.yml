@@ -1682,9 +1682,10 @@ jobs:
   #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
   #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
   #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
-  #   for `/`. The checklist suite runs as three entries side by side
-  #   (--part host, backup and outside, #3731): one serial run of every case
-  #   outgrew a twelve-minute stop, which is not raised.
+  #   for `/`. The checklist suite runs as five entries side by side
+  #   (--part host, stack, cap, backup and outside; three since #3731, five
+  #   since #4786): one serial run of every case outgrew a twelve-minute
+  #   stop, which is not raised, and so did `host` alone at 172 cases.
   #   vps alerting tests -- #3732. The suite of the host's side of
   #   alerting: the PAM login push, the daily check, host-metrics.sh and
   #   alerting.sh, with a fake `curl` that records what would leave the box.
@@ -1774,6 +1775,8 @@ jobs:
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
           'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
           'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh --part host'
+          'vps checklist stack tests' 'bash apps/instance/deploy/vps/check.test.sh --part stack'
+          'vps checklist cap tests' 'bash apps/instance/deploy/vps/check.test.sh --part cap'
           'vps checklist backup tests' 'bash apps/instance/deploy/vps/check.test.sh --part backup'
           'vps checklist outside tests' 'bash apps/instance/deploy/vps/check.test.sh --part outside'
           'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'

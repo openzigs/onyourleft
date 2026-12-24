@@ -1675,13 +1675,19 @@ describe('the required check is one job over every shard — #1285', () => {
     // #3879: the whole command list, exactly. A prefix match let a suite run
     // as `bash …/deploy.test.sh || true`, or with an argument that selects no
     // case, and stay green. So each suite runs as `bash <suite>` and nothing
-    // else, with two known forms: the checklist suite as its three parts
-    // (#3731), and the deploy and release suites under the box's own git
-    // (#3871) -- which pins the suites that may carry that wrapper, too.
+    // else, with two known forms: the checklist suite as its parts (#3731),
+    // and the deploy and release suites under the box's own git (#3871) --
+    // which pins the suites that may carry that wrapper, too.
+    // #4786: the parts are the suite's own, one `if part <name>; then` block
+    // each, not a list typed here. Typed, a block added to the suite and not
+    // to the workflow was cases no job ran, with every count still green.
     const BOX_GIT = 'bash scripts/with-box-git.sh ';
-    const PARTS: Record<string, readonly string[]> = {
-      'check.test.sh': ['host', 'backup', 'outside'],
-    };
+    const checklistParts = [
+      ...read(VPS, 'check.test.sh').matchAll(/^if part ([a-z0-9-]+); then$/gm),
+    ].map((match) => String(match[1]));
+    expect(checklistParts.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(checklistParts).size, 'a block a part').toBe(checklistParts.length);
+    const PARTS: Record<string, readonly string[]> = { 'check.test.sh': checklistParts };
     const UNDER_BOX_GIT = ['deploy.test.sh', 'oyl-release.test.sh'];
     for (const name of [...Object.keys(PARTS), ...UNDER_BOX_GIT]) {
       expect(suites, name).toContain(`apps/instance/deploy/vps/${name}`);
