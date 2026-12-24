@@ -17,7 +17,9 @@
  *    corridor read, which the chooser began, to answer (#4367): a ride starts
  *    with the map data that is ready (ADR 0054 D-2.4), and one started before
  *    it has none where it starts. Nothing is built, recorded or asked of the
- *    trainer meanwhile.
+ *    trainer meanwhile. Since #4709 the town is planned meanwhile, a slice a
+ *    task, where the map data is here before the files are; a ride that does
+ *    not start in the realistic world drops that plan.
  * 2. **The first frame.** The world is loaded before the view exists, so the
  *    view's first `prepare` (#547) is the realistic world's and no stylised
  *    frame is drawn. The loop builds that frame with the ride not yet started

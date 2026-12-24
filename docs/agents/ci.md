@@ -986,6 +986,15 @@ against it:
   to a walk over every triangle. Since #4709 the pairs a point may lie between are found by
   halving (§`rowLimits`), whichever way the road runs: a box alone skips rows only on a road that
   runs north or east. `landform-rows.test.ts` holds every answer to the reading before, bit for bit.
+  Since #4749 a pair of rows has a box for each side, and the side a point is not on is left out by
+  one test. At a road's end the rows past it lie on one another, and only a point within 1 cm of
+  that one cross-section pays for it: a frame's own points do not, and a frame there costs less
+  than one mid-road. ⚠️ **Profile it on more than one heading**:
+  `pnpm run scene:profile -- --heading 0,20,45` from `apps/web` (`tools/scene-profile/`) rides the
+  made-up street grid and lists each function's own time, `--to end` rides to the road's end, and
+  its first line says which way the road ran. A road due north is the cheapest there is for a box
+  square to the axes: #4709's row scan measured 0.26 ms a frame on it, 0.87 ms turned 20° and
+  1.44 ms at 45°.
 - **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
   one of the names, or a backslash that could spell one.
 
