@@ -53,6 +53,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
 import {
@@ -4999,74 +5000,6 @@ describe('the village models and the procedural belts, through the drawing a vie
 });
 
 /**
- * A WebGL 2 context that draws nothing, and answers what three's
- * `WebGLRenderer` asks while it is built, prefilters a sky and binds a
- * program — #1623's review. It is not a GPU. It lets a VIEW exist in Node, so
- * the steps a view takes before it draws (`ThreeGameView.#stage`) run as a
- * ride runs them. What the GPU then draws is the browser gate's business.
- */
-function blindWebGl2(): unknown {
-  const names = new Map<string, number>();
-  const constant = (name: string): number => {
-    let value = names.get(name);
-    if (value === undefined) {
-      value = 0x8000 + names.size;
-      names.set(name, value);
-    }
-    return value;
-  };
-  return new Proxy(
-    {},
-    {
-      get(_target, property) {
-        if (typeof property !== 'string') return undefined;
-        if (/^[A-Z0-9_]+$/.test(property)) return constant(property);
-        return (...args: unknown[]): unknown => {
-          switch (property) {
-            case 'getParameter':
-              if (args[0] === constant('VERSION')) return 'WebGL 2.0';
-              if (args[0] === constant('SHADING_LANGUAGE_VERSION')) return 'WebGL GLSL ES 3.00';
-              if (args[0] === constant('SCISSOR_BOX') || args[0] === constant('VIEWPORT')) {
-                return new Int32Array([0, 0, 1, 1]);
-              }
-              return 16;
-            case 'getShaderPrecisionFormat':
-              return { precision: 23, rangeMin: 127, rangeMax: 127 };
-            case 'getSupportedExtensions':
-              return [];
-            case 'getContextAttributes':
-              return { alpha: false, antialias: false };
-            case 'getShaderParameter':
-              return true;
-            case 'getProgramParameter':
-              // Linked, with no active uniform or attribute to enumerate.
-              return args[1] === constant('LINK_STATUS') ? true : 0;
-            case 'getShaderInfoLog':
-            case 'getProgramInfoLog':
-              return '';
-            default:
-              return property.startsWith('create') ? {} : null;
-          }
-        };
-      },
-    },
-  );
-}
-
-/** A canvas as `WebGLRenderer` and a view use one, holding a {@link blindWebGl2}. */
-function blindCanvas(): HTMLCanvasElement {
-  const context = blindWebGl2();
-  return {
-    width: 1,
-    height: 1,
-    style: {},
-    getContext: () => context,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  } as unknown as HTMLCanvasElement;
-}
-
-/**
  * What a three view holds that this reads: the ground mesh, the mapped
  * buildings' belt and its house models' mesh, and the horizon ridge's colours.
  */
@@ -6556,26 +6489,6 @@ describe('a belt’s first piece builds no program in its frame, on a view prepa
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('cancelAnimationFrame', () => undefined);
     undo.push(() => vi.unstubAllGlobals());
-    /** A blind canvas, and how many programs its context has been asked for. */
-    const counted = (): { readonly canvas: HTMLCanvasElement; readonly programs: () => number } => {
-      const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
-      let programs = 0;
-      const counting = new Proxy(context, {
-        get(target, property, receiver): unknown {
-          const answer: unknown = Reflect.get(target, property, receiver);
-          if (property !== 'createProgram' || typeof answer !== 'function') return answer;
-          return (...args: unknown[]): unknown => {
-            programs += 1;
-            return (answer as (...given: unknown[]) => unknown)(...args);
-          };
-        },
-      });
-      const canvas = {
-        ...blindCanvas(),
-        getContext: () => counting,
-      } as unknown as HTMLCanvasElement;
-      return { canvas, programs: () => programs };
-    };
     // Open farmland with no corridor: no parked cars' view, no moving car, no
     // golf course or cemetery and no mapped signal on any frame of it.
     const route = northRoute(3_000, () => 10);
@@ -6631,9 +6544,9 @@ describe('a belt’s first piece builds no program in its frame, on a view prepa
       },
       signalPosts: [{ ...beside(4.5), rotation: 0, along: 1_020 }],
     };
-    const first = counted();
+    const first = programCountingCanvas();
     const view = renderer.threeGameRenderer.create(first.canvas, top);
-    const second = counted();
+    const second = programCountingCanvas();
     const control = renderer.threeGameRenderer.create(second.canvas, top);
     try {
       // The product's order: prepared with the ride's first frame.

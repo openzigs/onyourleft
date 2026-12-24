@@ -14032,7 +14032,7 @@ export class SignalPostBelt {
  *
  * Exported for `traffic-lights-belt.test.ts`, which holds this condition.
  * That the view calls it on a frame with no light is
- * `realistic-textures.test.ts` §"#4779"'s to hold, and that it calls it at
+ * `belts-before-ride.test.ts`'s to hold, and that it calls it at
  * all the wiring gate's (`WIRE002`), so it carries no test-facing tag.
  */
 export function signalPostBeltFor(scene: Scene, realistic: boolean): SignalPostBelt | undefined {
@@ -22025,7 +22025,7 @@ export class ParkDressingBelt {
  *
  * Exported for `park-dressing-belt.test.ts`, which holds this condition.
  * That the view calls it on a frame with no piece is
- * `realistic-textures.test.ts` §"#4779"'s to hold, and that it calls it at
+ * `belts-before-ride.test.ts`'s to hold, and that it calls it at
  * all the wiring gate's (`WIRE002`), so it carries no test-facing tag.
  */
 export function parkDressingBeltFor(
@@ -34718,7 +34718,7 @@ export function signalPostMeshOf(view: GameView): InstancedMesh | undefined {
  * before a realistic frame (#4779: the belt is built on the first, with a
  * piece or none), or where the view draws no world in three.
  *
- * @test-facing read by `realistic-textures.test.ts` §"#4779", which prepares
+ * @test-facing read by `belts-before-ride.test.ts`, which prepares
  * a view on a frame with no piece and reads back that the belt is there; the
  * view draws the belt itself in `render`
  */
