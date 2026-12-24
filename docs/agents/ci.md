@@ -983,7 +983,9 @@ against it:
   a ratio of two builds on the thread's own time, so it is judged under coverage as it was.
 - **The ground under a point**, in the product: `landform.ts` §`groundHeightsUnder` reads a box for
   each pair of rows and each quad before its triangles. `landform-boxes.test.ts` holds the answers
-  to a walk over every triangle.
+  to a walk over every triangle. Since #4709 the pairs a point may lie between are found by
+  halving (§`rowLimits`), whichever way the road runs: a box alone skips rows only on a road that
+  runs north or east. `landform-rows.test.ts` holds every answer to the reading before, bit for bit.
 - **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
   one of the names, or a backslash that could spell one.
 
