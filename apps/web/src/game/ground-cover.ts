@@ -28,15 +28,20 @@
  *
  * ## Where a piece stands: a function of the map, never of the view
  *
- * The road is cut into {@link COVER_CHUNK_METRES} lengths of the distance
- * ridden. A length's candidates are drawn from a hash of the ride's seed and
- * which length it is ({@link coverCandidates}), so they are the same on every
- * frame and on every ride of the route, and each is kept or dropped by the
- * ground it would stand on ({@link CoverGround}): none on any pass of the road, a side road, a
- * drive, a mapped footway, a pavement or a door path, none in water or in a
- * building, and none on a village's cleared ground (#4631's surfaces, asked
- * of the same functions the trees are asked). What kind a candidate is turns
- * on the land class under it ({@link COVER_MIX}).
+ * The road is cut into {@link COVER_CHUNK_METRES} lengths, counted in RIDE
+ * distance ({@link coverChunkAt}): on an open-world ride the view's own
+ * distance zero moves as the road behind is trimmed, and lengths counted from
+ * it would lay every piece somewhere else on that frame (#3055,
+ * `scenery-anchor.ts`). A length's candidates are drawn from a hash of the
+ * ride's seed and which length it is ({@link coverCandidates}), so they are
+ * the same on every frame and on every ride of the route (a loop's next lap
+ * is further into the ride, so its cover is laid afresh), and each is kept or
+ * dropped by the ground it would stand on ({@link CoverGround}): none on any
+ * pass of the road, a side road, a drive, a mapped footway, a pavement or a
+ * door path, none in water or in a building, and none on a village's cleared
+ * ground (#4631's surfaces, asked of the same functions the trees are asked).
+ * What kind a candidate is turns on the land class under it
+ * ({@link COVER_MIX}).
  *
  * ## How it fades: by the road between it and the rider
  *
@@ -74,6 +79,7 @@ import type { TerrainMesh } from './landform';
 import { TERRAIN_COLUMN_OFFSETS } from './landform';
 import type { LinearColour } from './realistic-light';
 import type { Nature } from './season';
+import { sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 
@@ -495,6 +501,22 @@ export function coverChunksAbout(riderChunk: number): readonly [number, number] 
   return [riderChunk - behind, riderChunk + ahead];
 }
 
+/**
+ * How far into its ride `profile`'s distance zero is: 0 on a route, and on an
+ * open-world view the road trimmed behind it (`scenery-anchor.ts`).
+ */
+function rideShift(profile: RouteProfile): number {
+  return sceneryAnchor(profile)?.origin ?? 0;
+}
+
+/**
+ * Which length of the RIDE's road `along`, a distance of `profile`'s own, is
+ * in: the same length for the same place on every view of an open-world ride.
+ */
+export function coverChunkAt(profile: RouteProfile, along: number): number {
+  return Math.floor((along + rideShift(profile)) / COVER_CHUNK_METRES);
+}
+
 /** The family a number `u` in [0, 1) picks from a class's shares. */
 function familyOf(shares: readonly number[], u: number): CoverFamily {
   let sum = 0;
@@ -508,15 +530,16 @@ function familyOf(shares: readonly number[], u: number): CoverFamily {
 /**
  * The candidates of one length of road, before any is asked about the ground
  * it stands on but the land class: {@link COVER_CHUNK_CANDIDATES} draws from
- * a hash of the seed and which length of the ride's road it is, so a frame's
- * are the last frame's and the next ride's are this one's.
+ * a hash of the seed and which length of the ride's road it is
+ * ({@link coverChunkAt}), so a frame's are the last frame's and the next
+ * ride's are this one's. Each piece's `along` is in `profile`'s own distance.
  */
 export function coverCandidates(
   ground: Pick<CoverGround, 'profile' | 'origin' | 'seed' | 'land'>,
   index: number,
 ): readonly CoverPiece[] {
   const { profile, origin, seed, land } = ground;
-  const start = index * COVER_CHUNK_METRES;
+  const start = index * COVER_CHUNK_METRES - rideShift(profile);
   const pieces: CoverPiece[] = [];
   const total: number = profile.totalDistance;
   for (let slot = 0; slot < COVER_CHUNK_CANDIDATES; slot += 1) {
@@ -619,7 +642,7 @@ export function coverChunk(ground: CoverGround, index: number): CoverChunk {
 
 /** A frame's pieces. The same object for as long as the rider stays in one chunk. */
 export interface CoverList {
-  /** The chunk the rider is in. */
+  /** The chunk the rider is in. @see coverChunkAt */
   readonly riderChunk: number;
   /** Every piece {@link coverListed} for a rider there, nearest chunk first. */
   readonly pieces: readonly CoverPiece[];
@@ -784,7 +807,8 @@ export function writeCover(
   ground: LinearColour,
   into: CoverCards,
 ): void {
-  into.base = list.riderChunk * COVER_CHUNK_METRES;
+  // A piece's own distance, so in the profile's as every `along` is: a chunk's index is the ride's.
+  into.base = list.pieces[0]?.along ?? 0;
   into.pieces.length = 0;
   for (const piece of list.pieces) {
     const tile = coverShown(piece, nature, snow);

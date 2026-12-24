@@ -258,9 +258,9 @@ import {
 } from './field-life';
 import { fieldAnimalPlace } from './field-life-motion';
 import {
-  COVER_CHUNK_METRES,
   NO_COVER,
   coverChunk,
+  coverChunkAt,
   coverChunksAbout,
   coverList,
   type CoverChunk,
@@ -1953,11 +1953,10 @@ function parkedCars(
   return view;
 }
 
-/** The ride {@link groundCover}'s chunks were planned for, the chunks, and the last list. */
+/** The ride {@link groundCover}'s chunks were planned for (its seed is read off its profile), the chunks, and the last list. */
 let lastCover:
   | {
       readonly profile: RouteProfile;
-      readonly seed: number;
       readonly land: LandClassMask;
       readonly buildings: MappedBuildings | undefined;
       readonly town: MappedTown | undefined;
@@ -1995,7 +1994,6 @@ function groundCover(
   if (
     lastCover === undefined ||
     lastCover.profile !== profile ||
-    lastCover.seed !== seed ||
     lastCover.land !== land ||
     lastCover.buildings !== input.mappedBuildings ||
     lastCover.town !== input.mappedTown ||
@@ -2003,7 +2001,6 @@ function groundCover(
   ) {
     lastCover = {
       profile,
-      seed,
       land,
       buildings: input.mappedBuildings,
       town: input.mappedTown,
@@ -2013,7 +2010,7 @@ function groundCover(
     };
   }
   const cover = lastCover;
-  const riderChunk = Math.floor(riderDistance / COVER_CHUNK_METRES);
+  const riderChunk = coverChunkAt(profile, riderDistance);
   if (cover.list !== NO_COVER && cover.list.riderChunk === riderChunk) {
     return { list: cover.list, riderAlong: riderDistance };
   }

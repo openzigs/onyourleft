@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest';
 import {
   COVER_CHUNK_METRES,
   COVER_CLEAR_METRES,
+  COVER_MISPLACED_METRES,
+  COVER_PINCHED_SHARE,
   COVER_REACH_METRES,
   COVER_SINK_METRES,
   COVER_STAND_FLOATS,
@@ -26,8 +28,8 @@ import {
   standCover,
   type CoverPiece,
 } from './ground-cover';
-import { NO_LAND_CLASS } from './land-class';
-import { groundHeightReader } from './landform';
+import { NO_LAND_CLASS, type LandClassMask } from './land-class';
+import { TERRAIN_COLUMN_OFFSETS, groundHeightReader, type TerrainMesh } from './landform';
 import { hillRoute, lakeValleyRoute, northRoute, rollingRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
@@ -221,6 +223,67 @@ describe('the suburb with sidewalks, with the walked ground’s rule left off �
       compared += 1;
     }
     expect(compared).toBeGreaterThan(3);
+  });
+});
+
+describe('what arrives after a length was planned — #4642', () => {
+  const rideNamed = (name: string): CensusRide => {
+    const found = CENSUS_RIDES.find((ride) => ride.name === name);
+    if (found === undefined) throw new Error(`no census ride is named ${name}`);
+    return found;
+  };
+
+  /** The pieces of `pieces` that stand on a surface of `frame`. */
+  const standingOn = (
+    pieces: readonly CoverPiece[],
+    frame: ReturnType<typeof censusFrame>,
+    asked: CensusInput,
+  ): number =>
+    pieces.filter((piece) =>
+      [...surfacesNear(frame, asked, piece.x, piece.z)].some(
+        ([, away]) => away - coverRadius(piece) < 0,
+      ),
+    ).length;
+
+  // An open-world ride's buildings are planned again as it goes on, and its
+  // map arrives a tile at a time: one road, one place, and more of the map.
+  it.each([
+    { what: 'mapped buildings', key: 'mappedBuildings', ride: 'a street of houses with driveways' },
+    { what: 'mapped town', key: 'mappedTown', ride: 'a city street' },
+  ] as const)('takes the cover off the $what that arrive', ({ key, ride }) => {
+    const whole: CensusInput = { ...rideNamed(ride).input(), groundCover: true };
+    const { [key]: arrives, ...before } = whole;
+    expect(arrives).toBeDefined();
+    let covered = 0;
+    const total: number = whole.profile.totalDistance;
+    for (let distance = 0; distance <= total; distance += STEP_METRES) {
+      const early = censusFrame(before, distance).groundCover?.list.pieces ?? [];
+      const frame = censusFrame(whole, distance);
+      expect(standingOn(frame.groundCover?.list.pieces ?? [], frame, whole)).toBe(0);
+      covered += standingOn(early, frame, whole);
+    }
+    // Non-vacuity: the plans made before it arrived did stand on it.
+    expect(covered).toBeGreaterThan(20);
+  });
+
+  it('takes the cover out of water that arrives', () => {
+    const profile = northRoute(2_000, () => 40);
+    const input: CensusInput = { profile, origin: corridorOrigin(profile), groundCover: true };
+    expect(censusFrame(input, 800).groundCover?.list.pieces.length).toBeGreaterThan(300);
+    const lake: LandClassMask = { ...NO_LAND_CLASS, classAt: () => 'water' };
+    expect(censusFrame({ ...input, landClass: lake }, 800).groundCover?.list.pieces).toEqual([]);
+  });
+
+  it('keeps no length out of reach: one ridden back to is planned again, to the same pieces', () => {
+    const profile = northRoute(2_000, () => 40);
+    const input: CensusInput = { profile, origin: corridorOrigin(profile), groundCover: true };
+    const first = censusFrame(input, 800).groundCover?.list.pieces ?? [];
+    censusFrame(input, 1_500);
+    const again = censusFrame(input, 800).groundCover?.list.pieces ?? [];
+    expect(first.length).toBeGreaterThan(300);
+    expect(again).toEqual(first);
+    const held = new Set(first);
+    expect(again.filter((piece) => held.has(piece))).toEqual([]);
   });
 });
 
@@ -428,6 +491,98 @@ describe('on the frame’s own ground — #4642', () => {
     for (let at = 0; at < pieces.length; at += 1) expect(stand[at * 4 + 3]).toBe(0);
     standCover(here.terrain.mesh, pieces, stand);
     expect(pieces.filter((_, at) => stand[at * 4 + 3] === 1).length).toBe(pieces.length);
+  });
+});
+
+describe('where the frame’s ground is not what a piece was planned on — #4642', () => {
+  const profile = northRoute(2_000, () => 40);
+  const COLUMNS = TERRAIN_COLUMN_OFFSETS.length;
+
+  /** A frame's pieces and a copy of its ground, which is lent, to change. */
+  const taken = () => {
+    const frame = censusFrame({ profile, origin: corridorOrigin(profile), groundCover: true }, 800);
+    const { mesh } = frame.terrain;
+    const own: TerrainMesh = {
+      ...mesh,
+      vertices: mesh.vertices.slice(),
+      fields: mesh.fields.slice(),
+    };
+    return { pieces: frame.groundCover?.list.pieces ?? [], mesh: own };
+  };
+  /** The odometer of the ground's row `row`. */
+  const rowAt = (mesh: TerrainMesh, row: number): number =>
+    mesh.fields[row * 2 * COLUMNS * 2] as number;
+  /** The last row at or before `along`. */
+  const rowBefore = (mesh: TerrainMesh, along: number): number => {
+    let row = 0;
+    while (row + 1 < mesh.rows && rowAt(mesh, row + 1) <= along) row += 1;
+    return row;
+  };
+  /** How much of each piece shows. */
+  const shows = (mesh: TerrainMesh, pieces: readonly CoverPiece[]): number[] => {
+    const stand = new Float32Array(pieces.length * COVER_STAND_FLOATS);
+    standCover(mesh, pieces, stand);
+    return pieces.map((_, at) => stand[at * COVER_STAND_FLOATS + 3] as number);
+  };
+
+  it('hides a piece between two rows whose quads are not drawn, and no other', () => {
+    const { pieces, mesh } = taken();
+    const row = rowBefore(mesh, 806);
+    const undrawn = new Uint8Array(mesh.rows);
+    undrawn[row] = 1;
+    // A pair that IS drawn and carries a riser: any other byte (`TerrainMesh.undrawn`).
+    undrawn[row + 1] = 2;
+    const shown = shows({ ...mesh, undrawn }, pieces);
+    const over = pieces.map((piece) => rowBefore(mesh, piece.along) === row);
+    expect(over.filter(Boolean).length).toBeGreaterThan(5);
+    expect(shown).toEqual(over.map((hidden) => (hidden ? 0 : 1)));
+    // The control: with every quad drawn each of them shows whole.
+    expect(shows(mesh, pieces).every((share) => share === 1)).toBe(true);
+  });
+
+  it('hides a piece the ground is drawn away from, going as it goes', () => {
+    const { pieces, mesh } = taken();
+    const [whole, gone] = COVER_MISPLACED_METRES;
+    const movedBy = (metres: number): number[] => {
+      const vertices = mesh.vertices.slice();
+      for (let at = 0; at < vertices.length; at += 3) vertices[at] = vertices[at]! + metres;
+      return shows({ ...mesh, vertices }, pieces);
+    };
+    expect(pieces.length).toBeGreaterThan(300);
+    for (const share of movedBy(whole - 0.01)) expect(share).toBe(1);
+    for (const share of movedBy((whole + gone) / 2)) expect(share).toBeCloseTo(0.5, 2);
+    // Nothing at all from there on, as a pass moved at a turning point is.
+    for (const metres of [gone + 0.01, 1, 5]) {
+      for (const share of movedBy(metres)) expect(share).toBe(0);
+    }
+  });
+
+  it('hides a piece where the ground’s rows close up, going as they close', () => {
+    const { pieces, mesh } = taken();
+    const row = rowBefore(mesh, 806);
+    const [open, pinched] = COVER_PINCHED_SHARE;
+    const stride = 2 * COLUMNS * 3;
+    /** Every piece in the row's gap, with the two rows drawn `share` of their road apart. */
+    const closedTo = (share: number): number[] => {
+      const vertices = mesh.vertices.slice();
+      for (let at = 0; at < stride; at += 1) {
+        const near = vertices[row * stride + at] as number;
+        const far = vertices[(row + 1) * stride + at] as number;
+        vertices[(row + 1) * stride + at] = near + (far - near) * share;
+      }
+      const from = rowAt(mesh, row);
+      // Each where the closed rows put it, so none is hidden for being misplaced.
+      const between = pieces
+        .filter((piece) => rowBefore(mesh, piece.along) === row)
+        .map((piece) => ({ ...piece, z: piece.z - (piece.along - from) * (1 - share) }));
+      expect(between.length).toBeGreaterThan(5);
+      return shows({ ...mesh, vertices }, between);
+    };
+    for (const share of closedTo(1)) expect(share).toBe(1);
+    for (const share of closedTo(open + 0.01)) expect(share).toBe(1);
+    for (const share of closedTo((open + pinched) / 2)) expect(share).toBeCloseTo(0.5, 1);
+    for (const share of closedTo(pinched - 0.01)) expect(share).toBe(0);
+    for (const share of closedTo(0.1)) expect(share).toBe(0);
   });
 });
 

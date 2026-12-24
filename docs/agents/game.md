@@ -2745,7 +2745,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`SCENERY_STOPS_AT.groundCover`, which settles #631:
                         cover near the camera is the first thing the ladder
                         sheds). Pure: seeded candidates a 4 m length of road
-                        (`coverCandidates`), chosen by land class (`COVER_MIX`:
+                        (`coverCandidates`), the lengths counted in RIDE
+                        distance (`coverChunkAt`) so an open-world view change
+                        moves none (#3055; held by `scenery-anchor.test.ts`),
+                        chosen by land class (`COVER_MIX`:
                         fewer in a built-up street, stones only on bare
                         ground, none in water), each with its own reach of 8
                         to 30 m. A length is planned ONCE, as it comes into

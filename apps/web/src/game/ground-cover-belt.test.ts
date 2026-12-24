@@ -277,18 +277,20 @@ describe('the ground cover’s belt — #4642', () => {
     const written = { place: place.version, shape: shape.version, stand: stand.version };
     const firstAlong = place.getZ(0);
     const riderBefore = uniforms['oylCoverRider']?.value as number;
-    // The cards' own distances are from the length of road the rider is in,
-    // so a long ride's stay exact in a float.
+    // The cards' own distances, and the rider's, are from a card near the
+    // rider, so a long ride's stay exact in a float.
+    const base = here.cover.list.pieces[0]?.along ?? 0;
+    expect(Math.abs(base - 800)).toBeLessThan(10);
     const piece = here.cover.list.pieces.find(
       (each) => coverShown(each, NO_SEASON.nature, 0) !== undefined,
     );
-    expect(firstAlong).toBeCloseTo((piece?.along ?? 0) - 800, 3);
-    expect(riderBefore).toBeCloseTo(0.5, 6);
+    expect(firstAlong).toBeCloseTo((piece?.along ?? 0) - base, 3);
+    expect(riderBefore).toBeCloseTo(800.5 - base, 6);
     // Three metres on, in the same length of road: the scene hands the same list.
     const there = frameAt(803.5);
     expect(there.cover.list).toBe(here.cover.list);
     belt.update(there.cover, there.frame.terrain.mesh, NO_SEASON, 0, GROUND);
-    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(3.5, 6);
+    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(803.5 - base, 6);
     expect(place.version).toBe(written.place);
     expect(shape.version).toBe(written.shape);
     expect(place.getZ(0)).toBe(firstAlong);
@@ -299,7 +301,10 @@ describe('the ground cover’s belt — #4642', () => {
     belt.update(next.cover, next.frame.terrain.mesh, NO_SEASON, 0, GROUND);
     expect(place.version).toBe(written.place + 1);
     expect(shape.version).toBe(written.shape + 1);
-    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(0.5, 6);
+    expect(uniforms['oylCoverRider']?.value).toBeCloseTo(
+      804.5 - (next.cover.list.pieces[0]?.along ?? 0),
+      6,
+    );
     belt.dispose();
   });
 

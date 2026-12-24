@@ -484,6 +484,23 @@ describe('what a candidate is dropped for — #4642', () => {
     expect(dropped).toBeGreaterThan(10);
   });
 
+  it('asks about a loop’s ground by the distance round its lap, on any lap', () => {
+    // The water beside a road is held by its distance round one lap.
+    const profile = circuitRoute(120);
+    const lap = Number(profile.totalDistance);
+    const asked: number[] = [];
+    const ground = groundOf(profile, undefined, (_x, _z, _radius, along) => {
+      asked.push(along);
+      return true;
+    });
+    const pieces = coverChunk(ground, Math.floor((lap * 2.5) / COVER_CHUNK_METRES)).pieces;
+    expect(pieces.length).toBeGreaterThan(20);
+    expect(asked).toHaveLength(pieces.length);
+    asked.forEach((along, at) => {
+      expect(along).toBeCloseTo((pieces[at] as CoverPiece).along - 2 * lap, 6);
+    });
+  });
+
   it('asks the ground of every piece, with the piece’s own reach over it, and drops what it refuses', () => {
     const asked: number[] = [];
     const refuseRight: CoverGround['clear'] = (x, _z, radius) => {
@@ -624,15 +641,17 @@ describe('a frame’s cards — #4642', () => {
         yaw: 0.3,
       }),
       piece({ family: 'flower', roll: 0.2, x: 3, z: 4 }),
-      piece({ family: 'leaf', roll: 0.9, x: 5, z: 6, width: 1.1 }),
+      piece({ family: 'leaf', roll: 0.9, x: 5, z: 6, along: 408, width: 1.1 }),
       piece({ family: 'stone', roll: 0.6, x: 7, z: 8, width: 0.9, height: 0 }),
     ];
     const cards = coverCards();
     // Autumn: the flower is over, the leaf is down.
     writeCover(list(pieces, 100), AUTUMN, 0, [0.1, 0.2, 0.05], cards);
     expect(cards.pieces).toEqual([pieces[0], pieces[2], pieces[3]]);
-    expect(cards.base).toBe(100 * COVER_CHUNK_METRES);
-    expect([...cards.place.subarray(0, 4)]).toEqual([1, 2, 3, 12]);
+    // Distances are measured from the first piece's own.
+    expect(cards.base).toBe(403);
+    expect([...cards.place.subarray(0, 4)]).toEqual([1, 2, 0, 12]);
+    expect(cards.place[4 + 2]).toBe(5);
     expect(cards.shape[0]).toBeCloseTo(0.7, 6);
     expect(cards.shape[1]).toBeCloseTo(0.4, 6);
     expect(cards.shape[2]).toBeCloseTo(0.3, 6);
