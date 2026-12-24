@@ -507,6 +507,7 @@ import {
   type HorizonRelief,
   type TerrainMesh,
 } from './landform';
+import { loadPart } from './load-marks';
 import type { EdgeSmoothing, QualitySettings } from './quality';
 import { MOTIONS, motionPose } from './gait';
 import {
@@ -24519,6 +24520,16 @@ export class PeopleBelt {
   readonly bodyCount: number;
   /** Each body's triangles and columns, in the model's order. For the read-back. */
   readonly each: readonly { readonly triangles: number; readonly columns: number }[];
+  /**
+   * The baked animation's texels as they were written, or `undefined` where
+   * the world held no people.
+   *
+   * @test-facing `realistic-textures.test.ts` §"#4709" compares a bake put
+   * down between its bodies with one made in one go
+   */
+  get animationTexels(): Uint16Array | undefined {
+    return (this.#animation?.image as { readonly data?: Uint16Array } | undefined)?.data;
+  }
   readonly #matrix = new Matrix4();
   readonly #position = new Vector3();
   readonly #turn = new Quaternion();
@@ -24536,12 +24547,11 @@ export class PeopleBelt {
    * @param people the people's model and atlas, or `undefined` where the
    * world loaded none (a test's loader): then nobody is drawn near, and the
    * impostors are drawn as before.
-   * @param ride #2722: the rider seated on the bicycle at a crank angle, its
-   * skeleton posed — `RealisticRiderBelt` §`ridingPose` — for the cyclists'
-   * phases of the texture.
+   * @param baked that model's bake ({@link bakedPeopleSteps}), made by the
+   * caller since #4709 so that it can be put down between two bodies;
+   * `undefined` exactly where `people` is.
    */
-  constructor(people: RealisticPeople | undefined, ride: (crankAngle: number) => SkinnedMesh) {
-    const baked = people === undefined ? undefined : bakedPeople(people.scene, ride);
+  constructor(people: RealisticPeople | undefined, baked: BakedPeople | undefined) {
     this.triangles = baked?.triangles ?? 0;
     this.bodyCount = baked?.bodies ?? 0;
     this.each = baked?.each ?? [];
@@ -24954,8 +24964,24 @@ float oylColumnOf(float across) {
  * texture — #1541 — the first of them seated by `ride` at every phase of a
  * crank's turn after that (#2722), and every body's corners written into the
  * slot texture. @see PeopleBelt
+ *
+ * **A body a step — #4709.** It was one step of a view's build, the longest
+ * of them: 200 ms behind the loading screen on a desktop slowed six times.
+ * It can be put down after each body and nowhere else: the model is the
+ * loaded world's, shared by every view, and a body is posed in place and
+ * read back. Each body is put back in its rest pose before its `yield`, so
+ * nothing that runs between two steps meets the model part way through a
+ * stride. The texture is the one a single pass writes: the same bodies in
+ * the same order, each into its own columns.
+ *
+ * @param ride #2722: the rider seated on the bicycle at a crank angle, its
+ * skeleton posed — `RealisticRiderBelt` §`ridingPose` — for the cyclists'
+ * phases of the texture.
  */
-function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh): BakedPeople {
+function* bakedPeopleSteps(
+  scene: Object3D,
+  ride: (crankAngle: number) => SkinnedMesh,
+): Steps<BakedPeople> {
   const people = peopleSourcesOf(scene).map(personColumnsOf);
   if (people.length === 0) throw new Error('the people’s model holds no skinned mesh');
   const most = Math.max(...people.map((person) => person.triangles.length / 3));
@@ -24992,9 +25018,9 @@ function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh)
   // The arms hang this far out from the side when walking.
   const hang = (8 * Math.PI) / 180;
   const scratch = new Vector3();
-  people.forEach((person, body) => {
+  for (const [body, person] of people.entries()) {
     const [part] = person.source.parts;
-    if (part === undefined) return;
+    if (part === undefined) continue;
     const mesh = part.mesh;
     const bones = new Map<string, Bone>();
     for (const bone of person.source.skeleton.bones) bones.set(plainBoneName(bone.name), bone);
@@ -25091,7 +25117,9 @@ function bakedPeople(scene: Object3D, ride: (crankAngle: number) => SkinnedMesh)
       bone.position.copy(restPositions[at] as Vector3);
     });
     scene.updateMatrixWorld(true);
-  });
+    // At rest again: the one place the bake may be put down. @see bakedPeopleSteps
+    yield undefined;
+  }
 
   // #2722: the cyclists' phases — the FIRST person, whose build is the
   // rider's own, each column skinned by the seated rider's skeleton (bone by
@@ -25534,7 +25562,7 @@ export function sceneryCyclistsDrawnOf(view: GameView):
  * people's bodies' material made — #1541, the owner's look of PR #1615, so
  * the browser gate can read whether three compiled them FLAT_SHADED: flat, a
  * body lights each triangle as a facet and never reads the baked smooth
- * normals (@see bakedPeople). Empty before any body is drawn.
+ * normals (@see bakedPeopleSteps). Empty before any body is drawn.
  *
  * @test-facing read by `game-harness.ts` §`peopleProbe`
  */
@@ -32314,7 +32342,8 @@ interface RealisticBelts {
  * structures' pieces (135 ms) the most of it. A ride's view is now built with
  * a task break at each `yield` (`viewInParts`); everything else runs these
  * steps to their end in one go ({@link finished}), so both build the same
- * drawing.
+ * drawing. The people's bake has breaks of its own, one after each body
+ * ({@link bakedPeopleSteps}).
  *
  * ⚠️ **The order is the constructor's, and is not to be changed for a better
  * break.** Three numbers every mesh and material as it is made, and draws in
@@ -32382,7 +32411,13 @@ function* realisticDrawingSteps(
   );
   yield undefined;
   // #2722: the scenery cyclists' bodies seated by the riders' own pose.
-  const people = new PeopleBelt(world.people, (crankAngle) => riders.ridingPose(crankAngle));
+  // #4709: baked a body a step, here where the belt's constructor baked them
+  // in one, so that everything is still made in the order it was.
+  const baked =
+    world.people === undefined
+      ? undefined
+      : yield* bakedPeopleSteps(world.people.scene, (crankAngle) => riders.ridingPose(crankAngle));
+  const people = new PeopleBelt(world.people, baked);
   yield undefined;
   const decorations = new DecorationBelt('realistic');
   const villageHouses = new VillageHouseBelt(world.houses);
@@ -33047,6 +33082,29 @@ export function realisticDrawingOfLoadedWorld(): RealisticDrawing | undefined {
 export function realisticDrawingStepsOfLoadedWorld(): Steps<RealisticDrawing> | undefined {
   const world = realisticWorld;
   return world === undefined ? undefined : realisticDrawingStepsOf(world);
+}
+
+/**
+ * How the loaded world's people stand now: how many bodies the model holds,
+ * and every bone of theirs, its turn and its place, in the model's order.
+ * `undefined` with no world loaded, or one with no people.
+ *
+ * @test-facing `realistic-textures.test.ts` §"#4709" reads it at every place
+ * the drawing's steps can be put down: the model is the world's, shared by
+ * every view, and must be at rest wherever its bake stops
+ */
+export function peoplePoseOfLoadedWorld():
+  { readonly bodies: number; readonly bones: readonly number[] } | undefined {
+  const scene = realisticWorld?.people?.scene;
+  if (scene === undefined) return undefined;
+  const sources = peopleSourcesOf(scene);
+  const bones: number[] = [];
+  for (const { skeleton } of sources) {
+    for (const bone of skeleton.bones) {
+      bones.push(...bone.quaternion.toArray(), ...bone.position.toArray());
+    }
+  }
+  return { bodies: sources.length, bones };
 }
 
 /** The steps of a drawing with no GPU. @see realisticDrawingOfLoadedWorld */
@@ -35573,7 +35631,11 @@ class ThreeGameView implements GameView {
     if (renderer === undefined) {
       return;
     }
+    // #4709: each step timed where the browser's tools read it
+    // (`load-marks.ts`): which of them a tablet's load ends on is not
+    // something a desktop can show.
     try {
+      const staged = loadPart('staging');
       this.#stage(frame);
       // #4682: the first window of shade whole, here where a ride is still
       // loading, so that no ride's first frames are drawn unshaded and its
@@ -35585,29 +35647,38 @@ class ThreeGameView implements GameView {
       // #3287: and the program the batched scenery is drawn with, whether or
       // not this frame holds any of it.
       this.#scatter.warm();
+      staged();
       // Not `compileAsync`: its own poll can neither be stopped nor survive the
       // view going away. @see programsLinked
       // #4709: and a slice a task, not the whole scene in this one.
+      const written = loadPart('programs');
       await compiledInTasks(renderer, this.#scene, this.#camera, () => this.#destroyed);
+      written();
       if (this.#destroyed) {
         return;
       }
+      const linked = loadPart('links');
       await programsLinked(
         renderer.getContext(),
         () => renderer.info.programs ?? [],
         () => this.#destroyed,
       );
+      linked();
       if (this.#destroyed) {
         return;
       }
+      const drawn = loadPart('first-draw');
       renderer.setScissorTest(true);
       renderer.setScissor(0, 0, 1, 1);
       try {
         renderer.render(this.#scene, this.#camera);
       } finally {
         renderer.setScissorTest(false);
+        drawn();
       }
+      const finishedOnGpu = loadPart('gpu');
       await gpuFinished(renderer.getContext());
+      finishedOnGpu();
     } catch {
       // The first frame builds what it needs, as every first frame did before
       // #547. A context lost mid-warm-up is the ordinary way here.
