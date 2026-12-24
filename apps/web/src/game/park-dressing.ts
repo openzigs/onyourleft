@@ -76,7 +76,7 @@ import type { RouteProfile } from '@onyourleft/domain';
 import { LAND_CLASS_CELL_METRES, type LandClassMask, type ParkLook } from './land-class';
 import { distanceToDrawnRoad } from './road-grid';
 import { fieldsOf, PARK_FIELD_CAPACITY } from './park-fields';
-import { golfStandAt, GOLF_STAND_METRES } from './scatter';
+import { golfStandAt, GOLF_STAND_METRES, sameOrigin } from './scatter';
 import { mixInto, slotHash, uniformFrom } from './seeded';
 import type { CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
@@ -424,7 +424,7 @@ function dressingOf(
     known !== undefined &&
     known.land === land &&
     known.profile === profile &&
-    known.origin === origin &&
+    sameOrigin(known.origin, origin) &&
     known.seed === seed
   ) {
     return known;
