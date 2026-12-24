@@ -4445,6 +4445,100 @@ what the GPU's clock and the script time a frame rise by; that Graphics memory r
 does not hold, the ladder already gives the shade up first; ADR 0117's *What would make this
 ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
 
+### #4739's rows — the stretch of a town ride where the slow frames cluster
+
+[#4739](https://github.com/openzigs/onyourleft/issues/4739): on a mapped town loop the tablet's
+frames over 67 ms cluster in about 40 m of road, in both rides of builds that have #4711's soft
+shade and not in the ride before it.
+[Spike 0052](../spikes/0052-slow-frames-on-one-stretch-of-a-town-ride.md) counted the same loop on
+a desktop: that place is the dearest for the graphics chip outside the town centre, because houses
+stand close on both sides of the road, and the shade added 4 to 7 % to the chip's time for a frame
+at every place. **Whether that is what makes the tablet's 83 ms frames is not shown**, and these
+rows are what would show it.
+
+⚠️ **The tablet rows below are empty, and they are the owner's.** The issue says a tablet run needs
+the owner's word, so the lane that wrote the spike ran nothing on the tablet. The place is on a
+rider's own route: where the stretch starts is in the measurement notes kept off GitHub, never
+here.
+
+**Which builds, and why not the two commits either side of #4711's merge.** `627849909` and
+`0b80fbec1` differ by that merge alone, but both are older than #4713, #4718 and #4729, and on such
+builds the first minute of a ride in a town runs at about 25 frames a second with a third of its
+frames late (#4709). A ride started shortly before the stretch could then show late frames there
+for the start's own reasons, in both builds, and hide what the shade does. So the builds here are
+**one commit of today's `main`, three times, differing only in the shade**. They ask whether the
+shade makes the late frames in the app as it is now. Which commit brought them in is the desktop's
+answer (spike 0052 §3), and these rows do not ask it again.
+
+| Build | What is changed, for this reading only and never merged |
+|---|---|
+| `A`, the shade as it ships | Nothing |
+| `B`, no shade at all | `three-renderer.ts` §`withShade` returns the material it is given, and the realistic top rung's `deviceShade` is `false` (`quality.ts` §`REALISTIC_TOP`). Both are needed: with `deviceShade` alone the ground and the road keep the shade's code and read a texture of one texel, so a comparison with that build understates the shade |
+| `L`, the shade given up by the ladder's first step | `deviceShade` is `false` there, and nothing else: spike 0052 §6, way out B |
+
+**Why a long run-in.** The start is better on today's `main` and not gone: at `6e3fde396` 6 to 14 %
+of frames were still late between 15 and 60 s, and a few took over 67 ms in the first four minutes
+(#4709). The mark is measured from 240 s on, so the stretch must come **after** the first 240 s of
+the ride. The minute before the stretch has a column of its own, so that a ride that was still
+starting can be told from one that was not.
+
+**How a ride on the real ride screen is made**, as #4709's were. AH1, AH2, AH3 and AH7 hold as they
+are. The rest differs from the harness page:
+
+1. **Install** a debug build (this part's §"Build and install") under an application id of its own,
+   so that it sits beside the owner's app and touches none of its data. Import the route into it as
+   a file. The layer pattern and `pidof` below take that id.
+2. **In place of AH4**: start the app, forward its WebView's devtools port as AH4 does, and drive the
+   page with `webview-probe.mjs`. Open `#/game?simulate=165&at=…` (`simulated-rider.ts`
+   §`simulatedRiderFromHash`; the value of `at` is in the private notes), choose the route, the
+   realistic world and _Ride with a group_ with seven riders besides the simulated one, and wait until
+   the chooser says the map data is ready. Leave the quality free: no rung is held. Before pressing
+   anything, check that the address still says `simulate=`; no trainer is connected.
+3. **Hand the page a small logger** before the ride starts. It keeps every `requestAnimationFrame`
+   time, the browser's long tasks, and once a second the _to go_ distance the ride screen shows. The
+   last is what says which frames fell on the stretch. It also keeps the time of the press on
+   _Ride_, which the ride's seconds are counted from.
+4. **In place of AH5**: start the sampler about 2 s **before** the press, so the start is in the
+   reading, then press _Ride_, and _Sit in_ 15 s after it. Use a copy of `realistic-sampler.sh` that
+   keeps `latency.txt` and `gpu.txt`, reads the thermal service once a minute, and leaves out `top`
+   and `meminfo`, which can themselves make a frame late. SurfaceFlinger keeps the last 128 presents,
+   so read them at least once a second.
+5. **In place of AH6**: when the sampler is done, read the page's log out through devtools with the
+   page's clock and the browser's monotonic clock side by side, which puts the presents and the
+   page's times on one line. There is no soak line to wait for. Count the time between two presents
+   only where **one** dump holds both, next to each other; anything else is a hole in the sampling. A
+   frame's refreshes are that time over 16.67 ms, rounded.
+
+| Step | What to do |
+|---|---|
+| AH-4739-1 | Build `A`, `B` and `L` from one commit of `main` that has #4729, and write the commit in the rows |
+| AH-4739-2 | Ride each as above, started so that the stretch comes after at least 240 s of riding, and sampled until a minute past it: 360 s does for a 240 s run-in. **The same `at` in all nine rides.** Three rides a build in turns, so that no build is always first: `A B L`, `B L A`, `L A B`. Cool the tablet between rides (AH3). `RUN=4739-A1`–`4739-A3`, `4739-B1`–`4739-B3`, `4739-L1`–`4739-L3` |
+| AH-4739-3 | **Check the run-in before reading the stretch.** Away from the stretch the whole rides had about one frame over 67 ms a minute (14 in 12 minutes at `6e3fde396`). A ride with clearly more than that in the minute before the stretch was not settled: do not count it, and ride all three builds again with a longer run-in |
+| AH-4739-4 | If no ride of any build has a frame over 67 ms on the stretch, the tablet was cooler than it is at that point of a whole ride: make one whole 16-minute ride of each build instead, and say so in the row |
+
+| run | build and commit | over 67 ms in the minute before the stretch | presents / s on the stretch | frames of 3 / 4 / 5 or more refreshes there | over 67 ms there | GPU at its top clock there % | skin start / end °C |
+|---|---|---|---|---|---|---|---|
+| 4739-A1 | `main`, the shade as it ships | | | | | | |
+| 4739-A2 | `main`, the shade as it ships | | | | | | |
+| 4739-A3 | `main`, the shade as it ships | | | | | | |
+| 4739-B1 | `main`, no shade at all | | | | | | |
+| 4739-B2 | `main`, no shade at all | | | | | | |
+| 4739-B3 | `main`, no shade at all | | | | | | |
+| 4739-L1 | `main`, the shade given up by its rung | | | | | | |
+| 4739-L2 | `main`, the shade given up by its rung | | | | | | |
+| 4739-L3 | `main`, the shade given up by its rung | | | | | | |
+
+What to read off them, from the rides whose run-in was settled:
+
+- **The shade is confirmed** if the `A` rides have frames over 67 ms on the stretch and the `B` rides
+  have none, or clearly fewer frames of 3 refreshes or more.
+- **If `A` and `B` have them alike, the spike's reading is wrong** for the tablet: that is a second
+  write-up, not an edit to the first (`docs/agents/conventions.md` §7).
+- **`L` against `A`** is what the ladder's first step down would give back, and **`L` against `B`** is
+  what a rung without the shade still pays for its code. The spike could read neither.
+
+If any ride left the top rung, say so in its row: from there on it had no shade.
+
 ## Part AI — the side camera's picture rate, on the owner's phone ([#1112](https://github.com/openzigs/onyourleft/issues/1112))
 
 **Added 2026-10-04** by #1112. Checked with `grep '^## Part'` for a duplicate letter first — AH was
