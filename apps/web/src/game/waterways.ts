@@ -121,6 +121,15 @@ import {
   type CorridorPoint,
   type RoadCorridor,
 } from './terrain';
+import {
+  NO_WALL_GAPS,
+  gapsOn,
+  joined,
+  outside,
+  type WallGaps,
+  type WallSide,
+  type WallStretch,
+} from './wall-gaps';
 
 /** Half the road. */
 const ROAD_HALF_WIDTH_METRES = ROAD_WIDTH_METRES / 2;
@@ -2556,12 +2565,17 @@ export const MAXIMUM_BRIDGE_PARTS = 128;
  * else: every part here stands beside or under it, at the road's own height
  * read off the same profile, so the parapet follows the deck up and down
  * whatever the route does across the valley.
+ *
+ * #4821: no parapet over `gaps`, where a side street joins the road on the
+ * bridge. The slab, the abutments and the approaches carry the road there as
+ * everywhere, and are whole.
  */
 export function bridgeParts(
   profile: RouteProfile,
   origin: CorridorOrigin,
   corridor: RoadCorridor,
   ways: Waterways,
+  gaps: WallGaps = NO_WALL_GAPS,
 ): readonly BridgePart[] {
   const parts: BridgePart[] = [];
   const first = corridor.centre[0] as CorridorPoint;
@@ -2580,7 +2594,7 @@ export function bridgeParts(
       last.along,
       widen,
     ).slice(0, 1)) {
-      deckPieces(profile, origin, corridor, centre - halfSpan, centre + halfSpan, parts);
+      deckPieces(profile, origin, corridor, centre - halfSpan, centre + halfSpan, parts, { gaps });
       const bed = crossing.waterElevation - STREAM_DEPTH_METRES - origin.elevation;
       const bottom = bed - 1;
       /** From the top of a block under the road down into the bed, at its middle. */
@@ -2876,6 +2890,11 @@ function roadUnder(
  * `options.neighbours` says how long the piece before `from` and after `to`
  * is, where a caller lays a deck a piece a call (`mapped-spans.ts`); a
  * deck's own two ends are square.
+ *
+ * #4821: a wall and its coping are not laid over `options.gaps`, and end
+ * square there: a piece a gap cuts is one box either side of it along the
+ * same chord, and a wall never runs on round a bend further than the gap past
+ * the join. With no gap in it a piece is exactly the box it always was.
  */
 export function deckPieces(
   profile: RouteProfile,
@@ -2890,6 +2909,8 @@ export function deckPieces(
     readonly neighbours?: { readonly before?: number; readonly after?: number };
     /** #4451: how much further below the road each parapet wall is carried, in metres. */
     readonly foot?: number;
+    /** #4821: where a wall is open, for something that joins the road. */
+    readonly gaps?: WallGaps;
   } = {},
 ): void {
   const { roadAt, under } = roadUnder(profile, origin, corridor);
@@ -2929,42 +2950,50 @@ export function deckPieces(
     const nx = -dz / flat;
     const nz = dx / flat;
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2, z: (start.z + end.z) / 2 };
-    for (const side of [1, -1]) {
+    const pieceFrom = from + piece * step;
+    const pieceTo = from + (piece + 1) * step;
+    for (const side of [1, -1] as const) {
       const out = ROAD_HALF_WIDTH_METRES + PARAPET_THICKNESS_METRES / 2;
-      /** A wall `width` across, its middle `lateral` out, run on round the outside of each join. */
-      const wall = (lateral: number, width: number): { along: number; length: number } => {
-        const outer = lateral + width / 2;
-        // In plan; along the piece's own slope it is `length / flat` longer.
-        const back = (joinReach(turnIn, side, outer, flat) * length) / flat;
-        const on = (joinReach(turnOut, side, outer, flat) * length) / flat;
-        return { along: (on - back) / 2, length: length + back + on };
-      };
-      const parapet = wall(out, PARAPET_THICKNESS_METRES);
-      parts.push({
-        x: mid.x + nx * out * side + ax * parapet.along,
-        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 - foot / 2 + ay * parapet.along,
-        z: mid.z + nz * out * side + az * parapet.along,
-        axisX: ax,
-        axisY: ay,
-        axisZ: az,
-        length: parapet.length,
-        width: PARAPET_THICKNESS_METRES,
-        height: PARAPET_HEIGHT_METRES + 0.1 + foot,
-      });
-      // #501: the coping along its top, a little proud of its outer face.
-      const coping = out + COPING_OVERHANG_METRES / 2;
-      const stone = wall(coping, PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES);
-      parts.push({
-        x: mid.x + nx * coping * side + ax * stone.along,
-        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2 + ay * stone.along,
-        z: mid.z + nz * coping * side + az * stone.along,
-        axisX: ax,
-        axisY: ay,
-        axisZ: az,
-        length: stone.length,
-        width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
-        height: COPING_DEPTH_METRES,
-      });
+      const open = gapsOn(options.gaps ?? NO_WALL_GAPS, side);
+      const on = { from: pieceFrom, to: pieceTo, start, end };
+      for (const { near, far, roomBack, roomOn } of wallLengths(profile, origin, open, side, on)) {
+        const share = far - near;
+        const off = ((near + far - 1) / 2) * length;
+        /** A wall `width` across, its middle `lateral` out, run on round the outside of each join. */
+        const wall = (lateral: number, width: number): { along: number; length: number } => {
+          const outer = lateral + width / 2;
+          // In plan; along the piece's own slope it is `length / flat` longer.
+          const back = (Math.min(roomBack, joinReach(turnIn, side, outer, flat)) * length) / flat;
+          const past = (Math.min(roomOn, joinReach(turnOut, side, outer, flat)) * length) / flat;
+          return { along: off + (past - back) / 2, length: length * share + back + past };
+        };
+        const parapet = wall(out, PARAPET_THICKNESS_METRES);
+        parts.push({
+          x: mid.x + nx * out * side + ax * parapet.along,
+          y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 - foot / 2 + ay * parapet.along,
+          z: mid.z + nz * out * side + az * parapet.along,
+          axisX: ax,
+          axisY: ay,
+          axisZ: az,
+          length: parapet.length,
+          width: PARAPET_THICKNESS_METRES,
+          height: PARAPET_HEIGHT_METRES + 0.1 + foot,
+        });
+        // #501: the coping along its top, a little proud of its outer face.
+        const coping = out + COPING_OVERHANG_METRES / 2;
+        const stone = wall(coping, PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES);
+        parts.push({
+          x: mid.x + nx * coping * side + ax * stone.along,
+          y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2 + ay * stone.along,
+          z: mid.z + nz * coping * side + az * stone.along,
+          axisX: ax,
+          axisY: ay,
+          axisZ: az,
+          length: stone.length,
+          width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
+          height: COPING_DEPTH_METRES,
+        });
+      }
     }
     // ⚠️ **Under the road, not under the chord** — #501. A piece is
     // straight between its two ends; where the valley's slope meets its
@@ -2980,6 +3009,100 @@ export function deckPieces(
     if (slab !== undefined) parts.push(slab);
   }
 }
+
+/**
+ * A wall shorter than this is not laid, in metres: **0.25** — #4821. A gap that
+ * ends just past a join leaves the next piece's first centimetres, which are
+ * two boxes for a chip of stone.
+ */
+export const WALL_SLIVER_METRES = 0.25;
+
+/**
+ * How far past a piece of wall a gap is still read, in metres: **4**, as far as
+ * a wall stands from the road's middle. Round a corner a gap beside the next
+ * piece reaches back along this one's face by no more than that.
+ */
+export const WALL_GAP_REACH_METRES = 4;
+
+/** A length of a piece's wall that stands, as shares of the piece's chord. */
+interface WallLength {
+  readonly near: number;
+  readonly far: number;
+  /** How far past the piece's own ends it may run on before the gap there, in metres in plan. */
+  readonly roomBack: number;
+  readonly roomOn: number;
+}
+
+/**
+ * The lengths of wall on `side` of one straight piece of the road that `open`
+ * leaves — #4821; the whole, with room for ever, where none of it is near.
+ *
+ * ⚠️ **A gap is cut where it is on the wall's own line**, not at its distance
+ * along the piece. The wall stands 3.5 to 4 m out from the road's middle along
+ * a straight chord, so round a corner the road's own normal at the gap's edge
+ * meets it up to a metre further on, which was all of the corner left clear.
+ */
+export function wallLengths(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  open: readonly WallStretch[],
+  side: WallSide,
+  piece: {
+    readonly from: number;
+    readonly to: number;
+    readonly start: { readonly x: number; readonly z: number };
+    readonly end: { readonly x: number; readonly z: number };
+  },
+): readonly WallLength[] {
+  const { from, to, start, end } = piece;
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const flat = Math.hypot(dx, dz);
+  /** Where the wall's two faces are along the chord, beside the road at `along`. */
+  const facesAt = (along: number): readonly number[] => {
+    const at = drawnRoadFrame(profile, origin, distanceOnRoute(profile, along));
+    if (at === undefined) return [(along - from) / (to - from)];
+    return WALL_FACES_METRES.map((lateral) => {
+      const x = at.x + at.normalX * lateral * side - start.x;
+      const z = at.z + at.normalZ * lateral * side - start.z;
+      return (x * dx + z * dz) / (flat * flat);
+    });
+  };
+  const cuts: WallStretch[] = [];
+  for (const gap of open) {
+    if (gap.to <= from - WALL_GAP_REACH_METRES || gap.from >= to + WALL_GAP_REACH_METRES) continue;
+    // An edge further off than that is past the piece's end, whichever way the road turns.
+    const near =
+      gap.from <= from - WALL_GAP_REACH_METRES
+        ? Number.NEGATIVE_INFINITY
+        : Math.min(...facesAt(gap.from));
+    const far =
+      gap.to >= to + WALL_GAP_REACH_METRES
+        ? Number.POSITIVE_INFINITY
+        : Math.max(...facesAt(gap.to));
+    if (far > near) cuts.push({ from: near, to: far });
+  }
+  if (cuts.length === 0) return WHOLE_WALL;
+  const lengths: WallLength[] = [];
+  for (const { from: near, to: far } of outside(joined(cuts), 0, 1)) {
+    if ((far - near) * flat < WALL_SLIVER_METRES) continue;
+    const before = cuts.filter((cut) => cut.to <= near).map((cut) => (near - cut.to) * flat);
+    const after = cuts.filter((cut) => cut.from >= far).map((cut) => (cut.from - far) * flat);
+    lengths.push({ near, far, roomBack: Math.min(...before), roomOn: Math.min(...after) });
+  }
+  return lengths;
+}
+
+/** A piece no gap is near. */
+const WHOLE_WALL: readonly WallLength[] = [
+  { near: 0, far: 1, roomBack: Number.POSITIVE_INFINITY, roomOn: Number.POSITIVE_INFINITY },
+];
+
+/** A wall's road face and its coping's outer edge, from the road's middle. */
+const WALL_FACES_METRES: readonly number[] = [
+  ROAD_HALF_WIDTH_METRES,
+  ROAD_HALF_WIDTH_METRES + PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
+];
 
 /** A point of the road, as {@link roadUnder}'s `roadAt` gives it. */
 interface RoadPoint {

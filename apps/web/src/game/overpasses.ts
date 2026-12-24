@@ -176,10 +176,12 @@ import {
   inWater,
   PARAPET_HEIGHT_METRES,
   PARAPET_THICKNESS_METRES,
+  wallLengths,
   waterways,
   type BridgeFinish,
   type BridgePart,
 } from './waterways';
+import { NO_WALL_GAPS, gapsOn, type WallGaps, type WallStretch } from './wall-gaps';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** Half the main carriageway, in metres: **3.5**. */
@@ -1725,15 +1727,30 @@ function spillThrough(
   }
 }
 
-/** An underpass's boxes: the stream bridge's parapets and copings, over the street. @see the header */
+/** How far either side of an underpass's crossing its parapets run, along the road, in metres. */
+function underpassHalf(
+  crossing: GradeCrossing,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): number {
+  const road = roadAt(profile, origin, crossing.along);
+  const sine = crossing.dx * road.normalX + crossing.dz * road.normalZ;
+  return SIDE_ROAD_WIDTHS[crossing.widthClass] / 2 / sine + UNDERPASS_MARGIN_METRES;
+}
+
+/**
+ * An underpass's boxes: the stream bridge's parapets and copings, over the
+ * street — but over none of `gaps`, given in the crossing's own route distance
+ * (#4821: another street joins the road beside the one under it).
+ * @see the header
+ */
 function underpassBoxes(
   crossing: GradeCrossing,
   profile: RouteProfile,
   origin: CorridorOrigin,
+  gaps: WallGaps = NO_WALL_GAPS,
 ): BridgePart[] {
-  const road = roadAt(profile, origin, crossing.along);
-  const sine = crossing.dx * road.normalX + crossing.dz * road.normalZ;
-  const half = SIDE_ROAD_WIDTHS[crossing.widthClass] / 2 / sine + UNDERPASS_MARGIN_METRES;
+  const half = underpassHalf(crossing, profile, origin);
   const pieces = Math.ceil((half * 2) / BRIDGE_PIECE_METRES);
   const step = (half * 2) / pieces;
   const parts: BridgePart[] = [];
@@ -1742,8 +1759,10 @@ function underpassBoxes(
     return { x: frame.x, y: roadHeight(profile, origin, along), z: frame.z };
   };
   for (let piece = 0; piece < pieces; piece += 1) {
-    const from = at(crossing.along - half + piece * step);
-    const to = at(crossing.along - half + (piece + 1) * step);
+    const pieceFrom = crossing.along - half + piece * step;
+    const pieceTo = crossing.along - half + (piece + 1) * step;
+    const from = at(pieceFrom);
+    const to = at(pieceTo);
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const dz = to.z - from.z;
@@ -1753,31 +1772,37 @@ function underpassBoxes(
     const nx = -dz / flat;
     const nz = dx / flat;
     const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, z: (from.z + to.z) / 2 };
-    for (const side of [1, -1]) {
+    for (const side of [1, -1] as const) {
       const out = ROAD_HALF_WIDTH_METRES + PARAPET_THICKNESS_METRES / 2;
-      parts.push({
-        x: mid.x + nx * out * side,
-        y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05,
-        z: mid.z + nz * out * side,
-        axisX: dx / length,
-        axisY: dy / length,
-        axisZ: dz / length,
-        length,
-        width: PARAPET_THICKNESS_METRES,
-        height: PARAPET_HEIGHT_METRES + 0.1,
-      });
-      const coping = out + COPING_OVERHANG_METRES / 2;
-      parts.push({
-        x: mid.x + nx * coping * side,
-        y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2,
-        z: mid.z + nz * coping * side,
-        axisX: dx / length,
-        axisY: dy / length,
-        axisZ: dz / length,
-        length,
-        width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
-        height: COPING_DEPTH_METRES,
-      });
+      const open = gapsOn(gaps, side);
+      const piece = { from: pieceFrom, to: pieceTo, start: from, end: to };
+      for (const { near, far } of wallLengths(profile, origin, open, side, piece)) {
+        const share = far - near;
+        const off = (near + far - 1) / 2;
+        parts.push({
+          x: mid.x + nx * out * side + dx * off,
+          y: mid.y + PARAPET_HEIGHT_METRES / 2 - 0.05 + dy * off,
+          z: mid.z + nz * out * side + dz * off,
+          axisX: dx / length,
+          axisY: dy / length,
+          axisZ: dz / length,
+          length: length * share,
+          width: PARAPET_THICKNESS_METRES,
+          height: PARAPET_HEIGHT_METRES + 0.1,
+        });
+        const coping = out + COPING_OVERHANG_METRES / 2;
+        parts.push({
+          x: mid.x + nx * coping * side + dx * off,
+          y: mid.y + PARAPET_HEIGHT_METRES - COPING_DEPTH_METRES / 2 + dy * off,
+          z: mid.z + nz * coping * side + dz * off,
+          axisX: dx / length,
+          axisY: dy / length,
+          axisZ: dz / length,
+          length: length * share,
+          width: PARAPET_THICKNESS_METRES + COPING_OVERHANG_METRES,
+          height: COPING_DEPTH_METRES,
+        });
+      }
     }
   }
   return parts;
@@ -1833,10 +1858,67 @@ export interface CrossingsInView {
   readonly roads: readonly SideRoad[];
   /** Each overpass's embankment, for the frame's ground (`TerrainFrame.embankments`), in the roads' order. */
   readonly embankments: readonly Embankment[];
+  /** Each crossing drawn and the odometer it is drawn at, in the order of {@link parts} — #4821. */
+  readonly drawn: readonly DrawnCrossing[];
+}
+
+/** One crossing a frame draws. @see CrossingsInView.drawn */
+interface DrawnCrossing {
+  readonly crossing: GradeCrossing;
+  readonly at: number;
+  readonly parts: readonly BridgePart[];
 }
 
 /** No crossing in view. */
-export const NO_CROSSINGS_IN_VIEW: CrossingsInView = { parts: [], roads: [], embankments: [] };
+export const NO_CROSSINGS_IN_VIEW: CrossingsInView = {
+  parts: [],
+  roads: [],
+  embankments: [],
+  drawn: [],
+};
+
+/**
+ * Where the underpasses among `crossings` stand their parapets along the
+ * ridden road, as odometer readings — #4821. None of an overpass: its parapets
+ * are on its own deck.
+ */
+export function underpassWalls(
+  crossings: CrossingsInView,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): readonly WallStretch[] {
+  const walls: WallStretch[] = [];
+  for (const { crossing, at } of crossings.drawn) {
+    if (crossing.grade !== 'tunnel') continue;
+    const half = underpassHalf(crossing, profile, origin);
+    walls.push({ from: at - half, to: at + half });
+  }
+  return walls;
+}
+
+/**
+ * `crossings`' boxes with no underpass's parapet over `gaps` (odometer
+ * readings) — #4821. The same boxes, but for the underpasses a gap is in.
+ */
+export function crossingPartsOutside(
+  crossings: CrossingsInView,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  gaps: WallGaps,
+): readonly BridgePart[] {
+  return crossings.drawn.flatMap(({ crossing, at, parts }) => {
+    if (crossing.grade !== 'tunnel') return parts;
+    const back = (stretches: readonly WallStretch[]): readonly WallStretch[] =>
+      stretches.map(({ from, to }) => ({
+        from: from - at + crossing.along,
+        to: to - at + crossing.along,
+      }));
+    return underpassBoxes(crossing, profile, origin, {
+      right: back(gaps.right),
+      left: back(gaps.left),
+    });
+  });
+}
 
 /**
  * Every crossing within the odometer span `[fromMetres, toMetres)`, widened a
@@ -1875,11 +1957,13 @@ export function gradeCrossingsAt(
   found.sort((a, b) => a.gap - b.gap);
   const most = Math.min(room, OVERPASS_FRAME_PARTS);
   const parts: BridgePart[] = [];
+  const shown: DrawnCrossing[] = [];
   const roads: { road: OverpassRoad; at: number }[] = [];
   for (const { crossing, at } of found) {
     const drawn = crossingBuilt(crossing, profile, origin, seed, land);
     if (parts.length + drawn.parts.length > most) break;
     parts.push(...drawn.parts);
+    shown.push({ crossing, at, parts: drawn.parts });
     if (drawn.road !== undefined) roads.push({ road: drawn.road, at });
   }
   // Along the odometer, not nearest first: the belts rebuild when the order of
@@ -1891,5 +1975,6 @@ export function gradeCrossingsAt(
         parts,
         roads: roads.map((entry) => entry.road.road),
         embankments: roads.map((entry) => entry.road.embankment),
+        drawn: shown,
       };
 }

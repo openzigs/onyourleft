@@ -153,6 +153,7 @@ import {
   type GradeCrossing,
 } from './overpasses';
 import { finished, type Steps } from './steps';
+import { clearRunsUnderRiddenBridge } from './street-grades';
 import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
 import { TURNING_PLACE_STREET_FROM_METRES } from './turning-place';
 import {
@@ -467,6 +468,16 @@ function meetsAtAJunction(
         ? 1
         : 0;
   }
+  // #4821: a street under the ridden road's own bridge has no stub there.
+  clearRunsUnderRiddenBridge(
+    corridor,
+    profile,
+    origin,
+    street.line,
+    points,
+    on,
+    JUNCTION_TOLERANCE_METRES,
+  );
   for (let index = 0; index < count; index += 1) {
     if (on[index] !== 1) continue;
     for (const direction of [1, -1] as const) {

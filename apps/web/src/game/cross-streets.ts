@@ -30,8 +30,10 @@
  *   tile's `is_bridge` and `is_tunnel`) passes over or under the route and
  *   is never a junction, and nor is a `highway` — a motorway or its link —
  *   which a cycling route meets at grade almost never, and whose bridge a
- *   tile may not flag on every way. The route's own grade is not known: a
- *   route crossing a street on its own bridge still gets a junction there.
+ *   tile may not flag on every way. Since #4821 a street on the ground that
+ *   passes under the route's OWN mapped bridge is no junction either
+ *   (`street-grades.ts`, which says what the map cannot tell apart); until
+ *   then the route crossing a street on its own bridge got one there.
  *   Such a street is drawn, as an overpass or an underpass, by
  *   `overpasses.ts` since #2661 — and since #2699 an overpass's road, in this
  *   file's mesh, kept clear of the scenery as a side road is.
@@ -145,6 +147,7 @@ import {
   type Site,
 } from './settlements';
 import { finished, type Steps } from './steps';
+import { clearRunsUnderRiddenBridge } from './street-grades';
 import {
   drawnRoadFrame,
   MARKING_COLOUR,
@@ -991,7 +994,9 @@ export function* mappedJunctionsSteps(
     if (!meetsAtGrade(street)) continue;
     yield undefined;
     const points = resampled(street.line, budget, near);
-    armsLeaving(points, widthClassOf(street), corridor, profile, origin, seed, land, candidates);
+    armsLeaving(points, widthClassOf(street), corridor, profile, origin, seed, land, candidates, {
+      line: street.line,
+    });
   }
   const junctions = grouped(candidates, 'mapped');
   junctionsFound.set(corridor, { profile, land, junctions });
@@ -1129,6 +1134,7 @@ export class JunctionScan {
         seed,
         land,
         reading.candidates,
+        { line: street.line },
       );
     }
     this.lastUnits = units;
@@ -1178,8 +1184,21 @@ function carriedOnto(
   return carried;
 }
 
+/** What {@link armsLeaving} is told of a line besides its points. */
+interface LineEnds {
+  /** Whether its start, or its end, goes on as another line off the ground. */
+  readonly start?: boolean;
+  readonly end?: boolean;
+  /**
+   * #4821: the line's own vertices, where it may pass under the ridden road's
+   * bridge. Absent for a railway: {@link levelCrossings} reads
+   * {@link routeBridges} for itself.
+   */
+  readonly line?: ArrayLike<number>;
+}
+
 /** Neither end of a line goes on off the ground. */
-const UNCAPPED = { start: false, end: false } as const;
+const UNCAPPED: LineEnds = {};
 
 /**
  * Every arm leaving the route along one resampled line, into `candidates`:
@@ -1192,6 +1211,8 @@ const UNCAPPED = { start: false, end: false } as const;
  * without leaving that band — a bridge ending at the road's edge with the
  * track crossing the road straight after it — loses its crossing. No real
  * railway is built that way that this repository knows of.
+ * With `capped.line`, a run that passes under the ridden road's own bridge is
+ * no junction either — #4821 (`street-grades.ts` §`clearRunsUnderRiddenBridge`).
  * @see the header
  */
 function armsLeaving(
@@ -1203,7 +1224,7 @@ function armsLeaving(
   seed: number,
   land: LandClassMask,
   candidates: Candidate[],
-  capped: { readonly start: boolean; readonly end: boolean } = UNCAPPED,
+  capped: LineEnds = UNCAPPED,
 ): void {
   const count = points.length / 2;
   if (count < 2) return;
@@ -1217,6 +1238,17 @@ function armsLeaving(
         ? 1
         : 0;
   }
+  if (capped.line !== undefined) {
+    clearRunsUnderRiddenBridge(
+      corridor,
+      profile,
+      origin,
+      capped.line,
+      points,
+      on,
+      JUNCTION_TOLERANCE_METRES,
+    );
+  }
   // The runs of on points from each end: every point before `head`, and every point after `tail`.
   let head = 0;
   while (head < count && on[head] === 1) head += 1;
@@ -1227,8 +1259,8 @@ function armsLeaving(
     for (const direction of [1, -1] as const) {
       const next = index + direction;
       if (next < 0 || next >= count || on[next] === 1) continue;
-      if (direction === 1 && capped.start && index < head) continue;
-      if (direction === -1 && capped.end && index > tail) continue;
+      if (direction === 1 && capped.start === true && index < head) continue;
+      if (direction === -1 && capped.end === true && index > tail) continue;
       const arm = armFrom(
         points,
         index * 2,
@@ -1578,7 +1610,9 @@ export function mappedTracks(
     const detail = UNPAVED_DETAILS.find((unpaved) => unpaved === path.kindDetail);
     if (detail === undefined) continue;
     const points = resampled(path.line, budget);
-    armsLeaving(points, detail, corridor, profile, origin, seed, land, candidates);
+    armsLeaving(points, detail, corridor, profile, origin, seed, land, candidates, {
+      line: path.line,
+    });
   }
   const junctions = grouped(candidates, 'unpaved');
   tracksFound.set(corridor, { profile, land, junctions });
