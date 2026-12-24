@@ -3705,6 +3705,72 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         call and the clearances keep the scenery off. At most
                         `realistic-budget.ts` §`REALISTIC_RAIL_TRACK_TRIANGLES`
                         a frame, chosen again every 40 m. Page `town=rail`.
+    src/game/turnarounds.ts
+                        where a route turns back at ONE point (#4796): the
+                        one answer the three things below read. ⚠️ **Read
+                        across a step of the grid, not at a sample**: a
+                        profile is its route sampled again every 10 m, so a
+                        recorded turning point lies inside a step as a rule,
+                        and is put back from the chord before the step and
+                        the chord after it (150° or more between them).
+                        §`tipX`/`tipZ` is where the DRAWN road ends, 5 m to
+                        6.3 m short of the turning point. A lap's joint too.
+                        ⚠️ **Kept by the origin's values, never the object**:
+                        a route ride hands over a new origin every frame.
+                        ⚠️ **A route ride only** (§`turningPlaceTurns`): an
+                        open-world view turns round where the rider pressed,
+                        in the middle of a street drawn on both ways.
+                        ⚠️ **A turnaround is not always an END**: hill
+                        repeats with different turning points, or a recording
+                        that steps back, ride on through it on another pass
+                        (§`beyond`). The street and junction readers take
+                        §`roadEndTurns`, which leaves those out over the
+                        whole route; the apron is left out only of a frame
+                        that draws the road on through; a group goes round
+                        either way.
+    src/game/turning-place.ts
+                        the end of a road that turns back (#4796): a round
+                        apron of tarmac about the tip of the fold, level with
+                        the road to 5 m (2 cm over it) and down INTO the
+                        frame's ground, its rim 0.3 m under it at 6.5 m.
+                        ⚠️ **The rim is never set ON the ground**: which of
+                        its vertices are over the carriageway changes from
+                        frame to frame (the fold's far pass is drawn moved
+                        towards the rider's), and a rim on the ground let the
+                        verge through the tarmac beside the road. ⚠️ **A side
+                        road, not a mesh of its own**: `scene.ts` appends it
+                        to the frame's `sideRoads` (`Junction.source`
+                        `'turning'`), so `SideRoadBelt` draws it in its ONE
+                        call (one more only where the frame has no other side
+                        road), 120 triangles a turnaround, `nearby-streets.ts`
+                        §`layOnDrawnGround` lays its rim, and the scenery and
+                        the road's marker posts keep off it. ⚠️ **The
+                        route's own street mapped on past the turn runs out
+                        from under it**: `nearby-streets.ts`
+                        §`fromATurningPlace` draws it from 4.5 m off the tip
+                        (it kept the verge's clearance off the END of the
+                        road, 7.5 m of bare ground, the owner's tablet of
+                        2026-12-24), and `cross-streets.ts`
+                        §`leavesPastATurnaround` makes no junction of it (the
+                        fold's heading swings through half a turn there, and
+                        the same street was a stub across the end or a fork
+                        by where its line lay).
+    src/game/group-turn.ts
+                        how a GROUP RIDE's riders go round a turnaround
+                        (#4796): one arc of 2.3 m about a centre 1.5 m past
+                        the tip, a lane on a circle about the same centre at
+                        0.4 of its distance from the line, the lean the speed
+                        and the circle ask and never past 20°. Drawn across
+                        the fold from their own odometers they stood in each
+                        other. ⚠️ **Only the route's last straight to the
+                        turn is taken as straight** (`turnarounds.ts`
+                        §`before`, 10 m to 20 m): further out a rider stays
+                        on the road and is only moved across it. The chase
+                        camera pivots on the rider (`scene.ts`
+                        §`roundTheGroupTurn`). ⚠️ **A drawing, never
+                        physics, and a group ride only**: a lap race and a
+                        Delivery round still draw a rider on the fold, where
+                        the game's events meet them.
     src/game/nearby-streets.ts
                         nearby streets (#2973) — the mapped `ground` streets
                         off the route drawn out to the fog (400 m): a street

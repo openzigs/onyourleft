@@ -144,6 +144,7 @@ import {
   type DrawnLine,
   type DrawnPoint,
 } from './drawn-line';
+import { GROUP_TURN_REACH_METRES, groupTurnPlace, type GroupTurnPlace } from './group-turn';
 import {
   ROAD_WIDTH_METRES,
   corridorOrigin,
@@ -157,6 +158,8 @@ import {
   type CorridorPoint,
   type RoadCorridor,
 } from './terrain';
+import { turningPlacesAt } from './turning-place';
+import { turnaroundNear, turningPlaceTurns } from './turnarounds';
 import {
   BOUNDARY_KINDS,
   BOUNDARY_RUNS,
@@ -1226,11 +1229,21 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           riderDistance,
           input.landClass ?? NO_LAND_CLASS,
         );
+  // #4796: and a turning place at the end of a road that turns back at one
+  // point. A side road too: the same mesh, the same call, and the scenery
+  // keeps off it.
+  const turningPlaces = turningPlacesAt(
+    input.profile,
+    input.origin,
+    (corridor.centre[0] as CorridorPoint).along,
+    (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+  );
   const streetRoads =
     crossings.roads.length === 0 &&
     nearby.length === 0 &&
     surfaces.length === 0 &&
-    railway.length === 0
+    railway.length === 0 &&
+    turningPlaces.length === 0
       ? crossSideRoads
       : [
           ...crossSideRoads,
@@ -1238,6 +1251,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           ...nearby,
           ...surfaces.map((surface) => surface.road),
           ...railway,
+          ...turningPlaces,
         ];
   // #3106: and every way out of an open-world junction, wherever none of the
   // above draws it — a fork, a street mapped on a bridge — so no way the
@@ -1379,14 +1393,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ground,
     ),
   );
-  const camera = cameraPose(
-    corridor,
-    riderDistance,
-    (riders[0] as PlacedRider).lateral,
-    // #2396: the eye moved off a parked car, where a Delivery round says so.
-    input.cameraLateral,
-    // #2422: on the path the rider is drawn along, where they are drawn on one.
-    drawnPathOf(input),
+  const camera = roundTheGroupTurn(
+    cameraPose(
+      corridor,
+      riderDistance,
+      (riders[0] as PlacedRider).lateral,
+      // #2396: the eye moved off a parked car, where a Delivery round says so.
+      input.cameraLateral,
+      // #2422: on the path the rider is drawn along, where they are drawn on one.
+      drawnPathOf(input),
+    ),
+    riders[0],
   );
   // #2722: the other cyclists on the road, kept clear of the riders. #3095:
   // and along every way out, as the way's own view places them. Read once,
@@ -4127,6 +4144,29 @@ function pivotedOnRider(
   };
 }
 
+/**
+ * `pose` pivoted on a group ride's rider where they are drawn going round a
+ * turnaround (`group-turn.ts`) — #4796, as #3122 pivots it on a rider drawn
+ * round a U-turn of the drawn path: the road's own pose stands behind the
+ * rider's place on the FOLD, which the rider is no longer drawn on, and
+ * swings through half a turn in the fold's last few metres. `pose` itself
+ * everywhere else.
+ */
+export function roundTheGroupTurn(pose: CameraPose, rider: PlacedRider | undefined): CameraPose {
+  const round = rider?.round;
+  if (rider === undefined || round === undefined) return pose;
+  return pivotedOnRider(
+    pose,
+    {
+      x: round.x,
+      y: rider.marker.y,
+      z: round.z,
+      tangent: { headingX: round.headingX, headingZ: round.headingZ },
+    },
+    round.share,
+  );
+}
+
 /** {@link cameraPose} as it is everywhere but round a one-point U-turn. */
 function roadPose(
   corridor: RoadCorridor,
@@ -4609,6 +4649,19 @@ export interface PlacedRider {
   readonly lateral: number;
   /** Where along the route it is drawn, metres — #4363: what the scenery keeps clear of. */
   readonly along: number;
+  /**
+   * #4796: where a group ride's rider is drawn coming up to and going round a
+   * turnaround, the way they face there, and how far their place is the
+   * turn's (`group-turn.ts` §`GroupTurnPlace.share`); absent everywhere else.
+   * What the chase camera pivots on. @see roundTheGroupTurn
+   */
+  readonly round?: {
+    readonly x: number;
+    readonly z: number;
+    readonly headingX: number;
+    readonly headingZ: number;
+    readonly share: number;
+  };
 }
 
 /** One rider before it is placed: who, how far, and how fast. */
@@ -4835,12 +4888,26 @@ function ridersOnTheRoad(
       (rider.distance >= first.along && rider.distance <= last.along),
   );
   return ordered.map((rider) => {
-    const across = line === undefined ? STRAIGHT_DOWN_THE_MIDDLE : lateralOf(rider, ordered, line);
+    const laned = line === undefined ? STRAIGHT_DOWN_THE_MIDDLE : lateralOf(rider, ordered, line);
+    // #4796: a group ride's rider coming up to a turnaround is moved across
+    // the road to where the turn has their lane, and turned into the move.
+    const round =
+      line === undefined ? undefined : groupTurnOf(input, corridor, rider, laned.metres);
+    const across =
+      round === undefined
+        ? laned
+        : {
+            metres: laned.metres + (round.lateral - laned.metres) * round.share,
+            rate: laned.rate + (round.lateral - laned.metres) * round.shareRate,
+          };
     const lateral = across.metres;
     // The COMBINED lean the physics asks for, split into the bicycle's and the
     // body's — #546. @see RiderMarker.lean
     // #2456: and a steered rider's lean into a lane change, on top of the bend's.
-    const bend = line === undefined ? 0 : leanAt(line, rider.distance, rider.speed);
+    const roadBend = line === undefined ? 0 : leanAt(line, rider.distance, rider.speed);
+    // #4796: round a turnaround, a group ride's rider leans as the arc they
+    // are drawn on asks, not as a line with no radius at its one point does.
+    const bend = round === undefined ? roadBend : roadBend + (round.lean - roadBend) * round.share;
     const ridden = bicycleRoll(line === undefined ? 0 : withSteeringLean(rider, bend));
     // #2454: the rider's own crash in a Delivery round, drawn as a fall and a
     // getting back up, on top of the lean the ride asks for.
@@ -4862,12 +4929,13 @@ function ridersOnTheRoad(
     // #2493: and let go of as the rider falls, straight on the ground and back
     // as they rise, as the stroke is.
     const steer = drawnSteer(rider, bend) * (1 - held);
-    const placed = markerAt(corridor, rider.distance, rider.kind, across, roll, line, {
+    const onTheRoad = markerAt(corridor, rider.distance, rider.kind, across, roll, line, {
       // #625: the stroke's motion, faded out as a bend parks the cranks.
       pedalling: rider.pedalling ? pedallingShare(roll.bicycle) * (1 - held) : 0,
       rideSeconds: rideClock,
       riding: ridingOf(rider, input.profile),
     });
+    const placed = round === undefined ? onTheRoad : drawnRound(onTheRoad, round);
     // Under a millionth of a radian is straight: `leanAt` leaves 10⁻¹⁹ on a straight.
     const steered = Math.abs(steer) < 1e-6 ? placed : { ...placed, steer };
     // #2493: and the body's own part of it, where motion is not reduced: the
@@ -4921,8 +4989,70 @@ function ridersOnTheRoad(
             },
       lateral,
       along: rider.distance,
+      ...(round === undefined || !(round.share > 0)
+        ? {}
+        : {
+            round: {
+              x: placed.x,
+              z: placed.z,
+              headingX: placed.headingX,
+              headingZ: placed.headingZ,
+              share: round.share,
+            },
+          }),
     };
   });
+}
+
+/**
+ * Where a group ride's rider is drawn going round a turnaround — #4796,
+ * `group-turn.ts`: `undefined` for every other ride, for an open-world view
+ * (`turnarounds.ts` §`turningPlaceTurns`), and further than
+ * {@link GROUP_TURN_REACH_METRES} from one. Moved with the road where the
+ * road was moved (@see movedBy), as a rider on a drawn path is — but not on
+ * the arc, which is on the turning place, and that is never moved.
+ *
+ * ⚠️ **A group ride only.** A lap race and a Delivery round draw a rider
+ * where the game's own events meet them (@see easingLine), and a rider moved
+ * onto an arc would be hit by a van drawn beside them.
+ */
+function groupTurnOf(
+  input: SceneInput,
+  corridor: RoadCorridor,
+  rider: Rider,
+  lane: number,
+): GroupTurnPlace | undefined {
+  if (input.groupRide !== true) return undefined;
+  const turns = turningPlaceTurns(input.profile, input.origin);
+  if (turns.length === 0) return undefined;
+  const near = turnaroundNear(input.profile, turns, rider.distance, GROUP_TURN_REACH_METRES);
+  if (near === undefined) return undefined;
+  const place = groupTurnPlace(near.turn, near.offset, lane, rider.speed);
+  if (place === undefined) return undefined;
+  const shift = movedBy(corridor, rider.distance);
+  return shift === NOT_MOVED
+    ? place
+    : { ...place, x: place.x + shift.x * place.out, z: place.z + shift.z * place.out };
+}
+
+/**
+ * `marker`, drawn on the road, moved {@link GroupTurnPlace.placed} of the way
+ * to where the turn draws it, and turned as far towards the way it goes
+ * there — #4796. The marker's own height: the road's at its odometer.
+ */
+function drawnRound(marker: RiderMarker, round: GroupTurnPlace): RiderMarker {
+  const share = round.placed;
+  if (!(share > 0)) return marker;
+  const headingX = marker.headingX + (round.headingX - marker.headingX) * share;
+  const headingZ = marker.headingZ + (round.headingZ - marker.headingZ) * share;
+  const length = Math.hypot(headingX, headingZ);
+  return {
+    ...marker,
+    x: marker.x + (round.x - marker.x) * share,
+    z: marker.z + (round.z - marker.z) * share,
+    headingX: length > 1e-6 ? headingX / length : round.headingX,
+    headingZ: length > 1e-6 ? headingZ / length : round.headingZ,
+  };
 }
 
 /**

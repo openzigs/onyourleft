@@ -120,6 +120,8 @@ const SIDE_ROAD_SURFACE: Readonly<Record<Junction['source'], SurfaceName>> = {
   street: 'nearby street or way out',
   unpaved: 'unpaved track',
   rail: 'railway track',
+  // #4796: a turning place is the end of the ridden road itself.
+  turning: 'ridden road',
 };
 
 /** How far off a surface's edge a tree is still measured, metres: past it, it is simply clear. */
