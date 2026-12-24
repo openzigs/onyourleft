@@ -130,6 +130,7 @@ import {
 } from './realistic-bytes-testing';
 import { STRUCTURE_KINDS } from './scatter';
 import { shadeWindowBytes } from './shade-window';
+import { SURFACE_NOISE_BYTES } from './surface-noise';
 import { BOUNDARY_PIECE_METRES, STRUCTURE_MAX_ITEMS } from './settlements';
 import { SCENERY_MODELS } from './scenery-models';
 import { BUILT_KINDS } from './buildings';
@@ -1724,6 +1725,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_SHADE_WINDOW_BYTES +
       // #4642: and the ground cover's picture, painted at load, at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
+      // #4688: and the road's and the ground's noise, 256 KiB, made on first use.
+      SURFACE_NOISE_BYTES +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);

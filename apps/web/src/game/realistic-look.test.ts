@@ -566,8 +566,11 @@ describe('the road’s program — #4639', () => {
     expect(noTone.fragment).toContain('oylTarmac(');
     expect(bare.fragment).not.toContain('oylTarmac');
     expect(new Set([drawn.key, noHue.key, noTone.key, bare.key]).size).toBe(4);
-    // The road before #4639 is the program it was, under the key it had.
-    expect(bare.key).toBe('oyl-photographic-road-worn|oyl-texture-lod-bias|oyl-atmosphere');
+    // The road before #4639 is the program it was, under the key it had, but
+    // for its paint's noise, which every worn road reads off #4688's table.
+    expect(bare.key).toBe(
+      'oyl-photographic-road-worn|oyl-noise-table|oyl-texture-lod-bias|oyl-atmosphere',
+    );
     // With no wear there is no tone to add: the same program whatever is asked.
     expect(road(false, true, true, true).key).toBe(road(false, true, true, false).key);
     expect(road(false, true, true, true).fragment).not.toContain('oylTarmacTone');
@@ -999,10 +1002,10 @@ describe('the ground under snow — #4710', () => {
     expect(fragment.lastIndexOf('if (oylGroundSnow > 0.0) {', toned)).toBeGreaterThan(
       fragment.indexOf('float oylMacro = '),
     );
-    // The snow's tone reads no noise of its own: the two reads the grass's tone made.
-    expect(
-      fragment.slice(fragment.indexOf('float oylMacro = '), grass).split('oylNoise('),
-    ).toHaveLength(3);
+    // The snow's tone reads no noise of its own: the one read the grass's tone made.
+    const tones = fragment.slice(fragment.indexOf('float oylMacro = '), grass);
+    expect(tones.split('oylGrassMacro(')).toHaveLength(2);
+    expect(tones).not.toContain('oylNoise(');
     // Without the variation there is no tone, the grass's or the snow's; the grain's fade stays.
     const plain = snowed(ALL_SURFACES, false);
     expect(plain.fragment).not.toContain('oylSnowedTone');

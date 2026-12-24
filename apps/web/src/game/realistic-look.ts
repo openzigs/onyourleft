@@ -350,7 +350,7 @@ export const TARMAC_GLSL = `vec3 oylTarmac( vec3 tinted, vec3 mean ) {
 
 /**
  * How much the tarmac's tone drifts along the road, as a share either way:
- * **0.03**, over patches about 9 m and 37 m across ({@link TARMAC_TONE_SCALES}).
+ * **0.03**, over patches about 9 m and 36 m across ({@link TARMAC_TONE_SCALES}).
  *
  * ⚠️ It is one more term of the road's wear, inside the wear's own clamp
  * (`road-wear.ts` §`MAXIMUM_WEAR_SHARE`, 0.04), so with a wheel track or a
@@ -360,8 +360,14 @@ export const TARMAC_GLSL = `vec3 oylTarmac( vec3 tinted, vec3 mean ) {
  */
 export const TARMAC_TONE_SHARE = 0.03;
 
-/** The tarmac tone's two noise scales, in cycles a metre. @see TARMAC_TONE_SHARE */
-export const TARMAC_TONE_SCALES: readonly [number, number] = [0.11, 0.027];
+/**
+ * The tarmac tone's two noise scales, in cycles a metre, and the share of
+ * each. The second is a quarter of the first (0.027 until #4688), so that a
+ * whole number of both fits the table they are read off (`surface-noise.ts`).
+ * @see TARMAC_TONE_SHARE
+ */
+export const TARMAC_TONE_SCALES: readonly [number, number] = [0.11, 0.0275];
+export const TARMAC_TONE_SHARES: readonly [number, number] = [0.7, 0.3];
 
 /**
  * Where the tarmac's tone fades out, metres in front of the camera: its
@@ -399,8 +405,14 @@ export const TARMAC_TONE_GLSL = `float oylTarmacTone( float macro, float near ) 
 export const GRASS_TONE_LUSH: LinearColour = [0.8, 0.9, 0.92];
 export const GRASS_TONE_DRY: LinearColour = [1.2, 1.1, 1.08];
 
-/** The grass tone's two noise scales, in cycles a metre: patches about 22 m and 77 m across. */
-export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.013];
+/**
+ * The grass tone's two noise scales, in cycles a metre: patches about 22 m
+ * and 79 m across, and the share of each. The second is 9/32 of the first
+ * (0.013, 77 m, until #4688), so that a whole number of both fits the table
+ * they are read off (`surface-noise.ts`).
+ */
+export const GRASS_TONE_SCALES: readonly [number, number] = [0.045, 0.01265625];
+export const GRASS_TONE_SHARES: readonly [number, number] = [0.6, 0.4];
 
 /**
  * Where the grass's tone fades to the plain colour, metres in front of the
