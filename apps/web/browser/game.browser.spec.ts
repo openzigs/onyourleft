@@ -4131,6 +4131,13 @@ const SHADE_PROBE_SAMPLES = 20;
 const SHADE_DRAWN_SHARE = 0.5;
 
 /**
+ * #4644: the most of its unshaded luminance a rider's back in a whole shadow may
+ * keep, **0.7**. It kept 0.57 on 2026-12-24, 0.81 with the shade taken off its
+ * sunlight and the sky's, and all of it until #4644.
+ */
+const RIDER_SHADED_SHARE = 0.7;
+
+/**
  * #4682: how much lighter than the file's whole shadow the ground deep in a
  * tree's own may be, as a share of its unshaded luminance: **0.05**, the
  * softened texture's last few hundredths short of whole.
@@ -5826,6 +5833,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(shade.fileShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     expect(shade.fileOpenLargest).toBe(0);
     expect(shade.fileBakes).toBe(0);
+    // #4644: and the same shade is on a rider in it, whose back the sky still
+    // lights, and is not on one across the road.
+    expect(shade.riderSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.riderShaded).toBeLessThan(RIDER_SHADED_SHARE);
+    expect(shade.riderShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
+    expect(shade.riderOpenLargest).toBe(0);
     // Under the tree the ground is as dark as under the file's whole shadow or
     // darker, the leaves overhead taking some of the sky's light too, and is no hole.
     expect(shade.shadedSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
@@ -6343,12 +6356,14 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   const RIDER_SHADOW_FILL_BELOW = 0.6;
   /**
    * The silhouette's darkness where it covers the ground wholly, as the share
-   * of the ENCODED pixel it takes away — `contact-shadow.ts`
-   * §`CONTACT_SHADOW_DARKNESS`, written here a second time on purpose, as
-   * #620's `GROUND_BLOB_STATED` is. ± 0.05 is a CHOSEN tolerance, #620's.
+   * of the ENCODED pixel it takes away — since #4644 what a tree's shadow takes
+   * off the same road in this frame's light (`rider-light.ts`
+   * §`shadowDarkness`; 0.45 whatever the light until then), written here a
+   * second time on purpose, as #620's `GROUND_BLOB_STATED` is. ± 0.05 is a
+   * CHOSEN tolerance, #620's.
    * #872's review: a floor on the shape alone passed a black shadow.
    */
-  const RIDER_SHADOW_STATED = 0.45;
+  const RIDER_SHADOW_STATED = 0.48;
   const RIDER_SHADOW_WINDOW = [RIDER_SHADOW_STATED - 0.05, RIDER_SHADOW_STATED + 0.05] as const;
 
   test('turns the realistic rider’s legs with the cranks, and holds them when the cadence goes — #369, #349', async ({

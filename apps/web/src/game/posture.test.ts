@@ -38,6 +38,11 @@ import {
   ridingEffort,
   trackPosture,
   wantedPosture,
+  emptyStrokeTracker,
+  STROKE_EASE_SECONDS,
+  trackStroke,
+  ARM_SOFT_FROM,
+  softReach,
 } from './posture';
 
 /** A rider at 85 rpm and 200 W on the flat at 9 m/s: the hoods. */
@@ -404,5 +409,58 @@ describe('each stance — #1999', () => {
     expect(of('standing').hipZ).toBeGreaterThan(hoods.hipZ + 0.1);
     expect(of('standing').standing).toBe(1);
     expect(hoods.standing).toBe(0);
+  });
+});
+
+describe('the stroke’s motion, eased in and out — #4644', () => {
+  it('starts and stops over the ride’s clock, and never in one frame', () => {
+    const tracker = emptyStrokeTracker();
+    expect(trackStroke(tracker, 0, 10)).toBe(0);
+    let last = 0;
+    let frames = 0;
+    for (let seconds = 10 + 1 / 60; last < 1; seconds += 1 / 60) {
+      const share = trackStroke(tracker, 1, seconds);
+      expect(share - last).toBeLessThanOrEqual(1 / 60 / STROKE_EASE_SECONDS + 1e-9);
+      expect(share).toBeGreaterThan(last);
+      last = share;
+      frames += 1;
+    }
+    expect(frames).toBe(Math.ceil(STROKE_EASE_SECONDS * 60 - 1e-6));
+    const stopped = 10 + frames / 60;
+    expect(trackStroke(tracker, 0, stopped + STROKE_EASE_SECONDS / 4)).toBeCloseTo(0.75, 6);
+    expect(trackStroke(tracker, 0, stopped + STROKE_EASE_SECONDS)).toBeCloseTo(0, 6);
+  });
+
+  it('follows a bend’s slower fade exactly, and takes the first frame and a new ride at once', () => {
+    const tracker = emptyStrokeTracker();
+    expect(trackStroke(tracker, 1, 50)).toBe(1);
+    expect(trackStroke(tracker, 0.98, 50.1)).toBeCloseTo(0.98, 12);
+    // The clock gone back is another ride.
+    expect(trackStroke(tracker, 0, 3)).toBe(0);
+  });
+
+  it('holds while the ride is held, and refuses what is not a share', () => {
+    const tracker = emptyStrokeTracker();
+    trackStroke(tracker, 1, 5);
+    expect(trackStroke(tracker, 0, 5)).toBe(1);
+    expect(trackStroke(tracker, 0, Number.NaN)).toBe(1);
+    expect(trackStroke(tracker, Number.NaN, 60)).toBe(0);
+    expect(trackStroke(tracker, 9, 120)).toBe(1);
+  });
+});
+
+describe('an arm near its full reach — #4644', () => {
+  it('reaches exactly as asked until just short of straight, and never past it', () => {
+    expect(softReach(0.4, 0.5)).toBe(0.4);
+    expect(softReach(ARM_SOFT_FROM * 0.5, 0.5)).toBeCloseTo(ARM_SOFT_FROM * 0.5, 12);
+    expect(softReach(0.5, 0.5)).toBeGreaterThan(0.496);
+    expect(softReach(0.5, 0.5)).toBeLessThan(0.5);
+    let last = 0;
+    for (let asked = 0.45; asked < 0.56; asked += 0.001) {
+      const drawn = softReach(asked, 0.5);
+      expect(drawn).toBeGreaterThan(last);
+      expect(drawn).toBeLessThan(0.5);
+      last = drawn;
+    }
   });
 });

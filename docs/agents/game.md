@@ -537,7 +537,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         §`RiderSilhouetteBelt`): the rider's side view made
                         once, thrown along the sun each frame by a shader whose
                         TypeScript twin is `silhouetteCoverage`, and which the
-                        browser gate holds to that twin. ⚠️ **The ghost casts no MAP shadow
+                        browser gate holds to that twin. Since #4644 as soft
+                        and as dark as the trees' shade beside it, and lost
+                        inside that shade, with a contact under the tyres
+                        whatever the light. ⚠️ **The ghost casts no MAP shadow
                         either**, and did until #547: it shares the rider's
                         meshes, so `three-renderer.ts` §`RiderBelt` hands the
                         pass the casters only, by this file's table. The ride's
@@ -910,6 +913,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its programs reading one texel that says "no shade";
                         the last rung builds its code out with the surface
                         detail.
+                        Since #4644 the riders, their bicycles and the people
+                        read it too, at the VERTEX and never the fragment, and
+                        take the ground's own light from below:
+                        `rider-light.ts`, which also holds a rider's shadow's
+                        darkness, the tyres' contact, the cloth's folds and nap
+                        and the skin's bleed, each with its TypeScript twin.
                         ⚠️ **Since #618 its textures stay compressed on the
                         GPU** (ADR 0026 D-8's 2026-09-27 amendment): KTX2,
                         transcoded by three's `KTX2Loader` to ETC2 and ASTC on
