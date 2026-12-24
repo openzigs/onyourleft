@@ -74,6 +74,7 @@ import {
 } from './land-class';
 import {
   ROAD_CLEARANCE_METRES,
+  groundHeightReader,
   horizonRelief,
   standingOnGround,
   terrainCorridor,
@@ -237,6 +238,7 @@ import {
   PARKED_CAR_CELL_METRES,
   parkedCarsAt,
   parkedCarsSeenFrom,
+  parkedCarsStoodAsBefore,
   type ParkedCarsInView,
 } from './parked-cars';
 import {
@@ -1822,6 +1824,14 @@ let lastParked:
  * rider. That is a distance a car and no planning; it hands back the list it
  * was handed until a car's level changes, so every frame between hands the
  * view the same object and its belt rebuilds nothing.
+ *
+ * #4720: a plan stands each car on the ground THIS frame draws, which begins
+ * `terrain.ts` §`VIEW_BEHIND_METRES` behind the rider. A car the ground's
+ * near end has passed keeps the height and the pitch the plan before gave it
+ * (`parked-cars.ts` §`parkedCarsStoodAsBefore`), and is not stood again at
+ * the height of the ground's edge, which moves on with the rider. Only from
+ * a plan of the same road, corridor, buildings, streets and seed: another
+ * ride's cars stand on another ground.
  * @see SceneFrame.parkedCars
  */
 function parkedCars(
@@ -1844,18 +1854,19 @@ function parkedCars(
   // The rider's place on the road, and not the camera's: a lane change moves no wheel.
   const rider = drawnRoadPosition(input.profile, input.origin, riderDistance);
   const last = lastParked;
-  if (
+  // The plan before this one, where it was of this ride.
+  const before =
     last !== undefined &&
     last.profile === input.profile &&
     last.corridor === corridor &&
     last.buildings === buildings &&
     last.streets === streets &&
-    last.seed === seed &&
-    last.cellX === cellX &&
-    last.cellZ === cellZ
-  ) {
-    const seen = parkedCarsSeenFrom(last.view, rider.x, rider.z);
-    if (seen !== last.view) lastParked = { ...last, view: seen };
+    last.seed === seed
+      ? last
+      : undefined;
+  if (before?.cellX === cellX && before.cellZ === cellZ) {
+    const seen = parkedCarsSeenFrom(before.view, rider.x, rider.z);
+    if (seen !== before.view) lastParked = { ...before, view: seen };
     return seen;
   }
   const { profile, origin } = input;
@@ -1884,7 +1895,13 @@ function parkedCars(
     about.x,
     about.z,
   );
-  const view = parkedCarsSeenFrom(planned, rider.x, rider.z);
+  // #4720: a car this frame draws no ground under stands as the plan before stood it.
+  const stood = parkedCarsStoodAsBefore(
+    planned,
+    before?.view,
+    (x, z) => !Number.isNaN(groundHeightReader(drawn)(x, z)),
+  );
+  const view = parkedCarsSeenFrom(stood, rider.x, rider.z);
   lastParked = { profile, corridor, buildings, streets, seed, cellX, cellZ, view };
   return view;
 }
