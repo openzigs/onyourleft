@@ -57,7 +57,13 @@ export const HILLS_REPEATS = 2;
 /** How far above the eye the picture reaches, in degrees: past the highest crest there is. */
 export const HILLS_TOP_DEGREES = 12;
 
-/** Four bytes a texel, and a third more for its smaller copies. */
+/**
+ * What the picture holds on the GPU: four bytes a texel, and a third more for
+ * its smaller copies.
+ *
+ * @test-facing held by `far-hills.test.ts` inside `realistic-budget.ts`
+ * §`REALISTIC_FAR_HILLS_BYTES`; nothing at run time asks what it holds
+ */
 export function hillsPictureBytes(): number {
   return Math.ceil((HILLS_PICTURE_WIDTH * HILLS_PICTURE_HEIGHT * 4 * 4) / 3);
 }
@@ -586,7 +592,7 @@ export function hillColours(
     scaled(green, OF_GROUND.turned),
     0.55 * autumn,
   );
-  const pale = scaled(green, between(OF_GROUND.pale, OF_GROUND.stubble, autumn) as HillColour);
+  const pale = scaled(green, between(OF_GROUND.pale, OF_GROUND.stubble, autumn));
   const white = (colour: HillColour, most: number): HillColour =>
     between(colour, ground, Math.min(1, snow) * most);
   return {
@@ -612,6 +618,16 @@ export const NEAR_RIDGE_HAZE_SHARE = 0.28;
 
 /** How far over the ring's own crest a stand of trees may reach, in degrees. Never under it (#544). */
 export const HILLS_TREE_LINE_DEGREES = 0.35;
+
+/**
+ * How much of what the air has left of the far ridge it takes by the crest,
+ * and over how many degrees under it: **0.5**, over **3**. The top of a hill
+ * is the furthest of it, and with it a hill in shade and under wood ends
+ * nearer the sky's light than the ground's, which is #544's measure of a crest
+ * with no hard edge (`game.browser.spec.ts` §`CONVERGED_SHARE`).
+ */
+export const CREST_HAZE_SHARE = 0.5;
+export const CREST_HAZE_DEGREES = 3;
 
 /**
  * Where the mist at the hills' foot starts to clear, in degrees under the eye,
@@ -696,10 +712,11 @@ export const hillsFragmentGlsl = (radius: number): string => /* glsl */ `
 		vec2 oylFrom = vOylHillAt.zw;
 		float oylLie = ( 2.0 * oylPicture.a - 1.0 ) * dot( vec2( - oylFrom.y, oylFrom.x ), oylHillSun );
 		oylLand *= max( 1.0 + ${glsl(HILLS_SUN_RELIEF)} * oylLie - ${glsl(HILLS_SUN_RELIEF / 4)} * dot( oylFrom, oylHillSun ), 0.35 );
+		float oylOver = ( vOylHillAt.y - vOylHillLand.w ) / ${glsl(radius * TANGENT_A_DEGREE)};
 		float oylHaze = mix( ${glsl(NEAR_RIDGE_HAZE_SHARE)}, oylHillHaze, oylPicture.b );
+		oylHaze = mix( oylHaze, 1.0, ${glsl(CREST_HAZE_SHARE)} * oylPicture.b * smoothstep( ${glsl(-CREST_HAZE_DEGREES)}, 0.0, oylOver ) );
 		oylHaze = mix( 1.0, oylHaze, ( 1.0 - exp( - max( oylUp + ${glsl(HILLS_MIST_FROM_DEGREES)}, 0.0 ) / ${glsl(HILLS_MIST_DEGREES)} ) ) * ( 1.0 - vOylHillLand.z ) );
 		diffuseColor.rgb = mix( oylLand, vOylHillFoot, oylHaze );
-		float oylOver = ( vOylHillAt.y - vOylHillLand.w ) / ${glsl(radius * TANGENT_A_DEGREE)};
 		float oylStand = texture2D( oylHillPicture, vec2( vOylHillAt.x * ${glsl(HILLS_REPEATS)}, ( vOylHillLand.w - oylHillEye ) / ${glsl(radius * TANGENT_A_DEGREE * HILLS_TOP_DEGREES)} ) ).g;
 		float oylTrees = ${glsl(HILLS_TREE_LINE_DEGREES)} * smoothstep( -0.1, 0.5, oylStand + vOylHillLand.x - 1.0 ) * ( 1.0 - vOylHillLand.z );
 		diffuseColor.a = clamp( ( oylTrees - oylOver ) / max( fwidth( oylOver ), 1e-4 ) + 1.0, 0.0, 1.0 );

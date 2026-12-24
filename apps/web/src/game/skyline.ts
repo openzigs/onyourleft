@@ -205,7 +205,7 @@ const BAND_METRES = 10;
 
 /** How each plan's height counts and how many triangles its shape is, worked out once a set of buildings. */
 interface SkylineFacts {
-  /** The height of the ground each stands on. @see groundUnder */
+  /** The height of the ground each stands on. @see groundBeneath */
   readonly ground: Float32Array;
   readonly tallness: Float32Array;
   readonly triangles: Uint16Array;
@@ -219,7 +219,7 @@ const factsOf = new WeakMap<MappedBuildings, SkylineFacts>();
  * one's is the nearest building's that does stand on the ground, so the top of
  * a tower mapped in parts comes into sight with the rest of it.
  */
-function groundUnder(plans: readonly FootprintPlan[]): Float32Array {
+function groundBeneath(plans: readonly FootprintPlan[]): Float32Array {
   const stands = (plan: FootprintPlan): boolean => plan.triangles.plinth.length > 0;
   return Float32Array.from(plans, (plan) => {
     if (stands(plan)) return plan.base;
@@ -244,7 +244,7 @@ function skylineFacts(buildings: MappedBuildings): SkylineFacts {
   const known = factsOf.get(buildings);
   if (known !== undefined) return known;
   const { plans } = buildings;
-  const ground = groundUnder(plans);
+  const ground = groundBeneath(plans);
   const facts = {
     ground,
     tallness: Float32Array.from(plans, (plan, at) =>

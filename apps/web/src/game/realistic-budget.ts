@@ -1689,7 +1689,7 @@ export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
  * some two hundred buildings' walls and roofs, INSIDE the structures' own term
  * ({@link MAPPED_BUILDING_TRIANGLES}): it is only ever given what the
  * mapped buildings, the frame's other structures and the billboards leave of
- * that (`three-renderer.ts` §`RealisticDrawing.updateMapped`), so the fullest
+ * that (`three-renderer.ts` §`RealisticDrawing.updateScenery`), so the fullest
  * frame is no fuller for it and no ceiling moved.
  */
 export const REALISTIC_SKYLINE_TRIANGLES = 6_000;

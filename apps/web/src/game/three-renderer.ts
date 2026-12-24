@@ -3712,6 +3712,17 @@ export class ScatterBelt {
     return drawn;
   }
 
+  /** How many triangles the last frame submitted — #4643. None is a batch's: no realistic structure is one. */
+  get triangles(): number {
+    let submitted = 0;
+    for (const mesh of this.#meshes.values()) {
+      if (mesh.count === 0) continue;
+      const { geometry } = mesh;
+      submitted += (mesh.count * (geometry.index ?? geometry.getAttribute('position')).count) / 3;
+    }
+    return submitted;
+  }
+
   /**
    * How many of a kind's instances the last frame drew sheared along the
    * ground — #4774, read off the matrices the GPU is handed.
@@ -28544,6 +28555,13 @@ export class RealisticStructureBelts {
     for (const { belt } of this.#belts) belt.update(items, pose, sheared);
   }
 
+  /** How many triangles the last frame submitted, every surface together — #4643. */
+  get triangles(): number {
+    let submitted = 0;
+    for (const { belt } of this.#belts) submitted += belt.triangles;
+    return submitted;
+  }
+
   /** How many of a kind the last frame drew sheared, off its first surface's belt — #4774. @see ScatterBelt.shearedOf */
   shearedOf(kind: StructureKind): number {
     const first = this.#first.get(kind);
@@ -32773,22 +32791,6 @@ export function refillMappedBuildings(
   return items - Math.ceil(stats.triangles / structure);
 }
 
-/**
- * How many structure items the town in the distance leaves free of what the
- * mapped buildings and the frame's own structures do not take — #4643: **2**.
- */
-const SKYLINE_SPARE_ITEMS = 2;
-
-/**
- * How many structure items the town in the distance is given however many
- * structures the frame has — #4643: **6**, a sixth of the top rung's
- * (`REALISTIC_STRUCTURE_ITEMS`). A road between fields has walls and fences
- * enough to take the whole term, and with none left a town would be hidden by
- * its own approach. What gives way is the structure belt's last: the lengths
- * of fence farthest from the rider.
- */
-const SKYLINE_LEAST_ITEMS = 6;
-
 /** {@link MappedBuildingBelt.needsRefill}'s list of candidates, reused. */
 const ASKED: number[] = [];
 
@@ -32895,15 +32897,21 @@ export class SkylineBelt {
 
   /**
    * Draws what is past `belt`'s buildings, seen from `(x, z)`, in at most
-   * `room()` triangles, asked only when the shapes are chosen again. `late` as
+   * `room` triangles. Chosen again a stride on, when the belt draws other
+   * buildings, and on a frame with less room than is drawn. `late` as
    * {@link SkylineShapes.choose} has it.
    */
-  update(belt: MappedBuildingBelt, x: number, z: number, room: () => number, late = false): void {
+  update(belt: MappedBuildingBelt, x: number, z: number, room: number, late = false): void {
     const shapes = this.#shapes;
-    if (belt !== this.#belt || belt.refills !== this.#refill || shapes.due(belt.buildings, x, z)) {
+    if (
+      belt !== this.#belt ||
+      belt.refills !== this.#refill ||
+      shapes.vertices > room * 3 ||
+      shapes.due(belt.buildings, x, z)
+    ) {
       this.#belt = belt;
       this.#refill = belt.refills;
-      shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room(), late);
+      shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room, late);
       const { geometry } = this.#mesh;
       geometry.setDrawRange(0, shapes.vertices);
       for (const attribute of Object.values(geometry.attributes) as BufferAttribute[]) {
@@ -33864,6 +33872,9 @@ class RealisticDrawing {
   #mappedReach: number = MAPPED_BUILDING_REACH_METRES;
   /** #4643: the town in the distance, made with the mapped buildings' materials, and whether the rung draws it. */
   #skyline: SkylineBelt | undefined;
+  /** Where this frame's distance is measured from, and its billboards; no place on one with no mapped buildings. */
+  #skylineFrom: { readonly x: number; readonly z: number } | undefined;
+  #billboards = 0;
   /** Whether a frame has been drawn with no mapped buildings: they came, or will, while it rode. */
   #drawnUnmapped = false;
   #skylineOn = true;
@@ -34096,6 +34107,7 @@ class RealisticDrawing {
     }
     this.structures.update(this.#procedural, pose, sheared);
     this.primitives.update(items, pose);
+    this.#updateSkyline();
   }
 
   /** The procedural structures' budget: the rung's, inside the mapped buildings' and the village models' shares. */
@@ -34187,7 +34199,7 @@ class RealisticDrawing {
   ): void {
     if (view === undefined || !this.#mappedOn) {
       this.#mapped?.setCarried(view !== undefined);
-      this.#skyline?.hide();
+      this.#skylineFrom = undefined;
       this.#capStructures(Number.POSITIVE_INFINITY);
       this.#drawnUnmapped = true;
       return;
@@ -34226,7 +34238,9 @@ class RealisticDrawing {
       this.#structureItems,
     );
     if (cap !== undefined) this.#mappedCap = cap;
-    this.#capStructures(this.#mappedCap - this.#updateSkyline(this.#mapped, eye ?? view));
+    this.#capStructures(this.#mappedCap);
+    this.#skylineFrom = eye ?? view;
+    this.#billboards = billboards;
     this.#mapped.clearOf(near);
   }
 
@@ -34256,39 +34270,28 @@ class RealisticDrawing {
   }
 
   /**
-   * Draws the town past `belt`'s buildings — #4643 — and returns the structure
-   * items it takes of what they left ({@link #mappedCap}), each priced as they
-   * are. It is given what the structures drawn on the last frame leave of that,
-   * less {@link SKYLINE_SPARE_ITEMS}, so a structure coming into view before it
-   * is chosen again is still drawn; and never less than
-   * {@link SKYLINE_LEAST_ITEMS}, which in fenced country are the farthest
-   * lengths of fence.
+   * Draws the town past the mapped buildings — #4643 — in what this frame's
+   * buildings, structures and billboards leave of the structures' own term
+   * (`realistic-budget.ts` §`MAPPED_BUILDING_TRIANGLES`), counted in the
+   * triangles they submit and not at the price of the heaviest. So the term
+   * holds on every frame, and no wall, fence or house gives way to a town
+   * a kilometre off. Called once the frame's structures are placed.
    */
-  #updateSkyline(
-    belt: MappedBuildingBelt,
-    eye: { readonly x: number; readonly z: number },
-  ): number {
+  #updateSkyline(): void {
     const skyline = this.#skyline;
-    if (skyline === undefined) return 0;
-    if (!this.#skylineOn || !belt.drawing) {
+    const belt = this.#mapped;
+    const eye = this.#skylineFrom;
+    if (skyline === undefined) return;
+    if (!this.#skylineOn || belt === undefined || eye === undefined || !belt.drawing) {
       skyline.hide();
-      return 0;
+      return;
     }
-    skyline.update(
-      belt,
-      eye.x,
-      eye.z,
-      () =>
-        Math.min(
-          this.#mappedCap,
-          Math.max(
-            SKYLINE_LEAST_ITEMS,
-            this.#mappedCap - this.structures.drawnItems - SKYLINE_SPARE_ITEMS,
-          ),
-        ) * REALISTIC_TRIANGLES.structure,
-      this.#drawnUnmapped,
-    );
-    return Math.ceil(skyline.triangles / REALISTIC_TRIANGLES.structure);
+    const term =
+      (Math.min(this.#structureItems, REALISTIC_STRUCTURE_ITEMS) - this.#billboards) *
+      REALISTIC_TRIANGLES.structure;
+    const room =
+      term - belt.stats.triangles - this.villageHouses.stats.triangles - this.structures.triangles;
+    skyline.update(belt, eye.x, eye.z, Math.max(0, room), this.#drawnUnmapped);
   }
 
   /** Holds the procedural structures to `cap` items. @see updateMapped */

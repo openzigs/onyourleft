@@ -39,7 +39,7 @@ const buildings = mappedBuildingsOf(
   footprintPlans(city.corridor, landClassMask(city.corridor), city.profile, city.origin).plans,
 );
 const at = (along: number) => drawnRoadPosition(city.profile, city.origin, along);
-const room = (): number => REALISTIC_SKYLINE_TRIANGLES;
+const room = REALISTIC_SKYLINE_TRIANGLES;
 
 const made: { dispose(): void }[] = [];
 function kept<Made extends { dispose(): void }>(each: Made): Made {
@@ -111,7 +111,7 @@ describe('the town in the distance as it is drawn — #4643', () => {
     expect(material.transparent).toBe(false);
     expect(material.depthTest).toBe(true);
     expect(material.depthWrite).toBe(false);
-    expect(breathesTheAir(material as never)).toBe(true);
+    expect(breathesTheAir(material)).toBe(true);
   });
 
   it('marks exactly the buildings the mapped buildings’ belt draws, so each is handed over', () => {
@@ -141,20 +141,22 @@ describe('the town in the distance as it is drawn — #4643', () => {
     }
   });
 
-  it('is chosen again as soon as the belt draws other buildings, and otherwise only every stride', () => {
+  it('is chosen again every stride, and at once where the belt draws other buildings or the frame has less room', () => {
     const { skyline, belt } = seenFrom(1_050);
-    let asked = 0;
-    const counting = (): number => {
-      asked += 1;
-      return REALISTIC_SKYLINE_TRIANGLES;
-    };
     const { x, z } = at(1_050);
-    skyline.update(belt, x, z + 5, counting);
-    expect(asked).toBe(0);
-    skyline.update(belt, x, z + 25, counting);
-    expect(asked).toBe(1);
+    const version = (): number =>
+      (skyline.mesh.geometry.getAttribute('position') as unknown as { version: number }).version;
+    const chosen = version();
+    skyline.update(belt, x, z + 5, room);
+    expect(version()).toBe(chosen);
+    skyline.update(belt, x, z + 25, room);
+    expect(version()).toBe(chosen + 1);
     belt.refill(x, z + 25, MAPPED_BUILDING_TRIANGLES, 1);
-    skyline.update(belt, x, z + 26, counting);
-    expect(asked).toBe(2);
+    skyline.update(belt, x, z + 26, room);
+    expect(version()).toBe(chosen + 2);
+    const less = skyline.triangles - 100;
+    skyline.update(belt, x, z + 27, less);
+    expect(version()).toBe(chosen + 3);
+    expect(skyline.triangles).toBeLessThanOrEqual(less);
   });
 });

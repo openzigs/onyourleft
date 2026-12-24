@@ -306,8 +306,7 @@ describe('nothing in the distance pops — #4643', () => {
     const { step } = ridden(
       () => NONE,
       () => buildings,
-      // Down by a structure's worth every fifty metres, to the least it is ever given
-      // (`three-renderer.ts` §`SKYLINE_LEAST_ITEMS`).
+      // Down by a structure's worth every fifty metres, to six.
       (along) => Math.max(6, 9 - Math.floor((along - 300) / 50)) * REALISTIC_TRIANGLES.structure,
     );
     expect(step).toBeLessThan(GENTLE);

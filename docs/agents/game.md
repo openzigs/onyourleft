@@ -2867,6 +2867,51 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         page publishes `groundCover: { pieces, triangles }`.
                         ⚠️ Not done here: softened path edges and new kerbs
                         (#4642's second criterion).
+    src/game/far-hills.ts
+                        the hills on the horizon drawn as land (#4643), the
+                        realistic world only and every rung but its last
+                        (`surfaceDetail`). The SAME ring, the same call and
+                        the same triangles (`HorizonRing`): what is new is its
+                        material (`three-renderer.ts` §`FarHills`), which
+                        reads a picture of ridge behind ridge, fields and
+                        woods, 2 048 × 128, PAINTED once with the first
+                        realistic frame (no file, no licence row; the stylised
+                        world never paints it). How much of it is wood, fields
+                        or water in each direction is the MAP's (`hillsLand`,
+                        off the ride's land-class mask, read every 200 m and
+                        blended between, so it never steps); a ride with no
+                        map is a third wood. Its colours are the ground's own
+                        under the frame's light, season and snow
+                        (`hillColours`), its haze the fog's own colour, more
+                        with each ridge and at each foot. ⚠️ **Solid at and
+                        under the ring's crest** (#544): only trees over it
+                        are cut out. Both programs stand in the scene from the
+                        first realistic frame (`HorizonRing.readyLand`), so a
+                        rung's step builds none.
+    src/game/skyline.ts
+                        the town in the distance (#4643): the ride's OWN
+                        mapped buildings past where the belt draws them whole,
+                        as plain hazed walls and roofs at their true place,
+                        size and height, windows melting into the wall as they
+                        shrink. Nothing is invented: no mapped town, no
+                        skyline. To 1 300 m, and a tower to 1 800
+                        (`skylineTallness`); on a free ride, no further than
+                        its buildings are planned
+                        (`MappedBuildings.plannedReach`). Drawn by
+                        `three-renderer.ts` §`SkylineBelt` in ONE call of at
+                        most 6 000 triangles, and those only out of what the
+                        frame's buildings, fences and houses leave of the
+                        structures' own term (`RealisticDrawing`
+                        §`#updateSkyline`): it takes nothing from them and
+                        moves no ceiling. **Nothing pops**: a shape's cover is
+                        worked out from distance alone (`skylineCover`, and
+                        its GLSL held to it), a building passes from its shape
+                        to the belt's own between 290 and 380 m, and a map
+                        taken up mid-ride (#4408) comes out of the haze as the
+                        rider rides. Shed at rung 2
+                        (`SCENERY_STOPS_AT.skyline`). The realistic page's
+                        `town=skyline` is open country with a made-up city a
+                        kilometre off.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming
