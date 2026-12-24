@@ -208,7 +208,7 @@ describe('the air both forms of a building stand in — #4643', () => {
     const fog = shader.fragmentShader;
     expect(fog.match(/fogFactor =/g)).toHaveLength(2);
     expect(fog).toMatch(
-      /#ifdef OYL_FAR_AIR\s+oylDensity \*= oylFogEased\(vFogDepth, oylFogEase\);/,
+      /#ifdef OYL_FAR_AIR\s+float oylDepth = oylFogEased\(vFogDepth, oylFogEase\);/,
     );
     expect(fog.match(/oylFogColour, (.*)\);/g)).toEqual(['oylFogColour, fogFactor);']);
     expect(shader.uniforms).toHaveProperty('oylFogEase');

@@ -296,6 +296,20 @@ describe('the haze over the far hills — #4643', () => {
     expect(HILLS_MIST_GLSL).toContain('oylHillMist );');
   });
 
+  it('is thicker up the nearest ridge than at its foot, so no wood on it is as dark as the ground (#544)', () => {
+    const near = HILLS_RIDGES.length - 1;
+    let read = 0;
+    for (let column = 0; column < HILLS_PICTURE_WIDTH; column += 16) {
+      const top = ridgeCrest(near, (column + 0.5) / HILLS_PICTURE_WIDTH);
+      if (top < 0.6) continue;
+      read += 1;
+      const foot = texel(column, rowAt(-0.5), BLUE);
+      expect(foot).toBeGreaterThanOrEqual(40);
+      expect(texel(column, rowAt(top - 0.2), BLUE)).toBeGreaterThan(foot + 5);
+    }
+    expect(read).toBeGreaterThan(50);
+  });
+
   it('has land in the picture under the eye’s level, where a brow lets the rider see it', () => {
     const { data, width, height } = hillsPicture();
     const rows = Math.floor(

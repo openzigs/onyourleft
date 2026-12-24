@@ -310,10 +310,14 @@ function writeLand(
   const stand = ridge.stands.at(column) * 0.66 + ridge.copses.at(column) * 0.34;
   const wood = stand * 0.62 + uniformFrom(field, 1) * 0.19 + ridge.crowns.at(column) * 0.19;
   // Mist lies at the foot of each ridge, behind the crest of the one before it.
+  // The nearest keeps its own as it climbs away from the ground's end, and a
+  // little more, so that a wood on it is never as dark as the ground (#544).
   const away =
     at === 0
       ? 0.8 + 0.2 * Math.min(1, Math.max(0, (degrees - 3.5) / 2.5))
-      : ridge.away + 0.16 * Math.min(1, below / 1.4);
+      : at === HILLS_RIDGES.length - 1
+        ? 0.16 + 0.1 * Math.min(1, Math.max(0, degrees / 1.2))
+        : ridge.away + 0.16 * Math.min(1, below / 1.4);
   // Which way the ground falls: with its ridge, and with folds of its own.
   const next = (column + FALL_COLUMNS) % HILLS_PICTURE_WIDTH;
   const fold = ridge.folds.at(column) - ridge.folds.at(next);

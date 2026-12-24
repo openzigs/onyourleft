@@ -11980,11 +11980,11 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
   #ifdef FOG_EXP2
     float oylDensity = fogDensity * (1.0 + (oylValleyHaze - 1.0) * oylBelow);
     #ifdef OYL_FAR_AIR
-      oylDensity *= oylFogEased(vFogDepth, oylFogEase);
+      float oylDepth = oylFogEased(vFogDepth, oylFogEase);
     #else
-      oylDensity *= vFogDepth;
+      float oylDepth = vFogDepth;
     #endif
-    float fogFactor = 1.0 - exp(- oylDensity * oylDensity);
+    float fogFactor = 1.0 - exp(- oylDensity * oylDensity * oylDepth * oylDepth);
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
