@@ -110,6 +110,12 @@ LEAF_CELLS = 4
 # A leaf's card, in metres: its cell is twice as wide as tall, and the blade is the right-hand half of it.
 LEAF_CARD = (0.2, 0.1)
 
+# The share of a scan's radius its plant is set down by, where that is not all
+# of it: the heliophila trails a few bare stems far past its flowers, and kept
+# whole inside the frame every plant stood on the one spot in its middle. A
+# trailing stem may end at the tile's margin.
+CORE = {"flower_heliophila": 0.4}
+
 LEAVES = "LeafSet028"
 ROCKS = "rock_moss_set_02"
 
@@ -131,9 +137,9 @@ LAYOUT = {
     "fringe": ("side", True, False, [(G1, TINY, 170, (1.0, 1.7)), (G1, SMALL, 44, (0.5, 0.75)), (GB, ["seedling_a", "seedling_b", "seedling_c", "seedling_d"], 14, (0.7, 1.0))]),
     "weeds": ("side", False, False, [("dandelion_01", ["c_LOD0", "d_LOD0", "e_LOD0"], 4, (0.8, 1.0))]),
     "clover": ("side", False, False, [("celandine_01", ["a_LOD0", "b_LOD0", "e_LOD0"], 4, (0.6, 0.85))]),
-    "flowers-white": ("side", False, False, [("flower_heliophila", ["small"], 3, (0.7, 0.95))]),
-    "flowers-yellow": ("side", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 3, (0.8, 1.0)), ("celandine_01", ["c_LOD0", "d_LOD0"], 2, (0.7, 0.9))]),
-    "flowers-violet": ("side", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 5, (0.7, 0.95))]),
+    "flowers-white": ("side", False, False, [("flower_heliophila", ["small"], 5, (0.4, 0.68)), (G1, TINY, 16, (0.9, 1.4))]),
+    "flowers-yellow": ("side", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 3, (0.8, 1.0)), ("celandine_01", ["c_LOD0", "d_LOD0"], 2, (0.7, 0.9)), (G1, TINY, 12, (0.9, 1.4))]),
+    "flowers-violet": ("side", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 5, (0.7, 0.95)), (G1, TINY, 16, (0.9, 1.4))]),
     "leaves": ("top", False, False, [(LEAVES, [], 18, (0.55, 0.85))]),
     "leaves-few": ("top", False, False, [(LEAVES, [], 7, (0.55, 0.85))]),
     "stones": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 7, (0.022, 0.05))]),
@@ -372,7 +378,7 @@ for index, (name, wide, tall) in enumerate(TILES):
                 lift = 0.002 + 0.0015 * len(placed)
             else:
                 source = objects[(scan, suffixes[int(numbers.random() * len(suffixes))])]
-                radius = source["radius"] * scale
+                radius = source["radius"] * scale * CORE.get(scan, 1.0)
                 item = bpy.data.objects.new(f"{name}-{each}", source.data)
                 item.data.materials[0] = materials[(scan, dry and (scan, True) in materials)]
                 lift = 0.0

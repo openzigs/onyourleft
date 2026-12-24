@@ -56,7 +56,7 @@
  * tuft stands in it, only grit, a low weed and the fringe at the road's edge.
  * So is a lawn ({@link COVER_LAWNS}). Past them the grass is a meadow's, in
  * patches ({@link coverPatch}): thick in one place and thin in the next, tall
- * and gone to seed where it is thickest. And most of the candidates within
+ * and gone to seed where it is thickest. And half of the candidates within
  * {@link COVER_BOUNDARY_PULL_METRES} of a fence, a hedge, a wall or a post are
  * MOVED to its foot and grow rough there, which is where a mower does not
  * reach ({@link CoverGround.boundary}).
@@ -93,7 +93,7 @@
  *
  * ## By season
  *
- * {@link coverShown}: flowers until autumn, fallen leaves in it, more dry
+ * {@link coverShown}: flowers until autumn, fallen leaves only in it, more dry
  * grass as the year goes on, and little of anything under snow.
  *
  * Pure: no three, no DOM, no clock.
@@ -457,11 +457,11 @@ export const COVER_PATH_PULL_METRES = 0.5;
 /**
  * How near a fence, a hedge, a wall or a post a candidate may be moved to
  * its foot, in metres: **1.1**; and the share of the candidates that near
- * that are: **0.7**, so the ground beside a fence is not swept bare to dress
+ * that are: **0.5**, so the ground beside a fence is not swept bare to dress
  * its foot. @see CoverGround.boundary
  */
 export const COVER_BOUNDARY_PULL_METRES = 1.1;
-export const COVER_BOUNDARY_PULL_SHARE = 0.7;
+export const COVER_BOUNDARY_PULL_SHARE = 0.5;
 
 /**
  * How far from the FACE of a fence, a hedge or a wall, or of a post, a piece
@@ -1233,8 +1233,9 @@ export function coverCandidates(
       if (!(uniformFrom(base, STREAM.family) >= 1 - COVER_VERGE_GRIT_SHARE)) continue;
       family = 'stone';
     }
-    // What grows at the foot of a fence is grass and weeds: nobody mows there, and little flowers.
-    if (rooted && family !== 'weed') family = 'grass';
+    // What grows at the foot of a fence is grass, weeds and the wild flowers
+    // no mower reaches: no leaf is laid and no stone is swept there.
+    if (rooted && (family === 'leaf' || family === 'stone')) family = 'grass';
     // Mown grass is the ground's own photograph: no tuft stands in it.
     if (family === 'grass' && form === 'mown') continue;
     const span = spanOf(uniformFrom(base, STREAM.size));
@@ -1472,9 +1473,14 @@ export function flowerShare(nature: Nature, snow: number): number {
   return (1 - nature.autumn) * (1 - nature.winter) * (1 - snowBuried(snow));
 }
 
-/** The share of the fallen leaves that lie: **0.06** all year, and all of them in autumn; none under snow. */
+/**
+ * The share of the fallen leaves that lie: all of them in autumn, **0.06**
+ * left at the height of winter, and none in spring and summer or under snow.
+ * They are photographs of leaves just turned, and a few lying orange on
+ * July's grass read as litter.
+ */
 export function leafShare(nature: Nature, snow: number): number {
-  return Math.max(0.06, nature.autumn) * (1 - snowBuried(snow));
+  return Math.max(nature.autumn, 0.06 * nature.winter) * (1 - snowBuried(snow));
 }
 
 /**
@@ -1545,13 +1551,32 @@ export function coverShown(
 export const DRY_GRASS: LinearColour = [0.15, 0.125, 0.06];
 
 /**
+ * How much lighter than its photograph each tile that is not grass is drawn:
+ * {@link COVER_GRASS_LIFT}'s reason, for what is not tinted the ground's
+ * colour. The scans are of shaded undergrowth and wet rock, and laid beside
+ * the ground's own photograph unlifted a dandelion's leaves were a black
+ * stain on the grass and the verge's grit a scratch on the soil. The leaves
+ * are as light as the ground already.
+ */
+export const COVER_PHOTO_LIFT: Readonly<Partial<Record<CoverTile, number>>> = {
+  weeds: 1.7,
+  clover: 1.7,
+  'flowers-white': 1.5,
+  'flowers-yellow': 1.6,
+  'flowers-violet': 1.7,
+  stones: 2,
+  grit: 2.8,
+};
+
+/**
  * What a piece's tile is multiplied by, linear. A tile of grass is grey about
  * {@link COVER_GRASS_MEAN} ({@link GRASS_TILES}), so it is given a colour
  * over that mean: the route's own grass (`ground`, which `world.ts` chose),
  * so the cover is the colour of the ground it stands in; or
  * {@link DRY_GRASS} for a tile of dry grass, and for `dry` of the mown grass
  * and the fringe (the season's {@link dryShare}), which have no dry tile of
- * their own. Every other tile is its photograph's colour. Each is varied by
+ * their own. Every other tile is its photograph's colour, lifted
+ * ({@link COVER_PHOTO_LIFT}). Each is varied by
  * up to 15 % either way from the piece's roll.
  */
 export function coverTint(
@@ -1561,7 +1586,10 @@ export function coverTint(
   dry = 0,
 ): LinearColour {
   const vary = 0.85 + 0.3 * ((roll * 3.17) % 1);
-  if (!GRASS_TILES.has(tile)) return [vary, vary, vary];
+  if (!GRASS_TILES.has(tile)) {
+    const own = vary * (COVER_PHOTO_LIFT[tile] ?? 1);
+    return [own, own, own];
+  }
   const grass =
     DRY_TILES.has(tile) || (!COVER_GREEN_TILES.has(tile) && roll < dry) ? DRY_GRASS : ground;
   const lift = (COVER_GRASS_LIFT * vary) / COVER_GRASS_MEAN;

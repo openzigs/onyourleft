@@ -469,13 +469,14 @@ describe('at the foot of what a frame carries — #4642', () => {
     'a circuit, lapped',
     'the fixture preset’s climb',
     'a town with parks',
-  ])('gathers rough grass and weeds at the feet on %s, and stands nothing inside one', (name) => {
+  ])('gathers what a mower leaves at the feet on %s, and stands nothing inside one', (name) => {
     const ride = CENSUS_RIDES.find((each) => each.name === name) as CensusRide;
     const input: CensusInput = { ...ride.input(), groundCover: true };
     const [least, most] = COVER_BOUNDARY_FOOT_METRES;
     let pieces = 0;
     let atFoot = 0;
-    let rough = 0;
+    let wild = 0;
+    let flowers = 0;
     let beyond = 0;
     const to = ride.to ?? input.profile.totalDistance;
     for (let distance = ride.from ?? 0; distance <= to; distance += 2 * STAND_STEP_METRES) {
@@ -488,9 +489,8 @@ describe('at the foot of what a frame carries — #4642', () => {
         expect(off).toBeGreaterThanOrEqual(least - 1e-6);
         if (off <= most + 1e-6) {
           atFoot += 1;
-          if (piece.family === 'weed' || (piece.family === 'grass' && piece.form === 'rough')) {
-            rough += 1;
-          }
+          if (piece.family === 'flower') flowers += 1;
+          if (['weed', 'flower'].includes(piece.family) || piece.form === 'rough') wild += 1;
         } else if (off < 2 * most) beyond += 1;
       }
     }
@@ -499,8 +499,10 @@ describe('at the foot of what a frame carries — #4642', () => {
     // what the strip of the same width next out from it does.
     expect(atFoot).toBeGreaterThan(200);
     expect(atFoot).toBeGreaterThan(beyond * 4);
-    // And what grows there is rough grass and weeds.
-    expect(rough).toBeGreaterThan(atFoot * 0.9);
+    // And what grows there is rough grass, weeds and the odd wild flower.
+    expect(wild).toBeGreaterThan(atFoot * 0.9);
+    expect(flowers).toBeGreaterThan(0);
+    expect(flowers).toBeLessThan(atFoot * 0.3);
   });
 });
 

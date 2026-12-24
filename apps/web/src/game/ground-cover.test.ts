@@ -92,6 +92,7 @@ import {
   coverTilesOf,
   coverTilt,
   coverTint,
+  COVER_PHOTO_LIFT,
   dryShare,
   flowerShare,
   fringeLines,
@@ -744,7 +745,7 @@ describe('the road’s edge, a path’s, and the foot of a fence — #4642', () 
     }
   });
 
-  it('gathers rough grass and weeds at the foot of a fence, a hedge, a wall or a post: on either side, never inside it', () => {
+  it('gathers rough grass, weeds and wild flowers at the foot of a fence, a hedge, a wall or a post: on either side, never inside it', () => {
     // A fence along the road 4 m from its edge on the right, 5 cm thick.
     const fenceX = ROAD_EDGE + 4;
     const half = 0.05;
@@ -771,13 +772,15 @@ describe('the road’s edge, a path’s, and the foot of a fence — #4642', () 
       expect(off).toBeGreaterThanOrEqual(half + least - 1e-9);
       sides.add(Math.sign(each.x - fenceX));
     }
-    // Nobody mows there, and little flowers: rough grass and weeds, but for
-    // the few pieces that were drawn there anyway and left where they were.
-    const rough = atFoot(fenced).filter(
-      (each) => each.family === 'weed' || (each.family === 'grass' && each.form === 'rough'),
-    );
-    expect(rough.length).toBeGreaterThan(atFoot(fenced).length * 0.9);
-    expect(rough.some((each) => each.family === 'weed')).toBe(true);
+    // Nobody mows there: rough grass, weeds and wild flowers, but for the few
+    // leaves and stones that were drawn there anyway and left where they were.
+    const count = (family: CoverPiece['family']): number =>
+      atFoot(fenced).filter((each) => each.family === family).length;
+    const grown = count('grass') + count('weed') + count('flower');
+    expect(grown).toBeGreaterThan(atFoot(fenced).length * 0.9);
+    expect(count('grass')).toBeGreaterThan(grown * 0.6);
+    expect(count('weed')).toBeGreaterThan(0);
+    expect(count('flower')).toBeGreaterThan(grown * 0.05);
     expect([...sides].sort()).toEqual([-1, 1]);
     // It does not sweep the verge bare: of the pieces within the pull, some stay where they were drawn.
     const within = (pieces: readonly CoverPiece[]): number =>
@@ -787,7 +790,7 @@ describe('the road’s edge, a path’s, and the foot of a fence — #4642', () 
       }).length;
     expect(within(fenced)).toBeGreaterThan(within(open) * 0.15);
     expect(within(fenced)).toBeLessThan(within(open) * 0.5);
-    expect(COVER_BOUNDARY_PULL_SHARE).toBe(0.7);
+    expect(COVER_BOUNDARY_PULL_SHARE).toBe(0.5);
     // A piece moved to a foot keeps the road's own frame: its place is still
     // an offset from the road, which is what keeps it off the carriageway.
     const { profile, origin } = groundOf();
@@ -927,11 +930,13 @@ describe('what the season shows — #4642', () => {
     expect(fading).toBeLessThan(0.6);
   });
 
-  it('lays the fallen leaves in autumn, a few the rest of the year, and none under snow', () => {
+  it('lays the fallen leaves in autumn, a few through winter, and none in summer or under snow', () => {
     expect(leafShare(AUTUMN, 0)).toBe(1);
     expect(shown('leaf', AUTUMN, 0)).toHaveLength(rolls.length);
-    expect(shown('leaf', SUMMER, 0).length / rolls.length).toBeLessThan(0.1);
-    expect(shown('leaf', SUMMER, 0).length).toBeGreaterThan(0);
+    // Leaves just turned do not lie on July's grass.
+    expect(shown('leaf', SUMMER, 0)).toEqual([]);
+    expect(shown('leaf', WINTER, 0).length / rolls.length).toBeLessThan(0.1);
+    expect(shown('leaf', WINTER, 0).length).toBeGreaterThan(0);
     expect(shown('leaf', AUTUMN, 1)).toEqual([]);
     // A thick fall and a thin one, about as many of each.
     const fallen = shown('leaf', AUTUMN, 0);
@@ -1031,7 +1036,7 @@ describe('what the season shows — #4642', () => {
     expect(new Set(shown('stone', SUMMER, 0))).toEqual(new Set(['grit', 'stones']));
   });
 
-  it('tints the grass to the route’s own ground, a dry tuft to straw, and leaves the rest their own colours', () => {
+  it('tints the grass to the route’s own ground, a dry tuft to straw, and lifts the rest in their own colours', () => {
     const ground = [0.1, 0.2, 0.05] as const;
     const other = [0.2, 0.15, 0.1] as const;
     for (const tile of ['tuft', 'tuft-rough', 'tuft-seeding', 'fringe'] as const) {
@@ -1071,10 +1076,18 @@ describe('what the season shows — #4642', () => {
       expect(coverTint(tile, 0.5, other)).toEqual(tint);
     }
     // Varied a piece at a time, by 15 % either way at the most.
-    const varied = rolls.map((each) => coverTint('stones', each, ground)[0]);
+    const varied = rolls.map((each) => coverTint('leaves', each, ground)[0]);
     expect(Math.min(...varied)).toBeGreaterThanOrEqual(0.85);
     expect(Math.max(...varied)).toBeLessThanOrEqual(1.15);
     expect(Math.max(...varied) - Math.min(...varied)).toBeGreaterThan(0.25);
+    // The scans of shaded plants and wet rock are lifted to the ground's own
+    // light; the leaves are as light as it already.
+    for (const tile of COVER_TILES.filter((each) => !GRASS_TILES.has(each))) {
+      const lift = coverTint(tile, 0.5, ground)[0] / coverTint('leaves', 0.5, ground)[0];
+      expect(lift, tile).toBeCloseTo(COVER_PHOTO_LIFT[tile] ?? 1, 9);
+      if (tile.startsWith('leaves')) expect(lift).toBe(1);
+      else expect(lift, tile).toBeGreaterThan(1.3);
+    }
   });
 });
 
