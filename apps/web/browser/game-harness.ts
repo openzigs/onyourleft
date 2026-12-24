@@ -14882,11 +14882,21 @@ function partSnowProbe(
         const at = pixelFor(frame, canvas, { x, y: under.y, z });
         const left = Math.round(at.x) - 3;
         const bottom = Math.round(at.y) - 1;
+        // The block read covers a metre or two up the road, so a place at a
+        // patch's edge is read half off it: only ones alike all round are.
+        const lying = snowLyingAt(x, z, cover);
+        const alike = [-2, 0, 2].every((up) =>
+          [-0.5, 0.5].every((aside) => {
+            const near = onTheRoad(frame, ahead + up, across + aside);
+            return Math.abs(snowLyingAt(near.x, near.z, cover) - lying) < 0.03;
+          }),
+        );
+        if (!alike) continue;
         if (left < 0 || bottom < 0 || left + 7 > canvas.width || bottom + 3 > canvas.height)
           continue;
         const [r = 0, g = 0, b = 0] = groundGrain(readRegion(gl, left, bottom, 7, 3), 7).mean;
         places.push({
-          lying: snowLyingAt(x, z, cover),
+          lying,
           light: 0.2126 * r + 0.7152 * g + 0.0722 * b,
         });
       }

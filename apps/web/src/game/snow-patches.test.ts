@@ -447,7 +447,7 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
     const cell = new Float32Array(1);
     const single = (value: number): number => {
       cell[0] = value;
-      return cell[0] as number;
+      return cell[0];
     };
     const hashed = (keep: (value: number) => number, i: number, j: number): number => {
       const fraction = (value: number): number => keep(value - Math.floor(value));

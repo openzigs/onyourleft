@@ -5427,7 +5427,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(white.length).toBeGreaterThan(10);
     expect(bare.length).toBeGreaterThan(10);
     // Every white place is lighter than every bare one, and by a long way.
-    // One even wash reads the same in both.
+    // One even wash reads the same in both. White read 187 to 195, bare 102 to 118.
     expect(Math.min(...white)).toBeGreaterThan(Math.max(...bare) * 1.25);
   });
 

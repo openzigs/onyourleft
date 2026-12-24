@@ -39,6 +39,8 @@
  *   is smaller than one patch and stands off the ground, and how a roof thaws
  *   is a matter of its pitch and its house's warmth, not of the field it
  *   stands in. They keep the even cover.
+ * - **Pavements and paths**, which are narrower than a patch, trodden and
+ *   cleared, and drawn by a program of their own. They keep the even cover.
  * - **The far ridges** (`three-renderer.ts` §`HorizonBelt`) and the ground
  *   where a pixel is wider than a patch ({@link SNOW_PATCH_GONE_METRES}): the
  *   even cover is what patches too small to see add up to.
