@@ -70,6 +70,7 @@ import { insideRing } from './footprint-grid';
 import type { LandClassMask } from './land-class';
 import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import { nearestOnDrawnRoad } from './road-grid';
+import { sameOrigin } from './scatter';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import type { PoolSurface } from './waterways';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
@@ -369,7 +370,7 @@ function poolsOf(
   if (
     known !== undefined &&
     known.profile === profile &&
-    known.origin === origin &&
+    sameOrigin(known.origin, origin) &&
     known.seed === seed &&
     known.land === land
   ) {
