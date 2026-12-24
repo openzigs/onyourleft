@@ -5277,6 +5277,184 @@ for (const viewport of [
 }
 
 /**
+ * #4726 — the same on a trainer that DOES take a power target, which it may
+ * still be holding: the *ERG, optional* sentence stands under the button where
+ * the notice did, and its -8 px (`theme.css` §"#503", for the control sentence
+ * it usually follows) started it 8 px INSIDE the button; with a workout loaded
+ * on a landscape tablet, where that margin is 0, the two touched. The same
+ * 8 px, on either font; and at twice the text size the space is the larger one
+ * the token gives, so the sentence is still clear of the button.
+ */
+for (const viewport of [
+  ...TABLETS,
+  TABLET_UPRIGHT_IN_THE_SHELL,
+  { name: 'the narrowest phone — 320×568', width: 320, height: 568 },
+  { name: 'a phone — 390×844', width: 390, height: 844 },
+  { name: 'a phone on its side — 844×390', width: 844, height: 390 },
+]) {
+  for (const state of ['?erg=may-hold', '?workout=control-taken&erg=may-hold'] as const) {
+    test(`#4726 — the ERG sentence is 8 px under Ask the trainer for control — ${state} — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport, state);
+      const ask = page.getByRole('button', { name: 'Ask the trainer for control', exact: true });
+      const sentence = page.locator('.oyl-ride__group--trainer .oyl-trainer__erg');
+      // The apparatus: control is lost, and the sentence is the one about a
+      // target the trainer may still hold.
+      await expect(page.locator('.oyl-ride__group--trainer > .oyl-status')).toContainText(
+        'Control lost',
+      );
+      await expect(sentence).toHaveText(
+        'ERG, optional: The trainer may still be holding 150 W — this app can no longer tell.',
+      );
+      const gapUnderTheButton = async (): Promise<number> => {
+        const above = await ask.boundingBox();
+        const below = await sentence.boundingBox();
+        if (above === null || below === null) throw new Error('the button or the sentence is gone');
+        // The apparatus: one under the other, so only height keeps them apart.
+        expect(below.x).toBeLessThan(above.x + above.width);
+        expect(above.height).toBeGreaterThanOrEqual(48 - 0.5);
+        return below.y - (above.y + above.height);
+      };
+      for (const font of ['the platform’s font', 'a wide font'] as const) {
+        if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+        const gap = await gapUnderTheButton();
+        expect(gap, font).toBeGreaterThanOrEqual(8 - 0.5);
+        expect(gap, font).toBeLessThanOrEqual(8 + 0.5);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+          font,
+        ).toBeLessThanOrEqual(0);
+        if (viewport.width > viewport.height && viewport.width >= 1024) {
+          await expectRideTargetsOnScreen(page, viewport, [
+            'Pause',
+            'Stop',
+            'Ask the trainer for control',
+            ...(state === '?erg=may-hold' ? [] : ['End workout and save']),
+          ]);
+        }
+      }
+      await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      expect(await gapUnderTheButton(), 'at twice the text size').toBeGreaterThanOrEqual(8 - 0.5);
+    });
+  }
+}
+
+/** `openWorkoutAtItsFullest`'s state, with the trainer of `?erg=may-hold` or `?erg=none`. */
+const AND_MAY_HOLD = '&erg=may-hold';
+const AND_NO_ERG = '&erg=none';
+
+/** The workout's name on two lines, and that it is: the apparatus of the cases around this. */
+async function nameOnTwoLines(page: Page): Promise<void> {
+  const heading = page.locator('.oyl-workout-head > h3');
+  const before = (await heading.boundingBox())?.height ?? 0;
+  await heading.evaluate((element, name) => {
+    element.textContent = name;
+  }, TWO_LINE_NAME);
+  expect(before).toBeGreaterThan(0);
+  expect((await heading.boundingBox())?.height).toBeCloseTo(before * 2, 0);
+}
+
+/**
+ * #4726 — and mid-workout with a name on two lines, those 8 px do not cost the
+ * card its *Next* line: with control lost the control sentence starts where
+ * the heading beside it does (`theme.css` §"#4726"), which is 12 px of the
+ * column. Without that the line ended 9 px under the fold at 1024×720 on a
+ * wide font.
+ */
+for (const viewport of TABLETS) {
+  for (const font of ['the platform’s font', 'a wide font'] as const) {
+    test(`#4726 — with control lost and the ERG sentence under the button, a two-line workout name leaves Next on the screen — ${viewport.name} — ${font}`, async ({
+      page,
+    }, testInfo) => {
+      await openWorkoutAtItsFullest(page, viewport, `control-taken${AND_MAY_HOLD}`);
+      if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+      await nameOnTwoLines(page);
+      // The apparatus: the sentence is there, under the notice and the button.
+      await expect(page.locator('.oyl-ride__group--trainer .oyl-trainer__erg')).toContainText(
+        'may still be holding 150 W',
+      );
+      await expect(page.locator(LOST_PARTS['Paused line'] ?? '')).toContainText('Paused');
+      const parts = await workoutPartMargins(page, viewport, LOST_PARTS);
+      const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
+      testInfo.annotations.push({ type: '#4726 margins', description: note });
+      console.log(`#4726 — the ERG sentence — ${viewport.name} — ${font} — ${note}`);
+      expect(parts.filter((each) => each.margin < 0)).toEqual([]);
+      await expectRideTargetsOnScreen(page, viewport, [
+        'Ask the trainer for control',
+        'End workout and save',
+      ]);
+    });
+  }
+}
+
+/**
+ * #4726 — control lost mid-workout on a trainer that takes no power target:
+ * BOTH of the Trainer group's notices stand, *Control lost* above the button
+ * and *No ERG* under it, and the second is 89 px of the column. At 1024×720
+ * the card's *Next* line ended 33 px under the fold with a workout name on two
+ * lines, 55 px on Verdana, and 7 px on Verdana with a name on one. In that
+ * state everything from the heading to the card's last line is set at its
+ * closest (`theme.css` §"#4726"): spacing and line height only, so every
+ * sentence is read here whole, and the buttons keep their 48 px and their 8 px.
+ *
+ * ⚠️ {@link NEXT_CLEARS_THE_FOLD_BY}, and not 0. Two of the block's rules are
+ * worth 3 and 4 px. On a Mac's Verdana the line clears the fold by 0.9 px
+ * without the first of them, and on the runner's own font (DejaVu Sans for the
+ * words, the app's own figures) it is 0.1 px under it: measured with that font
+ * file, in a script whose other numbers were the runner's to the tenth. With
+ * the floor a run on a Mac says so too. With every rule it is 3.8 px on each.
+ */
+const NEXT_CLEARS_THE_FOLD_BY = 2;
+
+for (const viewport of TABLETS) {
+  for (const lines of ['one line', 'two lines'] as const) {
+    for (const font of ['the platform’s font', 'a wide font'] as const) {
+      test(`#4726 — with control lost on a trainer with no ERG, the card’s Next line is on the screen — a name on ${lines} — ${viewport.name} — ${font}`, async ({
+        page,
+      }, testInfo) => {
+        await openWorkoutAtItsFullest(page, viewport, `control-taken${AND_NO_ERG}`);
+        if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
+        if (lines === 'two lines') await nameOnTwoLines(page);
+        // The apparatus: both notices, in their order round the button, and the pause.
+        const notices = page.locator('.oyl-ride__group--trainer > .oyl-status');
+        await expect(notices).toHaveCount(2);
+        await expect(notices.first()).toContainText(
+          'Control lost: The trainer took control back — another app may have asked for it. Ask for control again to keep using ERG.',
+        );
+        await expect(notices.last()).toContainText(
+          'No ERG: This trainer reports that it does not accept a power target, so there is no ERG control to offer.',
+        );
+        await expect(page.locator(LOST_PARTS['Paused line'] ?? '')).toContainText('Paused');
+        const parts = await workoutPartMargins(page, viewport, LOST_PARTS);
+        const note = parts.map((each) => `${each.part} ${each.margin.toFixed(1)}`).join(', ');
+        testInfo.annotations.push({ type: '#4726 margins', description: note });
+        console.log(`#4726 — No ERG — a name on ${lines} — ${viewport.name} — ${font} — ${note}`);
+        expect(parts.filter((each) => each.margin < 0)).toEqual([]);
+        expect(parts.find((each) => each.part === 'Next line')?.margin).toBeGreaterThanOrEqual(
+          NEXT_CLEARS_THE_FOLD_BY,
+        );
+        // The button keeps its size, and 8 px from the notice on either side.
+        await expectRideTargetsOnScreen(page, viewport, [
+          'Ask the trainer for control',
+          'End workout and save',
+        ]);
+        const ask = await page
+          .getByRole('button', { name: 'Ask the trainer for control', exact: true })
+          .boundingBox();
+        const above = await notices.first().boundingBox();
+        const below = await notices.last().boundingBox();
+        if (ask === null || above === null || below === null) {
+          throw new Error('the button or a notice is not drawn');
+        }
+        expect(ask.y - (above.y + above.height)).toBeGreaterThanOrEqual(8 - 0.5);
+        expect(below.y - (ask.y + ask.height)).toBeGreaterThanOrEqual(8 - 0.5);
+      });
+    }
+  }
+}
+
+/**
  * #4685 — the accepted limit, with its size. While a notice stands above the
  * target card, the ride BAND can end under a landscape tablet's fold: with the
  * notice and the card set closer (`theme.css` §"#4685"), by up to 45 px on a
