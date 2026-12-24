@@ -4008,15 +4008,15 @@ const SHADE_REBAKE_TOLERANCE = 2;
 
 /**
  * #4723: the fewest pixels to read past a fade's end before "not one of them
- * moved" says anything about the fade: **50**. DISTINCT pixels: the probe
+ * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
  * counts each pixel of the drawing buffer once, however many of its points
  * land on it (#4737's review: the first version asked for a point every 5 m
  * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
- * The fewest any of the four reads is 100, the tarmac's: a lane is a few
- * pixels wide out there. Half of that, so that a change to the frame that
+ * The fewest any of the four reads is 38, the tarmac's and the verge's: a
+ * lane is a few pixels wide out there. Half of that, so that a change to the frame that
  * halves what is read is seen here and not as a check gone quiet.
  */
-const FADE_FAR_PIXELS = 50;
+const FADE_FAR_PIXELS = 19;
 
 /**
  * #4723: how near the camera the snow's grain is read as "still there", in
@@ -5403,8 +5403,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
     expect(tarmac.near.changed).toBeGreaterThan(0);
     // Past its end the tone is not run, so the road is the road without it to
-    // the byte. A fade that never begins tones the road there, 34 pixels of
-    // the 100 measured, each by one level, and this is red.
+    // the byte. A fade that never begins tones the road there, 10 pixels of
+    // the 38 measured, each by one level, and this is red.
     expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(tarmac.far.changed).toBe(0);
   });
@@ -5419,8 +5419,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // THE CONTROL: nearer than the fade begins the tone moves the grass.
     expect(grass.near.changed).toBeGreaterThan(0);
     // Past its end the tone is not run, so the grass is the grass without it
-    // to the byte. A fade that never begins tones the grass there, 36 pixels
-    // of the 157 measured, and this is red.
+    // to the byte. A fade that never begins tones the grass there, 7 pixels
+    // of the 60 measured, and this is red.
     expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(grass.far.changed).toBe(0);
   });
@@ -5436,8 +5436,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // piece of the break-up's noise, and the verge is drawn differently.
     expect(verge.near.changed).toBeGreaterThan(0);
     // Past its end the break-up is its mean wherever the rider is: not one
-    // byte moves. A fade that never begins leaves the noise there, 71 pixels
-    // of the 104 measured, and this is red.
+    // byte moves. A fade that never begins leaves the noise there, 24 pixels
+    // of the 38 measured, and this is red.
     expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(verge.far.changed).toBe(0);
   });

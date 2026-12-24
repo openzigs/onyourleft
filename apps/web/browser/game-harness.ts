@@ -10985,14 +10985,14 @@ const FADE_SHIFT_METRES = 0.6;
 
 /**
  * How many times the page's own frame {@link distanceFadeProbe} draws on,
- * each way: **3**, so 1 920 × 1 080. On the page's 640 × 360 a row of pixels
+ * each way: **2**, so 1 280 × 720. On the page's 640 × 360 a row of pixels
  * 165 m out is 50 m of road, and the tarmac past its fade's end was four
- * pixels (#4737's review). The tarmac's tone moves a pixel in three to five
- * out there, and by one level, so it takes a hundred pixels for the check to
- * rest on more than a handful: at twice the page's frame it read 26 of them
- * and a fade that never begins moved 5; at three times, 100 and 34.
+ * pixels (#4737's review). Here it is 38, of which a fade that never begins
+ * moves 10. ⚠️ Not 3: that read 100 and moved 34, and the probe then took
+ * 22.8 s of the page's load on CI's runner, where at the page's own frame
+ * it took 2.3 s. The load's budget is not this probe's to spend.
  */
-const FADE_FRAME_SCALE = 3;
+const FADE_FRAME_SCALE = 2;
 
 /** Metres up the road from the rider, `count` of them from `from` every `step`. */
 const stationsAhead = (from: number, step: number, count: number): number[] =>
